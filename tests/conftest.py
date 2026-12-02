@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -15,6 +17,29 @@ def git_identity(monkeypatch) -> None:
     for role in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{role}_NAME", "t")
         monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@t")
+
+
+def _scripts_that_read_memory() -> list[ModuleType]:
+    """Every copy of `factory.py` and `sdlc.py` the test modules loaded by path (each a global of
+    some module in `sys.modules`, never one itself): those with a `memory_pressure()`."""
+    found: dict[int, ModuleType] = {}
+    for module in list(sys.modules.values()):
+        for value in list(getattr(module, "__dict__", {}).values()):
+            if isinstance(value, ModuleType) and hasattr(value, "MEMORY_POLL"):
+                found[id(value)] = value
+    return list(found.values())
+
+
+@pytest.fixture(autouse=True)
+def no_memory_reading(request, monkeypatch) -> None:
+    """A gate in a test never reads this machine's memory (237): a suite run under pressure would
+    otherwise stall its own gates for up to `SLOT_WAIT`. Each loaded script's `memory_pressure()`
+    gives no reading; a test marked `real_memory` reads the machine, and a test's own stand-in
+    replaces this one."""
+    if request.node.get_closest_marker("real_memory"):
+        return
+    for script in _scripts_that_read_memory():
+        monkeypatch.setattr(script, "memory_pressure", lambda: None)
 
 
 # GitHub, as a fake `gh` on PATH that keeps its issues in a JSON file, so the tests that

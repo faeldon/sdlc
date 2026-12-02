@@ -322,3 +322,40 @@ def _upgraded(root: Path, folder: Path, n: int = 2) -> None:
     (folder / "spec.md").write_text(spec, encoding="utf-8")
     plan = (ROOT / "templates" / "plan.md").read_text(encoding="utf-8")
     (folder / "plan.md").write_text(plan, encoding="utf-8")
+
+
+# The readings each platform gives, and what each says (237 R6): True for pressure, False for
+# none, None for no reading. `tests/test_factory_gate.py` reads the factory's from it,
+# `tests/test_hand_gate.py` holds sdlc's copy to it.
+PSI = "some avg10={} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 total=0\n"
+MEMINFO = "MemTotal:       {} kB\nMemFree:          1000 kB\nMemAvailable:   {} kB\n"
+PRESSURE_SAMPLES = [
+    ("darwin", "1\n", False),
+    ("darwin", "2\n", True),
+    ("darwin", "4\n", True),
+    ("darwin", "0\n", False),
+    ("darwin", "", None),
+    ("darwin", "sysctl: unknown oid\n", None),
+    ("linux-psi", PSI.format("0.00"), False),
+    ("linux-psi", PSI.format("9.99"), False),
+    ("linux-psi", PSI.format("10.00"), True),
+    ("linux-psi", PSI.format("63.20"), True),
+    ("linux-psi", "full avg10=80.00 avg60=0.00 avg300=0.00 total=0\n", None),
+    ("linux-psi", "some avg10=lots\n", None),
+    ("linux-psi", "", None),
+    ("linux-meminfo", MEMINFO.format(16000000, 8000000), False),
+    ("linux-meminfo", MEMINFO.format(16000000, 1600000), False),
+    ("linux-meminfo", MEMINFO.format(16000000, 1599999), True),
+    ("linux-meminfo", MEMINFO.format(16000000, 10), True),
+    ("linux-meminfo", "MemTotal:       16000000 kB\nMemFree:  10 kB\n", None),
+    ("linux-meminfo", MEMINFO.format(0, 0), None),
+    ("linux-meminfo", "garbage", None),
+    ("linux-meminfo", "", None),
+    ("win32", "42", False),
+    ("win32", "89", False),
+    ("win32", "90", True),
+    ("win32", "100", True),
+    ("win32", "", None),
+    ("win32", "high", None),
+    ("sunos5", "2", None),
+]

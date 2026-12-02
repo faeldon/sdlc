@@ -223,6 +223,35 @@ says. A missing file, one that won't parse, or no file naming the factory reads 
 nothing to find it. A factory loaded with `claude --plugin-dir` writes no settings, so it isn't
 found, and intent asks its question as it does without one.
 
+### The machine's share: `SDLC_CPUS`
+
+Every host command the factory runs (the gate's `[commands] check`, `factory.py check`, a landing's
+`[commands] build`), every agent session it starts, and the hand gate's check (`sdlc.py gate`) run
+with `SDLC_CPUS` set to their share of the machine: the usable cores divided by the base branch's
+`gate_jobs` (`.sdlc/factory.toml`, 1 by default), rounded down and never below 1. With
+`gate_jobs = 2` on 18 cores it is 9; with `gate_jobs = 1`, and for a hand gate without the
+factory, it is every core. The script sets it over any value already in the environment, and
+nothing else the plugin runs (ship's commands, `accept`, the retrospective's) is given it.
+
+A check may ignore it and behave exactly as before. One that starts a worker per core can take
+its share instead, falling back to every core when run by hand:
+
+```sh
+pytest -n "${SDLC_CPUS:-auto}"
+make -j"${SDLC_CPUS:-$(nproc)}"
+cargo build --jobs "${SDLC_CPUS:-0}"      # or a tool's own --jobs, -j or -n
+```
+
+So `gate_jobs` gates at once fill the machine once, not `gate_jobs` times. Before a factory gate
+takes a free slot it also reads the machine's memory pressure (macOS's kernel pressure level of
+warn or worse, Linux's PSI `some avg10` of 10 or more, else `MemAvailable` under a tenth of
+`MemTotal`, Windows' memory load of 90% or more): while the machine reports pressure it lets the
+slot go, prints `NNN-slug: waiting for memory (the machine reports memory pressure)` once, and
+reads again every 5 seconds. The slot wait and the memory wait share one clock, at most
+`SLOT_WAIT` (an hour): past it a build round's gate parks the change on `memory` (held by `other
+processes`), a landing's gate stops the train naming memory, and `factory.py check` exits 1 with
+`no memory came free in …`. A platform with no reading, or a reading that fails, never waits.
+
 ### A host resource the check waits on: the factory's `[park]`
 
 A host whose `[commands] check` needs something only one change at a time may use (a shared
@@ -820,7 +849,13 @@ the hand gate shares the factory's gate slots (`gate_jobs`, read from the base b
 at once than that. A hand gate that finds every slot taken prints `NNN-slug: waiting for a gate
 slot (1 of 1 in use), up to 30 minutes`, and its wait is not in its `Seconds:`; when no slot comes
 free in 30 minutes it refuses with `no gate slot came free in 30 minutes (…): nothing was judged,
-run it again`, exits 1, and leaves the record as it was. Without the factory it takes no slot.
+run it again`, exits 1, and leaves the record as it was. Like the factory's gate, it waits out
+memory pressure before it takes a free slot (*The machine's share*), printing `NNN-slug: waiting
+for memory (the machine reports memory pressure), up to 30 minutes` once, on the same 30-minute
+clock as its slot wait: still short of memory at its end, it refuses with `the machine stayed short
+of memory for 30 minutes: nothing was judged, run it again`, exits 1, and leaves the record as it
+was. Its check runs with `SDLC_CPUS`, its share of the machine. Without the factory it takes no
+slot and reads no memory.
 
 A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: proof that only a
 deliberate revert could break, which the suite shouldn't carry forever. Each `## ` section is one
@@ -1426,7 +1461,7 @@ from its `Sdlc-Landed`. `factory` and `by_hand` are as in `autonomy`; a change b
 no other figure. Every figure carries `n`, and a rate, share, median or percentile is null when
 `n` is 0. `gates.window` and `gates.previous` (the window before this one; null with no
 retrospective before it) give the `round` and `land` gates' attempts, each its `seconds` and
-`wait` (the slot wait, each attempt's `Waited:` line) as `n`, `median` and nearest-rank `p85`; an
+`wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median` and nearest-rank `p85`; an
 attempt from before `Waited:` counts in `seconds` alone, and the hand gate's `build/gate.md` is in
 neither. `red_gate`: the round gate files (`builds`), those with any failed attempt (`red`), and
 `rate`. `landing` is over the factory changes a factory landing made (with a `runs/land-step.md`),

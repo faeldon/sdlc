@@ -3134,17 +3134,127 @@ def _hand_main(root: Path) -> Path:
 # never run more gates at once than the base branch's `gate_jobs`: a lock on each of
 # `sdlc-factory-gate-<k>.lock` in the git common dir, never `sdlc.lock`. Copies of `factory.py`'s
 # (`SLOT_NAME`, `SLOT_POLL`, `CONFIG_FILE`, `DEFAULTS["gate_jobs"]`, `_try_lock()`, `_gate_jobs()`,
-# `gate_slot()`), pinned to it by `tests/test_hand_gate.py`, the lock functions by behaviour. The
-# wait's limit is the hand gate's own: the factory waits for as long as it takes.
+# `gate_slot()`, and for the machine's share `SDLC_CPUS` and `cpu_share()`), pinned to it by
+# `tests/test_hand_gate.py`, the lock functions by behaviour. The wait's limit is the hand gate's
+# own: the factory waits for as long as it takes.
 SLOT_NAME = "sdlc-factory-gate-{}.lock"
 SLOT_POLL = 0.25
 FACTORY_CONFIG = Path(HOST_DIR) / "factory.toml"
 GATE_JOBS_DEFAULT = 1
 SLOT_WAIT = GATE_TIMEOUT
+# The share of the machine the hand gate's check is given (237 R4): the usable cores divided by
+# the base branch's `gate_jobs` while the factory is enabled, every usable core without it.
+SDLC_CPUS = "SDLC_CPUS"
+
+
+def cpu_share(jobs: int) -> int:
+    """The usable cores divided by `jobs`, rounded down, never below 1: `process_cpu_count()` where
+    Python has it (affinity and limits), else the affinity's size where the platform has one, else
+    `cpu_count()`, else 1."""
+    count = getattr(os, "process_cpu_count", None)
+    cores = count() if count else None
+    if not cores and hasattr(os, "sched_getaffinity"):
+        cores = len(os.sched_getaffinity(0))
+    cores = cores or os.cpu_count() or 1
+    return max(1, cores // max(1, jobs))
+
+
+# Memory pressure, which the hand gate waits out before it takes a free slot, as the factory's gate
+# does (237 R10): copies of `factory.py`'s (`MEMORY_POLL`, `MEMORY_PSI`, `MEMORY_FREE`,
+# `MEMORY_LOAD`, `MACOS_PRESSURE`, `pressure_of()`, `memory_pressure()`, `_short_of_memory()`),
+# pinned to it by `tests/test_hand_gate.py`, the reading by behaviour. Read only while the factory
+# is enabled, when the hand gate takes a slot.
+MEMORY_POLL = 5.0
+MEMORY_PSI = 10.0
+MEMORY_FREE = 0.10
+MEMORY_LOAD = 90
+MACOS_PRESSURE = ("sysctl", "-n", "kern.memorystatus_vm_pressure_level")
+
+
+def pressure_of(system: str, text: str) -> bool | None:
+    """Whether `text`, a platform's raw reading, says the machine is short of memory: `system` is
+    `darwin` (the `sysctl` level), `linux-psi` (`/proc/pressure/memory`), `linux-meminfo`
+    (`/proc/meminfo`) or `win32` (the memory load, as text). None for anything that won't parse,
+    and for any other `system`."""
+    try:
+        if system == "darwin":
+            return int(text.strip()) >= 2
+        if system == "win32":
+            return int(text.strip()) >= MEMORY_LOAD
+        if system == "linux-psi":
+            for line in text.splitlines():
+                if line.startswith("some "):
+                    fields = dict(f.split("=", 1) for f in line.split()[1:] if "=" in f)
+                    return float(fields["avg10"]) >= MEMORY_PSI
+            return None
+        if system == "linux-meminfo":
+            kb = {}
+            for line in text.splitlines():
+                name, _, rest = line.partition(":")
+                if rest.split():
+                    kb[name.strip()] = int(rest.split()[0])
+            total, free = kb.get("MemTotal"), kb.get("MemAvailable")
+            if not total or free is None:
+                return None
+            return free < MEMORY_FREE * total
+    except (ValueError, KeyError):
+        return None
+    return None
+
+
+def memory_pressure() -> bool | None:
+    """This machine's memory pressure (`pressure_of()`), None where it has no reading or reading
+    fails: never an error. Each platform's means is imported or opened here only."""
+    try:
+        if sys.platform == "darwin":
+            done = subprocess.run(
+                list(MACOS_PRESSURE), capture_output=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, timeout=10,
+            )  # fmt: skip
+            return pressure_of("darwin", done.stdout) if done.returncode == 0 else None
+        if sys.platform.startswith("linux"):
+            try:
+                text = Path("/proc/pressure/memory").read_text(encoding="utf-8")
+            except OSError:
+                text = Path("/proc/meminfo").read_text(encoding="utf-8")
+                return pressure_of("linux-meminfo", text)
+            return pressure_of("linux-psi", text)
+        if sys.platform == "win32":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                    (name, ctypes.c_ulonglong) for name in (
+                        "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                        "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual",
+                    )
+                ]  # fmt: skip
+
+            status = Status()
+            status.dwLength = ctypes.sizeof(Status)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return pressure_of("win32", str(status.dwMemoryLoad))
+    except Exception:  # any failure to read is no reading, never a failed gate
+        return None
+    return None
+
+
+def _short_of_memory() -> bool:
+    """Whether the machine reports memory pressure now: a reading that is missing, or that fails
+    in any way, is no pressure (237 R7)."""
+    try:
+        return memory_pressure() is True
+    except Exception:  # any failure to read is no reading, never a failed gate
+        return False
 
 
 class SlotTimeout(Exception):
     """No gate slot came free within the hand gate's wait."""
+
+
+class MemoryTimeout(SlotTimeout):
+    """A slot was free but the machine still short of memory at the end of the hand gate's wait."""
 
 
 def _gate_jobs_at(home: Path, trunk: str) -> int:
@@ -3304,9 +3414,11 @@ def _hand_slot(
     home: Path, jobs: int, change: str, wait: float
 ) -> Iterator[tuple[int | None, float]]:
     """Hold one of `jobs` gate slots for the `with` block, as `factory.py`'s `gate_slot()` does,
-    and yield which (`k`) and the seconds waited (0.0 for none). A wait says so once on stderr,
-    naming its limit; past `wait` with no slot, `SlotTimeout`, every descriptor closed. Outside
-    a git repo there are no slots: `(None, 0.0)`."""
+    and yield which (`k`) and the seconds waited (0.0 for none). A slot found free while the
+    machine reports memory pressure is let go and memory read again every `MEMORY_POLL`. Each
+    wait says so once on stderr, naming its limit; the two share one clock: past `wait` with no
+    slot, `SlotTimeout`, or `MemoryTimeout` when a slot was free but memory short, every
+    descriptor closed. Outside a git repo there are no slots: `(None, 0.0)`."""
     common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         yield None, 0.0
@@ -3315,9 +3427,20 @@ def _hand_slot(
     try:
         for k in range(jobs):
             fds.append(os.open(Path(common) / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
-        said = False
+        said = short_said = False
         while held is None:
             held = next((k for k, fd in enumerate(fds) if _try_lock(fd)), None)
+            if held is not None and _short_of_memory():
+                closing._unlock(fds[held])
+                held = None
+                if time.monotonic() - start >= wait:
+                    raise MemoryTimeout
+                if not short_said:
+                    print(f"{change}: waiting for memory (the machine reports memory pressure), "
+                          f"up to {_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
+                    short_said = True
+                time.sleep(MEMORY_POLL)
+                continue
             if held is None:
                 if time.monotonic() - start >= wait:
                     raise SlotTimeout
@@ -3326,7 +3449,7 @@ def _hand_slot(
                           f"{_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
                     said = True
                 time.sleep(SLOT_POLL)
-        waited = round(time.monotonic() - start, 1) if said else 0.0
+        waited = round(time.monotonic() - start, 1) if said or short_said else 0.0
         try:
             yield held, waited
         finally:
@@ -3438,6 +3561,7 @@ def cmd_gate(root: Path, ident: str) -> int:
                 done = subprocess.run(
                     _sh(command), cwd=checkout, capture_output=True, encoding="utf-8",
                     errors="replace", stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
+                    env={**os.environ, SDLC_CPUS: str(cpu_share(jobs or 1))},
                 )  # fmt: skip
                 code, output = done.returncode, done.stdout + done.stderr
                 exit_text = str(code)
@@ -3451,6 +3575,11 @@ def cmd_gate(root: Path, ident: str) -> int:
                 code, output, exit_text = None, f"didn't run: {e}", "didn't run"
             seconds = round(time.monotonic() - start, 1)
             after = _hand_digests(checkout, _hand_paths(checkout, trunk)[1])
+    except MemoryTimeout:
+        return _refused(
+            f"the machine stayed short of memory for {_wait_text(SLOT_WAIT)}: nothing was "
+            "judged, run it again"
+        )
     except SlotTimeout:
         return _refused(
             f"no gate slot came free in {_wait_text(SLOT_WAIT)} ({jobs} of {jobs} in use): "

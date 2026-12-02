@@ -37,4 +37,5 @@ testpaths = ["tests"]
 markers = [
   "portable: must pass on Windows too; the Windows CI job runs only these",
   "browser: drives a page in Chromium through Playwright; skips when the browser isn't installed",
+  "real_memory: reads this machine's memory, which every other test stands in for (conftest.py)",
 ]

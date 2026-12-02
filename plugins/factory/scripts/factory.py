@@ -3851,13 +3851,33 @@ class SlotWaitExpired(Exception):
         self.waited = waited
 
 
+class MemoryWaitExpired(SlotWaitExpired):
+    """`gate_slot()` found a slot free but the machine still short of memory at `SLOT_WAIT`
+    (237 R9): a `SlotWaitExpired`, so every handler of one catches it, naming memory."""
+
+    def __init__(self, waited: float) -> None:
+        super().__init__(waited)
+        self.args = (f"no memory came free in {waited:g}s",)
+
+
+def _short_of_memory() -> bool:
+    """Whether the machine reports memory pressure now: a reading that is missing, or that fails
+    in any way, is no pressure (237 R7)."""
+    try:
+        return memory_pressure() is True
+    except Exception:  # any failure to read is no reading, never a failed gate
+        return False
+
+
 @contextmanager
 def gate_slot(root: Path, jobs: int, change: str) -> Iterator[tuple[int | None, float]]:
-    """Hold one of `jobs` gate slots for the `with` block, waiting until one is free, and yield
-    which (`k`) and how many seconds the wait took (0.0 for none). A wait says so once, on stderr,
-    and lasts at most `SLOT_WAIT` seconds: past it, `SlotWaitExpired` is raised as the block is
-    entered, holding nothing. Outside a git repo there are no slots: `(None, 0.0)`, and the gate
-    runs unlimited."""
+    """Hold one of `jobs` gate slots for the `with` block, waiting until one is free and the
+    machine reports no memory pressure, and yield which (`k`) and how many seconds the wait took
+    (0.0 for none). A slot found free under pressure is let go at once and memory read again every
+    `MEMORY_POLL` (237 R8). Each wait says so once, on stderr; the two share one clock of at most
+    `SLOT_WAIT` seconds: past it, `SlotWaitExpired` (`MemoryWaitExpired` when a slot was free but
+    memory short) is raised as the block is entered, holding nothing. Outside a git repo there are
+    no slots: `(None, 0.0)`, and the gate runs unlimited, with no memory wait."""
     where = _slot_dir(root)
     if where is None:
         yield None, 0.0
@@ -3866,9 +3886,20 @@ def gate_slot(root: Path, jobs: int, change: str) -> Iterator[tuple[int | None, 
     try:
         for k in range(jobs):
             fds.append(os.open(where / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
-        said = False
+        said = short_said = False
         while held is None:
             held = next((k for k, fd in enumerate(fds) if _try_lock(fd)), None)
+            if held is not None and _short_of_memory():
+                _unlock(fds[held])
+                held = None
+                if not short_said:
+                    print(f"{change}: waiting for memory (the machine reports memory pressure)",
+                          file=sys.stderr, flush=True)  # fmt: skip
+                    short_said = True
+                if time.monotonic() - start >= SLOT_WAIT:
+                    raise MemoryWaitExpired(round(time.monotonic() - start, 1))
+                time.sleep(MEMORY_POLL)
+                continue
             if held is None:
                 if not said:
                     print(f"{change}: waiting for a gate slot ({jobs} of {jobs} in use)",
@@ -3877,7 +3908,7 @@ def gate_slot(root: Path, jobs: int, change: str) -> Iterator[tuple[int | None, 
                 if time.monotonic() - start >= SLOT_WAIT:
                     raise SlotWaitExpired(round(time.monotonic() - start, 1))
                 time.sleep(SLOT_POLL)
-        waited = round(time.monotonic() - start, 1) if said else 0.0
+        waited = round(time.monotonic() - start, 1) if said or short_said else 0.0
         try:
             yield held, waited
         finally:
@@ -3887,17 +3918,129 @@ def gate_slot(root: Path, jobs: int, change: str) -> Iterator[tuple[int | None, 
             os.close(fd)
 
 
-def _run_check(root: Path, command: str, capture: bool) -> subprocess.CompletedProcess:
-    """Run the base branch's `[commands] check` in `root`, within `GATE_TIMEOUT`: the one place
-    this script runs a host's command, for `gate` (`capture`, its output into the record) and
-    `check` (its output straight through to the caller); and `[commands] build` the same way for
-    `gate --land --build`, once at a landing train's tip. Raises what `subprocess.run` raises."""
+# The machine's share each host command and agent session is given (237): `SDLC_CPUS`, the usable
+# cores divided by the base branch's `gate_jobs`, so `gate_jobs` checks at once, each running one
+# worker per core it is given, fill the machine once rather than `gate_jobs` times. A host's check
+# may read it (`pytest -n "${SDLC_CPUS:-auto}"`) or ignore it. Set by the script over any value
+# already in the environment. `sdlc.py`'s hand gate keeps copies, pinned by
+# `tests/test_hand_gate.py`.
+SDLC_CPUS = "SDLC_CPUS"
+
+
+def cpu_share(jobs: int) -> int:
+    """The usable cores divided by `jobs`, rounded down, never below 1: `process_cpu_count()` where
+    Python has it (affinity and limits), else the affinity's size where the platform has one, else
+    `cpu_count()`, else 1."""
+    count = getattr(os, "process_cpu_count", None)
+    cores = count() if count else None
+    if not cores and hasattr(os, "sched_getaffinity"):
+        cores = len(os.sched_getaffinity(0))
+    cores = cores or os.cpu_count() or 1
+    return max(1, cores // max(1, jobs))
+
+
+# Memory pressure, which a gate waits out before it takes a free slot (237 R6, R8): read every
+# `MEMORY_POLL` seconds while a slot is free and the machine reports pressure. Pressure is macOS's
+# kernel level of 2 (warn) or more, Linux's PSI `some avg10` of `MEMORY_PSI` or more (else, with no
+# PSI, `MemAvailable` under `MEMORY_FREE` of `MemTotal`), Windows' memory load of `MEMORY_LOAD` or
+# more. A reading that is missing or fails is None, which never waits. `sdlc.py`'s hand gate keeps
+# copies, pinned by `tests/test_hand_gate.py`.
+MEMORY_POLL = 5.0
+MEMORY_PSI = 10.0
+MEMORY_FREE = 0.10
+MEMORY_LOAD = 90
+MACOS_PRESSURE = ("sysctl", "-n", "kern.memorystatus_vm_pressure_level")
+
+
+def pressure_of(system: str, text: str) -> bool | None:
+    """Whether `text`, a platform's raw reading, says the machine is short of memory: `system` is
+    `darwin` (the `sysctl` level), `linux-psi` (`/proc/pressure/memory`), `linux-meminfo`
+    (`/proc/meminfo`) or `win32` (the memory load, as text). None for anything that won't parse,
+    and for any other `system`."""
+    try:
+        if system == "darwin":
+            return int(text.strip()) >= 2
+        if system == "win32":
+            return int(text.strip()) >= MEMORY_LOAD
+        if system == "linux-psi":
+            for line in text.splitlines():
+                if line.startswith("some "):
+                    fields = dict(f.split("=", 1) for f in line.split()[1:] if "=" in f)
+                    return float(fields["avg10"]) >= MEMORY_PSI
+            return None
+        if system == "linux-meminfo":
+            kb = {}
+            for line in text.splitlines():
+                name, _, rest = line.partition(":")
+                if rest.split():
+                    kb[name.strip()] = int(rest.split()[0])
+            total, free = kb.get("MemTotal"), kb.get("MemAvailable")
+            if not total or free is None:
+                return None
+            return free < MEMORY_FREE * total
+    except (ValueError, KeyError):
+        return None
+    return None
+
+
+def memory_pressure() -> bool | None:
+    """This machine's memory pressure (`pressure_of()`), None where it has no reading or reading
+    fails: never an error. Each platform's means is imported or opened here only."""
+    try:
+        if sys.platform == "darwin":
+            done = subprocess.run(
+                list(MACOS_PRESSURE), capture_output=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, timeout=10,
+            )  # fmt: skip
+            return pressure_of("darwin", done.stdout) if done.returncode == 0 else None
+        if sys.platform.startswith("linux"):
+            try:
+                text = Path("/proc/pressure/memory").read_text(encoding="utf-8")
+            except OSError:
+                text = Path("/proc/meminfo").read_text(encoding="utf-8")
+                return pressure_of("linux-meminfo", text)
+            return pressure_of("linux-psi", text)
+        if sys.platform == "win32":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                    (name, ctypes.c_ulonglong) for name in (
+                        "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                        "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual",
+                    )
+                ]  # fmt: skip
+
+            status = Status()
+            status.dwLength = ctypes.sizeof(Status)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return pressure_of("win32", str(status.dwMemoryLoad))
+    except Exception:  # any failure to read is no reading, never a failed gate
+        return None
+    return None
+
+
+def share_env(jobs: int) -> dict[str, str]:
+    """This environment with `SDLC_CPUS` set to the share of `jobs`."""
+    return {**os.environ, SDLC_CPUS: str(cpu_share(jobs))}
+
+
+def _run_check(root: Path, command: str, capture: bool, jobs: int) -> subprocess.CompletedProcess:
+    """Run the base branch's `[commands] check` in `root`, within `GATE_TIMEOUT`, with the share of
+    `jobs` in `SDLC_CPUS`: the one place this script runs a host's command, for `gate` (`capture`,
+    its output into the record) and `check` (its output straight through to the caller); and
+    `[commands] build` the same way for `gate --land --build`, once at a landing train's tip.
+    Raises what `subprocess.run` raises."""
+    env = share_env(jobs)
     if capture:
         return subprocess.run(
             _sh(command), cwd=root, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
+            stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT, env=env,
         )  # fmt: skip
-    return subprocess.run(_sh(command), cwd=root, stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT)
+    return subprocess.run(
+        _sh(command), cwd=root, stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT, env=env
+    )
 
 
 # A change parked on a host resource (222): `runs/parked.md`, written only by `gate` (vouched
@@ -3923,6 +4066,9 @@ UNTIL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # What a slot wait past `SLOT_WAIT` parks on, with or without `[park] exit` (R12).
 SLOT_BUSY = {"resource": "gate slot", "holder": "another gate", "until": None}
+# What a memory wait past `SLOT_WAIT` parks on, which a landing's gate names in its `problem`
+# (237 R9).
+MEMORY_BUSY = {"resource": "memory", "holder": "other processes", "until": None}
 
 
 def _clock() -> datetime:
@@ -4092,7 +4238,7 @@ def cmd_check(root: Path, ident: str) -> int:
         with gate_slot(root, cfg["gate_jobs"], folder.name):
             sys.stdout.flush()
             try:
-                done = _run_check(root, command, capture=catch)
+                done = _run_check(root, command, catch, cfg["gate_jobs"])
             except subprocess.TimeoutExpired:
                 print(f"{folder.name}: timed out after {GATE_TIMEOUT}s", file=sys.stderr,
                       flush=True)  # fmt: skip
@@ -4206,7 +4352,7 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
             before = _tree_hashes(root, base)
             start = time.monotonic()
             try:
-                done = _run_check(root, command, capture=True)
+                done = _run_check(root, command, True, cfg["gate_jobs"])
                 code, output = done.returncode, done.stdout + done.stderr
                 exit_text = str(code)
             except subprocess.TimeoutExpired as e:
@@ -4219,10 +4365,10 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
                 code, output, exit_text = None, f"didn't run: {e}", "didn't run"
             seconds = round(time.monotonic() - start, 1)
             after = _tree_hashes(root, base)
-    except SlotWaitExpired:
+    except SlotWaitExpired as e:
         # The check never ran, so it changed nothing.
         before = after = {}
-        busy = dict(SLOT_BUSY)
+        busy = dict(MEMORY_BUSY if isinstance(e, MemoryWaitExpired) else SLOT_BUSY)
     else:
         busy = busy_of(code, output, cfg, root)
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
@@ -5006,13 +5152,15 @@ def _stream(stdout: str) -> tuple[list[str], list[dict]]:
     return replies, results
 
 
-def agent_env() -> dict[str, str]:
-    """The environment an agent session runs in: this one without the loops' markers
+def agent_env(root: Path) -> dict[str, str]:
+    """The environment an agent session in `root` runs in: this one without the loops' markers
     (`AUTOPILOT_RUN_ENV`, `landing.TRAIN_RUN_ENV`), so no agent, and nothing it runs, is ever one
     of a loop's own children: `--by autopilot` and a train's in-loop steps stay the loops' alone
-    (216 R2), whatever a session runs with its `Bash`."""
+    (216 R2), whatever a session runs with its `Bash`; and with `SDLC_CPUS`, the share of the base
+    branch's `gate_jobs` (237 R3), so a builder's own runs leave room for the gates beside it."""
     markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV)
-    return {k: v for k, v in os.environ.items() if k not in markers}
+    env = share_env(load_config(root)[0]["gate_jobs"])
+    return {k: v for k, v in env.items() if k not in markers}
 
 
 def _claude(argv: list[str], cwd: Path) -> tuple[int, list[str], str | None, dict | None]:
@@ -5024,7 +5172,7 @@ def _claude(argv: list[str], cwd: Path) -> tuple[int, list[str], str | None, dic
     try:
         done = subprocess.run(
             argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=AGENT_TIMEOUT, env=agent_env(),
+            stdin=subprocess.DEVNULL, timeout=AGENT_TIMEOUT, env=agent_env(cwd),
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return 124, [], f"the agent ran past {AGENT_TIMEOUT // 60} minutes", None

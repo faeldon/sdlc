@@ -22,6 +22,7 @@ from factory_helpers import (
     FULL,
     INTENT,
     NAME,
+    PRESSURE_SAMPLES,
     ROOT,
     _build_report,
     _change,
@@ -991,3 +992,100 @@ def test_a_landing_verifiers_answer_names_its_landing_round(tmp_path) -> None:
         _, problems = factory.read_verified(where / "verified.md", 1, reviews)
         assert f"C9, which no change of {label} is" in problems[1], problems
         assert f"reworded, which no review of {label} asks for" in problems[2], problems
+
+
+# ---------------------------------------------------------- the machine's share (237)
+
+
+def _cores(monkeypatch, count: int | None) -> None:
+    """Stand in `count` usable cores, whichever way the running Python would count them."""
+    monkeypatch.setattr(os, "process_cpu_count", lambda: count, raising=False)
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: count)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("cores", "jobs", "share"), [(18, 2, 9), (18, 1, 18), (3, 4, 1), (None, 1, 1), (None, 3, 1)]
+)
+def test_the_share_divides_the_cores(monkeypatch, cores, jobs, share) -> None:
+    """237 R1: the usable cores divided by `jobs`, rounded down, never below 1; an unknown count
+    is 1."""
+    _cores(monkeypatch, cores)
+    assert factory.cpu_share(jobs) == share
+
+
+@pytest.mark.portable
+def test_the_share_falls_back_to_the_affinity_then_the_count(monkeypatch) -> None:
+    """237 R1: without `process_cpu_count()`, the affinity's size; without that, `cpu_count()`."""
+    monkeypatch.delattr(os, "process_cpu_count", raising=False)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 64)
+    assert factory.cpu_share(2) == 2
+    monkeypatch.delattr(os, "sched_getaffinity")
+    assert factory.cpu_share(2) == 32
+
+
+@pytest.mark.parametrize("how", ["gate", "check", "gate --land --build"])
+def test_the_gate_gives_its_check_the_share(tmp_path, capfd, monkeypatch, how) -> None:
+    """237 R2: the check (or a landing's build) runs with `SDLC_CPUS` set to the share of the base
+    branch's `gate_jobs`, over any `SDLC_CPUS` already in the environment."""
+    root = _change(tmp_path)
+    seen = tmp_path / "cpus"
+    write = f'printf %s "$SDLC_CPUS" > "{seen.as_posix()}"'
+    if how == "gate --land --build":
+        _gate_config(root, "true", extra=f"build = {json.dumps(write)}\n")
+    else:
+        _gate_config(root, write)
+    _on_main(root, "gate_jobs = 2\n")
+    _cores(monkeypatch, 18)
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    folder = root / ".sdlc" / "work" / NAME
+    if how == "gate":
+        _build_report(root, 1)
+        code = factory.cmd_gate(root, "008")
+    elif how == "check":
+        code = factory.cmd_check(root, "008")
+    else:
+        (folder / "reviews" / "land-1").mkdir(parents=True)
+        code = factory.cmd_gate(root, "008", True, build=True)
+    assert code == 0, capfd.readouterr()
+    assert seen.read_text(encoding="utf-8") == "9"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("system", "text", "pressure"), PRESSURE_SAMPLES)
+def test_pressure_is_read_from_each_platforms_text(system, text, pressure) -> None:
+    """237 R6: macOS's level of 2 or more, Linux's PSI `some avg10` of 10 or more, else
+    `MemAvailable` under a tenth of `MemTotal`, Windows' load of 90 or more; anything that won't
+    parse, and any other platform, is no reading."""
+    assert factory.pressure_of(system, text) is pressure
+
+
+@pytest.mark.real_memory
+@pytest.mark.portable
+def test_a_failed_reading_is_none(monkeypatch) -> None:
+    """237 R6: a reading that raises, or a platform with none, is None, never an error."""
+
+    def broken(*a, **k):
+        raise OSError("no sysctl here")
+
+    monkeypatch.setattr(factory.subprocess, "run", broken)
+    monkeypatch.setattr(factory.sys, "platform", "darwin")
+    assert factory.memory_pressure() is None
+    monkeypatch.setattr(factory.sys, "platform", "sunos5")
+    assert factory.memory_pressure() is None
+
+
+@pytest.mark.real_memory
+def test_this_machine_reads_without_an_error() -> None:
+    """237 R6: whatever this machine is, a reading is True, False or None."""
+    assert factory.memory_pressure() in (True, False, None)
+
+
+@pytest.mark.portable
+def test_a_test_never_reads_this_machines_memory() -> None:
+    """237: `conftest.py` stands in for every loaded script's reading unless a test is marked
+    `real_memory`, so the suite's own gates never wait on the machine it runs on."""
+    assert factory.memory_pressure() is None
+    assert factory.memory_pressure.__name__ == "<lambda>"

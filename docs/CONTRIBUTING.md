@@ -70,7 +70,7 @@ half-built script never blocks a stage; one that runs but is wrong is skipped wi
 ## The gate
 
 ```bash
-./check.sh                                    # ruff, the formatter check, pytest -n auto, claude plugin validate --strict
+./check.sh                                    # ruff, the formatter check, pytest -n "${SDLC_CPUS:-auto}", claude plugin validate --strict
 uv run --group dev pytest -q -n auto          # tests only, across the machine's cores
 uv run --group dev pytest tests/test_sdlc.py::test_name -q   # one test
 uv run --group dev ruff format .              # fix formatting
@@ -80,7 +80,11 @@ It's offline: GitHub is driven through a fake `gh` on `PATH` (`tests/conftest.py
 `tests/test_adoption.py` runs a change from `new` to `close` in a bare scratch repo through
 `uv run --script`, which is the test that the plugin works in a repo that isn't the one it came
 from. A run that collects no tests is a failure. The tests run in parallel (`pytest-xdist`), so
-none may depend on running alone or in order. `pyproject.toml` only gives the tests an
+none may depend on running alone or in order. `check.sh` runs as many workers as `SDLC_CPUS` when
+a gate gives it one (the factory's gate, `factory.py check`, `sdlc.py gate`: the machine's cores
+divided by `gate_jobs`), else one per core. No test reads this machine's memory pressure:
+`conftest.py` stands in a reading of none for every copy of the scripts a test module loaded,
+unless the test is marked `real_memory`. `pyproject.toml` only gives the tests an
 environment; the script declares its own dependencies inline, and the two lists are kept in step.
 
 The tests marked `browser` drive the board's page in Chromium through Playwright, which is in the

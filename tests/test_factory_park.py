@@ -514,3 +514,102 @@ def test_start_reports_the_park(tmp_path, capsys, monkeypatch) -> None:
     out = _run(capsys, factory.cmd_start, root, "008", "build")[1]
     assert out["parked"]["expired"] is True
     assert _parked(root).read_bytes() == before
+
+
+# ---------------------------------------------------------------- memory pressure (237 R7–R9)
+
+MEMORY_LINE = f"{NAME}: waiting for memory (the machine reports memory pressure)"
+
+
+def _readings(monkeypatch, *values) -> list[float]:
+    """Stand in `memory_pressure()` giving `values` in turn, the last for good; returns the times
+    each reading was taken."""
+    left, taken = list(values), []
+
+    def read():
+        taken.append(time.time())
+        value = left.pop(0) if len(left) > 1 else left[0]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr(factory, "memory_pressure", read)
+    return taken
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("reading", [None, OSError("no reading")], ids=["none", "raises"])
+def test_no_memory_reading_never_waits(tmp_path, capfd, monkeypatch, reading) -> None:
+    """237 R7: no reading, or one that raises, takes a free slot at once, says nothing about
+    memory, and waited nothing."""
+    root = _change(tmp_path)
+    _readings(monkeypatch, reading)
+    with factory.gate_slot(root, 1, NAME) as (slot, waited):
+        assert (slot, waited) == (0, 0.0)
+    assert "memory" not in capfd.readouterr().err
+
+
+def test_a_gate_waits_while_memory_is_short(tmp_path, capfd, monkeypatch) -> None:
+    """237 R8: under pressure a gate lets its free slot go, says why once, reads again every
+    `MEMORY_POLL`, and runs the check only once the reading clears; `Waited:` counts the wait."""
+    started = tmp_path / "started"
+    py = Path(factory.sys.executable).as_posix()
+    at = started.as_posix()
+    stamp = f"import time, pathlib; pathlib.Path(r'{at}').write_text(repr(time.time()))"
+    root = _busy_change(tmp_path, f'"{py}" -c "{stamp}"', park="")
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.2)
+    taken = _readings(monkeypatch, True, True, True, False)
+    capfd.readouterr()
+    code = factory.cmd_gate(root, "008")
+    got = capfd.readouterr()
+    out = json.loads(got.out)
+    assert code == 0 and out["verdict"] == "PASS", got
+    assert got.err.count(MEMORY_LINE) == 1, got.err
+    assert len(taken) == 4 and float(started.read_text()) >= taken[-1]
+    assert out["waited"] >= 0.5, out
+    assert "Waited: " in _gate_file(root).read_text(encoding="utf-8")
+    with factory.gate_slot(root, 1, "009-other") as (slot, _):
+        assert slot == 0, "the slot was let go after the gate"
+
+
+def test_a_memory_wait_past_its_bound_parks_on_memory(tmp_path, capfd, monkeypatch) -> None:
+    """237 R9: a memory wait still under pressure at `SLOT_WAIT` raises `MemoryWaitExpired`, a
+    `SlotWaitExpired`; a build round's gate parks on `memory`, recording no attempt, and a check
+    exits 1 naming memory."""
+    root = _busy_change(tmp_path, "true", park="")
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    _readings(monkeypatch, True)
+    _at(monkeypatch, T0)
+    with pytest.raises(factory.SlotWaitExpired) as e, factory.gate_slot(root, 1, NAME):
+        raise AssertionError("memory stayed short")
+    assert isinstance(e.value, factory.MemoryWaitExpired) and e.value.waited >= 0.3
+    capfd.readouterr()
+    code = factory.cmd_gate(root, "008")
+    out = json.loads(capfd.readouterr().out)
+    assert code == 1 and out["verdict"] == "BUSY", out
+    assert (out["parked"]["resource"], out["parked"]["holder"]) == ("memory", "other processes")
+    assert not _gate_file(root).exists() and _parked(root).is_file()
+    assert "RESOURCE: memory" in _parked(root).read_text(encoding="utf-8")
+    capfd.readouterr()
+    assert factory.cmd_check(root, "008") == 1
+    err = capfd.readouterr().err
+    assert "no memory came free in" in err and "so the check didn't run" in err, err
+    _readings(monkeypatch, False)
+    with factory.gate_slot(root, 1, "009-other") as (slot, _):
+        assert slot == 0, "a gate that gave up holds no slot"
+
+
+def test_a_landing_gate_past_its_memory_wait_names_memory(tmp_path, capfd, monkeypatch) -> None:
+    """237 R9: a landing's gate past its memory wait gives a `problem` naming memory and parks
+    nothing."""
+    root = _busy_change(tmp_path, "true", park="")
+    (root / ".sdlc" / "work" / NAME / "reviews" / "land-1").mkdir(parents=True)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.2)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    _readings(monkeypatch, True)
+    capfd.readouterr()
+    code = factory.cmd_gate(root, "008", True)
+    out = json.loads(capfd.readouterr().out)
+    assert code == 1 and "memory" in out["problem"], out
+    assert not _parked(root).exists()

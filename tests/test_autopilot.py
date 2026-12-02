@@ -1355,7 +1355,7 @@ MARKERS = (factory.AUTOPILOT_RUN_ENV, factory.landing.TRAIN_RUN_ENV)
 
 @pytest.mark.portable
 @pytest.mark.parametrize("given", [True, False], ids=["both-set", "neither-set"])
-def test_take_markers_moves_both_markers_out_of_the_env(monkeypatch, given) -> None:
+def test_take_markers_moves_both_markers_out_of_the_env(tmp_path, monkeypatch, given) -> None:
     """228 R3: `take_markers()`, `main()`'s first step, moves each loop's marker out of
     `os.environ` into `LOOP_MARKERS`, where `loop_marker()` and `loop_env()` still find it and
     `agent_env()` never does; with neither set it changes nothing."""
@@ -1375,7 +1375,31 @@ def test_take_markers_moves_both_markers_out_of_the_env(monkeypatch, given) -> N
     for name in MARKERS:
         assert factory.loop_marker(name) == f"{name}-value"
         assert factory.loop_env()[name] == f"{name}-value"
-        assert name not in factory.agent_env()
+        assert name not in factory.agent_env(tmp_path)
+
+
+@pytest.mark.portable
+def test_an_agent_session_gets_the_share(tmp_path, monkeypatch) -> None:
+    """237 R3: an agent session runs with `SDLC_CPUS` set to the share of the base branch's
+    `gate_jobs`, over any value already set, the loops' markers still left out."""
+    root = _change(tmp_path)
+    _on_main(root, "gate_jobs = 2\n")
+    monkeypatch.setattr(factory.os, "process_cpu_count", lambda: 18, raising=False)
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    monkeypatch.setenv(factory.landing.TRAIN_RUN_ENV, "held")
+    env = factory.agent_env(root)
+    assert env["SDLC_CPUS"] == "9" and factory.landing.TRAIN_RUN_ENV not in env
+    real, seen = factory.subprocess.run, []
+
+    def run(argv, *a, **k):
+        if argv[0] != "claude":
+            return real(argv, *a, **k)
+        seen.append(k.get("env"))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    factory._claude(["claude"], root)
+    assert seen and seen[-1]["SDLC_CPUS"] == "9", seen
 
 
 def test_an_agent_run_reads_the_closes_once(tmp_path, capsys, monkeypatch) -> None:

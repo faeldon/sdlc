@@ -203,7 +203,14 @@ spec.
   of 1 in use)`, and its wait is not in its `Seconds:`: each attempt records it apart, as
   `Waited:`, for the retrospective's gate figures. A gate waits at most `SLOT_WAIT` (an hour) for
   a slot: past it, it parks the change on `gate slot` (below), and a `check` exits 1. A gate run
-  by hand (`sdlc.py gate`) shares the same slots, waiting at most 30 minutes for one.
+  by hand (`sdlc.py gate`) shares the same slots, waiting at most 30 minutes for one. Each check,
+  each landing build and each agent session runs with `SDLC_CPUS`, its share of the machine: the
+  usable cores divided by `gate_jobs`, at least 1, which a check may read (`pytest -n
+  "${SDLC_CPUS:-auto}"`, `make -j`, `--jobs`) or ignore. A gate also waits out memory pressure
+  before it takes a free slot, printing `NNN-slug: waiting for memory (the machine reports memory
+  pressure)` once, on the same `SLOT_WAIT` clock, which `Waited:` counts: past it, a build round's
+  gate parks on `memory` and a landing's stops the train naming memory. A machine with no reading
+  never waits. `docs/REFERENCE.md`, *The machine's share*.
 - **Parked on a host resource, with a deadline.** A host whose check needs something one change
   at a time may use (a shared deployment, a database object) can say so: set `[park] exit` on the
   base branch, and have the check exit with that code, printing any of `SDLC-BUSY-RESOURCE:`,
@@ -489,7 +496,8 @@ mode = "auto"                              # the permission mode agent sessions 
                                            # the base branch; one of acceptEdits, auto,
                                            # bypassPermissions, manual, dontAsk, plan
 gate_jobs = 1                              # the most gates running at once across every
-                                           # worktree, read from the base branch
+                                           # worktree, read from the base branch; each check
+                                           # and agent gets cores / gate_jobs in SDLC_CPUS
 
 [park]                                     # a host resource the check waits on, read from the
                                            # base branch

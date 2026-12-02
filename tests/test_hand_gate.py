@@ -15,9 +15,11 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
+from factory_helpers import PRESSURE_SAMPLES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -908,3 +910,125 @@ def test_a_hand_gate_record_forged_while_it_ran_is_never_appended_to(repo, capsy
     code, out = _gate(repo, capsys)
     assert code == 1 and "build/gate.md isn't a record the script wrote" in out["refusals"][0]
     assert record.read_text(encoding="utf-8") == forged and _ledger_rows(repo) == rows
+
+
+# ---------------------------------------------------------- the machine's share (237)
+
+
+def _cores(monkeypatch, count: int | None) -> None:
+    """Stand in `count` usable cores, whichever way the running Python would count them."""
+    monkeypatch.setattr(os, "process_cpu_count", lambda: count, raising=False)
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: count)
+
+
+@pytest.mark.parametrize("factory_on", [True, False], ids=["factory", "no-factory"])
+def test_the_hand_gate_gives_its_check_the_share(repo, capsys, monkeypatch, tmp_path, factory_on):
+    """237 R4: the hand gate's check runs with `SDLC_CPUS`: the share of the base branch's
+    `gate_jobs` while the factory is enabled, every usable core without it."""
+    if factory_on:
+        _factory_on(monkeypatch)
+    _on_main(repo, "gate_jobs = 2\n")
+    seen = tmp_path / "cpus"
+    _base_check(repo, f'printf %s "$SDLC_CPUS" > "{seen.as_posix()}"')
+    _cores(monkeypatch, 18)
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    code, out = _gate(repo, capsys)
+    assert code == 0, out
+    assert seen.read_text(encoding="utf-8") == ("9" if factory_on else "18")
+
+
+@pytest.mark.portable
+def test_the_share_copies_are_the_factorys(monkeypatch) -> None:
+    """237 R5: the variable's name, and the share for the same cores and jobs."""
+    assert sdlc.SDLC_CPUS == factory.SDLC_CPUS == "SDLC_CPUS"
+    for cores in (None, 1, 3, 18, 64):
+        _cores(monkeypatch, cores)
+        for jobs in (1, 2, 3, 4, 100):
+            assert sdlc.cpu_share(jobs) == factory.cpu_share(jobs), (cores, jobs)
+    monkeypatch.delattr(os, "process_cpu_count", raising=False)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False)
+    assert sdlc.cpu_share(2) == factory.cpu_share(2) == 2
+
+
+# ---------------------------------------------------------- memory pressure (237 R10, R11)
+
+HAND_MEMORY_LINE = f"{NAME}: waiting for memory (the machine reports memory pressure), up to "
+
+
+def _readings(monkeypatch, *values) -> list[float]:
+    """Stand in sdlc's `memory_pressure()` giving `values` in turn, the last for good; returns
+    the times each reading was taken."""
+    left, taken = list(values), []
+
+    def read():
+        taken.append(time.time())
+        return left.pop(0) if len(left) > 1 else left[0]
+
+    monkeypatch.setattr(sdlc, "memory_pressure", read)
+    return taken
+
+
+@pytest.mark.parametrize("factory_on", [True, False], ids=["factory", "no-factory"])
+def test_a_hand_gate_waits_while_memory_is_short(repo, capsys, monkeypatch, tmp_path, factory_on):
+    """237 R10: with the factory, under pressure the hand gate says why once, naming its limit,
+    and runs the check only once the reading clears; without it, it takes no slot and reads no
+    memory, as before."""
+    if factory_on:
+        _factory_on(monkeypatch)
+    _on_main(repo, "gate_jobs = 1\n")
+    started = tmp_path / "started"
+    _stamp_check(repo, started)
+    monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.2)
+    taken = _readings(monkeypatch, True, True, True, False)
+    capsys.readouterr()
+    code = sdlc.cmd_gate(repo, "008")
+    got = capsys.readouterr()
+    out = json.loads(got.out)
+    assert code == 0 and out["verdict"] == "PASS", got
+    if not factory_on:
+        assert not taken and "waiting" not in got.err and out["waited"] == 0.0, got
+        return
+    assert got.err.count(HAND_MEMORY_LINE + "30 minutes") == 1, got.err
+    assert len(taken) == 4 and float(started.read_text()) >= taken[-1]
+    assert out["waited"] >= 0.5, out
+
+
+def test_a_hand_gate_past_its_memory_wait_refuses(repo, capsys, monkeypatch, tmp_path) -> None:
+    """237 R10: still short of memory at `SLOT_WAIT`, the hand gate refuses, runs nothing, and
+    leaves the record untouched."""
+    _factory_on(monkeypatch)
+    _on_main(repo, "gate_jobs = 1\n")
+    stamp = tmp_path / "ran"
+    _base_check(repo, f'touch "{stamp.as_posix()}"')
+    monkeypatch.setattr(sdlc, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.05)
+    _readings(monkeypatch, True)
+    capsys.readouterr()
+    code, out = _gate(repo, capsys)
+    assert code == 1, out
+    why = out["refusals"][0]
+    assert why.startswith("the machine stayed short of memory for 0.3 seconds"), why
+    assert why.endswith("nothing was judged, run it again"), why
+    assert not stamp.exists() and not (_folder(repo) / sdlc.factory_records.HAND_GATE).exists()
+    assert issubclass(sdlc.MemoryTimeout, sdlc.SlotTimeout)
+
+
+@pytest.mark.portable
+def test_the_memory_copies_are_the_factorys() -> None:
+    """237 R11: sdlc's reading agrees with the factory's on every sample, and the poll and the
+    thresholds are the same."""
+    for system, text, pressure in PRESSURE_SAMPLES:
+        got = sdlc.pressure_of(system, text)
+        assert got is factory.pressure_of(system, text) is pressure, (system, text)
+    for name in ("MEMORY_POLL", "MEMORY_PSI", "MEMORY_FREE", "MEMORY_LOAD", "MACOS_PRESSURE"):
+        assert getattr(sdlc, name) == getattr(factory, name), name
+
+
+@pytest.mark.portable
+def test_check_sh_takes_the_share() -> None:
+    """237 R13: this repo's check runs pytest across the share a gate gives it, and across every
+    core when run by hand."""
+    text = (ROOT / "check.sh").read_text(encoding="utf-8")
+    line = 'uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}"'
+    assert any(row.strip() == line for row in text.splitlines()), text
