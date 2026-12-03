@@ -671,3 +671,15 @@ Theme: robustness
 Priority: high
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-2] [bug] 237's memory wait stalls the gates the test suite starts as subprocesses
+
+The `no_memory_reading` fixture in `tests/conftest.py` stubs `memory_pressure()` only in the test process. A gate the suite starts as a subprocess (`train --run`, `autopilot --run`, two gates sharing one slot) reads the machine's real pressure and waits for it to drop, for up to `SLOT_WAIT`. Under pressure, `./check.sh` takes 21 minutes and fails 4 tests, and a failed test leaves its `train --run` and blocking `gate.py` running with nothing to stop them. No gate a test starts should read this machine's memory, in or out of process, unless the test is marked `real_memory`. How to see it: with `kern.memorystatus_vm_pressure_level` >= 2, run `./check.sh`. Seen 2026-12-04 in 238's round-1 gate (`pytest -n 18`):
+- `test_two_gates_with_a_limit_of_one_run_one_after_the_other[1]`, `[2]`
+- `test_a_train_run_killed_at_its_gate_resumes` (gate never started in 120s)
+- `test_autopilot_run_lands_a_seed_through_real_subprocesses` (`autopilot --run` timed out after 600s)
+
+Severity: high
+Paths: tests/conftest.py, plugins/factory/scripts/factory.py, scripts/sdlc.py
+Introduced by: 237-share-the-machine
+Theme: tests
