@@ -641,3 +641,50 @@ Fix: split a subject on commas outside `{…}` and `(…)`, expand a `{a,b}` bra
 Severity: med
 Paths: plugins/factory/scripts/landing.py, plugins/factory/agents/approver.md
 Origin: host
+
+## [2026-12-04-1] [idea] Evidence from the agent session's transcript, not the agent's own copy of it
+
+Today a builder or behaviour check runs commands with the Bash tool, then copies each one into its
+reply's `## Evidence` by hand (`$ <command>`, its output, `exit: <n>`), and `read_evidence()`
+parses that prose with `EXIT_RE`. So the evidence is a transcription, by the agent being checked,
+of what Claude Code's transcript already records exactly: each Bash `tool_use` with its command, and
+its `tool_result` with stdout, stderr and `is_error` ("Exit code N") on a failure.
+
+That shape fails both ways:
+- **False stops.** A run stops on the reply's format, not on a failure: 039, 123, 196, 215 and 232
+  each widened the grammar or the prompts for one more shape (a read without its exit, headings in
+  output, a missing exit, a note after the code), and it keeps coming. A loop that prints
+  `check 1 exit: 0` per run, or `ignored exit: 0` after a quiet command, stops a build whose checks
+  all passed: seen twice in one run, in two consecutive rounds.
+- **False confidence.** An `exit: 0` that nobody ran passes, since the parser checks format, not
+  truth: a line typed into a report by hand to get past such a stop was accepted.
+
+And the evidence mend can't help: `prompts/mend.md`'s `evidence` part is one fixed sentence that
+names neither the command nor the rule it broke (the `confirm` and `arbitrate` parts pass
+`${problems}`), so the builder, seeing `exit: 0` on every line, rewrites the loop the same way, and
+the one mend a round allows becomes a stop.
+
+What it should do:
+- **The script writes the evidence.** After each agent run, `factory.py` reads that session's
+  transcript (its id is already in `runs/<agent>.sessions`; transcripts are already read for
+  `Sdlc-Calls:` and `_environment_run()`) and writes `build/round-<N>.evidence.md`: each Bash call's
+  command, its output's tail and its real exit, vouched for in the records ledger like a gate
+  file, so no agent or person writes a line of it.
+- **The agent cites; it doesn't transcribe.** Its reply names the commands its claims rest on; the
+  script checks each against the record. A stop says what is actually wrong: the cited command's
+  last run exited 1, or the session never ran it.
+- **Every stop and mend names the exact command and the rule it broke**, since a citation can miss
+  too.
+- **First slice, shippable alone:** the `evidence` mend passes `${problems}`, as `confirm` and
+  `arbitrate` do.
+- Keep today's parser as the fallback when a transcript is missing or won't read: the transcript
+  shape is Claude Code's, not a published API, so read it in one function, tested on kept
+  transcripts.
+
+It removes the `## Evidence` grammar, `EXIT_RE` and `sdlc.py`'s `EVIDENCE_EXIT_RE` (one rule, not
+two copies that drift), the evidence wording in every agent's prompt, and most evidence mends.
+Supersedes 2026-11-22-35 and 2026-11-22-36, retired with it.
+Theme: robustness
+Priority: high
+Origin: host
+Raised 2026-12-04.
