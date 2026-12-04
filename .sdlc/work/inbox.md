@@ -818,3 +818,55 @@ Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
 Theme: factory
 Origin: host
+
+## [2026-12-04-43] [bug] Autopilot leaves a held change at stage: build when its run ends
+
+Autopilot holds a change that touches the code it runs or a guarded path (`hold_causes()`, `plugins/factory/scripts/autopilot.py`), but leaves it at `stage: build` even once its `decision.md` reads READY. When the run ends, nothing hands it back to `stage: test`, so `/sdlc-factory:land`'s `land-check` (which takes only `stage: test` changes) never sees it, and `status` lists it under Building. On 2026-12-04, run 20261204T074031Z held 250, 251 and 252, each with a READY decision and `verdicts` reading `done`; the landing couldn't take them until the supervisor ran `factory.py stage <NNN> test` by hand for each. Fix: when autopilot holds a change whose `verdicts` reads `done`, hand it back to `stage: test` (as a supervisor's Step 3 does), so the held change is ready to land; or have the run's end do it for every held change.
+
+Severity: med
+Paths: plugins/factory/scripts/autopilot.py
+Introduced by: 216-autopilot
+Theme: factory
+
+## [2026-12-04-44] [bug] A cited command piped into another reads the pipe's last stage's exit, so its own pass or fail can't be told
+
+`evidence_problems()` (`plugins/factory/scripts/factory.py`) judges a cited command by its exit in the session's record. A builder that runs `uv run pytest … 2>&1 | tail -3` and cites the `pytest` part gets `tail`'s exit, which is 0 whatever pytest did, so the check refuses it ("it ran only as part of `…`, whose exit doesn't tell for it: run it on its own"), costing the run its one mend. Seen on 261-build-from-a-seed's round 1 on 2026-12-04. Fix: tell the builder and resolver to run a cited check unpiped (or with `set -o pipefail`), and have the refusal say so; or read the pipeline's status when the record holds it. Change 263 lists this as an open question.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md, plugins/factory/agents/resolver.md
+Introduced by: 249-cited-part-of-a-command
+Theme: factory
+
+## [2026-12-04-45] [bug] Ship's skill cases hit the environment the same way on two different changes
+
+On 2026-12-04, `factory.py cases` for 251-ship-rereview-reads-fixes and for 254-stopped-run-assumed-decisions each ran ship's three cases: `ship-behaviour` passed on both, and `ship` and `ship-open-finding` both came back `environment` with the same graders failing: `asks-script` ("Bash called 0x") and `asks-the-question` ("pattern not found in last_message"). Two changes to different parts of ship landing on identical "environment" results suggests either the sandbox no longer lets ship's flow reach its first command, or a real regression in ship that the case classes as the environment. Either way a paid run that can't tell the two apart is weak evidence at the landing. Traces: `.sdlc/reports/cases-2026-12-04-6/` and `-7/`. Fix: find which it is; if the sandbox, fix the case's scaffold so `ship` runs; if ship, file the regression.
+
+Severity: med
+Paths: evals/ship/case.yaml, evals/ship/scaffold.sh, evals/ship-open-finding, skills/ship/SKILL.md
+Theme: factory
+
+## [2026-12-04-46] [bug] split_draft misreads a fence inside a spec draft's notes
+
+`split_draft()` (`plugins/factory/scripts/factory.py`) splits the spec-writer's reply into the draft, its questions and any preamble. When the draft's notes or questions hold a fenced block, the split lands in the wrong place, so the draft or its questions come back cut or merged. Seen on 240-spec-failure-metrics and 246-own-files-and-readable-escalations; each needed `agent --task spec --recheck` to get a usable draft. Fix: track fences while splitting, so a ` ``` ` line inside a section never ends it, and test a reply whose notes hold a fenced block.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py
+Introduced by: 105-factory-run-records
+Theme: factory
+
+## [2026-12-04-47] [bug] A transient git index.lock during a train's commit is recorded as a refusal the loop won't retry
+
+When a landing train's `commit` step meets a transient `index.lock` held by another git process, `land` fails and the train records it as a refusal (`_land_refused()`, `plugins/factory/scripts/landing.py`): a stop whose next step is `eject`, which the loop never retries. Seen on 248's landing: the only way on was `train --stop` and a fresh landing. Fix: tell a lock git reports (`index.lock` / "Another git process") from a real refusal, and retry that step after a short wait, a bounded number of times, before calling it a refusal.
+
+Severity: low
+Paths: plugins/factory/scripts/landing.py
+Theme: factory
+
+## [2026-12-04-48] [bug] The landing's own landing.py and the change's own sdlc.py can disagree on ship's arguments
+
+A landing runs `main`'s `landing.py`, which calls the change's own `sdlc.py ship` in this repo (`_own_script()`). When a change alters what `ship` requires (as 246 did: an unclaimed untracked file now refuses without `--add`/`--leave`), `main`'s `landing.py` passes the old arguments and the change's new `ship` refuses its own landing. 246's factory landing stopped this way and had to be shipped by hand. Fix: let the landing read what arguments the change's `ship` needs (or have `ship` accept the landing's old form for one release), or run the change's own `landing.py` too, so the two always agree.
+
+Severity: low
+Paths: plugins/factory/scripts/landing.py, scripts/sdlc.py, scripts/closing.py
+Introduced by: 015-own-script-handoff
+Theme: factory
