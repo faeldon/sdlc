@@ -6273,7 +6273,8 @@ FRESH_SKIPPED = "Fresh review: skipped, the factory's rounds stand in"
 UNDONE_RE = re.compile(r"^\s*- UNDONE:\s*(.+?)\s+→\s+(seed|dropped|bug):\s*(.+?)\s*$")
 BUG_PROPOSAL_RE = re.compile(r"^([^\s:]+):\s*(.*?):\s+(.+)$")
 PREEXISTING_ITEM = "pre-existing:"
-RECOVER_RE = re.compile(r"^\s*- RECOVER:\s*(.+?):\s+(.+?)\s*$")
+# An item's way back may be its indented lines alone (`- RECOVER: <path>:`, its steps below).
+RECOVER_RE = re.compile(r"^\s*- RECOVER:\s*(.+?):(?:\s+(.+?))?\s*$")
 # A notes.md item a landing (or ship) gave its disposition, as `land_message()` reads it back.
 # An unticked note, as `sdlc.py`'s `OPEN_ITEM_RE` reads one.
 OPEN_NOTE_RE = re.compile(r"^\s*[-*] \[ \] (.+?)\s*$")

@@ -135,6 +135,10 @@ even a sentence of your own. Then:
   with no line is carried as a seed titled by its own text, never dropped or filed as a bug.
 - **How to recover**, when the prompt names irreversible paths the diff touches: one line per path
   or group, `- RECOVER: <path or glob>: <the way back>`, the command that reverses it or
-  `fix forward:` and what the follow-up change would do. Start from `plan.md`'s Rollback, checked
-  against the paths actually touched. It goes into the commit as `How to recover:`; a path with no
-  line keeps the change out of the landing, for `/sdlc:ship`.
+  `fix forward:` and what the follow-up change would do. The subject is a path, a directory ending
+  in `/`, a glob, a comma-separated list of them, or a brace list (`skills/{intent,spec}/SKILL.md`);
+  a `(…)` note after one is ignored. A way back that takes steps ends its line with a colon and
+  gives them as a list indented under it, each step on its own line; every indented line is shown
+  and committed with the item. Start from `plan.md`'s Rollback, checked against the paths actually
+  touched. It goes into the commit as `How to recover:`; a path with no item, or an item whose
+  subject covers none of the paths, keeps the change out of the landing, for `/sdlc:ship`.

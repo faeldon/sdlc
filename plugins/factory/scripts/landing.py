@@ -265,10 +265,10 @@ def _preflight(folder: Path, worktree: Path) -> tuple[dict | None, str]:
 def read_proposals(folder: Path) -> tuple[dict[str, tuple], list[tuple[str, str]]]:
     """What the approver proposed in `decision.md`: each undone item's disposition by its exact
     text, as (`seed`, title), (`dropped`, reason) or (`bug`, severity, paths, title), a bug line
-    that doesn't read as one with no severity and no paths, and each `- RECOVER:` line as (the
-    path or group it covers, the way back)."""
+    that doesn't read as one with no severity and no paths, and each `- RECOVER:` item as (the
+    path or group it covers, the way back with the lines under it, `read_recover()`)."""
     path = folder / "decision.md"
-    undone, recover = {}, []
+    undone = {}
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         if (m := factory.UNDONE_RE.match(line)) and m.group(2) == "bug":
             b = factory.BUG_PROPOSAL_RE.match(m.group(3))
@@ -278,9 +278,58 @@ def read_proposals(folder: Path) -> tuple[dict[str, tuple], list[tuple[str, str]
             )
         elif m:
             undone.setdefault(m.group(1), (m.group(2), m.group(3)))
-        elif m := factory.RECOVER_RE.match(line):
-            recover.append((m.group(1), m.group(2)))
-    return undone, recover
+    return undone, read_recover(folder)[0]
+
+
+RECOVER_START = re.compile(r"^\s*- RECOVER:")
+
+
+def read_recover(folder: Path) -> tuple[list[tuple[str, str]], list[str]]:
+    """`decision.md`'s `- RECOVER:` items, each as (its subject, its way back), and the lines
+    starting `- RECOVER:` that don't read as one, verbatim. An item is its line and every line
+    under it indented deeper, up to the first that isn't (blank lines between them skipped, and
+    another `- RECOVER:` or `- UNDONE:` line never one of them): those lines follow the first
+    line's way back, each on its own line, dedented and indented two spaces, so a numbered list of
+    steps is shown and committed whole. An item with no way back on its line or under it doesn't
+    read. Read by the landing's `recover`, its preview and the commit's `How to recover:`."""
+    path = folder / "decision.md"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    items, unread, i = [], [], 0
+    while i < len(lines):
+        line, i = lines[i], i + 1
+        if not RECOVER_START.match(line):
+            continue
+        indent, under, j = len(line) - len(line.lstrip()), [], i
+        while j < len(lines):
+            nxt = lines[j]
+            if not nxt.strip():
+                j += 1
+                continue
+            if len(nxt) - len(nxt.lstrip()) <= indent or RECOVER_START.match(nxt):
+                break
+            if factory.UNDONE_RE.match(nxt):
+                break
+            under.append(nxt.rstrip())
+            i = j = j + 1
+        m = factory.RECOVER_RE.match(line)
+        first = (m.group(2) or "") if m else ""
+        if not m or not (first or under):
+            unread.append(line.strip())
+            continue
+        cut = min(len(u) - len(u.lstrip()) for u in under) if under else 0
+        items.append((m.group(1), "\n".join([first, *(f"  {u[cut:]}" for u in under)])))
+    return items, unread
+
+
+def recover_unread(folder: Path) -> list[str]:
+    """The `- RECOVER:` lines in `decision.md` that don't read as an item (`read_recover()`)."""
+    return read_recover(folder)[1]
+
+
+def recover_item(subject: str, way: str) -> str:
+    """A `- RECOVER:` item as the landing shows and commits it: `<subject>: <way back>`, its
+    steps on the lines after."""
+    return subject + (":" if way.startswith("\n") else ": ") + way
 
 
 def bad_bugs(undone: list[dict], words: list[str]) -> list[str]:
@@ -312,11 +361,58 @@ def severity_words(worktree: Path) -> tuple[list[str] | None, str]:
     return (words, "") if isinstance(words, list) else (None, said)
 
 
+def recover_subjects(subject: str) -> list[str] | None:
+    """The paths and patterns a `- RECOVER:` item's subject names: split on the commas outside
+    `{…}` and `(…)`, each piece's trailing `(…)` note dropped and its backticks stripped, and a
+    `{a,b}` brace list expanded to each path it names. None when a bracket doesn't balance, so
+    the subject covers nothing and the refusal quotes it (`covering_none()`)."""
+    pieces, depth, start = [], 0, 0
+    for i, ch in enumerate(subject):
+        depth += 1 if ch in "{(" else -1 if ch in "})" else 0
+        if depth < 0:
+            return None
+        if ch == "," and not depth:
+            pieces.append(subject[start:i])
+            start = i + 1
+    if depth:
+        return None
+    pieces.append(subject[start:])
+    out = []
+    for piece in pieces:
+        piece = piece.strip()
+        if piece.endswith(")") and "(" in piece:
+            piece = piece[: piece.rfind("(")].strip()  # balanced: the last `(` opens the note
+        piece = piece.strip("`").strip()
+        if not piece:
+            continue
+        todo = [piece]
+        while todo:
+            p = todo.pop(0)
+            m = re.search(r"\{([^{}]*)\}", p)
+            if m is None:
+                out.append(p)
+            else:
+                todo += [p[: m.start()] + alt + p[m.end() :] for alt in m.group(1).split(",")]
+    return out
+
+
+def _covers(paths: list[str], named: list[str]) -> list[str]:
+    return [p for p in paths if p in named or factory.risk_paths([p], named)]
+
+
 def unrecovered(paths: list[str], recover: list[tuple[str, str]]) -> list[str]:
-    """The irreversible `paths` no `- RECOVER:` line covers: one names it, or a pattern of it (a
-    directory ending in `/`, or a glob), alone or in a comma-separated list."""
-    named = [s.strip().strip("`") for subject, _ in recover for s in subject.split(",")]
-    return [p for p in paths if p not in named and not factory.risk_paths([p], named)]
+    """The irreversible `paths` no `- RECOVER:` item covers: one names it, or a pattern of it (a
+    directory ending in `/`, or a glob), alone, in a comma-separated list, in a `{a,b}` brace list
+    or followed by a `(…)` note (`recover_subjects()`)."""
+    named = [n for subject, _ in recover for n in recover_subjects(subject) or []]
+    covered = set(_covers(paths, named))
+    return [p for p in paths if p not in covered]
+
+
+def covering_none(paths: list[str], recover: list[tuple[str, str]]) -> list[str]:
+    """The subjects of the `- RECOVER:` items that cover none of `paths`, as the approver wrote
+    them: what the refusal quotes when a path is left uncovered."""
+    return [s for s, _ in recover if not _covers(paths, recover_subjects(s) or [])]
 
 
 def note_items(folder: Path) -> dict[int, str]:
@@ -399,7 +495,7 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
                     if d["open"] and d["kind"] == "default"],
         "settled": [{"id": d["id"], "text": d["text"], "reason": d["settled"]} for d in ledger
                     if d["settled"]],
-        "recover": [f"{subject}: {way}" for subject, way in recover],
+        "recover": [recover_item(subject, way) for subject, way in recover],
         "nits": nits,
         "escalations": escalation_lines(root or folder.parents[2], folder, ledger),
     }  # fmt: skip
@@ -463,7 +559,7 @@ def land_shown(batch: list[dict]) -> str:
     to file, by their `shown` line, and for an escalation how each of its reasons was cleared."""
 
     def listed(head: str, items: list[str]) -> list[str]:
-        return [f"  {head}:", *(f"  - {i}" for i in items)] if items else []
+        return [f"  {head}:", *(f"  - {i}".replace("\n", "\n  ") for i in items)] if items else []
 
     blocks = []
     for c in batch:
@@ -583,11 +679,25 @@ def land_signals(
         add("sensitive", f"touches sensitive paths: {', '.join(risk['sensitive'][:5])}")
     if risk.get("irreversible"):
         add("irreversible", f"touches irreversible paths: {', '.join(risk['irreversible'][:5])}")
-        missing = unrecovered(risk["irreversible"], read_proposals(folder)[1])
-        if missing:
+        recover = read_proposals(folder)[1]
+        missing = unrecovered(risk["irreversible"], recover)
+        unread = recover_unread(folder)
+        excluded += [
+            f"decision.md's `{line}` doesn't read as `- RECOVER: <path or glob>: <the way back>`, "
+            "its steps indented under it: ship it by hand"
+            for line in unread
+        ]
+        quoted = covering_none(risk["irreversible"], recover)
+        if missing and quoted:
             excluded.append(
-                f"decision.md proposes no How to recover for {', '.join(missing[:5])}: "
-                "ship it by hand"
+                "decision.md's "
+                + ", ".join(f"`- RECOVER: {s}:`" for s in quoted)
+                + f" covers none of the irreversible paths, leaving {len(missing)} with no How to "
+                f"recover: {', '.join(missing)}: ship it by hand"
+            )
+        elif missing:
+            excluded.append(
+                f"decision.md proposes no How to recover for {', '.join(missing)}: ship it by hand"
             )
     parts = land_parts(folder, pre, worktree, cfg)
     undone = parts["undone"]
@@ -1127,7 +1237,7 @@ def land_message(
                              else []) if (m := factory.TICKED_RE.match(line))]  # fmt: skip
     carried = [f"- {m.group(1)} → {m.group(3)}" for m in ticked if m.group(2) == "seed"]
     dropped = [f"- {m.group(1)}: {m.group(3)}" for m in ticked if m.group(2) == "dropped"]
-    recover = [f"- {subject}: {way}" for subject, way in read_proposals(folder)[1]]
+    recover = [f"- {recover_item(subject, way)}" for subject, way in read_proposals(folder)[1]]
     retired = [f"- {n}: taken in by {folder.name}" for n in nits]
     for head, lines in (("Retired nits:", retired), ("Carried forward:", carried),
                         ("Dropped:", dropped), ("How to recover:", recover)):  # fmt: skip

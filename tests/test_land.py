@@ -1844,6 +1844,114 @@ def test_the_approver_proposes_dispositions_and_recovery(tmp_path, capsys) -> No
     assert _git(tree, "log", "-1", "--format=%s") == "config", "nothing committed"
 
 
+STEPS = (
+    "DECISION: READY\n\n- IMPACT: minor — x\n"
+    "- RECOVER: deploy/: as the admin role, typed by the person:\n"
+    "  1. Open the console.\n\n"
+    "  2. Run `undo`.\n"
+    "     It takes a minute.\n"
+    "  3. Check the log.\n"
+    "- RECOVER: secrets/:\n"
+    "    1. Rotate the key.\n"
+    "- RECOVER: db/: fix forward: drop it\n"
+    "\nFine.\n"
+)
+
+
+def test_a_recover_item_keeps_the_steps_under_it(tmp_path) -> None:
+    """242 (2026-12-04-3): an item's indented lines are part of it, in `recover`, the landing's
+    preview and the commit's `How to recover:`, never its first line alone."""
+    folder = tmp_path / ".sdlc" / "work" / "008-reopen-drafts"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        "---\nid: 008\n---\n\n# 008 — Reopen drafts\n\n## Problem\n\nIt can't.\n", encoding="utf-8"
+    )
+    (folder / "decision.md").write_text(STEPS, encoding="utf-8")
+    recover = factory.landing.land_parts(folder, {})["recover"]
+    assert recover == [
+        "deploy/: as the admin role, typed by the person:\n  1. Open the console.\n"
+        "  2. Run `undo`.\n     It takes a minute.\n  3. Check the log.",
+        "secrets/:\n  1. Rotate the key.",
+        "db/: fix forward: drop it",
+    ]
+    assert factory.landing.recover_unread(folder) == []
+    message = factory.landing.land_message(tmp_path, folder, "person", False)
+    assert (
+        "How to recover:\n- deploy/: as the admin role, typed by the person:\n"
+        "  1. Open the console.\n  2. Run `undo`.\n     It takes a minute.\n  3. Check the log.\n"
+        "- secrets/:\n  1. Rotate the key.\n- db/: fix forward: drop it\n\n"
+    ) in message
+    shown = factory.landing.land_shown([_entry("008-reopen-drafts", recover=recover)])
+    assert shown.endswith(
+        "  How to recover:\n  - deploy/: as the admin role, typed by the person:\n"
+        "    1. Open the console.\n    2. Run `undo`.\n       It takes a minute.\n"
+        "    3. Check the log.\n  - secrets/:\n    1. Rotate the key.\n"
+        "  - db/: fix forward: drop it"
+    ), shown
+
+
+def test_a_recover_subject_covers_the_paths_its_brace_list_or_glob_names() -> None:
+    """242 (2026-11-23-1): a brace list and a glob with a note after it each cover the paths they
+    name, as a plain comma list does; a subject whose brackets don't balance covers nothing."""
+    L = factory.landing
+    assert L.recover_subjects("skills/{intent,spec,plan}/SKILL.md") == [
+        "skills/intent/SKILL.md", "skills/spec/SKILL.md", "skills/plan/SKILL.md"
+    ]  # fmt: skip
+    assert L.recover_subjects("`a/{b,c}/{d,e}.md`") == [
+        "a/b/d.md",
+        "a/b/e.md",
+        "a/c/d.md",
+        "a/c/e.md",
+    ]
+    assert L.recover_subjects("`agents/*.md` (builder, approver, …), b.md") == [
+        "agents/*.md",
+        "b.md",
+    ]
+    assert L.recover_subjects("a.md, `b.md`") == ["a.md", "b.md"]
+    assert L.recover_subjects("skills/{intent,spec/SKILL.md") is None
+    paths = ["skills/intent/SKILL.md", "skills/spec/SKILL.md", "skills/plan/SKILL.md",
+             "agents/builder.md", "a.md", "b.md", "skills/ship/SKILL.md"]  # fmt: skip
+    recover = [
+        ("skills/{intent,spec,plan}/SKILL.md", "fix forward"),
+        ("skills/*/SKILL.md (build, intent, …)", "fix forward"),
+        ("agents/*.md (builder, approver)", "fix forward"),
+        ("a.md, `b.md`", "fix forward"),
+    ]
+    assert L.unrecovered(paths, recover) == []
+    assert L.unrecovered(paths, recover[:1] + recover[2:]) == ["skills/ship/SKILL.md"]
+    assert L.covering_none(paths, [("skills/{a,b/SKILL.md", "x"), ("a.md", "y")]) == [
+        "skills/{a,b/SKILL.md"
+    ]
+
+
+@needs_uv
+def test_a_recover_item_the_script_cant_read_is_quoted(tmp_path, capsys) -> None:
+    """242: a `- RECOVER:` line that doesn't read refuses the change quoting it, and a path left
+    uncovered by a subject that covers nothing quotes that subject, beside every uncovered path."""
+    root = _repo(tmp_path)
+    _config(root, '[review]\nirreversible = ["deploy/"]\n')
+    tree = _ready(root, "deployed", "deployed's one")
+    folder = _folder(tree)
+    (tree / "deploy").mkdir()
+    for name in ("a.sh", "b.sh", "c.sh", "d.sh", "e.sh", "f.sh"):
+        (tree / "deploy" / name).write_text("echo hi\n", encoding="utf-8")
+    decision = (folder / "decision.md").read_text(encoding="utf-8")
+
+    def excluded(lines: str) -> str:
+        (folder / "decision.md").write_text(decision + lines, encoding="utf-8")
+        _, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+        assert batch["batch"] == [], batch
+        return " | ".join(batch["excluded"][0]["excluded"])
+
+    said = excluded("- RECOVER: deploy/{a,b,c,d,e,f}.sh: fix forward: x\n- RECOVER: deploy/\n")
+    assert "`- RECOVER: deploy/`" in said and "no How to recover" not in said, said
+    said = excluded("- RECOVER: deploy/{a,b.sh: fix forward: x\n")
+    assert "`- RECOVER: deploy/{a,b.sh:` covers none of the irreversible paths" in said, said
+    assert "deploy/a.sh, deploy/b.sh, deploy/c.sh, deploy/d.sh, deploy/e.sh, deploy/f.sh" in said
+    said = excluded("- RECOVER: deploy/{a,b,c,d,e}.sh: fix forward: x\n")
+    assert said == "decision.md proposes no How to recover for deploy/f.sh: ship it by hand", said
+
+
 PRE = "pre-existing: README.md:2: the second line says two, and nothing reads it"
 BUG = f"- UNDONE: {PRE} → bug: med: README.md, docs/a.md: The second line is never read\n"
 
