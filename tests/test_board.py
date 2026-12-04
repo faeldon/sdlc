@@ -1781,8 +1781,19 @@ def test_an_answered_escalation_is_ready_to_ship(repo) -> None:
         "## Reconsider the approach\n\nThe store is wrong.\n",
     )
     card = _cards(repo)["040-esc-done"]
-    assert (card["column"], card["needs"]) == ("needs-you", ["reconsider the approach"])
-    assert card["answered"] is False
+    assert card["column"] == "needs-you" and card["answered"] is False
+    assert card["needs"] == ["reconsider the approach", "read the escalation"], "not filed yet"
+    # 262: filed as a look, it is asked; acknowledged, it leaves Needs you.
+    look = "reconsider the approach — The store is wrong."
+    _write(folder / "decisions.md", TICKED + f"- [ ] D3 (approver round 1, look): {look}\n")
+    card = _cards(repo)["040-esc-done"]
+    assert card["needs"] == ["reconsider the approach", "acknowledge D3"]
+    _write(
+        folder / "decisions.md",
+        TICKED + f"- [x] D3 (approver round 1, look): {look} → decided: seen\n",
+    )
+    card = _cards(repo)["040-esc-done"]
+    assert (card["column"], card["needs"], card["answered"]) == ("ready", [], True)
 
 
 WEIGHED = (

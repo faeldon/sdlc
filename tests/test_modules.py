@@ -524,6 +524,8 @@ RECORD_NAMES = {
     "WRAPPED_RE", "unwrapped",
     # 254: ship's reader of a run's open ledger lines, with each default's alternatives.
     "OPTION_RE", "WHY_RE", "sub_lines", "open_ledger", "confirmed_defaults",
+    # 262: a Reconsider section, filed as a look.
+    "RECONSIDER_LOOK", "reconsider_look",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -780,6 +782,7 @@ def test_reconsider_section_is_the_factorys(text) -> None:
     records = _load("factory_records_reconsider", RECORDS_PY)
     factory = _load("factory_reconsider_theirs", FACTORY_PY)
     assert records.reconsider_section(text) == factory.reconsider_section(text)
+    assert records.reconsider_look(text) == factory.reconsider_look(text)
 
 
 # Gate records as `sdlc.py gate` and `factory.py gate` write them, and the fields both readers

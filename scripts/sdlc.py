@@ -3120,6 +3120,9 @@ def _hand_digests(checkout: Path, paths: list[str]) -> dict[str, str]:
         ["git", "-C", str(checkout), "hash-object", "--stdin-paths"],
         input="".join(f"{p}\n" for p in listed), capture_output=True, encoding="utf-8",
     )  # fmt: skip
+    # A failed `hash-object` (its stderr unread) falls back to raw bytes below. That is safe: a
+    # digest of another kind never matches a record's, so the worst it does is read a record as
+    # stale, and only on the run after it failed.
     ids = out.stdout.split() if out.returncode == 0 else []
     if len(ids) == len(listed):
         found |= dict(zip(listed, ids, strict=True))
@@ -3511,6 +3514,9 @@ def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
     fd = os.open(where / factory_records.RECORDS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         start = time.monotonic()
+        # A split pair: `closing.py` keeps only the blocking `_lock()` close's lock needs, so the
+        # try without waiting is this module's `_try_lock()`; releasing is the same either way,
+        # and `closing._unlock()` is the one copy of it.
         while not _try_lock(fd):
             if time.monotonic() - start >= LEDGER_LOCK_WAIT:
                 raise OSError(f"the records ledger stayed locked for {LEDGER_LOCK_WAIT:g}s")
@@ -5819,7 +5825,8 @@ def needs_of(rec: dict) -> list[str]:
     the agent's timeout, `mend_running()`, and past it the mend left unanswered), or with none a
     park past its deadline (its supervisor gone before it recorded the stop), then each blocking
     decision; at `test` with an
-    ESCALATE what its ledger and decision still hold (each current `look` to acknowledge, and
+    ESCALATE what its ledger and decision still hold (a `Reconsider` section until its look is
+    acknowledged, each current `look` to acknowledge, and
     `gate it green` while a `gate` reason has no current green hand gate), or, with no reason and
     no ledger line at all, or a look reason not yet filed, the escalation itself; a Tier 2 at
     `plan` whose `spec.md` is written but whose stage never moved, its approval."""
@@ -5884,7 +5891,7 @@ def decide_step(rec: dict) -> str | None:
 def answered(rec: dict) -> bool:
     """An escalation the person has answered: an ESCALATE at `test` that needs nothing more, which
     `needs_of()` allows only with a ledger line or a reason, every line ticked, every gate reason
-    cleared by a current green hand gate, and no `Reconsider` section."""
+    cleared by a current green hand gate, and any `Reconsider` section's look acknowledged."""
     # A ship under way holds back the escalation's needs, which answers none of them.
     unshipped = {**rec, "shipping": None}
     return (
@@ -11972,6 +11979,8 @@ def cli_status(root: Path, home: Path, args) -> int:
     for rec in a["open"] + a["ready"]:
         rec["behind"] = behind_trunk(home, f"{rec['id']}-{rec['slug']}", a["trunk"])
     now = datetime.now(UTC).timestamp()
+    # Read once, not per change: each read is a `git show` of the base branch.
+    deadline = _park_deadline_at(home, a["trunk"])
     for rec in a["open"]:
         touched = last_touched(root, rec, a["trunk"])
         rec["touched_ago"] = None if touched is None else now - touched
@@ -11985,7 +11994,7 @@ def cli_status(root: Path, home: Path, args) -> int:
         # A park the run left at `build` (222 R16), shown under its line and, past its deadline,
         # a need.
         rec["parked"] = (
-            factory_records.park(Path(root, rec["dir"]), _park_deadline_at(home, a["trunk"]))
+            factory_records.park(Path(root, rec["dir"]), deadline)
             if rec["stage"] == "build"
             else None
         )

@@ -113,7 +113,8 @@ even a sentence of your own. Then:
 
   An open ledger line keeps its own form (above). A reason with no line of its own is one the
   person can't clear without a rebuild, so give each its line, and keep `## Reconsider the
-  approach` for a run that can't converge.
+  approach` for a run that can't converge. That section is filed as one more look, its text the
+  section's first sentence, so make that sentence the one the person most needs to read.
 - **For the person at ship**: what to look at first in the diff, and each published interface
   the change touches that the person already approved (above), with where they approved it.
 - **The release impact you propose**, on a line of its own, exactly `- IMPACT: <major|minor|patch|none>

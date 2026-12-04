@@ -717,7 +717,8 @@ read runs/stopped.md` for a record that won't read, `stopped: free what it waits
 for a park past its deadline, and `stopped: mending the <role> since HH:MM with no reply: rerun
 /sdlc-factory:build NNN if no session runs it` for a mend past the agent's timeout), `parked past its deadline: free <resource>` for a park past its
 deadline that no stop has recorded yet, and `decide D<n>` for each unticked blocking decision; for an ESCALATE at `test`, `decide D<n>`, `confirm N defaults`, `reconsider the
-approach` (its `decision.md` holds that section), `acknowledge D<n>` for each `look` the approver
+approach` (its `decision.md` holds that section, until the person acknowledges the look it is
+filed as, `reconsider the approach — <the section's first sentence>`), `acknowledge D<n>` for each `look` the approver
 escalated for (`- ESCALATED: look: <what to look at> — <why>`, filed in the ledger as
 `(approver round <R>, look)`, its decide question quoting the target before ` — `),
 `gate it green` while a `gate` reason (`- ESCALATED: gate: <why>`) has no green hand gate on the
@@ -746,8 +747,8 @@ flight), and **Needs you** for
 one with a file that won't read, at any stage, or whatever else it needs from the person, each
 card naming it on a `needs you:` line (the texts `/sdlc:status`'s `■ Needs you` gives, above):
 a run that stopped or a blocking decision at `build`, an ESCALATE at `test` while its ledger holds
-an unticked line, a look is unacknowledged, a gate reason isn't green, it asks to reconsider the
-approach, or it holds no decision at all, a landing that stopped, before its commit or after, and
+an unticked line, a look is unacknowledged (its reconsider note's among them), a gate reason
+isn't green, or it holds no decision at all, a landing that stopped, before its commit or after, and
 a written spec waiting on its approval. Each card's `next:` line names its own tool's command.
 An escalation whose every reason is cleared (each ledger line ticked, each look acknowledged in
 `/sdlc-factory:decide`, each gate reason by a current green hand gate) moves to Ready, badged

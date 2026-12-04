@@ -1724,3 +1724,67 @@ def test_a_restart_makes_a_look_line_history(tmp_path, capsys) -> None:
     cfg = factory.load_config(root)[0]
     signals, _ = factory.landing.land_signals(folder, root, "ESCALATE", cfg, pre={})
     assert "decisions still open or assumed in decisions.md" not in signals, signals
+
+
+RECONSIDER_NOTE = (
+    "## Reconsider the approach\n\nThe approach is sound. Only its scope was too narrow.\n"
+    "Widen it next time.\n\n## Notes\n\nNothing else.\n"
+)
+RECONSIDER_LOOK = "reconsider the approach — The approach is sound."
+
+
+def test_an_answered_reconsider_note_leaves_needs_you(tmp_path, capsys) -> None:
+    """262: a decision's `## Reconsider the approach` section is filed as one look line, its text
+    the section's first sentence; `needs_of()` shows `reconsider the approach` and names decide
+    while that look is open, and nothing once the person acknowledges it; `ask` then says ship."""
+    root = _escalated_for(tmp_path, capsys, RECONSIDER_NOTE)
+    folder = root / ".sdlc" / "work" / NAME
+    assert _ledger_text(root) == (
+        f"# Decisions\n\n- [ ] D1 (approver round 1, look): {RECONSIDER_LOOK}\n"
+    )
+    out = _run(capsys, factory.cmd_ask, root, "008", None)[1]
+    assert [(i["id"], i["kind"], i["reply"], i["question"]) for i in out["items"]] == [
+        ("D1", "look", "decision.md", RECONSIDER_LOOK)
+    ], out
+    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.factory_records.reading(folder)}
+    rec["needs"] = sdlc.needs_of(rec)
+    assert rec["needs"] == ["reconsider the approach", "acknowledge D1"]
+    assert sdlc.decide_step(rec) == "/sdlc-factory:decide 008" and not sdlc.answered(rec)
+    _answer(root, "D1", "seen")
+    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.factory_records.reading(folder)}
+    assert sdlc.needs_of(rec) == [] and sdlc.answered(rec)
+    assert _run(capsys, factory.cmd_ask, root, "008", "D1")[1]["next"] == "ship"
+
+
+def test_a_reconsider_note_is_never_filed_from_an_archive(tmp_path, capsys) -> None:
+    """262: a restart archives the decision as today: the archived note's look line is history,
+    never asked, and the new decision's note is filed again for its own round."""
+    root = _escalated_for(tmp_path, capsys, RECONSIDER_NOTE)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decision.md").rename(folder / "decision-1.md")
+    assert factory.escalation_reasons(folder) == []
+    reading = sdlc.factory_records.reading(folder)
+    assert (reading["reconsider"], reading["looks"]) == (False, [])
+    _round(root, 2)
+    _decision(root, RECONSIDER_NOTE)
+    assert _run(capsys, factory.cmd_decisions, root, "008")[1]["added"] == ["D2"]
+    assert [d["id"] for d in sdlc.factory_records.reading(folder)["looks"]] == ["D2"]
+
+
+@pytest.mark.parametrize(
+    ("section", "look"),
+    [
+        ("## Reconsider the approach\n\nSplit it.\nThen the CSV.\n", "Split it."),
+        ("  ## Reconsider the approach  \nDrop R3, then\nretry. More.\n", "Drop R3, then retry."),
+        ("## Reconsider the approach\n\n## Notes\n\nx\n", None),
+        ("## Reconsider the approach\n\nNo full stop at all\n", "No full stop at all"),
+    ],
+    ids=["two-lines", "wrapped", "empty", "no-stop"],
+)
+def test_the_reconsider_look_is_the_sections_first_sentence(section, look) -> None:
+    """262: the look's text, in `factory.py` and core's pinned copy alike."""
+    text = "DECISION: ESCALATE\n\nWhy.\n\n" + section
+    want = "reconsider the approach" + (f" — {look}" if look else "")
+    assert factory.reconsider_look(text) == want
+    assert sdlc.factory_records.reconsider_look(text) == want
+    assert factory.reconsider_look("DECISION: ESCALATE\n\nWhy.\n") is None

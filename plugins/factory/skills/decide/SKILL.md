@@ -91,7 +91,9 @@ default and why it was chosen (`why`), and each alternative with its notes. Its 
   reason, when it has no ` — `), then why. Its answers are `seen` and `checked something`, and the
   question says what each means: `seen` records it as acknowledged and accepted as built, without
   claiming they verified anything; `checked something` records what they verified, so for it, ask
-  what they checked, as text. A look is never answered for them, and never by an agent.
+  what they checked, as text. A look is never answered for them, and never by an agent. The
+  approver's `## Reconsider the approach` section is filed as one of them, its question
+  `reconsider the approach — <the section's first sentence>`: show the whole section with it.
 
 For a blocking item, the first option is the agent's recommendation, marked as such in its
 description. Hold each answer: the option the person chose, or their words when they typed one.

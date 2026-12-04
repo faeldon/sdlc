@@ -318,6 +318,8 @@ DROP_WHY = " — "
 ID_RE = re.compile(r"^C(\d+):\s*(.*)$")
 # What an approver must write when the rounds ran out with changes still kept.
 RECONSIDER = "## Reconsider the approach"
+# The text that opens the look line a `RECONSIDER` section is filed as (`reconsider_look()`).
+RECONSIDER_LOOK = "reconsider the approach"
 # An escalated change sent back to the factory: its `decision.md` kept as `decision-<n>.md`, and
 # `build/round-<R>.restart.md`, written by `restart` beside the gate files, marking round R as the
 # new run's first. Its first line names the archive; `WORDS:` the person's own words, when they gave
@@ -2809,6 +2811,20 @@ def reconsider_section(text: str) -> str | None:
     return "\n".join(lines[start:end]).rstrip()
 
 
+def reconsider_look(text: str) -> str | None:
+    """The `look` reason a decision's `## Reconsider the approach` section stands for (262), filed
+    in the ledger as the approver's other looks are: `reconsider the approach — <its first
+    sentence>`, its lines joined on one line, or `reconsider the approach` alone for an empty
+    section; None when it has none."""
+    section = reconsider_section(text)
+    if section is None:
+        return None
+    body = " ".join(line.strip() for line in section.splitlines()[1:] if line.strip())
+    first = re.match(r"(.+?[.!?])(?=\s|$)", body)
+    sentence = first.group(1) if first else body
+    return f"{RECONSIDER_LOOK} — {sentence}" if sentence else RECONSIDER_LOOK
+
+
 def restart_state(folder: Path) -> tuple[dict | None, str | None]:
     """Whether a change at `stage: test` can go back to the factory, and how, or why not: the one
     reading `start` reports and `restart` acts on. An ESCALATE in `decision.md` goes back as
@@ -2994,12 +3010,14 @@ def approver_weighing(
 def escalation_reasons(folder: Path) -> list[dict]:
     """The current `decision.md`'s `gate` and `look` reasons in order, never an archived
     decision's, each `{"kind", "text"}`: a word other than `gate`, `look` or `D<n>` is a `look`,
-    its word kept in its text. [] without a decision."""
+    its word kept in its text, and a `## Reconsider the approach` section one more `look`, last
+    (`reconsider_look()`). [] without a decision."""
     path = folder / "decision.md"
     if not path.is_file():
         return []
     found = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for line in lines:
         m = REASON_RE.match(unwrapped(line))
         if not m or re.fullmatch(r"D\d+", m.group(1)):
             continue
@@ -3008,6 +3026,8 @@ def escalation_reasons(folder: Path) -> list[dict]:
             found.append({"kind": word, "text": text})
         else:
             found.append({"kind": "look", "text": f"{word}: {text}"})
+    if look := reconsider_look("\n".join(lines)):
+        found.append({"kind": "look", "text": look})
     return found
 
 

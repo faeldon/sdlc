@@ -1541,10 +1541,12 @@ def test_sdlcs_reasons_and_newest_round_are_the_factorys(tmp_path: Path) -> None
         # 246 R11: both wrapped forms, the backticks inside kept, and a quote that is no reason.
         "`- ESCALATED: look: the `drafts` page — odd`\n- `ESCALATED: gate: `x` red`\n"
         "> - ESCALATED: look: quoted\n`- ESCALATED: D4: wrapped default`\n"
+        # 262: a Reconsider section is one more look, last.
+        "\n## Reconsider the approach\n\nSplit it. Then retry.\n"
     )
     (folder / "decision.md").write_text(text, encoding="utf-8")
     assert sdlc.factory_records.reasons(text.splitlines()) == factory.escalation_reasons(folder)
-    assert len(factory.escalation_reasons(folder)) == 6
+    assert len(factory.escalation_reasons(folder)) == 7
     assert sdlc.factory_records.WRAPPED_RE.pattern == factory.WRAPPED_RE.pattern
     for files in ([], ["build/round-1.md"], ["reviews/round-2/code.md", "build/round-1.md"],
                   ["build/round-3.restart.md", "build/round-3.gate.md"]):  # fmt: skip

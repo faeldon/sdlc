@@ -98,6 +98,7 @@ RECONSIDER = "## Reconsider the approach"
 # ledger line (`sub_lines()`). Copies of `factory.py`'s, pinned by a test.
 OPTION_RE = re.compile(r"^\s+- OPTION:\s*(.+?)\s+—\s+(.+?)\s*$")
 WHY_RE = re.compile(r"^\s+- WHY:\s*(.+?)\s*$")
+RECONSIDER_LOOK = "reconsider the approach"
 # An open box the ledger can't read: a problem, never an answered decision.
 OPEN_BOX = "- [ ]"
 GARBLED_LEDGER = "decisions.md: an open line that doesn't read as a decision"
@@ -447,7 +448,8 @@ def unwrapped(line: str) -> str:
 
 def reasons(lines: list[str]) -> list[dict]:
     """A decision's `gate` and `look` reasons, as `factory.py`'s `escalation_reasons()` reads them
-    (a test pins the two): each `{"kind", "text"}`, in order."""
+    (a test pins the two): each `{"kind", "text"}`, in order, its Reconsider section's look last
+    (`reconsider_look()`)."""
     found = []
     for line in lines:
         m = REASON_RE.match(unwrapped(line))
@@ -458,12 +460,15 @@ def reasons(lines: list[str]) -> list[dict]:
             found.append({"kind": word, "text": text})
         else:
             found.append({"kind": "look", "text": f"{word}: {text}"})
+    if look := reconsider_look("\n".join(lines)):
+        found.append({"kind": "look", "text": look})
     return found
 
 
 def reading(folder: Path) -> dict:
     """What `needs_of()` reads from a factory run's folder, as the board reads it: the approver's
-    decision, whether it asks to reconsider the approach, the ledger's open blocking (`pending`)
+    decision, whether it still asks to reconsider the approach (a `RECONSIDER` section whose look,
+    `reconsider_look()`, the person hasn't acknowledged), the ledger's open blocking (`pending`)
     and default (`assumed`) decisions, its count of decision lines (a default the approver settled
     is none: it is no answer of the person's; a `look` line is none either), and `problems`: an
     open box the ledger can't read, or a file that won't. `reasons` are the current decision's
@@ -482,7 +487,6 @@ def reading(folder: Path) -> dict:
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
             answer = opening(lines, DECISION_RE)
             found["decision"] = answer[1].group(1) if answer else None
-            found["reconsider"] = RECONSIDER in [line.strip() for line in lines]
         path = folder / LEDGER_FILE
         text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
     except OSError as e:
@@ -516,6 +520,10 @@ def reading(folder: Path) -> dict:
              "cleared": r["kind"] == "look" and r["text"] in seen}
         for r in given
     ]  # fmt: skip
+    # The approver's Reconsider section is one more look (262): it asks for the approach to be
+    # reconsidered only until the person acknowledges that look.
+    note = reconsider_look("\n".join(lines))
+    found["reconsider"] = note is not None and note not in seen
     if garbled:
         found["problems"].append(GARBLED_LEDGER)
     found["specifying"] = specifying(folder)
@@ -620,14 +628,13 @@ def card_reading(folder: Path, problems: list[str]) -> dict:
     built = sorted(
         int(p.stem[6:]) for p in (folder / "build").glob("round-*.md") if p.stem[6:].isdigit()
     )
-    decision, reconsider = None, False
+    decision = None
     path = folder / DECISION_FILE
     if path.is_file():
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         answer = opening(lines, DECISION_RE)
         m = answer[1] if answer else None
         decision = m.group(1) if m else None
-        reconsider = RECONSIDER in [line.strip() for line in lines]
         if not m:
             problems.append(NO_DECISION)
     pending, assumed, ledger_lines, garbled = [], [], 0, False
@@ -644,12 +651,13 @@ def card_reading(folder: Path, problems: list[str]) -> dict:
             (pending if m.group(4) == "blocking" else assumed).append(item)
     if garbled:
         problems.append(GARBLED_LEDGER)
-    # The approver's `gate` and `look` reasons and the look lines still open, as `status` reads
-    # them: `reading()` itself, so the card and `status` can't say two things.
+    # The approver's `gate` and `look` reasons, the look lines still open and whether it still
+    # asks to reconsider the approach, as `status` reads them: `reading()` itself, so the card
+    # and `status` can't say two things.
     read = reading(folder)
     return {
         "rounds": rounds, "built": built, "decision": decision, "pending": pending,
-        "assumed": assumed, "cost": cost(folder), "reconsider": reconsider,
+        "assumed": assumed, "cost": cost(folder), "reconsider": read["reconsider"],
         "ledger_lines": ledger_lines, "reasons": read["reasons"], "looks": read["looks"],
         "accept": accept_verdict(folder), "specifying": read["specifying"],
     }  # fmt: skip
@@ -921,6 +929,19 @@ def reconsider_section(text: str) -> str | None:
     start = [line.strip() for line in lines].index(RECONSIDER)
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     return "\n".join(lines[start:end]).rstrip()
+
+
+def reconsider_look(text: str) -> str | None:
+    """The `look` reason a decision's `## Reconsider the approach` section stands for (262):
+    `reconsider the approach — <its first sentence>`, or the prefix alone for an empty section;
+    None when it has none. A copy of `factory.py`'s, pinned."""
+    section = reconsider_section(text)
+    if section is None:
+        return None
+    body = " ".join(line.strip() for line in section.splitlines()[1:] if line.strip())
+    first = re.match(r"(.+?[.!?])(?=\s|$)", body)
+    sentence = first.group(1) if first else body
+    return f"{RECONSIDER_LOOK} — {sentence}" if sentence else RECONSIDER_LOOK
 
 
 def spec_counts(show, listing) -> dict | None:
