@@ -26,6 +26,7 @@ nothing evaluated at load may read it, and this file has no path of its own.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -216,8 +217,8 @@ def _weights(into: dict, table: dict, name: str, known: set[str]) -> tuple[dict,
 def _default_guards(root: Path) -> list[str]:
     """The base branch's policy and review docs, as `sdlc.py config` resolves them, and its
     `[review] irreversible` and `[review] sensitive` paths: what autopilot never lands a change
-    touching. Sensitive paths are where a weakening is exploitable, and may be the code that runs
-    the rest of the run (D8)."""
+    touching. Sensitive paths are where a weakening is exploitable (D8). The code that runs the
+    rest of the run is held whatever `guards` says (`own_paths()`, 248), never by this list."""
     guards = []
     _, cfg, _ = factory._sdlc(["config"], root)
     for key in ("policy", "review"):
@@ -574,6 +575,75 @@ def hard_stops(main: Path, state: dict) -> list[str]:
     return why
 
 
+# ---------------------------------------------------------------- the code the run runs (248)
+
+
+# The directories of each plugin's root that a step executes or reads as code: `sdlc`'s scripts,
+# the templates `new` scaffolds from, the guides an unset doc resolves to, its hook and manifests;
+# the factory's scripts, agent definitions, prompts and manifests. Never skills, docs or tests,
+# which no step of a run executes.
+SDLC_OWN = ("scripts/", "templates/", "guide/", "hooks/", ".claude-plugin/")
+FACTORY_OWN = ("scripts/", "agents/", "prompts/", ".claude-plugin/")
+CODE_CHANGED = "the plugin's own code changed under the run"
+
+
+def _code_roots(in_place: bool) -> list[tuple[str, Path, tuple[str, ...]]]:
+    """Each running plugin's root with its own directories, `sdlc`'s first: with `in_place`, its
+    root only where the factory is read from `plugins/factory/` inside it, else wherever
+    `sdlc_path()` finds the `sdlc` this factory runs."""
+    own = Path(factory.FACTORY_ROOT)
+    if in_place:
+        home = own.parents[1] if (own.parents[1] / "scripts" / "sdlc.py").is_file() else None
+    else:
+        path, _ = factory.sdlc_path(own)
+        home = path.parents[1] if path else None
+    return [*([("sdlc", home, SDLC_OWN)] if home else []), ("factory", own, FACTORY_OWN)]
+
+
+def own_paths(main: Path) -> list[str]:
+    """The running plugins' own directories as repo paths, each ending in `/` so `risk_paths()`
+    reads it as everything under it: only for a root that lies inside the main checkout, so `[]`
+    for a plugin read from the marketplace cache, which no landing touches (R1)."""
+    home = main.resolve()
+    found = []
+    for _, root, dirs in _code_roots(True):
+        try:
+            rel = root.resolve().relative_to(home).as_posix()
+        except ValueError:
+            continue
+        found += [d if rel == "." else f"{rel}/{d}" for d in dirs]
+    return found
+
+
+def code_digests() -> dict[str, str]:
+    """A sha256 of every file under the running plugins' own directories, wherever they are read
+    from, keyed `sdlc/<path>` and `factory/<path>` in POSIX (R4). Bytecode Python writes beside a
+    script it loads is no source and is skipped; a file that can't be read is left out, so it
+    reads as changed."""
+    found = {}
+    for key, root, dirs in _code_roots(False):
+        for d in dirs:
+            for path in sorted((root / d).rglob("*")):
+                rel = path.relative_to(root)
+                if "__pycache__" in rel.parts or path.suffix == ".pyc" or not path.is_file():
+                    continue
+                try:
+                    found[f"{key}/{rel.as_posix()}"] = hashlib.sha256(path.read_bytes()).hexdigest()
+                except OSError:
+                    continue
+    return found
+
+
+def code_changed(state: dict) -> list[str]:
+    """The files of the running code whose digest differs from `--begin`'s, appeared or went;
+    `[]` for a run begun with none, which is never checked (R6)."""
+    was = state.get("code")
+    if not isinstance(was, dict):
+        return []
+    now = code_digests()
+    return sorted(k for k in {*was, *now} if was.get(k) != now.get(k))
+
+
 # ---------------------------------------------------------------- the steps
 
 
@@ -749,7 +819,8 @@ def finish(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
 
 def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
     """Why a change with its decision in is held (R19, R21): a path in the base branch's
-    `[autopilot] guards`, a `- CONTRACT:` or `- RELAX:` line in any reply of its run, an
+    `[autopilot] guards`, a path of the code the run runs (`own_paths()`, 248), whatever `guards`
+    says, a `- CONTRACT:` or `- RELAX:` line in any reply of its run, an
     ESCALATE whose approver asks to reconsider the approach or gives a `gate` reason, an open
     default a reviewer or the approver raised that no later build made (`unbuilt_defaults()`,
     218), which `finish()` would otherwise answer and land unbuilt, or an acceptance check
@@ -757,9 +828,13 @@ def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
     excludes, are read at landing (`land_batch()`)."""
     causes = contract_lines(folder)
     base = factory._base(tree)
-    touched = factory.risk_paths(factory._changed_paths(tree, base), mine["guards"]) if base else []
+    changed = factory._changed_paths(tree, base) if base else []
+    touched = factory.risk_paths(changed, mine["guards"])
     if touched:
         causes.append(f"touches guarded paths: {', '.join(touched[:5])}")
+    if runs := factory.risk_paths(changed, own_paths(main)):
+        causes.append(f"touches the code this run runs: {', '.join(runs[:5])} (held whatever "
+                      "guards says: a run never lands the code it runs)")  # fmt: skip
     decision = folder / "decision.md"
     if factory.read_decision(folder)[0] == "ESCALATE":
         if factory.reconsider_section(decision.read_text(encoding="utf-8")):
@@ -1395,6 +1470,7 @@ def run_loop(main: Path) -> int:
     if where:
         (where / AUTOPILOT_CANCEL).unlink(missing_ok=True)  # one no loop read
     state.pop("ended", None)
+    state.pop("code_changed", None)  # read again: the code as it is now, against `--begin`'s
     state["cancel"] = False
     running: dict = {}
     workers = state["config"]["parallel"] + 2
@@ -1412,7 +1488,9 @@ def run_loop(main: Path) -> int:
                 else:
                     apply_change(main, state, key, got)
             write_state(main, state)
-            if cancelled(main) and not state["cancel"]:
+            if not state.get("code_changed") and (moved := code_changed(state)):
+                state["code_changed"] = moved
+            if (cancelled(main) or state.get("code_changed")) and not state["cancel"]:
                 state["cancel"] = True
                 if "train" in running:
                     run_step(main, list(TRAIN_COMMANDS["cancel"]), main)
@@ -1437,6 +1515,8 @@ def run_loop(main: Path) -> int:
 
 
 def end_reason(state: dict) -> str:
+    if moved := state.get("code_changed"):
+        return f"{CODE_CHANGED}: {', '.join(moved[:5])}"
     if state.get("cancel"):
         return "cancelled by autopilot --cancel"
     if state.get("stops"):
@@ -1613,6 +1693,15 @@ def preview_question(goal: dict, bounds: dict, cfg: dict) -> str:
     )
 
 
+def own_line(main: Path) -> str:
+    """`shown`'s line on the code the run runs (248 R8)."""
+    own = own_paths(main)
+    if not own:
+        return "- the plugin is read from outside this repo: no landing changes the code it runs"
+    return (f"- the code this run runs ({', '.join(own)}) is held whatever guards says, and the "
+            "run ends if it changes under it")  # fmt: skip
+
+
 def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
     """`--preview`'s reading (R8): the goal, `goal_arg` resolved or one proposed (231 R4, R5), the
     bounds, the base branch's limits, the goal's first candidates in rank order, the WAIT's
@@ -1661,6 +1750,7 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         f"- change risk limit {cfg['risk']}, weights {json.dumps(cfg['risk_weights'])}",
         f"- guards: {', '.join(cfg['guards']) or 'none'}; a batch waits {cfg['wait']} minutes "
         f"for a nearly ready change; land.batch {land['batch']}",
+        own_line(main),
         "First candidates toward the goal, in rank order:",
         *[f"- {i['id']} {i.get('title')} ({i.get('label')})" for i in found[:10]],
         *(["- none within the bounds"] if not found else []),
@@ -1726,9 +1816,11 @@ def cmd_autopilot(
         now = _now()
         # The goal joins the bounds, fixed here once (231 R6), and the register's ids, which the
         # summary counts against its end (R11).
+        # The running code's digests (248 R4): the loop ends the run once they differ (R5).
         state = {"id": now.strftime(ID_FORMAT), "started": _stamp(now), "bounds": bounds,
                  "config": cfg, "goal": fixed, "register": {"start": register_ids(main)},
-                 "waves": [], "plans": [], "seeds": {}, "changes": {}, "calls": []}  # fmt: skip
+                 "code": code_digests(), "waves": [], "plans": [], "seeds": {}, "changes": {},
+                 "calls": []}  # fmt: skip
         write_state(main, state)
         return factory.emit({"state": "begun", "id": state["id"], "bounds": bounds,
                              "goal": fixed})  # fmt: skip

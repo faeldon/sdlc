@@ -39,8 +39,10 @@ yours: the ledger's line says so, each call is in the change's `runs/autopilot.m
 `escalations.md`, and each landing carries `Sdlc-Landed: by=autopilot`. It never upgrades a change
 to Tier 2, never runs the skills' cases or an acceptance check the read-only list refuses, and it
 **holds** (leaves unlanded, under Needs you, nothing that depends on it built) a change that
-touches a path in the base branch's `[autopilot] guards` (unset, its policy and review docs and
-its `[review] irreversible` and `sensitive` paths), one any agent says can only be built by
+touches the plugin's own code the run runs, whatever `guards` says, where the plugin is read in
+place from this repo (and it ends the run if that code changes under it), one that touches a path
+in the base branch's `[autopilot] guards` (unset, its policy and review docs and its `[review]
+irreversible` and `sensitive` paths), one any agent says can only be built by
 breaking a contract or would be far simpler with one relaxed, one the approver asks to rethink,
 one with a reviewer's or the approver's default no later build made, or one the train or
 `land-check` won't take. A call you disagree with is fixed forward, by a revert or

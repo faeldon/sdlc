@@ -534,8 +534,8 @@ def test_autopilot_config_is_read_from_the_base_branch(tmp_path, capsys, fake_sd
 
 def test_default_guards_hold_the_sensitive_paths(tmp_path, fake_sdlc, no_env) -> None:
     """D8: `guards` unset is the base branch's policy and review docs, its `[review] irreversible`
-    and its `[review] sensitive`, so autopilot never lands a change to the code that runs it; the
-    change's own `[review]` adds nothing."""
+    and its `[review] sensitive`; the change's own `[review]` adds nothing. The code that runs
+    the run is held whatever `guards` says (248), never by this list."""
     root = _change(tmp_path)
     _on_main(root, ENABLED)
     _on_main(root, '[review]\nsensitive = ["scripts/closing.py"]\nirreversible = ["db/*.sql"]\n',
@@ -2192,3 +2192,252 @@ def test_the_skill_quotes_the_preview_question() -> None:
     step3 = text.split("## Step 3")[1].split("## Out of scope")[0]
     assert "--goal" in step1 and "alternatives" in step1
     assert "--goal <goal.arg>" in step3
+
+
+# ---------------------------------------------------------------- 248. the code the run runs
+
+
+import hashlib  # noqa: E402
+
+RUNS_IT = "touches the code this run runs:"
+OWN_IN_THIS_REPO = [
+    "scripts/", "templates/", "guide/", "hooks/", ".claude-plugin/",
+    "plugins/factory/scripts/", "plugins/factory/agents/", "plugins/factory/prompts/",
+    "plugins/factory/.claude-plugin/",
+]  # fmt: skip
+
+
+@pytest.mark.portable
+def test_own_paths_are_the_running_plugins_dirs_inside_main() -> None:
+    """248 R1: read in place from this repo, the running code is the sdlc root's and the factory
+    root's own directories, each one there, and nothing a step never executes."""
+    found = ap.own_paths(ROOT)
+    assert found == OWN_IN_THIS_REPO, found
+    assert all((ROOT / p).is_dir() for p in found), found
+    assert not {"skills/", "docs/", "tests/", "plugins/factory/skills/"} & set(found)
+
+
+@pytest.mark.portable
+def test_own_paths_are_none_for_a_plugin_read_from_outside(tmp_path) -> None:
+    """248 R1: a main checkout the plugin isn't read from, as a host on the marketplace cache."""
+    assert ap.own_paths(tmp_path) == []
+
+
+def _own_root(root: Path, monkeypatch) -> Path:
+    """`plugins/factory/` inside `root`'s checkout, with a `factory.py`, as the running factory."""
+    own = root / "plugins" / "factory"
+    (own / "scripts").mkdir(parents=True, exist_ok=True)
+    (own / "scripts" / "factory.py").write_text("# the factory\n", encoding="utf-8")
+    (own / "README.md").write_text("# the factory\n", encoding="utf-8")
+    monkeypatch.setattr(factory, "FACTORY_ROOT", own)
+    return own
+
+
+def _a_change_editing(tmp_path, monkeypatch, *edits: str) -> list[str]:
+    root = _change(tmp_path)
+    _git(root, "checkout", "-q", "main")
+    _own_root(root, monkeypatch)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "the factory")
+    _git(root, "checkout", "-q", NAME)
+    _git(root, "merge", "-q", "main")
+    for edit in edits:
+        (root / edit).write_text("# changed\n", encoding="utf-8")
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    folder = root / ".sdlc" / "work" / NAME
+    return ap.hold_causes(root, root, folder, {"guards": []})
+
+
+def test_a_change_to_the_running_code_is_held_whatever_the_guards(tmp_path, monkeypatch) -> None:
+    """248 R2: `guards = []` and still held, the cause naming the path and saying why."""
+    causes = _a_change_editing(tmp_path, monkeypatch, "plugins/factory/scripts/factory.py")
+    mine = [c for c in causes if c.startswith(RUNS_IT)]
+    assert len(mine) == 1 and "plugins/factory/scripts/factory.py" in mine[0], causes
+    assert "whatever guards says" in mine[0], mine
+
+
+def test_a_change_outside_the_running_code_is_not_held_for_it(tmp_path, monkeypatch) -> None:
+    """248 R2: the factory's README is no code a step runs."""
+    causes = _a_change_editing(tmp_path, monkeypatch, "plugins/factory/README.md")
+    assert not [c for c in causes if c.startswith(RUNS_IT)], causes
+
+
+def _own_repo(tmp_path: Path, monkeypatch, toml: str = ENABLED) -> tuple[Path, Path]:
+    root = _repo(tmp_path, toml)
+    own = _own_root(root, monkeypatch)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "the factory")
+    return root, own
+
+
+def test_a_run_never_lands_the_code_it_runs(tmp_path, capsys, monkeypatch) -> None:
+    """248 R3: with `guards = []`, a change editing the running `factory.py` is held, never named
+    to `land-check` or `train --begin`, and main's `factory.py` is what it was at `--begin`."""
+    root, own = _own_repo(tmp_path, monkeypatch, ENABLED + "guards = []\n")
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+
+    def edit(argv, cwd):
+        (cwd / "plugins" / "factory" / "scripts" / "factory.py").write_text("# mine\n", "utf-8")
+
+    steps.hooks["carry"] = edit
+    before = (own / "scripts" / "factory.py").read_bytes()
+    _begin(root, capsys)
+    code, out = _loop(root, capsys)
+    name, mine, _ = _only(root)
+    assert mine["place"] == "held", mine
+    assert f"{RUNS_IT} plugins/factory/scripts/factory.py" in mine["why"], mine["why"]
+    num = name.split("-")[0]
+    landing = steps.ran("land-check") + steps.ran("train", "--begin")
+    assert not [a for _, a in landing if num in a], landing
+    assert (own / "scripts" / "factory.py").read_bytes() == before
+    assert not out["landed"], out
+
+
+def test_begin_fixes_the_running_codes_digests(tmp_path, capsys, monkeypatch) -> None:
+    """248 R4: `--begin` keeps a sha256 of every file of the running code, both plugins', keyed
+    by POSIX paths, and writes nothing in a tree."""
+    root = _repo(tmp_path)
+    Steps(root, monkeypatch, {}, [[]])
+    _begin(root, capsys)
+    code = ap.read_state(root)["code"]
+    script = factory.FACTORY_SCRIPT.read_bytes()
+    assert code["factory/scripts/factory.py"] == hashlib.sha256(script).hexdigest()
+    assert "sdlc/scripts/sdlc.py" in code and "factory/agents/builder.md" in code, sorted(code)
+    assert "sdlc/templates/intent.md" in code and "factory/.claude-plugin/plugin.json" in code
+    assert not [k for k in code if "\\" in k or "__pycache__" in k], sorted(code)
+    assert not [k for k in code if k.startswith(("sdlc/skills/", "sdlc/docs/", "sdlc/tests/"))]
+    assert _git(root, "status", "--porcelain") == "", "nothing in a tree"
+
+
+def test_a_run_ends_when_its_code_changes_under_it(tmp_path, capsys, monkeypatch) -> None:
+    """248 R5: a file of the running code edited while a step runs: the step ends, nothing more
+    starts, and the run ends naming the file, in `--summary` and `summary.md`."""
+    root, own = _own_repo(tmp_path, monkeypatch)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+    steps.hooks["gate"] = lambda argv, cwd: (own / "scripts" / "factory.py").write_text(
+        "# landed by hand\n", encoding="utf-8"
+    )
+    _begin(root, capsys)
+    code, out = _loop(root, capsys)
+    why = "the plugin's own code changed under the run: factory/scripts/factory.py"
+    assert code == 0 and out["reason"] == why, out
+    gate = next(i for i, (_, a) in enumerate(steps.log) if a[0] == "gate")
+    assert len(steps.log) == gate + 1, steps.log[gate:]
+    assert not out["landed"], out
+    code, said = _run(capsys, ap.cmd_autopilot, root, "summary")
+    assert said["reason"] == why, said
+    assert why in (root / out["summary"]).read_text(encoding="utf-8")
+    code, out = _loop(root, capsys)
+    assert out["reason"] == why and len(steps.log) == gate + 1, "a resumed run starts nothing"
+
+
+def test_a_run_begun_without_digests_runs_as_before(tmp_path, capsys, monkeypatch) -> None:
+    """248 R6: a state with no `code`, as one begun before 248, is never checked against it."""
+    root, own = _own_repo(tmp_path, monkeypatch)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+    _begin(root, capsys)
+    state = ap.read_state(root)
+    del state["code"]
+    ap.write_state(root, state)
+    assert ap.code_changed(state) == []
+    (own / "scripts" / "factory.py").write_text("# changed\n", encoding="utf-8")
+    code, out = _loop(root, capsys)
+    assert code == 0 and out["landed"], out
+    assert "code changed" not in out["reason"], out
+
+
+def test_preview_names_the_code_the_run_never_lands(
+    tmp_path, capsys, fake_sdlc, no_env, monkeypatch
+) -> None:
+    """248 R8: one *Budgets* line: the plugin read from outside, or the paths held whatever
+    `guards` says, ending the run if they change under it."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    code, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, ["drafts"], 20.0, 6.0, 1)
+    budgets = out["shown"].split("Budgets")[1].split("First candidates")[0]
+    assert "read from outside this repo" in budgets, budgets
+    _own_root(root, monkeypatch)
+    code, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, ["drafts"], 20.0, 6.0, 1)
+    budgets = out["shown"].split("Budgets")[1].split("First candidates")[0]
+    assert "plugins/factory/scripts/, plugins/factory/agents/" in budgets, budgets
+    assert "whatever guards says" in budgets and "the run ends if" in budgets, budgets
+
+
+README = ROOT / "plugins" / "factory" / "README.md"
+
+
+def test_the_docs_hold_the_running_code_whatever_the_guards() -> None:
+    """248 R9: the README and the skill say the running code is held whatever `guards` holds, and
+    the guards' parenthesis no longer claims to be what keeps it from landing unseen."""
+    for path in (README, SKILL):
+        assert "whatever `guards`" in " ".join(path.read_text(encoding="utf-8").split()), path
+    flat = " ".join(README.read_text(encoding="utf-8").split())
+    assert "the code that runs the rest of the run is never landed unseen" not in flat
+
+
+SIX = [f"plugins/factory/scripts/m{n}.py" for n in range(6)]
+
+
+def test_the_running_code_cause_names_five_paths_at_most(tmp_path, monkeypatch) -> None:
+    """248 R2: six paths of the running code touched, five named in the cause."""
+    causes = _a_change_editing(tmp_path, monkeypatch, *SIX)
+    (mine,) = [c for c in causes if c.startswith(RUNS_IT)]
+    named = [p for p in SIX if p in mine]
+    assert named == SIX[:5], mine
+
+
+def test_the_code_changed_reason_names_five_files_at_most(tmp_path, monkeypatch) -> None:
+    """248 R5: six files of the running code added under a run, all six read as changed, five
+    named in the run's end reason."""
+    own = _own_root(tmp_path, monkeypatch)
+    state = {"code": ap.code_digests()}
+    for path in SIX:
+        (tmp_path / path).write_text("# new\n", encoding="utf-8")
+    moved = ap.code_changed(state)
+    assert moved == [f"factory/scripts/m{n}.py" for n in range(6)], moved
+    reason = ap.end_reason({"code_changed": moved})
+    assert reason == f"{ap.CODE_CHANGED}: {', '.join(moved[:5])}", reason
+    assert (own / "scripts" / "factory.py").is_file()
+
+
+def test_a_train_in_flight_is_cancelled_once_when_the_code_changes(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """248 R5: the code changes while a train runs: the loop runs `train --cancel` exactly once,
+    and nothing starts after it but the train's own end."""
+    root, own = _own_repo(tmp_path, monkeypatch)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+    told = threading.Event()
+    real_wait = ap.wait
+    # The loop wakes often, as it would when another change's step ends beside the train.
+    monkeypatch.setattr(ap, "wait", lambda fs, timeout=None, return_when=None: real_wait(
+        fs, timeout=0.05, return_when=return_when))  # fmt: skip
+
+    def train(argv, cwd):
+        if argv[1] == "--run":
+            (own / "scripts" / "factory.py").write_text("# landed by hand\n", encoding="utf-8")
+            assert told.wait(10), "the loop never cancelled the train"
+        if argv[1] == "--cancel":
+            told.set()
+
+    steps.hooks["train"] = train
+    real_reply = steps.reply
+
+    def reply(argv, cwd):
+        if argv[:2] == ["train", "--run"]:
+            return {"landed": [], "ejected": [], "stopped": {"next": "cancel", "reason": "x"}}
+        return real_reply(argv, cwd)
+
+    steps.reply = reply
+    _begin(root, capsys)
+    code, out = _loop(root, capsys)
+    assert out["reason"].startswith(ap.CODE_CHANGED), out
+    cancels = [i for i, (_, a) in enumerate(steps.log) if a == ["train", "--cancel"]]
+    assert len(cancels) == 1, steps.log
+    after = [a for _, a in steps.log[cancels[0] + 1 :]]
+    assert all(a[0] == "train" and a[1] != "--begin" for a in after), after
+    assert not out["landed"], out

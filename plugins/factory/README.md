@@ -672,9 +672,12 @@ text is an outsider's and nobody reads it before it is built. Such a seed is ope
 `closes:` line `/sdlc:intent` writes, so its landing carries the `issue` signal and the issue is
 closed; one whose `Issue:` line can't be read is held before any agent runs.
 
-**What it holds**, unlanded, with nothing that depends on it built: a change touching a path in
-`guards` (unset, the policy and review docs, `[review] irreversible` and `[review] sensitive`, so
-the code that runs the rest of the run is never landed unseen); one any agent's reply says can only
+**What it holds**, unlanded, with nothing that depends on it built: a change touching the code
+the run runs, whatever `guards` says, where the plugin is read in place from the repo it lands
+into (`sdlc`'s `scripts/`, `templates/`, `guide/`, `hooks/` and `.claude-plugin/`, the factory's
+`scripts/`, `agents/`, `prompts/` and `.claude-plugin/`), so no run lands, unseen, the code its
+later steps would run; a change touching a path in `guards` (unset, the policy and review docs,
+`[review] irreversible` and `[review] sensitive`); one any agent's reply says can only
 be built by breaking a contract (`- CONTRACT:`) or would be far simpler with one relaxed
 (`- RELAX:`), which the spec-writer, builder and approver are asked for only under autopilot; an
 approver's ESCALATE that asks to reconsider the approach or gives a `gate` reason; an open default
@@ -689,7 +692,10 @@ since neither runs unattended; and a blocking call with no recommendation, or on
 (`[autopilot.risk_weights]`, from `land-check`'s `signal_kinds`), times `pushed` and `stacked`.
 Once either reaches its limit nothing new starts (no wave, no intent, no train) and what is in
 flight is taken on to `stage: test` and left there unlanded; once the dollar cap or the hours are
-spent, no agent session starts at all. The run ends then, or when no candidate is left, or on a
+spent, no agent session starts at all. `--begin` keeps a digest of every file of the code the
+run runs, wherever the plugin is read from, and the loop ends the run, starting nothing more, once
+one differs (a landing by hand, an edit, a `claude plugin update`): one run never mixes versions.
+The run ends then, or when no candidate is left, or on a
 cancel, and writes `.sdlc/reports/autopilot/<started>/summary.md` beside `escalations.md`: how long
 it ran and what it cost, the register's count at the start and the end with what was filed and
 drained (and "The register grew faster than this run drained it" when more was filed), its goal,
