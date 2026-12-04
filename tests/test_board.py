@@ -867,8 +867,11 @@ def test_an_early_stop_shows_on_the_card(repo) -> None:
     assert card["column"] == "building" and card["needs"] == [], "the approver is still to decide"
     script = _page_parts()[1]
     row = re.search(r"function progressRow\(p\) \{(.*?)\n\}", script, re.S).group(1)
-    assert re.search(r"p\.early.*stuck.*\"flag\".*stopped early", row, re.S), row
-    assert re.search(r"p\.early.*untestable.*\"flag\".*stopped early", row, re.S), row
+    # 283: the approver, not the person, weighs an early stop: a neutral state line, never red.
+    assert re.search(r"earlyReasons\(p\).*\"state\".*stopped early", row, re.S), row
+    reasons = re.search(r"function earlyReasons\(p\) \{(.*?)\n\}", script, re.S).group(1)
+    assert "early.stuck" in reasons and "early.untestable" in reasons, reasons
+    assert '"flag"' not in row, "283: no early-stop line is a red flag"
 
 
 @pytest.mark.portable
@@ -1754,6 +1757,14 @@ def test_the_board_fixture_shows_every_card_state(tmp_path: Path, monkeypatch) -
     gates = {c["gate"]["verdict"] for c in cards.values() if (c.get("gate") or {}).get("current")}
     assert gates == {"PASS", "FAIL"}, "a green and a red gate badge"
     assert any(c["problems"] for c in cards.values()), "a file that won't read"
+    # 283: a run stopped early with more than one reason, still the approver's, and a card whose
+    # problems are many and long, so the shots show both folds.
+    early = [(c.get("progress") or {}).get("early") or {} for c in factory_cards]
+    reasons = [len(e.get("stuck", []) + e.get("untestable", [])) for e in early]
+    assert max(reasons) >= 2, "a run stopped early, with reasons to fold"
+    assert any(
+        len(c["problems"]) >= 2 and max(map(len, c["problems"])) > 120 for c in cards.values()
+    ), "a card with long problems"
     assert _git(repo, "status", "--porcelain") == "", "the main checkout is left clean"
 
 
@@ -1971,7 +1982,9 @@ def test_a_needs_card_names_what_it_needs() -> None:
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     _, script = _page_parts()
     body = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    line = 'h("div", { class: "needs" }, `needs you: ${c.needs.join(" · ")}`)'
+    # 283: its `fix:` needs are counted, since the card's problems fold under it.
+    line = 'h("div", { class: "needs" }, `needs you: ${needs.join(" · ")}`)'
+    assert re.search(r"const needs = .*`fix its \$\{plural\(problems\.length", body), body
     assert line in body, "built with h(), its text a string"
     assert body.index(line) < body.index('h("div", { class: "next" }'), "above next:"
     badge = 'c.answered ? h("span", { class: "badge answered" }, "escalated: answered")'

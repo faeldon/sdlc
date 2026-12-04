@@ -799,10 +799,13 @@ track of the round under way (build, gate, reviews *n/m*, arbitrate, rework, app
 a stop being mended stays under Building, its step `mending <role>`, until its reply, or Needs
 you past the agent's 3-hour timeout). A stop says what it needs in one line: one being mended a
 line not in red, `mending the <role>: asking it again for round <n>'s reply`, and any other its
-red `needs you:` line, its way on the `next:` line. Its problems, and a stopped landing's, fold
+red `needs you:` line, its way on the `next:` line. Its problems, a stopped landing's, and a card's
+own (a file that won't read, which its `needs you:` line counts, `fix its 2 problems`), fold
 under the card (`3 problems`), opening to each in the record's words, a long command in one cut
 to its first words, whole on hover. Red is kept for what needs the person. A run that stopped early reads
-`approve (stuck)` or `(untestable)` there, each reason a line on the card. The current step shows how long it has
+`approve (stuck)` or `(untestable)` there, and, since the approver weighs it first, a line not in
+red: one reason in full, more counted (`stopped early, for the approver: 2 reasons`) and folded
+under the card. The current step shows how long it has
 run against the median time that step took at that tier in the last 20 closed factory changes, a
 bar labelled an estimate that never fills past 95%, or its elapsed time alone with fewer than 3 of
 them; a Tier 2's card adds how many of the files `plan.md`'s `## Files to change` names its branch

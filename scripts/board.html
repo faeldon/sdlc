@@ -462,6 +462,15 @@ function dur(seconds) {
 // A step's state is said in its text, never by colour alone.
 const STEP_WORDS = { done: "✓ ", current: "now: ", paused: "waiting on you: ", parked: "⏸ ", stopped: "stopped: ", todo: "" };
 
+// A run's stopped-early reasons, each in plain words.
+function earlyReasons(p) {
+  const early = p.early || {};
+  return [
+    ...(early.stuck || []).map((s) => `kept two rounds running: ${s}`),
+    ...(early.untestable || []).map((u) => `no test can show ${u}`),
+  ];
+}
+
 function progressRow(p) {
   const land = p.kind === "land";
   const round = land ? `landing${p.round ? ` L${p.round}` : ""}`
@@ -484,9 +493,11 @@ function progressRow(p) {
   if (land && p.unattended) parts.push(h("div", { class: "meta" }, "running unattended: train --run takes each step"));
   if (land && p.wait) parts.push(h("div", { class: "meta" }, p.wait));
   if (land && p.moves) parts.push(h("div", { class: "meta" }, `base moved ${p.moves} of ${p.limit || "?"} times`));
-  // A run stopped early goes to the approver with rounds left: each reason, in plain words.
-  for (const s of (p.early && p.early.stuck) || []) parts.push(h("div", { class: "flag" }, `stopped early: kept two rounds running: ${s}`));
-  for (const u of (p.early && p.early.untestable) || []) parts.push(h("div", { class: "flag" }, `stopped early: no test can show ${u}`));
+  // A run stopped early goes to the approver with rounds left, not yet to the person (283): a
+  // state line, never red. One reason is said in full; more are counted, and fold under the card.
+  const reasons = earlyReasons(p);
+  if (reasons.length === 1) parts.push(h("div", { class: "state" }, `stopped early: ${reasons[0]}`));
+  if (reasons.length > 1) parts.push(h("div", { class: "state" }, `stopped early, for the approver: ${reasons.length} reasons`));
   return h("div", { class: "progress" }, parts);
 }
 
@@ -512,14 +523,15 @@ function problemLine(text) {
   }));
 }
 
-// A stop's problems, folded under its card (260): its one line says what the stop needs, and
-// these are the detail behind it, opened on asking.
-function fold(c, problems) {
-  const n = problems.length;
-  return h("details", { class: "fold", "data-fold": c.change },
-    h("summary", {}, `${n} problem${n === 1 ? "" : "s"}`),
-    h("ul", {}, problems.map(problemLine)));
+// What folds under a card (260), opened on asking: a card's problems, its stop's or its
+// landing's, whose one line above says what they need, and a run's stopped-early reasons (283),
+// whose state line counts them. `key` names the fold, so a poll keeps it open.
+function fold(key, summary, items) {
+  return h("details", { class: "fold", "data-fold": key },
+    h("summary", {}, summary), h("ul", {}, items.map(problemLine)));
 }
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function card(c) {
   const have = c.artifacts.map((a) => a.replace(/\.md$/, "") + (c.unfilled.includes(a) ? "~" : ""));
@@ -535,22 +547,29 @@ function card(c) {
     ago(c.touched_ago),
   ].filter(Boolean).map((t) => h("span", {}, t));
   const flags = [];
-  for (const p of c.problems || []) flags.push(h("div", { class: "flag" }, p));
   // A stop says what it needs in one line (260): one its supervisor is mending (233) a state line,
   // not red, since it asks nothing of the person; any other the red `needs you:` line below, and
   // its way on the `next:` line. Its problems, or a landing's stop's, fold under the card.
+  const factory = c.mode === "factory";
   const mending = c.progress && c.progress.step === "mend";
   const mend = mending ? c.mending || {} : null;
   const state = mend ? `mending the ${mend.role || "builder"}: asking it again for ` +
     `${mend.round ? `round ${mend.round}'s` : "its"} reply` : null;
+  // A card's own problems (a file that won't read) fold with its stop's (283): each puts the card
+  // under Needs you, and its `needs you:` line counts them rather than saying each in full again.
+  const problems = c.problems || [];
   const folded = [
+    ...problems,
     ...((c.stopped && c.stopped.problems) || []),
     ...(c.progress && c.progress.kind === "land" ? c.progress.problems || [] : []),
   ];
+  const fixes = new Set(problems.map((p) => `fix: ${p}`));
+  const own = (c.needs || []).filter((n) => !fixes.has(n));
+  const needs = own.length < (c.needs || []).length ? [`fix its ${plural(problems.length, "problem")}`, ...own] : own;
+  const reasons = factory && c.progress ? earlyReasons(c.progress) : [];
   // A signal flags the card only at the stage it belongs to, as its column does (board.py).
   for (const d of c.stage === "build" ? c.pending || [] : []) flags.push(h("div", { class: "flag" }, `${d.id} waits on you: ${d.text}`));
   if (c.stage === "test" && c.decision === "ESCALATE" && !c.answered) flags.push(h("div", { class: "flag" }, "the approver escalated it to you"));
-  const factory = c.mode === "factory";
   // The approver's word is live only at `test`; past it (shipped, dropped) it is history.
   const chip = !c.decision ? null
     : c.stage === "test" ? c.decision
@@ -578,9 +597,13 @@ function card(c) {
     factory ? h("div", { class: "meta" }, money(c.cost)) : null,
     state ? h("div", { class: "state" }, state) : null,
     flags,
-    c.needs && c.needs.length ? h("div", { class: "needs" }, `needs you: ${c.needs.join(" · ")}`) : null,
+    needs.length ? h("div", { class: "needs" }, `needs you: ${needs.join(" · ")}`) : null,
     h("div", { class: "next" }, "next: ", h("code", {}, c.next)));
-  return folded.length ? h("div", { class: "card-wrap" }, button, fold(c, folded)) : button;
+  const folds = [
+    folded.length ? fold(c.change, plural(folded.length, "problem"), folded) : null,
+    reasons.length > 1 ? fold(`${c.change} early`, `${plural(reasons.length, "reason")} it stopped early`, reasons) : null,
+  ].filter(Boolean);
+  return folds.length ? h("div", { class: "card-wrap" }, button, folds) : button;
 }
 
 // A count of seconds as the page shows it, so the render key changes only when what a person

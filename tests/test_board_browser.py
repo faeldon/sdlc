@@ -199,3 +199,64 @@ def test_an_open_fold_stays_open_across_a_poll(board_url, chromium) -> None:
     assert fold.get_attribute("open") is not None
     held = "() => document.activeElement.closest('details.fold')?.dataset.fold"
     assert page.evaluate(held) == name
+
+
+@pytest.mark.browser
+def test_a_stop_early_is_a_state_line_and_folds(board_url, chromium) -> None:
+    """283: a run stopped early is the approver's to weigh, so nothing on its card is red; its
+    reasons are one neutral line naming how many, folded open to each; one reason alone is one
+    neutral line in full, and no fold."""
+    root, url = board_url
+    page = chromium.new_page()
+    page.set_default_timeout(PATIENT)
+    page.goto(url)
+    name = "014-draft-notify"
+    early = page.locator(f'.card[data-change="{name}"]')
+    early.wait_for()
+    assert early.locator(".flag").count() == 0
+    assert early.locator(".state").inner_text() == "stopped early, for the approver: 2 reasons"
+    assert page.evaluate(RED_LINES, name) == []
+
+    fold = page.locator(f'details.fold[data-fold="{name} early"]')
+    assert fold.get_attribute("open") is None
+    assert fold.locator("summary").inner_text().strip() == "2 reasons it stopped early"
+    fold.locator("summary").click()
+    assert page.evaluate("() => document.getElementById('drawer').hidden")
+    assert fold.locator("li").all_inner_texts() == [
+        "kept two rounds running: code: src/notify.py:8: send once per reader",
+        "no test can show R1: the notification reads well in a mail client, judged by eye",
+    ]
+    assert page.locator(f'details.fold[data-fold="{name}"]').count() == 0, "no problems to fold"
+
+    one = """() => progressRow({kind: "build", steps: [], round: 2, limit: 3, fraction: null,
+      elapsed: null, early: {stuck: [], untestable: ["R1: judged by eye"]}})
+      .querySelector('.state').textContent"""
+    assert page.evaluate(one) == "stopped early: no test can show R1: judged by eye"
+
+
+@pytest.mark.browser
+def test_a_cards_problems_fold_under_it(board_url, chromium) -> None:
+    """283: a card's problems (a file that won't read) fold as a stop's do, one line naming how
+    many, opening to each in full; the card's one red line is its `needs you:`, naming them by
+    count, since a problem puts it under Needs you."""
+    root, url = board_url
+    page = chromium.new_page()
+    page.set_default_timeout(PATIENT)
+    page.goto(url)
+    name = "011-draft-preview"
+    card = page.locator(f'.card[data-change="{name}"]')
+    card.wait_for()
+    assert card.get_attribute("class").split() == ["card", "needs-you"]
+    assert card.locator(".flag").count() == 0
+    assert page.evaluate(RED_LINES, name) == [["needs", "needs you: fix its 2 problems"]]
+
+    fold = page.locator(f'details.fold[data-fold="{name}"]')
+    assert fold.get_attribute("open") is None
+    assert fold.locator("summary").inner_text().strip() == "2 problems"
+    fold.locator("summary").click()
+    unfolded = page.evaluate(UNFOLDED, name)
+    assert len(unfolded) == 2 and unfolded[0].startswith("findings.md: ## Evidence: `$ uv run")
+    assert unfolded[0].endswith("src/drafts.py` has no `exit:` line"), unfolded
+    assert unfolded[1].startswith("reviews/round-1/code.md holds no VERDICT"), unfolded
+    cut = fold.locator("code[title]").first
+    assert cut.inner_text().endswith("…") and len(cut.inner_text()) < 48
