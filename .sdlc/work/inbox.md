@@ -750,24 +750,3 @@ Raised 2026-12-04.
 Left undone by 244-evidence-from-transcript, carried forward when it landed: The credential redaction (round 1, security C1) errs wide: a line such as `max_tokens: 4096` in a call's output is redacted too. Narrow it if a record shows that costing a reader.
 See .sdlc/work/244-evidence-from-transcript/notes.md in its commit.
 Raised 2026-12-04.
-
-## [2026-12-04-23] [bug] Autopilot lands changes to the factory code that runs it
-
-Each loop step is a fresh subprocess of factory.FACTORY_SCRIPT (run_step(),
-plugins/factory/scripts/autopilot.py:590), so when a run lands a change that edits
-plugins/factory/scripts/factory.py, the factory's agents or prompts, or scripts/sdlc.py, every
-later step of the same run executes the new code, while the long-lived loop process still holds
-the old autopilot.py in memory: one run, mixed versions. sdlc_path() refuses only a different
-manifest version, which doesn't change until a release. The README says the default guards mean
-"the code that runs the rest of the run is never landed unseen", but that holds only where a
-host's [review] sensitive happens to name the factory's own files; this repo's names autopilot.py,
-landing.py and closing.py, not factory.py or sdlc.py. It should pin the code a run started with,
-or always hold a change to the plugin's own scripts, agents and prompts while a run is under way,
-whatever the guards say. How to see it: with autopilot enabled and guards unset, give a run a seed
-whose change edits factory.py; it lands unheld, and the next step's subprocess runs the edited
-file. Change 247 guards these paths in this repo as a stopgap.
-
-Severity: high
-Paths: plugins/factory/scripts/autopilot.py, plugins/factory/scripts/factory.py, plugins/factory/README.md
-Introduced by: 216-autopilot
-Theme: factory
