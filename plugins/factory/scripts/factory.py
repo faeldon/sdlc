@@ -3414,7 +3414,9 @@ def _record_land(
     carries its place, `TRAIN: k of n`, and the train's moves; a `wait` what it waits on
     (`WAITS:`). When the step or round changes, the one replaced (never a stop) is added to
     `runs/land-times.jsonl` with its seconds since its `SINCE:` and that `since`, for the board's
-    typical times and `sdlc`'s close, which times the landing from the earliest."""
+    typical times and `sdlc`'s close, which times the landing from the earliest. Each problem
+    is written through `_placeholders()`, as the other records the change commits, so a refusal
+    naming this machine's paths never fails the repo's scan."""
     path = folder / LAND_STEP
     try:
         old = read_land_step(path.read_text(encoding="utf-8", errors="replace"))
@@ -3446,6 +3448,7 @@ def _record_land(
                "seconds": max(0.0, took.total_seconds()), "since": old["since"]}  # fmt: skip
         with (folder / LAND_TIMES).open("a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row) + "\n")
+    problems = [_placeholders(p, root) for p in problems]
     path.write_text(land_step_text(out, since, after, problems), encoding="utf-8", newline="\n")
 
 

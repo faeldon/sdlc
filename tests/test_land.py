@@ -3789,6 +3789,32 @@ def test_each_landing_step_change_writes_a_times_row(tmp_path, monkeypatch) -> N
     assert [r["since"] for r in raw_rows] == ["2026-11-18T10:00:00Z", "2026-11-18T10:00:30Z"]
 
 
+def test_a_stop_record_holds_no_path_of_this_machine(tmp_path) -> None:
+    """256: a stop's problems pass through `_placeholders()` before `runs/land-step.md` is
+    written, so a refusal naming the checkout or the home directory leaves the marks, and the
+    repo's scan (`tests/test_nothing_local.py`'s `forbidden()`) finds nothing in the record."""
+    root = _repo(tmp_path)
+    folder = root / ".sdlc" / "work" / "001-stopped"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text("---\nid: 001\nstage: test\n---\n", encoding="utf-8")
+    home = Path.home().as_posix()
+    problems = [
+        f"ran the change's own code: {root.as_posix()}/scripts/sdlc.py",
+        f"see {home}/notes/why.md",
+    ]
+    factory._record_land(root, folder, "stop", problems)
+    text = (folder / factory.LAND_STEP).read_text(encoding="utf-8")
+    assert root.as_posix() not in text and f"{home}/" not in text, text
+    assert "- PROBLEM: ran the change's own code: <path-to-clone>/scripts/sdlc.py" in text, text
+    assert "- PROBLEM: see <home>/notes/why.md" in text, text
+    scan = _load("nothing_local_for_land", ROOT / "tests" / "test_nothing_local.py")
+    assert scan.forbidden(root) == []
+    assert factory.read_land_step(text)["problems"] == [
+        "ran the change's own code: <path-to-clone>/scripts/sdlc.py",
+        "see <home>/notes/why.md",
+    ]
+
+
 @needs_uv
 def test_nothing_rewrites_decision_md(tmp_path, capsys) -> None:
     """145 R10: on an escalated change, `decisions`, `ask`, `sdlc.py gate`, `land-check` and the
