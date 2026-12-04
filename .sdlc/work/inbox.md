@@ -675,14 +675,6 @@ Paths: plugins/factory/scripts/autopilot.py
 Introduced by: 216-autopilot
 Theme: factory
 
-## [2026-12-04-45] [bug] Ship's skill cases hit the environment the same way on two different changes
-
-On 2026-12-04, `factory.py cases` for 251-ship-rereview-reads-fixes and for 254-stopped-run-assumed-decisions each ran ship's three cases: `ship-behaviour` passed on both, and `ship` and `ship-open-finding` both came back `environment` with the same graders failing: `asks-script` ("Bash called 0x") and `asks-the-question` ("pattern not found in last_message"). Two changes to different parts of ship landing on identical "environment" results suggests either the sandbox no longer lets ship's flow reach its first command, or a real regression in ship that the case classes as the environment. Either way a paid run that can't tell the two apart is weak evidence at the landing. Traces: `.sdlc/reports/cases-2026-12-04-6/` and `-7/`. Fix: find which it is; if the sandbox, fix the case's scaffold so `ship` runs; if ship, file the regression.
-
-Severity: med
-Paths: evals/ship/case.yaml, evals/ship/scaffold.sh, evals/ship-open-finding, skills/ship/SKILL.md
-Theme: factory
-
 ## [2026-12-04-48] [bug] The landing's own landing.py and the change's own sdlc.py can disagree on ship's arguments
 
 A landing runs `main`'s `landing.py`, which calls the change's own `sdlc.py ship` in this repo (`_own_script()`). When a change alters what `ship` requires (as 246 did: an unclaimed untracked file now refuses without `--add`/`--leave`), `main`'s `landing.py` passes the old arguments and the change's new `ship` refuses its own landing. 246's factory landing stopped this way and had to be shipped by hand. Fix: let the landing read what arguments the change's `ship` needs (or have `ship` accept the landing's old form for one release), or run the change's own `landing.py` too, so the two always agree.
@@ -771,3 +763,9 @@ When a landing command refuses a change in a train, `_train_fail()` (`plugins/fa
 Severity: med
 Paths: plugins/factory/scripts/landing.py
 Theme: landing
+
+## [2026-12-04-61] [idea] Raise the cases sandbox's missing git with the plugin eval harness
+
+Left undone by 267-ship-cases-environment, carried forward when it landed: The cases' sandbox still has no working `/usr/bin/git` (xcrun's stub is refused the Command Line Tools): a case's scaffold can set neither the session's `PATH` nor the sandbox's read list, so every run depends on the session finding a git itself. Worth raising with the `plugin eval` harness, or worth a case-side remedy if it ever honours a workspace's settings `env`.
+See .sdlc/work/267-ship-cases-environment/notes.md in its commit.
+Raised 2026-12-04.
