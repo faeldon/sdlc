@@ -2067,13 +2067,107 @@ def cited_commands(text: str) -> list[str] | None:
     return list(dict.fromkeys(c for c in cited if c.strip()))
 
 
+def command_parts(command: str) -> list[tuple[str, str]]:
+    """A call's parts (249), each as `(separator before it, text)`, the first's separator `""`:
+    its pipeline stages and chained commands, split at an unquoted `|`, `&&`, `||`, `;` or
+    newline, an escaped or quoted one no split, and the text after an unquoted `#` a comment's,
+    split no further. The whole command as its one part when the script can't split it safely: an
+    open quote, a substitution, a subshell, a heredoc, a `&` that runs in the background, a `|&`,
+    or an empty part but a last one after `;` or a newline."""
+    whole = [("", command.strip())]
+    parts: list[tuple[str, str]] = []
+    sep, start, i, quote, n = "", 0, 0, "", len(command)
+
+    def cut(end: int, nxt: str, width: int) -> None:
+        nonlocal sep, start
+        parts.append((sep, command[start:end].strip()))
+        sep, start = nxt, end + width
+
+    while i < n:
+        ch, ahead = command[i], command[i + 1 : i + 2]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            i += 1
+        elif ch == "`" or (ch == "$" and ahead == "("):
+            return whole
+        elif quote == '"':
+            quote = "" if ch == '"' else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "()" or (ch == "<" and ahead == "<"):
+            return whole
+        elif ch == "#" and (i == start or command[i - 1].isspace()):
+            break
+        elif ch == "|":
+            if ahead == "&":
+                return whole
+            cut(i, "||" if ahead == "|" else "|", 2 if ahead == "|" else 1)
+            i += 1 if ahead == "|" else 0
+        elif ch == "&":
+            if ahead == "&":
+                cut(i, "&&", 2)
+                i += 1
+            elif not (ahead == ">" or (i and command[i - 1] in "<>")):
+                return whole
+        elif ch in ";\n":
+            cut(i, ";", 1)
+        i += 1
+    if quote:
+        return whole
+    parts.append((sep, command[start:].strip()))
+    if parts[-1][1] == "" and parts[-1][0] == ";":
+        parts.pop()
+    if not parts or any(not text for _, text in parts):
+        return whole
+    return parts
+
+
+def _part_exit(parts: list[tuple[str, str]], i: int, exit: int) -> int | None:
+    """Part `i`'s own exit, when a call of `parts` that exited `exit` tells it (249): the last
+    stage of the last command, that command after a `;` or first, has the call's exit; the last
+    stage of any command in the `&&` run after the last `;` or `||` exited 0 when the call did.
+    None for any other part: a pipeline's earlier stage, or a command whose exit was masked."""
+    seps = [sep for sep, _ in parts]
+    if i + 1 < len(parts) and seps[i + 1] == "|":
+        return None
+    first = i
+    while first and seps[first] == "|":
+        first -= 1
+    after = [sep for sep in seps[i + 1 :] if sep != "|"]
+    if not after and seps[first] in ("", ";"):
+        return exit
+    if exit == 0 and seps[first] in ("", ";", "&&") and all(sep == "&&" for sep in after):
+        return 0
+    return None
+
+
+def _part_run(calls: list[dict], key: str) -> tuple[dict, int | None] | None:
+    """The last call one of whose parts (`command_parts()`, an echoed exit dropped first) has
+    `key`, with or without a `2>&1` that only merges its output, and that part's own exit as the
+    call tells it (`_part_exit()`), None when it doesn't or the call has none; None when no call
+    has such a part."""
+    for call in reversed(calls):
+        parts = command_parts(ECHO_EXIT_RE.sub("", call["command"]))
+        if len(parts) < 2:
+            continue
+        for i in reversed(range(len(parts))):
+            words = _command_key(parts[i][1]).split()
+            if key in (" ".join(words), " ".join(w for w in words if w != "2>&1")):
+                known = None if call["exit"] is None else _part_exit(parts, i, call["exit"])
+                return call, known
+    return None
+
+
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
     """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge,
     and the only caller of `read_evidence()`. With the reply's record there and vouched for
     (`evidence_record()`, `vouched()`), each command its `## Evidence` cites is checked against
     the record's last run of it (R8): never run, run with no exit, or, for the builder and the
     resolver alone, exited non-zero; its `exit:` lines and copied output are never read, and a
-    `$ ` line that never ran but that a call printed is copied output. With no record it can
+    `$ ` line that never ran but that a call printed is copied output. A citation no call ran
+    whole counts as run when it is a part of one (`_part_run()`, 249), for the builder and the
+    resolver only where that call's exit tells the part's (`_part_exit()`). With no record it can
     trust, `read_evidence()`'s rules apply as before (R9). Each problem starts with the reply's
     path."""
     where = reply.relative_to(folder).as_posix()
@@ -2096,6 +2190,20 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             continue
         citing += 1
         shown = " ".join(command.split())
+        part = _part_run(calls, key) if call is None else None
+        if part is not None:
+            call, known = part
+            whole = " ".join(call["command"].split())
+            if call["exit"] is None:
+                problems.append(f"{where}: `{shown}`: its last run has no exit ({call['why']})")
+            elif role in RUNS_THE_CHANGE:
+                continue
+            elif known is None:
+                problems.append(f"{where}: `{shown}`: it ran only as part of `{whole}`, whose "
+                                "exit doesn't tell for it: run it on its own")  # fmt: skip
+            elif known:
+                problems.append(f"{where}: `{shown}`: its last run exited {known}")
+            continue
         if call is None:
             first = key.split()[0] if key else ""
             alike = [k for k in dict.fromkeys(reversed(last)) if k.split()[:1] == [first]]

@@ -296,7 +296,12 @@ spec.
   record's last run of that exact command, whitespace aside: one never run, one whose last run
   has no exit (run in the background, or refused), and, for the builder and the resolver, one
   that failed, is a stop that names the command, and its mend names each. A behaviour check's
-  failing command is its finding, never a stop. A reply with no record the script can trust (one
+  failing command is its finding, never a stop. A citation no call ran whole counts as run when
+  it is one stage of a `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that
+  ran (`command_parts()`, quotes respected), but for the builder and the resolver only where that
+  call's exit is the part's own: the last stage of the last command, or of any command in a
+  trailing `&&` run when the call exited 0, so `pytest … | tail` never passes a failed pytest.
+  A reply with no record the script can trust (one
   filed before this rule, or whose record couldn't be written) is judged by the old rules: each
   command with its `exit:`, but a read that shows its output (`is_read()`). A verdict or decision that
   follows prose is read where it stands (`opening()`). A reply without its evidence, or holding

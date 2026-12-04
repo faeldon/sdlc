@@ -613,3 +613,107 @@ def test_the_evidence_prompts_ask_for_citations() -> None:
         for said in ("exactly as you ran it", "no `exit:` line and no copied output",
                      "from your session itself", "unpiped"):  # fmt: skip
             assert said in text, (name, said)
+
+
+# ---------------------------------------------------------------- 249: a cited part of a call
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+@pytest.mark.portable
+def test_a_call_splits_into_its_parts() -> None:
+    """249: a call's parts are its pipeline stages and chained commands, split at an unquoted
+    `|`, `;`, `&&`, `||` or newline, each with the separator before it; a quoted or escaped
+    separator, or a call the script can't split safely, is no split."""
+    parts = factory.command_parts
+    assert parts("grep -n 'a|b' f.py | head -30") == [("", "grep -n 'a|b' f.py"), ("|", "head -30")]
+    assert parts('grep -n "a\\|b" f.py') == [("", 'grep -n "a\\|b" f.py')]
+    assert parts("grep a\\|b f") == [("", "grep a\\|b f")]
+    assert parts("ruff check a && ruff format --check a || true; git status") == [
+        ("", "ruff check a"), ("&&", "ruff format --check a"), ("||", "true"), (";", "git status")
+    ]  # fmt: skip
+    assert parts("cd x\npytest 2>&1 | tail -4") == [
+        ("", "cd x"), (";", "pytest 2>&1"), ("|", "tail -4")
+    ]  # fmt: skip
+    for whole in ("echo 'open | x", "a $(b | c)", "a `b | c`", "(a | b)", "cat <<EOF | x",
+                  "a & b", "a |& b"):  # fmt: skip
+        assert parts(whole) == [("", whole)], whole
+    assert parts("a | b # c | d") == [("", "a"), ("|", "b # c | d")], "a comment is no split"
+
+
+def _parted(tmp_path, cited: str, calls: list[dict], role: str = "builder") -> list[str]:
+    rel = "build/round-1.md" if role == "builder" else "reviews/round-1/behaviour.md"
+    return _judged(tmp_path, rel, f"Done.\n\n## Evidence\n\n$ {cited}\n", calls, role=role)
+
+
+def test_a_cited_part_of_a_call_counts_as_run(tmp_path) -> None:
+    """249: a citation that is one stage of a pipeline or one command of a chain in a call the
+    session ran counts as run, for a behaviour check whatever the call's exit; one in no call is
+    still never run, and a part of a call with no exit still has none."""
+    calls = [
+        _call('grep -n "own\\|code" autopilot.py | head -30', 0),
+        _call("ruff check a.py && ruff format --check a.py && git status --short", 1),
+        _call("cat gate.md | head -12; ls build", 0),
+        _call("uv run pytest -q t.py | tail -3", None, why="it ran in the background"),
+    ]
+    for cited in ('grep -n "own\\|code" autopilot.py', "head -30", "ruff format --check a.py",
+                  "git status --short", "cat gate.md", "ls build"):  # fmt: skip
+        assert _parted(tmp_path, cited, calls, "behaviour") == [], cited
+    assert _parted(tmp_path, "cat other.md", calls, "behaviour") == [
+        "reviews/round-1/behaviour.md: `cat other.md`: the session never ran it; it ran "
+        "`cat gate.md | head -12; ls build`"
+    ]
+    assert _parted(tmp_path, "uv run pytest -q t.py", calls, "behaviour") == [
+        "reviews/round-1/behaviour.md: `uv run pytest -q t.py`: its last run has no exit (it ran "
+        "in the background)"
+    ]
+    assert _parted(tmp_path, "code", calls, "behaviour")[0].endswith("the session never ran it"), (
+        "a quoted `|` splits nothing"
+    )
+
+
+def test_a_cited_part_has_no_better_exit_than_the_call_s(tmp_path) -> None:
+    """249: for the builder and the resolver, a cited part passes only where the call's exit is
+    that part's: the last stage of the last command after a `;` (any exit), or the last stage of
+    any command in an `&&` run after the last `;` or `||` when the call exited 0. A failing
+    pytest behind `| tail` is refused, never passed."""
+    hidden = "uv run pytest -q t.py"
+    piped = _call(f"{hidden} 2>&1 | tail -4", 0, "1 failed")
+    found = _parted(tmp_path, hidden, [piped])
+    assert found == [
+        f"build/round-1.md: `{hidden}`: it ran only as part of `{hidden} 2>&1 | tail -4`, whose "
+        "exit doesn't tell for it: run it on its own"
+    ], found
+    for role in ("builder", "resolver"):
+        assert _parted(tmp_path, "tail -4", [piped], role) == [], role
+    chain = _call("ruff check a.py && ruff format --check a.py && git status --short", 0)
+    for cited in ("ruff check a.py", "ruff format --check a.py", "git status --short"):
+        assert _parted(tmp_path, cited, [chain]) == [], cited
+    red_chain = {**chain, "exit": 1}
+    assert "doesn't tell" in _parted(tmp_path, "ruff check a.py", [red_chain])[0]
+    after = _call("cd wt; ./check.sh", 2)
+    assert _parted(tmp_path, "./check.sh", [after]) == [
+        "build/round-1.md: `./check.sh`: its last run exited 2"
+    ]
+    assert "doesn't tell" in _parted(tmp_path, "cd wt", [after])[0], "only the last speaks"
+    tail = _call("make || true && ./check.sh", 0)
+    assert _parted(tmp_path, "./check.sh", [tail]) == []
+    assert "doesn't tell" in _parted(tmp_path, "make", [tail])[0]
+    mixed = _call("a && ./check.sh; b", 0)
+    assert "doesn't tell" in _parted(tmp_path, "./check.sh", [mixed])[0]
+    exact = _call("./check.sh", 0)
+    assert _parted(tmp_path, "./check.sh", [exact, _call("./check.sh | tail", 0)]) == [], (
+        "a run of the whole command is judged first"
+    )
+
+
+def test_248_s_round_2_behaviour_check_has_no_evidence_problem(tmp_path) -> None:
+    """249: the behaviour check that stopped 248, its citations parts of piped and chained calls,
+    reports no evidence problem from its own record."""
+    reply = (FIXTURES / "evidence-part-behaviour.md").read_text(encoding="utf-8")
+    calls = factory.read_evidence_record(
+        (FIXTURES / "evidence-part-behaviour.evidence.md").read_text(encoding="utf-8")
+    )
+    assert len(calls) > 3
+    found = _judged(tmp_path, "reviews/round-2/behaviour.md", reply, calls, role="behaviour")
+    assert found == [], found
