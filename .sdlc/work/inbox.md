@@ -722,14 +722,6 @@ Severity: med
 Paths: evals/ship/case.yaml, evals/ship/scaffold.sh, evals/ship-open-finding, skills/ship/SKILL.md
 Theme: factory
 
-## [2026-12-04-47] [bug] A transient git index.lock during a train's commit is recorded as a refusal the loop won't retry
-
-When a landing train's `commit` step meets a transient `index.lock` held by another git process, `land` fails and the train records it as a refusal (`_land_refused()`, `plugins/factory/scripts/landing.py`): a stop whose next step is `eject`, which the loop never retries. Seen on 248's landing: the only way on was `train --stop` and a fresh landing. Fix: tell a lock git reports (`index.lock` / "Another git process") from a real refusal, and retry that step after a short wait, a bounded number of times, before calling it a refusal.
-
-Severity: low
-Paths: plugins/factory/scripts/landing.py
-Theme: factory
-
 ## [2026-12-04-48] [bug] The landing's own landing.py and the change's own sdlc.py can disagree on ship's arguments
 
 A landing runs `main`'s `landing.py`, which calls the change's own `sdlc.py ship` in this repo (`_own_script()`). When a change alters what `ship` requires (as 246 did: an unclaimed untracked file now refuses without `--add`/`--leave`), `main`'s `landing.py` passes the old arguments and the change's new `ship` refuses its own landing. 246's factory landing stopped this way and had to be shipped by hand. Fix: let the landing read what arguments the change's `ship` needs (or have `ship` accept the landing's old form for one release), or run the change's own `landing.py` too, so the two always agree.
@@ -792,3 +784,13 @@ Raised 2026-12-04.
 Left undone by 266-split-draft-fences, carried forward when it landed: The spec-writer's prompt could ask for an unwrapped draft. Both writers wrapped it, and 240's person had to ask for the fence to go.
 See .sdlc/work/266-split-draft-fences/notes.md in its commit.
 Raised 2026-12-04.
+
+## [2026-12-04-58] [nit] `_met_lock` excludes a gate's or accept's output, and no test pins that.
+
+Raised by the test review of 268-train-retries-index-lock, round 1: tests/test_train.py:1: `_met_lock` excludes a gate's or accept's output, and no test pins that. A red gate whose output mentions `index.lock` should stay a single try. Its `problem` branch is also untested; only `refusals` and `said` are exercised.
+
+Theme: tests
+Paths: tests/test_train.py
+Cost: S
+Value: med
+Raised by: 268-train-retries-index-lock (correctness)
