@@ -91,6 +91,22 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .next code { font-size: 12px; overflow-wrap: anywhere; }
 .needs { margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--stop); overflow-wrap: anywhere; }
 .flag { font-size: 12px; color: var(--stop); margin-top: 6px; overflow-wrap: anywhere; }
+/* A run's state that asks nothing of the person (260), such as a mend under way: never red. */
+.state { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+/* A card with problems to fold (260): the card's button, and under it, as its foot, the fold. A
+   <details> can't sit inside the button, so the two sit in one wrapper. */
+.card-wrap { margin: 0 0 8px; }
+.card-wrap > .card { margin: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.fold {
+  font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line);
+  border-top: 0; border-radius: 0 0 8px 8px; padding: 4px 12px 6px; box-shadow: var(--shadow);
+}
+.card-wrap:has(> .card.needs-you) .fold { border-left: 3px solid var(--stop); }
+.fold summary { cursor: pointer; }
+.fold summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fold ul { margin: 4px 0 0; padding-left: 1.2em; color: var(--ink); overflow-wrap: anywhere; }
+.fold li + li { margin-top: 4px; }
+.fold code { font-size: 11.5px; }
 .rounds { margin-top: 6px; display: grid; gap: 4px; }
 .round { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .round .r { color: var(--muted); font-size: 11px; width: 22px; }
@@ -441,8 +457,8 @@ function dur(seconds) {
 
 // How far a factory run has got: the round's six steps, the current one's time against what it
 // typically takes (an estimate, never drawn past the server's cap), and the plan's files touched.
-// A landing's track is the same row, labelled with its landing round, the base branch's moves it
-// has followed out of its bound, and on a stop the problems that stopped it.
+// A landing's track is the same row, labelled with its landing round and the base branch's moves
+// it has followed out of its bound; on a stop its problems are the card's fold (`fold()`).
 // A step's state is said in its text, never by colour alone.
 const STEP_WORDS = { done: "✓ ", current: "now: ", paused: "waiting on you: ", parked: "⏸ ", stopped: "stopped: ", todo: "" };
 
@@ -468,11 +484,41 @@ function progressRow(p) {
   if (land && p.unattended) parts.push(h("div", { class: "meta" }, "running unattended: train --run takes each step"));
   if (land && p.wait) parts.push(h("div", { class: "meta" }, p.wait));
   if (land && p.moves) parts.push(h("div", { class: "meta" }, `base moved ${p.moves} of ${p.limit || "?"} times`));
-  for (const why of p.problems || []) parts.push(h("div", { class: "flag" }, `landing stopped: ${why}`));
   // A run stopped early goes to the approver with rounds left: each reason, in plain words.
   for (const s of (p.early && p.early.stuck) || []) parts.push(h("div", { class: "flag" }, `stopped early: kept two rounds running: ${s}`));
   for (const u of (p.early && p.early.untestable) || []) parts.push(h("div", { class: "flag" }, `stopped early: no test can show ${u}`));
   return h("div", { class: "progress" }, parts);
+}
+
+// A problem as its record words it, each long code span in it (a chained command, most often) cut
+// to its first words, its whole text the span's title: nothing of it is lost, only folded away.
+const CODE_SHOWN = 32;
+function problemLine(text) {
+  const parts = text.split("`");
+  // An odd backtick closes nothing: the text after it stays text.
+  if (parts.length % 2 === 0) {
+    const tail = parts.pop();
+    parts[parts.length - 1] += "`" + tail;
+  }
+  return h("li", {}, parts.map((part, i) => {
+    if (i % 2 === 0) return part;
+    if (part.length <= CODE_SHOWN) return h("code", {}, part);
+    const words = [];
+    for (const w of part.split(/\s+/)) {
+      if (words.length && [...words, w].join(" ").length > CODE_SHOWN) break;
+      words.push(w);
+    }
+    return h("code", { title: part }, `${words.join(" ")} …`);
+  }));
+}
+
+// A stop's problems, folded under its card (260): its one line says what the stop needs, and
+// these are the detail behind it, opened on asking.
+function fold(c, problems) {
+  const n = problems.length;
+  return h("details", { class: "fold", "data-fold": c.change },
+    h("summary", {}, `${n} problem${n === 1 ? "" : "s"}`),
+    h("ul", {}, problems.map(problemLine)));
 }
 
 function card(c) {
@@ -490,9 +536,17 @@ function card(c) {
   ].filter(Boolean).map((t) => h("span", {}, t));
   const flags = [];
   for (const p of c.problems || []) flags.push(h("div", { class: "flag" }, p));
-  // A stop its supervisor is mending (233) flags what is being mended, not a stop.
+  // A stop says what it needs in one line (260): one its supervisor is mending (233) a state line,
+  // not red, since it asks nothing of the person; any other the red `needs you:` line below, and
+  // its way on the `next:` line. Its problems, or a landing's stop's, fold under the card.
   const mending = c.progress && c.progress.step === "mend";
-  for (const p of (c.stopped && c.stopped.problems) || []) flags.push(h("div", { class: "flag" }, `${mending ? "mending" : "stopped"}: ${p}`));
+  const mend = mending ? c.mending || {} : null;
+  const state = mend ? `mending the ${mend.role || "builder"}: asking it again for ` +
+    `${mend.round ? `round ${mend.round}'s` : "its"} reply` : null;
+  const folded = [
+    ...((c.stopped && c.stopped.problems) || []),
+    ...(c.progress && c.progress.kind === "land" ? c.progress.problems || [] : []),
+  ];
   // A signal flags the card only at the stage it belongs to, as its column does (board.py).
   for (const d of c.stage === "build" ? c.pending || [] : []) flags.push(h("div", { class: "flag" }, `${d.id} waits on you: ${d.text}`));
   if (c.stage === "test" && c.decision === "ESCALATE" && !c.answered) flags.push(h("div", { class: "flag" }, "the approver escalated it to you"));
@@ -501,7 +555,7 @@ function card(c) {
   const chip = !c.decision ? null
     : c.stage === "test" ? c.decision
     : c.stage === "shipped" || c.stage === "dropped" ? `was ${c.decision}` : null;
-  return h("button", { class: `card ${c.column}`, type: "button", "data-change": c.change },
+  const button = h("button", { class: `card ${c.column}`, type: "button", "data-change": c.change },
     h("div", { class: "card-top" },
       h("span", { class: "num" }, c.id),
       h("span", { class: `badge ${c.mode}` }, factory ? "factory" : "by hand"),
@@ -522,9 +576,11 @@ function card(c) {
     factory && c.progress ? progressRow(c.progress) : null,
     factory && c.assumed.length ? h("div", { class: "meta" }, `${c.assumed.length} default(s) assumed`) : null,
     factory ? h("div", { class: "meta" }, money(c.cost)) : null,
+    state ? h("div", { class: "state" }, state) : null,
     flags,
     c.needs && c.needs.length ? h("div", { class: "needs" }, `needs you: ${c.needs.join(" · ")}`) : null,
     h("div", { class: "next" }, "next: ", h("code", {}, c.next)));
+  return folded.length ? h("div", { class: "card-wrap" }, button, fold(c, folded)) : button;
 }
 
 // A count of seconds as the page shows it, so the render key changes only when what a person
@@ -590,6 +646,10 @@ function render(st) {
   // The card that has focus gets it back once the cards are new nodes.
   const held = document.activeElement && document.activeElement.dataset
     ? document.activeElement.dataset.change : null;
+  // A fold the person opened stays open, and its summary keeps focus (260).
+  const unfolded = new Set([...document.querySelectorAll("details.fold[open]")].map((d) => d.dataset.fold));
+  const heldFold = document.activeElement && document.activeElement.closest
+    ? document.activeElement.closest("details.fold") : null;
   changes = st.changes;
   const cols = columnOrder().map((col) => {
     const cards = st.changes.filter((c) => c.column === col.key);
@@ -599,6 +659,11 @@ function render(st) {
       cards.length ? cards.map(card) : h("div", { class: "empty" }, "nothing waiting here"));
   });
   $("board").replaceChildren(...cols);
+  for (const d of $("board").querySelectorAll("details.fold")) d.open = unfolded.has(d.dataset.fold);
+  if (heldFold && !open) {
+    const back = document.querySelector(`details.fold[data-fold="${CSS.escape(heldFold.dataset.fold)}"] summary`);
+    if (back) back.focus();
+  }
   if (held && !open) {
     const back = document.querySelector(`[data-change="${CSS.escape(held)}"]`);
     if (back) back.focus();

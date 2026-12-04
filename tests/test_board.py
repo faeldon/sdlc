@@ -1725,6 +1725,13 @@ def test_the_board_fixture_shows_every_card_state(tmp_path: Path, monkeypatch) -
     factory_cards = [c for c in cards.values() if c["mode"] == "factory"]
     assert any(c.get("progress") and c["progress"]["steps"] for c in factory_cards), "a step track"
     assert any(c.get("stopped") for c in factory_cards), "a stopped run"
+    # 260: a stop the supervisor is mending, and one waiting on the person, each with long
+    # problems, so the shots show the one-line state and the fold.
+    long = [c for c in factory_cards if len((c.get("stopped") or {}).get("problems", [])) >= 2]
+    assert any(c["column"] == "needs-you" for c in long), "a stopped card with long problems"
+    assert any(
+        (c.get("progress") or {}).get("step") == "mend" and c["column"] == "building" for c in long
+    ), "a card being mended"
     landing = [c for c in factory_cards if (c.get("progress") or {}).get("kind") == "land"]
     assert any(c["column"] == "landing" for c in landing), "a landing under way, tracked"
     assert any(c.get("pending") and c["column"] == "needs-you" for c in factory_cards)
@@ -2600,12 +2607,14 @@ def test_rounds_are_labelled_b_and_landings_l() -> None:
 @pytest.mark.portable
 def test_the_page_labels_a_landing_track_and_says_why_it_stopped() -> None:
     """133: a landing's row names itself and its round, the moves it followed out of its bound,
-    and each problem of a stop as a flag, in text."""
+    and the problems of a stop in the card's fold, in text (260)."""
     script = _page_parts()[1]
     row = re.search(r"function progressRow\(p\) \{(.*?)\n\}", script, re.S).group(1)
     assert 'p.kind === "land"' in row and "`landing${" in row
     assert "base moved ${p.moves} of" in row
-    assert re.search(r'for \(const why of p\.problems \|\| \[\]\).*"flag".*landing stopped', row)
+    assert "p.problems" not in row, "a landing's problems fold under its card, never flags"
+    card = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
+    assert re.search(r'c\.progress\.kind === "land" \? c\.progress\.problems', card), card
 
 
 @pytest.mark.portable
@@ -3542,7 +3551,8 @@ def test_a_card_being_mended_is_building_with_a_mending_step(repo) -> None:
     assert card["progress"]["elapsed"] >= 60 and card["progress"]["typical"] is None
     assert card["next"].startswith("the factory is mending the builder: wait for it"), card["next"]
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    assert 'c.progress.step === "mend"' in page and '`${mending ? "mending" : "stopped"}' in page
+    assert 'c.progress.step === "mend"' in page and "`mending the ${mend.role" in page
+    assert '"mending" : "stopped"' not in page, "260: a mend is a state line, never a flag"
     _mending_run(repo, "rerun", 60)
     card = _cards(repo)["013-draft-escapes"]
     assert card["column"] == "needs-you" and card["progress"] is None

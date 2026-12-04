@@ -792,7 +792,11 @@ round labelled `B<n>` (a landing's `L<n>`), and a step
 track of the round under way (build, gate, reviews *n/m*, arbitrate, rework, approve) read from the
 `runs/step.md` its supervisor's `verdicts --record` writes (and `agent --task mend` as it starts:
 a stop being mended stays under Building, its step `mending <role>`, until its reply, or Needs
-you past the agent's 3-hour timeout); a run that stopped early reads
+you past the agent's 3-hour timeout). A stop says what it needs in one line: one being mended a
+line not in red, `mending the <role>: asking it again for round <n>'s reply`, and any other its
+red `needs you:` line, its way on the `next:` line. Its problems, and a stopped landing's, fold
+under the card (`3 problems`), opening to each in the record's words, a long command in one cut
+to its first words, whole on hover. Red is kept for what needs the person. A run that stopped early reads
 `approve (stuck)` or `(untestable)` there, each reason a line on the card. The current step shows how long it has
 run against the median time that step took at that tier in the last 20 closed factory changes, a
 bar labelled an estimate that never fills past 95%, or its elapsed time alone with fewer than 3 of
@@ -809,7 +813,7 @@ or, for a step with no history or one that is open-ended (a conflict, a fix, a m
 run, a turn in a train), its elapsed time and `running`, never a made-up bar; and a stopped
 landing marked at its step with why, in Landing before its commit and after. Its next step names the landing, not
 `/sdlc:close` or `/sdlc:ship`, while it runs; once it stops, the card is in Needs you (`landing
-stopped at <step>`), each reason a plain line with the tool's own words under it, and names the way
+stopped at <step>`), its reasons in the card's fold, and names the way
 on: fix what it names, then `/sdlc-factory:land`, or by hand `/sdlc:ship` before its commit and
 `/sdlc:close` after. After the landing's yes no session acts on it: `factory.py train --run`,
 started in the background by `/sdlc-factory:land`, takes each step itself, ejects a change the gate

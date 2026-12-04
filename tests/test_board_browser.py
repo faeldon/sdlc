@@ -115,3 +115,87 @@ def test_the_drawer_holds_focus_and_returns_it_to_its_card(board_url, chromium) 
     page.keyboard.press("Escape")
     assert page.evaluate("() => document.getElementById('drawer').hidden")
     assert page.evaluate("() => document.activeElement.dataset.change") == name
+
+
+# The text nodes a card and its fold draw in the stop colour, as `[class, text]`: each element
+# with text of its own whose computed colour is `--stop`'s.
+RED_LINES = """(name) => {
+  const probe = document.createElement('span');
+  probe.style.color = 'var(--stop)';
+  document.body.append(probe);
+  const stop = getComputedStyle(probe).color;
+  probe.remove();
+  const card = document.querySelector(`.card[data-change="${name}"]`);
+  const root = card.closest('.card-wrap') || card;
+  return [...root.querySelectorAll('*')]
+    .filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
+    .filter((el) => getComputedStyle(el).color === stop)
+    .map((el) => [el.className, el.textContent]);
+}"""
+
+# A folded problem's words as recorded: each shortened code span read as its `title`.
+UNFOLDED = """(name) => [...document.querySelectorAll(`details.fold[data-fold="${name}"] li`)]
+  .map((li) => [...li.childNodes].map((n) => n.title ? '`' + n.title + '`'
+    : n.nodeName === 'CODE' ? '`' + n.textContent + '`' : n.textContent).join(''))"""
+
+
+def _problems(root: Path, name: str) -> list[str]:
+    stopped = next(root.glob(f".claude/worktrees/{name}/.sdlc/work/{name}/runs/stopped.md"))
+    lines = stopped.read_text(encoding="utf-8").splitlines()
+    return [line.removeprefix("- PROBLEM: ") for line in lines if line.startswith("- PROBLEM: ")]
+
+
+@pytest.mark.browser
+def test_a_stop_is_one_line_and_its_problems_fold(board_url, chromium) -> None:
+    """260: a card being mended says so in one line, not red; a stopped card's one red line is
+    its `needs you:`; each card's problems fold closed, open to their words, a long command cut to
+    its first words with the whole as its title, and the fold opens no drawer."""
+    root, url = board_url
+    page = chromium.new_page()
+    page.set_default_timeout(PATIENT)
+    page.goto(url)
+    page.locator('.card[data-change="013-draft-rename"]').wait_for()
+
+    mending = page.locator('.card[data-change="013-draft-rename"]')
+    assert mending.locator(".state").inner_text() == (
+        "mending the builder: asking it again for round 1's reply"
+    )
+    assert mending.locator(".flag").count() == 0
+    assert page.evaluate(RED_LINES, "013-draft-rename") == []
+
+    red = page.evaluate(RED_LINES, "006-draft-purge")
+    assert len(red) == 1 and red[0][0] == "needs", red
+    assert red[0][1].startswith("needs you: stopped: "), red
+
+    for name in ("006-draft-purge", "013-draft-rename"):
+        fold = page.locator(f'details.fold[data-fold="{name}"]')
+        assert fold.get_attribute("open") is None
+        assert fold.locator("summary").inner_text().strip() == "3 problems"
+        fold.locator("summary").click()
+        assert fold.get_attribute("open") is not None
+        assert page.evaluate("() => document.getElementById('drawer').hidden")
+        assert page.evaluate(UNFOLDED, name) == _problems(root, name)
+        cut = fold.locator("code[title]").first
+        assert cut.inner_text().endswith("…") and len(cut.inner_text()) < 48
+        assert "git diff --stat" in cut.get_attribute("title")
+
+
+@pytest.mark.browser
+def test_an_open_fold_stays_open_across_a_poll(board_url, chromium) -> None:
+    """260: a poll that rebuilds the cards keeps a fold the person opened open, its focus kept."""
+    root, url = board_url
+    page = chromium.new_page()
+    page.set_default_timeout(PATIENT)
+    page.goto(url)
+    name = "006-draft-purge"
+    summary = page.locator(f'details.fold[data-fold="{name}"] summary')
+    summary.wait_for()
+    summary.click()
+    old = summary.element_handle()
+    folder = next(root.glob(f".claude/worktrees/{name}/.sdlc/work/{name}"))
+    (folder / "notes.md").write_text("# Notes\n", encoding="utf-8", newline="\n")
+    page.wait_for_function("(el) => !el.isConnected", arg=old)
+    fold = page.locator(f'details.fold[data-fold="{name}"]')
+    assert fold.get_attribute("open") is not None
+    held = "() => document.activeElement.closest('details.fold')?.dataset.fold"
+    assert page.evaluate(held) == name
