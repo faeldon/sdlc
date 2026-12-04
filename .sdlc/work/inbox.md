@@ -794,3 +794,19 @@ Paths: tests/test_train.py
 Cost: S
 Value: med
 Raised by: 268-train-retries-index-lock (correctness)
+
+## [2026-12-04-59] [bug] The landing resolver's `sed -i -E` leaves `<file>-E` backups on macOS, which stop the train
+
+The train's resolver (`agent <NNN> --task train-resolve`) resolved 262-reconsider-note-clears's stacking conflict in `scripts/factory_records.py` and `tests/test_modules.py` correctly, but edited them with `sed -i -E …`. BSD `sed` on macOS reads `-E` after `-i` as the backup suffix, so it left `scripts/factory_records.py-E` and `tests/test_modules.py-E` beside the real files. The resolution check then refused it: "the resolution changed scripts/factory_records.py-E, tests/test_modules.py-E, outside the conflicted files", stopping the train with nothing wrong in the resolution. Fix: the resolver's brief (`plugins/factory/agents/resolver.md`) says to edit with its Edit tool, never `sed -i` (and the builder's too, where the same habit would leave stray files a snapshot then refuses); and the refusal could name a sed backup as one, so the way on is plain.
+
+Severity: med
+Paths: plugins/factory/agents/resolver.md, plugins/factory/agents/builder.md, plugins/factory/scripts/landing.py
+Theme: landing
+
+## [2026-12-04-60] [bug] A train change marked failed stays failed after the fix its own refusal names, so the only way on is to eject it
+
+When a landing command refuses a change in a train, `_train_fail()` (`plugins/factory/scripts/landing.py`) sets the change's `failed`, and the next reading names `eject`. The refusal for a resolution that strayed says "undo those edits in its worktree …, then factory.py resolve <NNN> --continue, or eject <NNN> from the train". On 2026-12-04, after the stray files were removed and `resolve 262 --continue` finished the rebase cleanly (`state: resolved`, stacked at `051cd2e`), `train` still read `next: eject` with the old reason: nothing but `train --eject` clears `failed`. So the advised fix can never resume the train, and 262, a correct change with a correct resolution, was ejected. Fix: clear `failed` when the step it failed on later succeeds (a `resolve --continue` that finishes, a rerun commit that lands), or have the refusal name only the ways on that work.
+
+Severity: med
+Paths: plugins/factory/scripts/landing.py
+Theme: landing
