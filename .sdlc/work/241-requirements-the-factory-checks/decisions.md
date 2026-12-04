@@ -1,7 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, default): Where `move` writes its line, and how it treats bold, in two cases the spec's text doesn't settle. Going ahead with both unless told otherwise. → settled by the approver: The spec's Design says only that the Verification line is added "after a blank line", which reads as separating it from the Verification text above. `test_move_edits_the_spec_exactly` pins the built behaviour byte for byte, and no reviewer objected.
-  - OPTION: as built — a second move's line goes right under the first, with no blank line between, so the moved lines read as one list; a bold `**R2.**` keeps its closing `**` with the number, so the bold stays closed.
-  - OPTION: a blank line before every moved line, as the Design says literally — consecutive moves end up separated by blank lines.
-  - WHY: the Design's "after a blank line" reads as separating the moved lines from the Verification text above, not from each other.
-- [x] D2 (approver round 1, look): `plugins/factory/scripts/factory.py: requirement_items()/move_spec()` — a requirement with sub-bullets is moved only in part. Its sub-bullets are left under the "Moved" stub as live requirements, and the Verification line loses them. It is a Medium correctness flaw that no reviewer recorded and the arbiter didn't weigh. The person should decide whether to fix it now (treat indented or bulleted lines after `R<n>.` as part of the item, or refuse an item that has sub-bullets) or to accept it. → decided: seen
