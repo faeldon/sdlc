@@ -771,19 +771,3 @@ Severity: high
 Paths: plugins/factory/scripts/autopilot.py, plugins/factory/scripts/factory.py, plugins/factory/README.md
 Introduced by: 216-autopilot
 Theme: factory
-
-## [2026-12-04-24] [bug] The evidence check refuses a cited part of a piped or chained command
-
-The evidence check in `evidence_problems()` (`plugins/factory/scripts/factory.py`) refuses a
-citation that is one part of a command the session ran: one stage of a `|` pipeline, or one
-command of a `;` or `&&` chain. The cited part should count as run. Agents routinely cite
-`grep ... file` for a session call `grep ... file | head -30`, or `ruff check ...` for
-`ruff check ... && ruff format --check ... && git status --short`, and each is read as never run.
-Seen four times on 2026-12-04, three of them on 248 (its round-1 builder, round-1 and round-2
-behaviour checks), the last stopping the run with `way: rerun` after its one mend, though every
-reviewer had passed. How to see it: `factory.py verdicts 248` on its round-2 `behaviour.md`.
-
-Severity: high
-Paths: plugins/factory/scripts/factory.py
-Introduced by: 244-evidence-from-transcript
-Theme: factory
