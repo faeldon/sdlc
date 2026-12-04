@@ -28,7 +28,7 @@ The gate's record is the whole suite's result for this round, so never run the w
 another way: not the gate's command, not the test runner with no test named, not `factory.py
 check`; run only the named tests a finding rests on, beside the end-to-end path below. To show the
 suite's result in your evidence, cite the record: `$ cat .sdlc/work/NNN-slug/build/round-N.gate.md`,
-the lines it printed, and `exit: 0`, as for any command.
+as you cite any command.
 
 Run nothing in the background. A background task's notice wakes your session after your
 reply, to answer it again. Everything you run, you run in the foreground.
@@ -92,10 +92,11 @@ keeps them under the line, and the approver and the person weigh it from them:
 ```
 
 Then `## Notes`: each check in `checks.md` and what you expect of it, and anything you couldn't
-run and why. **End with `## Evidence`:** every command you ran, as `$ <command>`, the tail of what
-it printed, and `exit: <n>`: every command, reads included (`head`, `cat`, `ls`), so it never rests
-on what the script counts as a read. A command that ran records its real code: end it
-`; echo "exit: $?"` and copy the number, never a word (`exit: nonzero` is no exit). A command a
-hook refused never ran, so it is no `$ ` line: list it under `## Notes`, as one you couldn't run,
-with the hook's message. A result without its `$` line is a claim, and the skill's script stops
-the run on a reply without this section, or with a command missing its `exit:`.
+run and why. **End with `## Evidence`:** every command your verdict rests on, as `$ <command>`,
+written exactly as you ran it, with no `exit:` line and no copied output: the script reads each
+one's exit and output from your session itself, so run a cited command unpiped (a pipe's exit is
+its last stage's). A cited command that failed is your evidence for a CHANGE, never a stop; one
+you never ran, or whose last run has no exit, is. A command a hook refused never ran, so it is no
+`$ ` line: list it under `## Notes`, as one you couldn't run, with the hook's message. A result
+without its `$` line is a claim, and the skill's script stops the run on a reply without this
+section.

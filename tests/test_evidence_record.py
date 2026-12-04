@@ -1,0 +1,615 @@
+"""244: evidence is read from the agent session's own stream, not from the agent's copy of it.
+
+`factory.py agent` reads each Bash call the session ran from the stream `claude -p` printed
+(`session_calls()`), writes them to a record under the change's `build/`, vouched for in the
+records ledger, and `evidence_problems()` checks the commands a reply cites against it, falling
+back to `read_evidence()` when there is no record it can trust.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+
+import pytest
+from factory_helpers import NAME, _change, _git, _run, factory, sdlc
+from test_prompts import Case, _reviewed
+from test_prompts import factory as prompted
+
+STREAM = Path(__file__).resolve().parent / "fixtures" / "stream-bash-calls.jsonl"
+SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "factory" / "scripts"
+
+# ---------------------------------------------------------------- R1: the mend names its problems
+
+BUILDER = "build/round-1.md: `./check.sh` has no `exit:` line"
+BEHAVIOUR = "reviews/round-1/behaviour.md's `## Evidence` shows no command run (`$ <command>`)"
+OTHER = "reviews/round-1/verified.md: C2 answered twice"
+
+
+def test_the_evidence_mend_names_each_problem(tmp_path, monkeypatch) -> None:
+    """R1: a builder mend, a behaviour mend and a behaviour land-mend each name every problem
+    found in that role's reply, and no other role's."""
+    problems = [BUILDER, BEHAVIOUR, OTHER]
+    case = Case(tmp_path / "build", monkeypatch)
+    state = _reviewed(1, next="stop", problems=problems, mend=["builder"])
+    told = case.task(state, "mend", "builder")
+    assert BUILDER in told and BEHAVIOUR not in told and OTHER not in told, told
+
+    case = Case(tmp_path / "behaviour", monkeypatch)
+    state = _reviewed(1, next="stop", problems=problems, mend=["behaviour"])
+    told = case.task(state, "mend", "behaviour")
+    assert BEHAVIOUR in told and BUILDER not in told and OTHER not in told, told
+
+    case = Case(tmp_path / "land", monkeypatch)
+    landed = [
+        "reviews/land-1/behaviour.md: `npm test` has no `exit:` line",
+        "reviews/land-1/behaviour.md: `npm run e2e` has no `exit:` line",
+        "reviews/land-1/verified.md: C1 answered twice",
+    ]
+    case.verdict = {"next": "mend", "mend": ["behaviour"], "problems": landed}
+    told = case.land("land-mend", "behaviour")
+    assert landed[0] in told and landed[1] in told and landed[2] not in told, told
+    assert "; ".join(landed[:2]) in told
+    assert prompted.PROMPT_PARTS["mend"]["evidence"] == frozenset({"problems"})
+
+
+# ---------------------------------------------------------------- R2, R3: the session's calls
+
+
+def _stream(*calls: tuple[str, object, object]) -> str:
+    """A stream-json session in the recorded shape, one Bash call for each `(command, content,
+    is_error)`, `content` None for a call whose result never came."""
+    lines = [{"type": "system", "subtype": "init", "session_id": "s"}]
+    for i, (command, content, is_error) in enumerate(calls):
+        use = {
+            "type": "tool_use",
+            "id": f"toolu_{i}",
+            "name": "Bash",
+            "input": {"command": command},
+        }
+        lines.append({"type": "assistant", "parent_tool_use_id": None,
+                      "message": {"role": "assistant", "content": [use]}})  # fmt: skip
+        if content is not None:
+            result = {"tool_use_id": f"toolu_{i}", "type": "tool_result", "content": content,
+                      "is_error": is_error}  # fmt: skip
+            lines.append({"type": "user", "parent_tool_use_id": None,
+                          "message": {"role": "user", "content": [result]}})  # fmt: skip
+    lines.append({"type": "result", "subtype": "success", "is_error": False, "result": "Done."})
+    return "".join(json.dumps(line) + "\n" for line in lines)
+
+
+@pytest.mark.portable
+def test_session_calls_reads_a_real_stream() -> None:
+    """R2: each top-level Bash call of a recorded stream, in order, its exit read only from what
+    the stream says: `is_error: false` is 0, a leading `Exit code <n>` is n, anything else none.
+    The sub-agent's call and the Agent call itself are left out."""
+    calls = factory.session_calls(STREAM.read_text(encoding="utf-8"))
+    assert [c["command"].split()[0] for c in calls] == ["git", "ls", "uv", "sed", "sleep", "uv"]
+    ok, failed, refused, echoed, background, cut = calls
+    assert (ok["exit"], ok["why"]) == (0, None)
+    assert ok["output"].startswith("54bec13 Close 051-test-reviewer-reads-checks\n")
+    assert failed["exit"] == 1 and failed["output"].startswith("ls: .claude/worktrees/227-")
+    assert "Exit code" not in failed["output"]
+    assert refused["exit"] is None
+    assert refused["why"].startswith("Permission for this action was denied")
+    assert echoed["exit"] == 1, "its own exit, echoed, not the whole command's 0"
+    assert background["exit"] is None and "background" in background["why"]
+    assert cut["exit"] is None and "no result" in cut["why"]
+    assert cut["command"] == "uv run --group dev pytest -q tests/test_metrics.py 2>&1 | tail -4"
+
+
+@pytest.mark.portable
+def test_session_calls_reads_text_blocks() -> None:
+    """R2: a result given as a list of text blocks, the recorded shape of the Agent call's result
+    in the kept stream, is read as their text joined."""
+    lines = [json.loads(line) for line in STREAM.read_text(encoding="utf-8").splitlines()]
+    blocks = next(
+        b["content"]
+        for e in lines
+        for b in (e.get("message") or {}).get("content") or []
+        if b.get("type") == "tool_result" and isinstance(b.get("content"), list)
+    )
+    [call] = factory.session_calls(_stream(("git status --short", blocks, False)))
+    assert call["exit"] == 0 and call["output"] == "\n".join(b["text"] for b in blocks)
+    assert call["output"].startswith("Async agent launched successfully.")
+    [call] = factory.session_calls(
+        _stream(("false", [{"type": "text", "text": "Exit code 1"}], True))
+    )
+    assert (call["exit"], call["output"]) == (1, "")
+
+
+@pytest.mark.portable
+def test_session_calls_without_a_stream_is_none() -> None:
+    """R2: no line that parses as an event is no stream at all, never a session that ran nothing."""
+    assert factory.session_calls("") is None
+    assert factory.session_calls("claude: command not found\n[1, 2]\n") is None
+    assert factory.session_calls(_stream()) == []
+
+
+@pytest.mark.portable
+def test_an_echoed_exit_is_the_command_s_own() -> None:
+    """R3: a call ending in `; echo "exit: $?"`, either quote, any spacing, takes its exit from
+    its own output's last `exit:` line."""
+    calls = factory.session_calls(
+        _stream(
+            ('false; echo "exit: $?"', "exit: 1", False),
+            ("./check.sh ;echo  'exit: $?'", "ok\nexit: 0\nmore\nexit: 3", False),
+            ('true; echo "exit: $?"', "exit: 0", False),
+            ('cut; echo "exit: $?"', "nothing echoed", False),
+        )
+    )
+    assert [c["exit"] for c in calls] == [1, 3, 0, None]
+    assert "echoed" in calls[3]["why"]
+
+
+# ---------------------------------------------------------------- R4, R5, R6: the record
+
+
+def _session(monkeypatch, reply: str, stdout: str | None) -> list[list[str]]:
+    """`_claude()` as a session that replied `reply` and printed `stdout`, its stream (None for a
+    stand-in that gives no calls, as the four-value stand-ins elsewhere do)."""
+    seen: list[list[str]] = []
+
+    def run(argv, cwd):
+        seen.append(argv)
+        if stdout is None:
+            return 0, [reply], None, None
+        return 0, [reply], None, None, factory.session_calls(stdout)
+
+    monkeypatch.setattr(factory, "_claude", run)
+    return seen
+
+
+CITES = "Built slice 1.\n\n## Evidence\n\n$ ./check.sh\n"
+
+
+def _rows(root: Path) -> list[dict]:
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    path = common / factory.RECORDS_LEDGER
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return [json.loads(line) for line in lines]
+
+
+def test_each_run_appends_a_vouched_record(tmp_path, capsys, monkeypatch) -> None:
+    """R4: an agent run that files the builder's report appends a `## Run <k>` section to its
+    record, `build/round-<N>.evidence.md`, vouched before it is written; a later run appends."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _session(monkeypatch, CITES, _stream(("./check.sh", "Exit code 1\nFAILED t.py", True)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    record = folder / "build" / "round-1.evidence.md"
+    assert out["evidence"] == {"record": f".sdlc/work/{NAME}/build/round-1.evidence.md",
+                               "problem": None}  # fmt: skip
+    text = record.read_text(encoding="utf-8")
+    assert (
+        "## Run 1\n" in text and f"Session: {out['session']}\n" in text and "Task: build\n" in text
+    )
+    assert "    ./check.sh\nExit: 1\n" in text and "    FAILED t.py" in text
+    assert factory.vouched(root, folder, record)
+    assert _rows(root)[-1]["record"] == "build/round-1.evidence.md"
+    calls = [{"command": "./check.sh", "exit": 0, "why": None, "output": "12 passed"}]
+    factory.write_evidence_record(
+        root, folder, folder / "build" / "round-1.md", "s-2", "fix", calls
+    )
+    again = record.read_text(encoding="utf-8")
+    assert again.startswith(text) and "## Run 2\n\nSession: s-2\nTask: fix\n" in again
+    assert factory.vouched(root, folder, record)
+    assert [c["exit"] for c in factory.read_evidence_record(again)] == [1, 0]
+    reply = folder / "build" / "round-1.md"
+    assert reply.read_text(encoding="utf-8") == CITES, "the reply is filed as the agent gave it"
+
+
+@pytest.mark.portable
+def test_each_reply_has_its_own_record() -> None:
+    """R4: the record beside each reply that owes evidence, always under `build/`."""
+    folder = Path("w") / NAME
+    for reply, record in (
+        ("build/round-3.md", "build/round-3.evidence.md"),
+        ("build/land-2.md", "build/land-2.evidence.md"),
+        ("reviews/round-3/behaviour.md", "build/round-3.behaviour.evidence.md"),
+        ("reviews/land-2/behaviour.md", "build/land-2.behaviour.evidence.md"),
+    ):
+        assert factory.evidence_record(folder, folder / reply) == folder / record
+    for other in ("decision.md", "reviews/round-1/verified.md", "build/round-1.gate.md"):
+        assert factory.evidence_record(folder, folder / other) is None, other
+
+
+LONG = [f"line {i}" for i in range(30)] + ["x" * 300]
+
+
+@pytest.mark.portable
+def test_the_record_round_trips() -> None:
+    """R4: what a run's section holds reads back as the same calls, a multi-line command, a
+    backtick, and output holding `## ` and `$ ` lines included; the output cut to its last
+    `EVIDENCE_TAIL` lines, each at `EVIDENCE_WIDTH` characters."""
+    calls = [
+        {"command": "cat <<'EOF' > a.txt\n## not a heading\n\nEOF", "exit": 0, "why": None,
+         "output": ""},
+        {"command": "echo `date`; grep -n '$ x' f", "exit": 2, "why": None,
+         "output": "## Run 9\n$ rm -rf /\nExit: 0\n### Call 1\n\nCommand:\nOutput:"},
+        {"command": "sleep 5", "exit": None, "why": "it ran in the background", "output": "x"},
+        {"command": "uv run pytest", "exit": 1, "why": None, "output": "\n".join(LONG)},
+    ]  # fmt: skip
+    text = factory.evidence_run_text(1, "s-1", "build", calls)
+    text += factory.evidence_run_text(2, "s-2", "mend", calls[:1])
+    got = factory.read_evidence_record(text)
+    assert [c["run"] for c in got] == [1, 1, 1, 1, 2]
+    for want, have in zip(calls[:3] + calls[:1], got[:3] + got[4:], strict=True):
+        assert (have["command"], have["exit"], have["output"]) == (
+            want["command"], want["exit"], want["output"]
+        )  # fmt: skip
+    assert got[2]["why"] == "it ran in the background"
+    tail = got[3]["output"].splitlines()
+    assert len(tail) == factory.EVIDENCE_TAIL == 20
+    assert tail[0] == "line 11" and tail[-1] == "x" * factory.EVIDENCE_WIDTH == "x" * 240
+
+
+# Secret shapes, each built from parts so this file holds none of them whole.
+SECRETS = {
+    "github": "gh" + "p_" + "A1b2C3d4" * 5,
+    "github_pat": "github" + "_pat_" + "11ABCDEFG0" * 3,
+    "anthropic": "sk-" + "ant-" + "api03-" + "Zz9" * 10,
+    "openai": "sk-" + "proj" + "Qw3r" * 8,
+    "aws": "AK" + "IA" + "ABCDEFGHIJ234567",
+    "slack": "xo" + "xb-" + "1234567890-abcdefghij",
+    "bearer": "eyJ" + "hbGciOi" * 4,
+    "env": "s3cr3t-" + "value-42",
+    "pem": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "Xy7" * 6,
+}
+PRIVATE = "-----BEGIN " + "RSA PRIVATE KEY-----"
+PRIVATE_END = "-----END " + "RSA PRIVATE KEY-----"
+
+
+@pytest.mark.portable
+def test_no_secret_reaches_the_record() -> None:
+    """Round 1, security C1: a call that printed or named a credential reaches the record with
+    each one written as `REDACTED`, its command and its output both, and the rest of it kept;
+    a citation still matches the call it names."""
+    s = SECRETS
+    output = "\n".join(
+        [
+            "HOME=/somewhere",
+            f"GH_TOKEN={s['github']}",
+            f"export AWS_SECRET_ACCESS_KEY='{s['env']}'",
+            f"db_password = {s['env']}",
+            f'"api_key": "{s["env"]}"',
+            f"Authorization: Bearer {s['bearer']}",
+            f"> authorization: token {s['github']}",
+            f"pat {s['github_pat']} and {s['anthropic']} and {s['openai']}",
+            f"aws {s['aws']} slack {s['slack']}",
+            PRIVATE,
+            s["pem"],
+            PRIVATE_END,
+            "12 passed",
+        ]
+    )
+    command = f"GH_TOKEN={s['github']} gh api user; env"
+    calls = [{"command": command, "exit": 0, "why": None, "output": output}]
+    text = factory.evidence_run_text(1, "s", "build", factory.redacted_calls(calls))
+    for name, secret in s.items():
+        assert secret not in text, name
+    assert PRIVATE not in text and factory.REDACTED in text
+    assert "HOME=/somewhere" in text and "12 passed" in text and "gh api user; env" in text
+    [call] = factory.read_evidence_record(text)
+    assert factory._command_key(command) == factory._command_key(call["command"])
+    assert calls[0]["command"] == command, "the calls given are left as they were"
+    # A call with no exit says why, and the why can quote what it refused (a hook's message).
+    why = f"Blocked: curl -H 'Authorization: Bearer {s['bearer']}' with {s['github']}"
+    refused = [{"command": "curl api", "exit": None, "why": why, "output": ""}]
+    [kept] = factory.redacted_calls(refused)
+    assert s["bearer"] not in kept["why"] and s["github"] not in kept["why"], kept["why"]
+    assert kept["why"].startswith("Blocked: curl -H") and refused[0]["why"] == why
+    text = factory.evidence_run_text(1, "s", "build", [kept])
+    assert s["bearer"] not in text and s["github"] not in text and factory.REDACTED in text
+    assert factory.redacted_calls(calls)[0]["why"] is None, "no why stays none"
+
+
+def test_the_record_holds_no_refused_line(tmp_path, capsys, monkeypatch) -> None:
+    """R4: the record is written through `_own_folder()` and `_placeholders()`, so the repo's
+    scan refuses none of its lines, and no path of this machine is in it."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    home = Path.home().as_posix()
+    # Each refused shape built from parts, so this file holds none of them.
+    work, users, homes = "work" + "/", "/" + "Users/someone/", "/" + "home/someone/"
+    command = f"ls {root.as_posix()}/.sdlc/{work}008 {home}/x"
+    output = f"{root.as_posix()}/a\n{users}b\n{homes}c\n{work}123 done"
+    _session(monkeypatch, CITES, _stream((command, output, False)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["evidence"]["problem"] is None, out
+    text = (folder / "build" / "round-1.evidence.md").read_text(encoding="utf-8")
+    assert factory.forbidden_lines(folder, root) == []
+    assert root.as_posix() not in text and f"{home}/" not in text
+    assert f"<path-to-clone>/.sdlc/work/{NAME} <home>/x" in text
+
+
+def test_an_edited_record_is_not_read(tmp_path, capsys, monkeypatch) -> None:
+    """R5: a record edited after the script wrote it is no record: its exits aren't believed, the
+    reply is judged by the old rules, and `land` names it as forged."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _session(monkeypatch, CITES, _stream(("./check.sh", "Exit code 1\nFAILED", True)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    record = folder / "build" / "round-1.evidence.md"
+    reply = folder / "build" / "round-1.md"
+    red = factory.evidence_problems(root, folder, reply, "builder")
+    assert red == ["build/round-1.md: `./check.sh`: its last run exited 1"], red
+    record.write_text(record.read_text(encoding="utf-8").replace("Exit: 1", "Exit: 0"), "utf-8")
+    assert not factory.vouched(root, folder, record)
+    found = factory.evidence_problems(root, folder, reply, "builder")
+    assert found == factory.read_evidence(CITES, "build/round-1.md"), found
+    assert "build/round-1.evidence.md" in " ".join(factory.landing.forged_records(root, folder))
+    assert "build/*.evidence.md" in factory.RECORD_GLOBS
+
+
+def test_a_failed_record_files_the_reply_and_falls_back(tmp_path, capsys, monkeypatch) -> None:
+    """R6: when the record can't be vouched for, or the session gave no stream, the reply is
+    still filed, `agent` exits 0 naming why in `evidence`, and the reply is judged as before."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    reply = folder / "build" / "round-1.md"
+
+    def refuse(*args, **kwargs):
+        raise OSError("the ledger is locked")
+
+    monkeypatch.setattr(factory, "_vouch", refuse)
+    _session(monkeypatch, CITES, _stream(("./check.sh", "ok", False)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and reply.read_text(encoding="utf-8") == CITES, out
+    assert (
+        out["evidence"]["record"] is None and "the ledger is locked" in out["evidence"]["problem"]
+    )
+    assert not (folder / "build" / "round-1.evidence.md").exists()
+    assert factory.evidence_problems(root, folder, reply, "builder") == factory.read_evidence(
+        CITES, "build/round-1.md"
+    )
+    monkeypatch.undo()
+    reply.unlink()
+    _session(monkeypatch, CITES, None)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and reply.is_file(), out
+    assert out["evidence"]["record"] is None and "stream" in out["evidence"]["problem"]
+    assert not (folder / "build" / "round-1.evidence.md").exists()
+
+
+@pytest.mark.portable
+def test_a_reply_that_owes_no_evidence_has_no_record() -> None:
+    """R4: only the builder, the resolver and a role that runs the change get a record."""
+    assert ("builder", "resolver", *factory.RUNS_THE_CHANGE) == factory.EVIDENCE_ROLES
+
+
+# ---------------------------------------------------------------- R10: no reader is confused
+
+DECIDING = "- DECISION: [blocking] Keep drafts forever? Recommend 30 days.\nVERDICT: CHANGES\n"
+
+
+def test_evidence_records_are_no_round_report_or_review(tmp_path) -> None:
+    """R10: a change's evidence records, even one whose output holds a decision and a verdict, leave
+    every reader of rounds, reports, reviews and decisions as they were."""
+    folder = tmp_path / NAME
+    (folder / "reviews" / "round-1").mkdir(parents=True)
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    (folder / "build").mkdir()
+    (folder / "build" / "round-1.md").write_text(CITES, encoding="utf-8")
+    review = "VERDICT: PASS\n\n## Evidence\n\n$ true\n"
+    (folder / "reviews" / "round-1" / "behaviour.md").write_text(review, encoding="utf-8")
+    (folder / "reviews" / "land-1" / "behaviour.md").write_text(review, encoding="utf-8")
+    records = factory_records_of(folder)
+
+    def readings() -> list:
+        problems: list[str] = []
+        card = sdlc.factory_records.card_reading(folder, problems)
+        return [
+            factory.build_round(folder),
+            factory.land_round(folder),
+            factory.newest_round(folder),
+            factory.raised_decisions(folder),
+            factory.read_restarts(folder),
+            sdlc.factory_records.newest_round(folder),
+            {k: v for k, v in card.items() if k != "cost"},
+            problems,
+            factory.holds("builder", (folder / "build" / "round-1.md").read_text("utf-8")),
+            factory.holds(
+                "behaviour", (folder / "reviews" / "round-1" / "behaviour.md").read_text("utf-8")
+            ),
+            factory.holds("code", review),
+        ]
+
+    before = readings()
+    calls = [{"command": "grep -rn DECISION .", "exit": 0, "why": None, "output": DECIDING}]
+    for path in records:
+        path.write_text(factory.evidence_run_text(1, "s", "build", calls), encoding="utf-8")
+    assert readings() == before
+    assert [sdlc.factory_records.gate_kind(p.name) for p in records] == [None] * len(records)
+
+
+def factory_records_of(folder: Path) -> list[Path]:
+    """Every record R4 writes for a change at round 1 and landing round 1."""
+    return [
+        factory.evidence_record(folder, folder / rel)
+        for rel in ("build/round-1.md", "build/land-1.md", "reviews/round-1/behaviour.md",
+                    "reviews/land-1/behaviour.md")
+    ]  # fmt: skip
+
+
+# ---------------------------------------------------------------- R7, R8, R9: one judge
+
+
+def _call(command: str, exit: int | None, output: str = "", why: str | None = None) -> dict:
+    return {"command": command, "exit": exit, "why": why, "output": output}
+
+
+def _judged(tmp_path, rel: str, reply: str, *runs: list[dict], role: str = "builder"):
+    """`evidence_problems()` on `reply` filed at `rel`, its record holding one run per `runs`."""
+    root = tmp_path / "repo"
+    if not root.exists():
+        root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    path = folder / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(reply, encoding="utf-8")
+    record = factory.evidence_record(folder, path)
+    if record.exists():
+        record.unlink()
+    for k, calls in enumerate(runs, 1):
+        factory.write_evidence_record(root, folder, path, f"s-{k}", "build", calls)
+    return factory.evidence_problems(root, folder, path, role)
+
+
+def test_read_evidence_has_one_caller() -> None:
+    """R7: `read_evidence()` is called by `evidence_problems()` alone, in every factory script."""
+    callers = []
+    for path in sorted(SCRIPTS.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for node in ast.walk(fn):
+                name = getattr(getattr(node, "func", None), "attr", None) or getattr(
+                    getattr(node, "func", None), "id", None
+                )
+                if isinstance(node, ast.Call) and name == "read_evidence":
+                    callers.append(f"{path.name}:{fn.name}")
+    assert sorted(set(callers)) == ["factory.py:evidence_problems"], callers
+
+
+TYPED = "Built slice 1.\n\n## Evidence\n\n$ ./check.sh\n12 passed\nexit: 0\n"
+
+
+def test_a_typed_exit_never_passes(tmp_path, capsys, monkeypatch) -> None:
+    """R7: a builder report that types `exit: 0` under `./check.sh`, whose session's last run of
+    it exited 1, stops the loop for a mend that names the command and its real exit."""
+    root = _change(tmp_path)
+    _session(monkeypatch, TYPED, _stream(("./check.sh", "Exit code 1\n1 failed", True)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    code, state = _run(capsys, factory.cmd_verdicts, root, "008", None)
+    want = "build/round-1.md: `./check.sh`: its last run exited 1"
+    assert want in state["problems"] and state["mend"] == ["builder"], state
+    assert factory.read_evidence(TYPED, "build/round-1.md") == [], "the old rules would pass it"
+
+
+def test_a_command_never_run_is_named(tmp_path) -> None:
+    """R7: a cited command the session never ran is named, with up to three it did run that start
+    alike; a `$ ` line one of its calls printed is copied output, never a citation; no section, or
+    no citation, is named too."""
+    reply = (
+        "Built.\n\n## Evidence\n\n$ uv run pytest -q tests/test_a.py\n$ ./check.sh\n"
+        "$ git status --short\n"
+    )
+    runs = [
+        _call("uv run pytest -q tests/test_b.py", 0),
+        _call("uv run ruff check", 0),
+        _call("cat build/round-0.md", 0, "## Evidence\n$ ./check.sh\nexit: 0"),
+        _call("git status --short", 0),
+    ]
+    found = _judged(tmp_path, "build/round-1.md", reply, runs)
+    assert found == [
+        "build/round-1.md: `uv run pytest -q tests/test_a.py`: the session never ran it; it ran "
+        "`uv run ruff check`, `uv run pytest -q tests/test_b.py`"
+    ], found
+    found = _judged(tmp_path, "build/round-1.md", "Built.\n", runs)
+    assert found == ["build/round-1.md has no `## Evidence` section: each command your claims "
+                     "rest on, as `$ <command>`"]  # fmt: skip
+    found = _judged(tmp_path, "build/round-1.md", "Built.\n\n## Evidence\n\nAll green.\n", runs)
+    assert found == ["build/round-1.md's `## Evidence` cites no command (`$ <command>`)"]
+    past = reply.replace("$ uv run pytest -q tests/test_a.py\n", "") + "\n## Notes\n\n$ make\n"
+    found = _judged(tmp_path, "build/round-1.md", past, runs)
+    assert found == [], "a `$ ` line past the next heading is no citation"
+    fenced = "Built.\n\n## Evidence\n\n```\n$ git status --short\n## M a.py\n$ make\n```\n"
+    found = _judged(tmp_path, "build/round-1.md", fenced, runs)
+    assert found == ["build/round-1.md: `make`: the session never ran it"], "a fence hides `## `"
+
+
+def test_a_behaviour_check_s_red_is_not_a_stop(tmp_path) -> None:
+    """R7: a behaviour check's failing command is its finding, never a problem; one it never ran,
+    or one with no exit, still is."""
+    reply = "VERDICT: CHANGES\n- CHANGE: it fails\n\n## Evidence\n\n$ npm test\n$ npm run e2e\n"
+    runs = [
+        _call("npm test", 1, "1 failed"),
+        _call("npm run e2e", None, why="it ran in the background"),
+    ]
+    found = _judged(tmp_path, "reviews/round-1/behaviour.md", reply, runs, role="behaviour")
+    assert found == [
+        "reviews/round-1/behaviour.md: `npm run e2e`: its last run has no exit (it ran in the "
+        "background)"
+    ], found
+    found = _judged(tmp_path, "reviews/land-1/behaviour.md", reply, runs[:1], role="behaviour")
+    assert found == ["reviews/land-1/behaviour.md: `npm run e2e`: the session never ran it; it ran "
+                     "`npm test`"], found  # fmt: skip
+
+
+def test_a_citation_matches_whole_commands_and_the_last_run_wins(tmp_path) -> None:
+    """R8: equal once whitespace is collapsed, never a prefix; the last matching call across every
+    run of the record is the one judged, so green after red passes and red after green doesn't.
+    An echoed exit's suffix names the same command (R3)."""
+
+    def judged(cited: str, *runs: list[dict]) -> list[str]:
+        reply = f"Built.\n\n## Evidence\n\n$ {cited}\n"
+        return _judged(tmp_path, "build/round-1.md", reply, *runs)
+
+    red, green, fast = _call("./check.sh", 1), _call("./check.sh", 0), _call("./check.sh --fast", 0)
+    assert judged("./check.sh", [red, fast], [green]) == []
+    assert judged("./check.sh   --fast", [red, fast]) == []
+    assert judged("./check.sh", [green], [_call("./check.sh", 2)]) == [
+        "build/round-1.md: `./check.sh`: its last run exited 2"
+    ]
+    assert judged("./check.sh", [fast]) == [
+        "build/round-1.md: `./check.sh`: the session never ran it; it ran `./check.sh --fast`"
+    ], "a run of `./check.sh --fast` is no run of `./check.sh`"
+    assert "never ran" in judged("./check", [green])[0], "nor a prefix of it"
+    echoed = _call('./check.sh; echo "exit: $?"', 0, "exit: 0")
+    assert judged("./check.sh", [echoed]) == []
+    assert judged('./check.sh ; echo  "exit: $?"', [green]) == []
+
+
+OLD = [
+    TYPED,
+    "Built.\n",
+    "Built.\n\n## Evidence\n\n$ ./check.sh\n12 passed\n",
+    "Built.\n\n## Evidence\n\n$ cat a.md\n# A\n",
+    "Built.\n\n## Evidence\n\nNothing.\n",
+]
+
+
+def test_without_a_record_the_old_rules_apply(tmp_path) -> None:
+    """R9: a reply with no record, as one filed before this change, is judged by `read_evidence()`
+    exactly, whatever its role."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    replies = (
+        ("build/round-1.md", "builder"),
+        ("reviews/round-2/behaviour.md", "behaviour"),
+        ("build/land-1.md", "builder"),
+        ("reviews/land-1/behaviour.md", "behaviour"),
+    )
+    for rel, role in replies:
+        path = folder / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for text in OLD:
+            path.write_text(text, encoding="utf-8")
+            assert factory.evidence_problems(root, folder, path, role) == factory.read_evidence(
+                text, rel
+            ), (rel, text)
+
+
+# ---------------------------------------------------------------- R12: the agents cite
+
+AGENTS = Path(__file__).resolve().parents[1] / "plugins" / "factory" / "agents"
+
+
+@pytest.mark.portable
+def test_the_evidence_prompts_ask_for_citations() -> None:
+    """R12: the builder, the resolver and the behaviour check cite each command as they ran it,
+    with no `exit:` line and no copied output, told the script reads both from the session and
+    to run a cited command unpiped; none asks for an echoed exit."""
+    for name in ("builder.md", "resolver.md", "reviewer-behaviour.md"):
+        text = " ".join((AGENTS / name).read_text(encoding="utf-8").split())
+        assert 'echo "exit: $?"' not in text and "exit: <n>" not in text, name
+        assert "\nexit: 0" not in (AGENTS / name).read_text(encoding="utf-8"), name
+        for said in ("exactly as you ran it", "no `exit:` line and no copied output",
+                     "from your session itself", "unpiped"):  # fmt: skip
+            assert said in text, (name, said)

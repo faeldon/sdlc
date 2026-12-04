@@ -227,8 +227,8 @@ the factory can't check to Verification and you say so;
 run is stopped, its problems and the way on, for the board and `/sdlc:status`; `build/round-<N>.files` by
 `snapshot`; `decisions.md` for the calls the agents raise; `notes.md` for what the rounds don't
 resolve; with a `restart`, `decision-<n>.md` and `build/round-<R>.restart.md` by `restart`. Say that the run will ask them about any blocking decision, and that every builder report
-and behaviour check must end with its `## Evidence` (each command run, its output, its exit), or
-the change stops: the behaviour check runs the spec's end-to-end path, and reads `checks.md`
+and behaviour check must end with its `## Evidence` (each command its claims rest on, cited as it
+ran it, which the script checks against what the session ran), or the change stops: the behaviour check runs the spec's end-to-end path, and reads `checks.md`
 without running it, which `/sdlc:ship` does under a prompt.
 
 ## Step 2 — WAIT for explicit approval
@@ -494,8 +494,9 @@ the next step for that change. A `problem` is a stop, reported for that change a
      with none, a third red gate in a round, or `HEAD` moving (an agent committed) is a stop:
      never patch a verdict in, and never reset a commit. **A stop whose
      `way` is `mend` is the one kind this run can mend itself,** once for each role its `mend`
-     names: a missing `## Evidence` (the builder resumed, or a new behaviour check for that
-     round, asked to run what its claims rest on again), a reviewer's verdict lines that
+     names: a missing `## Evidence`, or a cited command the session never ran, ran with no exit
+     or, the builder's, ran red (the builder resumed, or a new behaviour check for that round,
+     told each command and asked to run what its claims rest on again), a reviewer's verdict lines that
      disagree, none of them first (that reviewer resumed, asked to reply again with one
      `VERDICT:` line first), the approver's decision lines that disagree (`approver`, resumed for
      one `DECISION:` line first),
@@ -515,8 +516,8 @@ the next step for that change. A `problem` is a stop, reported for that change a
      `/sdlc-factory:build NNN`, which clears the expired park after its yes.
 
      The reading that stopped wrote `runs/stopped.md`: its problems word for word, and the way on
-     (`way`: `ship` after a commit, `mend` for a missing `## Evidence` or an answer not in its
-     shape, `parked` for a park past its deadline, `rerun` otherwise) with its
+     (`way`: `ship` after a commit, `mend` for evidence the script can't accept or an answer not
+     in its shape, `parked` for a park past its deadline, `rerun` otherwise) with its
      sentence, which the board and `/sdlc:status` show the person. Name that sentence in your
      report. Never write, edit or delete `runs/stopped.md` yourself: only a reading that finds the
      cause gone removes it, when the person reruns `/sdlc-factory:build NNN`.

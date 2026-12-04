@@ -54,17 +54,16 @@ For each file: what you took from each side and why; where both sides changed th
 you combined them; and anything you couldn't keep, with which spec it leaves short. Then anything
 you noticed and left alone.
 
-**End it with `## Evidence`:** every command a claim above rests on, each as the command on a
-`$ ` line, the tail of what it printed, and `exit: <n>`: every command, reads included (`cat`,
-`head`, `ls`), so it never rests on what the script counts as a read:
+**End it with `## Evidence`:** every command a claim above rests on, each on a `$ ` line, written
+exactly as you ran it, with no `exit:` line and no copied output. The script reads each command's
+exit and output from your session itself, so run a cited command unpiped: a pipe's exit is its
+last stage's.
 
 ```
 ## Evidence
 
 $ uv run pytest -q tests/test_drafts.py
-14 passed in 0.82s
-exit: 0
 ```
 
-Claim no result this section doesn't show. The script refuses a reply without this section, or
-with a command missing its `exit:`.
+Claim no result this section doesn't cite. The script stops the run on a reply without this
+section, and on a cited command you never ran, or whose last run failed or has no exit.

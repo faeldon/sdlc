@@ -247,7 +247,30 @@ def gh(tmp_path: Path, monkeypatch):
 # (tests/test_factory_*.py) run an agent's session without a model: the `claude` fixture.
 FAKE_CLAUDE = """\
 #!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
+
+# As a real session streams them (244): a Bash call for each command the reply cites with an
+# `exit:` line, its result an error with `Exit code <n>` when that exit isn't 0.
+def bash_calls(reply, tag):
+    cmd, n = None, 0
+    for line in reply.splitlines():
+        s = line.strip()
+        m = re.match(r"exit:\\s*(-?\\d+)", s)
+        if s.startswith("$ "):
+            cmd = s[2:]
+        elif cmd is not None and m:
+            code_, n, ident = int(m.group(1)), n + 1, f"toolu_{tag}_{n}"
+            use = {"type": "tool_use", "id": ident, "name": "Bash", "input": {"command": cmd}}
+            text = "ok" if code_ == 0 else f"Exit code {code_}\\nfailed"
+            result = {"tool_use_id": ident, "type": "tool_result", "content": text,
+                      "is_error": code_ != 0}
+            print(json.dumps({"type": "assistant", "parent_tool_use_id": None,
+                              "message": {"role": "assistant", "content": [use]}}))
+            print(json.dumps({"type": "user", "parent_tool_use_id": None,
+                              "message": {"role": "user", "content": [result]}}))
+            cmd = None
+
+
 with open(os.environ["FAKE_CLAUDE_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
 code = int(os.environ.get("FAKE_CLAUDE_EXIT", "0"))
@@ -257,7 +280,8 @@ figures = json.loads(os.environ.get("FAKE_CLAUDE_FIGURES", "{}"))
 # As `--output-format stream-json --verbose` prints a session: each reply an assistant event and
 # the result event after it, one JSON object a line.
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "s"}))
-for reply in replies:
+for i, reply in enumerate(replies):
+    bash_calls(reply, i)
     content = [{"type": "text", "text": reply}] if reply else []
     print(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": content}}))
     print(json.dumps({"type": "result", "is_error": code != 0, "result": reply, **figures}))

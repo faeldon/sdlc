@@ -234,7 +234,8 @@ def _mend_confirm(c: Case) -> str:
 
 
 def _mend(c: Case, role: str) -> str:
-    problems = ["reviews/round-1/verified.md: C2 answered twice", "build/round-1.md: no evidence"]
+    problems = ["reviews/round-1/verified.md: C2 answered twice", "build/round-1.md: no evidence",
+                "reviews/round-1/behaviour.md: `npm test` has no `exit:` line"]  # fmt: skip
     c.preamble = role == "code"
     state = _reviewed(1, next="stop", problems=problems, mend=[role])
     return c.task(state, "mend", role)
@@ -286,7 +287,8 @@ def _land_checks(c: Case) -> str:
 
 def _land_mend(c: Case, role: str) -> str:
     c.preamble = role == "code"
-    problems = ["reviews/land-1/verified.md: C1 answered twice", "reviews/round-1/verified.md: x"]
+    problems = ["reviews/land-1/verified.md: C1 answered twice", "reviews/round-1/verified.md: x",
+                "reviews/land-1/behaviour.md: `npm test` has no `exit:` line"]  # fmt: skip
     c.verdict = {"next": "mend", "mend": [role], "problems": problems}
     return c.land("land-mend", role)
 
@@ -423,7 +425,7 @@ PROSE = (
     "Untouched: ",
     "propose its disposition at landing",
     "is decided in decisions.md",
-    "Your reply has no ## Evidence",
+    "The script can't accept your evidence",
     "can't read your verdict",
     "can't read your decision",
     "The script couldn't read your answers",

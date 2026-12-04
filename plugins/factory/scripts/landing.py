@@ -1869,7 +1869,7 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
 def _not_already_made(root: Path, folder: Path, n: int) -> list[str]:
     """Why an empty fix in landing round `n` can't go on: no builder's report, no
     `FIX: ALREADY MADE` answer `opening()` reads in it, or its `## Evidence` failing
-    `read_evidence()`; empty when the builder says, with its evidence, that the fix was already
+    `evidence_problems()`; empty when the builder says, with its evidence, that the fix was already
     made. Each case is worded once, short, the answer named only where it is missing (nit -47)."""
     path = folder / "build" / f"land-{n}.md"
     rel = path.relative_to(folder).as_posix()
@@ -1881,7 +1881,7 @@ def _not_already_made(root: Path, folder: Path, n: int) -> list[str]:
     if found is None or found[1].group(1) != factory.FIX_MADE:
         return [f"{nothing}, and {rel} doesn't say `FIX: {factory.FIX_MADE}` first, or as its "
                 "only answer"]  # fmt: skip
-    if problems := factory.read_evidence(text, rel):
+    if problems := factory.evidence_problems(root, folder, path, "builder"):
         return [f"{nothing}, and its report's evidence doesn't hold:", *problems]
     return []
 
@@ -3144,10 +3144,13 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     # Only the conflicted files, the moved files and the change's landing records may have changed
     # in the worktree, and a staged path must be one of those or `REBASE_HEAD`'s own (198 R1-R4):
     # the script, not the prompt, holds a resolution to the files it was given (149 R8, R9),
-    # whoever resolved it, whether it staged its change or not.
+    # whoever resolved it, whether it staged its change or not. The report's evidence record is
+    # the script's own (244 R4).
     n = factory.land_round(folder)
     marker = folder / "runs" / "land-resolved"
-    own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), Path("build") / f"land-{n}.md")
+    report = Path("build") / f"land-{n}.md"
+    record = factory.evidence_record(folder, folder / report).relative_to(folder)
+    own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), report, record)
     records = [(folder / r).relative_to(root).as_posix() for r in own]
     stray = _stray(root, [*records, *moved])
     if stray is None:
@@ -3270,7 +3273,7 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
             "changes": [c.group(1) for c in map(factory.CHANGE_RE.match, lines[at + 1 :]) if c],
         }
         if role in factory.RUNS_THE_CHANGE:
-            found = factory.read_evidence("\n".join(lines), f"reviews/land-{n}/{role}.md")
+            found = factory.evidence_problems(root, folder, file, role)
             problems += found
             mendable.setdefault(role, []).extend(found)
     missing = [r for r in wanted if r not in reviews]

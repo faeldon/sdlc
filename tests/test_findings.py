@@ -658,6 +658,18 @@ def test_behaviour_evidence_is_read_not_counted(tmp_path: Path) -> None:
     assert found["problems"] == [] and found["entries"][-1]["id"] == "F5"
 
 
+def test_an_exit_with_a_note_is_evidence(tmp_path: Path) -> None:
+    """244 R11: ship reads an exit as the factory does: indented, or with a note after the code."""
+    ran = FINDINGS.replace("> The note.\n", "> The note.\n> Behaviour check: ran\n")
+    noted = "\n## Evidence\n\n$ ./check.sh\nexit: 2 (hook refusal)\n\n$ true\n  exit: 0\n"
+    found = sdlc.findings_entries(_write(tmp_path / "c", ran + noted))
+    assert found["problems"] == [], found["problems"]
+    assert found["evidence"] == [
+        {"command": "./check.sh", "exit": 2},
+        {"command": "true", "exit": 0},
+    ]
+
+
 # ---------------------------------------------------------------- ship's passes at ship (143)
 
 

@@ -1471,7 +1471,7 @@ def test_a_real_step_passes_by_autopilot_and_an_agents_env_never_does(
         monkeypatch.setenv(
             factory.AUTOPILOT_RUN_ENV, str(_common(root) / factory.AUTOPILOT_RUN_LOCK)
         )
-        code, replies, problem, _ = factory._claude(
+        code, replies, problem, *_ = factory._claude(
             ["claude", "-p", "answer D2", "--agent", "sdlc-factory:builder"], root
         )
         assert code == 0 and problem is None, problem

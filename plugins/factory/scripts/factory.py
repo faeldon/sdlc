@@ -329,12 +329,16 @@ REQ_ITEM_RE = re.compile(r"^(\s*(?:\d+\.\s+|[-*]\s+)?(\*\*)?(R\d+)\.(?(2)\*\*)?)
 ITEM_START_RE = re.compile(r"^\s*(?:\d+\.\s|[-*]\s|(?:\*\*)?R\d+\.)")
 MOVED = "Moved to Verification by D"
 MOVED_LINE_RE = re.compile(r"^- R\d+ \(moved by D\d+\), ")
-# What a builder report and a behaviour check end with: each command run (`$ <command>`), the tail
-# of its output, and `exit: <n>`. A result claimed without one is a stop, never taken on trust.
-# A note may follow the code after a space (`exit: 2 (hook refusal)`), since agents annotate by
-# habit; an `exit:` with no code (`exit: nonzero`, `exit: not run`) is still no exit (232).
+# What a builder report and a behaviour check end with: each command its claims rest on
+# (`$ <command>`), checked against the session's own record of it (`evidence_problems()`, 244).
+# Without a record the script can trust, the old rules: each command, the tail of its output, and
+# `exit: <n>`, a result claimed without one a stop, never taken on trust. A note may follow the
+# code after a space (`exit: 2 (hook refusal)`), since agents annotate by habit; an `exit:` with
+# no code (`exit: nonzero`, `exit: not run`) is still no exit (232).
 EVIDENCE = "## Evidence"
-EXIT_RE = re.compile(r"^\s*exit:\s*\d+(?:\s.*)?$")
+# The one exit rule: `sdlc.py`'s `EVIDENCE_EXIT_RE` is the same pattern, pinned by
+# `tests/test_modules.py` (244 R11).
+EXIT_RE = re.compile(r"^\s*exit:\s*(-?\d+)(?:\s.*)?$")
 # The one judge of a read, a command the script can tell changes nothing (`is_read()`): a reply
 # that leaves a read's `exit:` off is still read when it shows its output, which is its result,
 # though every agent is asked for every exit (215). A closed allowlist, each
@@ -1871,6 +1875,266 @@ def read_evidence(text: str, where: str) -> list[str]:
     if not commands:
         problems.append(f"{where}'s `{EVIDENCE}` shows no command run (`$ <command>`)")
     return problems
+
+
+# The evidence record (244 R4): what each run of an agent that owes evidence ran, read from its
+# own session's stream (`session_calls()`), one file per reply under the change's `build/`, where
+# no reader of rounds or reviews looks (`evidence_record()`). A `## Run <k>` section a run,
+# appended, never rewritten, each version vouched for in the records ledger before it is written.
+# Every line of a command and of its output is indented, so neither can open a section.
+EVIDENCE_ROLES = ("builder", "resolver", *RUNS_THE_CHANGE)
+EVIDENCE_TAIL = 20
+EVIDENCE_WIDTH = 240
+EVIDENCE_INDENT = "    "
+EVIDENCE_NOTE = (
+    "> Written by factory.py from each agent session's own stream: every Bash call it ran, its "
+    "exit and its output's last lines. A reply's `## Evidence` cites commands; the script checks "
+    "each against this record's last run of it. Never edited: `land` refuses a record it didn't "
+    "write."
+)
+REPLY_RE = re.compile(r"^(build|reviews)/(round|land)-(\d+)(?:\.md|/([a-z-]+)\.md)$")
+RECORD_EXIT_RE = re.compile(r"^Exit: (?:(-?\d+)|none \((.*)\))$")
+
+
+# What a record never holds (round 1, security C1): a credential a call printed or named, each
+# shape written as `REDACTED`, in its command and in all of its output before the tail is cut, so a
+# key block cut in half is still found. A record is committed and pushed: a secret in it is in the
+# history for good. Conservative: an ordinary word that fits a shape is redacted too.
+REDACTED = "<redacted>"
+SECRET_NAME = r"[A-Za-z0-9_]*(?:token|secret|password|passwd|api_key|apikey|private|credential)"
+SECRET_SHAPES = (
+    # A PEM private key block, its end line or the output's end closing it.
+    (
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
+            re.S,
+        ),
+        REDACTED,
+    ),  # fmt: skip
+    (re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----"), REDACTED),
+    # `NAME=value`, `NAME: value`, `"name": "value"`, a name holding a secret's word.
+    (
+        re.compile(
+            rf"""(\b{SECRET_NAME}[A-Za-z0-9_]*["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""",
+            re.I,
+        ),
+        rf"\g<1>{REDACTED}",
+    ),  # fmt: skip
+    (re.compile(r"(\bauthorization\s*:\s*)[^\n]+", re.I), rf"\g<1>{REDACTED}"),
+    (re.compile(r"(\bbearer\s+)[A-Za-z0-9._~+/=-]+", re.I), rf"\g<1>{REDACTED}"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), REDACTED),
+    (re.compile(r"\bxox[abpr]-[A-Za-z0-9-]{10,}"), REDACTED),
+)
+
+
+def _redacted(text: str) -> str:
+    """`text` with each credential shape (`SECRET_SHAPES`) written as `REDACTED`."""
+    for shape, mark in SECRET_SHAPES:
+        text = shape.sub(mark, text)
+    return text
+
+
+def redacted_calls(calls: list[dict]) -> list[dict]:
+    """Copies of `calls`, each one's command, output and why (when it has one) through
+    `_redacted()`: a refusal's why can quote the command it refused."""
+    return [
+        {
+            **call,
+            "command": _redacted(call["command"]),
+            "output": _redacted(call["output"]),
+            "why": _redacted(call["why"]) if call.get("why") else call.get("why"),
+        }
+        for call in calls
+    ]
+
+
+def _record_evidence(
+    root: Path, folder: Path, target: Path, session: str, task: str, calls: list[dict] | None
+) -> dict:
+    """`write_evidence_record()` for one agent run, as `agent` reports it: the record's path, or
+    why there is none, never raising."""
+    if calls is None:
+        return {"record": None, "problem": "the session gave no stream to read its calls from"}
+    try:
+        path = write_evidence_record(root, folder, target, session, task, calls)
+    except OSError as e:
+        return {"record": None, "problem": f"no evidence record: {e}"}
+    return {"record": path.relative_to(root).as_posix(), "problem": None}
+
+
+def evidence_record(folder: Path, target: Path) -> Path | None:
+    """The evidence record of the reply at `target` in change `folder`: `build/<kind>-<n>.md`'s is
+    `build/<kind>-<n>.evidence.md`, `reviews/<kind>-<n>/<role>.md`'s is
+    `build/<kind>-<n>.<role>.evidence.md` for a role that runs the change, `<kind>` `round` or
+    `land`. None for any other file."""
+    m = REPLY_RE.match(target.relative_to(folder).as_posix())
+    if not m or (m.group(1) == "build") == bool(m.group(4)):
+        return None
+    if m.group(4) and m.group(4) not in RUNS_THE_CHANGE:
+        return None
+    role = f".{m.group(4)}" if m.group(4) else ""
+    return folder / "build" / f"{m.group(2)}-{m.group(3)}{role}.evidence.md"
+
+
+def _indented(text: str) -> list[str]:
+    return [EVIDENCE_INDENT + line if line else "" for line in text.splitlines()]
+
+
+def evidence_run_text(k: int, session: str, task: str, calls: list[dict]) -> str:
+    """Run `k`'s section of an evidence record: the session, the task, and each call's command,
+    its exit (`Exit: none (<why>)` when it has none) and its output's last `EVIDENCE_TAIL` lines,
+    each cut at `EVIDENCE_WIDTH` characters."""
+    lines = [f"## Run {k}", "", f"Session: {session}", f"Task: {task}", ""]
+    if not calls:
+        lines += ["The session ran no command.", ""]
+    for i, call in enumerate(calls, 1):
+        if call["exit"] is None:
+            exit_line = f"Exit: none ({(call['why'] or 'no exit')[:EVIDENCE_WIDTH]})"
+        else:
+            exit_line = f"Exit: {call['exit']}"
+        output = call["output"].rstrip("\n").splitlines()[-EVIDENCE_TAIL:]
+        output = [line[:EVIDENCE_WIDTH].rstrip() for line in output]
+        while output and not output[0]:
+            output.pop(0)
+        lines += [f"### Call {i}", "", "Command:", *_indented(call["command"].rstrip("\n"))]
+        lines += [exit_line, "Output:", *_indented("\n".join(output)), ""]
+    return "\n".join(lines) + "\n"
+
+
+def read_evidence_record(text: str) -> list[dict]:
+    """Every call an evidence record holds, oldest first, as `{"run", "command", "exit", "why",
+    "output"}`: the record `evidence_run_text()` writes, read back."""
+    calls: list[dict] = []
+    run, field, call = 0, None, None
+    for line in text.splitlines():
+        if line.startswith("## Run "):
+            run, call, field = run + 1, None, None
+        elif line.startswith("### Call "):
+            call = {"run": run, "command": [], "exit": None, "why": None, "output": []}
+            calls.append(call)
+            field = None
+        elif call is None:
+            continue
+        elif line in ("Command:", "Output:"):
+            field = line[:-1].lower()
+        elif m := RECORD_EXIT_RE.match(line):
+            call["exit"] = int(m.group(1)) if m.group(1) is not None else None
+            call["why"] = m.group(2)
+            field = None
+        elif field and (line.startswith(EVIDENCE_INDENT) or not line):
+            call[field].append(line[len(EVIDENCE_INDENT) :])
+        else:
+            field = None
+    for call in calls:
+        for key in ("command", "output"):
+            call[key] = "\n".join(call[key]).strip("\n")
+    return calls
+
+
+def _command_key(command: str) -> str:
+    """A command as a citation matches it: runs of whitespace collapsed, and an echoed exit
+    (`ECHO_EXIT_RE`) dropped, so a citation with or without it names the same call (R3, R8), and
+    any credential redacted as the record redacts it, so a citation still names its call."""
+    return " ".join(ECHO_EXIT_RE.sub("", _redacted(command)).split())
+
+
+def cited_commands(text: str) -> list[str] | None:
+    """The commands a reply's `## Evidence` cites, in order, each once: every `$ <command>` line
+    from the heading to the next `## ` heading outside a fence, or the reply's end, a line ending
+    in `\\` continued onto the next. None when the reply has no `## Evidence`."""
+    lines = text.splitlines()
+    stripped = [line.strip() for line in lines]
+    if EVIDENCE not in stripped:
+        return None
+    cited: list[str] = []
+    fence, going_on = None, False
+    for line in lines[stripped.index(EVIDENCE) + 1 :]:
+        s = line.strip()
+        if going_on:
+            cited[-1] += "\n" + line
+            going_on = s.endswith("\\")
+            continue
+        if s.startswith(("```", "~~~")):
+            fence = None if fence and s.startswith(fence) else (fence or s[:3])
+        elif fence is None and line.startswith("## "):
+            break
+        elif s.startswith("$ "):
+            cited.append(s[2:])
+            going_on = s.endswith("\\")
+    return list(dict.fromkeys(c for c in cited if c.strip()))
+
+
+def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
+    """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge,
+    and the only caller of `read_evidence()`. With the reply's record there and vouched for
+    (`evidence_record()`, `vouched()`), each command its `## Evidence` cites is checked against
+    the record's last run of it (R8): never run, run with no exit, or, for the builder and the
+    resolver alone, exited non-zero; its `exit:` lines and copied output are never read, and a
+    `$ ` line that never ran but that a call printed is copied output. With no record it can
+    trust, `read_evidence()`'s rules apply as before (R9). Each problem starts with the reply's
+    path."""
+    where = reply.relative_to(folder).as_posix()
+    text = reply.read_text(encoding="utf-8")
+    record = evidence_record(folder, reply)
+    if record is None or not record.is_file() or not vouched(root, folder, record):
+        return read_evidence(text, where)
+    calls = read_evidence_record(record.read_text(encoding="utf-8"))
+    cited = cited_commands(text)
+    if cited is None:
+        return [f"{where} has no `{EVIDENCE}` section: each command your claims rest on, as "
+                "`$ <command>`"]  # fmt: skip
+    printed = {_command_key(line) for call in calls for line in call["output"].splitlines()}
+    last = {_command_key(call["command"]): call for call in calls}
+    problems, citing = [], 0
+    for command in cited:
+        key = _command_key(command)
+        call = last.get(key)
+        if call is None and _command_key(f"$ {command}") in printed:
+            continue
+        citing += 1
+        shown = " ".join(command.split())
+        if call is None:
+            first = key.split()[0] if key else ""
+            alike = [k for k in dict.fromkeys(reversed(last)) if k.split()[:1] == [first]]
+            ran = f"; it ran {', '.join(f'`{k}`' for k in alike[:3])}" if alike else ""
+            problems.append(f"{where}: `{shown}`: the session never ran it{ran}")
+        elif call["exit"] is None:
+            problems.append(f"{where}: `{shown}`: its last run has no exit ({call['why']})")
+        elif call["exit"] and role not in RUNS_THE_CHANGE:
+            problems.append(f"{where}: `{shown}`: its last run exited {call['exit']}")
+    if not citing:
+        problems.append(f"{where}'s `{EVIDENCE}` cites no command (`$ <command>`)")
+    return problems
+
+
+def write_evidence_record(
+    root: Path, folder: Path, target: Path, session: str, task: str, calls: list[dict]
+) -> Path:
+    """Append run `k`'s section to the record of the reply at `target`, through `_own_folder()`
+    and `_placeholders()`, each credential redacted (`redacted_calls()`), vouched for before it is
+    written. Raises OSError when it can't: no
+    record for that reply, or one already there the script didn't write, which it never vouches
+    for by adding to it."""
+    path = evidence_record(folder, target)
+    if path is None:
+        raise OSError(f"{target.relative_to(folder).as_posix()} has no evidence record")
+    before = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if before and not vouched(root, folder, path):
+        raise OSError(f"{path.relative_to(folder).as_posix()} isn't a record the script wrote")
+    if not before:
+        name = target.relative_to(folder).as_posix()
+        before = f"# Evidence: {name}\n\n{EVIDENCE_NOTE}\n\n"
+    k = sum(1 for line in before.splitlines() if line.startswith("## Run ")) + 1
+    told = evidence_run_text(k, session, task, redacted_calls(calls))
+    run = _placeholders(_own_folder(told, folder.name), root)
+    text = before + run
+    _vouch(root, folder, path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
 
 
 NO_DECISION = (
@@ -3446,6 +3710,7 @@ RECORD_GLOBS = (
     "build/land-*.build.md",
     "build/land-accept.md",
     "build/gate.md",
+    "build/*.evidence.md",
     "runs/parked.md",
 )
 
@@ -5000,7 +5265,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "untestable": "untestable", "next-step": "reconsider", "exhausted": "",
                     "undone": "", "irreversible": "base touched", "autopilot": "policy"},
         "decided": {"main": "decided answer", "reviews": "round rel"},
-        "mend": {"evidence": "", "verdict": "", "decision": "", "confirm": "problems",
+        "mend": {"evidence": "problems", "verdict": "", "decision": "", "confirm": "problems",
                  "arbitrate": "problems"},
         "resolve": {"main": "files", "gone": "gone inbox"},
         "train-resolve": {"main": "count base change files",
@@ -5278,6 +5543,95 @@ def _stream(stdout: str) -> tuple[list[str], list[dict]]:
     return replies, results
 
 
+# A Bash call's failure as Claude Code's stream gives it: its result's first line, when the
+# result is an error (`tests/fixtures/stream-bash-calls.jsonl`, `eval-trace-no-git.jsonl`).
+EXIT_CODE_RE = re.compile(r"^Exit code (-?\d+)$")
+# The habit of echoing a command's exit (`; echo "exit: $?"`, either quote, any spacing), which
+# makes the whole call exit 0: such a call's exit is the last `exit:` line it printed (244 R3).
+ECHO_EXIT_RE = re.compile(r"""\s*;\s*echo\s+(["'])exit:\s*\$\?\1\s*$""")
+
+
+def _result_text(content: object) -> str:
+    """A `tool_result`'s content as text: a string as it is, a list of blocks as its text blocks
+    joined by a newline, anything else empty."""
+    if isinstance(content, str):
+        return content
+    blocks = content if isinstance(content, list) else []
+    return "\n".join(
+        b["text"]
+        for b in blocks
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+    )
+
+
+def session_calls(stdout: str) -> list[dict] | None:
+    """Each Bash call a session ran itself, in order, from its `--output-format stream-json
+    --verbose` stream: the only reader of its `tool_use` and `tool_result` entries (244 R2). Each
+    is `{"command", "exit", "why", "output"}`: exit 0 only for a result with `is_error: false`,
+    `<n>` for an error whose first line is `Exit code <n>` (dropped from `output`), else None
+    with `why` saying why (an error's first line, a background run, no result). A call ending in
+    `ECHO_EXIT_RE` takes the last `exit:` line of its output (R3). A sub-agent's calls (a
+    `parent_tool_use_id`) and every other tool are left out. None when no line is an event."""
+    events = []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and isinstance(event.get("type"), str):
+            events.append(event)
+    if not events:
+        return None
+    calls: list[dict] = []
+    by_id: dict[str, dict] = {}
+    for event in events:
+        if event.get("parent_tool_use_id") or event.get("type") not in ("assistant", "user"):
+            continue
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if event["type"] == "assistant" and block.get("type") == "tool_use":
+                given = block.get("input") if isinstance(block.get("input"), dict) else {}
+                if block.get("name") != "Bash" or not isinstance(given.get("command"), str):
+                    continue
+                background = given.get("run_in_background") is True
+                why = "it ran in the background" if background else "no result came"
+                call = {"command": given["command"], "exit": None, "why": why, "output": ""}
+                calls.append(call)
+                by_id[str(block.get("id"))] = call
+            elif event["type"] == "user" and block.get("type") == "tool_result":
+                call = by_id.pop(str(block.get("tool_use_id")), None)
+                if call is not None:
+                    _read_result(call, block)
+    return calls
+
+
+def _read_result(call: dict, block: dict) -> None:
+    """Fill `call`'s exit, why and output from its `tool_result` block, as `session_calls()`
+    says."""
+    text = _result_text(block.get("content"))
+    call["output"] = text
+    if call["why"] == "it ran in the background":
+        return
+    first, _, rest = text.partition("\n")
+    if block.get("is_error") is True and (m := EXIT_CODE_RE.match(first.strip())):
+        call.update(exit=int(m.group(1)), why=None, output=rest)
+    elif block.get("is_error") is True:
+        call["why"] = first.strip() or "the tool gave an error with no text"
+    elif block.get("is_error") is False:
+        call.update(exit=0, why=None)
+    else:
+        call["why"] = "its result didn't say whether it failed"
+    if call["exit"] == 0 and ECHO_EXIT_RE.search(call["command"]):
+        echoed = [m.group(1) for m in map(EXIT_RE.match, text.splitlines()) if m]
+        if echoed:
+            call["exit"] = int(echoed[-1])
+        else:
+            call.update(exit=None, why="its echoed exit isn't in its output")
+
+
 def agent_env(root: Path) -> dict[str, str]:
     """The environment an agent session in `root` runs in: this one without the loops' markers
     (`AUTOPILOT_RUN_ENV`, `landing.TRAIN_RUN_ENV`), so no agent, and nothing it runs, is ever one
@@ -5289,27 +5643,31 @@ def agent_env(root: Path) -> dict[str, str]:
     return {k: v for k, v in env.items() if k not in markers}
 
 
-def _claude(argv: list[str], cwd: Path) -> tuple[int, list[str], str | None, dict | None]:
+def _claude(
+    argv: list[str], cwd: Path
+) -> tuple[int, list[str], str | None, dict | None, list[dict] | None]:
     """Run one headless agent session and return its exit, its replies in order (`_stream()`),
-    what went wrong, and its figures (`_figures()`), a failed session's included. A session
-    fails on a non-zero exit, no `result` event, an error on the last one, or no reply with any
-    text, and then returns no reply. Text mode in UTF-8 whatever the locale, no shell, nothing
-    read from stdin."""
+    what went wrong, its figures (`_figures()`), a failed session's included, and the Bash calls
+    it ran (`session_calls()`, None with no stream). A session fails on a non-zero exit, no
+    `result` event, an error on the last one, or no reply with any text, and then returns no
+    reply. Text mode in UTF-8 whatever the locale, no shell, nothing read from stdin."""
     try:
         done = subprocess.run(
             argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, timeout=AGENT_TIMEOUT, env=agent_env(cwd),
         )  # fmt: skip
     except subprocess.TimeoutExpired:
-        return 124, [], f"the agent ran past {AGENT_TIMEOUT // 60} minutes", None
+        return 124, [], f"the agent ran past {AGENT_TIMEOUT // 60} minutes", None, None
     except OSError as e:
-        return 127, [], f"claude couldn't be run: {e}", None
+        return 127, [], f"claude couldn't be run: {e}", None, None
     replies, results = _stream(done.stdout or "")
     figures = _figures(results)
+    calls = session_calls(done.stdout or "")
     if done.returncode or not results or results[-1].get("is_error") or not replies:
         tail = (done.stderr or done.stdout or "").strip()[-500:]
-        return done.returncode or 1, [], f"the agent session failed: {tail or 'no reply'}", figures
-    return 0, replies, None, figures
+        why = f"the agent session failed: {tail or 'no reply'}"
+        return done.returncode or 1, [], why, figures, calls
+    return 0, replies, None, figures, calls
 
 
 def holds(role: str, reply: str, task: str | None = None) -> bool:
@@ -5667,21 +6025,27 @@ def _task_prompt(
             False,
         )
     if role == "builder":
-        return (
-            prompt_part("mend", "evidence"),
-            folder / "build" / f"round-{state['built']}.md",
-            False,
-        )
+        where = f"build/round-{state['built']}.md"
+        return evidence_mend(state["problems"], where), folder / where, False
     if role in RUNS_THE_CHANGE:
+        where = f"reviews/round-{reviewed}/{role}.md"
         return (
             head + prompt_part("review", "main", round=reviewed) + " "
-            + prompt_part("mend", "evidence"),
-            (folder / "reviews" / f"round-{reviewed}" / f"{role}.md"),
+            + evidence_mend(state["problems"], where),
+            folder / where,
             False,
         )  # fmt: skip
     return (
         f"only the builder and {', '.join(RUNS_THE_CHANGE)} owe evidence; a reviewer, the approver "
         "and the arbiter are mended to answer in their shape"
+    )
+
+
+def evidence_mend(problems: list[str], where: str) -> str:
+    """The evidence mend's prompt for the reply at `where`, naming every problem found in it
+    (those starting with its path), joined by `; `, and no other reply's."""
+    return prompt_part(
+        "mend", "evidence", problems="; ".join(p for p in problems if p.startswith(where))
     )
 
 
@@ -5808,7 +6172,8 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
         planned = _land_task(root, folder, "land-review", role)
         if isinstance(planned, str):
             return planned
-        return planned[0] + " " + prompt_part("mend", "evidence"), planned[1], False
+        told = evidence_mend(state["problems"], f"reviews/land-{n}/{role}.md")
+        return planned[0] + " " + told, planned[1], False
     if task == "land-review":
         if role not in REVIEWERS:
             return f"land-review needs --role, one of {', '.join(REVIEWERS)}"
@@ -5915,9 +6280,10 @@ def cmd_agent(
     """Run one agent for one step of the change's loop, as a session of its own in the change's
     worktree, and file its reply: the builder resumed with its context for a rework, an answer or
     a mend, the spec-writer for a revision or a recheck of its draft, every other agent a fresh
-    session. Writes only in the change's folder: the reply, `runs/<agent>.sessions`, and the run's
-    figures in `runs/costs.jsonl`. A failed session files no reply, only its figures when it
-    reported any, and is reported, never retried."""
+    session. Writes only in the change's folder: the reply, `runs/<agent>.sessions`, the run's
+    figures in `runs/costs.jsonl`, and, for a reply that owes evidence (`EVIDENCE_ROLES`), its
+    evidence record (`write_evidence_record()`), with the records ledger's line. A failed session
+    files no reply, only its figures when it reported any, and is reported, never retried."""
     state, refusal = run_state.loop_state(root, ident, None)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -6036,7 +6402,9 @@ def cmd_agent(
     purpose = purpose_of(task, role, rnd, first, land, cost_rows(folder))
     tagged = {"purpose": purpose, "task": task, **where}
     started = _utc_now()
-    code, replies, problem, figures = _claude(argv, root)
+    # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
+    code, replies, problem, figures, *streamed = _claude(argv, root)
+    calls = streamed[0] if streamed else None
     if figures:
         record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
     out = {"change": folder.name, "task": task, "role": role, "model": model, "session": session}
@@ -6063,6 +6431,10 @@ def cmd_agent(
         before = target.read_text(encoding="utf-8")
         text = before + ("" if before.endswith("\n") else "\n") + "\n" + text
     target.write_text(text, encoding="utf-8", newline="\n")
+    # What the session ran, from its own stream, beside the reply that owes evidence for it: a
+    # record that can't be written stops nothing, and the reply is judged as before (R6).
+    if role in EVIDENCE_ROLES and evidence_record(folder, target) is not None:
+        out["evidence"] = _record_evidence(root, folder, target, session, task, calls)
     if task in ("mend", "land-mend"):
         rnd = mend_round(state, role) if task == "mend" else f"land-{land_round(folder)}"
         with (folder / MENDED).open("a", encoding="utf-8", newline="\n") as f:
@@ -6171,7 +6543,7 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
     argv += ["--permission-mode", cfg["mode"], "--output-format", "stream-json", "--verbose"]
     argv += ["--session-id", session]
     started = _utc_now()
-    code, replies, problem, figures = _claude(argv, main)
+    code, replies, problem, figures, *_ = _claude(argv, main)
     if figures:
         record_cost(run, session, role, AUTOPILOT_MODEL, figures, started, _utc_now(),
                     {"purpose": "autopilot", "task": task})  # fmt: skip

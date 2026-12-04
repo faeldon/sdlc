@@ -1316,9 +1316,11 @@ DOCS_RE = re.compile(r"^>?\s*Docs review:\s*(ran|skipped)\b,?\s*(.*)$")
 PASS_LINES = {"security": SECURITY_RE, "behaviour": BEHAVIOUR_RE, "ui": UI_RE, "ux": UX_RE,
               "docs": DOCS_RE}  # fmt: skip
 # The behaviour check's evidence, the file's last section: each `$ <command>` line, the tail of
-# its output, then `exit: <n>`. Read as evidence, never as a finding.
+# its output, then `exit: <n>`, a note allowed after the code (`exit: 2 (hook refusal)`). Read as
+# evidence, never as a finding. The factory's `EXIT_RE` is the same pattern, pinned by
+# `tests/test_modules.py` (244 R11).
 EVIDENCE_HEADING = "## Evidence"
-EVIDENCE_EXIT_RE = re.compile(r"^exit:\s*(-?\d+)\s*$")
+EVIDENCE_EXIT_RE = re.compile(r"^\s*exit:\s*(-?\d+)(?:\s.*)?$")
 # Who raised a finding, when it wasn't ship's own passes: `By: fresh`, the fresh-context reviewer
 # a deep diff gets (`agents/reviewer.md`); one of ship's own further passes (`SHIP_PASSES`: its
 # security, docs, ui and ux agents, and the behaviour check it runs itself), prefixed so it never

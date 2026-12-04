@@ -193,8 +193,29 @@ def drive_train(
 
 FAKE_CLAUDE = """\
 #!/usr/bin/env python3
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
+
+# As a real session streams them (244): a Bash call for each command the reply cites with an
+# `exit:` line, its result an error with `Exit code <n>` when that exit isn't 0.
+def bash_calls(reply, tag):
+    cmd, n = None, 0
+    for line in reply.splitlines():
+        s = line.strip()
+        m = re.match(r"exit:\\s*(-?\\d+)", s)
+        if s.startswith("$ "):
+            cmd = s[2:]
+        elif cmd is not None and m:
+            code_, n, ident = int(m.group(1)), n + 1, f"toolu_{tag}_{n}"
+            use = {"type": "tool_use", "id": ident, "name": "Bash", "input": {"command": cmd}}
+            text = "ok" if code_ == 0 else f"Exit code {code_}\\nfailed"
+            result = {"tool_use_id": ident, "type": "tool_result", "content": text,
+                      "is_error": code_ != 0}
+            print(json.dumps({"type": "assistant", "parent_tool_use_id": None,
+                              "message": {"role": "assistant", "content": [use]}}))
+            print(json.dumps({"type": "user", "parent_tool_use_id": None,
+                              "message": {"role": "user", "content": [result]}}))
+            cmd = None
 
 argv = sys.argv[1:]
 agent = argv[argv.index("--agent") + 1].split(":")[-1]
@@ -234,6 +255,7 @@ if reply is None:
     else:
         reply = "Done.\\n\\n## Evidence\\n\\n$ true\\nexit: 0\\n"
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "s"}))
+bash_calls(reply, 0)
 print(json.dumps({"type": "assistant",
                   "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}}))
 print(json.dumps({"type": "result", "is_error": False, "result": reply}))

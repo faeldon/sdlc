@@ -286,12 +286,19 @@ spec.
   rewrites `plan.md` against the approved spec, and builds to it. Round P is gated, reviewed
   against the spec and decided like any, its round limit counted from P. Nothing is moved by
   hand. A change is upgraded once and never back, and `fresh` holds an upgraded run where it is.
-- **Shown, not said.** Every builder report and every behaviour check ends with `## Evidence`:
-  each command run as `$ <command>`, the tail of its output, and `exit: <n>`. Each agent is asked
-  for the exit after every command, reads included; a reply that left one off is still read when
-  the command is a read that shows its output, and the script alone judges a read (`is_read()`): a
-  short allowlist of programs that change nothing, each stage of a pipeline among them, writing
-  nowhere. A test run, a gate or a script always owes its exit. A verdict or decision that
+- **Shown, not said.** Every builder report, resolver report and behaviour check ends with
+  `## Evidence`: each command its claims rest on, cited as `$ <command>`, exactly as it ran it.
+  The agent never copies an exit or output: after each run, `agent` reads every Bash call the
+  session ran from its own stream (`session_calls()`) into the reply's evidence record
+  (`build/round-<N>.evidence.md` and its kin), each call's command, its real exit and its output's
+  last 20 lines, each credential shape it holds (a token, a key, an `Authorization:` value, a
+  `NAME=value` whose name says secret) written as `<redacted>`, vouched for in the records ledger. The script checks each citation against the
+  record's last run of that exact command, whitespace aside: one never run, one whose last run
+  has no exit (run in the background, or refused), and, for the builder and the resolver, one
+  that failed, is a stop that names the command, and its mend names each. A behaviour check's
+  failing command is its finding, never a stop. A reply with no record the script can trust (one
+  filed before this rule, or whose record couldn't be written) is judged by the old rules: each
+  command with its `exit:`, but a read that shows its output (`is_read()`). A verdict or decision that
   follows prose is read where it stands (`opening()`). A reply without its evidence, or holding
   answers the script can't read (verdict or decision lines that disagree, none of them first, or
   an arbiter's answers in another shape), goes back to the agent that wrote it once a round, a
@@ -424,6 +431,11 @@ round.
 ```
 .sdlc/work/NNN-slug/
   build/round-<N>.md            the builder's reports, each ending with its ## Evidence
+  build/round-<N>.evidence.md   what each builder session ran, from its own stream: a ## Run
+                                section a run, each Bash call's command, exit and output's tail;
+                                build/round-<N>.behaviour.evidence.md and build/land-<n>…
+                                likewise for the behaviour check's and the landing's replies,
+                                each read only while the records ledger vouches for it
   build/round-<N>.files         what each round's build left, hashed by path
   build/round-<N>.gate.md       opens GATE: PASS or GATE: FAIL, then each attempt of the gate;
                                 read only while the records ledger vouches for it, as every

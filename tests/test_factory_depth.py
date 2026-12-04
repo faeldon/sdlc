@@ -414,9 +414,9 @@ EXEMPTIONS = ("owes no `exit:`", "owe no `exit:`", "unless it is a read", "needs
 
 @pytest.mark.portable
 def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
-    """215: every agent whose reply ends with `## Evidence` is asked for `exit:` after every
-    command, reads included, so `is_read()` never decides whether a reply is read; no prompt, the
-    mend's included, says a read may leave it off, and the gate record's citation shows its exit."""
+    """215, 244 R12: no prompt, the mend's included, says a read may leave its `exit:` off; since
+    244 every agent whose reply ends with `## Evidence` cites each command exactly as it ran it,
+    the script reading its exit from the session, and the gate record is cited like any command."""
     prompts = sorted((FACTORY / "agents").glob("*.md")) + [FACTORY / "prompts" / "mend.md"]
     owing = []
     for path in prompts:
@@ -425,12 +425,12 @@ def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
             assert said not in text, f"{path.name} says {said!r}"
         if "with `## Evidence`" in text:
             owing.append(path.name)
-            assert "every command, reads included" in text, path.name
+            assert "exactly as you ran it" in text, path.name
     assert owing == ["builder.md", "resolver.md", "reviewer-behaviour.md"], owing
     behaviour = " ".join((FACTORY / "agents" / "reviewer-behaviour.md").read_text("utf-8").split())
-    assert "round-N.gate.md`, the lines it printed, and `exit: 0`" in behaviour
+    assert "round-N.gate.md`, as you cite any command" in behaviour
     mend = (FACTORY / "prompts" / "mend.md").read_text(encoding="utf-8")
-    assert "every command, reads included" in mend
+    assert "exactly as you ran it" in mend
 
 
 @pytest.mark.portable

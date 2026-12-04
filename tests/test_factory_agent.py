@@ -276,7 +276,7 @@ def test_claude_returns_every_reply_in_order(tmp_path, monkeypatch) -> None:
         _event("result", "My verdict stands."),
     ]
     _stream(monkeypatch, "\n".join(lines) + "\n")
-    code, replies, problem, _ = factory._claude(["claude"], tmp_path)
+    code, replies, problem, *_ = factory._claude(["claude"], tmp_path)
     assert (code, problem) == (0, None)
     assert replies == ["VERDICT: PASS\n\nFine.", "My verdict stands."]
     # A result that differs from its assistant text is a reply of its own, after it.
@@ -291,7 +291,7 @@ def test_a_recorded_stream_with_two_replies_reads_both(tmp_path, monkeypatch) ->
     to reply again. The verdict is among the replies, and it is the one a reviewer's holds."""
     text = (Path(__file__).parent / "fixtures" / "stream-two-replies.jsonl").read_text("utf-8")
     _stream(monkeypatch, text)
-    code, replies, problem, figures = factory._claude(["claude"], tmp_path)
+    code, replies, problem, figures, _ = factory._claude(["claude"], tmp_path)
     assert (code, problem) == (0, None)
     assert replies[0] == "VERDICT: PASS\nThe draft reopens.", replies
     assert len(replies) == 2 and replies[1].startswith("The background command finished")
@@ -320,7 +320,7 @@ def test_a_stream_without_a_result_or_with_an_error_fails(tmp_path, monkeypatch)
     }
     for name, (lines, exit_code) in cases.items():
         _stream(monkeypatch, "\n".join(lines) + "\n", exit_code)
-        code, replies, problem, got = factory._claude(["claude"], tmp_path)
+        code, replies, problem, got, _ = factory._claude(["claude"], tmp_path)
         assert code != 0 and replies == [] and problem, name
         if name in ("last result errs", "exit"):
             assert got and got["cost_usd"] == 0.1, name

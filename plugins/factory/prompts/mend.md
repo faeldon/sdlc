@@ -7,7 +7,7 @@
 
 ## evidence
 
-Your reply has no ## Evidence, or a command without its exit: run what your claims rest on again and reply with it, an exit: line after every command, reads included.
+The script can't accept your evidence: ${problems}. Run each command named again, unpiped, and reply again, the whole reply, ending with ## Evidence: each command your claims rest on as `$$ <command>`, exactly as you ran it.
 
 ## verdict
 

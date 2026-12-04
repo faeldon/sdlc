@@ -209,21 +209,22 @@ line then. Never edit `spec.md` yourself. A Tier 1 change, and any later round, 
 ```
 
 **End it with `## Evidence`:** every command a claim above rests on (the tests you ran, anything
-you say passed or failed), each as the command on a `$ ` line, the tail of what it printed, and
-`exit: <n>`: every command, reads included (`cat`, `head`, `ls`), so it never rests on what the
-script counts as a read:
+you say passed), each on a `$ ` line, written exactly as you ran it, with no `exit:` line and no
+copied output. The script reads each command's exit and output from your session itself, and
+keeps its output's tail beside your report, so run a cited command unpiped: a pipe's exit is its
+last stage's.
 
 ```
 ## Evidence
 
 $ uv run pytest -q tests/test_drafts.py
-14 passed in 0.82s
-exit: 0
+$ uv run ruff check src/drafts.py
 ```
 
-Claim no result this section doesn't show: "the suite passes" with no `$` line for it is a claim,
-not a result. A failing command goes in too, with its exit. A command that ran records its real
-code: end it `; echo "exit: $?"` and copy the number, never a word (`exit: nonzero` is no exit).
-A command a hook refused never ran, so it is no `$ ` line: say so in the report above, with the
-hook's message. The skill's script refuses a report without this section, or with a command
-missing its `exit:`, and the run stops there.
+Claim no result this section doesn't cite: "the suite passes" with no `$` line for it is a claim,
+not a result. The script checks each cited command against your session's last run of it, and
+stops the run on one you never ran, one whose last run has no exit (run in the background, or
+refused) and one whose last run failed; so cite what your claims rest on, and say a failure you
+meant to see (a test red before its fix) in the report above. A command a hook refused never
+ran, so it is no `$ ` line: say so in the report above, with the hook's message. A report without
+this section stops the run too.

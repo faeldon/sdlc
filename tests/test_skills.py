@@ -1688,17 +1688,18 @@ def test_the_resolver_runs_the_conflicts_tests_and_check_for_a_full_run() -> Non
 
 
 def test_what_runs_the_change_shows_its_evidence_and_never_runs_checks() -> None:
-    """The builder and the behaviour check end every reply with `## Evidence`, `$` lines and
-    exits; the behaviour check reads checks.md and never runs it, since an agent may have written
-    those commands and `accept` runs them only under a person's prompt."""
+    """The builder and the behaviour check end every reply with `## Evidence`, `$` lines the
+    script checks against the session (244 R12); the behaviour check reads checks.md and never
+    runs it, since an agent may have written those commands and `accept` runs them only under a
+    person's prompt."""
     builder = (FACTORY / "agents" / "builder.md").read_text(encoding="utf-8")
-    assert "**End it with `## Evidence`:**" in builder and "exit: <n>" in builder
+    assert "**End it with `## Evidence`:**" in builder and "no `exit:` line" in builder
     behaviour = (FACTORY / "agents" / "reviewer-behaviour.md").read_text(encoding="utf-8")
     assert "## checks.md: read, never run" in behaviour
     assert "**Never run\nthem yourself**" in behaviour or "**Never run them yourself**" in behaviour
     assert "End with `## Evidence`" in behaviour and "[commands] check" in behaviour
     for prompt in (builder, behaviour):
-        assert "every command, reads included" in " ".join(prompt.split()), "215, after 123 R8"
+        assert "exactly as you ran it" in " ".join(prompt.split()), "244 R12"
     assert "- PREEXISTING:" in behaviour and "never raise a settled point again" in behaviour
     build = frontmatter.load(BY_ID["sdlc-factory:build"]).content
     stop = " ".join(build.split("**`stop`**")[1].split("3. **Hand it back.**")[0].split())

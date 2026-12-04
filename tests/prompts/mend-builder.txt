@@ -1,3 +1,3 @@
-Your reply has no ## Evidence, or a command without its exit: run what your claims rest on again and reply with it, an exit: line after every command, reads included.
+The script can't accept your evidence: build/round-1.md: no evidence. Run each command named again, unpiped, and reply again, the whole reply, ending with ## Evidence: each command your claims rest on as `$ <command>`, exactly as you ran it.
 
 A full run of the suite, when you want one, is `uv run --quiet --script <factory-script> check 008`: it waits for a gate slot.

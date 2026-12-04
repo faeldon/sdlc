@@ -893,3 +893,22 @@ def test_preview_cut_keeps_forty_lines(script: Path) -> None:
     assert cut == forty + "\n… 1 more line in a/b.md"
     cut = mod._preview_cut(forty + "\nline 41\nline 42", None)
     assert cut == forty + "\n… 2 more lines, shown above"
+
+
+def _pattern(path: Path, name: str) -> str:
+    """The pattern string `name = re.compile(r"…")` compiles in `path`'s source."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == name for t in node.targets
+        ):
+            return ast.literal_eval(node.value.args[0])
+    raise AssertionError(f"{name} isn't assigned in {path.name}")
+
+
+def test_the_exit_rule_is_one_rule() -> None:
+    """244 R11: core's `EVIDENCE_EXIT_RE` and the factory's `EXIT_RE` are one pattern, the code
+    a group, a note after it allowed."""
+    want = r"^\s*exit:\s*(-?\d+)(?:\s.*)?$"
+    assert _pattern(FACTORY_PY, "EXIT_RE") == want
+    assert _pattern(SDLC_PY, "EVIDENCE_EXIT_RE") == want

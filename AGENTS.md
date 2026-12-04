@@ -347,9 +347,11 @@ and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `
 `runs/parked.md`, and the clock only for a park (`now`, which its caller may give): a host's check
 exiting the base branch's `[park] exit` parks the change on the resource it names until a retry,
 with a deadline from the base branch alone, past which it stops; `STEPS` and the factory README's
-table bound every step. A builder report and a behaviour check end with `## Evidence`
-(`read_evidence()`), every command with its `exit:` but a read that shows its output, which only the
-script judges (`is_read()`); a reply missing it, holding verdict or decision lines that disagree,
+table bound every step. A builder report and a behaviour check end with `## Evidence`, citing
+the commands their claims rest on, which `evidence_problems()` alone judges against the record
+`agent` writes from the session's own stream (`session_calls()`, `build/*.evidence.md`, vouched),
+never the reply's own `exit:` lines; with no record it can trust, `read_evidence()`'s old rules
+apply (`is_read()`); a reply whose evidence fails, holding verdict or decision lines that disagree,
 none of them first (`opening()`, `preamble()`, `decision_preamble()`), a READY decision that leaves
 an open default it may not carry to the
 landing (`uncarried()`), or a `verified.md` the script can't read, is the one stop a run mends, once
