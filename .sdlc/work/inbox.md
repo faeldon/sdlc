@@ -790,3 +790,12 @@ Severity: low
 Paths: scripts/sdlc.py, plugins/factory/skills/decide/SKILL.md, plugins/factory/scripts/factory.py
 Introduced by: 107-board-needs-you
 Theme: factory
+
+## [2026-12-04-40] [bug] The evidence check can't read a cited command that spans lines
+
+`evidence_problems()` (`plugins/factory/scripts/factory.py`) compares a cited command with the session's record, but a command holding a quoted multi-line argument (`python3 -I -c "…"` over several lines) is cut at its first newline when read from the reply's `## Evidence` (`cited_commands()`), so it never matches what the session ran: "the session never ran it; it ran <the same command>". The one mend can't fix it, since the agent cites it the same way again. On 2026-12-04 it ejected 254-stopped-run-assumed-decisions from a landing train after its landing behaviour check's mend, though nothing was wrong with the change. Fix: read a cited command whole across lines (to its closing fence or quote), or match a cited prefix that ends inside an open quote against the record; and/or tell the reviewers to put a multi-line script in a file and cite the file's run.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/reviewer-behaviour.md
+Introduced by: 244-evidence-from-transcript
+Theme: factory
