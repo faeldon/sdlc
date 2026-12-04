@@ -564,6 +564,17 @@ the next step for that change. A `problem` is a stop, reported for that change a
      names `move`. Only the person's answer moves a requirement, never an agent's question or your
      reading of it, and you never edit `spec.md` yourself.
 
+   - **`direct`**: the builder has a direction of the person's it hasn't been sent (`directing`'s
+     `R` ids), or raised again a line the person already answered (its `D` ids, `again`): never
+     ask the person that one again. The builder is resumed, told the words or the answer, and
+     its report goes where a `decided` one's goes; snapshot that round after it, and the script
+     gates it again before any reviewer reads it. A review or an arbitration in flight finishes
+     first, and the next rework carries the words.
+
+     ```bash
+     uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task direct
+     ```
+
    - **`move`**: the person's answer to `moving`'s `decision` moves its `requirement` to the
      spec's Verification. The script makes one fixed edit to `spec.md`: the requirement's text
      becomes `Moved to Verification by D<k>`, its number kept, and its words go to the end of
@@ -682,6 +693,21 @@ the next step for that change. A `problem` is a stop, reported for that change a
      sentence, which the board and `/sdlc:status` show the person. Name that sentence in your
      report. Never write, edit or delete `runs/stopped.md` yourself: only a reading that finds the
      cause gone removes it, when the person reruns `/sdlc-factory:build NNN`.
+
+### Words for a running change
+
+When the person gives words for a change at `stage: build` that answer no question you asked
+them (*keep the screen in this change, build it in mock mode*), they are a direction. Write them
+with `Edit` at the end of that change's `decisions.md` (`Write` it with a `# Decisions` heading
+first when it doesn't exist) as `- [x] R<n> (person, direction): <their words, as they gave
+them>`, `<n>` one past the highest `R` there, and say back which change they are for and that
+they reach its builder at its next builder step (a rework, a fix, an answer, a mend, or the
+`direct` step `verdicts` then names). When their words don't name the change and more than one
+is building, ask which first. Never put the words on a command line, never write words they
+didn't give, and never add your own reading of them. The builder raises a direction that
+contradicts a numbered requirement as a blocking decision, which comes to the person as any
+`decide` does. At `stage: test` write none: point them to `/sdlc-factory:decide`, or to a
+restart's `yes, <words>`.
 
 ## Step 4 — Report it ready to land
 

@@ -32,3 +32,7 @@ These have no options yet: ${ids}. Under the ESCALATED line of each you escalate
 ## versions
 
 The person approved these versions in decisions.md: ${versions}. Build from each, and name each in your report on its own line, `- VERSION: D<n>: <the version you built from>`.
+
+## direction
+
+The person directed this change in decisions.md (${ids}), in their own words:${words}Build to each from now on, the later word where two differ. A direction inside the spec, or a Tier 1's Approach, is built to. One that contradicts a numbered requirement is never built over it, and never edits spec.md: raise a `- DECISION: [blocking]` naming both ids, its first option `follow R<k> over R<n>`, and stop where the tree still works.

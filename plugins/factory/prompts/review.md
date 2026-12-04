@@ -36,3 +36,7 @@ Round ${round}'s only new work is the answer to ${answers}. It changed, since ro
 ## versions
 
 The builder's reports don't name the version the person approved: ${mismatches}. Raise a `- CHANGE:` for each: build from the approved version, and name it on a `- VERSION: D<n>: <the version>` line.
+
+## directed
+
+The person directed this build, in their own words: ${directions}. Each is the person's word, not a finding: judge the build as one that follows it, and never ask to undo what it asked for.

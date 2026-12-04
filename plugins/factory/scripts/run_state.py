@@ -8,12 +8,13 @@ rework is handed (`cheap_nits()`), whether the approver's reply disagrees with i
 an ESCALATE with no reason the script reads (`unreasoned()`), and the gate as it stands
 (`_gate_state()`, `read_gate()`) and the park in front of it (`_park_state()`). What a round
 changed (`reworked()`) and a round only answers wrote (`answer_round()`) are `factory.py`'s, since
-it reads them too. It decides from the rounds alone, reading no state file but `runs/mended`,
-the vouched `runs/parked.md`, the vouched `runs/edited.md` (an agent's edit of `decisions.md` or
-`spec.md`, a stop) and the vouched answered records (`build/round-<N>.answered.md`),
-and the clock only for a park, as `now`, which its caller may give (222 R7); it writes nothing,
-and runs no process but the `git` calls `factory._git` makes for it: never `claude`, never a
-host's command.
+it reads them too. It decides from the rounds alone, reading no state file but `runs/mended`, the
+vouched `runs/parked.md`, the vouched `runs/edited.md` (an agent's edit of `decisions.md` or
+`spec.md`, a stop), the vouched answered records (`build/round-<N>.answered.md`) and the vouched
+directed records (`build/round-<N>.directed.md`, each direction of the person's and each answer a
+builder asked again, as sent), and the clock only for a park, as `now`, which its caller may give
+(222 R7); it writes nothing, and runs no process but the `git` calls `factory._git` makes for it:
+never `claude`, never a host's command.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is `loop_state` or only code here calls it; anything `factory.py` or `landing.py`
@@ -179,6 +180,13 @@ def loop_state(
     unreviewed = bool(built) and (last is None or last["round"] < built)
     gate, out["gate_why"] = _gate_state(root, folder, built) if built else (None, None)
     out["gate"] = gate
+    # The person's directions the builder's session hasn't been sent (273 R2, R3): a restart
+    # starts a fresh session, an upgrade resumes the same one.
+    session = restart["round"] if restart else 1
+    sent = set(factory.directed_ids(root, folder, session))
+    out["directions"] = [d for d in factory.read_directions(folder) if d["id"] not in sent]
+    out["again"] = _reanswered(root, folder, ledger, built) if unreviewed else []
+    out["directing"] = [d["id"] for d in out["directions"]] + [a["id"] for a in out["again"]]
     if gate and unreviewed and gate["current"] == "FAIL" and gate["fails"] > factory.GATE_FIXES:
         problems.append(
             f"the gate failed {gate['fails']} times in round {built}: exit {gate['exit']}"
@@ -299,6 +307,10 @@ def loop_state(
         out["next"], out["round"] = "build", upgrade["round"]
     elif built == 0:
         out["next"], out["round"] = "build", 1
+    elif unreviewed and out["directing"] and not (gate and gate["current"] == "FAIL"):
+        # A build no review has started on is sent the person's words first; a red gate's fix
+        # carries them itself (273 R4, R6).
+        out["next"], out["round"] = "direct", built
     elif waiting and park and now < factory._stamp_time(park["retry"]):
         out["next"], out["round"] = "parked", built
     elif waiting:
@@ -320,6 +332,9 @@ def loop_state(
         kept and not stuck and not untestable and (last["round"] - first + 1 < run["rounds"] or due)
     ):
         out["next"], out["round"] = "rework", last["round"]
+    elif out["directing"]:
+        # The approver reads a build that followed every direction (273 R4).
+        out["next"], out["round"] = "direct", last["round"]
     else:
         out["next"], out["round"], out["exhausted"] = "approve", last["round"], exhausted
     # The round's reading as an answer's round, at a review alone (257).
@@ -345,6 +360,28 @@ def loop_state(
 def _docs_at(docs: dict | None, n: int | None) -> dict | None:
     """The docs round's reading (`factory.docs_round()`) when round `n` is it, else None."""
     return docs if docs and docs["built"] and docs["round"] == n else None
+
+
+def _reanswered(root: Path, folder: Path, ledger: list[dict], built: int) -> list[dict]:
+    """Each decided line the builder raised again in round `built`'s report (273 R6), as
+    `{"id", "answer"}`, once each: none a vouched directed record of the round already names, so
+    the builder is told an answer once a round and a third raise moves the run on."""
+    record = factory.directed_path(folder, built)
+    told = set(factory.read_directed(folder, built) or [])
+    told = told if told and factory.vouched(root, folder, record) else set()
+    source, found = f"builder round {built}", {}
+    for where, kind, text, options, why, first in factory.raised_decisions(folder):
+        if where != source:
+            continue
+        named = factory.SUPERSEDES_RE.match(text) if kind == "default" else None
+        alone = factory.SUPERSEDES_RE.match(first) if named else None
+        text, first = (
+            (named.group(2), alone.group(2) if alone else first) if named else (text, first)
+        )
+        d = factory.reraise_of(ledger, source, kind, text, first, options, why)
+        if d is not None and d["id"] not in told:
+            found.setdefault(d["id"], {"id": d["id"], "answer": d["answer"]})
+    return list(found.values())
 
 
 def _moves(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:

@@ -354,6 +354,29 @@ def _land_mend(c: Case, role: str) -> str:
     return c.land("land-mend", role)
 
 
+DIRECTIONS = (
+    "# Decisions\n\n- [x] R1 (person, direction): keep the screen in this change, in mock mode\n"
+    "- [x] R2 (person, direction): name the flag `mock`\n"
+)
+
+
+def _direct(c: Case) -> str:
+    """273 R2, R6: the builder resumed with two directions and an answer it asked again."""
+    c.write("decisions.md", DIRECTIONS)
+    directions = factory.read_directions(c.folder)
+    state = _reviewed(1, next="direct", built=1, directions=directions)
+    state["again"] = [{"id": "D1", "answer": "50"}]
+    return c.task(state, "direct", "builder")
+
+
+def _directed(c: Case, task: str, state: dict, role: str) -> str:
+    """273 R8: a reviewer, the arbiter or the approver told the direction the build was sent (R1,
+    a vouched record names it), never the one still to send (R2)."""
+    c.write("decisions.md", DIRECTIONS)
+    c.mp.setattr(factory, "directed_ids", lambda root, folder, lo, hi=None: ["R1"])
+    return c.task(state, task, role)
+
+
 BRIEF = ".sdlc/reports/autopilot/20261121T000000Z/briefs/"
 
 
@@ -415,6 +438,14 @@ CASES: dict[str, Callable[[Case], str]] = {
     ),
     "approve-defaults-closes": _approve_defaults_closes,
     "approve-irreversible": _approve_irreversible,
+    "direct": _direct,
+    "review-directed": lambda c: _directed(
+        c, "review", _state(next="review", missing=["code"]), "code"
+    ),
+    "arbitrate-directed": lambda c: _directed(
+        c, "arbitrate", _reviewed(1, next="arbitrate"), "arbiter"
+    ),
+    "approve-directed": lambda c: _directed(c, "approve", _reviewed(2, next="approve"), "approver"),
     "decided-builder": lambda c: _decided(c, "builder round 1"),
     "decided-other": lambda c: _decided(c, "code round 1"),
     "decided-version": _decided_version,

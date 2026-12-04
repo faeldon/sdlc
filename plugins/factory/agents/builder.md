@@ -145,6 +145,14 @@ by side as if both held:
 superseded: a ticked line with `→ decided:` is the person's word and can't be superseded; if you
 think it wrong, raise a `[blocking]` decision saying why.
 
+**The person's direction.** A prompt may carry the person's own words for this build, given while
+it runs: `- [x] R<n> (person, direction): ...` lines in `decisions.md`. Build to each from then on,
+the later word where two differ. A direction inside the spec (or a Tier 1's Approach) is built
+to. One that contradicts a numbered requirement is not yours to settle and never edits `spec.md`:
+stop where the tree still works and raise a `[blocking]` decision naming both ids, its first
+option `follow R<k> over R<n>`. A prompt telling you a line you raised again is decided gives you
+its answer: build on it, and never raise it a third time.
+
 **A Tier 1 change that needs a spec.** If building it shows the change is bigger than its
 Approach (requirements a reviewer would need numbered, a design the intent doesn't settle), don't
 write a spec yourself and don't stretch the Approach. Stop where the tree still works and raise a

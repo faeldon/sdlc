@@ -1,0 +1,6 @@
+The person directed this change in decisions.md (R1, R2), in their own words:
+R1: keep the screen in this change, in mock mode
+R2: name the flag `mock`
+Build to each from now on, the later word where two differ. A direction inside the spec, or a Tier 1's Approach, is built to. One that contradicts a numbered requirement is never built over it, and never edits spec.md: raise a `- DECISION: [blocking]` naming both ids, its first option `follow R<k> over R<n>`, and stop where the tree still works. D1 is decided in decisions.md: 50. Build on it; never raise it again.
+
+A full run of the suite, when you want one, is `uv run --quiet --script <factory-script> check 008`: it waits for a gate slot.

@@ -1,0 +1,1 @@
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. Review round 1. The person directed this build, in their own words: R1: keep the screen in this change, in mock mode. Each is the person's word, not a finding: judge the build as one that follows it, and never ask to undo what it asked for.

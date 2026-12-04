@@ -3996,3 +3996,15 @@ def test_a_card_autopilot_opened_carries_its_mark(repo) -> None:
         r'c\.opened_by === "autopilot" \? h\("span", \{ class: "badge autopilot" \}, "autopilot"\)',
         lines[0],
     ), lines[0]
+
+
+def test_a_direct_step_sits_at_rework(repo) -> None:
+    """273 R12: a run sending the person's direction to its builder keeps its track, at the
+    rework's position, labelled `directed`."""
+    _run_at(repo, "direct")
+    card = _cards(repo)["016-draft-tags"]
+    assert card["column"] == "building", card
+    steps = card["progress"]["steps"]
+    at = board.TRACK.index("rework")
+    assert steps[at] == {"name": "rework", "state": "current", "label": "directed"}, steps
+    assert [s["state"] for s in steps[:at]] == ["done"] * at

@@ -2597,3 +2597,19 @@ def test_a_train_in_flight_is_cancelled_once_when_the_code_changes(
     after = [a for _, a in steps.log[cancels[0] + 1 :]]
     assert all(a[0] == "train" and a[1] != "--begin" for a in after), after
     assert not out["landed"], out
+
+
+def test_autopilot_holds_a_change_at_direct(tmp_path, monkeypatch) -> None:
+    """273 R11: a `direct` reading holds the change for the person: the loop runs no command but
+    its reading's own."""
+    calls: list[list[str]] = []
+    readings = {"decisions": {}, "verdicts": {"next": "direct", "round": 2}}
+
+    def step(main, argv, cwd):
+        calls.append(list(argv))
+        return {"argv": list(argv), "code": 0, "out": readings.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.build_step(tmp_path, NAME, {"head": "abc"}, tmp_path, "008")
+    assert got["hold"] == "the loop can't take the step 'direct'", got
+    assert [c[0] for c in calls] == ["decisions", "verdicts"], calls

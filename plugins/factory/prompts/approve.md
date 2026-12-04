@@ -44,3 +44,7 @@ The diff touches irreversible paths ([review] irreversible on ${base}): ${touche
 ## autopilot
 
 This run is autopilot's, while the person is away: no one reads it before it lands. If the change can only be built by breaking a contract, a hard rule or a guard (in ${policy}, AGENTS.md or the invariant tests), say so on its own line, `- CONTRACT: <invariant>: <why>`; if it would be far simpler with one relaxed, `- RELAX: <invariant>: <why>`. Either holds the change for the person: never break or relax one yourself.
+
+## directed
+
+The person directed this build, in their own words: ${directions}. Each is the person's word, not a finding: weigh the build as one that follows it, never against it.

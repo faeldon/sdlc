@@ -402,6 +402,7 @@ in `/sdlc:status`.
 | `upgrade` | `build` | `factory.py upgrade`, run on your `upgrade to Tier 2` answer | you |
 | `spec` | `plan` or `design` | your yes to the upgraded change's spec | you |
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
+| `direct` | `build` | the builder's report on your direction, or on an answer it asked again, filed where a `decided` one goes and gated again | `AGENT_TIMEOUT` |
 | `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in | the next step taken: the loop names it until it runs |
 | `done` | `test` | nothing: the run has handed the change back | terminal |
 | `stop` | `build` | its way: `ship` after an agent's commit, read it and ship it by hand; `mend`, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies; `reask` once that mend is used, your rerun, whose yes asks that agent once more in a fresh session (a paid run); `hand` once the reask is used too, ship it by hand; `parked` past a park's deadline, free what it waits on and rerun; `rerun` otherwise, fix the cause and rerun, or ship it by hand | you; a mend or a reask, `AGENT_TIMEOUT`; one mend and one reask a role a round |
@@ -446,6 +447,22 @@ They're gathered into the change's ledger, `.sdlc/work/NNN-slug/decisions.md`, e
   one names it, `- DECISION: [default] (supersedes D2) ...`, and the ledger ticks D2 `→ superseded
   by D4`: no longer assumed, shown beside the default that replaced it. A decided line can't be
   superseded.
+
+A question you already answered is never asked again: a raise from the same role, of the same
+kind, with the answered line's words or its options and why, is filed as nothing (`decisions`
+lists it in `reraised`), and the builder that raised it is told the answer by the `direct` step.
+
+**Your direction for a running build.** Words you give the supervisor for a change at `stage:
+build` that answer no question it asked (*keep the screen in this change*) go into the ledger as
+`- [x] R<n> (person, direction): <your words>`, in the `R` ids a revision and a restart's words
+use, never a `D` line. The builder's next step carries every direction its session hasn't been
+sent (a rework, a fix, an answer, a mend), and when no builder step is ahead (a build waiting
+for its gate, or one ready for the approver) `verdicts` names `direct`, which resumes it with
+them; a review or an arbitration in flight finishes first. The round it went to records it in
+`build/round-<N>.directed.md`, and the reviewers, the arbiter and the approver are told each
+direction the build followed, as your word and not a finding. A direction that contradicts a
+numbered requirement comes back to you as a blocking decision; nothing in the run edits the
+approved spec. Autopilot holds a change at `direct` for you.
 
 ## The agents
 
@@ -511,6 +528,9 @@ round.
   build/round-<N>.files         what each round's build left, hashed by path
   build/round-<N>.answered.md   ANSWERED: lines and the report's REPORT: hash, for a round only
                                 answers wrote; read only while the records ledger vouches for it
+  build/round-<N>.directed.md   DIRECTED: lines, each direction (R<k>) or answer asked again
+                                (D<k>) sent to the builder in round N; read only while the
+                                records ledger vouches for it
   build/round-<N>.gate.md       opens GATE: PASS or GATE: FAIL, then each attempt of the gate;
                                 read only while the records ledger vouches for it, as every
                                 landing gate, build and accept record is

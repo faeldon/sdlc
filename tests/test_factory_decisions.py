@@ -1933,3 +1933,88 @@ def test_the_version_line_is_named_where_it_is_read() -> None:
         if words not in " ".join((plugin / rel).read_text(encoding="utf-8").split())
     ]
     assert missing == []
+
+
+# ---------------------------------------------------------------- a person's direction (273)
+
+
+DIRECTED_LEDGER = (
+    "# Decisions\n\n"
+    "- [x] R1 (person, revise): tighten the spec's R2\n"
+    "- [x] D1 (builder round 1, blocking): Keep drafts? → decided: 30 days\n"
+    "- [x] R2 (person, direction): keep the screen in this change, build it in mock mode\n"
+    "- [x] R3 (person, direction): name the flag `mock`\n"
+)
+
+
+@pytest.mark.portable
+def test_a_direction_line_is_read_and_never_a_ledger_entry(tmp_path, capsys) -> None:
+    """273 R1: a `(person, direction)` line is read by `read_directions()`, in order, and is no
+    ledger entry: `read_ledger()` lists none, and `decisions` writes no `D` line for one."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decisions.md").write_text(DIRECTED_LEDGER, encoding="utf-8")
+    assert factory.read_directions(folder) == [
+        {"id": "R2", "words": "keep the screen in this change, build it in mock mode"},
+        {"id": "R3", "words": "name the flag `mock`"},
+    ]
+    assert [d["id"] for d in factory.read_ledger(folder)] == ["D1"]
+    _build_report(root, 1)
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["added"] == [] and out["pending"] == []
+    assert _ledger_text(root) == DIRECTED_LEDGER
+    assert factory.read_directions(root / "nowhere") == []
+
+
+DECIDED_PAGING = "# Decisions\n\n" + PAGING_LEDGER.replace("- [ ] D1", "- [x] D1").replace(
+    "at 50?", "at 50? → decided: 50"
+)
+
+
+@pytest.mark.portable
+def test_an_answered_decision_raised_again_is_not_filed(tmp_path, capsys) -> None:
+    """273 R5: a builder's round-2 raise, reworded, with the same options and why as a decided
+    round-1 builder line, files nothing and is named in `reraised`; the line that raised it is
+    never a re-raise of itself."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, PAGING)
+    (folder / "decisions.md").write_text(DECIDED_PAGING, encoding="utf-8")
+    _round(root, 1)
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["reraised"] == [], "round 1's own raise is the line itself"
+    again = PAGING.replace("[default] Page the drafts list at 50?", "[blocking] Page at 50?")
+    _build_report(root, 2, again.replace("[blocking]", "[default]"))
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["added"] == [], out
+    assert out["reraised"] == [{"id": "D1", "source": "builder round 2"}]
+    assert out["pending"] == [] and out["assumed"] == []
+    assert _ledger_text(root) == DECIDED_PAGING
+    # The same words again, word for word, are a re-raise too.
+    _build_report(root, 2, PAGING)
+    _, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert out["reraised"] == [{"id": "D1", "source": "builder round 2"}]
+    # As another kind it is another decision: the person is asked.
+    _build_report(root, 2, again)
+    _, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert out["added"] == ["D2"] and out["reraised"] == []
+
+
+@pytest.mark.portable
+def test_a_reraise_matches_only_its_own_raiser(tmp_path, capsys) -> None:
+    """273 R5: a reviewer's raise with a builder's decided line's options is its own question."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, PAGING)
+    (folder / "decisions.md").write_text(DECIDED_PAGING, encoding="utf-8")
+    _round(root, 1)
+    review = folder / "reviews" / "round-1" / "code.md"
+    reworded = PAGING.replace("at 50?", "at 50, one screen?")
+    review.write_text(review.read_text(encoding="utf-8") + reworded, encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["added"] == ["D2"] and out["reraised"] == []
+    # An open line is no answer: a builder's later raise of it is matched as before, by source.
+    assert factory.reraise_of(
+        factory.read_ledger(folder), "builder round 3", "default", "Other?", "Other?",
+        [{"option": "a", "notes": "x"}, {"option": "b", "notes": "y"}], None,
+    ) is None  # fmt: skip

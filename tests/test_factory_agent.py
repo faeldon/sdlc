@@ -16,21 +16,25 @@ from pathlib import Path
 
 import pytest
 from factory_helpers import (
+    EVIDENCE,
     FACTORY_PY,
     FULL,
     NAME,
     _answered_round,
     _build_report,
     _change,
+    _escalated,
     _files,
     _from_main,
     _git,
     _on_main,
     _report,
+    _restart,
     _review,
     _round,
     _run,
     _verdicts,
+    _verified,
     factory,
     sdlc,
 )
@@ -1558,3 +1562,151 @@ def test_start_names_a_reask_in_its_question(tmp_path, capsys) -> None:
         assert "the behaviour reviewer" in text and "the code reviewer" in text, text
         assert "fresh" in text and "paid" in text, text
     assert out["question"].startswith(plain["question"].split(":")[0]), out["question"]
+
+
+# ---------------------------------------------------------------- a person's direction (273)
+
+
+WORDS = "keep the screen in this change, build it in mock mode"
+
+
+def _direct(folder: Path, n: int, words: str = WORDS) -> None:
+    """The person's direction `R<n>`, as the build skill writes it: a line added to the ledger."""
+    path = folder / "decisions.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else "# Decisions\n\n"
+    path.write_text(text + f"- [x] R{n} (person, direction): {words}\n", encoding="utf-8")
+
+
+def _prompts(monkeypatch, reply: str = "Built it.\n") -> list[str]:
+    """A stand-in builder session that keeps each prompt it is sent."""
+    seen: list[str] = []
+
+    def session(argv, cwd):
+        seen.append(argv[argv.index("-p") + 1])
+        return 0, [reply + EVIDENCE], None, None
+
+    monkeypatch.setattr(factory, "_claude", session)
+    return seen
+
+
+def _kept(root: Path, n: int) -> None:
+    """Round `n` reviewed, one change asked for and kept: the next step is a rework."""
+    _round(root, n, code="CHANGES")
+    _verified(root, n, kept=[f"code: code fix {n}"])
+
+
+@pytest.mark.portable
+def test_a_direction_written_mid_run_is_in_the_next_builder_prompt(tmp_path, capsys, monkeypatch):
+    """273 R2: a direction written after round 1's report reaches the round-1 rework's prompt,
+    word for word, and the prompt after that one, to the same session, never repeats it."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _kept(root, 1)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    _direct(folder, 1)
+    seen = _prompts(monkeypatch)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "rework", None, None)
+    assert code == 0, out
+    assert f"R1: {WORDS}" in seen[-1] and seen[-1].endswith(factory.check_line(folder))
+    assert out["directed"] == ["R1"]
+    _kept(root, 2)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "rework", None, None)
+    assert code == 0, out
+    assert WORDS not in seen[-1] and "directed" not in out
+
+
+@pytest.mark.portable
+def test_a_restarts_fresh_builder_is_told_every_direction(tmp_path, capsys, monkeypatch):
+    """273 R2: a restart's fresh builder is told a direction the old session was given."""
+    root = _change(tmp_path, 2, "test")
+    folder = _escalated(root)
+    _direct(folder, 1)
+    assert factory.record_directed(root, folder, 2, ["R1"])
+    _restart(root, capsys)
+    seen = _prompts(monkeypatch)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and f"R1: {WORDS}" in seen[-1], seen
+    assert factory.read_directed(folder, 4) == ["R1"]
+
+
+@pytest.mark.portable
+def test_a_delivered_direction_is_recorded_and_vouched(tmp_path, capsys, monkeypatch) -> None:
+    """273 R3: the round the reply went to gets `build/round-<N>.directed.md`, one `DIRECTED:`
+    line for each id the prompt carried, vouched; a later delivery in the round adds to it."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _kept(root, 1)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    _direct(folder, 1)
+    seen = _prompts(monkeypatch)
+    _run(capsys, factory.cmd_agent, root, "008", "rework", None, None)
+    record = folder / "build" / "round-2.directed.md"
+    assert record.read_text(encoding="utf-8") == "DIRECTED: R1\n"
+    assert factory.vouched(root, folder, record)
+    assert "build/round-*.directed.md" in factory.RECORD_GLOBS
+    assert factory.record_directed(root, folder, 2, ["R2"])
+    assert record.read_text(encoding="utf-8") == "DIRECTED: R1\nDIRECTED: R2\n"
+    assert factory.vouched(root, folder, record)
+    assert all("R2" not in p for p in seen), "the record names only what a prompt carried"
+
+
+@pytest.mark.portable
+def test_an_unvouched_directed_record_delivers_nothing(tmp_path, capsys, monkeypatch) -> None:
+    """273 R3: a record written by hand is no delivery: the words are sent again."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _kept(root, 1)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    _direct(folder, 1)
+    (folder / "build" / "round-1.directed.md").write_text("DIRECTED: R1\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["directions"] == [{"id": "R1", "words": WORDS}]
+    seen = _prompts(monkeypatch)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "rework", None, None)
+    assert code == 0 and WORDS in seen[-1], out
+
+
+def test_the_decided_prompt_says_every_answer_stands(tmp_path, capsys, monkeypatch) -> None:
+    """273 R7: a builder resumed on an answer is told every other ticked line is settled."""
+    root = _change(tmp_path)
+    _answering(root, monkeypatch)
+    seen = _prompts(monkeypatch)
+    _decide(root, capsys, "D1")
+    assert "Every other ticked line in decisions.md is settled" in seen[-1]
+    assert "never raise it again." in seen[-1]
+
+
+def test_reviewers_arbiter_and_approver_are_told_the_directions(tmp_path, capsys, monkeypatch):
+    """273 R8: a review and an arbitration of round 1 are told each direction a vouched record of
+    the round names, never one still to be sent; the approver every one the run sent."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    _direct(folder, 1)
+    assert factory.record_directed(root, folder, 1, ["R1"])
+    _review(root, 1, "code", "VERDICT: CHANGES", "code fix 1")
+    later = "name the flag mock"
+    _direct(folder, 2, later)
+    told = f"R1: {WORDS}"
+
+    def prompt_for(task: str, role: str | None, reply: str) -> str:
+        seen: list[str] = []
+        monkeypatch.setattr(
+            factory, "_claude",
+            lambda argv, cwd: seen.append(argv[argv.index("-p") + 1]) or (0, [reply], None, None),
+        )  # fmt: skip
+        code, out = _run(capsys, factory.cmd_agent, root, "008", task, role, None)
+        assert code == 0, out
+        return seen[-1]
+
+    prompt = prompt_for("review", "security", "VERDICT: PASS\n")
+    assert told in prompt and later not in prompt and "not a finding" in prompt
+    for role in ("test", "behaviour"):
+        _review(root, 1, role, "VERDICT: PASS")
+    prompt = prompt_for("arbitrate", None, "- DROPPED: code: code fix 1 — not in the code\n")
+    assert told in prompt and later not in prompt
+    assert factory.record_directed(root, folder, 1, ["R2"])
+    prompt = prompt_for("approve", None, "DECISION: READY\n")
+    assert told in prompt and f"R2: {later}" in prompt

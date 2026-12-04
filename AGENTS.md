@@ -366,10 +366,11 @@ line only when `--seeds` names it, opened with its `closes:`. Its budgets, its l
 and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `sdlc.py`'s own
 `new`, `status --json` and `config` beside `fresh`, `upgrade` and the landing.
 `verdicts` decides from the rounds alone and reads no state file but `runs/mended`, the vouched
-`runs/parked.md` and the vouched `runs/edited.md`, which `agent` writes when a builder or resolver
-session changed `decisions.md` or `spec.md`, a stop (`session_edits()`), and the clock only for a
-park (`now`, which its caller may give): a host's check
-exiting the base branch's `[park] exit` parks the change on the resource it names until a retry,
+`runs/parked.md`, the vouched `runs/edited.md`, which `agent` writes when a builder or resolver
+session changed `decisions.md` or `spec.md`, a stop (`session_edits()`), and the vouched answered
+and directed round records (`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the
+clock only for a park (`now`, which its caller may give): a host's check exiting the base branch's
+`[park] exit` parks the change on the resource it names until a retry,
 with a deadline from the base branch alone, past which it stops; `STEPS` and the factory README's
 table bound every step. A builder report and a behaviour check end with `## Evidence`, citing
 the commands their claims rest on, which `evidence_problems()` alone judges against the record

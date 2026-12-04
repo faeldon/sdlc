@@ -327,3 +327,30 @@ def test_the_readme_names_every_way() -> None:
     record = " ".join(lines[at : at + 3])
     assert [w for w in factory.WAYS if f"`{w}`" not in row] == [], row
     assert [w for w in factory.WAYS if w not in record] == [], record
+
+
+# ---------------------------------------------------------------- a person's direction (273)
+
+
+def test_the_direction_part_says_a_departure_is_a_blocking_decision() -> None:
+    """273 R9: the `direction` part and the builder's own file both say a direction that departs
+    from a numbered requirement is a blocking decision, `follow R<k> over R<n>` first, never an
+    edit of `spec.md`."""
+    part = factory._prompt_file("common")["direction"]
+    builder = (ROOT / "plugins" / "factory" / "agents" / "builder.md").read_text(encoding="utf-8")
+    section = builder.split("## Decisions that aren't yours", 1)[1].split("\n## ", 1)[0]
+    for text in (part, section):
+        assert "`follow R<k> over R<n>`" in text
+        assert "[blocking]" in text and "never edits spec.md" in text.replace("`", "")
+        assert "Tier 1's Approach" in text
+
+
+def test_the_build_skill_writes_directions_as_the_persons_line() -> None:
+    """273 R10: the build skill writes the person's words as their direction line and runs the
+    step that sends them."""
+    skill = (ROOT / "plugins" / "factory" / "skills" / "build" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "- [x] R<n> (person, direction): <their words, as they gave" in skill
+    assert "factory.py agent <NNN> --task direct\n" in skill
+    assert "### Words for a running change" in skill and "/sdlc-factory:decide" in skill

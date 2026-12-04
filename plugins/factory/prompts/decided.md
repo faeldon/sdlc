@@ -7,7 +7,7 @@
 
 ## main
 
-${decided} is decided in decisions.md: ${answer}. Continue.
+${decided} is decided in decisions.md: ${answer}. Continue. Every other ticked line in decisions.md is settled: build on it, never raise it again.
 
 ## reviews
 
@@ -16,3 +16,7 @@ Round ${round}'s reviews are in ${rel}/reviews/round-${round}/.
 ## version
 
 ${decided} approved version ${version}: build from that version, and name it in your report on a line `- VERSION: ${decided}: <the version you built from>`.
+
+## again
+
+${decided} is decided in decisions.md: ${answer}. Build on it; never raise it again.

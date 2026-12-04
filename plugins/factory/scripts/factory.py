@@ -1273,6 +1273,60 @@ def record_answer(root: Path, folder: Path, report: Path, decided: str, before: 
     return True
 
 
+# A round a person's direction, or a decided line's answer, was sent to (273 R3):
+# `build/round-<N>.directed.md`, one `DIRECTED: <id>` line for each, `R<k>` or `D<k>`, `N` the
+# round of the report the builder's reply went to. Written by `agent` after the reply is filed,
+# vouched by the records ledger before it is written; it proves only that the prompt was sent.
+DIRECTED_RE = re.compile(r"^DIRECTED: ([RD]\d+)\s*$")
+
+
+def directed_path(folder: Path, n: int) -> Path:
+    return folder / "build" / f"round-{n}.directed.md"
+
+
+def read_directed(folder: Path, n: int) -> list[str] | None:
+    """Round `n`'s directed record as its ids in order, or None when it is missing, empty, or a
+    line of it won't read."""
+    try:
+        text = directed_path(folder, n).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    ids = [m.group(1) if (m := DIRECTED_RE.match(x)) else None for x in text.splitlines() if x]
+    return ids if ids and None not in ids else None
+
+
+def directed_ids(root: Path, folder: Path, lo: int, hi: int | None = None) -> list[str]:
+    """Every id a vouched directed record of a round from `lo` to `hi` (no bound when None)
+    names, each once, by round: what the builder session started at round `lo` was sent."""
+    found: list[str] = []
+    rounds = []
+    for path in (folder / "build").glob("round-*.directed.md"):
+        if (n := path.name[len("round-") : -len(".directed.md")]).isdigit():
+            rounds.append(int(n))
+    for n in sorted(rounds):
+        if n < lo or (hi is not None and n > hi):
+            continue
+        ids = read_directed(folder, n)
+        if ids and vouched(root, folder, directed_path(folder, n)):
+            found += ids
+    return list(dict.fromkeys(found))
+
+
+def record_directed(root: Path, folder: Path, n: int, ids: list[str]) -> bool:
+    """Add `ids` to round `n`'s directed record, after the ledger vouches for it, and say whether
+    it was written. A record the ledger doesn't vouch for is no record: it is written anew."""
+    path = directed_path(folder, n)
+    old = (read_directed(folder, n) or []) if vouched(root, folder, path) else []
+    text = "".join(f"DIRECTED: {i}\n" for i in dict.fromkeys([*old, *ids]))
+    try:
+        _vouch(root, folder, path, text)
+    except OSError:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return True
+
+
 # The reviewers who always review a round only answers wrote; the docs and UI reviewers join it
 # by its delta, and security only when the whole list returns (`answer_round()`).
 ANSWER_REVIEWERS = ("code", "test", "behaviour")
@@ -3132,6 +3186,33 @@ def _supersede_refusal(ledger: list[dict], target: str, new: str) -> str | None:
     return None
 
 
+def raiser(source: str) -> str:
+    """The role a ledger line's `source` names, its round dropped: `builder round 3` is
+    `builder`, `approver round 2` `approver`."""
+    return source.rsplit(" round ", 1)[0]
+
+
+def reraise_of(
+    ledger: list[dict], source: str, kind: str, text: str, first: str,
+    options: list[dict], why: str | None,
+) -> dict | None:  # fmt: skip
+    """The decided line (the person's or autopilot's) a raise asks again (273 R5), or None: one
+    from the same raiser role (`raiser()`), of the same kind, holding the raise's text or first
+    line, or, with two options or more, its options and why. The raise that filed the line, its
+    own source and text, is never one."""
+    alts = tuple((o["option"], o["notes"]) for o in options)
+    for d in ledger:
+        if not d["decided"] or d["kind"] != kind or raiser(d["source"]) != raiser(source):
+            continue
+        worded = d["text"] in (text, first)
+        if worded and d["source"] == source:
+            continue
+        same = len(options) >= 2 and alts == tuple((o["option"], o["notes"]) for o in d["options"])
+        if worded or (same and why == d["why"]):
+            return d
+    return None
+
+
 def cmd_decisions(root: Path, ident: str) -> int:
     """Bring every decision the agents raised into `decisions.md`, once each, with a stable id,
     and say which blocking ones are still waiting for the person. The ledger is the one place a
@@ -3143,23 +3224,25 @@ def cmd_decisions(root: Path, ident: str) -> int:
     A raise is already filed when a line holds its text, its first line alone (a ledger written
     before a question's continuation was read, `raised_decisions()`), or, when it has two options or
     more, the same source, kind, options and why: a resumed agent rewording a decision it raised,
-    whose earlier reply is gone. A raise's alternatives (`sub_lines()`) are filed under its new
-    line. A line with no options is filled once, by the first that `decisions` reads of a later
-    raise of the same text with options or the approver's `- ESCALATED:` line for it with options,
-    and never again (`bare` lists the open defaults still short of two). The approver's `- SETTLED:
-    D<n>: <reason>`, read from the current `decision.md` alone, ticks an open default with ` →
-    settled by the approver: <reason>`, never the person's mark; one naming any other line, or an id
-    named twice, marks nothing and is listed in `unsettled` with why. Each `look` reason of the
-    current decision (`escalation_reasons()`) is filed once for the newest round, `(approver round
-    <R>, look)`, for the person to acknowledge. A rerun writes nothing. Like `cmd_answer()`, it
-    rewrites the ledger with no lock, safe only while no other writer of the same change's ledger
+    whose earlier reply is gone. A raise asking again a line the person or autopilot decided
+    (`reraise_of()`: the same raiser role in any round) is filed as nothing and listed in
+    `reraised`, `{"id", "source"}` (273 R5). A raise's alternatives (`sub_lines()`) are filed under
+    its new line. A line with no options is filled once, by the first that `decisions` reads of a
+    later raise of the same text with options or the approver's `- ESCALATED:` line for it with
+    options, and never again (`bare` lists the open defaults still short of two). The approver's
+    `- SETTLED: D<n>: <reason>`, read from the current `decision.md` alone, ticks an open default
+    with ` → settled by the approver: <reason>`, never the person's mark; one naming any other line,
+    or an id named twice, marks nothing and is listed in `unsettled` with why. Each `look` reason of
+    the current decision (`escalation_reasons()`) is filed once for the newest round, `(approver
+    round <R>, look)`, for the person to acknowledge. A rerun writes nothing. Like `cmd_answer()`,
+    it rewrites the ledger with no lock, safe only while no other writer of the same change's ledger
     runs beside it, which autopilot's loop keeps (228 R5)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
     ledger = read_ledger(folder)
     by_text = {d["text"]: d for d in ledger if d["kind"] != "look"}
-    added, new_lines, marks, unmarked, fills = [], [], {}, [], {}
+    added, new_lines, marks, unmarked, fills, reraised = [], [], {}, [], {}, []
 
     def fill(entry: dict, options: list[dict], why: str | None) -> None:
         if options and entry["open"] and not entry["options"]:
@@ -3178,6 +3261,13 @@ def cmd_decisions(root: Path, ident: str) -> int:
         text = named.group(2) if named else raised
         # A ledger written before a question's continuation was read holds its first line alone.
         alone = SUPERSEDES_RE.match(first) if named else None
+        # A question the person already answered, asked again by its raiser: filed as nothing,
+        # and the builder told the answer (273 R5, R6).
+        again = reraise_of(ledger, source, kind, text, alone.group(2) if alone else first,
+                           options, why)  # fmt: skip
+        if again is not None:
+            reraised.append({"id": again["id"], "source": source})
+            continue
         known = by_text.get(text) or by_text.get(alone.group(2) if alone else first)
         if known is None and len(options) >= 2:
             known = by_alts.get(alternatives(source, kind, options, why))
@@ -3264,7 +3354,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
     return emit(
         {"change": folder.name, "decisions": ledger, "added": added}
         | {"pending": pending, "assumed": assumed, "superseded": superseded, "unmarked": unmarked}
-        | {"settled": settled, "unsettled": unsettled, "bare": bare}
+        | {"settled": settled, "unsettled": unsettled, "bare": bare, "reraised": reraised}
     )
 
 
@@ -4233,6 +4323,7 @@ RECORD_GLOBS = (
     "build/gate.md",
     "build/*.evidence.md",
     "build/round-*.answered.md",
+    "build/round-*.directed.md",
     "runs/parked.md",
     "runs/edited.md",
 )
@@ -5831,7 +5922,7 @@ WAYS_WHY = {
 # `run_state.py` gives `out["next"]` and holds it to this list and the table.
 STEPS = (
     "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "move",
-    "upgrade", "spec", "parked", "handback", "done", "stop",
+    "upgrade", "spec", "parked", "direct", "handback", "done", "stop",
 )  # fmt: skip
 # The run's own token counts, as `runs/costs.jsonl` names them, from the result's `usage`.
 USAGE_FIELDS = {
@@ -5839,14 +5930,15 @@ USAGE_FIELDS = {
     "cache_create": "cache_creation_input_tokens", "cache_read": "cache_read_input_tokens",
 }  # fmt: skip
 TASKS = (
-    "spec", "build", "fix", "review", "arbitrate", "rework", "decided", "mend", "approve",
+    "spec", "build", "fix", "review", "arbitrate", "rework", "decided", "direct", "mend", "approve",
     "resolve", "train-resolve", "land-fix", "land-review", "land-arbitrate", "land-mend",
     "land-checks", "reask", "land-reask",
 )  # fmt: skip
 # The role each task runs as; `review`, `mend` and `land-review` are told theirs.
 TASK_ROLE = {
     "spec": "spec-writer", "build": "builder", "fix": "builder", "arbitrate": "arbiter",
-    "rework": "builder", "decided": "builder", "approve": "approver", "resolve": "builder",
+    "rework": "builder", "decided": "builder", "direct": "builder", "approve": "approver",
+    "resolve": "builder",
     "train-resolve": "resolver", "land-fix": "builder", "land-arbitrate": "arbiter",
     "land-checks": "approver",
 }  # fmt: skip
@@ -5858,7 +5950,7 @@ TASK_PURPOSE = {
     "reask": "rerun", "land-reask": "rerun",
 }  # fmt: skip
 # The tasks that are the build in the run's first round and rework after it.
-ROUND_PURPOSE = ("build", "review", "arbitrate", "decided")
+ROUND_PURPOSE = ("build", "review", "arbitrate", "decided", "direct")
 # The landing's tasks: the builder resolving a rebase's conflicts or making a fix the person asked
 # for, the resolver resolving a train's, the review of the change as it now stands on the base
 # branch, and the mend and the reask of a landing reply `land-verdicts` names. Never steps of the
@@ -5869,10 +5961,10 @@ LAND_TASKS = (
 )  # fmt: skip
 # The step `verdicts` must name for a task to run, so no step is taken out of turn.
 TASK_STEP = {"build": "build", "fix": "fix", "review": "review", "arbitrate": "arbitrate",
-             "rework": "rework", "approve": "approve"}  # fmt: skip
+             "rework": "rework", "approve": "approve", "direct": "direct"}  # fmt: skip
 # What the builder resumes on when a task carries on its own session. Never `train-resolve`: the
 # resolver is a session of its own, with every change in the train, not one change's builder.
-RESUMES = ("fix", "rework", "decided", "mend", "resolve", "land-fix")
+RESUMES = ("fix", "rework", "decided", "direct", "mend", "resolve", "land-fix")
 # The mends `agent` has filed, `<role> <round>` a line: the record that holds each to once a round;
 # and its reasks (264), `<role> <round> reask` (`<role> land-<n> reask` at landing), once a round
 # too, which the mends' readers skip.
@@ -5894,6 +5986,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
     name: {key: frozenset(names.split()) for key, names in parts.items()}
     for name, parts in {
         "common": {"head": "rel root", "check": "script ident", "land-diff": "fork base",
+                   "direction": "ids words",
                    "weigh": "ids", "weigh-no-confirm": "ids why", "weigh-bare": "ids",
                    "versions": "versions"},
         "spec": {"draft": "", "upgraded": "round decision question answer before",
@@ -5902,17 +5995,20 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                   "upgraded": "decision answer round rel", "autopilot": "policy"},
         "fix": {"main": "round rel"},
         "review": {"main": "round", "upgraded": "decision", "reworked": "reworked kept settled",
+                   "directed": "directions",
                    "raise-again": "", "handed": "handed", "earlier": "before nits",
                    "answered": "round before answers delta settled",
                    "versions": "mismatches"},
-        "arbitrate": {"main": "round", "counts": "untouched repeats settled"},
+        "arbitrate": {"main": "round", "counts": "untouched repeats settled",
+                      "directed": "directions"},
         "rework": {"main": "round rel verified", "handed": "", "docs": "paths"},
         "approve": {"main": "", "upgraded": "round decision", "stuck": "round before stuck",
                     "untestable": "untestable", "person": "person", "next-step": "reconsider",
                     "exhausted": "",
-                    "undone": "", "irreversible": "base touched", "autopilot": "policy"},
+                    "undone": "", "irreversible": "base touched", "autopilot": "policy",
+                    "directed": "directions"},
         "decided": {"main": "decided answer", "version": "decided version",
-                    "reviews": "round rel"},
+                    "reviews": "round rel", "again": "decided answer"},
         "mend": {"evidence": "problems", "verdict": "", "decision": "", "confirm": "problems",
                  "reason": "", "arbitrate": "problems"},
         "reask": {"builder": "rel round"},
@@ -5931,7 +6027,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
 # The files each task's prompt reads beyond `common`: a mend reads a review's opening, a landing's
 # mend the landing review's.
 TASK_PROMPTS = {
-    "land-mend": ("mend", "land-review"), "mend": ("mend", "review"),
+    "land-mend": ("mend", "land-review"), "mend": ("mend", "review"), "direct": ("decided",),
     "reask": ("reask", "mend", "review", "approve", "arbitrate"),
     "land-reask": ("mend", "land-review", "land-arbitrate"),
     **{t: (t,) for t in ("spec", "build", "fix", "review", "arbitrate", "rework", "approve",
@@ -6029,6 +6125,19 @@ def read_revision(folder: Path, ident: str) -> str | None:
         if m and m.group(1) == ident:
             return m.group(2)
     return None
+
+
+# The person's direction for a running build (273 R1), written to `decisions.md` by the build
+# skill from their own words, in the `R` id space `revise`, `restart` and `fix` share: never a
+# ledger entry (`LEDGER_RE` reads `D` lines alone), and never on a command line.
+DIRECTION_RE = re.compile(r"^- \[x\] (R\d+) \(person, direction\): (.+?)\s*$")
+
+
+def read_directions(folder: Path) -> list[dict]:
+    """The person's directions in `decisions.md`, in the file's order, each `{"id", "words"}`."""
+    path = folder / "decisions.md"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return [{"id": m.group(1), "words": m.group(2)} for m in map(DIRECTION_RE.match, lines) if m]
 
 
 # Where a spec-writer's reply is filed: the draft, cut from its questions, each whole.
@@ -6488,6 +6597,37 @@ def check_line(folder: Path) -> str:
     return prompt_part("common", "check", script=script, ident=folder.name.split("-", 1)[0])
 
 
+def direction_text(state: dict) -> str:
+    """What a builder prompt adds for the person's directions its session hasn't been sent
+    (`state["directions"]`, 273 R2) and each decided line it raised again (`state["again"]`,
+    R6): the `common.direction` part, then a `decided.again` part each; empty with neither."""
+    told = []
+    if directions := state.get("directions") or []:
+        words = "".join(f"\n{d['id']}: {d['words']}" for d in directions) + "\n"
+        ids = ", ".join(d["id"] for d in directions)
+        told.append(prompt_part("common", "direction", ids=ids, words=words))
+    for again in state.get("again") or []:
+        told.append(prompt_part("decided", "again", decided=again["id"], answer=again["answer"]))
+    return " ".join(told)
+
+
+def followed(root: Path, folder: Path, state: dict, upto: int | None = None) -> str:
+    """The person's directions the builder's session was sent by round `upto` (every round when
+    None), as `R<k>: <words>` joined by `; `, for a reviewer, the arbiter or the approver (273
+    R8): what a vouched directed record names, from the session's first round, a restart's or
+    1; empty with none."""
+    restart = state.get("restart")
+    sent = set(directed_ids(root, folder, restart["round"] if restart else 1, upto))
+    return "; ".join(f"{d['id']}: {d['words']}" for d in read_directions(folder) if d["id"] in sent)
+
+
+def _builds(task: str, role: str | None) -> bool:
+    """Whether `task` run as `role` is a builder step of the build's loop, never the landing's:
+    the steps that carry the person's directions (273 R2)."""
+    builder = TASK_ROLE.get(task) == "builder" or (task in ("mend", REASK) and role == "builder")
+    return builder and task not in LAND_TASKS
+
+
 def _task(
     root: Path,
     folder: Path,
@@ -6505,20 +6645,22 @@ def _task(
     what the script fills refuses the task before anything else is read (`prompt_refusal()`);
     every builder report goes to `build/round-<R+1>.md`, `<R>` the highest review round so far,
     unless it answers a decision before its round's review.
-    Every prompt the builder is sent ends with `check_line()`; the landing's add their own. A
-    builder task outside the landing also names the versions the person approved
+    Every prompt the builder is sent ends with the person's directions it hasn't been sent and
+    the answers to what it raised again (`direction_text()`), then `check_line()`; the landing's
+    add their own. A builder task outside the landing also names the versions the person approved
     (`approved_versions()`), before that line."""
-    refusal = prompt_refusal(task)
+    refusal = prompt_refusal(task) or (state.get("again") and prompt_refusal("decided"))
     if refusal:
         return refusal
     planned = _task_prompt(root, folder, state, task, role, decided, revise, recheck)
-    builder = TASK_ROLE.get(task) == "builder" or (task in ("mend", REASK) and role == "builder")
-    if isinstance(planned, str) or task in LAND_TASKS or not builder:
+    if isinstance(planned, str) or not _builds(task, role):
         return planned
     prompt, target, append = planned
     # Every builder task of the run is told the versions the person approved (274 R5).
     if TASK_ROLE.get(task) == "builder" and (versions := approved_versions(folder)):
         prompt += "\n\n" + prompt_part("common", "versions", versions=versions)
+    if told := direction_text(state):
+        prompt = f"{prompt}\n\n{told}" if prompt else told
     return f"{prompt}\n\n{check_line(folder)}", target, append
 
 
@@ -6625,6 +6767,8 @@ def _task_prompt(
         handed = [h["text"] for h in state.get("handed") or [] if h["role"] == role]
         if handed:
             prompt += " " + prompt_part("review", "handed", handed="; ".join(handed))
+        if directions := followed(root, folder, state, rnd):
+            prompt += " " + prompt_part("review", "directed", directions=directions)
         before, nits = earlier_nits(state["rounds"], rnd, role, handed)
         if nits:
             prompt += " " + prompt_part("review", "earlier", before=before, nits="; ".join(nits))
@@ -6653,6 +6797,8 @@ def _task_prompt(
             repeats="; ".join(state["repeats"]) or "none",
             settled="; ".join(state["settled"]) or "none",
         )  # fmt: skip
+        if directions := followed(root, folder, state, rnd):
+            counts += " " + prompt_part("arbitrate", "directed", directions=directions)
         return (
             head + prompt_part("arbitrate", "main", round=rnd) + "\n" + "\n".join(asked) + "\n"
             + counts,
@@ -6699,6 +6845,8 @@ def _task_prompt(
             prompt += " " + prompt_part("approve", "exhausted")
         if person := state.get("person") or []:
             prompt += " " + prompt_part("approve", "person", person="; ".join(person))
+        if directions := followed(root, folder, state):
+            prompt += " " + prompt_part("approve", "directed", directions=directions)
         prompt += weigh_text(
             read_ledger(folder), state.get("sensitive") or [], intent_closes(folder)
         )
@@ -6743,6 +6891,11 @@ def _task_prompt(
             prompt += " " + prompt_part("decided", "reviews", round=reviewed, rel=rel)
         target = folder / "build" / f"round-{reviewed + 1}.md"
         return prompt, target, target.is_file() and state["built"] == reviewed + 1
+    if task == "direct":
+        # The person's words, or an answer asked again, and nothing else (`direction_text()`,
+        # which `_task()` adds): filed as a `decided` reply is (273 R4).
+        target = folder / "build" / f"round-{reviewed + 1}.md"
+        return "", target, target.is_file() and state["built"] == reviewed + 1
     # mend: the stops a run mends itself, once each: a reviewer resumed to give one verdict first,
     # the approver one decision, the arbiter resumed to answer in its shape, the builder resumed
     # for its evidence, or a new behaviour check for its own.
@@ -7211,7 +7364,7 @@ def cmd_agent(
         where = {"land": land_round(folder)}
     elif task in ("mend", REASK):
         where = {"round": mend_round(state, role)}
-    elif task == "decided":
+    elif task in ("decided", "direct"):
         where = {"round": state["round"] or state["built"]}
     else:
         where = {"round": state["round"]}
@@ -7256,6 +7409,12 @@ def cmd_agent(
     # A round only answers wrote is recorded, so its review reads what they changed (257).
     if task == "decided":
         out["answered"] = record_answer(root, folder, target, decided, before)
+    # The directions and answers the prompt carried, recorded for the round the reply went to,
+    # so the session is never sent them again (273 R3); words written mid-session wait.
+    sent = state.get("directing") or []
+    m = re.fullmatch(r"round-(\d+)\.md", target.name) if sent and _builds(task, role) else None
+    if m and record_directed(root, folder, int(m.group(1)), sent):
+        out["directed"] = sent
     # What the session ran, from its own stream, beside the reply that owes evidence for it: a
     # record that can't be written is noted in `runs/unrecorded`, and the reply stops (280).
     if role in EVIDENCE_ROLES and evidence_record(folder, target) is not None:

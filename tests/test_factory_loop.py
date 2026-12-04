@@ -2185,3 +2185,107 @@ def test_an_answer_round_starting_a_restart_reviews_in_full(tmp_path, capsys, mo
     assert (out["next"], out["round"], out["first"]) == ("review", 4, 4)
     assert out["missing"] == out["reviewers"] and "security" in out["missing"]
     assert out["answered"]["why"] == "round 3 isn't a settled round of this run"
+
+
+# ---------------------------------------------------------------- a person's direction (273)
+
+
+DIRECTION = "- [x] R1 (person, direction): keep the screen in this change\n"
+
+
+def _direct(folder: Path, line: str = DIRECTION) -> None:
+    path = folder / "decisions.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else "# Decisions\n\n"
+    path.write_text(text + line, encoding="utf-8")
+
+
+def _session(root: Path, monkeypatch, reply: str = "Followed it.\n") -> list[str]:
+    """The builder's session on record, and a stand-in that keeps each prompt and writes a file."""
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    seen: list[str] = []
+
+    def session(argv, cwd):
+        seen.append(argv[argv.index("-p") + 1])
+        _touch(root, f"src/directed-{len(seen)}.py")
+        return 0, [reply + EVIDENCE], None, None
+
+    monkeypatch.setattr(factory, "_claude", session)
+    return seen
+
+
+def test_verdicts_names_direct_for_an_undelivered_direction(tmp_path, capsys, monkeypatch):
+    """273 R4: an undelivered direction names `direct` over the gate of a build no review has
+    started on and over `approve`; a review or an arbitration in flight finishes first. A direct
+    round is gated again, then reviewed by the run's whole list."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _gate_config(root, "true")
+    _build_report(root, 1)
+    _direct(folder)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["directing"]) == ("direct", 1, ["R1"]), out
+    seen = _session(root, monkeypatch)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "direct", None, None)
+    assert code == 0 and out["to"].endswith("build/round-1.md") and out["directed"] == ["R1"]
+    assert "R1: keep the screen in this change" in seen[-1]
+    assert (folder / "build" / "round-1.md").read_text(encoding="utf-8").count("Followed it.") == 1
+    assert _verdicts(root, capsys)["next"] == "gate", "the direct round is gated"
+    _gate(root, capsys)
+    out = _verdicts(root, capsys)
+    assert out["next"] == "review" and out["missing"] == out["reviewers"], "the whole list"
+    assert FULL[0] in out["missing"] and "security" in out["missing"]
+    # A review in flight, then an arbitration, finish before a new direction is sent.
+    _review(root, 1, "code", "VERDICT: CHANGES", "code fix 1")
+    _direct(folder, DIRECTION.replace("R1", "R2"))
+    assert _verdicts(root, capsys)["next"] == "review"
+    for role in out["missing"][1:]:
+        _review(root, 1, role, "VERDICT: PASS")
+    assert _verdicts(root, capsys)["next"] == "arbitrate"
+    # A round that passed: R2 is sent before the approver reads the build.
+    _verified(root, 1, dropped=["code: code fix 1"])
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["directing"]) == ("direct", 1, ["R2"]), out
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "direct", None, None)
+    assert code == 0 and out["to"].endswith("build/round-2.md"), out
+    assert _verdicts(root, capsys)["next"] == "gate"
+    _gate(root, capsys)
+    assert (_verdicts(root, capsys)["next"], _verdicts(root, capsys)["round"]) == ("review", 2)
+
+
+REASKED = (
+    "- DECISION: [blocking] Page the drafts list at 50?\n"
+    "  - OPTION: 50 — one screen's worth\n"
+    "  - OPTION: 100 — fewer pages\n"
+    "  - WHY: the spec's list view shows 50\n"
+)
+
+
+def test_a_blocking_reraise_resumes_the_builder_with_the_answer(tmp_path, capsys, monkeypatch):
+    """273 R6: a decided line the builder raised again in an unreviewed round is never asked of
+    the person: `direct` tells the builder the answer, once a round, then the gate."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _gate_config(root, "true")
+    _build_report(root, 1, REASKED)
+    _run(capsys, factory.cmd_decisions, root, "008")
+    ledger = folder / "decisions.md"
+    text = ledger.read_text(encoding="utf-8").replace("- [ ] D1", "- [x] D1")
+    ledger.write_text(text.replace("at 50?\n", "at 50? → decided: 50\n", 1), encoding="utf-8")
+    _gate(root, capsys)
+    _round(root, 1, code="CHANGES")
+    _verified(root, 1, kept=["code: code fix 1"])
+    _build_report(root, 2, REASKED.replace("at 50?", "at 50 or 100, as before?"))
+    _, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert out["reraised"] == [{"id": "D1", "source": "builder round 2"}] and out["pending"] == []
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"]) == ("direct", 2), out
+    assert out["again"] == [{"id": "D1", "answer": "50"}]
+    seen = _session(root, monkeypatch, reply=REASKED.replace("at 50?", "at fifty?"))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "direct", None, None)
+    assert code == 0 and out["directed"] == ["D1"], out
+    assert "D1 is decided in decisions.md: 50. Build on it; never raise it again." in seen[-1]
+    _, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert out["added"] == [] and out["pending"] == []
+    assert _verdicts(root, capsys)["next"] == "gate", "a third raise moves the run on"

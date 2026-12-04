@@ -69,7 +69,8 @@ CLOSED = ("shipped", "dropped")
 GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 
 # A factory card's step track: the six positions of a round, and where each step the record names
-# sits on it (`fix` is the gate, fixing; `parked` the gate, waiting on a host resource; a step
+# sits on it (`fix` is the gate, fixing; `parked` the gate, waiting on a host resource; `direct`
+# the rework, the builder sent the person's direction (273); a step
 # from before the verifier became the arbiter is read as its name now, `factory_records.RENAMED`).
 # A pause (`factory_records.PAUSES`, `factory.py`'s) keeps the position it paused at; `done`, and
 # `handback`, the decision in and only the move to `stage: test` owed, are past them all. An
@@ -77,7 +78,7 @@ GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 TRACK = ("build", "gate", "review", "arbitrate", "rework", "approve")
 AT = {
     "build": 0, "gate": 1, "fix": 1, "parked": 1, "review": 2, "arbitrate": 3, "rework": 4,
-    "approve": 5,
+    "direct": 4, "approve": 5,
 }  # fmt: skip
 CAP = 0.95
 # Where a stop being mended sits on the track (233), by the role mended: a reviewer at `review`,
@@ -575,6 +576,8 @@ def _progress(
         label = name
         if name == "gate" and step == "fix":
             label = "fixing"
+        if name == "rework" and step == "direct":
+            label = "directed"
         if name == "gate" and step == "parked":
             state = "parked"
             label = sdlc.park_line(entry["parked"]) if entry.get("parked") else "parked"
@@ -586,7 +589,7 @@ def _progress(
     running = step in AT
     start = rec.get("at") or _since(rec["since"])
     elapsed = max(0, round(now - start)) if running and start is not None else None
-    key = "rework" if step == "fix" else step
+    key = "rework" if step in ("fix", "direct") else step
     found = (history or {}).get(f"{key}/{entry['tier']}") if running else None
     typical = found["seconds"] if found else None
     fraction = None

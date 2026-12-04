@@ -12,3 +12,7 @@ Arbitrate round ${round}.
 ## counts
 
 Untouched: ${untouched}. Repeats: ${repeats}. Settled: ${settled}.
+
+## directed
+
+The person directed this build, in their own words: ${directions}. Each is the person's word, not a finding: drop a change that asks to undo what one asked for.
