@@ -129,7 +129,6 @@ RUN_STATE_NAMES = {
     "settled",
     "_untouched",
     "cheap_nits",
-    "reworked",
     "_gate_state",
     "read_gate",
     "decision_preamble",

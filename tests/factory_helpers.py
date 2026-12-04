@@ -359,3 +359,38 @@ PRESSURE_SAMPLES = [
     ("win32", "high", None),
     ("sunos5", "2", None),
 ]
+
+
+# ---------------------------------------------------------------- an answer's round (257)
+
+
+ANSWER_LEDGER = (
+    "# Decisions\n\n- [x] D1 (code round 1, blocking): Soft delete or hard? → decided: soft\n"
+)
+
+
+def _answered_round(root: Path, capsys, monkeypatch, *paths: str) -> Path:
+    """Round 1 built (`src/a.py`), snapshotted and passed by every reviewer the run names, then
+    D1's answer through `agent --task decided`, its builder writing each of `paths`, as round 2,
+    snapshotted: a round only the answer wrote."""
+    folder = root / ".sdlc" / "work" / NAME
+    _touch(root, "src/a.py")
+    _build_report(root, 1)
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    for role in _verdicts(root, capsys)["missing"]:
+        _review(root, 1, role, "VERDICT: PASS")
+    (folder / "decisions.md").write_text(ANSWER_LEDGER, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+
+    def session(argv, cwd):
+        for p in paths:
+            (root / p).parent.mkdir(parents=True, exist_ok=True)
+            (root / p).write_text("answered\n", encoding="utf-8")
+        return 0, ["Answered it.\n" + EVIDENCE], None, None
+
+    monkeypatch.setattr(factory, "_claude", session)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0 and out["answered"], out
+    _run(capsys, factory.cmd_snapshot, root, "008", 2)
+    return folder

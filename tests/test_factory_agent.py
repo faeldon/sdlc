@@ -19,6 +19,7 @@ from factory_helpers import (
     FACTORY_PY,
     FULL,
     NAME,
+    _answered_round,
     _build_report,
     _change,
     _files,
@@ -1146,3 +1147,146 @@ def test_an_old_verifier_session_is_resumed_as_the_arbiter(tmp_path, capsys, cla
     assert code == 0, out
     argv = claude()[-1]["argv"]
     assert argv[-2:] == ["--resume", "s-v"] and "sdlc-factory:arbiter" in argv
+
+
+# ---------------------------------------------------------------- an answer's round (257)
+
+
+ANSWERS = (
+    "# Decisions\n\n"
+    "- [x] D1 (code round 1, blocking): Soft delete or hard? → decided: soft\n"
+    "- [x] D2 (code round 1, blocking): Page at 50 or 100? → decided: 50\n"
+)
+
+
+def _answering(root: Path, monkeypatch) -> Path:
+    """Round 1 reviewed and passed, two of its reviewer's decisions answered, the builder's session
+    on record, and a stand-in builder that answers with a short report."""
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    (folder / "decisions.md").write_text(ANSWERS, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered it."], None, None))
+    return folder
+
+
+def _decide(root: Path, capsys, decision: str) -> dict:
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, decision)
+    assert code == 0, out
+    return out
+
+
+@pytest.mark.portable
+def test_a_decided_round_records_its_answer(tmp_path, capsys, monkeypatch) -> None:
+    """257 R1: a `decided` that creates the round's report writes its answered record, vouched,
+    naming the answer and the report's hash as written."""
+    root = _change(tmp_path)
+    folder = _answering(root, monkeypatch)
+    _decide(root, capsys, "D1")
+    record = folder / "build" / "round-2.answered.md"
+    report = (folder / "build" / "round-2.md").read_text(encoding="utf-8")
+    assert factory.read_answered(folder, 2) == {
+        "decisions": ["D1"],
+        "report": factory._record_digest(report),
+    }
+    assert record.read_text(encoding="utf-8").splitlines()[0] == "ANSWERED: D1"
+    assert factory.vouched(root, folder, record)
+
+
+@pytest.mark.portable
+def test_a_second_answer_adds_to_the_record(tmp_path, capsys, monkeypatch) -> None:
+    """257 R2: a second `decided` appending to a report only answers wrote keeps the record, both
+    ids and the new report's hash, vouched again."""
+    root = _change(tmp_path)
+    folder = _answering(root, monkeypatch)
+    _decide(root, capsys, "D1")
+    _decide(root, capsys, "D2")
+    report = (folder / "build" / "round-2.md").read_text(encoding="utf-8")
+    assert report.count("Answered it.") == 2
+    assert factory.read_answered(folder, 2) == {
+        "decisions": ["D1", "D2"],
+        "report": factory._record_digest(report),
+    }
+    assert factory.vouched(root, folder, folder / "build" / "round-2.answered.md")
+
+
+@pytest.mark.portable
+def test_a_decided_append_to_other_work_records_nothing(tmp_path, capsys, monkeypatch) -> None:
+    """257 R2: an answer added to a round the builder's own work wrote (a rework's) writes no
+    record, and neither does one added after that work changed a recorded report."""
+    root = _change(tmp_path)
+    folder = _answering(root, monkeypatch)
+    _build_report(root, 2)
+    _decide(root, capsys, "D1")
+    assert not (folder / "build" / "round-2.answered.md").exists()
+    # A recorded round a gate fix then added to: the next answer leaves the record as it was.
+    other = _change(tmp_path / "other")
+    folder = _answering(other, monkeypatch)
+    _decide(other, capsys, "D1")
+    record = folder / "build" / "round-2.answered.md"
+    before = record.read_text(encoding="utf-8")
+    report = folder / "build" / "round-2.md"
+    report.write_text(report.read_text(encoding="utf-8") + "\nFixed it.\n", encoding="utf-8")
+    _decide(other, capsys, "D2")
+    assert record.read_text(encoding="utf-8") == before
+
+
+def _review_prompt(root: Path, capsys, monkeypatch, role: str) -> tuple[int, dict, list]:
+    """`agent --task review --role <role>` with a stand-in session that keeps its argv."""
+    seen = []
+    reply = "VERDICT: PASS\n"
+    monkeypatch.setattr(
+        factory, "_claude", lambda argv, cwd: seen.append(argv) or (0, [reply], None, None)
+    )
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", role, None)
+    return code, out, seen
+
+
+def test_a_narrowed_review_is_told_the_answer(tmp_path, capsys, monkeypatch) -> None:
+    """257 R10: a narrowed round's reviewer is told the answer, the round before and the delta,
+    in place of the rework's part; a round reviewed in full gets today's prompt."""
+    root = _change(tmp_path)
+    folder = _answered_round(root, capsys, monkeypatch, "src/b.py")
+    code, out, seen = _review_prompt(root, capsys, monkeypatch, "code")
+    assert code == 0, out
+    prompt = seen[0][seen[0].index("-p") + 1]
+    assert "Round 2's only new work is the answer to D1: soft." in prompt
+    assert "since round 1, the last reviewed: src/b.py." in prompt
+    assert "Reworked:" not in prompt
+    # The same round with a fix added to its report is reviewed in full, as any round is.
+    (folder / "reviews" / "round-2" / "code.md").unlink()
+    report = folder / "build" / "round-2.md"
+    report.write_text(report.read_text(encoding="utf-8") + "\nFixed it.\n", encoding="utf-8")
+    code, out, seen = _review_prompt(root, capsys, monkeypatch, "code")
+    assert code == 0, out
+    prompt = seen[0][seen[0].index("-p") + 1]
+    assert "only new work" not in prompt
+    assert "Reworked: src/b.py. Kept last round: none." in prompt
+
+
+def test_a_narrowed_review_refuses_security(tmp_path, capsys, monkeypatch) -> None:
+    """257 R10: security isn't among a narrowed round's missing reviewers, so it is refused."""
+    root = _change(tmp_path)
+    _answered_round(root, capsys, monkeypatch, "src/b.py")
+    code, out, seen = _review_prompt(root, capsys, monkeypatch, "security")
+    assert code == 1 and seen == []
+    assert "security isn't among round 2's missing reviewers" in out["refusals"][0]
+
+
+@pytest.mark.portable
+def test_an_answer_added_to_an_unvouched_record_records_nothing(tmp_path, capsys, monkeypatch):
+    """257 R2: a record whose ledger line is gone is no record the script wrote: the next answer
+    leaves it as it was, so the round reads in full."""
+    root = _change(tmp_path)
+    folder = _answering(root, monkeypatch)
+    _decide(root, capsys, "D1")
+    record = folder / "build" / "round-2.answered.md"
+    before = record.read_text(encoding="utf-8")
+    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    kept = [x for x in ledger.read_text(encoding="utf-8").splitlines() if ".answered.md" not in x]
+    ledger.write_text("".join(f"{x}\n" for x in kept), encoding="utf-8")
+    assert not factory.vouched(root, folder, record)
+    out = _decide(root, capsys, "D2")
+    assert out["answered"] is False
+    assert record.read_text(encoding="utf-8") == before

@@ -14,10 +14,13 @@ from pathlib import Path
 
 import pytest
 from factory_helpers import (
+    ANSWER_LEDGER,
+    EVIDENCE,
     FULL,
     NAME,
     RECONSIDERED,
     ROOT,
+    _answered_round,
     _build_report,
     _change,
     _escalated,
@@ -28,6 +31,7 @@ from factory_helpers import (
     _git,
     _head,
     _main_moves,
+    _on_main,
     _record,
     _report,
     _restart,
@@ -35,6 +39,7 @@ from factory_helpers import (
     _round,
     _run,
     _step,
+    _touch,
     _verdicts,
     _verified,
     factory,
@@ -1877,3 +1882,250 @@ def test_an_escalate_with_one_look_reason_is_done(tmp_path, capsys, body) -> Non
     _approved_once(root, f"DECISION: ESCALATE\n\nWhy.\n\n{body}")
     out = _verdicts(root, capsys)
     assert out["next"] == "done" and factory.NO_REASON not in out["problems"], out
+
+
+# ---------------------------------------------------------------- an answer's round (257)
+
+
+def _sensitive_on_main(root: Path, listed: str) -> None:
+    """Commit `[review] sensitive = [listed]` as the base branch's config, back on the change."""
+    _git(root, "checkout", "-q", "main")
+    (root / ".sdlc").mkdir(exist_ok=True)
+    text = f'[review]\nsensitive = ["{listed}"]\n'
+    (root / ".sdlc" / "config.toml").write_text(text, encoding="utf-8")
+    _git(root, "add", ".sdlc/config.toml")
+    _git(root, "commit", "-q", "-m", "sensitive")
+    _git(root, "checkout", "-q", NAME)
+
+
+def test_an_answer_round_reviews_with_the_narrowed_list(tmp_path, capsys, monkeypatch) -> None:
+    """257 R3, R8: a round only D1's answer wrote, on one path no rule widens, is reviewed by code,
+    test, behaviour and the docs reviewer its delta calls for, never security, and says why."""
+    root = _change(tmp_path)
+    _answered_round(root, capsys, monkeypatch, "src/b.py")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"]) == ("review", 2)
+    assert "security" in out["reviewers"], "the run itself is at the full depth"
+    assert out["missing"] == ["code", "test", "behaviour", "docs"]
+    assert out["answered"] == {
+        "round": 2,
+        "narrowed": True,
+        "why": "round 2's only new work is the answer to D1, on 1 path(s)",
+        "decisions": ["D1"],
+        "delta": ["src/b.py"],
+        "reviewers": ["code", "test", "behaviour", "docs"],
+    }
+
+
+def _stale(root: Path, folder: Path) -> str:
+    report = folder / "build" / "round-2.md"
+    report.write_text(report.read_text(encoding="utf-8") + "\nFixed it.\n", encoding="utf-8")
+    return "round 2's report holds work besides the answer"
+
+
+def _unvouched(root: Path, folder: Path) -> str:
+    record = folder / "build" / "round-2.answered.md"
+    record.write_text("ANSWERED: D1\n" + record.read_text(encoding="utf-8"), encoding="utf-8")
+    return "round 2's report holds work besides the answer"
+
+
+def _no_snapshot(root: Path, folder: Path) -> str:
+    (folder / "build" / "round-2.files").unlink()
+    return "no snapshot to read round 2's delta from"
+
+
+def _unsettled(root: Path, folder: Path) -> str:
+    _review(root, 1, "code", "VERDICT: CHANGES", "src/a.py:1: rename it")
+    return "round 1 isn't a settled round of this run"
+
+
+def _kept(root: Path, folder: Path) -> str:
+    _review(root, 1, "code", "VERDICT: CHANGES", "src/a.py:1: rename it")
+    _verified(root, 1, kept=["code: src/a.py:1: rename it"])
+    return "round 1 kept changes no rework made"
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [_stale, _unvouched, _no_snapshot, _unsettled, _kept],
+    ids=["report-changed", "record-unvouched", "no-snapshot", "unsettled", "kept"],
+)
+def test_an_answer_round_reviews_in_full_when_in_doubt(tmp_path, capsys, monkeypatch, spoil):
+    """257 R4: a record the report or the ledger no longer bears out, a missing snapshot, and a
+    round before that isn't settled or kept changes each give the run's whole list, and why."""
+    root = _change(tmp_path)
+    folder = _answered_round(root, capsys, monkeypatch, "src/b.py")
+    why = spoil(root, folder)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"]) == ("review", 2), out["problems"]
+    assert out["missing"] == out["reviewers"] and "security" in out["missing"]
+    assert (out["answered"]["narrowed"], out["answered"]["why"]) == (False, why)
+    assert out["answered"]["reviewers"] == out["reviewers"]
+
+
+def test_an_answer_touching_a_sensitive_path_brings_security_back(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """257 R4: the delta matched against the base branch's `[review] sensitive`."""
+    root = _change(tmp_path, config='[review]\nsensitive = ["src/secret/"]\n')
+    _answered_round(root, capsys, monkeypatch, "src/secret/key.py")
+    # Round 1 ran light; the run is full now, so round 1 owes security to be settled.
+    assert _verdicts(root, capsys)["answered"]["why"] == "round 1 isn't a settled round of this run"
+    _review(root, 1, "security", "VERDICT: PASS")
+    out = _verdicts(root, capsys)
+    assert out["missing"] == out["reviewers"] and "security" in out["missing"]
+    assert out["answered"]["why"] == "the delta touches sensitive path(s) src/secret/key.py"
+    assert out["answered"]["narrowed"] is False
+
+
+def test_an_answer_past_the_size_reviews_in_full(tmp_path, capsys, monkeypatch) -> None:
+    """257 R4: more than `ANSWER_DELTA_PATHS` paths changed."""
+    assert factory.ANSWER_DELTA_PATHS == 5
+    root = _change(tmp_path)
+    _answered_round(root, capsys, monkeypatch, *(f"src/n{i}.py" for i in range(6)))
+    out = _verdicts(root, capsys)
+    assert out["missing"] == out["reviewers"] and "security" in out["missing"]
+    assert out["answered"]["why"] == "the delta changes 6 paths, past 5"
+
+
+def test_an_answer_no_reviewer_is_called_for_reviews_in_full(tmp_path, capsys, monkeypatch):
+    """257 R4: a run of security and docs alone, and a delta under `tests/`, which calls neither
+    the docs reviewer nor any other in."""
+    root = _change(tmp_path)
+    (root / ".sdlc" / "factory.toml").write_text('reviewers = ["security"]\n', encoding="utf-8")
+    _answered_round(root, capsys, monkeypatch, "tests/test_b.py")
+    out = _verdicts(root, capsys)
+    assert out["reviewers"] == ["security", "docs"]
+    assert out["missing"] == ["security", "docs"]
+    assert out["answered"]["why"] == "no reviewer of this run is one an answer's delta calls for"
+
+
+def test_a_rework_round_an_answer_adds_to_reviews_in_full(tmp_path, capsys, monkeypatch) -> None:
+    """257 R5: round 2 written by a rework, then an answer added to it: every reviewer."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1, code="CHANGES")
+    _review(root, 1, "docs", "VERDICT: PASS")
+    _verified(root, 1, kept=["code: code fix 1"])
+    _build_report(root, 2)
+    (folder / "decisions.md").write_text(ANSWER_LEDGER, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0 and out["answered"] is False, out
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"]) == ("review", 2)
+    assert out["missing"] == out["reviewers"] and "security" in out["missing"]
+    assert out["answered"] is None
+
+
+def test_a_restart_round_reviews_in_full(tmp_path, capsys, monkeypatch) -> None:
+    """257 R6: a restart's round is a fresh build, and an answer added to it is no record."""
+    root = _change(tmp_path, 2, "test")
+    folder = _escalated(root)
+    code, out = _restart(root, capsys)
+    assert code == 0, out
+    _build_report(root, 4)
+    (folder / "decisions.md").write_text(ANSWER_LEDGER, encoding="utf-8")
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None))
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0 and out["answered"] is False, out
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"]) == ("review", 4)
+    assert out["missing"] == out["reviewers"] and "security" in out["missing"]
+
+
+def test_a_narrowed_round_completes_on_its_own_list(tmp_path, capsys, monkeypatch) -> None:
+    """257 R7: once its narrowed reviewers filed, the round is complete: all PASS is `approve`, a
+    CHANGES `arbitrate`, never a review asking security."""
+    root = _change(tmp_path)
+    _answered_round(root, capsys, monkeypatch, "src/b.py")
+    for role in ("code", "test", "behaviour", "docs"):
+        _review(root, 2, role, "VERDICT: PASS")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["missing"], out["answered"]) == ("approve", 2, [], None)
+    assert out["rounds"][-1]["complete"] is True
+    _review(root, 2, "code", "VERDICT: CHANGES", "src/b.py:1: rename it")
+    assert (_verdicts(root, capsys)["next"], _verdicts(root, capsys)["round"]) == ("arbitrate", 2)
+
+
+def test_a_rule_flipping_asks_the_rest(tmp_path, capsys, monkeypatch) -> None:
+    """257 R7: a narrowed round reads incomplete again once a rule widens it, here the base
+    branch's sensitive list growing to cover its delta, and the reviewers it lacks are asked."""
+    root = _change(tmp_path)
+    _answered_round(root, capsys, monkeypatch, "src/b.py")
+    for role in ("code", "test", "behaviour", "docs"):
+        _review(root, 2, role, "VERDICT: PASS")
+    assert _verdicts(root, capsys)["next"] == "approve"
+    _sensitive_on_main(root, "src/b.py")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["missing"]) == ("review", 2, ["security"])
+    assert out["answered"]["why"] == "the delta touches sensitive path(s) src/b.py"
+
+
+def test_answered_is_null_without_a_record(tmp_path, capsys) -> None:
+    """257 R8: a round with no answered record, and every step but `review`, says null."""
+    root = _change(tmp_path)
+    _build_report(root, 1)
+    out = _verdicts(root, capsys)
+    assert out["next"] == "review" and out["answered"] is None
+    assert _verdicts(_change(tmp_path / "other"), capsys)["answered"] is None
+
+
+def test_the_readme_names_the_answer_round() -> None:
+    """257 R13: the factory README says the record and its bound, and `verdicts` its field."""
+    text = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+    assert "round-<N>.answered.md" in text and "ANSWER_DELTA_PATHS" in text
+    assert "`answered`" in inspect.getdoc(factory.cmd_verdicts)
+
+
+UI_TOML = '[ui]\nserve = "serve {port}"\nshoot = "shoot {url} {out}"\npaths = ["web/"]\n'
+
+
+@pytest.mark.parametrize(
+    "earlier, answered, joins",
+    [(["web/index.html"], "web/page.html", True), (["web/index.html"], "src/b.py", False)],
+    ids=["on-ui-paths", "off-ui-paths"],
+)
+def test_the_ui_reviewers_join_an_answer_round_by_its_delta(
+    tmp_path, capsys, monkeypatch, earlier, answered, joins
+) -> None:
+    """257 R3: in a run the `[ui]` reviewers join, a narrowed round holds `ui` and `ux` when its
+    delta touches `[ui] paths`, and neither when it doesn't. Round 1 touches `web/` too, so the UI
+    reviewers ran it and it is settled."""
+    root = _change(tmp_path)
+    _on_main(root, UI_TOML)
+    for path in earlier:
+        _touch(root, path)
+    _answered_round(root, capsys, monkeypatch, answered)
+    out = _verdicts(root, capsys)
+    assert {"ui", "ux"} <= set(out["reviewers"]), "the run's [ui] joins"
+    assert out["answered"]["narrowed"] is True, out["answered"]
+    held = {"ui", "ux"} & set(out["missing"])
+    assert held == ({"ui", "ux"} if joins else set())
+    assert "security" not in out["missing"]
+
+
+def test_an_answer_round_starting_a_restart_reviews_in_full(tmp_path, capsys, monkeypatch):
+    """257 R4: an answer that wrote a restart's own round has round N-1 before the run's
+    `first`, so it is no settled round of this run: the whole list."""
+    root = _change(tmp_path, 2, "test")
+    folder = _escalated(root)
+    code, out = _restart(root, capsys)
+    assert code == 0, out
+    _run(capsys, factory.cmd_snapshot, root, "008", 3)
+    (folder / "decisions.md").write_text(ANSWER_LEDGER, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    reply = "Answered it.\n" + EVIDENCE
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [reply], None, None))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0 and out["answered"] is True, out
+    _run(capsys, factory.cmd_snapshot, root, "008", 4)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["first"]) == ("review", 4, 4)
+    assert out["missing"] == out["reviewers"] and "security" in out["missing"]
+    assert out["answered"]["why"] == "round 3 isn't a settled round of this run"

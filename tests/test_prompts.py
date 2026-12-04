@@ -183,6 +183,17 @@ def _review_reworked(c: Case, kept: bool) -> str:
     return c.task(state, "review", "code")
 
 
+def _review_answered(c: Case) -> str:
+    """257 R10: a round only D1's answer wrote, reviewed narrowed: told the answer and its delta."""
+    c.ledger = [{**LEDGER[0], "decided": True, "open": False, "answer": "soft"}]
+    rounds = [{"round": 1, "reviews": REVIEWS, "verified": {"kept": []}}]
+    answered = {"round": 2, "narrowed": True, "why": "", "decisions": ["D1"],
+                "delta": ["src/a.py"], "reviewers": ["code"]}  # fmt: skip
+    state = _state(next="review", round=2, rounds=rounds, missing=["code"], answered=answered)
+    state.update(reworked=["src/a.py"], settled=["D1: 50"])
+    return c.task(state, "review", "code")
+
+
 def _review_earlier(c: Case) -> str:
     """230 R4: the code reviewer of round 2 is named the nits it raised in round 1, weighed, but
     the one handed to the builder, which the handed part names."""
@@ -329,6 +340,7 @@ CASES: dict[str, Callable[[Case], str]] = {
         _state(next="review", round=2, missing=["code"], handed=HANDED), "review", "code"
     ),
     "review-earlier": _review_earlier,
+    "review-answered": _review_answered,
     "arbitrate": lambda c: c.task(
         _reviewed(1, next="arbitrate", untouched=["src/z.py"], repeats=["code: x"]),
         "arbitrate",
@@ -451,6 +463,7 @@ PROSE = (
     "You are autopilot's planner",
     "You are autopilot's intent-writer",
     "never break or relax one yourself",
+    "Your review covers what that answer changed",
 )
 
 

@@ -248,6 +248,17 @@ spec.
   a later round of its review doesn't raise again is taken as fixed (or as reworded, when a later
   nit names its path), whatever its weights. Of what is left, an `S` or `M` of `med` value is
   filed at landing, five a change at most, and one of `low` value is only recorded.
+- **An answer's round reads what the answer changed.** When `agent --task decided` writes a
+  round's report itself, it records `build/round-<N>.answered.md` (each answer's id and the
+  report's hash, vouched by the records ledger), and adds to it for each answer after. Such a
+  round is reviewed by the code, test and behaviour reviewers, the docs reviewer when the paths
+  the answer changed since round `N-1`'s snapshot call it in, and the UI reviewers when they touch
+  `[ui] paths`: never security, and each is told the answer and those paths. The run's whole list
+  returns, its `why` in `verdicts`' `answered`, whenever the record is missing, unvouched or no
+  longer matches the report (a gate fix or a mend added to it), a snapshot is missing, round
+  `N-1` isn't settled in this run or kept a change, the delta touches a `[review] sensitive`
+  path, it changes more than `ANSWER_DELTA_PATHS` (5) paths, or no reviewer is left. A restart's
+  round, a fresh build, is always reviewed in full. The run's depth and rounds never change.
 - **At the cap, step back.** When the rounds run out with changes still kept, the approver must
   ESCALATE and say, under `## Reconsider the approach`, what kept coming back.
 - **Stop early when a round can't help.** A run goes to the approver with rounds still left when
@@ -455,6 +466,8 @@ round.
                                 likewise for the behaviour check's and the landing's replies,
                                 each read only while the records ledger vouches for it
   build/round-<N>.files         what each round's build left, hashed by path
+  build/round-<N>.answered.md   ANSWERED: lines and the report's REPORT: hash, for a round only
+                                answers wrote; read only while the records ledger vouches for it
   build/round-<N>.gate.md       opens GATE: PASS or GATE: FAIL, then each attempt of the gate;
                                 read only while the records ledger vouches for it, as every
                                 landing gate, build and accept record is

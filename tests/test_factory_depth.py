@@ -16,6 +16,7 @@ from factory_helpers import (
     LISTED,
     NAME,
     ROOT,
+    _answered_round,
     _build_report,
     _change,
     _commit_on_main,
@@ -754,3 +755,18 @@ def test_no_preview_for_spec_or_a_refusal(tmp_path, capsys) -> None:
 )  # fmt: skip
 def test_the_build_question_lists_reviewers_as_a_sentence(names, said) -> None:
     assert factory._listed(names) == said
+
+
+@pytest.mark.parametrize("config", [None, LISTED], ids=["full", "light"])
+def test_an_answer_record_never_moves_the_runs_depth(tmp_path, capsys, monkeypatch, config):
+    """257 R9: the same change read with its answered record and without it has the same depth,
+    why, reviewers, sensitive paths, limit and first: only the round's list narrows."""
+    root = _change(tmp_path, config=config)
+    folder = _answered_round(root, capsys, monkeypatch, "src/b.py")
+    keys = ("depth", "why", "reviewers", "sensitive", "limit", "first")
+    narrowed = _verdicts(root, capsys)
+    assert narrowed["answered"]["narrowed"] is True
+    (folder / "build" / "round-2.answered.md").unlink()
+    whole = _verdicts(root, capsys)
+    assert whole["answered"] is None
+    assert {k: narrowed[k] for k in keys} == {k: whole[k] for k in keys}

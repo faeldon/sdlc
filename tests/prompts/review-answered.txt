@@ -1,0 +1,1 @@
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. Review round 2. Round 2's only new work is the answer to D1: soft. It changed, since round 1, the last reviewed: src/a.py. Your review covers what that answer changed: read those paths, and the change only as far as they reach. Settled, never raise again: D1: 50.

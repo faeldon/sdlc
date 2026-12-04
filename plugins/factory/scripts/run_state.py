@@ -3,14 +3,16 @@
 What lives here is `loop_state()`, the one reading of a build run that `verdicts` prints and
 `agent` builds its prompt from, and the helpers only it calls: the early stop (`early_stop()`),
 what earlier rounds settled (`settled()`), the untouched changes (`_untouched()`), the cheap nits a
-rework is handed (`cheap_nits()`), what a rework changed (`reworked()`), whether the approver's
-reply disagrees with itself (`decision_preamble()`), the open defaults a READY may not carry to
-the landing (`uncarried()`), an ESCALATE with no reason the script reads (`unreasoned()`), and
-the gate as it stands (`_gate_state()`, `read_gate()`) and the park in front of it
-(`_park_state()`). It decides from the rounds alone,
-reading no state file but `runs/mended` and the vouched `runs/parked.md`, and the clock only for a
-park, as `now`, which its caller may give (222 R7); it writes nothing, and runs no process but the
-`git` calls `factory._git` makes for it: never `claude`, never a host's command.
+rework is handed (`cheap_nits()`), whether the approver's reply disagrees with itself
+(`decision_preamble()`), the open defaults a READY may not carry to the landing (`uncarried()`),
+an ESCALATE with no reason the script reads (`unreasoned()`), and the gate as it stands
+(`_gate_state()`, `read_gate()`) and the park in front of it (`_park_state()`). What a round
+changed (`reworked()`) and a round only answers wrote (`answer_round()`) are `factory.py`'s, since
+it reads them too. It decides from the rounds alone, reading no state file but `runs/mended`,
+the vouched `runs/parked.md` and the vouched answered records (`build/round-<N>.answered.md`),
+and the clock only for a park, as `now`, which its caller may give (222 R7); it writes nothing,
+and runs no process but the `git` calls `factory._git` makes for it: never `claude`, never a
+host's command.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is `loop_state` or only code here calls it; anything `factory.py` or `landing.py`
@@ -33,20 +35,6 @@ from datetime import datetime
 from pathlib import Path
 
 factory = None  # factory.py's own names, bound by factory.py right after it loads this file
-
-
-def reworked(folder: Path, n: int) -> list[str] | None:
-    """The paths round `n`'s build changed since round `n - 1`'s, by their snapshots: every
-    changed path in round 1. None when a snapshot is missing, so the reviewers read it all."""
-    now = factory.read_snapshot(folder, n)
-    if now is None:
-        return None
-    if n == 1:
-        return sorted(now)
-    before = factory.read_snapshot(folder, n - 1)
-    if before is None:
-        return None
-    return sorted(p for p in set(now) | set(before) if now.get(p) != before.get(p))
 
 
 def _untouched(root: Path, change: str, changed: list[str]) -> bool:
@@ -195,7 +183,7 @@ def loop_state(
     out["parked"] = park
     parks = {park_why} if park and park_why else set()
     problems += [park_why] if park_why else []
-    out["reworked"] = reworked(folder, built) if built else None
+    out["reworked"] = factory.reworked(folder, built) if built else None
     out["settled"] = settled(rounds, last["round"] if last else 0)
     asked = [
         f"{role}: {c}"
@@ -293,16 +281,21 @@ def loop_state(
     elif unreviewed and gate and gate["current"] == "FAIL":
         out["next"], out["round"] = "fix", built
     elif unreviewed:
-        out["next"], out["round"], out["missing"] = "review", built, list(run["reviewers"])
+        # A round only answers wrote is reviewed by the list its delta calls for (257).
+        expected = (run["answered"].get(built) or run)["reviewers"]
+        out["next"], out["round"], out["missing"] = "review", built, list(expected)
     elif not last["complete"]:
         out["next"], out["round"] = "review", last["round"]
-        out["missing"] = [r for r in run["reviewers"] if r not in last["reviews"]]
+        expected = (run["answered"].get(last["round"]) or run)["reviewers"]
+        out["missing"] = [r for r in expected if r not in last["reviews"]]
     elif changes and last["verified"] is None:
         out["next"], out["round"] = "arbitrate", last["round"]
     elif kept and not stuck and not untestable and last["round"] - first + 1 < run["rounds"]:
         out["next"], out["round"] = "rework", last["round"]
     else:
         out["next"], out["round"], out["exhausted"] = "approve", last["round"], exhausted
+    # The round's reading as an answer's round, at a review alone (257).
+    out["answered"] = run["answered"].get(out["round"]) if out["next"] == "review" else None
     # The cheap nits a rework is handed, the round's own (`cheap_nits()`), and the ones the round
     # after it reviews: none when it starts a restarted or upgraded run, which starts fresh.
     out["handed"] = []

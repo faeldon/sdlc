@@ -389,6 +389,9 @@ GATE_TIMEOUT = 30 * 60
 # on the slot, a check exits 1. Two gates' worth, so a wait behind one full gate never parks.
 SLOT_WAIT = 2 * GATE_TIMEOUT
 GATE_FIXES = 2
+# The most paths an answer's round may change and still be reviewed narrowed (`answer_round()`):
+# past it, the round's reviewers are the run's whole list again.
+ANSWER_DELTA_PATHS = 5
 GATE_TAIL = 80
 # What the recorded output says in place of the main checkout's root, the home directory, the temp
 # directory and, inside a path one of those begins, the login name (pytest's `pytest-of-<login>`):
@@ -1204,6 +1207,149 @@ def read_snapshot(folder: Path, n: int) -> dict[str, str] | None:
     return found
 
 
+def reworked(folder: Path, n: int) -> list[str] | None:
+    """The paths round `n`'s build changed since round `n - 1`'s, by their snapshots: every
+    changed path in round 1. None when a snapshot is missing, so the reviewers read it all."""
+    now = read_snapshot(folder, n)
+    if now is None:
+        return None
+    if n == 1:
+        return sorted(now)
+    before = read_snapshot(folder, n - 1)
+    if before is None:
+        return None
+    return sorted(p for p in set(now) | set(before) if now.get(p) != before.get(p))
+
+
+# A round only answers wrote (257): `build/round-<N>.answered.md`, each answer's id on an
+# `ANSWERED:` line, then the hash of the report as the last answer left it. Written by
+# `agent --task decided` alone, vouched by the records ledger before it is written.
+ANSWERED_RE = re.compile(r"^ANSWERED: (D\d+)\s*$")
+ANSWER_REPORT_RE = re.compile(r"^REPORT: ([0-9a-f]{64})\s*$")
+
+
+def answered_path(folder: Path, n: int) -> Path:
+    return folder / "build" / f"round-{n}.answered.md"
+
+
+def answered_text(ids: list[str], report: str) -> str:
+    """The answered record for `ids`, the report's text as it stands being `report`."""
+    lines = [f"ANSWERED: {i}" for i in ids] + [f"REPORT: {_record_digest(report)}"]
+    return "\n".join(lines) + "\n"
+
+
+def read_answered(folder: Path, n: int) -> dict | None:
+    """Round `n`'s answered record as `{"decisions", "report"}`, or None when it is missing or a
+    line of it won't read: the ids in order, then the one `REPORT:` line, last."""
+    path = answered_path(folder, n)
+    try:
+        lines = [x for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not lines or not (last := ANSWER_REPORT_RE.match(lines[-1])):
+        return None
+    ids = [m.group(1) if (m := ANSWERED_RE.match(x)) else None for x in lines[:-1]]
+    if not ids or None in ids:
+        return None
+    return {"decisions": ids, "report": last.group(1)}
+
+
+def record_answer(root: Path, folder: Path, report: Path, decided: str, before: str | None) -> bool:
+    """Write round `report`'s answered record for `decided`, after the ledger vouches for it, and
+    say whether it was written: when `decided` created the report (`before` None), or added to
+    one whose record is vouched and holds the hash of `before`, the report before the append.
+    Any other report holds work besides the answers, and gets none."""
+    n = int(report.name[len("round-") : -len(".md")])
+    path = answered_path(folder, n)
+    ids = [decided]
+    if before is not None:
+        old = read_answered(folder, n)
+        if old is None or old["report"] != _record_digest(before):
+            return False
+        if not vouched(root, folder, path):
+            return False
+        ids = list(dict.fromkeys([*old["decisions"], decided]))
+    text = answered_text(ids, report.read_text(encoding="utf-8"))
+    try:
+        _vouch(root, folder, path, text)
+    except OSError:
+        return False
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return True
+
+
+# The reviewers who always review a round only answers wrote; the docs and UI reviewers join it
+# by its delta, and security only when the whole list returns (`answer_round()`).
+ANSWER_REVIEWERS = ("code", "test", "behaviour")
+
+
+def answer_round(
+    root: Path,
+    folder: Path,
+    cfg: dict,
+    run: dict,
+    rounds: list[dict],
+    n: int,
+    first: int,
+    listed: list[str],
+    docs: list[str],
+) -> dict | None:
+    """Round `n`'s reading as an answer's round (257), or None when it has no answered record:
+    `reviewers`, the list the round is judged against, narrowed to what its delta (`reworked()`)
+    calls for (`ANSWER_REVIEWERS`, the docs reviewer by `docs_review()` on the delta, the UI
+    reviewers by `[ui] paths`, never security) only when every rule holds, else the run's whole
+    list, the first rule that fails its `why`: the record vouched and bearing out the report as it
+    stands, both snapshots there, round `n - 1` settled in this run (at or after `first`,
+    complete, arbitrated) with no change kept, no path of the base branch's sensitive list
+    (`listed`) touched, at most `ANSWER_DELTA_PATHS` paths, and someone left to review. `rounds`
+    are read with their `complete` already judged up to round `n - 1`."""
+    path = answered_path(folder, n)
+    if not path.is_file():
+        return None
+    record = read_answered(folder, n)
+    delta = reworked(folder, n)
+    full = list(run["reviewers"])
+    ids = record["decisions"] if record else []
+    out = {"round": n, "narrowed": False, "decisions": ids, "delta": delta, "reviewers": full}
+    report = folder / "build" / f"round-{n}.md"
+    text = report.read_text(encoding="utf-8") if report.is_file() else None
+    prev = next((r for r in rounds if r["round"] == n - 1), None)
+    unarbitrated = (
+        bool(prev)
+        and prev["verified"] is None
+        and any(v["verdict"] == "CHANGES" for v in prev["reviews"].values())
+    )
+    ui = cfg.get("ui") or {}
+    borne = bool(record) and text is not None and record["report"] == _record_digest(text)
+    if not borne or not vouched(root, folder, path):
+        why = f"round {n}'s report holds work besides the answer"
+    elif delta is None:
+        why = f"no snapshot to read round {n}'s delta from"
+    elif prev is None or n - 1 < first or not prev["complete"] or unarbitrated:
+        why = f"round {n - 1} isn't a settled round of this run"
+    elif (prev["verified"] or {}).get("kept"):
+        why = f"round {n - 1} kept changes no rework made"
+    elif hit := risk_paths(delta, listed):
+        shown = ", ".join(hit[:5]) + (f" and {len(hit) - 5} more" if len(hit) > 5 else "")
+        why = f"the delta touches sensitive path(s) {shown}"
+    elif len(delta) > ANSWER_DELTA_PATHS:
+        why = f"the delta changes {len(delta)} paths, past {ANSWER_DELTA_PATHS}"
+    else:
+        calls = set(ANSWER_REVIEWERS)
+        if docs_review(docs, [], delta, root):
+            calls.add("docs")
+        if run.get("ui") and risk_paths(delta, ui.get("paths") or []):
+            calls.update(UI_REVIEWERS)
+        narrowed = [r for r in full if r in calls]
+        if not narrowed:
+            why = "no reviewer of this run is one an answer's delta calls for"
+        else:
+            shown = ", ".join(ids)
+            why = f"round {n}'s only new work is the answer to {shown}, on {len(delta)} path(s)"
+            out.update(narrowed=True, reviewers=narrowed)
+    return out | {"why": why}
+
+
 def emit(out: dict, code: int = 0) -> int:
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return code
@@ -1663,8 +1809,20 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
     run["docs"] = docs_review(docs, rounds, run["changed"], root)
     if run["docs"] and "docs" not in run["reviewers"]:
         run["reviewers"].append("docs")
-    for r in rounds:
-        r["complete"] = set(run["reviewers"]) <= set(r["reviews"])
+    # Each round only answers wrote is judged against its own reading (257), in order, so the
+    # round after reads this one's `complete` as judged.
+    restart = run["restart"]
+    first = max(restart["round"] if restart else 1, upgrade["round"] if upgrade else 1)
+    listed = _sensitive(root, base) if base else []
+    run["answered"] = {}
+    for n in sorted({r["round"] for r in rounds} | {build_round(folder)} - {0}):
+        reading = answer_round(root, folder, cfg, run, rounds, n, first, listed, docs)
+        if reading:
+            run["answered"][n] = reading
+        expected = reading["reviewers"] if reading else run["reviewers"]
+        for r in rounds:
+            if r["round"] == n:
+                r["complete"] = set(expected) <= set(r["reviews"])
     return rounds, problems, run
 
 
@@ -3513,7 +3671,9 @@ def cmd_verdicts(
     a path the change doesn't touch: pre-existing, never reworked); and `handed`, the cheap nits
     (`cheap_nits()`) a `rework` gives the builder beside its kept changes, or that the `review`
     after it names to the roles that raised them. Nits never make a step: a round with nits and no
-    kept change goes to `approve`.
+    kept change goes to `approve`. At a `review` step, `answered` is the round's reading as a round
+    only answers wrote (`answer_round()`): whether its reviewers narrowed, why, the answers, the
+    delta and the list it is judged against; null at any other step or with no record.
     """
     if record and not head:
         why = "--record needs --head: without it a stop for HEAD moving would be removed"
@@ -3922,6 +4082,7 @@ RECORD_GLOBS = (
     "build/land-accept.md",
     "build/gate.md",
     "build/*.evidence.md",
+    "build/round-*.answered.md",
     "runs/parked.md",
 )
 
@@ -5469,7 +5630,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                   "upgraded": "decision answer round rel", "autopilot": "policy"},
         "fix": {"main": "round rel"},
         "review": {"main": "round", "upgraded": "decision", "reworked": "reworked kept settled",
-                   "raise-again": "", "handed": "handed", "earlier": "before nits"},
+                   "raise-again": "", "handed": "handed", "earlier": "before nits",
+                   "answered": "round before answers delta settled"},
         "arbitrate": {"main": "round", "counts": "untouched repeats settled"},
         "rework": {"main": "round rel verified", "handed": ""},
         "approve": {"main": "", "upgraded": "round decision", "stuck": "round before stuck",
@@ -6105,7 +6267,21 @@ def _task_prompt(
         if upgrade and rnd == upgrade["round"]:
             prompt += " " + prompt_part("review", "upgraded", decision=upgrade["decision"])
         before = [r for r in state["rounds"] if r["round"] < rnd and role in r["reviews"]]
-        if before and state["reworked"] is not None:
+        answered = state.get("answered") or {}
+        if answered.get("narrowed"):
+            # A round only answers wrote (257): told each answer and what it changed, in place of
+            # the rework's part; the round before kept nothing, so nothing is raised again.
+            ledger = {d["id"]: d for d in read_ledger(folder)}
+            answers = [
+                f"{i}: {(ledger.get(i) or {}).get('answer') or 'not answered in decisions.md'}"
+                for i in answered["decisions"]
+            ]
+            prompt += " " + prompt_part(
+                "review", "answered", round=rnd, before=rnd - 1, answers="; ".join(answers),
+                delta=", ".join(answered["delta"] or []) or "nothing",
+                settled="; ".join(state["settled"]) or "none",
+            )  # fmt: skip
+        elif before and state["reworked"] is not None:
             prev = next((r for r in state["rounds"] if r["round"] == rnd - 1), None)
             kept = (prev or {}).get("verified") or {"kept": []}
             prompt += " " + prompt_part(
@@ -6643,10 +6819,13 @@ def cmd_agent(
     text = reply if reply.endswith("\n") else reply + "\n"
     if judged:
         text = f"Judged: {judged}\n\n{text}"
-    if append:
-        before = target.read_text(encoding="utf-8")
+    before = target.read_text(encoding="utf-8") if append else None
+    if before is not None:
         text = before + ("" if before.endswith("\n") else "\n") + "\n" + text
     target.write_text(text, encoding="utf-8", newline="\n")
+    # A round only answers wrote is recorded, so its review reads what they changed (257).
+    if task == "decided":
+        out["answered"] = record_answer(root, folder, target, decided, before)
     # What the session ran, from its own stream, beside the reply that owes evidence for it: a
     # record that can't be written stops nothing, and the reply is judged as before (R6).
     if role in EVIDENCE_ROLES and evidence_record(folder, target) is not None:

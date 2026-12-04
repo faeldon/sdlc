@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 import pytest
-from factory_helpers import NAME, _change, _git, _run, factory, sdlc
+from factory_helpers import NAME, _build_report, _change, _git, _run, factory, sdlc
 from test_prompts import Case, _reviewed
 from test_prompts import factory as prompted
 
@@ -775,3 +775,19 @@ def test_a_negated_citation_of_a_part(tmp_path) -> None:
     assert _parted(tmp_path, cited, [negated]) == []
     assert "doesn't tell" in _parted(tmp_path, cited, [{**negated, "exit": 1}])[0]
     assert _parted(tmp_path, cited, [_call(ABSENT, 0)], "behaviour") == []
+
+
+@pytest.mark.portable
+def test_an_answer_record_is_a_vouched_record(tmp_path) -> None:
+    """257 R12: a round's answered record is one the ledger vouches for, so the landing names one
+    the script didn't write, and not one it did."""
+    assert "build/round-*.answered.md" in factory.RECORD_GLOBS
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 2)
+    report = folder / "build" / "round-2.md"
+    assert factory.record_answer(root, folder, report, "D1", None)
+    assert factory.landing.forged_records(root, folder) == []
+    record = folder / "build" / "round-2.answered.md"
+    record.write_text(record.read_text(encoding="utf-8").replace("D1", "D9"), encoding="utf-8")
+    assert factory.landing.forged_records(root, folder) == ["build/round-2.answered.md"]

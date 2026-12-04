@@ -28,3 +28,7 @@ Nits handed to the builder last round: ${handed}; raise again, word for word wit
 ## earlier
 
 Nits you raised in round ${before}: ${nits}; raise again, word for word with its weights, any that are still true.
+
+## answered
+
+Round ${round}'s only new work is the answer to ${answers}. It changed, since round ${before}, the last reviewed: ${delta}. Your review covers what that answer changed: read those paths, and the change only as far as they reach. Settled, never raise again: ${settled}.
