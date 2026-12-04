@@ -7598,17 +7598,17 @@ def _waits(change: dict, names: list[str]) -> bool:
 
 
 def cmd_ready(root: Path) -> int:
-    """The changes ready to ship: each open worktree's change at `stage: test` with a decision,
+    """The changes ready to land: each open worktree's change at `stage: test` with a decision,
     its `depends_on:`, what its agent runs cost (`run_cost()`), and the other ready changes its
-    diff shares a path with, ordered so a change comes after what it depends on. Read-only: the
-    person ships, each from its own worktree, or `/sdlc-factory:land` lands them as a batch, in
-    this order."""
+    diff shares a path with, ordered so a change comes after what it depends on. Read-only:
+    `/sdlc-factory:land` lands them as a batch, in this order, and the person ships by hand, from
+    its own worktree, only a change land refuses."""
     return emit({"ready": [{k: v for k, v in r.items() if k != "paths"} for r in ready(root)]})
 
 
 @command(
     "ready",
-    "the changes ready to ship, in the order to ship them",
+    "the changes ready to land, in the order to land them",
 )
 def cli_ready(root: Path, args) -> int:
     return cmd_ready(root)

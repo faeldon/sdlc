@@ -2644,3 +2644,33 @@ def test_the_build_report_names_land_before_ship() -> None:
         assert "/sdlc-factory:land" in text, name
         first = text.index("/sdlc-factory:land")
         assert "/sdlc:ship" not in text[:first], name
+
+
+# 281: wording that hands a factory change to `/sdlc:ship` as its next step.
+SHIP_HAND_OFF_RE = re.compile(r"\bready (?:for the person )?to ship\b|\border to ship them\b")
+
+
+def test_no_factory_hand_off_says_ready_to_ship() -> None:
+    """281: every place that hands a factory change on names `/sdlc-factory:land` as the landing,
+    and `/sdlc:ship` only for what land refuses: none says the change is "ready to ship", and
+    build's description and the root README's factory bullet name land before ship."""
+    paths = [
+        BY_ID["sdlc-factory:build"],
+        BY_ID["sdlc-factory:land"],
+        BY_ID["sdlc-factory:decide"],
+        BY_ID["sdlc:status"],
+        FACTORY / "README.md",
+        ROOT / "README.md",
+        FACTORY / "scripts" / "factory.py",
+    ]
+    for path in paths:
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        found = SHIP_HAND_OFF_RE.findall(text)
+        assert not found, f"{path.relative_to(ROOT)}: {found}"
+    build = frontmatter.load(BY_ID["sdlc-factory:build"])["description"]
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+    bullet = readme.split("**The factory** (`sdlc-factory`).")[1].split(" - **")[0]
+    for name, text in (("build's description", build), ("README's factory bullet", bullet)):
+        land = text.index("/sdlc-factory:land")
+        assert "/sdlc:ship" in text[land:], name
+        assert "/sdlc:ship" not in text[:land], name

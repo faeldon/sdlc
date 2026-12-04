@@ -42,7 +42,7 @@ A refusal is said, naming the change, with what the person can do instead, and t
 
 - **Not at `stage: test`.** At `build` or `design`, a run is still building it: its blocking
   decisions are asked in the session running `/sdlc-factory:build`, so answer them there, and run
-  this again once the run reports the change ready to ship. At `plan`, the change hasn't been
+  this again once the run reports the change ready to land. At `plan`, the change hasn't been
   built yet. At `shipped` or `dropped`, there is nothing left to decide.
 - **A number that names no change**, or one `ask` can't find: say what it said, and that
   `/sdlc:status` lists the open changes, and those that need deciding under `■ Needs you`.
@@ -155,8 +155,8 @@ Say its `next` in the person's words, naming the change:
   answers; for a READY change, `/sdlc:ship NNN` from its worktree, where the rework is done by hand.
 - `gate`: every item is answered, and a `gate` reason isn't cleared yet. `then` names the hand
   gate's command, for the person to run from the change's worktree once its fault is fixed.
-- `ship`: every answer kept what was built. `/sdlc-factory:land`, or `/sdlc:ship NNN` from its
-  worktree.
+- `ship`: every answer kept what was built. `/sdlc-factory:land`, from the main checkout;
+  `/sdlc:ship NNN` from its worktree only for a change land refuses.
 
 Start none of them yourself.
 

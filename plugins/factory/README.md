@@ -48,10 +48,11 @@ What stays deterministic, and the person's, is manual mode's:
   read by the script, never judged by an agent, so a change can't lighten its own review.
 - **The approvals.** The supervisor starts nothing before its one WAIT (the spec and the run, or
   `/sdlc-factory:spec`'s for a spec alone), and the run leaves everything uncommitted.
+  `/sdlc-factory:land` runs ship's and close's own code for one ready change or a batch, behind
+  one approval that approves itself only when no change in it carries a risk signal, the
+  factory's rounds standing in for ship's review. A change it refuses is shipped by hand:
   `/sdlc:ship` reviews it as it would any change, with its own gate and acceptance checks, its
-  WAIT and its one commit, and `/sdlc:close` lands it. Or `/sdlc-factory:land` runs ship's and
-  close's own code for a batch of ready changes, behind one approval that approves itself only
-  when no change in it carries a risk signal, the factory's rounds standing in for ship's review.
+  WAIT and its one commit, and `/sdlc:close` lands it.
   The one exception is autopilot (below): its one WAIT approves a bounded run in which intents
   are opened and specs copied and built on with no person reading them first, each such call
   recorded as autopilot's and counted as review debt, never as yours.
@@ -62,11 +63,12 @@ The agents fill only the slots where a person would otherwise judge: drafting, b
 reviewing, and deciding whether to escalate.
 
 ```
-/sdlc:intent ── /sdlc-factory:build, the supervisor ──────────────────────────── /sdlc:ship ── /sdlc:close
-  a person      spec-writer drafts a Tier 2's spec                              a person,     a person
-  writes why    one WAIT: the spec and the run                                  when ready,   lands it
-                builder plans and builds, in its own session                    in order      (WAIT)
-                reviewers, in rounds, at the diff's depth                       (WAIT)
+/sdlc:intent ── /sdlc-factory:build, the supervisor ──────────────────────────── /sdlc-factory:land
+  a person      spec-writer drafts a Tier 2's spec                              a person, when ready:
+  writes why    one WAIT: the spec and the run                                  ship's and close's code,
+                builder plans and builds, in its own session                    in order (one WAIT);
+                reviewers, in rounds, at the diff's depth                       /sdlc:ship by hand only
+                                                                                for what it refuses
                 arbiter weighs what they ask for; builder reworks what it keeps
                 approver: READY or ESCALATE → "ready to land"
 ```
@@ -843,7 +845,7 @@ folder before its yes (`seed`, and `seed --discard`), and the change opened from
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
 (`agent`, the one place it runs `claude`); an approved spec draft copied into `spec.md` byte for
 byte (`write-spec`); the screenshots a UI review reads, from `[ui]`'s own commands (`shots`, which
-`agent` runs first); the changes ready to ship and their order (`ready`); the landing's batch, its
+`agent` runs first); the changes ready to land and their order (`ready`); the landing's batch, its
 signals and its question (`land-check`), the train and its next step (`train`, with `--begin`, its
 `--fix`, `--eject` and `--stop`; `train --run`, the loop that takes each step, under the run lock,
 and `--cancel`), each change's landing (`land`, `resolve --onto`, `land-fix`, `land-verdicts`), each

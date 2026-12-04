@@ -168,8 +168,9 @@ Each is off, or at a sensible default, until you turn it on. `docs/REFERENCE.md`
   spine: it hands a change's spec, build and review to agents working in rounds, while the stages,
   checks, review depth, ship and close stay the ones a change built by hand meets. One approval per
   change starts a run, under a supervisor (your own session) that takes several changes at once
-  and tells you each one's ready to ship; you land them, one at a time with `/sdlc:ship` or as a
-  batch with `/sdlc-factory:land`, and nothing an agent does is committed. See
+  and tells you each one's ready to land; you land them with `/sdlc-factory:land`, one or a
+  batch at once, and ship by hand with `/sdlc:ship` only a change it refuses. Nothing an agent
+  does is committed. See
   [`plugins/factory/README.md`](plugins/factory/README.md).
 - **Factory and manual, change by change.** Installing the factory changes nothing for the
   changes you build by hand: every change starts with `/sdlc:intent`, and the command you run

@@ -60,7 +60,7 @@ landing in flight.
 its line and under it a `needs you:` line saying what it waits for (`decide D2, confirm 3
 defaults`, `stopped: fix its cause and rerun`, `approve its spec`, `read the escalation`, `fix: …`),
 or `nothing`. It is the answer to "what needs me?": quote it, never re-derive it from the lines
-above. An escalated change it leaves out has had every question answered and is ready to ship.
+above. An escalated change it leaves out has had every question answered and is ready to land.
 
 **`■ Next up` is what comes after the open changes**, so you never need `.sdlc/work/inbox.md`, the nits
 register or the direction doc to answer "what's next". The script collects candidates from them
