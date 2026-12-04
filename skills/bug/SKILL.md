@@ -1,7 +1,7 @@
 ---
 name: bug
-description: File a bug in .sdlc/work/inbox.md, or retire or retag one — interviews for what broke and how to reproduce it, takes an id and a severity from the process doc's words, offers the change that last touched the code as its `Introduced by:`, and after one approval commits the inbox alone on the base branch as "File <id>", "Retire <id>" or "Update <id>". Use from any checkout, a change's worktree included, when something already shipped is broken, when a /sdlc-factory:review report proposes bugs to file (given its path), or a bug turns out to be a feature request or a duplicate; in a host, a bug in the plugin itself is filed instead as a public issue on the plugin's repo, after the same one approval. Not for something nobody has built yet (an idea, which /sdlc:idea files), not for fixing the bug (/sdlc:intent <id> opens the change that does), and never for editing code.
-argument-hint: "[what broke, an entry's id to retire or retag, or a review report's path]"
+description: File a bug in .sdlc/work/inbox.md, or retire or retag one — interviews for what broke and how to reproduce it, takes an id and a severity from the process doc's words, offers the change that last touched the code as its `Introduced by:`, and after one approval commits the inbox alone on the base branch as "File <id>", "Retire <id>" or "Update <id>". Use from any checkout, a change's worktree included, when something already shipped is broken, when a /sdlc-factory:review report proposes bugs to file (given its path), or a bug turns out to be a feature request or a duplicate; `--retire <id> <reason> [why]` retires that entry straight away, with no retire-or-retag question, and `--retag <id> <tag>` retags it straight away, the same way; in a host, a bug in the plugin itself is filed instead as a public issue on the plugin's repo, after the same one approval. Not for something nobody has built yet (an idea, which /sdlc:idea files), not for fixing the bug (/sdlc:intent <id> opens the change that does), and never for editing code.
+argument-hint: "[what broke, an entry's id to retire or retag, --retire <id> <reason> [why], --retag <id> <tag>, or a review report's path]"
 allowed-tools:
   - AskUserQuestion
   - Read
@@ -38,8 +38,14 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py upstream
 Run it from any checkout: a bug turns up at any stage of a change. The commit in Step 5 always lands
 on `git.base` from `config`, in the main checkout. When `config`'s `work.dir` is inside
 `.claude/worktrees/`, the session is in a change's worktree: note it, since Step 5 then names the
-entry it files. `bugs`
-lists the open bugs and `severities`, the process doc's words for how bad one is (`docs.process`,
+entry it files.
+
+**What the argument is**, read in this order: `--retire <id> <reason> [why]` is that entry to
+retire, and `--retag <id> <tag>` that entry to retag (Step 2); an entry's id alone (`2026-10-01-2`) is that entry to retire or retag; a path to
+a report under `.sdlc/reports/` is that report (Step 1); anything else, a word like `retire`
+included, is a new bug in the person's words. No bug starts with `--`.
+
+`bugs` lists the open bugs and `severities`, the process doc's words for how bad one is (`docs.process`,
 its section on bugs, else the plugin's guide, `docs.process.guide`), most severe first. If the bug is already listed, say which and stop: one bug,
 one entry. `upstream` says whether a bug in the plugin can be filed on the plugin's repo from here:
 `own_repo`, `available` and `why`, the `repo` (from the plugin's manifest, never typed), the `gh`
@@ -106,6 +112,16 @@ picked bugs at once: one draft, one WAIT, one commit.
 
 When the argument is an entry's id, or the human wants one gone or moved:
 
+- **`--retire <id> <reason> [why]`** goes straight to the retirement below and asks no other
+  question: no retire-or-retag, and no reason when one is given. The reason must be one of a
+  bug's: `duplicate`, `not-a-bug`, `wontfix` or `cant-reproduce`. A missing or wrong one is asked
+  for, from that list. `why` is the line on why; ask for it when it's missing. An `[idea]` or a
+  `[nit]` is `/sdlc:idea --retire`'s: say so and stop.
+- **`--retag <id> <tag>`** goes straight to the retag below and asks no other question: no
+  retire-or-retag. The tag is `idea` or `bug`, the kind the entry isn't; a missing or wrong one is
+  asked for. A `[bug]` that becomes an `[idea]` loses its `Severity:` and `Introduced by:` lines.
+  An `[idea]` (or an older `[seed]`) that becomes a `[bug]` needs a `Severity:` line: ask for one
+  of `severities`, never pick it. A `[nit]` is never retagged: say so and stop.
 - **Retire** a bug that needs no fix: the reason is one of `duplicate`, `not-a-bug`, `wontfix`
   or `cant-reproduce`, said with a line on why. A bug fixed by a change is never retired here:
   `/sdlc:ship` removes it with the fix. An entry with an `Issue:` line was filed from those
@@ -113,7 +129,8 @@ When the argument is an entry's id, or the human wants one gone or moved:
   tracker, with the same reason.
 - **Retag** an entry filed as the wrong kind: a `[bug]` that is really a request becomes a
   `[idea]`, and an `[idea]` (or an older `[seed]`) that describes something broken becomes a
-  `[bug]` with its `Severity:` line. Its id stays the same, so whatever names it still does.
+  `[bug]` with its `Severity:` line, its lines changing as `--retag` above says. Its id stays the
+  same, so whatever names it still does.
 
 ## Step 3 — Draft and show it
 

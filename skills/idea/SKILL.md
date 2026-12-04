@@ -1,7 +1,7 @@
 ---
 name: idea
-description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), and after one approval commits the inbox alone on the base branch as "File <id>", "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes`, from the main checkout, proposes a Theme line for every idea and bug lacking one, when status says many do. Not for something already broken (/sdlc:bug files it), not for building the idea (/sdlc:intent <id> opens the change), and never for editing code.
-argument-hint: "[the idea, an entry's id to edit or retire, or --themes]"
+description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), and after one approval commits the inbox alone on the base branch as "File <id>", "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes`, from the main checkout, proposes a Theme line for every idea and bug lacking one, when status says many do; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (/sdlc:intent <id> opens the change), and never for editing code.
+argument-hint: "[the idea, an entry's id to edit or retire, --retire <id> <reason> [why], or --themes]"
 allowed-tools:
   - AskUserQuestion
   - Read
@@ -34,9 +34,10 @@ lands on `git.base` from `config`, in the main checkout. When `config`'s `work.d
 `.claude/worktrees/`, the session is in a change's worktree: note it, since Step 5 then names the
 entry it files.
 
-**What the argument is**, read in this order: `--themes`, alone, is the themes pass (Step 2); an
-entry's id alone (`2026-10-01-2`) is that entry to edit or retire; anything else, a word like
-`themes` included, is a new idea in the person's words. No idea starts with `--`.
+**What the argument is**, read in this order: `--retire <id> <reason> [why]` is that entry to
+retire (Step 2); `--themes`, alone, is the themes pass (Step 2); an entry's id alone
+(`2026-10-01-2`) is that entry to edit or retire; anything else, a word like `themes` or
+`retire` included, is a new idea in the person's words. No idea starts with `--`.
 
 Read the register, the file `config`'s `work.register` names. If an entry already covers the idea,
 say which and ask whether to sharpen that one instead: one idea, one entry.
@@ -67,6 +68,11 @@ describes something already broken is a bug: say so and stop, `/sdlc:bug` files 
 
 When the argument is an entry's id, or the human wants one changed or gone:
 
+- **`--retire <id> <reason> [why]`** goes straight to the retirement below and asks no other
+  question: no edit-or-retire, and no reason when one is given. The reason must be one of the
+  entry's kind's: an idea's `duplicate`, `superseded` or `declined`; a nit's `duplicate`, `stale`
+  or `wontfix`. A missing or wrong one is asked for, from that kind's list. `why` is the line on
+  why; ask for it when it's missing. A `[bug]` is `/sdlc:bug --retire`'s: say so and stop.
 - **Edit** an idea's title or prose in place. Its id stays the same, so whatever names it still
   does.
 - **Retire** an idea nobody will build: the reason is one of `duplicate`, `superseded` or

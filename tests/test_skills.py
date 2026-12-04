@@ -333,6 +333,81 @@ def test_a_preview_word_matches_only_whole() -> None:
     assert _names("its `Issue:` line", "`Issue:`")
 
 
+# 238: each skill's own reasons for `--retire`, and the reasons that are another kind's alone.
+RETIRE_REASONS = {
+    "sdlc:idea": (
+        ["duplicate", "superseded", "declined", "stale", "wontfix"],
+        ["not-a-bug", "cant-reproduce"],
+    ),
+    "sdlc:bug": (
+        ["duplicate", "not-a-bug", "wontfix", "cant-reproduce"],
+        ["superseded", "declined", "stale"],
+    ),
+}
+RETIRE_FLAG = "--retire <id> <reason> [why]"
+RETIRE_WORDS = f"`{RETIRE_FLAG}` retires that entry straight away"
+# Each skill's whole sentence, its tail the question that skill's bare id asks.
+RETIRE_SENTENCE = {
+    "sdlc:idea": f"{RETIRE_WORDS}, with no edit-or-retire question",
+    "sdlc:bug": f"{RETIRE_WORDS}, with no retire-or-retag question",
+}
+RETIRE_QUESTION = 'Remove <id> from .sdlc/work/inbox.md as <reason> and commit it as "Retire <id>"?'
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("name", sorted(RETIRE_REASONS))
+def test_retire_is_a_flag_in_both_skills(name: str) -> None:
+    """238: `--retire <id> <reason> [why]` is named in the hint and, in the same words in both,
+    the description; it is read before a bare id; it goes straight to the retirement with only
+    its own kind's reasons; and the WAIT still asks the same question."""
+    post = frontmatter.load(BY_ID[name])
+    assert RETIRE_FLAG in post["argument-hint"], name
+    assert RETIRE_SENTENCE[name] in post["description"], name
+    order = re.search(r"\*\*What the argument is\*\*.*?\n\n", post.content, re.S)
+    assert order, f"{name}: no argument order"
+    flat = " ".join(order.group(0).split())
+    assert "`--retire" in flat and "an entry's id alone" in flat, name
+    assert flat.index("`--retire") < flat.index("an entry's id alone"), name
+    bullet = re.search(r"(?m)^- \*\*`--retire[^\n]*(?:\n  [^\n]*)*", post.content)
+    assert bullet, f"{name}: Step 2 has no `--retire` bullet"
+    words = " ".join(bullet.group(0).split())
+    assert "asks no other question" in words, name
+    own, others = RETIRE_REASONS[name]
+    for reason in own:
+        assert f"`{reason}`" in words, f"{name}: --retire names no {reason}"
+    for reason in others:
+        assert f"`{reason}`" not in words, f"{name}: --retire takes another kind's {reason}"
+    assert RETIRE_QUESTION in " ".join(_wait_section(name).split()), name
+
+
+RETAG_FLAG = "--retag <id> <tag>"
+RETAG_QUESTION = 'Retag <id> as [<tag>] and commit it as "Update <id>"?'
+
+
+@pytest.mark.portable
+def test_retag_is_a_flag_on_bug_alone() -> None:
+    """238 (D2): `/sdlc:bug --retag <id> <tag>` is named in the hint and the description, read
+    before a bare id, goes straight to the retag with the tag `idea` or `bug` and a severity
+    asked for, and the WAIT still asks the same question; `/sdlc:idea` has no `--retag`."""
+    post = frontmatter.load(BY_ID["sdlc:bug"])
+    assert RETAG_FLAG in post["argument-hint"]
+    assert f"`{RETAG_FLAG}` retags it straight away" in post["description"]
+    order = re.search(r"\*\*What the argument is\*\*.*?\n\n", post.content, re.S)
+    assert order, "sdlc:bug: no argument order"
+    flat = " ".join(order.group(0).split())
+    assert f"`{RETAG_FLAG}`" in flat
+    assert flat.index(f"`{RETAG_FLAG}`") < flat.index("an entry's id alone")
+    bullet = re.search(r"(?m)^- \*\*`--retag[^\n]*(?:\n  [^\n]*)*", post.content)
+    assert bullet, "sdlc:bug: Step 2 has no `--retag` bullet"
+    words = " ".join(bullet.group(0).split())
+    assert "asks no other question" in words
+    for part in ("`idea`", "`bug`", "`Severity:`", "`severities`", "`[nit]`"):
+        assert part in words, f"--retag names no {part}"
+    assert RETAG_QUESTION in " ".join(_wait_section("sdlc:bug").split())
+    idea = frontmatter.load(BY_ID["sdlc:idea"])
+    assert "--retag" not in idea["argument-hint"] + idea["description"] + idea.content
+
+
 def test_retros_rating_has_no_preview() -> None:
     """210 R10: retro asks two questions in one call; only the approval's yes previews a draft."""
     flat = " ".join(_wait_section("sdlc:retro").split())

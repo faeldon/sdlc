@@ -571,6 +571,12 @@ names it on a `fixes: [<id>]` line in its intent (`/sdlc:intent <id>` writes it)
 it out while the change is open, `sdlc.py ship` deletes it with the fix, and `/sdlc:close` writes
 an `Sdlc-Fixes:` trailer for it on the `Close` commit.
 
+Either skill retires an entry straight away, with no other question, given
+`--retire <id> <reason> [why]`: `/sdlc:idea --retire` for an idea or a nit, `/sdlc:bug --retire`
+for a bug, each taking only its own kind's reasons. `/sdlc:bug --retag <id> <tag>` retags a bug as
+an `idea`, or an idea as a `bug`, the same way, asking only for a new bug's severity; a nit is
+never retagged. A bare id still asks whether to edit (or retag) or retire it.
+
 **Where a change came from.** An intent may say on an `origin:` line where its finding came
 from: `origin: host`, found using what the repo makes in another repo, or `origin: self`, found
 working on this one, a retrospective, a review finding or a nit included. The line names a class,
