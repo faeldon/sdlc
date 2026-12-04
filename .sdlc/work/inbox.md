@@ -807,3 +807,12 @@ factory's counterpart of the idea that ship's re-review after fixes reads the fi
 Theme: factory
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-16] [idea] The landing's question lets the person change the impact
+
+`/sdlc-factory:land` stamps the approver's impact. An approver said `major`, the person judged
+`minor`, and the only way to land it with `minor` was to ship by hand. Let the landing's question
+take a changed impact, as ship's "edit the message" does, recorded as the person's.
+Theme: factory
+Origin: host
+Raised 2026-12-04.
