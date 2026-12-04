@@ -388,7 +388,8 @@ in `/sdlc:status`.
 | `upgrade` | `build` | `factory.py upgrade`, run on your `upgrade to Tier 2` answer | you |
 | `spec` | `plan` or `design` | your yes to the upgraded change's spec | you |
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
-| `done` | `build`, then `test` | nothing: the run hands the change back | terminal |
+| `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in | the next step taken: the loop names it until it runs |
+| `done` | `test` | nothing: the run has handed the change back | terminal |
 | `stop` | `build` | you: fix the cause and rerun, or ship it by hand; a `mend` stop, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies | you; a mend, `AGENT_TIMEOUT` |
 
 ## Decisions that are yours
@@ -819,7 +820,7 @@ so the next change to these defaults can be decided from a window of runs.
 stage allows the step, where `HEAD` was, what verdict each review holds, the arbiter's
 answers, the ledger, the depth the diff calls for, and which step the loop takes next (`build`,
 `gate`, `fix`, `review`, `arbitrate`, `rework`, `decide`, `upgrade`, `spec`, `approve`, `parked`,
-`done` or `stop`, each a row of *The loop's states*); a busy host's park, waited out (`park --wait`)
+`handback`, `done` or `stop`, each a row of *The loop's states*); a busy host's park, waited out (`park --wait`)
 or cleared past its deadline (`park --clear`); a Tier 1 change upgraded to Tier 2 on your answer (`upgrade`, through `sdlc`'s own
 `upgrade`); the gate itself, the base branch's check run on each build and recorded attempt by
 attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --land --build`, into

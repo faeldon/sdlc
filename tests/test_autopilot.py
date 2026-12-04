@@ -1029,6 +1029,20 @@ def test_build_step_runs_only_the_named_commands(tmp_path, capsys, monkeypatch) 
     )
 
 
+def test_a_handback_is_finished_as_done_is(tmp_path, capsys, monkeypatch) -> None:
+    """272: `handback`, a decision in at `stage: build`, is taken as `done` is: `finish()` holds or
+    answers, then sets `stage: test`, and the change lands."""
+    root = _repo(tmp_path)
+    readings = {"keep-drafts": ["build", "gate", {"next": "review", "missing": ["code"]},
+                                "approve", "handback"]}  # fmt: skip
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []], readings)
+    _begin(root, capsys)
+    _loop(root, capsys)
+    assert any(a[:1] == ["stage"] and a[-1] == "test" for _, a in steps.ran("stage")), steps.log
+    state = ap.read_state(root)
+    assert [c["place"] for c in state["changes"].values()] == ["landed"], state["changes"]
+
+
 def _landing_state(near_for: float | None, ready: int = 1, wait: int = 30) -> dict:
     changes = {f"00{i}-r": {"place": "ready"} for i in range(1, ready + 1)}
     if near_for is not None:

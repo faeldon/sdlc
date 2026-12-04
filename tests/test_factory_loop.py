@@ -237,6 +237,20 @@ def test_all_pass_goes_to_the_approver_then_done(tmp_path, capsys) -> None:
     assert (out["next"], out["decision"]) == ("done", "READY")
 
 
+def test_a_decision_at_stage_build_is_handed_back_before_done(tmp_path, capsys) -> None:
+    """272: a readable decision at `stage: build` reads `handback`, the move to `stage: test` a
+    step the loop names; once `stage test` has run, `done`. `verdicts` never moves the stage."""
+    root = _change(tmp_path, stage="build")
+    _round(root, 1)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decision.md").write_text("DECISION: READY\n\nAll pass.\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["decision"], out["round"]) == ("handback", "READY", None), out
+    assert "stage: build" in (folder / "intent.md").read_text(encoding="utf-8")
+    _run(capsys, factory.cmd_stage, root, "008", "test")
+    assert _verdicts(root, capsys)["next"] == "done"
+
+
 def test_a_reply_without_a_verdict_stops_the_run(tmp_path, capsys) -> None:
     root = _change(tmp_path)
     _round(root, 1)

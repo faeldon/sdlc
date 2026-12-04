@@ -5955,7 +5955,7 @@ WAYS_WHY = {
 # `run_state.py` gives `out["next"]` and holds it to this list and the table.
 STEPS = (
     "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "move",
-    "upgrade", "spec", "parked", "done", "stop",
+    "upgrade", "spec", "parked", "handback", "done", "stop",
 )  # fmt: skip
 # The run's own token counts, as `runs/costs.jsonl` names them, from the result's `usage`.
 USAGE_FIELDS = {

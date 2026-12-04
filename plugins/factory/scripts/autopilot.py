@@ -736,8 +736,9 @@ def change_step(main: Path, name: str, mine: dict) -> dict:
 
 def build_step(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
     """A building change's step (R14): `decisions` and `verdicts`, then the commands its `next`
-    names in `AUTOPILOT_STEPS`; a `decide` answered as autopilot (R17), a `done` finished at
-    `stage: test` (or held, R19), and `stop`, `upgrade`, `spec` or `move` held (R18; 241 R15)."""
+    names in `AUTOPILOT_STEPS`; a `decide` answered as autopilot (R17), a `handback` or `done`
+    finished at `stage: test` (or held, R19), and `stop`, `upgrade`, `spec` or `move` held (R18;
+    241 R15)."""
     read = run_all(main, commands("read", num=num, head=mine["head"]), tree)
     reading = (read[-1]["out"] or {}) if len(read) == 2 else {}
     if not reading.get("next"):
@@ -762,7 +763,7 @@ def build_step(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
         }
     if nxt == "decide":
         return {**out, **answer_calls(main, name, tree, num, reading.get("pending") or [], True)}
-    if nxt == "done":
+    if nxt in ("handback", "done"):
         return {**out, **finish(main, name, mine, tree, num)}
     if nxt == "review":
         argvs = commands("review", num=num, roles=reading.get("missing"))
@@ -1408,7 +1409,9 @@ def apply_change(main: Path, state: dict, name: str, got: dict) -> None:
     if reading:
         key = [reading.get("next"), reading.get("round"), reading.get("built"),
                reading.get("decision")]  # fmt: skip
-        if reading.get("next") not in ("decide", "done", "parked") and key == mine.get("last"):
+        if reading.get("next") not in ("decide", "handback", "done", "parked") and key == mine.get(
+            "last"
+        ):
             got = {**got, "hold": f"verdicts named {reading['next']} twice with nothing changed"}
         mine["last"] = key
         if near({"reading": reading}):

@@ -1719,7 +1719,7 @@ def test_what_runs_the_change_shows_its_evidence_and_never_runs_checks() -> None
         assert "exactly as you ran it" in " ".join(prompt.split()), "244 R12"
     assert "- PREEXISTING:" in behaviour and "never raise a settled point again" in behaviour
     build = frontmatter.load(BY_ID["sdlc-factory:build"]).content
-    stop = " ".join(build.split("**`stop`**")[1].split("3. **Hand it back.**")[0].split())
+    stop = " ".join(build.split("**`stop`**")[1].split("## Step 4")[0].split())
     assert "is the one kind this run can mend itself,** once" in stop
     assert "a missing `## Evidence`" in stop and "a reviewer's verdict lines that disagree" in stop
     assert "Never write the evidence or the verdict yourself" in stop, (
@@ -2365,6 +2365,10 @@ def test_the_build_skill_handles_every_step_verdicts_names() -> None:
     skill = (FACTORY / "skills" / "build" / "SKILL.md").read_text(encoding="utf-8")
     missing = sorted(s for s in steps if f"- **`{s}`**" not in skill)
     assert missing == [], f"steps verdicts names with no bullet in the build skill: {missing}"
+    # 272: the hand-back is a step the loop names, its one command the move to `stage: test`.
+    handback = skill.split("- **`handback`**", 1)[1].split("- **`", 1)[0]
+    assert "scripts/factory.py stage <NNN> test" in handback, handback
+    assert "3. **Hand it back.**" not in skill, "the hand-back is the loop's step, not a line"
 
 
 def test_every_place_that_takes_a_nit_in_names_the_marker() -> None:

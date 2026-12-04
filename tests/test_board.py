@@ -883,6 +883,15 @@ def test_the_step_record_drops_an_empty_untestable_answer() -> None:
 
 
 @pytest.mark.portable
+def test_a_handback_step_fills_the_track(repo) -> None:
+    """272: a reading that named `handback` (the decision in, the change still at `stage: build`)
+    is every step done, as `done` is: only the move to `stage: test` is owed."""
+    folder = _run_at(repo, "handback", None)
+    _write(folder / "decision.md", "DECISION: READY\n\nAll pass.\n")
+    assert _states(_cards(repo)["016-draft-tags"]) == ["done"] * 6
+
+
+@pytest.mark.portable
 def test_a_decision_or_a_stop_overrides_the_record(repo) -> None:
     """R4: a valid decision is every step done, at the stage it belongs to (098); a stop shown
     has no track at all."""

@@ -71,8 +71,9 @@ GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 # A factory card's step track: the six positions of a round, and where each step the record names
 # sits on it (`fix` is the gate, fixing; `parked` the gate, waiting on a host resource; a step
 # from before the verifier became the arbiter is read as its name now, `factory_records.RENAMED`).
-# A pause (`factory_records.PAUSES`, `factory.py`'s) keeps the position it paused at; `done` is
-# past them all. An estimate never fills its bar past `CAP` while the step runs.
+# A pause (`factory_records.PAUSES`, `factory.py`'s) keeps the position it paused at; `done`, and
+# `handback`, the decision in and only the move to `stage: test` owed, are past them all. An
+# estimate never fills its bar past `CAP` while the step runs.
 TRACK = ("build", "gate", "review", "arbitrate", "rework", "approve")
 AT = {
     "build": 0, "gate": 1, "fix": 1, "parked": 1, "review": 2, "arbitrate": 3, "rework": 4,
@@ -556,7 +557,7 @@ def _progress(
     paused = step in sdlc.factory_records.PAUSES
     after = renamed.get(rec.get("after") or "", rec.get("after") or "")
     at = AT.get(after) if paused else AT.get(step)
-    if step == "done":
+    if step in ("handback", "done"):
         at = len(TRACK)
     if at is None:
         return None

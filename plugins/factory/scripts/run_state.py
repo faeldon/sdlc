@@ -274,6 +274,10 @@ def loop_state(
         out["next"], out["round"] = "spec", upgrade["round"]
         spec = folder / "spec.md"
         out["written"] = spec.is_file() and not factory._scaffold(spec.read_text(encoding="utf-8"))
+    elif decision and stage == "build":
+        # The move to `stage: test` is a step the loop names (272), never one to remember; only
+        # `stage` writes it, so a change still at `build` reads `handback` until it has run.
+        out["next"] = "handback"
     elif decision:
         out["next"] = "done"
     elif restart and restart["round"] > built:

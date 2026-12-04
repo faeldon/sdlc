@@ -604,7 +604,15 @@ the next step for that change. A `problem` is a stop, reported for that change a
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task approve
      ```
 
-   - **`done`**: the decision is in and readable. Go to step 3.
+   - **`handback`**: the decision is in and readable, and the change is still at `stage: build`.
+     Hand it back, then ask the script again (step 2), which names `done` once the move is made:
+
+     ```bash
+     uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py stage <NNN> test
+     ```
+
+     A refusal is a stop for the change, reported; it stays at `stage: build`.
+   - **`done`**: the change is handed back, at `stage: test`. Go to Step 4.
    - **`stop`**: report its `problems` for the change, and leave it. It stays at `stage: build`,
      and the other changes run on. A reviewer reply with no verdict the script reads, a decision
      with none, a third red gate in a round, or `HEAD` moving (an agent committed) is a stop:
@@ -637,11 +645,6 @@ the next step for that change. A `problem` is a stop, reported for that change a
      sentence, which the board and `/sdlc:status` show the person. Name that sentence in your
      report. Never write, edit or delete `runs/stopped.md` yourself: only a reading that finds the
      cause gone removes it, when the person reruns `/sdlc-factory:build NNN`.
-3. **Hand it back.**
-
-   ```bash
-   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py stage <NNN> test
-   ```
 
 ## Step 4 — Report it ready to land
 
