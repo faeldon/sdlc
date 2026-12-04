@@ -1,9 +1,0 @@
-VERDICT: CHANGES
-
-- CHANGE: [context] docs/REFERENCE.md:715-717: the list of `status` Needs-you stop texts is now incomplete. The diff adds two ways to `FACTORY_STOP_NEEDS` in `scripts/sdlc.py`: `reask`, worded `stopped: rerun to ask an agent afresh`, and `hand`, worded `stopped: ship it by hand`. Add both after `stopped: rerun to ask an agent again`. Say that `again` is a mend whose reply still has to be read, and that `afresh` is the rerun whose yes starts one fresh paid session of the role. The same line says "ship it by hand or rerun" for every stop. Add that once a role's reask is used too, the only way on is `ship`.
-- CHANGE: [context] docs/REFERENCE.md:698-701: `mending` is described only for a `mend` stop. The diff also shows `reask`'s fresh session as `mending` (`MENDING_WAYS`, which `agent --task reask` and `--task land-reask` record as a `mend` step). Edit to "A `mend` or `reask` stop its supervisor is answering (`agent --task mend` or `--task reask` has recorded it…)". Also reword the `→ the factory is mending the <role>` line, or say it applies to either.
-
-## Notes
-- NIT: docs/REFERENCE.md:1501: {docs S low} It lists the `purpose` values for cost rows. I did not check whether a reask row is written as `mend` or as a new `reask`. If it is a new value, add it to this list and to the factory README's `purpose:` line at 514. If the reask is written as `mend`, that is fine.
-- Done well: the README's stop-way table row, the `runs/stopped.md` listing and the AGENTS.md paragraph all cover `reask` and `hand`. The AGENTS.md sentence about autopilot never reasking is a clear invariant.
-- Read: AGENTS.md, README.md, docs/CONTRIBUTING.md, docs/REFERENCE.md and the factory README, plus the diff of `sdlc.py` and the factory README. I did not read the full `factory.py` diff. I grepped it for `reask` and for the stop-way wording in `STOPPED_RE` and the NEXT text.

@@ -618,15 +618,6 @@ Left undone by 256-land-step-placeholders, carried forward when it landed: pre-e
 See .sdlc/work/256-land-step-placeholders/notes.md in its commit.
 Raised 2026-12-04.
 
-## [2026-12-04-42] [bug] A stop whose one mend is spent tells the person to rerun the build, which reads the same reply and stops again
-
-When a role's one mend has been used and its reply still fails the evidence check, `verdicts` names the stop's way `rerun`, and `runs/stopped.md` and the board say to "fix its cause, then /sdlc-factory:build NNN". A rerun reads the same reply file and stops on the same problems, so `rerun` can never move the run on. The only ways forward are to ship by hand or to edit a record no one should edit. This happened twice in a host: one change was shipped by hand, and another is stuck now. The same dead end ejected 254-stopped-run-assumed-decisions from a landing train on 2026-12-04, where the stop's way-on was to leave the change out. Fix: when the stop is an unreadable reply after its mend, name the way `ship` (or a new `reask`). Or let a rerun start a fresh session of that role for that round, once, writing over the reply, so that "rerun" means something.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
-Theme: factory
-Origin: host
-
 ## [2026-12-04-43] [bug] Autopilot leaves a held change at stage: build when its run ends
 
 Autopilot holds a change that touches the code it runs or a guarded path (`hold_causes()`, `plugins/factory/scripts/autopilot.py`), but leaves it at `stage: build` even once its `decision.md` reads READY. When the run ends, nothing hands it back to `stage: test`, so `/sdlc-factory:land`'s `land-check` (which takes only `stage: test` changes) never sees it, and `status` lists it under Building. On 2026-12-04, run 20261204T074031Z held 250, 251 and 252, each with a READY decision and `verdicts` reading `done`; the landing couldn't take them until the supervisor ran `factory.py stage <NNN> test` by hand for each. Fix: when autopilot holds a change whose `verdicts` reads `done`, hand it back to `stage: test` (as a supervisor's Step 3 does), so the held change is ready to land; or have the run's end do it for every held change.
