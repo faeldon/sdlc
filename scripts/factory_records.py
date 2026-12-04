@@ -6,7 +6,7 @@ sessions) and parses them with copies of `factory.py`'s own parsing. Every such 
 lives here, and nothing else in core opens one of those files its own way or spells its name
 (`tests/test_modules.py`, which also pins the copies). `status`, the hand gate and `vet` read
 through it in `sdlc.py`, and the board, close's measure step and the retrospective's `autonomy`
-through `sdlc`'s binding, as `sdlc.factory_records.<name>`.
+and `spec` through `sdlc`'s binding, as `sdlc.factory_records.<name>`.
 
 What moves here: a constant, regex or path copied from `factory.py`, under the name `factory.py`
 gives it, so one test pins every name the two share (`test_every_shared_name_is_the_factorys`);
@@ -45,6 +45,11 @@ DECISION_FILE = "decision.md"
 LEDGER_FILE = "decisions.md"
 # An escalated decision a restart kept, `decision-<n>.md` beside the current one: a past escalation.
 ARCHIVE_RE = re.compile(r"^decision-(\d+)\.md$")
+# A restart's record, `build/round-<R>.restart.md`: its first line names the archive it kept.
+RESTART_RE = re.compile(r"^RESTART: (decision-(\d+)\.md)\s*$")
+# The person's words for a revised spec draft, in `decisions.md`: `R<k>` ids of their own, never a
+# requirement's.
+REVISION_RE = re.compile(r"^- \[x\] (R\d+) \(person, revise\): (.+?)\s*$")
 # The mends `agent` filed: `<role> <round>` for a build's, `<role> land-<n>` for a landing's.
 MENDED = Path("runs") / "mended"
 BUILDER_SESSIONS = Path("runs") / "builder.sessions"
@@ -821,6 +826,83 @@ def autonomy_counts(show, listing) -> dict | None:
     return {
         "escalations": escalations, "unread": unread, "blocking": blocking,
         "defaults": defaults, "looks": looks, "mends": mends,
+    }  # fmt: skip
+
+
+def reconsider_section(text: str) -> str | None:
+    """A decision's `## Reconsider the approach` section, its heading and lines up to the next
+    `## ` heading, word for word; None when it has none. A copy of `factory.py`'s, pinned."""
+    lines = text.splitlines()
+    if RECONSIDER not in [line.strip() for line in lines]:
+        return None
+    start = [line.strip() for line in lines].index(RECONSIDER)
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[start:end]).rstrip()
+
+
+def spec_counts(show, listing) -> dict | None:
+    """What a run left about its spec, for the `Sdlc-Spec` line (240): `draft`, the approved
+    `SPEC_DRAFT`'s text or None; `writer`, whether a draft or a spec-writer session
+    (`SPEC_SESSIONS`) exists; `models`, the distinct, sorted models of the `COSTS` rows whose role
+    is `spec-writer`; `revisions`, the `REVISION_RE` lines in the ledger with a draft (0 for none),
+    else None; `untestable`, the distinct `UNTESTABLE_RE` entries across every builder report
+    (`build/round-<N>.md`), as a sorted list of their leading `R<n>` ids, or their whole text where
+    they have none; `decisions`, the current decision and each archive (`ARCHIVE_RE`), each
+    `{rel, escalate, said}`, `said` its `reasons()` text and its `reconsider_section()`, and a file
+    `opening()` can't read never escalating; and `restarts`, the archive each restart record
+    names (`RESTART_RE`). None when the folder holds no draft, spec-writer session or decision.
+    Never raises: a read that fails reads as no file."""
+
+    def read(rel: str) -> str | None:
+        try:
+            text = show(rel)
+        except Exception:
+            return None
+        return text if isinstance(text, str) else None
+
+    def paths(rel: str) -> list[str]:
+        try:
+            return str(listing(rel) or "").splitlines()
+        except Exception:
+            return []
+
+    draft, decision = read(SPEC_DRAFT.as_posix()), read(DECISION_FILE)
+    writer = draft is not None or read(SPEC_SESSIONS.as_posix()) is not None
+    if not writer and decision is None:
+        return None
+    models = set()
+    for row in _json_rows(read(COSTS.as_posix()) or ""):
+        if row.get("role") == "spec-writer" and isinstance(row.get("model"), str):
+            models.add(row["model"])
+    ledger = (read(LEDGER_FILE) or "").splitlines()
+    revisions = sum(1 for line in ledger if REVISION_RE.match(line)) if draft is not None else None
+    untestable: set[str] = set()
+    restarts: list[str] = []
+    for path in sorted(paths("build")):
+        name = path.split("/")[-1]
+        if re.fullmatch(r"round-\d+\.md", name):
+            for m in filter(None, map(UNTESTABLE_RE.match, (read(path) or "").splitlines())):
+                ident = re.match(r"R\d+(?![\w-])", m.group(1))
+                untestable.add(ident.group(0) if ident else m.group(1))
+        elif re.fullmatch(r"round-\d+\.restart\.md", name):
+            lines = (read(path) or "").splitlines()
+            if lines and (m := RESTART_RE.match(lines[0])):
+                restarts.append(m.group(1))
+    archives = sorted(p for p in paths("") if "/" not in p and ARCHIVE_RE.match(p))
+    decisions = []
+    for rel in ([DECISION_FILE] if decision is not None else []) + archives:
+        text = decision if rel == DECISION_FILE else read(rel) or ""
+        answer = opening(text.splitlines(), DECISION_RE)
+        said = [r["text"] for r in reasons(text.splitlines())]
+        said.append(reconsider_section(text) or "")
+        decisions.append({
+            "rel": rel,
+            "escalate": bool(answer) and answer[1].group(1) == "ESCALATE",
+            "said": "\n".join(said).strip(),
+        })  # fmt: skip
+    return {
+        "draft": draft, "writer": writer, "models": sorted(models), "revisions": revisions,
+        "untestable": sorted(untestable), "decisions": decisions, "restarts": restarts,
     }  # fmt: skip
 
 

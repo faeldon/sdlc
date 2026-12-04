@@ -2826,3 +2826,87 @@ def test_close_output_is_unchanged(tmp_path, gh, capsys, monkeypatch, east, scen
     hour when the local day is ahead of UTC's, so it reads the same at any hour."""
     runs = _close_scenario(scenario, tmp_path, capsys, monkeypatch)
     assert runs == json.loads(CLOSE_OUTPUT.read_text(encoding="utf-8"))[scenario]
+
+
+# ---------------------------------------------------------------- where specs fail (240)
+
+SPEC = (
+    "# 001 — The thing · spec\n\n> What it does.\n\n## Requirements\n\nR1. One holds.\n\n"
+    "R2. Two holds.\n\n## Design\n\nPlain.\n"
+)
+PLAN = "# 001 — The thing · plan\n\n> How.\n\n## Work order\n\n1. Build it.\n"
+
+
+def _tier2_shipped(root: Path, files: dict[str, str] | None = None) -> str:
+    """A Tier 2 change, its spec and plan written, `files` beside them, shipped and committed in
+    its worktree; its name."""
+    folder = _open(root)
+    intent = folder / "intent.md"
+    text = intent.read_text().replace("impact:\n", "impact: none\n", 1)
+    head = text.split("\n---\n", 1)[0]
+    body = "# 001 — The thing\n\n## Problem\n\nIt's gone.\n\n## Outcome\n\nIt's back.\n"
+    text = f"{head}\n---\n\n{body}"
+    intent.write_text(text.replace("tier: 1\n", "tier: 2\n", 1), encoding="utf-8")
+    for rel, body in {"spec.md": SPEC, "plan.md": PLAN, **(files or {})}.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(body, encoding="utf-8")
+    assert sdlc.cmd_ship(root, folder.name.split("-")[0]) == 0
+    tree = sdlc.checkout_of(folder)
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", f"ship {folder.name}")
+    return folder.name
+
+
+def test_close_writes_the_spec_line(tmp_path, gh, capsys, monkeypatch) -> None:
+    """240 R5: a Tier 2 change's `Close` carries `Sdlc-Spec` after `Sdlc-Runtime`, measured
+    from history alone; a Tier 1's and a dropped change's carry none."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    root = _repo(tmp_path)
+    drifted = SPEC.replace("R2. Two holds.", "R2. Two holds, and more.")
+    files = {
+        **FACTORY_FILES,
+        "runs/spec-draft.md": drifted,
+        "runs/costs.jsonl": '{"session": "s", "role": "spec-writer", "model": "model-s"}\n',
+    }
+    name = _tier2_shipped(root, files)
+    code, out = _close(root, capsys, "001")
+    assert code == 0 and not _on_main(root, name), out
+    body = _git(root, "log", "-1", "--format=%B", "main")
+    lines = [ln for ln in body.splitlines() if ln.startswith("Sdlc-")]
+    at = lines.index(
+        "Sdlc-Spec: requirements=2 model=model-s revisions=0 drift=2 drift_reqs=1 drift_ids=R2 "
+        "untestable=0 escalations=0 escalations_cited=0 restarts=0 restarts_cited=0"
+    )
+    assert lines[at - 1].startswith("Sdlc-Runtime:") and "spec=failed" not in body
+
+    _shipped(root, slug="other")
+    code, out = _close(root, capsys, "002")
+    assert code == 0, out
+    assert "Sdlc-Spec" not in _git(root, "log", "-1", "--format=%B", "main"), "a Tier 1"
+
+    folder = _open(root, "gone")
+    intent = folder / "intent.md"
+    text = intent.read_text().replace("tier: 1\n", "tier: 2\n", 1)
+    intent.write_text(text + "\n## Dropped\n\nNo longer wanted.\n", encoding="utf-8")
+    (folder / "spec.md").write_text(SPEC, encoding="utf-8")
+    assert sdlc.cmd_drop(sdlc.checkout_of(folder), None) == 0
+    code, out = _close(root, capsys, "003")
+    assert code == 0 and out["kind"] == "dropped", out
+    assert "Sdlc-Spec" not in _git(root, "log", "-1", "--format=%B", "main"), "a dropped change"
+
+
+def test_a_spec_line_that_fails_never_stops_close(tmp_path, gh, capsys, monkeypatch) -> None:
+    """240 R5: a raise costs the line alone, and the coverage says `spec=failed`."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    root = _repo(tmp_path)
+    name = _tier2_shipped(root, FACTORY_FILES)
+
+    def broken(*_):
+        raise RuntimeError("a record shape nobody planned for")
+
+    monkeypatch.setattr(sdlc.factory_records, "spec_counts", broken)
+    code, out = _close(root, capsys, "001")
+    assert code == 0 and not _on_main(root, name), out
+    body = _git(root, "log", "-1", "--format=%B", "main")
+    assert "Sdlc-Spec" not in body and "Sdlc-Runtime:" in body
+    assert sdlc.metrics.parse_trailers(body)["coverage"].endswith(" spec=failed")

@@ -515,6 +515,8 @@ RECORD_NAMES = {
     "capped_park",
     # 233: a mend under way, on the step record.
     "ROLE_RE", "mending",
+    # 240: what a run left about its spec.
+    "REVISION_RE", "RESTART_RE", "reconsider_section", "spec_counts",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -734,6 +736,24 @@ def test_every_shared_name_is_the_factorys() -> None:
         name for name in shared if _shape(getattr(records, name)) != _shape(getattr(factory, name))
     )
     assert not drift, f"these differ from factory.py's: {drift}"
+
+
+# Decisions as an approver writes them: one with the section, one without, and one where the
+# section is followed by another `## ` heading.
+DECISIONS = [
+    "DECISION: ESCALATE\n\n- ESCALATED: gate: R7 is untestable\n\n## Reconsider the approach\n\n"
+    "R7 needs a person.\n  Split it.\n",
+    "DECISION: READY\n\nThe build holds.\n",
+    "DECISION: ESCALATE\n\n  ## Reconsider the approach  \nDrop R3.\n\n## Notes\n\nR9 too.\n",
+]
+
+
+@pytest.mark.parametrize("text", DECISIONS)
+def test_reconsider_section_is_the_factorys(text) -> None:
+    """240 R1: core's `reconsider_section()` is a copy of `factory.py`'s, giving the same text."""
+    records = _load("factory_records_reconsider", RECORDS_PY)
+    factory = _load("factory_reconsider_theirs", FACTORY_PY)
+    assert records.reconsider_section(text) == factory.reconsider_section(text)
 
 
 # Gate records as `sdlc.py gate` and `factory.py gate` write them, and the fields both readers

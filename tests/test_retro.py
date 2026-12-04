@@ -487,6 +487,8 @@ def test_retro_prints_each_change_s_numbers_only_when_asked(tmp_path: Path, caps
     full["cost"].pop("changes")  # 174 R7: each change's own cost
     assert "changes" not in lean["pipeline"] and "changes" in full["pipeline"]
     full["pipeline"].pop("changes")  # 175 R11: each change's own pipeline figures
+    assert "changes" not in lean["spec"] and "changes" in full["spec"]
+    full["spec"].pop("changes")  # 240 R9: each change's own spec figures
     assert full == lean, "the summaries, dropped_cost and bugs are the same either way"
 
 
@@ -3307,6 +3309,152 @@ def test_autonomy_counts_tell_a_landing_mend_from_a_build_mend() -> None:
     assert sdlc.factory_records.autonomy_counts(*_run(files))["mends"] == {"build": 2, "landing": 1}
     plain = sdlc.factory_records.autonomy_counts(*_run({"decision.md": READY}))
     assert plain["mends"] == {"build": 0, "landing": 0}
+
+
+# ---------------------------------------------------------------- where specs fail (240)
+
+SPEC_DRAFT = "# Spec\n\n## Requirements\n\nR1. One.\n\nR7. A paid eval run passes.\n"
+ESCALATE_R7 = (
+    "DECISION: ESCALATE\n\n- ESCALATED: gate: R7 has no test the repo can run\n"
+    "- ESCALATED: D2: the retention call\n"
+)
+ESCALATE_AGAIN = (
+    "DECISION: ESCALATE\n\n- ESCALATED: look: the screenshot\n\n## Reconsider the approach\n\n"
+    "R7 needs a person; rewrite it.\n"
+)
+SPEC_RUN = {
+    "decision.md": ESCALATE_AGAIN,
+    "decision-1.md": ESCALATE_R7,
+    "decisions.md": (
+        "# Decisions\n\n- [x] R1 (person, revise): split R2\n"
+        "- [x] R2 (person, revise): name the model\n"
+        "- [x] R3 (person, restart): start over\n"
+    ),
+    "runs/spec-draft.md": SPEC_DRAFT,
+    "runs/spec-writer.sessions": "s1\n",
+    "runs/costs.jsonl": (
+        '{"session": "s1", "role": "spec-writer", "model": "model-s"}\n'
+        '{"session": "b1", "role": "builder", "model": "model-b"}\nnot json\n'
+    ),
+    "build/round-1.md": "Built.\n\n- UNTESTABLE: R7: needs a paid eval run\n",
+    "build/round-1.gate.md": "- UNTESTABLE: R9: never a builder report\n",
+    "build/round-3.md": "Built again.\n- UNTESTABLE: R7: still a paid run\n- UNTESTABLE: none\n",
+    "build/round-3.restart.md": "RESTART: decision-1.md\n",
+}
+
+
+def test_spec_counts_reads_a_runs_records() -> None:
+    """240 R3: what a run left about its spec, every field from the caller's reads; None for a
+    folder with no draft, spec-writer session or decision."""
+    fr = sdlc.factory_records
+    assert fr.spec_counts(*_run({"intent.md": "# 001\n", "spec.md": "# Spec\n"})) is None
+    counts = fr.spec_counts(*_run(SPEC_RUN))
+    assert counts["draft"] == SPEC_DRAFT and counts["writer"] is True
+    assert counts["models"] == ["model-s"]
+    assert counts["revisions"] == 2
+    assert counts["untestable"] == ["R7"], "two runs naming R7 are one requirement"
+    assert counts["restarts"] == ["decision-1.md"]
+    assert [(d["rel"], d["escalate"]) for d in counts["decisions"]] == [
+        ("decision.md", True), ("decision-1.md", True)
+    ]  # fmt: skip
+    current, archived = (d["said"] for d in counts["decisions"])
+    assert "the screenshot" in current and "R7 needs a person" in current
+    assert "R7 has no test" in archived and "retention" not in archived, "a D<n> line isn't said"
+    hand = fr.spec_counts(*_run({"decision.md": "nothing to read\n"}))
+    assert hand["draft"] is None and hand["writer"] is False and hand["models"] == []
+    assert hand["revisions"] is None and hand["decisions"][0]["escalate"] is False
+    assert fr.spec_counts(lambda rel: 1 / 0, lambda rel: "") is None, "never raises"
+
+
+def test_history_gives_what_close_would_have(tmp_path: Path, monkeypatch) -> None:
+    """240 R8: a change closed with no `Sdlc-Spec` has its figures worked out from its own commit,
+    equal to the line close writes for it from its branch; one with the line is read from it."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    root = _repo(tmp_path)
+    spec = SPEC_DRAFT.replace("R1. One.", "R1. One, and more.")
+    files = {**SPEC_RUN, "spec.md": spec}
+    _factory(root, "001-keep-one-draft", files)
+    own = _git(root, "rev-parse", "HEAD^")
+    _git(root, "branch", "001-keep-one-draft", own)
+    _, lines = sdlc.closing.measure_change(root, "001-keep-one-draft", sdlc.load_config(root)[0])
+    [line] = [ln for ln in lines if ln.startswith("Sdlc-Spec:")]
+    _git(root, "branch", "-D", "001-keep-one-draft")
+    closed = sdlc.metrics.parse_trailers(line)["spec"]
+    assert closed["drift"] == 2 and closed["escalations_cited"] == 2, closed
+    _factory(root, "002-draft-titles", files, trailers=(line,))
+    rows = sdlc.retro.spec_view(root, sdlc.closed_changes(root, None, "main"))["changes"]
+    assert rows == [
+        {"name": "001-keep-one-draft", "source": "history", **closed},
+        {"name": "002-draft-titles", "source": "trailer", **closed},
+    ]  # fmt: skip
+
+
+def _spec_trailer(**fields) -> str:
+    return "Sdlc-Spec: " + " ".join(f"{k}={v}" for k, v in fields.items())
+
+
+FAILED_EVERYWHERE = {
+    "requirements": 12, "model": "model-a", "revisions": 0, "drift": 6, "drift_reqs": 1,
+    "drift_ids": "R2", "untestable": 1, "escalations": 2, "escalations_cited": 1, "restarts": 1,
+    "restarts_cited": 1,
+}  # fmt: skip
+REVISED_ONLY = {
+    **FAILED_EVERYWHERE, "requirements": 3, "revisions": 1, "drift": 0, "drift_reqs": 0,
+    "untestable": 0, "escalations": 0, "escalations_cited": 0, "restarts": 0, "restarts_cited": 0,
+}  # fmt: skip
+REVISED_ONLY.pop("drift_ids")
+
+
+def _spec_window(root: Path) -> None:
+    _close(root, "001-keep-one-draft", tier=2, trailers=(_spec_trailer(**REVISED_ONLY),))
+    _close(root, "002-draft-titles", tier=2, trailers=(_spec_trailer(**FAILED_EVERYWHERE),))
+    _close(root, "003-draft-dates", tier=2,
+           trailers=(_spec_trailer(requirements=4, model="hand"),))  # fmt: skip
+    _close(root, "004-draft-tags", tier=1)
+    _close(root, "005-draft-notes", tier=2)
+
+
+def test_spec_figures_by_group(tmp_path: Path) -> None:
+    """240 R9: each group's `n` and each figure's own `n`, a share or median null where that `n`
+    is 0; `where` by point; the change with no spec under `missing_because`; a Tier 1 nowhere."""
+    root = _repo(tmp_path)
+    _spec_window(root)
+    view = _retro(root)["spec"]
+    assert (view["n"], view["from_history"]) == (3, 0)
+    assert view["missing_because"] == {"no spec.md": 1}
+    assert view["where"] == {"at_yes": 1, "in_build": 1, "after_yes": 1, "n": 3}
+    model = view["by_model"]["model-a"]
+    assert model["n"] == 2
+    for figure in ("revised", "drifted", "untestable", "escalated", "restarted"):
+        assert model[figure] == {"share": 0.5, "n": 2}, figure
+    assert model["drift_median"] == {"median": 3, "n": 2}
+    hand = view["by_model"]["hand"]
+    assert hand["n"] == 1 and hand["revised"] == {"share": None, "n": 0}
+    assert hand["drift_median"] == {"median": None, "n": 0}
+    band = view["by_band"]["1-5"]
+    assert band["n"] == 2 and band["revised"] == {"share": 1.0, "n": 1}
+    assert view["by_band"]["11-20"]["n"] == 1 and set(view["by_band"]) == {"1-5", "11-20"}
+    assert view["by_tier"]["2"]["n"] == 3 and set(view["by_tier"]) == {"2"}
+    assert [r["name"] for r in view["changes"]] == [
+        "001-keep-one-draft", "002-draft-titles", "003-draft-dates"
+    ]  # fmt: skip
+    lean = sdlc.retro._lean_out(_retro(root), metrics=False)["spec"]
+    assert "changes" not in lean and lean["by_model"] == view["by_model"]
+
+
+def test_the_report_shows_spec_figures(tmp_path: Path) -> None:
+    """240 R10: Quality has the Specs paragraph with its tables and coverage; with no Tier 2
+    change closed, it says so."""
+    root = _repo(tmp_path)
+    _spec_window(root)
+    quality = _part(_report(root), "Quality")
+    assert "Specs:" in quality and "| Model |" in quality and "| Requirements |" in quality
+    assert "3 Tier 2 changes, 0 of them from history; 1 missing (no spec.md: 1)" in quality
+    none = tmp_path / "none"
+    none.mkdir()
+    root = _repo(none)
+    _close(root, "001-keep-one-draft")
+    assert "Not measured: no Tier 2 change closed" in _part(_report(root), "Quality")
 
 
 def _factory(root: Path, name: str, files: dict[str, str], **kw) -> None:

@@ -1439,6 +1439,18 @@ and `per_change`. `looks`: `seen` (answered `seen`), `checked` (any other answer
 overturned, and it is in `unmeasured`, as a factory stop that cleared with nothing changed is. The
 report's *Autonomy* section shows each, with its `n`.
 
+Its `spec` is where the window's Tier 2 specs failed: each closed Tier 2 change's `Sdlc-Spec`
+(`source: trailer`), or, for a change closed before the line, the same figures worked out from its
+own commit by close's own reading (`source: history`). A change whose commit holds no `spec.md` is
+counted under `missing_because`, never as a 0. `n` and `from_history` say what it rests on.
+`where` counts the changes that failed `at_yes` (revised), `in_build` (an untestable requirement,
+or an escalation or restart citing one) and `after_yes` (drifted). `by_tier`, `by_band` (by
+requirement count: `0`, `1-5`, `6-10`, `11-20`, `21+`) and `by_model` each give a group's `n`, and
+`revised`, `drifted`, `untestable`, `escalated` and `restarted` as a share with its own `n`, the
+changes in the group that recorded that field, and `drift_median`; each is null when its `n` is 0.
+Each change's own row, `changes`, is printed only with `--metrics`. The report's *Quality* section
+shows it as *Specs*.
+
 Its `cost` is what the window's factory runs cost, read from each closed change's own commit and
 each dropped change's tip (`runs/costs.jsonl`, and `runs/ejections.jsonl`, which a landing train
 writes in each change it puts back). Every row a factory run writes names what it was for, its
@@ -1754,7 +1766,8 @@ the arbiter `dropped`; a run from before that has no `dropped`, read as unknown;
 `gate_fail`, the red attempts of the factory's script gate, which runs `[commands] check` from the
 base branch's `.sdlc/config.toml` on each build before its review and on every change a landing
 gates, absent for a run with no gate
-file and read as unknown). Exploration you
+file and read as unknown). The spec edits are read from the session transcripts, so a spec that a
+factory agent or a landing fixed counts none there; `Sdlc-Spec` measures that from git. Exploration you
 mean to throw
 away goes under `stage: spike`, which owes no artifact; its cost is reported apart as
 `Sdlc-Spike`, never as rework.
@@ -1800,6 +1813,25 @@ part that isn't known is left out, never empty: without transcripts the line is 
 When building it fails, the line is left out and `Sdlc-Coverage` gains ` runtime=failed`; the
 close still lands. A `Close` commit without it was closed before it was recorded: unrecorded,
 never unchanged.
+
+Where a Tier 2 spec failed goes on the line after it, on each Tier 2 change's `Close` commit (never
+a dropped one's): `Sdlc-Spec: requirements=<n> model=<m> revisions=<n> drift=<lines>
+drift_reqs=<n> drift_ids=R<a>,R<b> untestable=<n> escalations=<n> escalations_cited=<n>
+restarts=<n> restarts_cited=<n>`, read from the change's branch alone, so a change measured from
+history gets it too. `requirements` counts the `R<n>.` items of `spec.md`'s `## Requirements`
+(its top-level `<n>.` items when it has none). `model` is the spec-writer's, from its
+`runs/costs.jsonl` rows (`,`-joined when it ran on several), `unknown` for a run that recorded
+none, and `hand` for a spec written with `/sdlc:spec`, which gets `requirements` and `model` alone.
+`revisions` is the person's `(person, revise)` lines before the draft's yes. `drift` is the lines
+added and removed between the approved `runs/spec-draft.md` and the landed `spec.md`, and
+`drift_reqs` the requirements added, removed or reworded, named in `drift_ids`. `untestable` is the
+distinct requirements the builder reports marked `UNTESTABLE`; `escalations` the run's
+`DECISION: ESCALATE`s, current and archived, and `escalations_cited` those whose reasons or
+*Reconsider the approach* section name one of the spec's requirement ids as a whole word (a ledger
+`D<n>` or an id the spec doesn't hold never counts); `restarts` and `restarts_cited` the restarts,
+and those whose archived decision cited one. A field that can't be known is left out, never 0.
+Numbers, model words and `R<n>` ids only. When building it fails, the line is left out and
+`Sdlc-Coverage` gains ` spec=failed`; the close still lands.
 
 Where a change started is recorded as `Sdlc-Base: <sha>`: the base branch's tip just before close
 merged it, which close keeps in `refs/sdlc/base/<branch>` between its runs and removes with the

@@ -18,6 +18,24 @@ Rework within a change, read from the same events and summary, written on lines 
     spike(events, summary)                        -> dict | None   `Sdlc-Spike`
     in_change_trailers(done, first_time, spiked)  -> [line]
 
+`Sdlc-Rework`'s `spec_edits` and `spec_lines` count only the edits to `spec.md` after design that
+the transcripts show: the person's session, never a spec a factory agent or a landing fixed. Where
+a Tier 2 spec failed is a line of its own, from git alone:
+
+    requirements(text)                            -> {id: text}   a spec's `## Requirements`
+    spec_line(spec, counts, tier)                 -> line | None  `Sdlc-Spec`
+
+`Sdlc-Spec: requirements=<n> model=<m> revisions=<n> drift=<lines> drift_reqs=<n>
+drift_ids=R<a>,R<b> untestable=<n> escalations=<n> escalations_cited=<n> restarts=<n>
+restarts_cited=<n>`, read back as `spec`, from the landed `spec.md` and
+`factory_records.spec_counts()`: `model` is the spec-writer's (`unknown` with none recorded,
+`hand` for a spec written by hand, which has `requirements` and `model` alone), drift is the
+approved draft against the landed spec, and a decision cites a requirement when its reasons or
+its reconsider section name one of the spec's ids as a whole word. Every field but the first two
+is left out when it can't be known, never 0. Close writes it on a Tier 2 change's `Close` commit,
+never a dropped one's; a failure leaves it out and `Sdlc-Coverage` gains ` spec=failed`. A `Close`
+commit without it was closed before it was recorded: the retrospective works it out from history.
+
 On a factory change, `Sdlc-Rework` counts its ledger: `blocking=`, `defaults=` (every default
 line), `defaults_open=` (those still unticked) and `defaults_settled=` (those the approver
 settled, never the person's word; absent from a change closed before it was counted, never 0).
@@ -153,6 +171,7 @@ still looks like something the person typed.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import shlex
@@ -1756,6 +1775,95 @@ def runtime_trailer(events: list[dict], role_models, plugin: str | None) -> str 
     }  # fmt: skip
     fields = {k: v for k, v in parts.items() if v}
     return f"Sdlc-Runtime: {_pairs(fields)}" if fields else None
+
+
+# A requirement item in a spec's `## Requirements`: after an optional list marker and `**`,
+# `R<n>.`, `R<n>:` or `R<n>)`; with none, a top-level `<n>.` item.
+REQ_ITEM_RE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*)?R(\d+)[.:)]")
+REQ_PLAIN_RE = re.compile(r"^(\d+)\.\s")
+# An id named as a whole word, never `R1-ish` or `XR1`.
+REQ_WORD_RE = re.compile(r"(?<![\w-])R\d+(?![\w-])")
+
+
+def requirements(text: str) -> dict[str, str]:
+    """A spec's requirements in order, `{id: text}`, from its `## Requirements` section alone, up
+    to the next `## ` heading: each item's line, from its marker on, and the indented lines that
+    continue it, whitespace collapsed. `R<n>` items when there are any, else each top-level
+    `<n>.` item as `R<n>`; `{}` with no section."""
+    lines = text.splitlines()
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == "## Requirements")
+    except StopIteration:
+        return {}
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    section = lines[start + 1 : end]
+
+    def items(regex: re.Pattern) -> dict[str, str]:
+        found: dict[str, list[str]] = {}
+        current = None
+        for line in section:
+            m = regex.match(line)
+            if m:
+                current = f"R{m.group(1)}"
+                body = line.strip()
+                body = re.sub(r"^[-*+]\s+", "", body).removeprefix("**")
+                found.setdefault(current, []).append(body)
+            elif current and (not line.strip() or line[:1].isspace()):
+                found[current].append(line)
+            else:
+                current = None
+        return {k: " ".join(" ".join(v).split()) for k, v in found.items()}
+
+    return items(REQ_ITEM_RE) or items(REQ_PLAIN_RE)
+
+
+def _drift(draft: str, spec: str) -> int:
+    """The lines added plus the lines removed in a line diff of `draft` against `spec`."""
+    diff = list(difflib.unified_diff(draft.splitlines(), spec.splitlines(), lineterm=""))
+    return sum(1 for line in diff[2:] if line[:1] in "+-")
+
+
+def spec_line(spec: str | None, counts: dict | None, tier: int) -> str | None:
+    """The `Sdlc-Spec` line of a Tier 2 change, from its committed `spec.md` and
+    `factory_records.spec_counts()`' result: `requirements=` and `model=` always, every other
+    field only when it can be known, never written as 0 in its place. None for any other tier, or
+    with no spec. Numbers, model words and `R<n>` ids only: the spec's text and a decision's
+    reasons are read only to count."""
+    if tier != 2 or not isinstance(spec, str):
+        return None
+    landed = requirements(spec)
+    writer = bool(counts and counts.get("writer"))
+    models = sorted({_model_word(m) for m in (counts or {}).get("models") or () if str(m).strip()})
+    fields: dict = {
+        "requirements": len(landed),
+        "model": ",".join(models) if models else "unknown" if writer else "hand",
+    }
+    if not counts:
+        return f"Sdlc-Spec: {_pairs(fields)}"
+    if counts.get("revisions") is not None:
+        fields["revisions"] = counts["revisions"]
+    draft = counts.get("draft")
+    approved = requirements(draft) if isinstance(draft, str) else {}
+    if isinstance(draft, str):
+        fields["drift"] = _drift(draft, spec)
+        changed = {k for k in approved.keys() | landed.keys() if approved.get(k) != landed.get(k)}
+        fields["drift_reqs"] = len(changed)
+        if changed:
+            fields["drift_ids"] = ",".join(sorted(changed, key=lambda k: int(k[1:])))
+    decisions = counts.get("decisions") or []
+    if decisions:
+        ids = approved.keys() | landed.keys()
+        fields["untestable"] = len(counts.get("untestable") or [])
+        escalating = [d for d in decisions if d.get("escalate")]
+        cited = {
+            d.get("rel") for d in escalating if ids & set(REQ_WORD_RE.findall(d.get("said") or ""))
+        }
+        restarts = counts.get("restarts") or []
+        fields["escalations"] = len(escalating)
+        fields["escalations_cited"] = len(cited)
+        fields["restarts"] = len(restarts)
+        fields["restarts_cited"] = sum(1 for archive in restarts if archive in cited)
+    return f"Sdlc-Spec: {_pairs(fields)}"
 
 
 def landed_unreviewed(summary: dict, tip: dict | None) -> None:

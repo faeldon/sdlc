@@ -1076,6 +1076,105 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     }, problems
 
 
+# A spec's size as the retrospective groups it (240 R9), by its requirement count.
+SPEC_BANDS = (("0", 0, 0), ("1-5", 1, 5), ("6-10", 6, 10), ("11-20", 11, 20), ("21+", 21, None))
+# Each group figure: its name, and the `Sdlc-Spec` field whose share above 0 it gives.
+SPEC_FIGURES = (
+    ("revised", "revisions"), ("drifted", "drift"), ("untestable", "untestable"),
+    ("escalated", "escalations_cited"), ("restarted", "restarts_cited"),
+)  # fmt: skip
+
+
+def _spec_band(n: object) -> str | None:
+    if not isinstance(n, int) or isinstance(n, bool):
+        return None
+    return next(name for name, low, high in SPEC_BANDS if n >= low and (high is None or n <= high))
+
+
+def _spec_group(rows: list[dict]) -> dict:
+    """One group's figures: its `n`, then each `SPEC_FIGURES` share over the changes that recorded
+    its field (its own `n`), and the median drift over those that recorded drift; null where that
+    `n` is 0, never 0."""
+
+    def known(field: str) -> list[int]:
+        return [r[field] for r in rows if isinstance(r.get(field), int)]
+
+    out: dict = {"n": len(rows)}
+    for name, field in SPEC_FIGURES:
+        values = known(field)
+        out[name] = {"share": _share(sum(1 for v in values if v > 0), len(values)),
+                     "n": len(values)}  # fmt: skip
+    drift = known("drift")
+    out["drift_median"] = {"median": statistics.median(drift) if drift else None, "n": len(drift)}
+    return out
+
+
+def spec_view(home: Path, changes: list[dict]) -> dict:
+    """Where the window's Tier 2 specs failed (240 R8, R9): each closed Tier 2 change's
+    `Sdlc-Spec` from its `Close` commit (`source: trailer`), or, with none, worked out from its
+    own commit by close's own `spec_counts()` and `spec_line()` (`source: history`), never a 0
+    for a change it can't read: one with no `spec.md` is under `missing_because`. Grouped by tier,
+    requirement-count band (`SPEC_BANDS`) and model, each group `_spec_group()`; `where` counts the
+    changes that failed at the yes (revised), in the build (an untestable requirement, or an
+    escalation or restart citing one) and after the yes (drift). `changes` is each change's own
+    row, which `retro` prints only with `--metrics`. Git reads alone."""
+    rows, missing = [], Counter()
+    for rec in changes:
+        if str(rec.get("tier")) != "2":
+            continue
+        fields = ((rec.get("metrics") or {}).get("spec")) or None
+        source = "trailer"
+        if not isinstance(fields, dict):
+            source = "history"
+            try:
+                show, listing = _records_at(home, rec)
+                line = sdlc.metrics.spec_line(
+                    show("spec.md"), sdlc.factory_records.spec_counts(show, listing), 2
+                )
+                fields = (sdlc.metrics.parse_trailers(line) or {}).get("spec") if line else None
+                if fields is None:
+                    missing["no spec.md"] += 1
+                    continue
+            except Exception:
+                missing["unreadable"] += 1
+                continue
+        rows.append({"name": rec["name"], "source": source, "tier": str(rec.get("tier")),
+                     **fields})  # fmt: skip
+
+    def grouped(key) -> dict:
+        groups: dict[str, list[dict]] = {}
+        for r in rows:
+            if (k := key(r)) is not None:
+                groups.setdefault(k, []).append(r)
+        return {k: _spec_group(v) for k, v in groups.items()}
+
+    def failed(r: dict, *fields: str) -> bool:
+        return any(isinstance(r.get(f), int) and r[f] > 0 for f in fields)
+
+    return {
+        "n": len(rows),
+        "from_history": sum(1 for r in rows if r["source"] == "history"),
+        "missing_because": dict(missing),
+        "where": {
+            "at_yes": sum(1 for r in rows if failed(r, "revisions")),
+            "in_build": sum(
+                1 for r in rows if failed(r, "untestable", "escalations_cited", "restarts_cited")
+            ),
+            "after_yes": sum(1 for r in rows if failed(r, "drift")),
+            "n": len(rows),
+        },
+        "by_tier": grouped(lambda r: r["tier"]),
+        "by_band": dict(
+            sorted(
+                grouped(lambda r: _spec_band(r.get("requirements"))).items(),
+                key=lambda kv: [b[0] for b in SPEC_BANDS].index(kv[0]),
+            )
+        ),  # fmt: skip
+        "by_model": grouped(lambda r: str(r["model"]) if r.get("model") else None),
+        "changes": [{k: v for k, v in r.items() if k != "tier"} for r in rows],
+    }
+
+
 # The causes a train ejects for (`landing.py`'s `_record_ejection()`), each counted, 0 included.
 EJECT_CAUSES = ("gate", "review", "refusal", "stop")
 
@@ -2128,6 +2227,44 @@ def _pipeline_quality_text(pipeline: dict | None) -> str:
     ])  # fmt: skip
 
 
+def _spec_text(spec: dict | None) -> str:
+    """Quality's *Specs* paragraph (240 R10): where the window's Tier 2 specs failed, a table by
+    model and one by requirement band, each figure a share with its own `n`, and the coverage."""
+    if spec is None:
+        return ""
+    if not spec["n"] and not spec["missing_because"]:
+        return "Specs: Not measured: no Tier 2 change closed."
+    missing = spec["missing_because"]
+    why = ", ".join(f"{k}: {n}" for k, n in missing.items())
+    head = (
+        f"Specs: {spec['n']} Tier 2 changes, {spec['from_history']} of them from history; "
+        f"{sum(missing.values())} missing" + (f" ({why})." if why else ".")
+    )
+    w = spec["where"]
+    where = (
+        f"- Where they failed: at the yes {w['at_yes']}, in the build {w['in_build']}, after the "
+        f"yes {w['after_yes']}, of {w['n']}."
+    )
+
+    def cell(figure: dict) -> str:
+        return f"{_num(figure['share'])} ({figure['n']})"
+
+    def table(first: str, groups: dict) -> str:
+        return _table(
+            [first, "Changes", "Revised", "Drifted", "Median drift", "Untestable", "Escalated",
+             "Restarted"],
+            [[k, g["n"], cell(g["revised"]), cell(g["drifted"]),
+              f"{_num(g['drift_median']['median'])} ({g['drift_median']['n']})",
+              cell(g["untestable"]), cell(g["escalated"]), cell(g["restarted"])]
+             for k, g in groups.items()],
+        )  # fmt: skip
+
+    parts = [head, where]
+    if spec["n"]:
+        parts += [table("Model", spec["by_model"]), table("Requirements", spec["by_band"])]
+    return "\n\n".join(parts)
+
+
 def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
     """`## Autonomy`: how often the factory changes needed the person, each figure with its `n`
     and `—` where null; then the extra stops by kind (`metrics.extra`)."""
@@ -2391,7 +2528,7 @@ def render_report(
         ]  # fmt: skip
         quality = [
             "Escapes:\n\n" + values["escapes"], "Rework:\n\n" + values["rework"],
-            _pipeline_quality_text(pipeline),
+            _pipeline_quality_text(pipeline), _spec_text(figures.get("spec")),
         ]  # fmt: skip
         values.update(
             scorecard=_scorecard_text(card, value, process, spend, metrics, cost),
@@ -2650,6 +2787,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         rec["release"] = _release_of(home, cfg, rec["sha"])
     dropped = sdlc.dropped_changes(home, since["sha"] if since else None, trunk)
     autonomy, unread = _autonomy(home, changes)
+    spec = spec_view(home, changes)
     previous = _previous_window(home, trunk, since)
     diffs = _diffs(home, changes, bases)
     rework, questions, unnamed = _rework(home, trunk, changes, bases, diffs)
@@ -2671,7 +2809,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         "paths": paths, "diffs": diffs, "rework": rework, "questions": questions, "bugs": bugs,
         "previous": previous, "value": value, "process": process,
         "metrics": metrics_summary(changes, cfg["metrics"]["stop_allowance"]),
-        "cost": cost, "by_way": ways, "autonomy": autonomy,
+        "cost": cost, "by_way": ways, "autonomy": autonomy, "spec": spec,
         "pipeline": pipeline, "workarounds": workarounds,
         "spend": _spend(home, cfg, changes, diffs), "surface": shown, "scorecard": card,
         "experience_last": last["experience"],
@@ -3630,6 +3768,7 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
         "releases": sdlc._release_tags(home, cfg, since),
         "unmeasured": UNMEASURED,
         "autonomy": f["autonomy"],
+        "spec": f["spec"],
         "pipeline": f["pipeline"],
         "direction": direction,
         "metrics": f["metrics"],
@@ -4681,7 +4820,7 @@ INSIGHT_DATA: dict[str, tuple[str, ...]] = {
     "Quality": (
         "process.escapes", "process.rework", "process.review_sources", "rework_questions", "bugs",
         "pipeline.red_gate", "pipeline.depth", "pipeline.unreviewed", "architecture", "nits",
-        "hosts.window.escapes", "hosts.window.dropped_at",
+        "hosts.window.escapes", "hosts.window.dropped_at", "spec",
     ),
     "Autonomy": (
         "autonomy", "process.response", "metrics.extra", "metrics.prompts", "hosts.window.prompts",
@@ -4875,6 +5014,7 @@ def _lean_out(out: dict, metrics: bool) -> dict:
             out["spend"]["agents"] = {k: v for k, v in agents.items() if k != "changes"}
         out["cost"] = {k: v for k, v in out["cost"].items() if k != "changes"}
         out["pipeline"] = {k: v for k, v in out["pipeline"].items() if k != "changes"}
+        out["spec"] = {k: v for k, v in out["spec"].items() if k != "changes"}
     return out
 
 

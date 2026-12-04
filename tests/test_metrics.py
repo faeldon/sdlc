@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -2026,3 +2027,118 @@ def test_parse_trailers_reads_origin_as_text() -> None:
     assert out["origin"] == "host" and out["base"] == "abc1234"
     assert metrics.parse_trailers("Sdlc-Origin: self")["origin"] == "self"
     assert "origin" not in metrics.parse_trailers("Sdlc-Base: abc1234")
+
+
+# ---------------------------------------------------------------- where specs fail (240)
+
+
+def _spec(n: int, design: str = "", **changed: str) -> str:
+    """A spec with `n` requirements, `R1.`…, each on two lines; `changed` replaces an item's
+    text by its id."""
+    items = []
+    for i in range(1, n + 1):
+        text = changed.get(f"R{i}", f"Requirement {i} holds.")
+        items.append(f"R{i}. {text}\n    `test_r{i}` fails without it.\n")
+    return (
+        "---\nid: 001\n---\n\n# 001 — Drafts · spec\n\n## Requirements\n\n"
+        + "\n".join(items)
+        + f"\n## Design\n\n{design or 'Nothing more.'}\n"
+    )
+
+
+def test_requirements_are_read_from_their_section_alone() -> None:
+    """240 R2: `R<n>.` items in `## Requirements` only, text collapsed with its continuation
+    lines; plain `<n>.` items when there are none; nothing with no section."""
+    found = metrics.requirements(_spec(19, design="R5 is the hard one; R20. is not one."))
+    assert list(found) == [f"R{i}" for i in range(1, 20)]
+    assert found["R5"] == "R5. Requirement 5 holds. `test_r5` fails without it."
+    plain = "## Requirements\n\n1. One thing.\n   More of it.\n2. Another.\n\n## Design\n\n3. No.\n"
+    assert metrics.requirements(plain) == {"R1": "1. One thing. More of it.", "R2": "2. Another."}
+    marked = "## Requirements\n\n- **R1.** Bold.\n* R2: Colon.\n  R3) Paren.\n"
+    assert list(metrics.requirements(marked)) == ["R1", "R2", "R3"]
+    assert metrics.requirements("# Spec\n\nR1. Not in a section.\n") == {}
+
+
+def _decision(rel: str, said: str, escalate: bool = True) -> dict:
+    return {"rel": rel, "escalate": escalate, "said": said}
+
+
+HOST_CASE = {
+    "writer": True, "models": ["model-s"], "revisions": 0, "untestable": ["R7"],
+    "decisions": [_decision("decision.md", "R7 needs a person: a paid eval run"),
+                  _decision("decision-1.md", "gate: R7 has no test the repo can run")],
+    "restarts": ["decision-1.md"],
+}  # fmt: skip
+
+
+def test_spec_line_counts_what_failed() -> None:
+    """240 R4: the host's case, in order; a hand spec has two fields; a ledger id, an `R<n>` the
+    spec doesn't hold and a revision's id never count as cited."""
+    spec = _spec(19)
+    line = metrics.spec_line(spec, {**HOST_CASE, "draft": spec}, 2)
+    assert line == (
+        "Sdlc-Spec: requirements=19 model=model-s revisions=0 drift=0 drift_reqs=0 untestable=1 "
+        "escalations=2 escalations_cited=2 restarts=1 restarts_cited=1"
+    )
+    assert metrics.spec_line(spec, None, 2) == "Sdlc-Spec: requirements=19 model=hand"
+    assert metrics.spec_line(spec, None, 1) is None and metrics.spec_line(None, None, 2) is None
+    uncited = {
+        **HOST_CASE, "draft": spec, "untestable": [],
+        "decisions": [_decision("decision.md", "D3: the retention call; R99 too; R1-ish"),
+                      _decision("decision-1.md", "R1 holds", escalate=False)],
+    }  # fmt: skip
+    fields = metrics.parse_trailers(metrics.spec_line(spec, uncited, 2))["spec"]
+    assert (fields["escalations"], fields["escalations_cited"], fields["restarts_cited"]) == (
+        1, 0, 0
+    )  # fmt: skip
+    drifted = _spec(19, R2="Requirement 2 now says more.")
+    later = drifted.replace("R19. ", "R19. Moved.\nR20. ", 1)
+    fields = metrics.parse_trailers(
+        metrics.spec_line(later, {**HOST_CASE, "draft": spec, "revisions": 2}, 2)
+    )["spec"]
+    assert fields["revisions"] == 2 and fields["drift"] == 5
+    assert (fields["drift_reqs"], fields["drift_ids"]) == (3, "R2,R19,R20")
+    unknown = metrics.spec_line(spec, {**HOST_CASE, "draft": None, "models": [],
+                                       "revisions": None}, 2)  # fmt: skip
+    assert "model=unknown " in unknown and "drift" not in unknown and "revisions" not in unknown
+
+
+def test_the_spec_line_holds_no_text() -> None:
+    """240 R6: numbers and names only, whatever the draft, the reasons and the model say."""
+    spec = _spec(3, R2="Write srv/drafts/a b.md, then say so in a sentence.")
+    counts = {
+        **HOST_CASE, "draft": _spec(3, R3="Read /tmp/x and the person's words."),
+        "models": ["claude opus/5 is: the best ~model"],
+        "decisions": [_decision("decision.md", "R2 at /srv/x/y.py failed: a sentence.")],
+    }  # fmt: skip
+    line = metrics.spec_line(spec, counts, 2)
+    for field in line.removeprefix("Sdlc-Spec: ").split(" "):
+        assert re.fullmatch(r"[a-z_]+=(\d+|[A-Za-z0-9_.,-]+)", field), field
+        if field.startswith("drift_ids="):
+            assert all(re.fullmatch(r"R\d+", i) for i in field[10:].split(",")), field
+
+
+def test_spec_line_round_trips() -> None:
+    """240 R7: the line reads back as the dict it was built from, numbers as ints."""
+    spec = _spec(7, R1="Changed.")
+    counts = {**HOST_CASE, "draft": _spec(7), "models": ["model-b", "model-a"]}
+    assert metrics.parse_trailers(metrics.spec_line(spec, counts, 2))["spec"] == {
+        "requirements": 7, "model": "model-a,model-b", "revisions": 0, "drift": 2,
+        "drift_reqs": 1, "drift_ids": "R1", "untestable": 1, "escalations": 2,
+        "escalations_cited": 2, "restarts": 1, "restarts_cited": 1,
+    }  # fmt: skip
+
+
+def test_the_spec_line_leaves_rework_alone() -> None:
+    """240 R7: adding the line beside `Sdlc-Rework` changes none of its fields."""
+    events = [
+        skill(0, "sdlc:spec"), say(1, "approve"), edit(2, "spec"), stage(2, "design"),
+        stage(3, "build"), edit(3, "code", 30), edit(4, "spec", 3, 1),
+    ]  # fmt: skip
+    summary, done, first = _measure(events, final=30)
+    lines = metrics.in_change_trailers(done, first, None)
+    spec = metrics.spec_line(_spec(3, R1="Drifted."), {**HOST_CASE, "draft": _spec(3)}, 2)
+    alone = metrics.parse_trailers("\n".join(lines))
+    both = metrics.parse_trailers("\n".join([*lines, spec]))
+    assert both["rework"] == alone["rework"] and alone["rework"]["spec_edits"] == 1
+    assert both["spec"]["drift"] > 0

@@ -414,6 +414,23 @@ def _day_start(created: date | None, now: datetime) -> datetime:
     return min(start, now)
 
 
+def _spec_trailer(
+    main: Path, branch: str, folder: str, text: str, tier: int, summary: dict
+) -> str | None:
+    """The `Sdlc-Spec` line of a Tier 2 change that isn't dropped (240), from its branch alone
+    (`_branch_files()`), so a change measured from history gets it too; None for any other. A
+    failure drops only this line, and `Sdlc-Coverage` gains ` spec=failed`."""
+    if tier != 2 or sdlc.frontmatter_list(text, "stage") == ["dropped"]:
+        return None
+    try:
+        show, listing = _branch_files(main, branch, folder)
+        counts = sdlc.factory_records.spec_counts(show, listing)
+        return sdlc.metrics.spec_line(show("spec.md"), counts, tier)
+    except Exception:
+        summary["coverage"] += " spec=failed"
+        return None
+
+
 def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]:
     """What a change cost, as a summary and its `Sdlc-*` trailer lines: from this repo's
     transcripts when `metrics.transcripts` allows and they hold the change, else what history
@@ -478,7 +495,8 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
         except Exception:
             summary["coverage"] += " runtime=failed"
             ran = None
-        tail = [line for line in (lead, ran) if line]
+        spec = _spec_trailer(main, branch, folder, text, tier, summary)
+        tail = [line for line in (lead, ran, spec) if line]
         return summary, sdlc.metrics.trailers(summary) + extra + tail
 
     def from_history(reason: str) -> tuple[dict, list[str]]:
