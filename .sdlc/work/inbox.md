@@ -559,16 +559,6 @@ Priority: high
 Origin: host
 Raised 2026-12-04.
 
-## [2026-12-04-16] [idea] The landing's question lets the person change the impact
-
-`/sdlc-factory:land` stamps the approver's impact. An approver said `major`, the person judged
-`minor`, and the only way to land it with `minor` was to ship by hand. Let the landing's question
-take a changed impact, as ship's "edit the message" does, recorded as the person's.
-Theme: factory
-Priority: high
-Origin: host
-Raised 2026-12-04.
-
 ## [2026-12-04-20] [idea] Retire read_evidence() and the old-rules evidence fallback
 
 Left undone by 244-evidence-from-transcript, carried forward when it landed: Retire `read_evidence()`, `is_read()` and the fallback once no run in flight predates 244 (the spec's *Ask first*).
