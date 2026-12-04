@@ -682,30 +682,6 @@ Theme: board
 Origin: host
 Raised 2026-12-04.
 
-## [2026-12-04-33] [bug] Builders keep citing commands they chained with `;`, so each such report costs the run its one mend
-
-`evidence_problems()` (`plugins/factory/scripts/factory.py`) is right to refuse a cited command
-that ran only as a part of a `;` chain: the chain's exit is its last command's, so it doesn't tell
-for the others ("it ran only as part of `…`, whose exit doesn't tell for it: run it on its own").
-A `&&` chain that exited 0 does tell (`_part_exit()`). But the builder's prompt
-(`plugins/factory/agents/builder.md`) never says so, and builders keep running their checks as one
-`pytest …; ruff check …; ruff format --check …; pytest …` call and citing each part. Seen on three
-changes in a day: each stopped after round 1's report with one problem a part, and the run spent
-its one builder mend having the builder rerun each command alone; a second evidence problem in the
-same run then had no mend left, and one change was shipped by hand. Repro: a builder report whose
-`## Evidence` cites `pytest a` and `ruff check b`, with the session's record holding only
-`pytest a; ruff check b` (exit 0): `verdicts` stops with two "run it on its own" problems, way
-`mend`. Fix: tell the builder and the resolver, where their prompts ask for `## Evidence`, to run
-each command they will cite as its own call, or to join them with `&&` and never `;`; and have the
-problem itself say so ("run it on its own, or join it with `&&`"), so a mend fixes it on the
-first try.
-
-Severity: med
-Paths: plugins/factory/agents/builder.md, plugins/factory/agents/resolver.md, plugins/factory/scripts/factory.py
-Introduced by: 249-cited-part-of-a-command
-Theme: factory
-Origin: host
-
 ## [2026-12-04-34] [idea] Build from a seed in one answer: the intent, a Tier 2's spec and the run behind one yes
 
 Today a seed takes three steps to start building: /sdlc:intent → yes → type /sdlc-factory:build
@@ -861,4 +837,10 @@ Raised 2026-12-04.
 
 Left undone by 258-build-report-names-land, carried forward when it landed: code: [correctness] plugins/factory/README.md:752: the same "ready to ship" wording the diff replaced elsewhere remains here: "the changes ready to ship and their order (`ready`)". Edit it to "ready to land" so the README is consistent with the lines changed at 60 and 72.
 See .sdlc/work/258-build-report-names-land/notes.md in its commit.
+Raised 2026-12-04.
+
+## [2026-12-04-53] [idea] Behaviour reviewer cites only commands it ran in a shell, never a file it read with Read
+
+Left undone by 259-evidence-citable-commands, carried forward when it landed: The behaviour reviewer cited a `cat` of the gate record it never ran (read with Read instead) on 253–256: its brief could say to cite only a command it ran in a shell, never a file it read with Read. Left out of 259 (D: default); file as its own bug.
+See .sdlc/work/259-evidence-citable-commands/notes.md in its commit.
 Raised 2026-12-04.
