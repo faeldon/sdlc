@@ -75,6 +75,16 @@ main.board {
 .gate-ran { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .badge.rebasing { color: var(--changes); }
 .badge.answered { color: var(--accent); }
+.badge.autopilot { color: var(--muted); border: 1px dashed var(--line); }
+/* An autopilot run (245): a border while it runs unattended, and its band above the columns. */
+body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
+.autopilot-band {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; padding: 8px 16px;
+  border-bottom: 1px solid var(--line); background: var(--panel); font-size: 13px;
+}
+.autopilot-band strong { color: var(--stop); }
+.autopilot-band.quiet { color: var(--muted); }
+.autopilot-band a { color: var(--accent); }
 .title { margin: 4px 0 6px; overflow-wrap: anywhere; }
 .meta { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .next { margin-top: 6px; font-size: 12px; }
@@ -178,6 +188,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   <span class="status" id="polled"></span>
   <span class="status" id="totals"></span>
 </header>
+<div id="autopilot" class="autopilot-band" hidden></div>
 <main class="board" id="board"></main>
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden>
@@ -200,7 +211,7 @@ const COLUMNS = [
   { key: "designing", label: "Designing", who: "a Tier 2's spec" },
   { key: "building", label: "Building", who: "code, by hand or in rounds" },
   { key: "ready", label: "Ready", who: "built and checked, not committed" },
-  { key: "landing", label: "Landing", who: "committed, on its way to the base" },
+  { key: "landing", label: "Landing", who: "being shipped, or committed and on its way to the base" },
   { key: "needs-you", label: "Needs you", who: "what each card says it needs" },
 ];
 const $ = (id) => document.getElementById(id);
@@ -501,9 +512,12 @@ function card(c) {
         `${c.gate.command}: ${c.gate.summary ? c.gate.summary + ", " : ""}exit ${c.gate.exit}`) : null,
       c.rebasing ? h("span", { class: "badge rebasing" }, "rebasing") : null,
       c.answered ? h("span", { class: "badge answered" }, "escalated: answered") : null,
+      c.opened_by === "autopilot" ? h("span", { class: "badge autopilot" }, "autopilot") : null,
       chip ? h("span", { class: "badge" }, chip) : null),
     h("div", { class: "title" }, c.title.replace(/^\d+\s*—\s*/, "") || c.slug),
     h("div", { class: "meta" }, meta),
+    // A ship run by hand under way (245), only from its marker's reading.
+    c.shipping ? h("div", { class: "meta" }, `shipping: ${c.shipping.step}`) : null,
     factory && c.rounds.length ? h("div", { class: "rounds" }, c.rounds.map(roundRow)) : null,
     factory && c.progress ? progressRow(c.progress) : null,
     factory && c.assumed.length ? h("div", { class: "meta" }, `${c.assumed.length} default(s) assumed`) : null,
@@ -522,13 +536,54 @@ function shownAs(k, v) {
   return v;
 }
 
+// An autopilot run's band (245), from `st.autopilot` alone: its figures while it runs, how it
+// ended and where its summary is, that it was interrupted, or a quiet line for a state that won't
+// read. Every node by h(), so nothing in the state becomes markup.
+function autopilotBand(a) {
+  if (!a) return null;
+  if (a.problem) return h("div", { class: "autopilot-band quiet" }, `autopilot: ${a.problem}`);
+  if (a.interrupted) {
+    return h("div", { class: "autopilot-band" }, h("strong", {}, "autopilot stopped"),
+      h("span", {}, "its loop ended with no summary: interrupted"));
+  }
+  if (a.ended) {
+    return h("div", { class: "autopilot-band" }, h("strong", {}, "autopilot ended"),
+      h("span", {}, `${a.ended.at}: ${a.ended.reason || "no reason given"}`),
+      h("a", { href: "/autopilot?file=summary", target: "_blank", rel: "noopener" }, a.summary));
+  }
+  const of = (spent, limit) => `${spent} of ${limit ?? "?"}`;
+  const hours = a.hours.limit === null ? `${a.hours.used}h` : `${a.hours.used}h used, ${a.hours.left}h left`;
+  return h("div", { class: "autopilot-band" },
+    h("strong", {}, "autopilot running unattended"),
+    h("span", {}, `run ${a.id}`), h("span", {}, hours),
+    h("span", {}, `$${a.usd.spent.toFixed(2)} of $${a.usd.limit ?? "?"}`),
+    h("span", {}, `review debt ${of(a.debt.spent, a.debt.limit)}`),
+    h("span", {}, `change risk ${of(a.risk.spent, a.risk.limit)}`),
+    h("span", {}, `wave ${a.wave}`),
+    h("span", {}, `opened ${a.counts.opened} · built ${a.counts.built} · landed ${a.counts.landed} · parked ${a.counts.parked}`),
+    h("a", { href: "/autopilot?file=escalations", target: "_blank", rel: "noopener" },
+      `${a.calls} call${a.calls === 1 ? "" : "s"} to review`));
+}
+
 let last = "";
+let lastBand = "";
 let changes = [];
 let shown = null;
 function render(st) {
   shown = st;
   $("repo").textContent = `${st.repo} — open changes`;
   document.title = `${st.repo} · board`;
+  const a = st.autopilot;
+  document.body.classList.toggle("autopilot", Boolean(a && a.running));
+  // Rebuilt only when what it says changes, so a link in it keeps focus between polls.
+  const band = autopilotBand(a);
+  const said = band ? band.textContent : "";
+  if (said !== lastBand) {
+    lastBand = said;
+    $("autopilot").replaceChildren(...(band ? band.childNodes : []));
+    $("autopilot").className = band ? band.className : "autopilot-band";
+    $("autopilot").hidden = !band;
+  }
   const key = JSON.stringify([NARROW.matches, st.changes], shownAs);
   if (key === last) return;
   last = key;

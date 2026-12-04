@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -499,6 +500,9 @@ RECORD_NAMES = {
     "LEDGER_FILE", "BUILDER_SESSIONS", "SESSIONS", "ARCHIVE_RE", "MENDED", "KEPT_ANSWER",
     "CONFIRMED", "SUPERSEDED", "LOOK_SEEN", "PURPOSES", "WASTE", "EJECTIONS", "PARTS",
     "LAND_TRAIN", "LAND_ACCEPT", "SPEC_SESSIONS", "SPEC_DRAFT",
+    # 245: autopilot's run, as the board's band reads it.
+    "AUTOPILOT_STATE", "AUTOPILOT_RUN_LOCK", "AUTOPILOT_FILES", "review_debt", "change_risk",
+    "autopilot_state",
     # readers
     "opening", "no_verdict", "read_stop", "read_land_stop", "landing", "first_build",
     "upgraded_build", "newest_round", "reasons", "reading", "read_step", "read_land_step",
@@ -551,7 +555,7 @@ UNRELATED = {("sdlc.py", "MOVES_RE")}
 RECORD_FILES = (
     "decision.md", "decisions.md", "stopped.md", "step.md", "verified.md", "costs.jsonl",
     "land-times.jsonl", "gate.md", "round-", ".sessions", "ejections.jsonl", "land-train.md",
-    "land-accept.md", ".ask.md", "parked.md",
+    "land-accept.md", ".ask.md", "parked.md", "sdlc-factory-autopilot",
 )  # fmt: skip
 
 
@@ -912,3 +916,75 @@ def test_the_exit_rule_is_one_rule() -> None:
     want = r"^\s*exit:\s*(-?\d+)(?:\s.*)?$"
     assert _pattern(FACTORY_PY, "EXIT_RE") == want
     assert _pattern(SDLC_PY, "EVIDENCE_EXIT_RE") == want
+
+
+def _band_states() -> list[dict]:
+    """Autopilot states the band's budgets read: calls of each kind (one repeated), and landed
+    changes with each signal kind, a major and a minor impact, pushed and stacked."""
+    autopilot = _load("factory_band_autopilot", FACTORY_PY).autopilot
+    config = {"debt": 40, "risk": 30, "debt_weights": dict(autopilot.DEBT_WEIGHTS),
+              "risk_weights": {**autopilot.RISK_WEIGHTS, **autopilot.RISK_FACTORS}}  # fmt: skip
+    calls = [{"kind": k, "change": "040-a", "id": f"D{n}"}
+             for n, k in enumerate(autopilot.DEBT_WEIGHTS)]  # fmt: skip
+    calls += [calls[0], {"kind": "unknown", "change": "040-a", "id": "D9"}]
+    changes = {
+        "040-a": {"place": "landed", "signals": [["sensitive", "a"], ["impact", "impact: major"]],
+                  "pushed": True, "stacked": True},
+        "041-b": {"place": "landed", "signals": [["impact", "impact: minor"], ["issue", "#3"],
+                                                 ["unknown", "x"]]},
+        "042-c": {"place": "ready", "signals": [["sensitive", "a"]]},
+    }  # fmt: skip
+    return [
+        {"config": config, "calls": [], "changes": {}},
+        {"config": config, "calls": calls, "changes": changes},
+        {"config": {**config, "debt": 1, "risk": 2}, "calls": calls[:2], "changes": changes},
+    ]
+
+
+@pytest.mark.parametrize("n", range(3))
+def test_the_bands_figures_are_autopilots(tmp_path, n) -> None:
+    """245 R13: the board's budgets and dollars are autopilot's own: `factory_records`' copies of
+    `review_debt()` and `change_risk()` give what `autopilot.py`'s give on the same state, and
+    `cost()` summed over the run's folder and its changes' is `run_usd()`."""
+    records = _load("factory_records_band", RECORDS_PY)
+    factory = _load("factory_band_theirs", FACTORY_PY)
+    state = _band_states()[n]
+    assert records.review_debt(state) == factory.autopilot.review_debt(state)
+    assert records.change_risk(state) == factory.autopilot.change_risk(state)
+    assert (records.AUTOPILOT_STATE, records.AUTOPILOT_RUN_LOCK, records.REPORTS) == (
+        factory.AUTOPILOT_STATE, factory.AUTOPILOT_RUN_LOCK, factory.REPORTS,
+    )  # fmt: skip
+    main = tmp_path / "main"
+    run = {"id": "20261204T010000Z", "changes": {
+        "040-a": {"name": "040-a", "worktree": str(tmp_path / "t" / "040-a")},
+        "041-b": {"name": "041-b", "worktree": str(tmp_path / "t" / "041-b")},
+    }}  # fmt: skip
+    rows = [(main / records.REPORTS / "autopilot" / run["id"], [0.5, 1.0]),
+            (tmp_path / "t" / "040-a" / ".sdlc" / "work" / "040-a", [2.25])]  # fmt: skip
+    for folder, costs in rows:
+        (folder / "runs").mkdir(parents=True)
+        (folder / "runs" / "costs.jsonl").write_text(
+            "".join(json.dumps({"session": f"s-{i}", "cost_usd": c}) + "\n"
+                    for i, c in enumerate(costs)), encoding="utf-8", newline="\n",
+        )  # fmt: skip
+    folders = [main / records.REPORTS / "autopilot" / run["id"]] + [
+        Path(m["worktree"]) / ".sdlc" / "work" / m["name"] for m in run["changes"].values()
+    ]
+    ours = round(sum((records.cost(f) or {"usd": 0.0})["usd"] for f in folders), 4)
+    assert ours == factory.autopilot.run_usd(main, run) == 3.75
+
+
+def test_agents_md_names_every_state_write_and_factory_read() -> None:
+    """245 R19: AGENTS.md names the ship marker among the writes made with no WAIT, and
+    autopilot's state, its run lock and the run's report folder among core's reads of the
+    factory."""
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    for name in ("SHIP_MARKER", "UPDATE_CACHE", "CI_CACHE", "AUTOPILOT_STATE",
+                 "AUTOPILOT_RUN_LOCK", ".sdlc/reports/autopilot/"):  # fmt: skip
+        assert name in agents, name
+    updates = agents[agents.index("**Updates:") :]
+    updates = " ".join(updates[: updates.index("\n\n")].split())
+    assert "SHIP_MARKER" in updates and "three writes made with no WAIT" in updates
+    reads = agents[agents.index("**The factory:") :]
+    reads = reads[: reads.index("\n\n")]
+    assert "AUTOPILOT_STATE" in reads and "AUTOPILOT_RUN_LOCK" in reads

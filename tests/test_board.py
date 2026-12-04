@@ -1335,6 +1335,12 @@ PRECEDENCE = [
      "fix intent.md's frontmatter"),
     ("problems", {"problems": ["findings.md couldn't be read: conflict"]},
      "fix what its problems name"),
+    # 245 R9: a ship run by hand, at a step of its own, and at its question.
+    ("shipping", {"shipping": {"step": "gate", "since": "2026-12-04T00:00:00Z"}},
+     "ship is at gate: wait for it, or /sdlc:ship 016 if its session ended"),
+    ("shipping asking", {"shipping": {"step": "asking", "since": "2026-12-04T00:00:00Z"}},
+     "answer ship's question in the session running /sdlc:ship 016 (rerun it if that session "
+     "ended)"),
     ("landing stopped", {"progress": {"kind": "land", "stopped": True, "after": "gate"}},
      "the landing stopped at gate: fix what it names, then /sdlc-factory:land 016, or "
      "/sdlc:ship 016 by hand"),
@@ -1423,7 +1429,8 @@ def test_a_card_in_two_states_names_the_higher_ones_step(high, low) -> None:
     entry = _in_states(high[1], low[1])
     if entry is None:
         pytest.skip(f"{high[0]} and {low[0]} set different stages")
-    if high is not low and "progress" in high[1] and "progress" in low[1]:
+    one = [k for k in ("progress", "shipping") if k in high[1] and k in low[1]]
+    if high is not low and one:
         pytest.skip(f"{high[0]} and {low[0]} are two readings of one record")
     assert board.next_action(entry) == BOTH.get((high[0], low[0]), high[2])
 
@@ -1558,20 +1565,30 @@ def _touch_later(path: Path, text: str) -> None:
     os.utime(path, ns=(later, later))
 
 
+def _scripts_copy(tmp_path: Path):
+    """A copy of the plugin's `scripts/`, and the board its own `sdlc.py` loads, as `sdlc.py
+    board` runs it from a clone read in place."""
+    scripts = tmp_path / "plugin" / "scripts"
+    shutil.copytree(ROOT / "scripts", scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = _load(f"sdlc_copy_{tmp_path.name}", scripts / "sdlc.py")
+    return scripts, copy._load_board()
+
+
+def _serve_copy(served_board, repo: Path):
+    server = served_board.serve(repo, 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/state.json"
+
+
 @pytest.mark.portable
 def test_the_running_board_serves_board_py_as_it_is_on_disk(repo, tmp_path) -> None:
     """2026-11-17-47: a change to `board.py` reaches a board already running, with no restart;
-    a `board.py` that won't load keeps the code it had, and the state says so."""
-    scripts = tmp_path / "plugin" / "scripts"
-    scripts.mkdir(parents=True)
-    for name in ("board.py", "board.html"):
-        (scripts / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+    a `board.py` that won't load keeps the code it had, and the state says so, and to restart
+    (245 R2); the next edit that loads is served."""
+    scripts, copy = _scripts_copy(tmp_path)
     source = scripts / "board.py"
     original = source.read_text(encoding="utf-8")
-    copy = board._load(source)
-    server = copy.serve(repo, 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/state.json"
+    server, url = _serve_copy(copy, repo)
     try:
         st = json.loads(_get(url)[1])
         assert "patched" not in st and "reload_error" not in st
@@ -1586,12 +1603,67 @@ def test_the_running_board_serves_board_py_as_it_is_on_disk(repo, tmp_path) -> N
         code, body, _ = _get(url)
         st = json.loads(body)
         assert code == 200 and st["patched"] is True, "half a file: the old code serves on"
-        assert "board.py" in st["reload_error"]
-        assert "restart" not in st["reload_error"], "the next edit that loads is served"
+        assert "board.py" in st["reload_error"] and "restart" in st["reload_error"]
         _touch_later(source, original)
         st = json.loads(_get(url)[1])
-        assert "patched" not in st and "reload_error" not in st
+        assert "patched" not in st and "reload_error" not in st, "the next edit that loads"
         assert _get(url.replace("/state.json", "/"))[0] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# A name only the edited `sdlc.py` has, and a `board.py` whose state calls it, as a landing that
+# adds both leaves them (2026-11-22-37).
+ADDED = "\n\ndef _added_by_landing():\n    return 'fresh'\n"
+CALLS = (
+    "\n_before = state\n\n\n"
+    "def state(root):\n    return _before(root) | {'added': sdlc._added_by_landing()}\n"
+)
+
+
+@pytest.mark.portable
+def test_a_changed_sdlc_py_is_reloaded_with_the_board(repo, tmp_path) -> None:
+    """245 R1: when `sdlc.py` and `board.py` change together, the next request answers with a
+    fresh `sdlc.py` and the `board.py` it binds, never the new board on the old names."""
+    scripts, copy = _scripts_copy(tmp_path)
+    server, url = _serve_copy(copy, repo)
+    try:
+        before = json.loads(_get(url)[1])
+        assert "added" not in before
+        _touch_later(scripts / "sdlc.py", (scripts / "sdlc.py").read_text(encoding="utf-8") + ADDED)
+        _touch_later(
+            scripts / "board.py", (scripts / "board.py").read_text(encoding="utf-8") + CALLS
+        )
+        st = json.loads(_get(url)[1])
+        assert "reload_error" not in st, st.get("reload_error")
+        assert st["added"] == "fresh"
+        assert [c["problems"] for c in st["changes"]] == [c["problems"] for c in before["changes"]]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.portable
+def test_an_sdlc_py_that_wont_load_keeps_the_old_pair_and_says_restart(repo, tmp_path) -> None:
+    """245 R2: a `board.py` calling a name the fresh `sdlc.py` would add, beside an `sdlc.py`
+    that won't load: the old pair serves whole, no card errors, and the state says to restart."""
+    scripts, copy = _scripts_copy(tmp_path)
+    server, url = _serve_copy(copy, repo)
+    try:
+        before = json.loads(_get(url)[1])
+        sdlc_text = (scripts / "sdlc.py").read_text(encoding="utf-8")
+        _touch_later(scripts / "sdlc.py", sdlc_text + ADDED + "\ndef broken(:\n")
+        _touch_later(
+            scripts / "board.py", (scripts / "board.py").read_text(encoding="utf-8") + CALLS
+        )
+        st = json.loads(_get(url)[1])
+        assert "sdlc.py" in st["reload_error"] and "restart" in st["reload_error"]
+        assert "added" not in st, "the new board never runs on the old sdlc.py"
+        assert [c["problems"] for c in st["changes"]] == [c["problems"] for c in before["changes"]]
+        _touch_later(scripts / "sdlc.py", sdlc_text + ADDED)
+        st = json.loads(_get(url)[1])
+        assert "reload_error" not in st and st["added"] == "fresh"
     finally:
         server.shutdown()
         server.server_close()
@@ -1846,7 +1918,8 @@ def test_status_records_only_gain_keys(repo, monkeypatch, capsys) -> None:
     _needs_folders(repo)
     before = {r["dir"]: set(r) for r in sdlc.analyze(repo)["open"]}
     _, a = _status(repo, monkeypatch, capsys)
-    dispatch = {"behind", "touched_ago", "quiet", "stopped", "mending", "parked", "gate"}
+    dispatch = {"behind", "touched_ago", "quiet", "stopped", "mending", "parked", "gate",
+                "shipping"}  # fmt: skip
     for rec in a["open"]:
         gained = {"needs", "answered", "column", "mend_running"}
         assert set(rec) == before[rec["dir"]] | dispatch | gained, rec["dir"]
@@ -3174,6 +3247,11 @@ def test_status_places_each_change_under_its_board_column(repo, monkeypatch, cap
     _write(spec / "spec.md", "# spec\n\n## Requirements\n\n- R1. Written.\n")
     made["095-hand-spec"] = "needs-you"
     made[_stopped_run(repo, "085-fac-stopped").name] = "needs-you"
+    # 245 R8: an escalated change ship works on, and one at ship's question.
+    made[_escalated(repo, "086-fac-shipping", "test").name] = "landing"
+    _ship_marker(repo, "086-fac-shipping", "gate")
+    made[_escalated(repo, "087-fac-asking", "test").name] = "needs-you"
+    _ship_marker(repo, "087-fac-asking", "asking")
     cards = _cards(repo)
     out, _ = _status(repo, monkeypatch, capsys)
     placed = _placed(out)
@@ -3491,3 +3569,366 @@ def test_status_lists_a_change_being_mended_under_building(repo, monkeypatch, ca
     out, _ = _status(repo, monkeypatch, capsys)
     assert "013" in "\n".join(_sections(out)["Needs you"]), out
     assert "013" not in "\n".join(_sections(out).get("Building", []))
+
+
+# ---------------------------------------------------------------- a ship run by hand (245)
+
+
+def _stamp(seconds_ago: float = 0) -> str:
+    return datetime.fromtimestamp(time.time() - seconds_ago, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ship_marker(root: Path, name: str, step: str, ago: float = 60, change: str | None = None):
+    """The marker `/sdlc:ship`'s steps write with `--shipping`, as `sdlc.py` writes it."""
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    text = json.dumps({"change": change or name, "step": step, "since": _stamp(ago)})
+    _write(common / sdlc.SHIP_MARKER.format(change=name), text)
+    return common / sdlc.SHIP_MARKER.format(change=name)
+
+
+# Each way a marker stops counting, and the stage the change is at.
+STALE_MARKERS = {
+    "missing": (lambda root: None, "test"),
+    "not json": (lambda root: _write(_ship_marker(root, "030-draft-ship", "gate"), "{"), "test"),
+    "another change": (
+        lambda root: _ship_marker(root, "030-draft-ship", "gate", change="031-draft-other"),
+        "test",
+    ),
+    "unknown step": (lambda root: _ship_marker(root, "030-draft-ship", "commit"), "test"),
+    "shipped": (lambda root: _ship_marker(root, "030-draft-ship", "gate"), "shipped"),
+    "dropped": (lambda root: _ship_marker(root, "030-draft-ship", "gate"), "dropped"),
+    "stale": (
+        lambda root: _ship_marker(root, "030-draft-ship", "gate", ago=sdlc.SHIP_STALE),
+        "test",
+    ),
+    "ahead of now": (lambda root: _ship_marker(root, "030-draft-ship", "gate", ago=-600), "test"),
+}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("case", STALE_MARKERS)
+def test_a_stale_or_finished_ship_marker_reads_as_none(repo, case) -> None:
+    """245 R6: a marker counts only while it is the change's own, at a step ship writes, younger
+    than `SHIP_STALE` and not dated ahead, on a change not yet shipped or dropped."""
+    make, stage = STALE_MARKERS[case]
+    make(repo)
+    assert sdlc.shipping_of(repo, "030-draft-ship", stage, time.time()) is None
+    _ship_marker(repo, "030-draft-ship", "review", ago=sdlc.SHIP_STALE - 60)
+    found = sdlc.shipping_of(repo, "030-draft-ship", "test", time.time())
+    assert found is not None and found["step"] == "review", "a live one reads"
+
+
+@pytest.mark.portable
+def test_a_ship_under_way_needs_nothing_but_its_question(repo) -> None:
+    """245 R7: an escalated factory change with no ledger line needs the escalation read; while
+    ship works on it, nothing; at ship's question, that question alone; a problem still first."""
+    _escalated(repo, "030-draft-ship", "test")
+    assert _cards(repo)["030-draft-ship"]["needs"] == ["read the escalation"]
+    _ship_marker(repo, "030-draft-ship", "gate")
+    assert _cards(repo)["030-draft-ship"]["needs"] == []
+    _ship_marker(repo, "030-draft-ship", "asking")
+    assert _cards(repo)["030-draft-ship"]["needs"] == ["answer ship's question"]
+    card = _cards(repo)["030-draft-ship"]
+    with_problem = sdlc.needs_of({**card, "problems": ["findings.md couldn't be read: conflict"]})
+    assert with_problem == ["fix: findings.md couldn't be read: conflict", "answer ship's question"]
+    for step in ("rebase", "gate", "review"):
+        held = {"stage": "plan", "tier": 2, "spec_filled": True, "problems": [],
+                "shipping": {"step": step, "since": _stamp()}}  # fmt: skip
+        assert sdlc.needs_of(held) == [], step
+        stop = {"stage": "test", "land_stop": {"after": "gate"}, "problems": [],
+                "shipping": {"step": step, "since": _stamp()}}  # fmt: skip
+        assert sdlc.needs_of(stop) == [], step
+
+
+@pytest.mark.portable
+def test_a_ship_under_way_sits_under_landing(repo, monkeypatch, capsys) -> None:
+    """245 R8: a change ship works on sits under Landing, on the board and in `status`, and under
+    Needs you only at ship's question; `status` says the step."""
+    _escalated(repo, "030-draft-ship", "test")
+    hand = _worktree(repo, "031-hand-ship", 1, "build", commit=["src/a.py"])
+    _ship_marker(repo, "030-draft-ship", "review")
+    _ship_marker(repo, hand.name, "rebase")
+    cards = _cards(repo)
+    assert cards["030-draft-ship"]["column"] == "landing"
+    assert cards["030-draft-ship"]["shipping"]["step"] == "review"
+    assert cards["031-hand-ship"]["column"] == "landing"
+    out, _ = _status(repo, monkeypatch, capsys)
+    placed = _placed(out)
+    assert placed["030"] == placed["031"] == "Landing", placed
+    line = next(ln for ln in out.splitlines() if "draft-ship" in ln)
+    assert "· shipping: review" in line, line
+    _ship_marker(repo, "030-draft-ship", "asking")
+    assert _cards(repo)["030-draft-ship"]["column"] == "needs-you"
+    out, _ = _status(repo, monkeypatch, capsys)
+    assert _placed(out)["030"] == "Needs you"
+    assert not _cards(repo)["030-draft-ship"]["answered"], "a ship under way answers nothing"
+
+
+@pytest.mark.portable
+def test_the_page_says_shipping_only_from_the_marker() -> None:
+    """245 R9: the card says `shipping: <step>` only from `c.shipping`, as text; Landing's
+    subtitle names a ship under way."""
+    html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    lines = [line for line in html.splitlines() if "shipping: " in line]
+    assert len(lines) == 1, lines
+    assert re.search(
+        r"c\.shipping \? h\(\"div\", \{ class: \"meta\" \}, `shipping: \$\{c\.shipping\.step\}`\)",
+        lines[0],
+    ), lines[0]
+    who = "being shipped, or committed and on its way to the base"
+    assert f'{{ key: "landing", label: "Landing", who: "{who}" }}' in html
+
+
+# ---------------------------------------------------------------- an autopilot run (245)
+
+RUN_ID = "20261204T010000Z"
+
+
+def _common(root: Path) -> Path:
+    return Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+
+
+def _autopilot_state(root: Path, **over) -> dict:
+    """A run's state as `autopilot.py --begin` and its loop write it: two hours in, four changes
+    it opened (one landed, one ready, one parked, one building), a wave, three calls."""
+    tree = root / ".claude" / "worktrees"
+    changes = {
+        "040-ap-landed": {"place": "landed", "signals": [["sensitive", "scripts/a.py"]],
+                          "pushed": True},
+        "041-ap-ready": {"place": "ready"},
+        "042-ap-parked": {"place": "building", "retry": "2999-01-01T00:00:00Z"},
+        "043-ap-building": {"place": "building"},
+    }  # fmt: skip
+    for name, mine in changes.items():
+        mine.update(name=name, worktree=str(tree / name), seed="2026-12-01-1", tier=1)
+    state = {
+        "id": RUN_ID, "started": _stamp(2 * 3600), "bounds": {"usd": 50.0, "hours": 6.0,
+        "seeds": [], "themes": [], "level": 2},
+        "config": {"debt": 40, "risk": 30, "parallel": 3,
+                   "debt_weights": factory.autopilot.DEBT_WEIGHTS,
+                   "risk_weights": {**factory.autopilot.RISK_WEIGHTS,
+                                    **factory.autopilot.RISK_FACTORS}},
+        "waves": [["2026-12-01-1"], ["2026-12-01-2"]], "plans": [], "seeds": {},
+        "changes": changes,
+        "calls": [{"kind": "default", "change": "041-ap-ready", "id": "D1"},
+                  {"kind": "look", "change": "041-ap-ready", "id": "D2"},
+                  {"kind": "intent", "change": "043-ap-building", "id": None}],
+    }  # fmt: skip
+    state.update(over)
+    _write(_common(root) / factory.AUTOPILOT_STATE, json.dumps(state))
+    return state
+
+
+def _hold_autopilot(root: Path) -> int:
+    fd = os.open(_common(root) / factory.AUTOPILOT_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    assert factory._try_lock(fd), "the lock was free"
+    return fd
+
+
+def _costs(folder: Path, usd: float) -> None:
+    _write(folder / "runs" / "costs.jsonl",
+           json.dumps({"session": "s-1", "role": "builder", "cost_usd": usd}) + "\n")  # fmt: skip
+
+
+@pytest.mark.portable
+def test_reading_autopilot_creates_nothing_and_holds_nothing(repo) -> None:
+    """245 R11: with no state file the band is None and nothing is made; with one, the run lock
+    is opened read-only, never created, and left free."""
+    lock = _common(repo) / factory.AUTOPILOT_RUN_LOCK
+    assert board.state(repo)["autopilot"] is None
+    assert not (_common(repo) / factory.AUTOPILOT_STATE).exists()
+    _autopilot_state(repo)
+    board.state(repo)
+    assert not lock.exists(), "the board created the run lock"
+    _let_go(_hold_autopilot(repo))
+    board.state(repo)
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        assert factory._try_lock(fd), "the board kept the run lock"
+        factory._unlock(fd)
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.portable
+def test_no_autopilot_state_no_lock_probe(repo, monkeypatch) -> None:
+    """245 R11: the run lock is tried only when the state file exists, and once a read."""
+    calls = []
+    real = board._lock_held
+    monkeypatch.setattr(
+        board, "_lock_held", lambda home, name: calls.append(name) or real(home, name)
+    )
+    board.state(repo)
+    assert calls == [], "the lock was tried with no state"
+    _autopilot_state(repo)
+    board.state(repo)
+    assert calls == [factory.AUTOPILOT_RUN_LOCK], calls
+
+
+@pytest.mark.portable
+def test_a_running_autopilot_fills_the_band(repo) -> None:
+    """245 R12: while another process holds the run lock, the band holds the run's id and start,
+    its hours and dollars against their bounds, both budgets, the wave and the four counts, and
+    the calls waiting for review."""
+    state = _autopilot_state(repo)
+    _costs(repo / ".sdlc" / "reports" / "autopilot" / RUN_ID, 1.25)
+    _costs(repo / ".claude" / "worktrees" / "040-ap-landed" / ".sdlc" / "work" / "040-ap-landed",
+           2.5)  # fmt: skip
+    fd = _hold_autopilot(repo)
+    try:
+        band = board.state(repo)["autopilot"]
+    finally:
+        _let_go(fd)
+    assert band["running"] is True
+    assert (band["id"], band["started"]) == (RUN_ID, state["started"])
+    assert band["hours"]["limit"] == 6.0 and 1.9 < band["hours"]["used"] < 2.1
+    assert abs(band["hours"]["used"] + band["hours"]["left"] - 6.0) < 0.02
+    assert band["usd"] == {"spent": 3.75, "limit": 50.0}
+    assert band["debt"] == {"spent": 1 + 2 + 1, "limit": 40}
+    assert band["risk"] == {"spent": 6.0, "limit": 30}
+    assert band["wave"] == 2
+    assert band["counts"] == {"opened": 4, "built": 2, "landed": 1, "parked": 1}
+    assert band["calls"] == 3
+
+
+@pytest.mark.portable
+def test_an_ended_or_interrupted_run_says_so(repo) -> None:
+    """245 R14: with the lock free, an ended run says when and why, and where its summary is, for
+    `AUTOPILOT_ENDED_SHOWN` after it ended; one with no end is interrupted."""
+    _autopilot_state(repo)
+    assert board.state(repo)["autopilot"] == {"running": False, "interrupted": True}
+    ended = {"at": _stamp(3600), "reason": "nothing left to take"}
+    _autopilot_state(repo, ended=ended)
+    assert board.state(repo)["autopilot"] == {
+        "running": False, "ended": ended,
+        "summary": f".sdlc/reports/autopilot/{RUN_ID}/summary.md",
+    }  # fmt: skip
+    _autopilot_state(repo, ended={**ended, "at": _stamp(board.AUTOPILOT_ENDED_SHOWN + 60)})
+    assert board.state(repo)["autopilot"] is None
+
+
+BAD_STATES = {
+    "not json": "{",
+    "not an object": "[]",
+    "no id": json.dumps({"started": "2026-12-04T00:00:00Z"}),
+    "bad started": None,
+    "no bounds": None,
+    "changes not a table": None,
+    "bad end": None,
+    "signals not pairs": None,
+    "signals not a list": None,
+    "no pushed weight": None,
+    "no stacked weight": None,
+}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("case", BAD_STATES)
+def test_an_unreadable_autopilot_state_is_the_bands_problem(repo, case) -> None:
+    """245 R15: a state that won't parse, or lacks a field the band reads, is the band's problem,
+    never a crash and never a card's."""
+    path = _common(repo) / factory.AUTOPILOT_STATE
+    good = _autopilot_state(repo)
+    broken = {
+        "bad started": {**good, "started": "yesterday"},
+        "no bounds": {k: v for k, v in good.items() if k != "bounds"},
+        "changes not a table": {**good, "changes": ["040-ap-landed"]},
+        "bad end": {**good, "ended": "today"},
+        # Round 1: what `change_risk()` reads, which would raise past a check that let it by.
+        "signals not pairs": {**good, "changes": {**good["changes"], "040-ap-landed": {
+            **good["changes"]["040-ap-landed"], "signals": [["sensitive"]]}}},
+        "signals not a list": {**good, "changes": {**good["changes"], "040-ap-landed": {
+            **good["changes"]["040-ap-landed"], "signals": "sensitive"}}},
+        "no pushed weight": {**good, "config": {**good["config"], "risk_weights": {
+            k: v for k, v in good["config"]["risk_weights"].items() if k != "pushed"}}},
+        "no stacked weight": {**good, "config": {**good["config"], "risk_weights": {
+            k: v for k, v in good["config"]["risk_weights"].items() if k != "stacked"}}},
+    }  # fmt: skip
+    _write(path, BAD_STATES[case] or json.dumps(broken[case]))
+    before = {c["change"]: c["problems"] for c in board.state(repo)["changes"]}
+    st = board.state(repo)
+    assert set(st["autopilot"]) == {"problem"} and st["autopilot"]["problem"], st["autopilot"]
+    assert {c["change"]: c["problems"] for c in st["changes"]} == before
+
+
+@pytest.mark.portable
+def test_a_figure_that_raises_is_the_bands_problem(repo, monkeypatch) -> None:
+    """245 R15, round 1: while the run holds its lock, a figure that raises on a state the
+    parser let by is the band's problem, never an error for the whole of `/state.json`."""
+    _autopilot_state(repo)
+
+    def boom(state):
+        raise KeyError("pushed")
+
+    monkeypatch.setattr(sdlc.factory_records, "change_risk", boom)
+    fd = _hold_autopilot(repo)
+    try:
+        band = board.state(repo)["autopilot"]
+    finally:
+        _let_go(fd)
+    assert set(band) == {"problem"} and "pushed" in band["problem"], band
+
+
+@pytest.mark.portable
+def test_the_autopilot_route_serves_only_its_two_files(served) -> None:
+    """245 R16: `/autopilot?file=` serves the run's `escalations.md` and `summary.md`, for the
+    state's own id, and nothing else."""
+    root, url, _ = served
+    run = root / ".sdlc" / "reports" / "autopilot" / RUN_ID
+    _write(run / "escalations.md", "# Escalations\n")
+    _write(run / "summary.md", "# Autopilot run summary\n")
+    _write(run / "brief.md", "a brief\n")
+    assert _get(url + "/autopilot?file=summary")[0] == 404, "no state, nothing served"
+    _autopilot_state(root)
+    code, body, headers = _get(url + "/autopilot?file=escalations")
+    assert code == 200 and body == b"# Escalations\n"
+    assert headers["Content-Type"].startswith("text/plain")
+    assert _get(url + "/autopilot?file=summary")[1] == b"# Autopilot run summary\n"
+    for query in ("file=brief", "file=../summary", "file=", "", "file=summary.md"):
+        assert _get(url + f"/autopilot?{query}")[0] == 404, query
+    (run / "summary.md").unlink()
+    assert _get(url + "/autopilot?file=summary")[0] == 404, "a missing file"
+    _write(root / ".sdlc" / "reports" / "x" / "summary.md", "elsewhere\n")
+    _autopilot_state(root, id="../x")
+    assert _get(url + "/autopilot?file=summary")[0] == 404, "an id that leaves the folder"
+    for method in ("POST", "PUT", "DELETE", "PATCH"):
+        assert _get(url + "/autopilot?file=escalations", method)[0] == 405, method
+
+
+@pytest.mark.portable
+def test_the_band_shows_only_from_state_autopilot() -> None:
+    """245 R17: the red border and the band come from `st.autopilot` alone, the border only
+    while it runs; the band links its calls and an ended run's summary; all as text."""
+    html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    assert '<div id="autopilot" class="autopilot-band" hidden></div>' in html
+    assert re.search(r"body\.autopilot \{[^}]*border[^}]*\}", html), "the border's rule"
+    fn = html[html.index("function autopilotBand") :]
+    fn = fn[: fn.index("\n}\n")]
+    toggles = [line for line in html.splitlines() if 'classList.toggle("autopilot"' in line]
+    assert len(toggles) == 1 and "Boolean(a && a.running)" in toggles[0], toggles
+    assert "/autopilot?file=escalations" in fn and "/autopilot?file=summary" in fn
+    assert "a.problem" in fn and "a.interrupted" in fn and "a.ended" in fn
+    assert "st.autopilot" in html[html.index("function render") :]
+    assert "innerHTML" not in fn
+
+
+@pytest.mark.portable
+def test_a_card_autopilot_opened_carries_its_mark(repo) -> None:
+    """245 R18: a card carries `opened_by` from its intent; the page marks it only when it is
+    autopilot's, as text."""
+    folder = _worktree(repo, "044-ap-opened", 1, "build")
+    intent = folder / "intent.md"
+    intent.write_text(
+        intent.read_text(encoding="utf-8").replace("idea:\n", "idea:\nopened_by: autopilot\n"),
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    cards = _cards(repo)
+    assert cards["044-ap-opened"]["opened_by"] == "autopilot"
+    assert cards["001-reopen-drafts"]["opened_by"] is None
+    html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    lines = [line for line in html.splitlines() if "opened_by" in line]
+    assert len(lines) == 1, lines
+    assert re.search(
+        r'c\.opened_by === "autopilot" \? h\("span", \{ class: "badge autopilot" \}, "autopilot"\)',
+        lines[0],
+    ), lines[0]

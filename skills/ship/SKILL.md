@@ -64,14 +64,16 @@ lands on, `main` unless the repo's is another; where this skill says `main`, it 
 **Then bring the branch up to date with `git.base`**, before anything is checked or reviewed:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py base <NNN>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py base <NNN> --shipping
 ```
 
 `/sdlc:close` only fast-forwards, so a gate and a review run on a base `main` has moved past are
 spent on code that never lands, and run again after the rebase. This is one of three writes this
 skill makes before its WAIT, without asking (with a conflict's resolution and Step 3's
 `findings.md`), because it touches nothing unless it is clean: a fast-forward that carries the
-uncommitted work, or a rebase of the branch's own commits from a clean tree. `current` needs no mention. `fast-forwarded` or `rebased`: say so, with `behind` (the
+uncommitted work, or a rebase of the branch's own commits from a clean tree. `--shipping`, here and
+on each script step below, marks the step for the board and `status`: state in the git common dir,
+like the CI cache, never in a checkout, and not one of those writes. `current` needs no mention. `fast-forwarded` or `rebased`: say so, with `behind` (the
 commits that came in) and the `undo` line, and carry on. **`refused`, `resolvable: true`: resolve
 it now, by `conflict.md`;** otherwise **stop,** with its `reason`. Never stash, merge or reset.
 
@@ -85,7 +87,7 @@ them.
 Then everything else this skill looks up about the change, in one call that writes nothing:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py preflight <NNN>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py preflight <NNN> --shipping
 ```
 
 Keep its output in view; the steps below read its parts by name, and run none of them again:
@@ -147,7 +149,7 @@ may have touched what they check. They are `preflight`'s `checks` part from Step
 nothing.
 
 With none listed, say "no acceptance checks" and go on. Otherwise show each check's name and its
-command, as listed, and only then run `sdlc.py accept <NNN>`, the same way. It has no rule here on
+command, as listed, and only then run `sdlc.py accept <NNN> --shipping`, the same way. It has no rule here on
 purpose: an agent may have written those commands, so the person sees them above and answers the
 prompt it raises. It runs each from the checkout root and must exit 0. A check fails when its
 command exits non-zero, times out, or leaves the working tree changed (`left`). **A failure stops
@@ -256,7 +258,7 @@ in it), and the next run rewrites it. It is how a finding fixed between two runs
 Read the file back the way the commit will count it:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py findings <NNN>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py findings <NNN> --shipping
 ```
 
 A `problems` entry is a section Step 3 wrote wrong: fix the file and run it again. Open with its
@@ -344,8 +346,8 @@ retired, `--bugs` when pre-existing findings are filed as bugs, and each issue o
 `--closing N` when this change resolved it, `--split N` when it is split off as a seed:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py preflight <NNN> --question --context --nits --bugs --closing <N> --split <K> && \
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py preflight <NNN> --preview
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py preflight <NNN> --question --context --nits --bugs --closing <N> --split <K> --shipping && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py preflight <NNN> --preview --shipping
 ```
 
 Ask exactly what it prints for `--question`. **Its first option, `yes`, is always your
@@ -360,7 +362,8 @@ fixing` only when every `fix` finding is a Nit. A refusal names an issue left ou
 not on `closes:`, or a problem in `findings.md`: settle it in Step 4, then run it again. Never word
 the question by hand, nor the preview.
 
-What each answer does:
+What each answer does (one that fixes runs `sdlc.py preflight <NNN> --shipping` before any edit,
+so the board no longer shows ship's question open):
 
 - **`yes` to `Fix …, then commit this`:** Step 6 makes each `Fix:` change, reruns the gate and this
   review, and commits only if all of it comes back clean.
@@ -391,7 +394,7 @@ recover:` and the release impact too: changing one is an "edit the message" answ
 **After a yes to `Fix …, then commit this`, fix first.** Make each `Fix:` change exactly as its line
 says, run the gate (Step 1, the acceptance checks too), and rerun Step 3 on the new diff, which
 marks each one `fixed` and raises anything new after the highest id. Read it back with `sdlc.py
-findings <NNN>`; its new `trailer` line replaces the one in the approved message, and nothing else
+findings <NNN> --shipping`; its new `trailer` line replaces the one in the approved message, and nothing else
 in the message changes. Then, in the landing block below, `ship` takes `--fixed <the ids> --through
 <the highest id the question was asked over>`, and refuses unless each reads `fixed` and nothing new
 was raised. A failing gate, that refusal, or a fix that needs any other change to the message

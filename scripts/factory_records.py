@@ -1278,3 +1278,115 @@ DEFUSE = (
 # for one.
 TERMS_FILE = Path(".sdlc", "terms.local")
 TERM_MARK = "<term>"
+
+
+# ---------------------------------------------------------------- an autopilot run (245)
+#
+# The board's band reads autopilot's state in the git common dir (`AUTOPILOT_STATE`), tries its
+# run lock there (`AUTOPILOT_RUN_LOCK`) and sums the run's costs from its report folder
+# (`REPORTS`/autopilot/<id>), all under `factory.py`'s names, pinned. Its budgets are copies of
+# `autopilot.py`'s `review_debt()` and `change_risk()`, pinned by `tests/test_modules.py`.
+AUTOPILOT_RUN_LOCK = "sdlc-factory-autopilot-run.lock"
+AUTOPILOT_STATE = "sdlc-factory-autopilot.json"
+REPORTS = Path(".sdlc") / "reports"
+# The two files of a run's report folder the board serves, by the names its route takes.
+AUTOPILOT_FILES = ("escalations", "summary")
+# `autopilot.py`'s weight for a signal kind its weights don't name.
+RISK_OTHER = 1
+AUTOPILOT_TIME = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def review_debt(state: dict) -> dict:
+    """`autopilot.py`'s `review_debt()`: the run's review debt, the sum over its calls of each
+    kind's weight, every call counted once by its kind, change and id."""
+    weights = state["config"]["debt_weights"]
+    seen, by_kind = set(), {}
+    for call in state.get("calls") or []:
+        key = (call.get("kind"), call.get("change"), call.get("id"))
+        if key in seen or call.get("kind") not in weights:
+            continue
+        seen.add(key)
+        by_kind[call["kind"]] = by_kind.get(call["kind"], 0) + weights[call["kind"]]
+    return {"spent": sum(by_kind.values()), "limit": state["config"]["debt"], "by_kind": by_kind}
+
+
+def change_risk(state: dict) -> dict:
+    """`autopilot.py`'s `change_risk()`: the run's change risk over the changes it landed, each
+    one's signal kinds' weights summed, each kind once (`impact` at its weight only for a major
+    impact), times `pushed` when its close pushed and `stacked` when its train held more."""
+    weights = state["config"]["risk_weights"]
+    by_change = {}
+    for name, mine in (state.get("changes") or {}).items():
+        if mine.get("place") != "landed":
+            continue
+        total = 0.0
+        for kind in sorted({k for k, _ in mine.get("signals") or []}):
+            texts = [t for k, t in mine["signals"] if k == kind]
+            if kind == "impact" and "impact: major" not in texts:
+                total += RISK_OTHER
+            else:
+                total += weights.get(kind, RISK_OTHER)
+        if mine.get("pushed"):
+            total *= weights["pushed"]
+        if mine.get("stacked"):
+            total *= weights["stacked"]
+        by_change[name] = round(total, 2)
+    spent = round(sum(by_change.values()), 2)
+    return {"spent": spent, "limit": state["config"]["risk"], "by_change": by_change}
+
+
+def _stamp_ok(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        datetime.strptime(value, AUTOPILOT_TIME)
+    except ValueError:
+        return False
+    return True
+
+
+def autopilot_state(text: str) -> tuple[dict | None, str | None]:
+    """Autopilot's state as the board's band reads it: `(state, None)`, or `(None, why)` when the
+    text isn't a JSON object, or lacks or garbles a field the band reads: `id`, `started`,
+    `bounds`, `config` (with its budgets' limits and weights, `pushed` and `stacked` among the
+    risk's), `waves`, `changes` (each with its `name`, `worktree` and `place`, and its `signals`,
+    when it has any, as `[kind, text]` pairs), `calls`, and `ended` when present."""
+    try:
+        state = json.loads(text)
+    except ValueError as e:
+        return None, f"autopilot's state won't parse: {e}"
+    if not isinstance(state, dict):
+        return None, "autopilot's state isn't a JSON object"
+    want = {"id": str, "bounds": dict, "config": dict, "waves": list, "changes": dict,
+            "calls": list}  # fmt: skip
+    for key, kind in want.items():
+        if not isinstance(state.get(key), kind):
+            return None, f"autopilot's state has no {key} the board can read"
+    if not _stamp_ok(state.get("started")):
+        return None, "autopilot's state has no started the board can read"
+    cfg = state["config"]
+    if not all(isinstance(cfg.get(k), dict) for k in ("debt_weights", "risk_weights")) or not all(
+        isinstance(cfg.get(k), int | float) for k in ("debt", "risk")
+    ):
+        return None, "autopilot's state has no budgets the board can read"
+    if not all(isinstance(cfg["risk_weights"].get(k), int | float) for k in ("pushed", "stacked")):
+        return None, "autopilot's state has no risk weights the board can read"
+    if not all(
+        isinstance(m, dict)
+        and all(isinstance(m.get(k), str) for k in ("name", "worktree", "place"))
+        for m in state["changes"].values()
+    ):
+        return None, "autopilot's state has a change the board can't read"
+    for mine in state["changes"].values():
+        signals = mine.get("signals") or []
+        if not isinstance(signals, list) or not all(
+            isinstance(s, list) and len(s) == 2 for s in signals
+        ):
+            return None, f"autopilot's state has signals of {mine['name']} the board can't read"
+    if not all(isinstance(c, dict) for c in state["calls"]):
+        return None, "autopilot's state has a call the board can't read"
+    if "ended" in state:
+        end = state["ended"]
+        if not isinstance(end, dict) or not _stamp_ok(end.get("at")):
+            return None, "autopilot's state has an end the board can't read"
+    return state, None

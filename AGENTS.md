@@ -242,9 +242,12 @@ the release's, else setup's (`setup_nudge()`). The check (`check_update()`) is o
 `git ls-remote` on the running manifest's `repository` and one `claude plugin list --json`
 (`plugin_installs()`, its one reader), at most once a day: the answer is cached in
 `sdlc-update.json` in the git common dir (`UPDATE_CACHE`). That cache and the base branch's CI
-reading, `sdlc-ci.json` (`CI_CACHE`, `base_ci()`, which `status` and `preflight` write), are the
-two writes made with no WAIT outside the six above, since each is state like the main lock, not
-an artifact, and dirties no checkout. `status` reads only the update cache (`update_nudge()`),
+reading, `sdlc-ci.json` (`CI_CACHE`, `base_ci()`, which `status` and `preflight` write), and
+ship's marker of the step a ship by hand is at, `sdlc-ship.<NNN-slug>.json` (`SHIP_MARKER`,
+written by `base`, `resolve`, `preflight`, `accept` and `findings` only with `--shipping`, removed
+by `ship`, read by `shipping_of()` for the board and `status`), are the three writes made with no
+WAIT outside the six above, since each is state like the main lock, not an artifact, and dirties
+no checkout. `status` reads only the update cache (`update_nudge()`),
 and reaches the tracker for CI at most once in `CI_EVERY` per tip; a copy read in place
 (`in_place()`, its root has `.git`) is never checked or told. `update` writes and reaches the
 network, so it is not in `READ_ONLY`. `/sdlc:update` runs the `claude plugin` steps the script
@@ -285,7 +288,10 @@ reads the files a run leaves in a change's folder, the base branch's `gate_jobs`
 lock files, for the hand gate (`_hand_slot()`), and appends the hand gate's line to the
 factory's records ledger in the git common dir (`_vouch()`, its line `factory_records.py`'s copy,
 pinned), the one file core writes for the factory to read, the train's run lock, for the board
-(`train_run_held()`), and the base branch's `[ui]` and the screenshot sets under
+(`train_run_held()`), autopilot's state and run lock in the git common dir (`AUTOPILOT_STATE`,
+`AUTOPILOT_RUN_LOCK`) and its run's report folder, `.sdlc/reports/autopilot/<id>/` (its costs,
+`escalations.md` and `summary.md`), for the board's band (`autopilot_band()`), and the base
+branch's `[ui]` and the screenshot sets under
 `.sdlc/reports/shots/<change>/`, for ship's UI review (`_ui_at()`, `_current_shots()`), and its
 skill folders' names and `factory.py`'s `@command` names, as text, for the retrospective's `surface`
 (`COMMAND_RE`), never running `factory.py`: each reads the other's files with copies of its parsing

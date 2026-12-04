@@ -2972,6 +2972,18 @@ def _findings_report(path: Path) -> dict:
             "trailer": findings_trailer(entries)}  # fmt: skip
 
 
+# A ship run by hand, step by step (245): `/sdlc:ship` passes `--shipping` to each script step it
+# runs, which writes the change's marker in the git common dir (`SHIP_MARKER`), state like the CI
+# cache, never in a tree, one file per change, so two ships never race on one. Its `step` is one
+# of `SHIP_STEPS`, in ship's order; `ship` removes it once it stamps the folder, and one an
+# interrupted ship left stops counting after `SHIP_STALE` seconds (`shipping_of()`). The factory
+# runs the same commands without the flag, so its runs write none.
+SHIP_MARKER = "sdlc-ship.{change}.json"
+SHIP_STEPS = ("rebase", "gate", "review", "asking")
+SHIP_STALE = 3 * 3600
+SHIPPING_HELP = "a step of /sdlc:ship: mark the change as being shipped, for the board"
+
+
 def cmd_findings(root: Path, ident: str) -> int:
     """A change's findings.md as JSON, for /sdlc:ship's Step 4: its findings, the ones still
     `open`, their counts and the `Sdlc-Findings` line, so ship never counts by hand. Exits 1 on a
@@ -2988,8 +3000,11 @@ def cmd_findings(root: Path, ident: str) -> int:
     "findings",
     "a change's review findings in findings.md, as JSON; writes nothing",
     arg("id", help="the 3-digit id, e.g. 025"),
+    arg("--shipping", action="store_true", help=SHIPPING_HELP),
 )
 def cli_findings(root: Path, home: Path, args) -> int:
+    if args.shipping:
+        _mark_shipping(root, args.id, "review")
     return cmd_findings(root, args.id)
 
 
@@ -3056,8 +3071,11 @@ def cmd_accept(root: Path, ident: str) -> int:
     "accept",
     "run a change's acceptance checks from its checkout; never pre-approved",
     arg("id", help="the 3-digit id, e.g. 025"),
+    arg("--shipping", action="store_true", help=SHIPPING_HELP),
 )
 def cli_accept(root: Path, home: Path, args) -> int:
+    if args.shipping:
+        _mark_shipping(root, args.id, "gate")
     return cmd_accept(root, args.id)
 
 
@@ -4454,6 +4472,10 @@ def cmd_ship(
         )
         return 1
     intent.write_text(stamped, encoding="utf-8", newline="\n")
+    # The ship is done: its marker goes, so the card reads the stamp alone (245 R5).
+    if marker := _ship_marker_path(root, path.name):
+        with suppress(OSError):
+            marker.unlink(missing_ok=True)
     print(
         f"■ shipped {path.name}  (stage: shipped, {stamp}): commit {_shown(path, root)}/ with "
         "the change"
@@ -4990,8 +5012,11 @@ def cmd_base(root: Path, ident: str | None) -> int:
     "base",
     "bring a change's branch up to date with main in its worktree, or refuse",
     arg("id", nargs="?", help="the change, e.g. 023 (default: this checkout's)"),
+    arg("--shipping", action="store_true", help=SHIPPING_HELP),
 )
 def cli_base(root: Path, home: Path, args) -> int:
+    if args.shipping:
+        _mark_shipping(root, args.id, "rebase")
     return cmd_base(root, args.id)
 
 
@@ -5329,9 +5354,12 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
         ),
         arg("--abort", action="store_true", help="put the worktree back where resolve found it"),
     ),
+    arg("--shipping", action="store_true", help=SHIPPING_HELP),
 )  # fmt: skip
 def cli_resolve(root: Path, home: Path, args) -> int:
     mode = "continue" if args.cont else "abort" if args.abort else "start"
+    if args.shipping:
+        _mark_shipping(root, args.id, "rebase")
     return cmd_resolve(root, args.id, mode)
 
 
@@ -5354,6 +5382,64 @@ def park_line(park: dict) -> str:
     )
 
 
+def _ship_marker_path(root: Path, change: str) -> Path | None:
+    where = _ledger_dir(root)
+    return where / SHIP_MARKER.format(change=change) if where else None
+
+
+def _write_ship_marker(root: Path, change: str, step: str) -> None:
+    """Write change `change`'s ship marker at `step`, whole, through a temporary file. Never a
+    failure: a marker that can't be written leaves the card to its own rules."""
+    path = _ship_marker_path(root, change)
+    if path is None:
+        return
+    since = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with suppress(OSError):
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        data = {"change": change, "step": step, "since": since}
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+
+
+def _mark_shipping(root: Path, ident: str | None, step: str) -> None:
+    """Mark the change `ident` names (this checkout's, or the branch a stopped rebase holds, when
+    None) as at ship's `step`, once it names exactly one; prints nothing, so the command's own
+    output is the same with `--shipping` or without."""
+    try:
+        if ident is None:
+            here = _git(root, "branch", "--show-current") or _rebase_branch(root) or ""
+            ident = here if DIR_RE.match(here) else None
+        if not ident:
+            return
+        names = {p.name for p in change_dirs(root)} | {b for _, b in _change_trees(root)}
+        found = [n for n in names if names_change(n, ident)]
+    except OSError:
+        return
+    if len(found) == 1:
+        _write_ship_marker(root, found[0], step)
+
+
+def shipping_of(home: Path, change: str, stage: str | None, now: float) -> dict | None:
+    """The ship by hand under way on `change` (245 R6): `{"step", "since"}` from its marker, or
+    None when there is none, it won't read, it names another change or a step ship never writes,
+    the change is already shipped or dropped, or it is `SHIP_STALE` old or more, or dated ahead
+    of `now`."""
+    if stage in ("shipped", "dropped"):
+        return None
+    path = _ship_marker_path(home, change)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else None
+        named, step, since = data["change"], data["step"], data["since"]
+        at = datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(named, str) or not names_change(change, named) or step not in SHIP_STEPS:
+        return None
+    if not 0 <= now - at < SHIP_STALE:
+        return None
+    return {"step": step, "since": since}
+
+
 def mend_running(rec: dict) -> dict | None:
     """The mend a stopped run is under (233): the record's `mending`
     (`factory_records.mending()`) while its stop's way is `mend` and `now` is before the mend's
@@ -5370,10 +5456,12 @@ def needs_of(rec: dict) -> list[str]:
     """What a change needs from the person, as short texts, from fields already read: `stage`,
     `id`, `tier`, `problems`, `stopped`, `mending` (`factory_records.mending()`), `parked` and
     `now` (a park and the caller's clock, as stamps), `land_stop`, `decision`, `reconsider`,
-    `pending`, `assumed`, `ledger_lines`, `reasons`, `looks`, `gate` (the hand gate's record) and
-    `spec_filled`. The one place the rules live, so the board and `status` can't disagree; it
-    reads nothing itself, the clock included.
-    Every problem first, at any stage; at `test` or `shipped`, the landing's stages, a stopped
+    `pending`, `assumed`, `ledger_lines`, `reasons`, `looks`, `gate` (the hand gate's record),
+    `spec_filled` and `shipping` (`shipping_of()`). The one place the rules live, so the board and
+    `status` can't disagree; it reads nothing itself, the clock included.
+    Every problem first, at any stage; then, while a ship by hand is under way (245), nothing
+    more but at its question, `answer ship's question`; at `test` or `shipped`, the landing's
+    stages, a stopped
     landing (`land_stop`, `factory_records.read_land_stop()`), naming the step it stopped after;
     a closed change nothing more; at `build` a stop (nothing for a `mend` stop being mended within
     the agent's timeout, `mend_running()`, and past it the mend left unanswered), or with none a
@@ -5385,6 +5473,9 @@ def needs_of(rec: dict) -> list[str]:
     `plan` whose `spec.md` is written but whose stage never moved, its approval."""
     needs = [f"fix: {p}" for p in rec.get("problems") or []]
     stage = rec.get("stage")
+    if ship := rec.get("shipping"):
+        # Ship has it: whose turn it is is ship's, but for the question it asks the person.
+        return needs + (["answer ship's question"] if ship.get("step") == "asking" else [])
     if stage in ("test", "shipped") and (stop := rec.get("land_stop")):
         needs.append(f"landing stopped at {stop.get('after') or 'a step'}")
     if stage in ("shipped", "dropped"):
@@ -5442,7 +5533,11 @@ def answered(rec: dict) -> bool:
     """An escalation the person has answered: an ESCALATE at `test` that needs nothing more, which
     `needs_of()` allows only with a ledger line or a reason, every line ticked, every gate reason
     cleared by a current green hand gate, and no `Reconsider` section."""
-    return rec.get("stage") == "test" and rec.get("decision") == "ESCALATE" and not needs_of(rec)
+    # A ship under way holds back the escalation's needs, which answers none of them.
+    unshipped = {**rec, "shipping": None}
+    return (
+        rec.get("stage") == "test" and rec.get("decision") == "ESCALATE" and not needs_of(unshipped)
+    )
 
 
 # The board's columns, by the state of the work, the same for a change built by hand or by the
@@ -5458,16 +5553,17 @@ def column(entry: dict) -> str:
     stage never moved), since a factory signal counts only at the stage it belongs to; Landing for
     a change committed and on its way (shipped or dropped and waiting on close, whatever the
     factory's files still say, or a factory landing in flight at `test`, `in_flight` from
-    `factory_records.landing()`); Ready for a factory change at `test` the approver called READY,
-    or whose escalation is answered, and a change built by hand whose review is written or whose
-    gate is green (`seen_stage()`); else by how far it has got: Planned, Designing or Building (a
+    `factory_records.landing()`), or being shipped by hand (`shipping`, `shipping_of()`); Ready
+    for a factory change at `test` the approver called READY, or whose escalation is answered,
+    and a change built by hand whose review is written or whose gate is green (`seen_stage()`);
+    else by how far it has got: Planned, Designing or Building (a
     factory change at `test` with no decision, a restart cut short, too; a factory change at
     `plan` whose spec is under way, `specifying` from `factory_records.specifying()`, is
     Designing, its `stage:` line untouched). The one rule: the board and `status` both call it."""
     stage = entry["stage"]
     if entry["problems"] or entry.get("needs"):
         return "needs-you"
-    if stage in ("shipped", "dropped") or entry.get("in_flight"):
+    if stage in ("shipped", "dropped") or entry.get("in_flight") or entry.get("shipping"):
         return "landing"
     if stage == "test" and entry["mode"] == "factory":
         ready = entry.get("decision") == "READY" or answered(entry)
@@ -8735,6 +8831,7 @@ def cmd_ship_preview(root: Path, ident: str) -> int:
         "--split", action="append", type=int, default=[], metavar="N",
         help="an issue on closes: split off as a seed; repeatable",
     ),
+    arg("--shipping", action="store_true", help=SHIPPING_HELP),
 )  # fmt: skip
 def cli_preflight(root: Path, home: Path, args) -> int:
     if args.question and args.preview:
@@ -8754,6 +8851,10 @@ def cli_preflight(root: Path, home: Path, args) -> int:
             file=sys.stderr,
         )
         return 1
+    if args.shipping:
+        # Ship's question is open from the moment it is worded until a fix answer's own
+        # `preflight` moves the card back to the gate.
+        _mark_shipping(root, args.id, "asking" if args.question or args.preview else "gate")
     if args.preview:
         return cmd_ship_preview(root, args.id)
     if args.question:
@@ -11187,6 +11288,9 @@ def _change_lines(rec: dict, a: dict) -> list[str]:
     gate = rec.get("gate")
     if gate and gate["current"]:
         undone += "  · gate green" if gate["verdict"] == "PASS" else "  · gate red"
+    if rec.get("shipping"):
+        # A ship by hand under way (245), at the step its marker names.
+        undone += f"  · shipping: {rec['shipping']['step']}"
     if rec.get("opened_by"):
         # Opened with no person's yes (216): autopilot's, and said so wherever it is listed.
         undone += f"  · opened by {rec['opened_by']}"
@@ -11438,6 +11542,10 @@ def cli_status(root: Path, home: Path, args) -> int:
         # A landing in flight, and a record that won't read, as the board reads them.
         reading["in_flight"], problem = factory_records.landing(folder, rec["stage"])
         reading["problems"] += [problem] if problem else []
+        # A ship by hand under way (245), read as the board reads it.
+        rec["shipping"] = reading["shipping"] = shipping_of(
+            home, reading["change"], rec["stage"], now
+        )
         rec["needs"], rec["answered"] = needs_of(reading), answered(reading)
         rec["mend_running"] = mend_running(reading)
         # Its board column, by the one rule: how far a change built by hand has got, too.

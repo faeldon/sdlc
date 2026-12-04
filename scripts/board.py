@@ -21,22 +21,32 @@ its last landing command recorded, a stop with its problems; a train card that i
 it runs unattended only while another process holds the train's run lock (`TRAIN_RUN_LOCK`, in
 the git common dir, `landing.py`'s name pinned by a test), opened read-only and never created,
 and tried only while such a card exists, so `land-step.md` alone never claims a live loop. Nothing
-here writes: three GET routes, every other method refused, and `/file` serves only a file inside an
-open change's own folder. `/state.json` names its repo by `repo_id`, a hash of the main
-checkout's path, never the path, so a second `board` on a taken port calls the board there its
-own only when the ids match; another repo's, or one too old to say, is a refusal.
+here writes: four GET routes, every other method refused, `/file` serves only a file inside an
+open change's own folder, and `/autopilot` only the current autopilot run's `escalations.md` or
+`summary.md`, for a run id that is a stamp. A change `/sdlc:ship` works on carries `shipping`,
+its marker's step (`sdlc.shipping_of()`), which keeps it under Landing until ship asks its
+question. While `/sdlc-factory:autopilot` has run, `autopilot` is its band (`autopilot_band()`):
+its state and run lock in the git common dir, read through `sdlc.factory_records`'s copies,
+opened read-only, never created, and the lock tried only when the state exists.
+`/state.json` names its repo by `repo_id`, a hash of the main checkout's path, never the path, so
+a second `board` on a taken port calls the board there its own only when the ids match; another
+repo's, or one too old to say, is a refusal.
 
-A running board serves this file as it is on disk: each request compares its mtime, and a change
-loads it afresh by path (`_Live`) and routes with the new `route()`. A file that won't load (half
-written, or broken) keeps the code the board had, and `/state.json`'s `reload_error` says so. The
-handler that checks the Host header and sends is the first one's, so `route(root, path, notice)`
-is the contract between a running server and a reloaded module.
+A running board serves this file and `sdlc.py` as they are on disk: each request compares the
+mtimes of the scripts beside it, and a change loads a fresh `sdlc.py` by path and the `board.py`
+its own `_load_board()` binds to it (`_Live`), routing with that pair's `route()`, so the board
+never runs on names its `sdlc.py` lacks. A pair that won't load (half written, broken, or needing
+what the running interpreter lacks) keeps the pair the board had, whole, and `/state.json`'s
+`reload_error` says so, and to restart the board. The handler that checks the Host header and
+sends is the first one's, so `route(root, path, notice)` is the contract between a running server
+and a reloaded module.
 """
 
 from __future__ import annotations
 
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -110,6 +120,11 @@ MIN_CHANGES = 3
 # The lock a `train --run` holds in the git common dir for its whole life (`landing.py`'s, pinned
 # by a test): held by another process, a train card is being landed unattended.
 TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
+# How long an ended autopilot run's band stays up after it ended, saying why and where its
+# summary is (245 R14).
+AUTOPILOT_ENDED_SHOWN = 24 * 3600
+# An autopilot run's id, as `--begin` stamps it: the only one whose report folder is served.
+RUN_ID_RE = re.compile(r"^\d{8}T\d{6}Z$")
 _HISTORY: dict[tuple[str, str], tuple[str, dict]] = {}
 _HISTORY_LOCK = threading.Lock()
 
@@ -134,7 +149,7 @@ def state(root: Path) -> dict:
     _mark_unattended(home, changes)
     return {
         "board": MARKER, "repo": home.name, "repo_id": _repo_id(home), "trunk": trunk, "at": now,
-        "changes": changes,
+        "changes": changes, "autopilot": autopilot_band(home, now),
     }  # fmt: skip
 
 
@@ -152,15 +167,25 @@ def _mark_unattended(home: Path, changes: list[dict]) -> None:
 
 
 def train_run_held(home: Path) -> bool:
-    """Whether another process holds the train's run lock now. The file is opened read-only,
-    never created; a free lock is taken and let go at once, as `landing.py`'s
+    """Whether another process holds the train's run lock now (`_lock_held()`)."""
+    return _lock_held(home, TRAIN_RUN_LOCK)
+
+
+def _common_dir(home: Path) -> Path | None:
+    common = sdlc._git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common) if common else None
+
+
+def _lock_held(home: Path, name: str) -> bool:
+    """Whether another process holds the lock `name` in the git common dir now. The file is
+    opened read-only, never created; a free lock is taken and let go at once, as `landing.py`'s
     `train_running()` tries it. Anything that stops the reading reads as not held: the board
     never claims a loop it can't see."""
-    common = sdlc._git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if not common:
+    common = _common_dir(home)
+    if common is None:
         return False
     try:
-        fd = os.open(Path(common) / TRAIN_RUN_LOCK, os.O_RDONLY)
+        fd = os.open(common / name, os.O_RDONLY)
     except OSError:
         return False
     try:
@@ -172,6 +197,99 @@ def train_run_held(home: Path) -> bool:
         return False
     finally:
         os.close(fd)
+
+
+def _autopilot_read(home: Path) -> tuple[dict | None, str | None]:
+    """Autopilot's state, read-only: `(None, None)` with no state file, `(None, why)` for one
+    that won't read, else `(state, None)` (`factory_records.autopilot_state()`)."""
+    records = sdlc.factory_records
+    common = _common_dir(home)
+    if common is None:
+        return None, None
+    try:
+        text = (common / records.AUTOPILOT_STATE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, None
+    except (OSError, UnicodeDecodeError) as e:
+        return None, f"autopilot's state couldn't be read: {e}"
+    return records.autopilot_state(text)
+
+
+def autopilot_band(home: Path, now: float) -> dict | None:
+    """What the band at the top of the page shows of an autopilot run (245 R11–R15): None with no
+    state, or an ended run past `AUTOPILOT_ENDED_SHOWN`; `{"problem"}` for a state that won't
+    read. Only then is the run lock tried, once: held by another process, the run's figures,
+    each autopilot's own (`running: true`); free, how the run ended, or that it was
+    interrupted, its loop gone with no end written."""
+    state, problem = _autopilot_read(home)
+    if problem:
+        return {"problem": problem}
+    if state is None:
+        return None
+    records = sdlc.factory_records
+    if _lock_held(home, records.AUTOPILOT_RUN_LOCK):
+        # A figure the parser's checks let by is still the band's problem, never the page's.
+        try:
+            return _autopilot_running(home, state, now)
+        except Exception as e:
+            return {"problem": f"autopilot's figures couldn't be read ({type(e).__name__}: {e})"}
+    if "ended" in state:
+        end = state["ended"]
+        if now - _since(end["at"]) >= AUTOPILOT_ENDED_SHOWN:
+            return None
+        summary = records.REPORTS / "autopilot" / state["id"] / "summary.md"
+        return {"running": False, "ended": {"at": end["at"], "reason": end.get("reason")},
+                "summary": summary.as_posix()}  # fmt: skip
+    return {"running": False, "interrupted": True}
+
+
+def _autopilot_running(home: Path, state: dict, now: float) -> dict:
+    """A live run's figures: its time against `bounds.hours`, its cost against `bounds.usd` (the
+    run's own sessions and each change it opened, as `run_usd()` sums them), its two budgets,
+    the wave under way, what it opened, built, landed and parked, and the calls it made."""
+    records = sdlc.factory_records
+    bounds, changes = state["bounds"], state["changes"]
+    used = max(0.0, (now - _since(state["started"])) / 3600)
+    limit = bounds.get("hours") if isinstance(bounds.get("hours"), int | float) else None
+    folders = [home / records.REPORTS / "autopilot" / state["id"]]
+    for mine in changes.values():
+        tree = Path(mine["worktree"])
+        folders.append(tree / sdlc.work_rel(tree) / mine["name"])
+    usd = sum((records.cost(f) or {"usd": 0.0})["usd"] for f in folders if f.is_dir())
+    debt, risk = records.review_debt(state), records.change_risk(state)
+    places = [m["place"] for m in changes.values()]
+    return {
+        "running": True, "id": state["id"], "started": state["started"],
+        "hours": {"used": round(used, 2), "limit": limit,
+                  "left": round(max(0.0, limit - used), 2) if limit is not None else None},
+        "usd": {"spent": round(usd, 4), "limit": bounds.get("usd")},
+        "debt": {"spent": debt["spent"], "limit": debt["limit"]},
+        "risk": {"spent": risk["spent"], "limit": risk["limit"]},
+        "wave": len(state["waves"]),
+        "counts": {
+            "opened": len(changes),
+            "built": sum(p in ("ready", "landed") for p in places),
+            "landed": places.count("landed"),
+            "parked": sum(m["place"] == "building" and bool(m.get("retry"))
+                          for m in changes.values()),
+        },
+        "calls": len(state["calls"]),
+    }  # fmt: skip
+
+
+def autopilot_file(root: Path, name: str) -> Path | None:
+    """The run's `escalations.md` or `summary.md` (`factory_records.AUTOPILOT_FILES`) in the main
+    checkout's report folder, for the state's own id, only when the id is a run's stamp
+    (`RUN_ID_RE`); None for any other name, a missing file or state, or any other id."""
+    records = sdlc.factory_records
+    if name not in records.AUTOPILOT_FILES:
+        return None
+    home = sdlc.main_root(root)
+    state, _ = _autopilot_read(home)
+    if state is None or not RUN_ID_RE.match(state["id"]):
+        return None
+    path = home / records.REPORTS / "autopilot" / state["id"] / f"{name}.md"
+    return path if path.is_file() else None
 
 
 def _release(fd: int) -> None:
@@ -265,6 +383,8 @@ def _entry(
         "files": read("the folder", lambda: _files(folder), []),
         "mode": "factory" if (folder / "runs").is_dir() else "manual",
         "rebasing": rebasing,
+        # Opened with no person's yes (216): the page marks autopilot's.
+        "opened_by": rec.get("opened_by"),
     }  # fmt: skip
     if entry["mode"] == "manual" or rec["stage"] == "test":
         # The record a gate run by hand left (`sdlc.py gate`); a factory run's gate is its own
@@ -309,6 +429,10 @@ def _entry(
             entry["progress"]["plan"] = read(
                 "plan.md", lambda: _plan_hint(entry, folder, home, trunk), None
             )
+    # A ship by hand under way (245), from its marker, as `status` reads it.
+    entry["shipping"] = read(
+        "its ship marker", lambda: sdlc.shipping_of(home, name, rec["stage"], now), None
+    )
     # A landing in flight, as `status` reads it (`factory_records.landing()`); its problem is the
     # track's own, already added where the track was read.
     entry["in_flight"] = sdlc.factory_records.landing(folder, rec["stage"])[0]
@@ -676,7 +800,8 @@ def next_action(entry: dict) -> str:
     card's `needs you:` line): the step `status` and each skill's report name. The first state a
     card holds names it, highest first: a factory landing's agent resolving a conflict, a
     stopped rebase, a missing stage, any other problem (with
-    a decision that still waits named before it), a stopped landing, a landing under way, shipped
+    a decision that still waits named before it), a ship by hand under way (at its question, the
+    question), a stopped landing, a landing under way, shipped
     or dropped, a factory stop, a decision
     still to make or a look to acknowledge, a gate reason the hand gate clears, the approver's
     decision, a factory build, a red gate, then the stage's own step
@@ -717,6 +842,17 @@ def next_action(entry: dict) -> str:
     # A problem is the card's column at any stage (`column()`), so it is the next step too.
     if entry["problems"]:
         return f"{decide}, and fix what its problems name" if ids else "fix what its problems name"
+    # A ship by hand under way (245): ship's session has it, and asks the person only its question.
+    if ship := entry.get("shipping"):
+        if ship["step"] == "asking":
+            return (
+                f"answer ship's question in the session running /sdlc:ship {entry['id']} (rerun "
+                "it if that session ended)"
+            )
+        return (
+            f"ship is at {ship['step']}: wait for it, or /sdlc:ship {entry['id']} if its session "
+            "ended"
+        )
     # A landing under way is the factory's, before its commit and after: never the hand-run
     # close or ship, until it stops, when the person takes it on.
     # A change already shipped, as a landing that stopped at its close is, is closed by hand, not
@@ -812,48 +948,73 @@ def route(root: Path, path: str, notice: str | None = None) -> tuple[int, bytes,
         found = file_at(root, q.get("change", [""])[0], q.get("path", [""])[0])
         if found is not None:
             return 200, found.read_bytes(), "text/plain"
+    if url.path == "/autopilot":
+        found = autopilot_file(root, parse_qs(url.query).get("file", [""])[0])
+        if found is not None:
+            return 200, found.read_bytes(), "text/plain"
     return 404, b"not found\n", "text/plain"
 
 
-def _load(path: Path):
-    """`path` loaded as a fresh module, bound to this one's `sdlc`, as `sdlc.py` binds it."""
-    spec = importlib.util.spec_from_file_location("sdlc_board", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    if not callable(getattr(mod, "route", None)):
-        raise ImportError("it defines no route()")
-    mod.sdlc = sdlc
-    return mod
+# Each fresh `sdlc.py` a running board loads gets a module name of its own.
+_FRESH = itertools.count()
 
 
-def _mtime() -> int | None:
+def _signature() -> tuple | None:
+    """What a reload watches: each `*.py` beside this file, `sdlc.py` and every module it loads at
+    import included, by name and mtime. None when the folder can't be read."""
     try:
-        return SOURCE.stat().st_mtime_ns
+        return tuple(sorted((p.name, p.stat().st_mtime_ns) for p in SOURCE.parent.glob("*.py")))
     except OSError:
         return None
 
 
+def _load_pair():
+    """A fresh `sdlc.py` from beside this file, loaded by path under a name of its own and never
+    put in `sys.modules`, and the `board.py` its own `_load_board()` binds to it: the pair's
+    `route()`. Raises `_Unloadable` naming the file that wouldn't load."""
+    path = SOURCE.with_name("sdlc.py")
+    try:
+        spec = importlib.util.spec_from_file_location(f"sdlc_live_{next(_FRESH)}", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        raise _Unloadable(path.name, e) from e
+    try:
+        fresh = mod._load_board()
+        if not callable(getattr(fresh, "route", None)):
+            raise ImportError("it defines no route()")
+    except Exception as e:
+        raise _Unloadable(SOURCE.name, e) from e
+    return fresh.route
+
+
+class _Unloadable(Exception):
+    def __init__(self, name: str, error: Exception) -> None:
+        super().__init__(
+            f"{name} changed but won't load ({type(error).__name__}: {error}): the board serves "
+            "the code it had; restart the board to pick it up"
+        )
+
+
 class _Live:
-    """The `route()` a request is answered with: this module's, until `board.py` changes on disk,
-    then the changed file's, once it loads. One that won't keeps the last that did, and says why
-    until the file changes again."""
+    """The `route()` a request is answered with: this module's, until a script beside it changes
+    on disk (`_signature()`), then a fresh `sdlc.py`'s and the `board.py` it binds, once both
+    load (245 R1). A pair that won't load keeps the last pair that did, whole, and says why
+    until the files change again (R2)."""
 
     def __init__(self) -> None:
-        self.route, self.error, self.mtime = route, None, _mtime()
+        self.route, self.error, self.signature = route, None, _signature()
         self.lock = threading.Lock()
 
     def current(self) -> tuple:
         with self.lock:
-            now = _mtime()
-            if now != self.mtime:
-                self.mtime = now
+            now = _signature()
+            if now != self.signature:
+                self.signature = now
                 try:
-                    self.route, self.error = _load(SOURCE).route, None
-                except Exception as e:
-                    self.error = (
-                        f"{SOURCE.name} changed but won't load ({type(e).__name__}: {e}): "
-                        "the board serves the code it had until the file loads"
-                    )
+                    self.route, self.error = _load_pair(), None
+                except _Unloadable as e:
+                    self.error = str(e)
             return self.route, self.error
 
 

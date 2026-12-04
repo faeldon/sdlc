@@ -10,7 +10,7 @@ resolution has finished, `preflight`'s `branches` names it too, for the steps af
 files it names. Never run `git stash`, `git merge`, `git rebase` or `git reset` yourself.
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py resolve <NNN>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py resolve <NNN> --shipping
 ```
 
 It sets the uncommitted work aside as a temporary commit under `refs/sdlc/aside/<branch>`, rebases
@@ -33,7 +33,7 @@ shipped seed, a filed nit), and keep each entry whole. Never take one side
 of a file wholesale, and never leave a conflict marker. Then:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py resolve <NNN> --continue
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py resolve <NNN> --continue --shipping
 ```
 
 It refuses while a file still holds a marker, and names it. `state: conflict` again is the next
@@ -52,7 +52,7 @@ files, a file whose two sides can't both be kept (each undoes what the other mea
 `resolve` refuses outright:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py resolve <NNN> --abort
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py resolve <NNN> --abort --shipping
 ```
 
 The worktree is back where `resolve` found it. Stop before Step 1, say which files and why, and

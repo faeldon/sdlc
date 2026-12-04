@@ -740,8 +740,9 @@ nothing built), **Designing** (a Tier 2's spec, a factory change at `stage: plan
 its spec-writer runs or its draft waits for the yes, its `stage:` untouched), **Building** (code being written, by hand or in
 the factory's rounds), **Ready** (built and checked, nothing committed: a factory change the
 approver called READY or whose escalation is answered, or a change built by hand whose review is
-written or whose gate is green), **Landing** (committed and on its way to the base branch: shipped
-or dropped and waiting on close, or a factory landing or train in flight), and **Needs you** for
+written or whose gate is green), **Landing** (being shipped by hand, or committed and on its way to
+the base branch: shipped or dropped and waiting on close, or a factory landing or train in
+flight), and **Needs you** for
 one with a file that won't read, at any stage, or whatever else it needs from the person, each
 card naming it on a `needs you:` line (the texts `/sdlc:status`'s `■ Needs you` gives, above):
 a run that stopped or a blocking decision at `build`, an ESCALATE at `test` while its ledger holds
@@ -764,6 +765,12 @@ ended, from the record: its command, the last line of its output holding a test 
 red with none, its last line), and its exit, as `./check.sh: 3309 passed, exit 0`. A card with
 acceptance checks says how many (`acceptance: 2`), and once a factory landing has run them, how its
 last run went (`acceptance: 2, passed`).
+A change `/sdlc:ship` is working on sits under Landing, its card saying `shipping: <step>`
+(`rebase`, `gate` or `review`), and moves to Needs you only while ship's question is open
+(`asking`, its need `answer ship's question`); `/sdlc:status` places it and names the step alike.
+Ship's own script steps write the marker with `--shipping`, as `sdlc-ship.<NNN-slug>.json` in the
+git common dir, never in a checkout; `ship` removes it, and one an interrupted ship left stops
+counting after three hours.
 A change whose worktree is stopped mid-rebase (by `resolve`, or a landing) keeps its card, shipped
 or not, with a
 `rebasing` badge, its branch read from the rebase's own record, and `sdlc.py resolve`'s
@@ -812,18 +819,27 @@ again as stacked or a refused push, recording the stop and the way on in the cha
 (`sdlc-factory-train-run.lock`), and `train --cancel` stops it after the step in flight. While
 a loop holds that lock, each train card not stopped says `running unattended: train --run takes
 each step`; the board reads the lock only while a train card is under way, opening it read-only
-and never creating it, and `runs/land-step.md` alone never claims a live loop. A
+and never creating it, and `runs/land-step.md` alone never claims a live loop. While
+`/sdlc-factory:autopilot` runs, the page has a red border and a band at the top: its time used and
+left, its cost against its cap, its review debt and change risk against their limits, the wave
+under way, the changes it opened, built, landed and parked, and its calls waiting for review,
+linked to the run's `escalations.md`. It is read from autopilot's state and run lock in the git
+common dir, opened read-only and never created, the lock tried only when the state exists. Once
+the run ends, the band says when and why, with a link to its `summary.md`, for a day; a run whose
+loop died says it was interrupted. A card autopilot opened carries an `autopilot` mark. A
 click opens
 any file in the change's folder, a markdown file rendered (its text never parsed as HTML; a link
 followed only to the web, in a new tab, or to another file of the change) with a `Raw` toggle for
-its exact text. It writes nothing, answers only `GET` for the page, `/state.json`
-and `/file` (one file inside the folder of a change it shows), refuses a request naming another host,
+its exact text. It writes nothing, answers only `GET` for the page, `/state.json`,
+`/file` (one file inside the folder of a change it shows) and `/autopilot` (the current run's
+`escalations.md` or `summary.md`), refuses a request naming another host,
 and a second `board` on a port this repo's board holds says so rather than starting again (each
 board's `/state.json` names its repo by a hash of the main checkout's path, never the path);
 another repo's board on the port, or anything else, is a refusal naming the port. `--port 0` takes
-a port the OS picks, and prints it. A running board serves `board.py` as it is on disk, loading it
-afresh when it changes, so a change to the board that lands needs no restart; a file that won't
-load leaves it serving the code it had, and the page says it is stale. The page polls every two
+a port the OS picks, and prints it. A running board serves `board.py` and `sdlc.py` as they are
+on disk, loading the pair afresh when either (or a module beside them) changes, so a change that
+lands needs no restart; a file that won't load leaves it serving the pair it had, and the page
+says it is stale and to restart the board. The page polls every two
 seconds but rebuilds only when what it shows has changed, and puts focus back on the card that
 held it when it does; its one live region is the status line (`live`, `live · N need you`, or that
 the board isn't answering), with the time of the last poll beside it.

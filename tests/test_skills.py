@@ -1335,9 +1335,10 @@ def test_ship_branches_are_the_files_beside_ship() -> None:
 
 def test_ship_s_skill_stays_under_its_budget() -> None:
     """Every ship run reads `SKILL.md` whole: what only some runs need goes in a branch file.
-    210's preview clause and `--preview` call bind every run, so they stay: the budget rose by 5."""
+    210's preview clause and `--preview` call bind every run, so they stay: the budget rose by 5.
+    245's `--shipping` marks every run's steps for the board, so it stays too: by 3 more."""
     lines = len(BY_ID["sdlc:ship"].read_text(encoding="utf-8").splitlines())
-    assert lines <= 480, f"ship's SKILL.md is {lines} lines"
+    assert lines <= 483, f"ship's SKILL.md is {lines} lines"
 
 
 def test_the_rule_matcher_can_fail() -> None:
@@ -2522,3 +2523,25 @@ def test_ship_conflict_says_edits_outside_the_list_are_named() -> None:
     assert "refused twice on the same" in step0 and "--abort" in step0
     step3 = text.split("## Step 3", 1)[1]
     assert "`outside`" in step3
+
+
+# A call to one of ship's script steps in its skill or a side file: the command and its change.
+SHIP_STEP_RE = re.compile(r"sdlc\.py\s+(base|resolve|preflight|accept|findings)\s+<NNN>[^`\n]*")
+
+
+def test_ship_marks_every_step() -> None:
+    """245 R10: every call ship makes to `base`, `resolve`, `preflight`, `accept` and `findings`
+    passes `--shipping`, so the board sees each step; a fix answer marks the gate again before
+    anything is edited."""
+    found = []
+    for path in sorted((ROOT / "skills" / "ship").glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        for m in SHIP_STEP_RE.finditer(text):
+            found.append((path.name, m.group(1)))
+            assert "--shipping" in m.group(0), f"{path.name}: {m.group(0)}"
+    named = {cmd for _, cmd in found}
+    assert named == {"base", "resolve", "preflight", "accept", "findings"}, named
+    assert ("conflict.md", "resolve") in found
+    skill = (ROOT / "skills" / "ship" / "SKILL.md").read_text(encoding="utf-8")
+    plain = [m.group(0) for m in SHIP_STEP_RE.finditer(skill) if m.group(1) == "preflight"]
+    assert sum(c.split("--shipping")[0].strip().endswith("<NNN>") for c in plain) >= 2, plain
