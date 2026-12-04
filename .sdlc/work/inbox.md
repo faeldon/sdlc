@@ -870,3 +870,9 @@ Severity: low
 Paths: plugins/factory/scripts/landing.py, scripts/sdlc.py, scripts/closing.py
 Introduced by: 015-own-script-handoff
 Theme: factory
+
+## [2026-12-04-49] [idea] A landing train doesn't re-stack and re-gate when the base branch moved only by register commits
+
+A train follows main moving under it (land.moves) by re-stacking every change and gating the tip again, but a commit that touches only .sdlc/work/inbox.md (File/Update/Retire) can't change what the gate tests. On 2026-12-04, register commits during 255's train cost it two extra gates and two landing review rounds. Treat a move whose new commits touch only the register as no move: rebase without a new gate or review.
+Theme: landing
+Raised 2026-12-04.
