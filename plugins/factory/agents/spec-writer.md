@@ -63,9 +63,11 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
 ## What you return
 
 The complete `spec.md`, frontmatter included and unchanged from the scaffold, every `<...>` prompt
-replaced, with nothing before its opening `---`. Then, after a line holding only `---`, outside any
-fenced block, a short list of the open questions you resolved (each with its answer) and those you
-left for the person. The script cuts the draft at the last such line, so a `---` inside a fence is
-safe, and one outside a fence in the body would be read as the separator: the spec has none.
+replaced, with nothing before its opening `---` but an optional preamble line. Then, after a line
+holding only `---`, outside any fenced block, a short list of the open questions you resolved (each
+with its answer) and those you left for the person. The script cuts the draft at the last such
+line, so a `---` inside a fence is safe, and one outside a fence in the body would be read as the
+separator: the spec has none. Return both as plain text: never wrap the spec, or the questions, in
+a code fence, which the person would read as one block and the script could cut in the wrong place.
 
 Never write or edit a file, commit, or run anything that changes the worktree.

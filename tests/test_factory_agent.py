@@ -867,6 +867,15 @@ def test_split_draft_wrapped_edges(reply, expected) -> None:
     assert factory.split_draft(reply) == expected
 
 
+def test_the_spec_writer_is_told_not_to_wrap_its_draft() -> None:
+    """282: a wrapped draft is one shape away from a cut one, so the spec-writer's brief says to
+    return the spec and its questions unwrapped, with at most a preamble line before the spec."""
+    brief = (FACTORY_PY.parent.parent / "agents" / "spec-writer.md").read_text(encoding="utf-8")
+    returned = " ".join(brief.split("## What you return", 1)[1].split())
+    assert "never wrap the spec, or the questions, in a code fence" in returned
+    assert "nothing before its opening `---` but an optional preamble line" in returned
+
+
 def test_the_spec_draft_is_written_whole_to_runs(tmp_path, capsys, claude, monkeypatch) -> None:
     """105 R1: the draft and its questions go to `runs/`, byte for byte; spec.md is untouched and
     the JSON names the files, never carrying the draft itself."""
