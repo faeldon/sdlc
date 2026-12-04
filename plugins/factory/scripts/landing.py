@@ -63,6 +63,12 @@ UNSNAPPED = (
     "the landing, or ship it by hand"
 )
 STATUS_FAILED = "git status failed in the change's worktree: rerun the landing once git works"
+# The plain line for a fix at landing that finds an untracked file the builder didn't write in
+# its round: there before `land-fix --ask`, or with no list from it to tell (252).
+FIX_STRAYS = (
+    "untracked files the fix didn't write: remove each, or stage it with git add, then rerun "
+    "land-fix --commit"
+)
 
 
 # The plain line for each why `_amend_record()` gives, by its opening words: what failed and what
@@ -1873,7 +1879,10 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     `build/land-<round>.ask.md`, for the builder (`agent --task
     land-fix`) and then every reviewer at the run's depth. `commit`: amend what the builder
     changed outside the folder (`fixed`) into the change's commit through `_amend_record()`, so
-    the new `HEAD` is gated again before its review. With nothing changed, it goes on only when the
+    the new `HEAD` is gated again before its review: every tracked path, and each untracked one
+    `--ask` didn't list in `build/land-<round>.untracked` (`_untracked_outside()`, written once).
+    An untracked path it listed, or any with no list, is a stray, not the builder's: refused,
+    named, nothing amended (252). With nothing changed, it goes on only when the
     builder's report answers `FIX: ALREADY MADE` with its evidence (`_not_already_made()`), and
     amends nothing (`already_made`): the ask file stays, so the fix is still a signal (181)."""
     folder, refusal = factory.find_change(root, ident)
@@ -1886,11 +1895,20 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
             return factory.emit(
                 {**out, "refusals": ["no fix was asked for: run land-fix --ask first"]}, 1
             )
-        dirty = _dirty(root)
-        if dirty is None:
+        entries = _status_entries(root)
+        if entries is None:
             return factory.emit({**out, "refusals": ["git status couldn't be read"]}, 1)
         rel = folder.relative_to(root).as_posix() + "/"
-        fixed = [p for p in dirty if not p.startswith(rel)]
+        fixed = [p for xy, p in entries if xy != "??" and not p.startswith(rel)]
+        new = _untracked_outside(entries, folder, root)
+        before = _fix_untracked_path(folder, n)
+        listed = set(before.read_text(encoding="utf-8").splitlines()) if before.is_file() else None
+        if strays := [p for p in new if listed is None or p in listed]:
+            why = "untracked outside the change's folder, not written by the fix: " + ", ".join(
+                strays
+            )
+            return factory.emit({**out, "refusals": [FIX_STRAYS, why]}, 1)
+        fixed += new
         if not fixed:
             if refusals := _not_already_made(root, folder, n):
                 return factory.emit({**out, "refusals": refusals}, 1)
@@ -1907,6 +1925,9 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     if words is None:
         why = f"{ask} isn't a `- [x] {ask} (person, fix): …` line in decisions.md"
         return factory.emit({**out, "refusals": [why]}, 1)
+    entries = _status_entries(root)
+    if entries is None:
+        return factory.emit({**out, "refusals": ["git status couldn't be read"]}, 1)
     cfg, _ = factory.load_config(root)
     # A round a stack opened, which no reviewer has answered yet, takes the fix itself, so its
     # review reads it at the run's depth (154); one answered takes it only once it has passed.
@@ -1921,8 +1942,28 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     path = factory.land_ask_path(folder, k)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(words + "\n", encoding="utf-8", newline="\n")
+    # What was untracked before the builder ran, so `--commit` tells its new files from strays;
+    # never rewritten, so a rerun after the builder ran doesn't count its files as strays.
+    if not (listed := _fix_untracked_path(folder, k)).is_file():
+        found = "".join(f"{p}\n" for p in _untracked_outside(entries, folder, root))
+        listed.write_text(found, encoding="utf-8", newline="\n")
     _train_fix(root, folder, opened=k)
     return factory.emit({**out, "round": k, "ask": path.relative_to(root).as_posix()})
+
+
+def _fix_untracked_path(folder: Path, n: int) -> Path:
+    """Where `land-fix --ask` lists the untracked paths outside change `folder` as landing round
+    `n` opened, one a line, beside the round's ask file (252)."""
+    return folder / "build" / f"land-{n}.untracked"
+
+
+def _untracked_outside(entries: list[tuple[str, str]], folder: Path, root: Path) -> list[str]:
+    """The untracked paths in `_status_entries()`'s `entries` for worktree `root` outside change
+    `folder` and `STATE_FILES`: the files a fix at landing must tell apart, the builder's own new
+    ones from strays (252)."""
+    own = folder.relative_to(root).as_posix() + "/"
+    state = {f".sdlc/{name}" for name in STATE_FILES}
+    return [p for xy, p in entries if xy == "??" and not p.startswith(own) and p not in state]
 
 
 def _not_already_made(root: Path, folder: Path, n: int) -> list[str]:

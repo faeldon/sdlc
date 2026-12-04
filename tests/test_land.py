@@ -3162,6 +3162,56 @@ def test_a_fix_asked_at_landing_is_built_gated_and_reviewed_at_depth(
 
 
 @needs_uv
+def test_a_fix_amends_the_builders_new_files_and_refuses_a_stray(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """252: `--ask` lists the untracked files outside the change's folder; `--commit` amends a
+    file the builder wrote in the round, refuses one that was there before the ask, naming it,
+    and amends nothing while it stays. With no list, any untracked file outside is refused."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "strays", "strays' one")
+    folder = _folder(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    (tree / "stray.txt").write_text("a gate run's leftover\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
+    assert (code, out["round"]) == (0, 1), out
+    listed = folder / "build" / "land-1.untracked"
+    assert listed.read_text(encoding="utf-8").splitlines() == ["stray.txt"]
+
+    def fake(argv: list[str], cwd: Path):
+        (tree / "README.md").write_text("strays' one\nTWO\nthree\n", encoding="utf-8")
+        (tree / "new.txt").write_text("the builder's own\n", encoding="utf-8")
+        return 0, ["Kept TWO.\n\n## Evidence\n$ true\nexit: 0\n"], None, None
+
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
+    monkeypatch.setattr(factory, "_claude", fake)
+    assert _run(capsys, factory.cmd_agent, tree, "001", "land-fix", None, None)[0] == 0
+    head = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
+    assert code == 1, out
+    said = " ".join(out["refusals"])
+    assert "stray.txt" in said and "new.txt" not in said and "git add" in said, out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+
+    listed.unlink()  # a round opened before the list: every untracked file is a stray
+    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
+    assert code == 1, out
+    said = " ".join(out["refusals"])
+    assert "stray.txt" in said and "new.txt" in said, out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+
+    listed.write_text("stray.txt\n", encoding="utf-8", newline="\n")
+    (tree / "stray.txt").unlink()
+    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
+    assert (code, sorted(out["fixed"])) == (0, ["README.md", "new.txt"]), out
+    assert _git(tree, "show", "HEAD:new.txt") == "the builder's own"
+    assert _git(tree, "status", "--porcelain") == ""
+    assert _git(tree, "rev-list", "--count", "main..HEAD") == "1", "one commit"
+
+
+@needs_uv
 def test_a_fix_commit_needs_an_ask(tmp_path, capsys) -> None:
     """R8, R10: a fix is asked only of a shipped change whose landing round passed, no reviewer
     has answered yet (154), or none is open; `--commit` amends nothing in a round with no ask, or
