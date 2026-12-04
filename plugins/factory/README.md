@@ -116,7 +116,9 @@ reviewing, and deciding whether to escalate.
   calls for it (a path its `build_when` matches, or a `[review] sensitive` one, as `/sdlc:ship`
   does by hand), and stops only where you're needed (any other ejection, a train stop, a red
   build, checks changed since your yes that the script's read-only list and the approver haven't
-  both cleared, a refused push, a command or agent that fails), naming why and the way on; rerun `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
+  both cleared, a refused push, a command or agent that fails), naming why and the way on. A
+  step that fails on git's lock (another git process holding `index.lock`) is tried again after a
+  short wait, a few times, before it stops, and that stop names the lock and never ejects; rerun `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
   in flight, and one loop runs at a time, under a run lock in the git common dir. Answer
   `yes, with a fix` and name the change, and the fix goes to its own builder, is gated, and every
   reviewer at its depth reads it before it lands; a builder that finds it already made edits

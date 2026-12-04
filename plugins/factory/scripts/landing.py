@@ -44,6 +44,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -109,13 +110,35 @@ def _amend_plain(why: str, ident: str) -> str:
     return AMEND_OTHER.format(id=ident)
 
 
+# Git's words when another git process holds a lock it needs, `index.lock` most often (268): no
+# fault of the change's, so a train step that meets it is run again (`_run_retried()`), and a
+# landing that stops on it says so and is never ejected for it.
+GIT_LOCK_RE = re.compile(r"index\.lock|Another git process seems to be running")
+
+
+# How many times the loop runs a step that met git's lock, and the seconds it waits before each
+# try after the first: a few seconds in all, the length of another process's `git status`.
+LOCK_TRIES = 4
+
+
+LOCK_WAIT = 2.0
+
+
+LOCK_PLAIN = "another git process held git's lock (index.lock): rerun the landing once it is done"
+
+
 def _land_refused(root: Path, folder: Path, out: dict, why: str, plain: str | None = None) -> int:
     """A refusal that stops a landing under way: recorded as its `stop`, then emitted. `plain`
     is what the board shows first when `why` is a tool's raw output: what failed and what to do;
     the raw words are recorded under it, and are the refusal in the output. A train that names
-    the change is told (`_train_fail()`), and ejects it."""
+    the change is told (`_train_fail()`), and ejects it; unless git's lock was the cause
+    (`GIT_LOCK_RE`), which is no fault of the change's: then `plain` names the lock, and the way
+    on is a rerun (268)."""
+    locked = bool(GIT_LOCK_RE.search(why))
+    plain = LOCK_PLAIN if locked else plain
     factory._record_land(root, folder, "stop", [plain, why] if plain and plain != why else [why])
-    _train_fail(root, folder, plain or why)
+    if not locked:
+        _train_fail(root, folder, plain or why)
     return factory.emit({**out, "state": "refused", "refusals": [why]}, 1)
 
 
@@ -2968,6 +2991,32 @@ def _run_end(main: Path, reading: dict, undos: list[dict], stopped: dict | None 
     return factory.emit({**out, "stopped": stopped}, 1)
 
 
+def _met_lock(result: dict) -> bool:
+    """Whether a step's command failed on git's lock (`GIT_LOCK_RE`), in its refusals, its
+    problem or its stderr: a red gate or a failed check is never one, as the loop reads them."""
+    out = result["out"] or {}
+    words = [out.get("problem") or "", *(out.get("refusals") or [])]
+    if result["code"] and result["argv"][0] not in ("gate", "accept"):
+        words.append(result["said"])  # never a gate's or a check's: a host's output says anything
+    return bool(GIT_LOCK_RE.search("\n".join(words)))
+
+
+def _run_retried(main: Path, group: list[tuple[list[str], Path]]) -> list[dict]:
+    """`_run_group()`, then each command that failed on git's lock run again on its own, after
+    `LOCK_WAIT` seconds, until it doesn't or it has had `LOCK_TRIES` tries (268). The same
+    command each time: a retry never forces, never removes the lock, never changes the step."""
+    results = _run_group(main, group)
+    for i, (argv, cwd) in enumerate(group):
+        tries = 1
+        while tries < LOCK_TRIES and _met_lock(results[i]):
+            print(f"train: {' '.join(argv)} met git's lock: trying again", file=sys.stderr,
+                  flush=True)  # fmt: skip
+            time.sleep(LOCK_WAIT)
+            results[i] = _run_group(main, [(argv, cwd)])[0]
+            tries += 1
+    return results
+
+
 # A SIGKILL of the loop alone, not its process group, leaves the step it started running (nit
 # 2026-11-18-69): an agent, a gate or a close lives on as an orphan. The run lock is held on the
 # loop's own descriptor, which no child inherits, so it goes with the loop, and a second `--run`
@@ -3017,7 +3066,7 @@ def _run_loop(main: Path) -> int:
         if stopped is not None:
             return _run_end(main, reading, undos, stopped)
         for group in groups:
-            for result in _run_group(main, group):
+            for result in _run_retried(main, group):
                 out = result["out"] or {}
                 if result["argv"][-1] == "--close" and out.get("push_failed"):
                     return _run_end(main, reading, undos, {
@@ -3031,6 +3080,13 @@ def _run_loop(main: Path) -> int:
                 if failed or out.get("problem") or out.get("refusals"):
                     why = out.get("problem") or "; ".join(out.get("refusals") or [])
                     why = why or result["said"].strip()[-300:] or f"exit {result['code']}"
+                    if _met_lock(result):
+                        return _run_end(main, reading, undos, {
+                            "next": nxt, "change": name, "cause": None,
+                            "reason": f"another git process held git's lock (index.lock) through "
+                                      f"{LOCK_TRIES} tries: {why}",
+                            "way_on": f"{RERUN} once the other git process is done",
+                        })  # fmt: skip
                     return _run_end(main, reading, undos, {
                         "next": nxt, "change": name, "cause": None, "reason": why,
                         "way_on": f"fix what it says in {name}'s worktree, then {RERUN}; or "

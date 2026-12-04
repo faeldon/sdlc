@@ -1670,6 +1670,77 @@ def test_train_run_stops_at_a_failed_step(tmp_path, capsys, monkeypatch) -> None
     assert factory.landing.PUT_BACK in out["stopped"]["way_on"], out
 
 
+# Git's own words when another git process holds the index (268).
+LOCKED = (
+    "the commit failed: fatal: Unable to create '/r/.git/index.lock': File exists.\n\n"
+    "Another git process seems to be running in this repository"
+)
+
+
+def _answers(monkeypatch, results: list[dict]) -> list:
+    """Each group the loop runs answers the next of `results` (the last once they run out), its
+    waits between tries skipped: the groups run, as `_stubbed_loop()` returns them."""
+    answers, ran = iter(results), []
+    monkeypatch.setattr(factory.landing, "LOCK_WAIT", 0)
+
+    def group(main: Path, members: list) -> list[dict]:
+        ran.append(members)
+        answer = {"code": 0, "said": "", "out": None, **next(answers, results[-1])}
+        return [{"argv": argv, **answer} for argv, _ in members]
+
+    monkeypatch.setattr(factory.landing, "_run_group", group)
+    return ran
+
+
+@pytest.mark.portable
+def test_train_run_retries_a_step_that_met_gits_lock(tmp_path, capsys, monkeypatch) -> None:
+    """268: a step that fails on git's lock (`index.lock` held by another git process) is run
+    again after a wait, and the train goes on when it then succeeds."""
+    locked = {"code": 1, "out": {"state": "refused", "refusals": [LOCKED]}}
+    ran = _answers(monkeypatch, [locked, {}])
+    readings = iter([_step("commit"), {"next": "done"}])
+    monkeypatch.setattr(factory.landing, "_run_one", lambda m, argv, cwd: (0, next(readings), ""))
+    capsys.readouterr()
+    code = factory.landing._run_loop(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["done"], out
+    assert [m[0][0] for m in ran] == [["land", "002-bb", "--by", "auto"]] * 2, ran
+
+
+@pytest.mark.portable
+def test_train_run_stops_naming_the_lock_once_its_tries_are_spent(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """268: a step that meets git's lock on every try stops after `LOCK_TRIES`, naming the lock
+    as the cause, and the way on is to rerun the landing, never to eject or put back."""
+    locked = {"code": 1, "said": LOCKED}
+    ran = _answers(monkeypatch, [locked])
+    readings = iter([_step("stack", onto="main"), {"next": "done"}])
+    monkeypatch.setattr(factory.landing, "_run_one", lambda m, argv, cwd: (0, next(readings), ""))
+    capsys.readouterr()
+    code = factory.landing._run_loop(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and len(ran) == factory.landing.LOCK_TRIES > 1, (out, ran)
+    stopped = out["stopped"]
+    assert "another git process" in stopped["reason"] and "index.lock" in stopped["reason"], out
+    assert factory.landing.RERUN in stopped["way_on"], out
+    assert "eject" not in stopped["way_on"] and factory.landing.PUT_BACK not in stopped["way_on"]
+
+
+@pytest.mark.portable
+def test_train_run_never_retries_a_refusal(tmp_path, capsys, monkeypatch) -> None:
+    """268: a refusal that isn't git's lock stops the loop at once, as before: one try."""
+    refused = {"code": 1, "out": {"refusals": ["sdlc.py ship refused: a stray file"]}}
+    ran = _answers(monkeypatch, [refused, {}])
+    readings = iter([_step("commit"), {"next": "done"}])
+    monkeypatch.setattr(factory.landing, "_run_one", lambda m, argv, cwd: (0, next(readings), ""))
+    capsys.readouterr()
+    code = factory.landing._run_loop(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and len(ran) == 1, (out, ran)
+    assert out["stopped"]["reason"] == "sdlc.py ship refused: a stray file", out
+
+
 @pytest.mark.portable
 def test_train_run_stops_at_an_agents_problem(tmp_path, capsys, monkeypatch) -> None:
     """171 R13: an agent whose JSON holds `problem`, though it exited 0, stops the loop, naming

@@ -1096,6 +1096,32 @@ def test_a_landing_whose_commit_failed_commits_on_rerun(tmp_path, capsys) -> Non
     assert f"Retire 2026-11-17-11: taken in by {tree.name}" in held
 
 
+def test_a_landing_that_met_gits_lock_names_it_and_isnt_ejected(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """268: a landing whose git step meets another git process's `index.lock` refuses naming the
+    lock, its record says to rerun the landing, and the train is never told to eject it; with the
+    lock gone, the rerun commits. The lock file is never removed by the landing."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "locked", "locked's one")
+    before = _git(tree, "rev-parse", "HEAD")
+    told: list[str] = []
+    monkeypatch.setattr(factory.landing, "_train_fail", lambda r, f, why: told.append(why))
+    lock = tree / _git(tree, "rev-parse", "--git-path", "index.lock")
+    lock.write_text("", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "index.lock" in out["refusals"][0], out
+    assert lock.is_file(), "the landing never removes git's lock"
+    assert told == [], "a lock is no fault of the change's: the train never ejects it for one"
+    step = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text(encoding="utf-8"))
+    assert step["step"] == "stop" and factory.landing.LOCK_PLAIN in step["problems"][0], step
+    assert _git(tree, "rev-parse", "HEAD") == before
+    lock.unlink()
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
+
+
 def _ship_calls(monkeypatch) -> list[list[str]]:
     """Every `sdlc.py ship` argument list the landing passes, recorded as it runs."""
     calls: list[list[str]] = []
