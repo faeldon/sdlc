@@ -810,6 +810,63 @@ def test_split_draft_without_a_separator_keeps_the_whole_draft(reply, expected) 
     assert factory.split_draft(reply) == expected
 
 
+# The shape 240's and 246's spec-writers replied in: the draft wrapped whole in a ```markdown
+# fence, the separator and the questions after the fence's closing line. 246's draft also holds
+# ```bash blocks, whose bare closing lines a reader of fences alone takes as the wrapper's.
+WRAPPED_DRAFT = """\
+---
+id: 008
+kind: spec
+---
+
+# 008 — Reopen saved drafts · spec
+
+## Requirements
+
+R1. Nothing else.
+
+"""
+WRAPPED_QUESTIONS = "\nResolved:\n- none.\n\nLeft for you:\n- **Keep drafts?** Recommend 30 days.\n"
+NESTED_DRAFT = (
+    WRAPPED_DRAFT + "## Verification\n\n```bash\n./check.sh\n```\n\nHealthy: all pass.\n\n"
+)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "draft", [WRAPPED_DRAFT, NESTED_DRAFT], ids=["240-wrapped", "246-wrapped-with-fences"]
+)
+def test_split_draft_reads_a_draft_wrapped_in_a_fence(draft) -> None:
+    """266: a draft wrapped whole in a fence ends at the wrapper's closing line, and what follows
+    the separator after it is the questions, not more draft."""
+    reply = "I've drafted the spec.\n\n```markdown\n" + draft + "```\n\n---\n" + WRAPPED_QUESTIONS
+    preamble, got, questions = factory.split_draft(reply)
+    assert got == draft, "the wrapper's closing line, or the questions, read as the draft's"
+    assert questions == WRAPPED_QUESTIONS
+    assert preamble == "I've drafted the spec.\n\n```markdown"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        (
+            "~~~~\n" + NESTED_DRAFT + "~~~~\n",
+            ("~~~~", NESTED_DRAFT, None),
+        ),
+        (
+            "```markdown\n---\nid: 1\n---\nbody\n---\nq\n",
+            ("```markdown", "---\nid: 1\n---\nbody\n", "q\n"),
+        ),
+    ],
+    ids=["wrapped-no-questions", "wrapper-never-closed"],
+)
+def test_split_draft_wrapped_edges(reply, expected) -> None:
+    """266: a wrapper with nothing after it leaves no questions; one never closed is read as if
+    there were none."""
+    assert factory.split_draft(reply) == expected
+
+
 def test_the_spec_draft_is_written_whole_to_runs(tmp_path, capsys, claude, monkeypatch) -> None:
     """105 R1: the draft and its questions go to `runs/`, byte for byte; spec.md is untouched and
     the JSON names the files, never carrying the draft itself."""

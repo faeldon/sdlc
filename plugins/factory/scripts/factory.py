@@ -5900,7 +5900,12 @@ def split_draft(reply: str) -> tuple[str | None, str, str | None]:
     closes only on its own character, at least as long, so a `---` inside one is the draft's text.
     With no such line the draft runs to the end and there are no questions; with no frontmatter
     at all, the whole reply is the draft. Text before the frontmatter is the preamble, never the
-    draft's. Nothing is re-joined: the draft is the reply's own characters."""
+    draft's. Nothing is re-joined: the draft is the reply's own characters.
+
+    A draft wrapped whole in a fence (the preamble's last line opens one) ends instead at the
+    wrapper's closing line, the first one after the frontmatter that would close it and is
+    followed, past blank lines, by a bare `---` or the reply's end; the questions follow that
+    `---` (`_wrapped_end()`, 266). A wrapper never closed so is read as if there were none."""
     lines = reply.splitlines(keepends=True)
     bare = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == "---"]
     if not bare:
@@ -5908,6 +5913,10 @@ def split_draft(reply: str) -> tuple[str | None, str, str | None]:
     start = bare[0]
     preamble = "".join(lines[:start]).strip() or None
     closing = next((i for i in bare if i > start), None)
+    if closing is not None and (wrapped := _wrapped_end(lines, start, closing)):
+        end, sep = wrapped
+        questions = "".join(lines[sep + 1 :]) if sep is not None else None
+        return preamble, "".join(lines[start:end]), questions
     cut, fence = None, None
     for i in range(closing + 1 if closing is not None else len(lines), len(lines)):
         text = lines[i].rstrip("\r\n")
@@ -5927,6 +5936,30 @@ def split_draft(reply: str) -> tuple[str | None, str, str | None]:
     if cut is None:
         return preamble, "".join(lines[start:]), None
     return preamble, "".join(lines[start:cut]), "".join(lines[cut + 1 :])
+
+
+def _wrapped_end(lines: list[str], start: int, closing: int) -> tuple[int, int | None] | None:
+    """For a draft whose frontmatter opens at `start` inside a fence, the wrapper's closing line
+    and the separator after it (None at the reply's end); None when the draft isn't wrapped, or
+    its wrapper never closes. The closing line is the first after the frontmatter's `closing` of
+    the wrapper's character, at least as long, with no info string, whose next non-blank line is
+    a bare `---` or none: a `bash` block's own closing line inside the draft is followed by more
+    draft, so it never ends the wrapper (246)."""
+    before = [i for i in range(start) if lines[i].strip()]
+    m = FENCE_MARK_RE.match(lines[before[-1]].rstrip("\r\n")) if before else None
+    if not m:
+        return None
+    fence = m.group(1)
+    for i in range(closing + 1, len(lines)):
+        c = FENCE_MARK_RE.match(lines[i].rstrip("\r\n"))
+        if not c or c.group(1)[0] != fence[0] or len(c.group(1)) < len(fence) or c.group(2).strip():
+            continue
+        after = next((j for j in range(i + 1, len(lines)) if lines[j].strip()), None)
+        if after is None:
+            return i, None
+        if lines[after].rstrip("\r\n") == "---":
+            return i, after
+    return None
 
 
 def mend_round(state: dict, role: str) -> int:
