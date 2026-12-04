@@ -1165,7 +1165,13 @@ def risk_paths(paths: list[str], patterns: list[str]) -> list[str]:
 
 
 def depth(
-    root: Path, cfg: dict, rounds: list[dict], starts: list[int] = (), tier: int | None = None
+    root: Path,
+    cfg: dict,
+    rounds: list[dict],
+    starts: list[int] = (),
+    tier: int | None = None,
+    excused: int | None = None,
+    strayed: int | None = None,
 ) -> dict:
     """The depth this run reviews at, from the diff as it stands: `full` with no sensitive list
     (every run, as before there was a choice), when the diff touches a listed path, or once any
@@ -1173,7 +1179,10 @@ def depth(
     `[light]`'s rounds is its place in its own run, counted from the newest restart at or before
     it (`starts`, the restarts' rounds), so a restart never deepens a light run. The tier says only
     which reviewers the light depth expects (`light_reviewers()`), never which depth runs, so a
-    Tier 2's own test reviewer never counts as beyond `[light]`. Writes nothing."""
+    Tier 2's own test reviewer never counts as beyond `[light]`. Round `excused`, a light run's
+    docs round (`docs_round()`), never counts as beyond `[light]` (271); round `strayed`, a docs
+    round whose build left the docs, makes the run full before any reviewer has read it. Writes
+    nothing."""
 
     def place(n: int) -> int:
         return n - max((s for s in starts if s <= n), default=1) + 1
@@ -1187,6 +1196,7 @@ def depth(
         place(r["round"]) > light["rounds"]
         or set(r["reviews"]) - set(light["reviewers"]) - set(JOINING)
         for r in rounds
+        if r["round"] != excused
     )
     if not listed:
         level, why = "full", "the base branch lists no [review] sensitive paths"
@@ -1195,6 +1205,8 @@ def depth(
         level, why = "full", f"the diff touches sensitive path(s) {shown}"
     elif beyond:
         level, why = "full", "an earlier round ran at the full depth, and a run never lightens"
+    elif strayed:
+        level, why = "full", f"round {strayed}, the docs round, changed more than the docs"
     else:
         level, why = "light", "the diff touches no sensitive path"
     chosen = cfg if level == "full" else light
@@ -1362,6 +1374,42 @@ def answer_round(
     return out | {"why": why}
 
 
+def docs_round(
+    folder: Path, cfg: dict, rounds: list[dict], n: int, first: int, docs: list[str]
+) -> dict | None:
+    """Round `n`'s reading as a light run's docs round (271), or None when the run has none: one
+    more rework after the last light round, reviewed by the docs reviewer alone. Due only when
+    `[light] rounds` is below `rounds`, `n` is the round after the run's last light round
+    (`first + [light] rounds`), and round `n - 1` is complete, arbitrated, keeps at least one
+    change, every one on a reviewed doc (`docs`, by `_change_path()`), and is neither stuck nor
+    untestable (`run_state.early_stop()`). `built` once round `n`'s report exists; `light` while
+    it is unbuilt, or built with a delta (`reworked()`) neither empty nor reaching past `docs`.
+    The depth is the caller's to read; `rounds` are read with `complete` judged up to `n - 1`."""
+    light_rounds = cfg["light"]["rounds"]
+    if light_rounds >= cfg["rounds"] or n != first + light_rounds:
+        return None
+    prev = next((r for r in rounds if r["round"] == n - 1), None)
+    if not prev or not prev["complete"] or not prev["verified"]:
+        return None
+    kept = prev["verified"]["kept"]
+    if not kept or any(_change_path(k["change"]) not in docs for k in kept):
+        return None
+    stuck, untestable = run_state.early_stop(folder, [r for r in rounds if r["round"] < n], first)
+    if stuck or untestable:
+        return None
+    built = build_round(folder) >= n
+    delta = reworked(folder, n) if built else None
+    paths = ", ".join(sorted({_change_path(k["change"]) for k in kept}))
+    out = {"round": n, "reviewers": ["docs"], "built": built, "delta": delta, "paths": paths}
+    if not built:
+        return out | {"light": True, "why": f"round {n - 1} kept changes to {paths} alone"}
+    if delta is None:
+        return out | {"light": False, "why": f"no snapshot to read round {n}'s delta from"}
+    if not delta or set(delta) - set(docs):
+        return out | {"light": False, "why": f"round {n}'s delta isn't the docs alone"}
+    return out | {"light": True, "why": f"round {n} changed {', '.join(delta)} alone"}
+
+
 def emit(out: dict, code: int = 0) -> int:
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return code
@@ -1412,12 +1460,24 @@ def _preview_cut(text: str, path: str | None) -> str:
     return "\n".join([*lines[:PREVIEW_LINES], closing])
 
 
+# What the build question and its preview add after the light depth's rounds where a light run
+# can take its docs round (271).
+DOCS_ROUND_CLAUSE = ", plus one docs-only round"
+
+
+def _docs_round_can(start: dict) -> bool:
+    """Whether a light run can take its docs round (`docs_round()`): `[light] rounds` below
+    `rounds`, as `start` reads them."""
+    return start["light"]["rounds"] < start["rounds"]
+
+
 def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
     """The build gate's question, worded here so the skill never words its own, from `start`'s
     output and the base branch's `[commands] check` and `[review] sensitive`: the restart form for
     a `restart`, the upgraded form for an `upgraded` run, the spec-draft form for a `spec`, the
     plain form otherwise. The gate clause reads `, with no gate configured` with no check; the
-    light parenthesis appears only with a sensitive list, since every run is full without one; the
+    light parenthesis appears only with a sensitive list, since every run is full without one, and
+    names the docs round only where one can run (`_docs_round_can()`); the
     UI clause only when `[ui]` has `serve`, `shoot` and `paths`, since no UI review runs without
     all three."""
     change, restart, upgraded = start["change"], start.get("restart"), start.get("upgraded")
@@ -1462,8 +1522,13 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
     if sensitive:
         light = start["light"]
         n = light["rounds"]
+        docs = (
+            DOCS_ROUND_CLAUSE + " when the last keeps only doc changes,"
+            if _docs_round_can(start)
+            else ""
+        )
         review += (
-            f" (or {_listed(light['reviewers'])} in up to {n} round{'s' if n != 1 else ''} "
+            f" (or {_listed(light['reviewers'])} in up to {n} round{'s' if n != 1 else ''}{docs} "
             "when the diff touches no sensitive path)"
         )
     ui = start["ui"]
@@ -1481,12 +1546,15 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
     return f"{gate}{review}{tail}"
 
 
-def build_preview(start: dict, check: str | None, spec: str | None = None) -> str:
+def build_preview(
+    start: dict, check: str | None, spec: str | None = None, sensitive: list[str] = ()
+) -> str:
     """The build gate's dialog preview (210), from the same `start` output and base-branch check
     `build_question()` words the question from, so the two never disagree: the gate, each depth's
     rounds and reviewers, `max_runs`, every role's model at each depth, and, with a `restart`, the
-    archive and the round, or, with `upgraded`, its record and `spec`, the spec.md it wrote. Cut to
-    `PREVIEW_LINES`: the skill shows all of it above."""
+    archive and the round, or, with `upgraded`, its record and `spec`, the spec.md it wrote. The
+    docs round is named where the question names it (`_docs_round_can()`), with a `sensitive`
+    list. Cut to `PREVIEW_LINES`: the skill shows all of it above."""
     gate = (
         f"Gate: {check}, on each build before any reviewer (up to 2 fixes a round)"
         if check
@@ -1495,7 +1563,9 @@ def build_preview(start: dict, check: str | None, spec: str | None = None) -> st
     light = start["light"]
     rounds = (
         f"Rounds: full, up to {start['rounds']} ({_listed(start['reviewers'])}); light, up to "
-        f"{light['rounds']} ({_listed(light['reviewers'])}); at most {start['max_runs']} agent runs"
+        f"{light['rounds']} ({_listed(light['reviewers'])})"
+        f"{DOCS_ROUND_CLAUSE if sensitive and _docs_round_can(start) else ''}; at most "
+        f"{start['max_runs']} agent runs"
     )
     lines = [gate, rounds]
     for level in ("full", "light"):
@@ -1592,7 +1662,7 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
         check = _base_check(root, base)
         out["question"] = build_question(out, check, _sensitive(root, base))
         spec = _upgraded_spec(root, folder) if out["upgraded"] else None
-        out["preview"] = build_preview(out, check, spec)
+        out["preview"] = build_preview(out, check, spec, _sensitive(root, base))
     if not out["refusals"]:
         # What the change closes, fixed before any agent can edit its intent (219).
         try:
@@ -1812,7 +1882,8 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
     the docs reviewer when it does (`docs_review()`), and
     its `start` whether a restart or the upgrade starts a run there; and the newest restart
     (`restart`, or None) and the upgrade (`upgrade`, or None), whose round starts the run, the
-    newer of the two."""
+    newer of the two; and the docs round's reading (`docs_round`, or None, 271), a round complete
+    once its docs reviewer replied and never beyond `[light]`."""
     rounds, problems = read_rounds(folder, cfg["reviewers"])
     restarts, wrong = read_restarts(folder)
     problems += wrong
@@ -1821,22 +1892,55 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
     starts = [r["round"] for r in restarts] + ([upgrade["round"]] if upgrade else [])
     for r in rounds:
         r["start"] = r["round"] in starts
-    run = depth(root, cfg, rounds, starts, change_tier(folder))
-    run["restart"] = restarts[-1] if restarts else None
-    run["upgrade"] = upgrade
+    restart = restarts[-1] if restarts else None
+    first = max(restart["round"] if restart else 1, upgrade["round"] if upgrade else 1)
+    base = _base(root)
+    docs = reviewed_docs(root, base) if base else []
+    listed = _sensitive(root, base) if base else []
+    tier = change_tier(folder)
+    # The one round that may be a light run's docs round (271), read as one at first: the depth
+    # and each round's `complete` are judged with it excused, then read again without it when
+    # it turns out not to be one, once it is built or reviewed.
+    n = first + cfg["light"]["rounds"]
+    run = depth(root, cfg, rounds, starts, tier, excused=n)
+    _judge_rounds(root, folder, cfg, run, rounds, first, listed, docs)
+    reading = docs_round(folder, cfg, rounds, n, first, docs) if run["depth"] == "light" else None
+    there = build_round(folder) >= n or any(r["round"] == n for r in rounds)
+    if there and not (reading and reading["light"]):
+        strayed = n if reading else None
+        run = depth(root, cfg, rounds, starts, tier, strayed=strayed)
+        _judge_rounds(root, folder, cfg, run, rounds, first, listed, docs)
+        reading = None
+    run["docs_round"] = reading
+    if reading:
+        for r in rounds:
+            if r["round"] == n:
+                r["complete"] = set(reading["reviewers"]) <= set(r["reviews"])
+    run["restart"], run["upgrade"] = restart, upgrade
+    return rounds, problems, run
+
+
+def _judge_rounds(
+    root: Path,
+    folder: Path,
+    cfg: dict,
+    run: dict,
+    rounds: list[dict],
+    first: int,
+    listed: list[str],
+    docs: list[str],
+) -> None:
+    """Add to `run` the reviewers that join it, the UI reviewers (`ui_review()`) and the docs
+    reviewer (`docs_review()`), and each answer's round's reading (`answered`), and judge each
+    round's `complete` against them, in place."""
     run["ui"] = ui_review(cfg, rounds, run["changed"])
     if run["ui"]:
         run["reviewers"] += [r for r in UI_REVIEWERS if r not in run["reviewers"]]
-    base = _base(root)
-    docs = reviewed_docs(root, base) if base else []
     run["docs"] = docs_review(docs, rounds, run["changed"], root)
     if run["docs"] and "docs" not in run["reviewers"]:
         run["reviewers"].append("docs")
     # Each round only answers wrote is judged against its own reading (257), in order, so the
     # round after reads this one's `complete` as judged.
-    restart = run["restart"]
-    first = max(restart["round"] if restart else 1, upgrade["round"] if upgrade else 1)
-    listed = _sensitive(root, base) if base else []
     run["answered"] = {}
     for n in sorted({r["round"] for r in rounds} | {build_round(folder)} - {0}):
         reading = answer_round(root, folder, cfg, run, rounds, n, first, listed, docs)
@@ -1846,7 +1950,6 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
         for r in rounds:
             if r["round"] == n:
                 r["complete"] = set(expected) <= set(r["reviews"])
-    return rounds, problems, run
 
 
 def finding_pass(role: str, text: str) -> tuple[str, str]:
@@ -5763,7 +5866,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                    "raise-again": "", "handed": "handed", "earlier": "before nits",
                    "answered": "round before answers delta settled"},
         "arbitrate": {"main": "round", "counts": "untouched repeats settled"},
-        "rework": {"main": "round rel verified", "handed": ""},
+        "rework": {"main": "round rel verified", "handed": "", "docs": "paths"},
         "approve": {"main": "", "upgraded": "round decision", "stuck": "round before stuck",
                     "untestable": "untestable", "person": "person", "next-step": "reconsider",
                     "exhausted": "",
@@ -6486,6 +6589,10 @@ def _task_prompt(
             prompt_part("rework", "main", round=rnd, rel=rel, verified=VERIFIED) + "\n"
             + "\n".join(f"- {k['role']}: {k['change']}" for k in kept)
         )  # fmt: skip
+        if state.get("docs_round"):
+            # A light run's docs round (271): the kept docs alone, and no nits handed.
+            paths = sorted(dict.fromkeys(_change_path(k["change"]) for k in kept))
+            prompt += "\n\n" + prompt_part("rework", "docs", paths=", ".join(paths))
         if state.get("handed"):
             prompt += (
                 "\n"

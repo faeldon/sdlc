@@ -324,7 +324,7 @@ what the run does. Its fullest form without a spec draft, each clause there only
 branch's config names what it says (a `[commands] check`, `[review] sensitive` paths, a `[ui]`
 with `serve`, `shoot` and `paths`):
 
-> `Run the factory on NNN-<slug>: the builder plans and builds it, the base branch's gate <command> runs on each build before any reviewer (up to 2 fixes a round), <reviewers> review it in up to <rounds> rounds (or <light reviewers> in up to <light rounds> when the diff touches no sensitive path), and, on a diff touching <ui paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each round's findings, the approver decides, at most <max_runs> agent runs, agents in <mode>, all left uncommitted at stage: test? (yes / change the reviewers or rounds / no)`
+> `Run the factory on NNN-<slug>: the builder plans and builds it, the base branch's gate <command> runs on each build before any reviewer (up to 2 fixes a round), <reviewers> review it in up to <rounds> rounds (or <light reviewers> in up to <light rounds>, plus one docs-only round when the last keeps only doc changes, when the diff touches no sensitive path), and, on a diff touching <ui paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each round's findings, the approver decides, at most <max_runs> agent runs, agents in <mode>, all left uncommitted at stage: test? (yes / change the reviewers or rounds / no)`
 
 With a spec draft, or `upgraded`, it opens by asking to write the spec and offers `revise a
 requirement` too; with a `restart`, it sends the change back and names the archive and the round.

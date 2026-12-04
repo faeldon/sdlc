@@ -359,7 +359,13 @@ spec.
   either tier, the check every landing runs first, and a Tier 2's add the test reviewer too, which
   reads the tests against the spec's numbered requirements, each only when the full depth runs it:
   a Tier 1's light rounds run the code and behaviour reviewers. The tier picks the reviewers,
-  never the depth.
+  never the depth. A light run whose last light round keeps changes only to docs (files the docs
+  reviewer reads, from the base branch's `[docs]`) gets one docs-only round, when
+  `[light] rounds` is below `rounds`. That round is one more rework, gated as usual and reviewed
+  by the docs reviewer alone, and it stays light. A run whose last light round keeps any change
+  to code, tests or the change's folder exhausts as before, and so does a run whose docs round
+  keeps a change. A docs round that strays past the docs turns the run full, and the full depth
+  reviews it. `max_runs` already counts that round.
 
 ### The loop's states
 

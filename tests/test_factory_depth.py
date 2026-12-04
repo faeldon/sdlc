@@ -588,9 +588,8 @@ def test_the_build_question_names_the_base_branch_s_gate_and_light_depth(tmp_pat
         f"Run the factory on {NAME}: the builder plans and builds it, the base branch's gate "
         "./check.sh runs on each build before any reviewer (up to 2 fixes a round), code, "
         "security, test and behaviour review it in up to 3 rounds (or code and behaviour in up "
-        "to 2 rounds when the diff touches no sensitive path), "
-        + TAIL
-        + " (yes / change the reviewers or rounds / no)"
+        "to 2 rounds, plus one docs-only round when the last keeps only doc changes, when the "
+        "diff touches no sensitive path), " + TAIL + " (yes / change the reviewers or rounds / no)"
     )
     (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
     assert "gate ./check.sh runs" in _question(root, capsys), "the change's own copy never counts"
@@ -645,7 +644,8 @@ def test_the_build_question_carries_on_an_upgraded_run(tmp_path, capsys) -> None
         f"Write this spec and carry on {NAME}'s factory run as Tier 2: the builder, resumed, "
         "rewrites plan.md against it and builds round 2, with no gate configured, code, security, "
         "test and behaviour review it in up to 3 more rounds (or code, test and behaviour in up "
-        "to 2 rounds when the diff touches no sensitive path), an arbiter weighs each round's "
+        "to 2 rounds, plus one docs-only round when the last keeps only doc changes, when the "
+        "diff touches no sensitive path), an arbiter weighs each round's "
         "findings, the approver decides, at most 29 more agent runs, agents in auto, all left "
         "uncommitted at stage: test? (yes / revise a requirement / change the reviewers or "
         "rounds / no)"
@@ -699,7 +699,7 @@ def test_start_build_previews_the_run(tmp_path, capsys) -> None:
     assert lines[0] == "Gate: ./check.sh, on each build before any reviewer (up to 2 fixes a round)"
     assert lines[1] == (
         "Rounds: full, up to 3 (code, security, test and behaviour); light, up to 2 "
-        "(code and behaviour); at most 29 agent runs"
+        "(code and behaviour), plus one docs-only round; at most 29 agent runs"
     )
     for at, level in ((2, "full"), (3, "light")):
         models = out["models_at"][level]
@@ -770,3 +770,214 @@ def test_an_answer_record_never_moves_the_runs_depth(tmp_path, capsys, monkeypat
     whole = _verdicts(root, capsys)
     assert whole["answered"] is None
     assert {k: narrowed[k] for k in keys} == {k: whole[k] for k in keys}
+
+
+# ---------------------------------------------------------------- a light run's docs round (271)
+
+
+DOCS_LISTED = LISTED + '\n[docs]\ncontext = ["README.md"]\n'
+
+
+def _snap(root: Path, capsys, n: int) -> None:
+    code, out = _run(capsys, factory.cmd_snapshot, root, "008", n)
+    assert code == 0, out
+
+
+def _reviewed_round(root: Path, capsys, n: int, kept: list[str]) -> None:
+    """Round `n`'s reviewers, as `verdicts` names them, each passing but `code`, which asks for
+    each of `kept` (none: a pass), and the arbiter keeping every one."""
+    for role in _verdicts(root, capsys)["missing"]:
+        if role == "code" and kept:
+            _review(root, n, role, "VERDICT: CHANGES", *kept)
+        else:
+            _review(root, n, role, "VERDICT: PASS")
+    if kept:
+        _verified(root, n, kept=[f"code: {c}" for c in kept])
+
+
+def _docs_run(
+    tmp_path: Path, capsys, last: list[str], rounds: int = 2, config: str = DOCS_LISTED
+) -> Path:
+    """A Tier 1 change whose `rounds` rounds each keep a code change to `src/a.py`, made by the
+    next round's rework, but the last, which keeps each of `last`; every build snapshotted."""
+    root = _change(tmp_path, 1, "build", config=config)
+    _touch(root, "src/a.py")
+    for n in range(1, rounds + 1):
+        if n > 1:
+            (root / "src" / "a.py").write_text(f"round {n}\n", encoding="utf-8")
+        _build_report(root, n)
+        _snap(root, capsys, n)
+        _reviewed_round(root, capsys, n, last if n == rounds else [f"src/a.py:1: fix {n}"])
+    return root
+
+
+def _docs_rework(root: Path, capsys, *paths: str, snap: bool = True) -> None:
+    """Round 3's build: each of `paths` edited, its report written, snapshotted unless not."""
+    for p in paths:
+        (root / p).parent.mkdir(parents=True, exist_ok=True)
+        (root / p).write_text("ready to land\n", encoding="utf-8")
+    _build_report(root, 3)
+    if snap:
+        _snap(root, capsys, 3)
+
+
+README_KEPT = "README.md:1: say ready to land"
+
+
+def test_a_light_run_whose_last_round_keeps_only_a_doc_edit_gets_one_more_round(tmp_path, capsys):
+    """271 R1: the last light round keeps only a change to a reviewed doc: rework, not approve."""
+    root = _docs_run(tmp_path, capsys, [README_KEPT])
+    out = _verdicts(root, capsys)
+    assert out["depth"] == "light", out["why"]
+    assert (out["next"], out["round"], out["exhausted"]) == ("rework", 2, False), out
+    assert out["docs_round"] is True
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        ["src/a.py:1: rename it"],
+        [README_KEPT, "src/a.py:1: rename it"],
+        ["tests/test_a.py:1: test it"],
+        [f".sdlc/work/{NAME}/plan.md:1: say it"],
+    ],
+    ids=["code", "doc-and-code", "test", "change-folder"],
+)
+def test_a_light_run_whose_last_round_keeps_a_code_edit_exhausts(tmp_path, capsys, last):
+    """271 R2: any kept change outside the reviewed docs exhausts the run as before."""
+    root = _docs_run(tmp_path, capsys, last)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["exhausted"], out["docs_round"]) == ("approve", True, False), out
+    assert out["limit"] == 2
+
+
+def test_a_full_run_s_last_round_never_gets_a_docs_round(tmp_path, capsys) -> None:
+    """271 R3: a run at the full depth exhausts on a kept doc change in its last round."""
+    config = '[review]\nsensitive = ["src/"]\n\n[docs]\ncontext = ["README.md"]\n'
+    root = _docs_run(tmp_path, capsys, [README_KEPT], rounds=3, config=config)
+    out = _verdicts(root, capsys)
+    assert out["depth"] == "full" and out["sensitive"] == ["src/a.py"]
+    assert (out["next"], out["exhausted"], out["docs_round"]) == ("approve", True, False), out
+
+
+def test_no_docs_round_when_light_rounds_equal_full_rounds(tmp_path, capsys) -> None:
+    """271 R4: with `[light] rounds` equal to `rounds`, no docs round is offered."""
+    root = _docs_run(tmp_path / "a", capsys, [README_KEPT])
+    _on_base(root, "rounds = 2\n")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["exhausted"], out["docs_round"]) == ("approve", True, False), out
+
+
+def test_the_docs_round_is_reviewed_by_the_docs_reviewer_alone(tmp_path, capsys) -> None:
+    """271 R6: the docs round's build, its delta all docs, is reviewed by `docs` alone, and the
+    run stays light; once `docs` passes it, the run goes to the approver, not exhausted."""
+    root = _docs_run(tmp_path, capsys, [README_KEPT])
+    _docs_rework(root, capsys, "README.md")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["missing"]) == ("review", 3, ["docs"]), out
+    assert out["depth"] == "light" and out["handed"] == []
+    _review(root, 3, "docs", "VERDICT: PASS")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["exhausted"]) == ("approve", 3, False), out
+    assert out["depth"] == "light", out["why"]
+
+
+def test_the_docs_round_s_own_kept_change_exhausts(tmp_path, capsys) -> None:
+    """271 R5: a change the docs round keeps exhausts the run: there is no second docs round."""
+    root = _docs_run(tmp_path, capsys, [README_KEPT])
+    _docs_rework(root, capsys, "README.md")
+    _review(root, 3, "docs", "VERDICT: CHANGES", "README.md:2: and say it twice")
+    _verified(root, 3, kept=["docs: README.md:2: and say it twice"])
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["exhausted"]) == ("approve", 3, True), out
+
+
+@pytest.mark.parametrize("snap", [True, False], ids=["strays", "no-snapshot"])
+def test_a_docs_round_that_strays_from_the_docs_turns_the_run_full(tmp_path, capsys, snap):
+    """271 R7: a docs round whose delta leaves the docs, or can't be read, turns the run full, and
+    the full depth's reviewers review it."""
+    root = _docs_run(tmp_path, capsys, [README_KEPT])
+    _docs_rework(root, capsys, "README.md", "src/b.py", snap=snap)
+    out = _verdicts(root, capsys)
+    assert out["depth"] == "full", out["why"]
+    assert (out["next"], out["round"], out["missing"]) == ("review", 3, [*FULL, "docs"]), out
+
+
+def test_the_docs_round_is_gated(tmp_path, capsys) -> None:
+    """271 R8: the gate runs on the docs round's build before its review."""
+    root = _docs_run(tmp_path, capsys, [README_KEPT])
+    _git(root, "checkout", "-q", "main")
+    config = '[commands]\ncheck = "true"\n' + DOCS_LISTED
+    (root / ".sdlc" / "config.toml").write_text(config, encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "gate")
+    _git(root, "checkout", "-q", NAME)
+    _docs_rework(root, capsys, "README.md")
+    assert (_verdicts(root, capsys)["next"], _verdicts(root, capsys)["round"]) == ("gate", 3)
+    code, out = _run(capsys, factory.cmd_gate, root, "008")
+    assert code == 0, out
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["missing"]) == ("review", ["docs"]), out
+
+
+def test_the_docs_round_raises_the_limit_by_one(tmp_path, capsys) -> None:
+    """271 R10: once the docs round is offered, and while it runs, the limit counts it."""
+    root = _docs_run(tmp_path, capsys, [README_KEPT])
+    head = _git(root, "rev-parse", "--short", "HEAD")
+    _, out = _run(capsys, factory.cmd_verdicts, root, "008", head, True)
+    step = root / ".sdlc" / "work" / NAME / factory.STEP
+    assert out["limit"] == 3 and factory.read_step(step.read_text("utf-8"))["limit"] == 3
+    _docs_rework(root, capsys, "README.md")
+    assert _verdicts(root, capsys)["limit"] == 3
+
+
+def test_a_light_run_with_its_docs_round_stays_within_max_runs(tmp_path) -> None:
+    """271 R12: at the defaults, two light rounds and the docs round, each with its arbiter,
+    builder resume and gate fixes, and the first build and the approver, fit in `max_runs()`."""
+    root = _light_round(tmp_path, 2)
+    cfg = factory.load_config(root)[0]
+    assert cfg["light"]["rounds"] < cfg["rounds"]
+    light = len(factory.light_reviewers(cfg, 2)) + 1  # the docs reviewer joins every round
+    per_round = 1 + 1 + factory.GATE_FIXES  # arbiter, builder resume, gate fixes
+    docs_round = 1 + per_round
+    taken = 2 + cfg["light"]["rounds"] * (light + per_round) + docs_round
+    assert taken <= factory.max_runs(cfg), (taken, factory.max_runs(cfg))
+
+
+def test_the_docs_round_rework_prompt_names_only_doc_paths(tmp_path, capsys) -> None:
+    """271 R9: the docs round's rework says it is the docs-only round, names the kept changes'
+    paths as all it may edit, and hands no nits."""
+    root = _docs_run(tmp_path, capsys, [README_KEPT])
+    review = root / ".sdlc" / "work" / NAME / "reviews" / "round-2" / "code.md"
+    review.write_text(review.read_text() + "- NIT: src/a.py:9: a long line {style S med}\n")
+    assert factory.run_state.cheap_nits(_verdicts(root, capsys)["rounds"][-1]), "a cheap nit"
+    state = _verdicts(root, capsys)
+    assert state["handed"] == [], "the docs round is handed no nits"
+    folder = root / ".sdlc" / "work" / NAME
+    planned = factory._task(root, folder, state, "rework", "builder", None)
+    assert not isinstance(planned, str), planned
+    prompt = planned[0]
+    assert "docs-only round" in prompt and "edit README.md alone" in prompt, prompt
+    assert "nits" not in prompt
+
+
+def test_the_build_question_omits_the_docs_round_when_light_rounds_equal_full(tmp_path, capsys):
+    """271 R11: with `[light] rounds` equal to `rounds`, or no sensitive list, neither the
+    question nor the preview names a docs round, which can't happen there."""
+    config = '[commands]\ncheck = "./check.sh"\n\n[review]\nsensitive = ["src/auth/"]\n'
+    root = _change(tmp_path / "equal", 1, "plan", config=config)
+    _on_base(root, "rounds = 2\n")
+    out = _preview(root, capsys)
+    assert "(or code and behaviour in up to 2 rounds when the diff touches no" in out["question"]
+    assert "docs-only" not in out["question"] and "docs-only" not in out["preview"]
+    out = _preview(_change(tmp_path / "unlisted", 1, "plan"), capsys)
+    assert "docs-only" not in out["question"] and "docs-only" not in out["preview"]
+
+
+def test_readme_names_the_docs_round() -> None:
+    """271 R13: the *Depth follows risk* bullet says when a light run gets its docs round and
+    when it exhausts."""
+    text = " ".join((ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").split())
+    bullet = text.split("**Depth follows risk.**")[1].split("### ")[0]
+    assert "one docs-only round" in bullet and "the docs reviewer alone" in bullet
+    assert "`[light] rounds` is below `rounds`" in bullet
+    assert "exhausts" in bullet and "a docs round that strays" in bullet.lower()

@@ -12,3 +12,7 @@ Round ${round}'s changes are verified in ${rel}/reviews/round-${round}/${verifie
 ## handed
 
 Also make these nits, each weighed cheap and worth it:
+
+## docs
+
+This is the docs-only round, the one more rework a light run gets when its last round kept changes to docs alone: edit ${paths} alone, nothing else, and only the docs reviewer reads it.

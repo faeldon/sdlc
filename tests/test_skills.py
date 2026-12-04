@@ -1611,7 +1611,8 @@ def test_the_build_verifies_before_rework_and_states_its_depths() -> None:
     question = " ".join(wait.split())
     assert (
         "<reviewers> review it in up to <rounds> rounds (or <light reviewers> in up to "
-        "<light rounds> when the diff touches no sensitive path), and, on a diff touching "
+        "<light rounds>, plus one docs-only round when the last keeps only doc changes, when the "
+        "diff touches no sensitive path), and, on a diff touching "
         "<ui paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each "
         "round's findings, the approver decides, at most <max_runs> agent runs" in question
     )

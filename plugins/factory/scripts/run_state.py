@@ -142,6 +142,11 @@ def loop_state(
     first = max(restart["round"] if restart else 1, upgrade["round"] if upgrade else 1)
     exhausted = bool(last and last["complete"] and changes and kept)
     exhausted = exhausted and last["round"] - first + 1 >= run["rounds"]
+    # A light run's docs round (271): due once its last light round keeps doc changes alone,
+    # which then don't exhaust it; counted in its limit from then on.
+    docs = run["docs_round"]
+    due = bool(docs and last and not docs["built"] and docs["round"] == last["round"] + 1)
+    exhausted = exhausted and not due
     stuck, untestable = early_stop(folder, rounds, first)
     exhausted = exhausted or bool(stuck or untestable)
     decision, problem = factory.read_decision(folder, exhausted)
@@ -154,7 +159,7 @@ def loop_state(
     out.update(exhausted=False, stuck=stuck, untestable=untestable)
     out["person"] = factory.person_steps(folder)
     out.update({k: run[k] for k in ("depth", "sensitive", "why", "reviewers")})
-    out["limit"] = first - 1 + run["rounds"]
+    out["limit"] = first - 1 + run["rounds"] + (1 if docs else 0)
     out["first"] = first
     out["restart"] = restart
     out.update(upgraded=upgrade, upgrading=None, written=None, moving=None)
@@ -282,15 +287,18 @@ def loop_state(
         out["next"], out["round"] = "fix", built
     elif unreviewed:
         # A round only answers wrote is reviewed by the list its delta calls for (257).
-        expected = (run["answered"].get(built) or run)["reviewers"]
+        expected = (_docs_at(docs, built) or run["answered"].get(built) or run)["reviewers"]
         out["next"], out["round"], out["missing"] = "review", built, list(expected)
     elif not last["complete"]:
         out["next"], out["round"] = "review", last["round"]
-        expected = (run["answered"].get(last["round"]) or run)["reviewers"]
+        reading = _docs_at(docs, last["round"]) or run["answered"].get(last["round"])
+        expected = (reading or run)["reviewers"]
         out["missing"] = [r for r in expected if r not in last["reviews"]]
     elif changes and last["verified"] is None:
         out["next"], out["round"] = "arbitrate", last["round"]
-    elif kept and not stuck and not untestable and last["round"] - first + 1 < run["rounds"]:
+    elif (
+        kept and not stuck and not untestable and (last["round"] - first + 1 < run["rounds"] or due)
+    ):
         out["next"], out["round"] = "rework", last["round"]
     else:
         out["next"], out["round"], out["exhausted"] = "approve", last["round"], exhausted
@@ -298,16 +306,25 @@ def loop_state(
     out["answered"] = run["answered"].get(out["round"]) if out["next"] == "review" else None
     # The cheap nits a rework is handed, the round's own (`cheap_nits()`), and the ones the round
     # after it reviews: none when it starts a restarted or upgraded run, which starts fresh.
+    # The docs round's rework, and its review, hand no nits: its builder edits the kept docs alone.
     out["handed"] = []
     rnd = out["round"]
     prev = next((r for r in rounds if r["round"] == (rnd or 0) - 1), None)
     fresh = {(restart or {}).get("round"), (upgrade or {}).get("round")}
-    if out["next"] == "rework":
+    out["docs_round"] = out["next"] == "rework" and due
+    if docs:
+        fresh.add(docs["round"])
+    if out["next"] == "rework" and not out["docs_round"]:
         out["handed"] = [{"role": a, "text": b} for a, b in cheap_nits(last)]
     elif out["next"] == "review" and prev and prev["complete"] and rnd not in fresh:
         kept_before = (prev["verified"] or {}).get("kept")
         out["handed"] = [{"role": a, "text": b} for a, b in cheap_nits(prev)] if kept_before else []
     return out, None
+
+
+def _docs_at(docs: dict | None, n: int | None) -> dict | None:
+    """The docs round's reading (`factory.docs_round()`) when round `n` is it, else None."""
+    return docs if docs and docs["built"] and docs["round"] == n else None
 
 
 def _moves(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:

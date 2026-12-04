@@ -353,6 +353,9 @@ CASES: dict[str, Callable[[Case], str]] = {
     "rework-handed": lambda c: c.task(
         _reviewed(1, next="rework", handed=HANDED), "rework", "builder"
     ),
+    "rework-docs": lambda c: c.task(
+        _reviewed(1, next="rework", docs_round=True), "rework", "builder"
+    ),
     "approve": lambda c: _approve(c),
     "approve-upgraded": lambda c: _approve(c, upgraded=UPGRADE),
     "approve-stuck": lambda c: _approve(c, stuck=["code: src/a.py:1: rename a"]),
@@ -467,6 +470,7 @@ PROSE = (
     "You are autopilot's intent-writer",
     "never break or relax one yourself",
     "Your review covers what that answer changed",
+    "This is the docs-only round",
 )
 
 
