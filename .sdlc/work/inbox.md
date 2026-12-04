@@ -378,16 +378,6 @@ Cost: S
 Value: low
 Raised by: 216-autopilot (correctness)
 
-## [2026-11-22-12] [nit] the `cmd_ask()` docstring wraps short, leaving a line that ends at "while a".
-
-Raised by the test review of 218-ask-reviewer-defaults, round 2: `plugins/factory/scripts/factory.py:2282`: the `cmd_ask()` docstring wraps short, leaving a line that ends at "while a". Reflowing it would read better.
-
-Theme: style
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: low
-Raised by: 218-ask-reviewer-defaults (correctness)
-
 ## [2026-11-22-3] [nit] `_write_ci_cache` formats `checked` by hand with `+00:00`.
 
 Raised by the code review of 220-base-ci-red, round 1: scripts/sdlc.py:9860: `_write_ci_cache` formats `checked` by hand with `+00:00`. The update cache probably has a similar helper, and sharing it would remove the duplicate.
@@ -467,16 +457,6 @@ Paths: plugins/factory/README.md
 Cost: S
 Value: low
 Raised by: 228-autopilot-readiness (correctness)
-
-## [2026-11-22-29] [nit] `again` runs `_nit_path` over every later nit once for each earlier nit, so the work grows as nits × rounds × nits.
-
-Raised by the code review of 230-nit-flow, round 1: plugins/factory/scripts/factory.py:3013: `again` runs `_nit_path` over every later nit once for each earlier nit, so the work grows as nits × rounds × nits. The sets are tiny, so computing each later round's path set once per role would be tidier than urgent.
-
-Theme: refactor
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: low
-Raised by: 230-nit-flow (correctness)
 
 ## [2026-11-22-30] [nit] the `kind != "nit" and (by or is_building(e))` branch is correct.
 
@@ -599,16 +579,6 @@ Left undone by 241-requirements-the-factory-checks, carried forward when it land
 See .sdlc/work/241-requirements-the-factory-checks/notes.md in its commit.
 Raised 2026-12-04.
 Theme: factory
-
-## [2026-12-04-6] [nit] `requirement_items()`'s docstring says an item ends at a heading, but the loop stops only at a blank line or a new item, so a `#` line with no blank line before it is read as part of the item
-
-Raised by the security review of 241-requirements-the-factory-checks, round 1: plugins/factory/scripts/factory.py:1986: `requirement_items()`'s docstring says an item ends at a heading, but the loop stops only at a blank line or a new item, so a `#` line with no blank line before it is read as part of the item
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: med
-Raised by: 241-requirements-the-factory-checks (contract)
 
 ## [2026-12-04-7] [nit] brace expansion in `recover_subjects()` has no cap; a subject with many `{a,b}` groups grows exponentially; return None past a fixed count so the refusal quotes it
 
@@ -759,16 +729,6 @@ Found by the review of 246-own-files-and-readable-escalations. `_unreviewed_at_t
 Severity: low
 Paths: plugins/factory/scripts/landing.py
 Theme: factory
-
-## [2026-12-04-29] [bug] The evidence check refuses a builder's command whose non-zero exit was the expected answer
-
-`evidence_problems()` (`plugins/factory/scripts/factory.py`) reports "its last run exited <n>" for any command the builder or the resolver cites whose last run exited non-zero, the case 249 widened to a cited part of a chained command. But a check of absence exits non-zero by design. A builder proved stale names were gone from the docs with `git grep -n "<old name>" -- docs tools; echo "exit: $?"`: grep found nothing and exited 1, the right answer, and the run stopped on round 2's report. Its one mend already spent on another evidence problem, `verdicts` named the stop `rerun`, which reads the same report and stops again, so the change was shipped by hand. Repro: a builder report whose `## Evidence` cites `git grep -n "nothing-matches" -- docs`, with the session's record showing exit 1: `verdicts` stops with "its last run exited 1". Fix: let a cited command state the exit it expects, so an expected non-zero passes and any other exit still fails: accept the negated form `! git grep …` (exit 0 when nothing matches), or read an `expect: <n>` note on the evidence line; tell the builder and resolver in their prompts to use it for an absence check.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md
-Introduced by: 244-evidence-from-transcript
-Theme: factory
-Origin: host
 
 ## [2026-12-04-30] [bug] Shipping a stopped factory change by hand never shows its assumed decisions
 
