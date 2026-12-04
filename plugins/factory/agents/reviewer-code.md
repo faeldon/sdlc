@@ -102,6 +102,11 @@ and the earlier line is marked superseded. Only an open default can be supersede
 with `→ decided:` is the person's and can't be superseded, so raise a `[blocking]` one if you think
 it wrong.
 
+A version mismatch your prompt names (a line the person decided ` @ <version>` that the builder's
+reports name another version for, or none) is a `- CHANGE:`: build from the approved version and
+name it on a `- VERSION: D<n>: <version>` line. Only one reviewer is told of it, so raise it even
+when the rest of the diff passes.
+
 Under a decision's line, give its alternatives: two to four indented `- OPTION:` lines, your own
 default first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you chose
 it. The ledger keeps them under the line, and the approver and the person weigh it from them:

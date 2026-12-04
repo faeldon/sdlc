@@ -466,6 +466,11 @@ SETTLED = " → settled by the approver: "
 KEPT_ANSWER = "the assumed default, confirmed"
 # A builder report's line saying it built a default another role raised (218): `- BUILT: D8: ...`.
 BUILT_RE = re.compile(r"^\s*- BUILT:\s*(D\d+)\b")
+# The version of an artifact a person approved, one token at the end of their answer (274):
+# `→ decided: approved @ fig-v12`. What a version is stays the host's: it is carried as text.
+VERSION_RE = re.compile(r"^(.*\S) @ (\S+)$")
+# A builder report's line naming the version it built a decision from: `- VERSION: D3: fig-v12`.
+VERSION_LINE_RE = re.compile(r"^\s*- VERSION:\s*(D\d+):\s*(.+?)\s*$")
 # How `carry` starts a `notes.md` the change doesn't have yet: a copy of `sdlc`'s
 # `templates/notes.md`, which this plugin's cached copy can't read. A test keeps the two the same.
 NOTES_HEAD = """\
@@ -2964,6 +2969,13 @@ def restart_state(folder: Path) -> tuple[dict | None, str | None]:
     }, None  # fmt: skip
 
 
+def answer_version(answer: str) -> tuple[str, str | None]:
+    """An answer's words and the version it approved (`VERSION_RE`), or the whole answer and
+    None: the one place the ` @ <version>` form is parsed (274)."""
+    m = VERSION_RE.match(answer)
+    return (m.group(1), m.group(2)) if m else (answer, None)
+
+
 def read_ledger(folder: Path) -> list[dict]:
     """`decisions.md` as records: id, who raised it and when, blocking or default, the question,
     the person's answer once the line is ticked, and `superseded_by`, the default that replaced
@@ -2972,7 +2984,9 @@ def read_ledger(folder: Path) -> list[dict]:
     approver `settled` (its reason). `options` (each `{"option", "notes"}`, the default first) and
     `why` are the indented lines under it (`sub_lines()`): empty on a line with none. A `look`
     line is `current` while it stands for a reason of the current decision (`look_current()`), and
-    open only then: an old one is history, asked by no one."""
+    open only then: an old one is history, asked by no one. `version` is the version a line the
+    person decided approved (`answer_version()`), never a look's or autopilot's; `answer` keeps
+    it in its text."""
     path = folder / "decisions.md"
     if not path.is_file():
         return []
@@ -2990,6 +3004,8 @@ def read_ledger(folder: Path) -> list[dict]:
             options, why = sub_lines(lines[i + 1 :])
             look = m.group(4) == "look"
             current = look_current(folder, m.group(3), text.strip()) if look else True
+            person = ticked and not by and not settled and not robot
+            version = answer_version(answer.strip())[1] if person and not look else None
             found.append(
                 {"id": m.group(2), "source": m.group(3), "kind": m.group(4), "text": text.strip()}
                 | {
@@ -3005,6 +3021,7 @@ def read_ledger(folder: Path) -> list[dict]:
                     ),
                 }
                 | {"superseded_by": by, "settled": settled, "options": options, "why": why}
+                | {"version": version}
             )
     return found
 
@@ -3439,6 +3456,41 @@ def unbuilt_defaults(folder: Path, lines: list[dict]) -> list[dict]:
     return found
 
 
+def approved_versions(folder: Path) -> str:
+    """Each line the person decided approving a version, `D3 @ fig-v12`, in id order, joined by
+    `; `: what every builder prompt of the run names (274 R5). Empty with none."""
+    found = sorted(
+        (d for d in read_ledger(folder) if d.get("version")), key=lambda d: int(d["id"][1:])
+    )
+    return "; ".join(f"{d['id']} @ {d['version']}" for d in found)
+
+
+def version_mismatches(folder: Path, rnd: int) -> list[dict]:
+    """Each line the person decided approving a version that the builder's reports up to round
+    `rnd` (`build/round-<R>.md`, R <= `rnd`) don't name: the newest `- VERSION: D<n>:` line outside
+    a code fence (`unfenced_lines()`) is compared, trimmed, with the version approved (274 R6).
+    Each as `{"id", "approved", "named", "round"}`, `named` and `round` None when none names it."""
+    named: dict[str, tuple[int, str]] = {}
+    for path in sorted((folder / "build").glob("round-*.md")):
+        m = re.fullmatch(r"round-(\d+)\.md", path.name)
+        if not m or int(m.group(1)) > rnd:
+            continue
+        r = int(m.group(1))
+        for line in unfenced_lines(path.read_text(encoding="utf-8")):
+            # Files sort as text (`round-10` before `round-2`): the higher round wins.
+            v = VERSION_LINE_RE.match(line)
+            if v and r >= named.get(v.group(1), (0, ""))[0]:
+                named[v.group(1)] = (r, v.group(2))
+    found = []
+    for d in sorted(read_ledger(folder), key=lambda d: int(d["id"][1:])):
+        if not d.get("version"):
+            continue
+        r, text = named.get(d["id"], (None, None))
+        if text != d["version"]:
+            found.append({"id": d["id"], "approved": d["version"], "named": text, "round": r})
+    return found
+
+
 def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     """What the person has to decide on a change at `stage: test`, for `/sdlc-factory:decide`,
     writing nothing: the approver's `decision`; `items`, every open ledger line in id order, each
@@ -3500,12 +3552,14 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
             return emit({"refusals": [f"{said} isn't a decided line in decisions.md"]}, 1)
         number = folder.name.split("-", 1)[0]
         gate = out["gate"]
-        kept = [d for d in ledger if d["id"] in ids and d["answer"] == KEPT_ANSWER]
+        # A default kept `@ <version>` is kept: its words decide (274 R3).
+        words = {d["id"]: answer_version(d["answer"] or "")[0] for d in ledger}
+        kept = [d for d in ledger if d["id"] in ids and words[d["id"]] == KEPT_ANSWER]
         out["unbuilt"] = unbuilt_defaults(folder, kept)
         if items:
             out["next"] = "decide"
         elif out["unbuilt"] or any(
-            by_id[i]["kind"] != "look" and by_id[i]["answer"] != KEPT_ANSWER for i in ids
+            by_id[i]["kind"] != "look" and words[i] != KEPT_ANSWER for i in ids
         ):
             out["next"] = "rebuild"
             out["then"] = (
@@ -5856,7 +5910,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
     name: {key: frozenset(names.split()) for key, names in parts.items()}
     for name, parts in {
         "common": {"head": "rel root", "check": "script ident", "land-diff": "fork base",
-                   "weigh": "ids", "weigh-no-confirm": "ids why", "weigh-bare": "ids"},
+                   "weigh": "ids", "weigh-no-confirm": "ids why", "weigh-bare": "ids",
+                   "versions": "versions"},
         "spec": {"draft": "", "upgraded": "round decision question answer before",
                  "revise": "words", "recheck": "", "autopilot": "policy", "seed": ""},
         "build": {"first": "", "restart": "before rel archive round", "restart-words": "words",
@@ -5864,14 +5919,16 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
         "fix": {"main": "round rel"},
         "review": {"main": "round", "upgraded": "decision", "reworked": "reworked kept settled",
                    "raise-again": "", "handed": "handed", "earlier": "before nits",
-                   "answered": "round before answers delta settled"},
+                   "answered": "round before answers delta settled",
+                   "versions": "mismatches"},
         "arbitrate": {"main": "round", "counts": "untouched repeats settled"},
         "rework": {"main": "round rel verified", "handed": "", "docs": "paths"},
         "approve": {"main": "", "upgraded": "round decision", "stuck": "round before stuck",
                     "untestable": "untestable", "person": "person", "next-step": "reconsider",
                     "exhausted": "",
                     "undone": "", "irreversible": "base touched", "autopilot": "policy"},
-        "decided": {"main": "decided answer", "reviews": "round rel"},
+        "decided": {"main": "decided answer", "version": "decided version",
+                    "reviews": "round rel"},
         "mend": {"evidence": "problems", "verdict": "", "decision": "", "confirm": "problems",
                  "reason": "", "arbitrate": "problems"},
         "resolve": {"main": "files", "gone": "gone inbox"},
@@ -6448,7 +6505,9 @@ def _task(
     what the script fills refuses the task before anything else is read (`prompt_refusal()`);
     every builder report goes to `build/round-<R+1>.md`, `<R>` the highest review round so far,
     unless it answers a decision before its round's review.
-    Every prompt the builder is sent ends with `check_line()`; the landing's add their own."""
+    Every prompt the builder is sent ends with `check_line()`; the landing's add their own. A
+    builder task outside the landing also names the versions the person approved
+    (`approved_versions()`), before that line."""
     refusal = prompt_refusal(task)
     if refusal:
         return refusal
@@ -6457,6 +6516,9 @@ def _task(
     if isinstance(planned, str) or task in LAND_TASKS or not builder:
         return planned
     prompt, target, append = planned
+    # Every builder task of the run is told the versions the person approved (274 R5).
+    if TASK_ROLE.get(task) == "builder" and (versions := approved_versions(folder)):
+        prompt += "\n\n" + prompt_part("common", "versions", versions=versions)
     return f"{prompt}\n\n{check_line(folder)}", target, append
 
 
@@ -6564,6 +6626,21 @@ def _task_prompt(
         before, nits = earlier_nits(state["rounds"], rnd, role, handed)
         if nits:
             prompt += " " + prompt_part("review", "earlier", before=before, nits="; ".join(nits))
+        if mismatches := version_mismatches(folder, rnd):
+            # One reviewer raises it, so the arbiter weighs one CHANGE (274 R7): `code` when it
+            # reviews the round, else the first expected in `REVIEWERS` order.
+            expected = (state.get("answered") or state).get("reviewers") or []
+            told = "code" if "code" in expected else next(
+                (r for r in REVIEWERS if r in expected), None
+            )  # fmt: skip
+            if role == told:
+                said = [
+                    f"{m['id']}: approved @ {m['approved']}, "
+                    + (f"round {m['round']}'s report names {m['named']}" if m["named"]
+                       else "the builder's reports name none")
+                    for m in mismatches
+                ]  # fmt: skip
+                prompt += " " + prompt_part("review", "versions", mismatches="; ".join(said))
         return prompt, reviews_dir / f"{role}.md", False
     if task == "arbitrate":
         current = next(r for r in state["rounds"] if r["round"] == rnd)
@@ -6657,6 +6734,9 @@ def _task_prompt(
         if entry is None or not entry["decided"]:
             return f"{decided} isn't a decided line in decisions.md"
         prompt = prompt_part("decided", "main", decided=decided, answer=entry["answer"])
+        if entry.get("version"):
+            prompt += " " + prompt_part("decided", "version", decided=decided,
+                                        version=entry["version"])  # fmt: skip
         if not entry["source"].startswith("builder"):
             prompt += " " + prompt_part("decided", "reviews", round=reviewed, rel=rel)
         target = folder / "build" / f"round-{reviewed + 1}.md"

@@ -95,6 +95,11 @@ default and why it was chosen (`why`), and each alternative with its notes. Its 
   approver's `## Reconsider the approach` section is filed as one of them, its question
   `reconsider the approach — <the section's first sentence>`: show the whole section with it.
 
+When an item asks the person to approve something kept outside the repo (a design, a board, a
+document), the question also asks which version they approved, as text: one token with no spaces,
+the version as the host names it (a design tool's version id, a doc's revision, a commit). Never
+offer, guess or fill one in; with none given, the answer is recorded without one.
+
 For a blocking item, the first option is the agent's recommendation, marked as such in its
 description. Hold each answer: the option the person chose, or their words when they typed one.
 Never fill in an answer they didn't give; an item dismissed, empty, timed out or refused is left
@@ -128,6 +133,10 @@ On `change one`, ask which, ask that item again as in Step 1, and come back to t
 when the person kept the default; the option's text when they chose an alternative (or, on a
 blocking line, the recommendation); and their own words, as they gave them, for anything typed.
 A look's answer is `→ decided: seen`, or the words they gave for what they checked.
+A version the person gave goes after the answer as ` @ <version>` (`→ decided: approved @
+fig-v12`), so the builder is told to build from it and a build naming another is flagged; an answer
+they typed already ending ` @ <token>` is written as typed, and is read as versioned. The preview
+of the WAIT shows each answer with its version.
 Then pass the ids, never the words, which go on no command line:
 
 ```bash

@@ -126,7 +126,10 @@ two to four indented `- OPTION: <option> — <its pros and cons>` lines, your ow
 `- WHY:` line saying why you chose it. `factory.py decisions` files them under the line in the
 ledger, where the approver and the person weigh it from them. A decision
 already answered in `.sdlc/work/NNN-slug/decisions.md` (a ticked line, `→ decided: ...`) is settled:
-build on the answer, never re-raise it.
+build on the answer, never re-raise it. A line decided ` @ <version>` (`→ decided: approved @
+fig-v12`) approved that version of something kept outside the repo: build from that version, and
+name the one you built from in your report, one line each, `- VERSION: D<n>: <version>`. Your
+prompt lists every version approved in the run.
 
 A default that replaces one already in the ledger (yours or a reviewer's, a call you made
 differently later) names it with `(supersedes D<n>)` after `[default]`, so the two never stand side

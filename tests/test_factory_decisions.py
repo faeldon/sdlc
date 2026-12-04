@@ -267,10 +267,12 @@ def test_a_ledger_without_alternatives_reads_as_before(tmp_path) -> None:
     assert factory.read_ledger(folder) == [
         {"id": "D1", "source": "builder round 1", "kind": "default", "text": "Page at 50.",
          "decided": False, "open": True, "answer": None, "superseded_by": None,
-         "settled": None, "options": [], "why": None, "current": True, "decided_by": None},
+         "settled": None, "options": [], "why": None, "current": True, "decided_by": None,
+         "version": None},
         {"id": "D2", "source": "code round 1", "kind": "blocking", "text": "Keep 30 days?",
          "decided": True, "open": False, "answer": "30 days", "superseded_by": None,
-         "settled": None, "options": [], "why": None, "current": True, "decided_by": "person"},
+         "settled": None, "options": [], "why": None, "current": True, "decided_by": "person",
+         "version": None},
     ]  # fmt: skip
 
 
@@ -1788,3 +1790,146 @@ def test_the_reconsider_look_is_the_sections_first_sentence(section, look) -> No
     assert factory.reconsider_look(text) == want
     assert sdlc.factory_records.reconsider_look(text) == want
     assert factory.reconsider_look("DECISION: ESCALATE\n\nWhy.\n") is None
+
+
+# ---------------------------------------------------------------- the version a decision approved
+
+
+def _write_ledger(root: Path, text: str) -> Path:
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decisions.md").write_text("# Decisions\n\n" + text, encoding="utf-8")
+    return folder
+
+
+VERSIONED = (
+    "- [x] D1 (builder round 1, blocking): Approve the board? → decided: approved @ fig-v12\n"
+    "- [x] D2 (builder round 1, blocking): Keep drafts? → decided: approved\n"
+    "- [x] D3 (code round 1, default): Page at 50? → decided by autopilot: 50 @ v2\n"
+    "- [x] D4 (builder round 1, default): Log ids? → settled by the approver: spec R4 @ v1\n"
+    "- [x] D5 (builder round 1, default): Trim logs @ v1 → superseded by D6\n"
+    "- [ ] D6 (builder round 1, default): Use the board @ v3\n"
+    "- [x] D7 (approver round 1, look): Check the drawer → decided: seen @ v4\n"
+    "- [x] D8 (builder round 1, blocking): Approve the doc? → decided: approved @ fig v12\n"
+    "- [x] D9 (builder round 1, blocking): Approve the doc? → decided: approved @v12\n"
+)
+
+
+def test_a_decided_line_carries_the_version_approved(tmp_path) -> None:
+    """274 R1: a line the person decided ending ` @ <token>` gives that token as its version;
+    autopilot's, a settled, superseded or open line, a look, and an answer with no ` @ <token>`
+    at its end give none. `answer` keeps the whole text."""
+    folder = _write_ledger(_change(tmp_path), VERSIONED)
+    by_id = {d["id"]: d for d in factory.read_ledger(folder)}
+    assert {i: d["version"] for i, d in by_id.items()} == {
+        "D1": "fig-v12", "D2": None, "D3": None, "D4": None, "D5": None, "D6": None,
+        "D7": None, "D8": None, "D9": None,
+    }  # fmt: skip
+    assert by_id["D1"]["answer"] == "approved @ fig-v12"
+    assert factory.answer_version("approved @ fig-v12") == ("approved", "fig-v12")
+    assert factory.answer_version("approved") == ("approved", None)
+
+
+PLAIN_LEDGER = (
+    "- [x] D1 (builder round 1, blocking): Approve the board? → decided: approved{v}\n"
+    "- [x] D2 (code round 1, default): Page at 50? → decided: the assumed default, confirmed{v}\n"
+    "- [x] D3 (builder round 1, blocking): Upgrade? → decided: upgrade to Tier 2: retention{v}\n"
+    "- [x] D4 (builder round 1, blocking): Move R3? → decided: move R3 to Verification{v}\n"
+    "- [x] D5 (builder round 1, default): Trim? → decided: the assumed default, confirmed when "
+    "landing\n"
+    "- [ ] D6 (builder round 1, default): Log ids?\n"
+    "  - OPTION: no — less noise\n"
+    "- [ ] D7 (security round 1, blocking): Keep 30 days?\n"
+)
+
+
+def test_a_versioned_line_reads_as_today_for_every_reader(tmp_path) -> None:
+    """274 R2: ` @ <version>` on a decided line changes nothing any reader that doesn't know
+    about versions reads: the line regex, `read_ledger()`'s other keys, core's copies, and the
+    upgrade and move answers."""
+    folder = _write_ledger(_change(tmp_path), PLAIN_LEDGER.format(v=""))
+    fr = sdlc.factory_records
+    keys = ("decided", "open", "decided_by", "settled", "superseded_by", "options", "why", "text")
+
+    def read() -> tuple:
+        ledger = factory.read_ledger(folder)
+        lines = (folder / "decisions.md").read_text(encoding="utf-8").splitlines()
+        matched = [ln for ln in lines if factory.LEDGER_RE.match(ln)]
+        return (
+            [{k: d[k] for k in ("id", "kind", "source", *keys)} for d in ledger],
+            len(matched), fr.reading(folder), fr.open_ledger(folder), fr.confirmed_defaults(folder),
+        )  # fmt: skip
+
+    plain, plain_answers = read(), [d["answer"] for d in factory.read_ledger(folder)]
+    _write_ledger(folder.parents[2], PLAIN_LEDGER.format(v=" @ v2"))
+    assert read() == plain
+    versioned = factory.read_ledger(folder)
+    assert [d["answer"] for d in versioned[:4]] == [a + " @ v2" for a in plain_answers[:4]]
+    assert factory.UPGRADE_ANSWER_RE.match(versioned[2]["answer"])
+    assert factory.MOVE_ANSWER_RE.match(versioned[3]["answer"])
+
+
+def test_a_kept_default_with_a_version_is_still_kept(tmp_path, capsys) -> None:
+    """274 R3: a default kept `@ <version>` is kept: `ask` says ship, not rebuild, and a
+    reviewer's default kept so is still one the build must have made."""
+    root = _change(tmp_path, stage="test")
+    _build_report(root, 1, PAGING)
+    _run(capsys, factory.cmd_decisions, root, "008")
+    _decision(root, "- ESCALATED: D1: the product's call\n")
+    _answer(root, "D1", factory.KEPT_ANSWER + " @ v3")
+    out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
+    assert out["next"] == "ship" and out["unbuilt"] == [], out
+    root = _reviewer_default(tmp_path / "reviewer", capsys)
+    _answer(root, "D1", factory.KEPT_ANSWER)
+    _answer(root, "D2", factory.KEPT_ANSWER + " @ v3")
+    out = _run(capsys, factory.cmd_ask, root, "008", "D1,D2")[1]
+    assert out["next"] == "rebuild", out
+    assert [u["id"] for u in out["unbuilt"]] == ["D2"], out
+
+
+@pytest.mark.parametrize(
+    ("report", "named"),
+    [
+        ("- VERSION: D1: fig-v10\n", "fig-v10"),
+        ("", None),
+        ("- VERSION: D1:  fig-v12 \n", "same"),
+        ("```\n- VERSION: D1: fig-v12\n```\n", None),
+    ],
+    ids=["another", "none", "same", "fenced"],
+)
+def test_a_report_naming_another_version_is_a_mismatch(tmp_path, report, named) -> None:
+    """274 R6: the newest unfenced `- VERSION: D<n>:` line in the builder reports up to the
+    round is compared, trimmed, with the version approved: another one, or none, is a mismatch."""
+    root = _change(tmp_path)
+    folder = _write_ledger(
+        root, "- [x] D1 (builder round 1, blocking): Approve the board? → decided: ok @ fig-v12\n"
+    )
+    _build_report(root, 1, "- VERSION: D1: fig-v9\n" if named == "fig-v10" else "")
+    _build_report(root, 2, report)
+    _build_report(root, 3, "- VERSION: D1: later\n")
+    found = factory.version_mismatches(folder, 2)
+    if named == "same":
+        assert found == []
+    else:
+        rnd = 2 if named else None
+        assert found == [{"id": "D1", "approved": "fig-v12", "named": named, "round": rnd}]
+
+
+def test_the_version_line_is_named_where_it_is_read() -> None:
+    """274 R9: the builder is told to build from a version approved and name it, the code
+    reviewer that a mismatch named is a CHANGE, `decide` and `build` how to record a version, and
+    the README the form."""
+    plugin = Path(factory.__file__).resolve().parents[1]
+    said = {
+        "agents/builder.md": ["` @ <version>`", "`- VERSION: D<n>: <version>`"],
+        "agents/reviewer-code.md": ["version mismatch", "`- CHANGE:`"],
+        "skills/decide/SKILL.md": ["` @ <version>`", "which version they approved"],
+        "skills/build/SKILL.md": ["` @ <version>`"],
+        "README.md": ["`→ decided: approved @ <version>`", "`- VERSION: D<n>: <version>`"],
+    }
+    missing = [
+        (rel, words)
+        for rel, lines in said.items()
+        for words in lines
+        if words not in " ".join((plugin / rel).read_text(encoding="utf-8").split())
+    ]
+    assert missing == []

@@ -1,0 +1,6 @@
+Round 1's changes are verified in .sdlc/work/008-reopen-drafts/reviews/round-1/verified.md. Address every KEPT line, then report. The kept changes, in the reviewers' words:
+- code: src/a.py:1: rename a
+
+The person approved these versions in decisions.md: D1 @ fig-v12; D3 @ r41. Build from each, and name each in your report on its own line, `- VERSION: D<n>: <the version you built from>`.
+
+A full run of the suite, when you want one, is `uv run --quiet --script <factory-script> check 008`: it waits for a gate slot.

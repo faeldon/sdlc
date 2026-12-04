@@ -28,3 +28,7 @@ Weigh each open default in decisions.md, ${ids}, with exactly one line each: `- 
 ## weigh-bare
 
 These have no options yet: ${ids}. Under the ESCALATED line of each you escalate, give two to four indented `  - OPTION: <option> — <pros and cons>` lines, the default first, then one `  - WHY: <why the default was chosen>`.
+
+## versions
+
+The person approved these versions in decisions.md: ${versions}. Build from each, and name each in your report on its own line, `- VERSION: D<n>: <the version you built from>`.

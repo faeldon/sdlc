@@ -412,7 +412,12 @@ They're gathered into the change's ledger, `.sdlc/work/NNN-slug/decisions.md`, e
   asks you. Your answer is written into the ledger (`- [x] D1 ... → decided: ...`) and the agent is
   resumed with it. Two answers change the change before the agent resumes: `upgrade to Tier 2`
   (`factory.py upgrade`), and `move R<n> to Verification` (`factory.py move`, which moves the
-  requirement to the spec's Verification as yours to check).
+  requirement to the spec's Verification as yours to check). Approving something kept outside
+  the repo (a design, a board, a document), you can give the version you approved, and the line
+  records it, `→ decided: approved @ <version>`: one token, the version as your tools name it.
+  Every builder prompt of the run names it, the builder's report says which it built from
+  (`- VERSION: D<n>: <version>`), and a report naming another, or none, reaches the code reviewer
+  as a change to make.
 - **Default**: the run goes on with the agent's stated default, marked as assumed. The approver
   weighs each one: one the spec, the code or a round settles, it settles, and the ledger ticks it
   `→ settled by the approver: <reason>`, its call and never your word, still shown to you at the

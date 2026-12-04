@@ -1,0 +1,1 @@
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. Review round 1. The builder's reports don't name the version the person approved: D1: approved @ fig-v12, round 1's report names fig-v10; D3: approved @ r41, the builder's reports name none. Raise a `- CHANGE:` for each: build from the approved version, and name it on a `- VERSION: D<n>: <the version>` line.

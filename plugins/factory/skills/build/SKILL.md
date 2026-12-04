@@ -507,7 +507,9 @@ the next step for that change. A `problem` is a stop, reported for that change a
      `NNN-slug` first, then the question as the agent put it, the options it gave, its
      recommendation first and marked as such, and who raised it in which round. Record each answer
      by `Edit`ing its line in `decisions.md` from `- [ ] D1 (...)` to `- [x] D1 (...)`, with
-     ` → decided: <their answer>` at the end. Then the builder carries on with it, the round's
+     ` → decided: <their answer>` at the end, and ` @ <version>` after it when they gave the
+     version of something kept outside the repo they approved, as `/sdlc-factory:decide` records
+     one (never one you offer or guess). Then the builder carries on with it, the round's
      reviews alongside for a reviewer's decision, and its report is reviewed like any:
 
      ```bash

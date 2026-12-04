@@ -234,6 +234,32 @@ def _decided(c: Case, source: str) -> str:
     return c.task(_reviewed(1, next="rework"), "decided", "builder", "D1")
 
 
+# 274: lines the person decided approving a version, and a builder report naming another.
+VERSIONED = [
+    {**LEDGER[0], "decided": True, "open": False, "answer": "approved @ fig-v12",
+     "decided_by": "person", "version": "fig-v12", "source": "builder round 1"},
+    {**LEDGER[1], "id": "D3", "decided": True, "open": False, "answer": "approved @ r41",
+     "decided_by": "person", "version": "r41"},
+]  # fmt: skip
+
+
+def _decided_version(c: Case) -> str:
+    c.ledger = VERSIONED[:1]
+    return c.task(_reviewed(1, next="rework"), "decided", "builder", "D1")
+
+
+def _rework_versions(c: Case) -> str:
+    c.ledger = VERSIONED
+    return c.task(_reviewed(1, next="rework"), "rework", "builder")
+
+
+def _review_versions(c: Case, role: str = "code", reviewers: tuple = ("code", "test")) -> str:
+    c.ledger = VERSIONED
+    c.write("build/round-1.md", "Built.\n- VERSION: D1: fig-v10\n")
+    state = _state(next="review", missing=list(reviewers), reviewers=list(reviewers))
+    return c.task(state, "review", role)
+
+
 def _mend_confirm(c: Case) -> str:
     """202 R3: a READY resting on defaults it may not carry is asked again, naming each."""
     problems = [
@@ -373,6 +399,9 @@ CASES: dict[str, Callable[[Case], str]] = {
     "approve-irreversible": _approve_irreversible,
     "decided-builder": lambda c: _decided(c, "builder round 1"),
     "decided-other": lambda c: _decided(c, "code round 1"),
+    "decided-version": _decided_version,
+    "rework-versions": _rework_versions,
+    "review-versions": _review_versions,
     "mend-approver": lambda c: _mend(c, "approver"),
     "mend-confirm": _mend_confirm,
     "mend-reason": _mend_reason,
@@ -471,6 +500,9 @@ PROSE = (
     "never break or relax one yourself",
     "Your review covers what that answer changed",
     "This is the docs-only round",
+    "approved these versions in decisions.md",
+    "build from that version, and name it",
+    "don't name the version the person approved",
 )
 
 
@@ -663,3 +695,81 @@ def test_the_factory_readme_names_the_prompts_folder() -> None:
     """164 R11: the factory's README says where its prompts live."""
     readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
     assert "plugins/factory/prompts/" in readme
+
+
+# ---------------------------------------------------------------- the versions a person approved
+
+
+@needs_files
+def test_a_decided_version_reaches_the_builders_prompt(tmp_path, monkeypatch) -> None:
+    """274 R4: a line decided `@ <version>` tells the builder the version and asks for its
+    `- VERSION:` line; a line with none sends today's prompt."""
+    told = _decided_version(Case(tmp_path / "v", monkeypatch))
+    assert "D1 approved version fig-v12" in told, told
+    assert "`- VERSION: D1: <the version you built from>`" in told, told
+    plain = _render("decided-builder", tmp_path, monkeypatch)
+    assert plain == (RECORDED / "decided-builder.txt").read_text(encoding="utf-8")
+    assert "VERSION" not in plain
+
+
+def _builder_prompts(c: Case) -> dict[str, str]:
+    """Every builder prompt of a run, each from a fresh folder under the case's own."""
+    return {
+        "build": c.task(_state(), "build", "builder"),
+        "restart": _restart(c, reconsider=False, words=False),
+        "upgraded": c.task(_state(round=2, upgraded=UPGRADE), "build", "builder"),
+        "fix": c.task(_state(next="fix", round=2), "fix", "builder"),
+        "rework": c.task(_reviewed(1, next="rework"), "rework", "builder"),
+        "decided": c.task(_reviewed(1, next="rework"), "decided", "builder", "D1"),
+    }
+
+
+@needs_files
+def test_every_builder_prompt_names_the_approved_versions(tmp_path, monkeypatch) -> None:
+    """274 R5: each builder prompt of a run whose ledger approved versions lists them in id order
+    and asks for a `- VERSION:` line each; no reviewer's, arbiter's or approver's does."""
+    c = Case(tmp_path, monkeypatch)
+    c.ledger = list(reversed(VERSIONED))
+    for task, told in _builder_prompts(c).items():
+        assert "approved these versions in decisions.md: D1 @ fig-v12; D3 @ r41." in told, task
+        assert "`- VERSION: D<n>: <the version you built from>`" in told, task
+    others = [
+        c.task(_state(next="review", missing=["code"]), "review", "code"),
+        c.task(_reviewed(1, next="arbitrate"), "arbitrate", "arbiter"),
+        c.task(_reviewed(2, next="approve"), "approve", "approver"),
+    ]
+    assert [t for t in others if "approved these versions" in t] == []
+
+
+@needs_files
+def test_a_ledger_with_no_version_sends_todays_prompt(tmp_path, monkeypatch) -> None:
+    """274 R5: a ledger whose decided lines carry no version sends each builder prompt as the
+    recorded copy has it."""
+    c = Case(tmp_path, monkeypatch)
+    c.ledger = [{**VERSIONED[0], "answer": "approved", "version": None}]
+    told = _builder_prompts(c)
+    for task, name in {"build": "build", "upgraded": "build-upgraded", "fix": "fix",
+                       "rework": "rework"}.items():  # fmt: skip
+        recorded = (RECORDED / f"{name}.txt").read_text(encoding="utf-8")
+        assert _marked(told[task], c.root) == recorded, task
+    assert "VERSION" not in told["restart"] + told["decided"]
+
+
+@needs_files
+def test_a_version_mismatch_reaches_one_reviewer_as_a_change(tmp_path, monkeypatch) -> None:
+    """274 R7: with a mismatch, `code` is told when it reviews the round, else the first expected
+    reviewer in `REVIEWERS` order; no other reviewer is, and a round with none is unchanged."""
+    said = "D1: approved @ fig-v12, round 1's report names fig-v10"
+    full = ("code", "security", "test", "behaviour")
+    told = {r: _review_versions(Case(tmp_path / r, monkeypatch), r, full) for r in full}
+    assert [r for r, t in told.items() if said in t] == ["code"], told
+    assert "- CHANGE:" in told["code"]
+    light = ("test", "security")
+    told = {r: _review_versions(Case(tmp_path / f"l-{r}", monkeypatch), r, light) for r in light}
+    assert [r for r, t in told.items() if said in t] == ["security"], told
+    c = Case(tmp_path / "none", monkeypatch)
+    c.ledger = VERSIONED[:1]
+    c.write("build/round-1.md", "Built.\n- VERSION: D1: fig-v12\n")
+    state = _state(next="review", missing=["code"], reviewers=["code"])
+    told = _marked(c.task(state, "review", "code"), c.root)
+    assert told == (RECORDED / "review.txt").read_text(encoding="utf-8")
