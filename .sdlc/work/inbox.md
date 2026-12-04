@@ -816,3 +816,12 @@ take a changed impact, as ship's "edit the message" does, recorded as the person
 Theme: factory
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-17] [idea] The build's hand-back is a step verdicts names
+
+The supervisor forgot the build's hand-back (`stage NNN test` after `done`), leaving a finished
+change at `stage: build`. Have `verdicts` return `next: handback` while a readable decision is in and
+the stage hasn't moved, so the hand-back is a step the loop names rather than one to remember.
+Theme: factory
+Origin: host
+Raised 2026-12-04.
