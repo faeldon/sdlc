@@ -696,25 +696,6 @@ Paths: scripts/sdlc.py, plugins/factory/skills/decide/SKILL.md, plugins/factory/
 Introduced by: 107-board-needs-you
 Theme: factory
 
-## [2026-12-04-40] [bug] The evidence check can't read a cited command that spans lines
-
-`evidence_problems()` (`plugins/factory/scripts/factory.py`) compares a cited command with the session's record, but a command holding a quoted multi-line argument (`python3 -I -c "…"` over several lines) is cut at its first newline when read from the reply's `## Evidence` (`cited_commands()`), so it never matches what the session ran: "the session never ran it; it ran <the same command>". The one mend can't fix it, since the agent cites it the same way again. On 2026-12-04 it ejected 254-stopped-run-assumed-decisions from a landing train after its landing behaviour check's mend, though nothing was wrong with the change. Fix: read a cited command whole across lines (to its closing fence or quote), or match a cited prefix that ends inside an open quote against the record; and/or tell the reviewers to put a multi-line script in a file and cite the file's run.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/reviewer-behaviour.md
-Introduced by: 244-evidence-from-transcript
-Theme: factory
-
-## [2026-12-04-41] [bug] A cited command's earlier red run outranks the later green run of the same command inside an `&&` chain
-
-`evidence_problems()` (`plugins/factory/scripts/factory.py`) looks up a cited command first as a whole call (`last[key]`). Only when no whole call matches does it fall back to a part of a chain (`_part_run()`). So a builder that ran `npm run check` alone, saw it fail, fixed the test, then ran `sed -i … && npm run check` (exit 0) is stopped with "its last run exited 2". The exact-match lookup finds the stale red run and never sees the later green one. Seen on one change in a host, costing its one builder mend. Repro: a session record with call 1 `X` (exit 2) and call 2 `fix && X` (exit 0), and a report citing `$ X`: `verdicts` stops on exit 2. Fix: take the latest run of the command, whole or as a part whose exit the call tells (`_part_exit`), and judge that one.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py
-Introduced by: 249-cited-part-of-a-command
-Theme: factory
-Origin: host
-
 ## [2026-12-04-42] [bug] A stop whose one mend is spent tells the person to rerun the build, which reads the same reply and stops again
 
 When a role's one mend has been used and its reply still fails the evidence check, `verdicts` names the stop's way `rerun`, and `runs/stopped.md` and the board say to "fix its cause, then /sdlc-factory:build NNN". A rerun reads the same reply file and stops on the same problems, so `rerun` can never move the run on. The only ways forward are to ship by hand or to edit a record no one should edit. This happened twice in a host: one change was shipped by hand, and another is stuck now. The same dead end ejected 254-stopped-run-assumed-decisions from a landing train on 2026-12-04, where the stop's way-on was to leave the change out. Fix: when the stop is an unreadable reply after its mend, name the way `ship` (or a new `reask`). Or let a rerun start a fresh session of that role for that round, once, writing over the reply, so that "rerun" means something.
@@ -731,15 +712,6 @@ Autopilot holds a change that touches the code it runs or a guarded path (`hold_
 Severity: med
 Paths: plugins/factory/scripts/autopilot.py
 Introduced by: 216-autopilot
-Theme: factory
-
-## [2026-12-04-44] [bug] A cited command piped into another reads the pipe's last stage's exit, so its own pass or fail can't be told
-
-`evidence_problems()` (`plugins/factory/scripts/factory.py`) judges a cited command by its exit in the session's record. A builder that runs `uv run pytest … 2>&1 | tail -3` and cites the `pytest` part gets `tail`'s exit, which is 0 whatever pytest did, so the check refuses it ("it ran only as part of `…`, whose exit doesn't tell for it: run it on its own"), costing the run its one mend. Seen on 261-build-from-a-seed's round 1 on 2026-12-04. Fix: tell the builder and resolver to run a cited check unpiped (or with `set -o pipefail`), and have the refusal say so; or read the pipeline's status when the record holds it. Change 263 lists this as an open question.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md, plugins/factory/agents/resolver.md
-Introduced by: 249-cited-part-of-a-command
 Theme: factory
 
 ## [2026-12-04-45] [bug] Ship's skill cases hit the environment the same way on two different changes
@@ -816,4 +788,10 @@ Raised 2026-12-04.
 
 Left undone by 260-card-stop-one-line, carried forward when it landed: A card's `c.problems` (a file that won't read) are still one red `flag` each, in full; a long one could fold the same way.
 See .sdlc/work/260-card-stop-one-line/notes.md in its commit.
+Raised 2026-12-04.
+
+## [2026-12-04-56] [idea] Read a non-zero pipefail exit as telling only for the last stage in a negated citation
+
+Left undone by 263-multiline-evidence, carried forward when it landed: Under `set -o pipefail` a red pipeline is read as each stage's red (263). That is right for a plain citation (it fails either way), but a negated `! X` citation whose pipeline failed in a later stage (`set -o pipefail; X | head`, `head` failing) would pass. No reply has cited one; if one ever does, read a non-zero pipefail exit as telling only for the last stage.
+See .sdlc/work/263-multiline-evidence/notes.md in its commit.
 Raised 2026-12-04.
