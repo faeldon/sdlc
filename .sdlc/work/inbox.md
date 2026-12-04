@@ -702,3 +702,21 @@ so "Needs you" means only the question being open.
 Theme: board
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-9] [bug] resolve --continue refuses as if conflicts remain when a file outside the conflict list is unstaged
+
+During a ship's rebase, all conflicted files were resolved, and two non-conflicted files were
+edited too (a version renumber). `sdlc.py resolve <NNN> --continue` refused twice with git's
+"You must edit all merge conflicts and then mark them as resolved using git add", though
+`git ls-files -u` was empty and status said all conflicts were fixed. The cause: git won't
+continue over unstaged changes, and resolve stages only the files it listed as conflicted.
+skills/ship/conflict.md then says a --continue refused twice means abort and stop, which would
+have discarded a correct resolution; staging the two files by hand let it continue. Fix: before
+continuing, check for unstaged tracked changes outside the conflicted set and either stage them as
+the resolution's own edits or refuse naming them; never pass git's message on unchanged.
+
+Severity: high
+Paths: scripts/sdlc.py, skills/ship/conflict.md
+Introduced by: 077-ship-resolves-conflicts
+Theme: robustness
+Origin: host
