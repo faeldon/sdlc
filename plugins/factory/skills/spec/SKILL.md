@@ -71,8 +71,10 @@ left, `.sdlc/work/NNN-slug/runs/spec-questions.md` (null when it gave none); `pr
 it wrote before the draft, which is no part of it; `preview`, the draft's `## Requirements`, cut to
 40 lines, for the WAIT's dialog; or `problem`, a stop to report. Read both files.
 Check the draft against `intent.md` before showing it: every `<...>` prompt replaced, requirements
-numbered and each checkable, a **Contracts touched** line for each invariant the change comes near.
-If one of those is missing, send it back once, to the same spec-writer, which keeps its draft in
+numbered and each checkable, a **Contracts touched** line for each invariant the change comes near,
+and no requirement whose only check is one only a person runs (a paid run, a deploy, a manual
+pass, "review checks it", or what the process doc's *Checks only a person runs* lists): that
+check belongs in **Verification**. If one of those four is missing, send it back once, to the same spec-writer, which keeps its draft in
 context, and say so if the second draft still lacks it:
 
 ```bash

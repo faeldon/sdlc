@@ -21,6 +21,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py stage *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py restart *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py upgrade *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py ready *)'
   - 'Bash(git diff *)'
 disable-model-invocation: true
@@ -180,8 +181,10 @@ resolved and left, `.sdlc/work/NNN-slug/runs/spec-questions.md` (null when it ga
 `preamble`, anything written before the draft, no part of it; `preview`, the draft's
 `## Requirements`, cut to 40 lines, for Step 2's dialog. Read both files. Check the draft
 against `intent.md` before showing it: every `<...>` prompt replaced, requirements numbered and
-each checkable, a **Contracts touched** line for each invariant the change comes near. If one of
-those is missing, send it back once, to the same spec-writer, which keeps its draft in context, and
+each checkable, a **Contracts touched** line for each invariant the change comes near, and no
+requirement whose only check is one only a person runs (a paid run, a deploy, a manual pass,
+"review checks it", or what the process doc's *Checks only a person runs* lists): that check
+belongs in **Verification**. If one of those four is missing, send it back once, to the same spec-writer, which keeps its draft in context, and
 say so if the second draft still lacks it:
 
 ```bash
@@ -218,7 +221,8 @@ each attempt of the gate on that round's build; `runs/<agent>.sessions`, each se
 measuring; `runs/costs.jsonl`, each run's reported cost and tokens; with a spec draft, `runs/spec-draft.md` and
 `runs/spec-questions.md`, already written, and `spec.md`, copied from the draft by `write-spec`;
 with `upgraded`, `build/round-<P>.upgraded.md`, `spec.md` and `plan.md`, already written by
-`upgrade`;
+`upgrade`; `spec.md`, edited by `move` on your answer, when a builder asks to move a requirement
+the factory can't check to Verification and you say so;
 `runs/stopped.md`, while the
 run is stopped, its problems and the way on, for the board and `/sdlc:status`; `build/round-<N>.files` by
 `snapshot`; `decisions.md` for the calls the agents raise; `notes.md` for what the rounds don't
@@ -406,6 +410,23 @@ the next step for that change. A `problem` is a stop, reported for that change a
      run no `decided` for it, nor for any other line answered in the same dialog: the next
      `verdicts` names `upgrade`, and the builder resumed after the spec is told every decided line.
      Only the person's answer upgrades a change, never an agent's question or your reading of it.
+
+     **An answer that moves a requirement.** When the person chooses, or types, that a Tier 2
+     requirement the factory can't check goes to Verification (a builder offers it as `move R<n>
+     to Verification`), write their answer starting with exactly those words, `→ decided: move
+     R<n> to Verification: <their words, if any>`, and run no `decided` yet: the next `verdicts`
+     names `move`. Only the person's answer moves a requirement, never an agent's question or your
+     reading of it, and you never edit `spec.md` yourself.
+
+   - **`move`**: the person's answer to `moving`'s `decision` moves its `requirement` to the
+     spec's Verification. The script makes one fixed edit to `spec.md`: the requirement's text
+     becomes `Moved to Verification by D<k>`, its number kept, and its words go to the end of
+     `## Verification`. It commits nothing, and a rerun finds nothing left to move. Then the
+     builder carries on with the answer. A refusal from either is a stop for the change, reported.
+
+     ```bash
+     uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move <NNN> && uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task decided --decision <D>
+     ```
 
    - **`upgrade`**: the person's answer to `upgrading` makes this Tier 1 change a Tier 2. The script
      writes `build/round-<P>.upgraded.md`, `P` the upgraded run's first round, then runs `sdlc`'s

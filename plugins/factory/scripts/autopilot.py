@@ -660,7 +660,7 @@ def change_step(main: Path, name: str, mine: dict) -> dict:
 def build_step(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
     """A building change's step (R14): `decisions` and `verdicts`, then the commands its `next`
     names in `AUTOPILOT_STEPS`; a `decide` answered as autopilot (R17), a `done` finished at
-    `stage: test` (or held, R19), and `stop`, `upgrade` or `spec` held (R18)."""
+    `stage: test` (or held, R19), and `stop`, `upgrade`, `spec` or `move` held (R18; 241 R15)."""
     read = run_all(main, commands("read", num=num, head=mine["head"]), tree)
     reading = (read[-1]["out"] or {}) if len(read) == 2 else {}
     if not reading.get("next"):
@@ -676,8 +676,8 @@ def build_step(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
             main, commands("mend", num=num, roles=reading.get("mend")), tree, together=True
         )
         return out
-    if nxt in ("stop", "upgrade", "spec"):
-        why = {"upgrade": factory.AUTOPILOT_UPGRADES,
+    if nxt in ("stop", "upgrade", "spec", "move"):
+        why = {"upgrade": factory.AUTOPILOT_UPGRADES, "move": factory.AUTOPILOT_MOVES,
                "spec": "an upgraded change's spec is the person's"}.get(nxt)  # fmt: skip
         return {
             **out,

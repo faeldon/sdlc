@@ -10,6 +10,8 @@ updated: YYYY-MM-DD
 
 > Tier 2 only. Reads from intent.md; read by plan.md. If you can't write a testable requirement
 > list, the intent isn't understood yet — go back to Stage 1 rather than designing around the fog.
+> A requirement names a check that runs with no person present; one only a person runs goes in
+> Verification.
 
 ## Requirements
 

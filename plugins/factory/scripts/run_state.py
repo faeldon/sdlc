@@ -152,10 +152,14 @@ def loop_state(
     out["limit"] = first - 1 + run["rounds"]
     out["first"] = first
     out["restart"] = restart
-    out.update(upgraded=upgrade, upgrading=None, written=None)
+    out.update(upgraded=upgrade, upgrading=None, written=None, moving=None)
     meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier, stage = factory.change_tier(folder), meta.get("stage") or None
     ledger = factory.read_ledger(folder)
+    if tier == 2 and not decision:
+        moving, unplaced = _moves(folder, ledger)
+        out["moving"] = moving
+        problems += unplaced
     out["pending"] = [d["id"] for d in ledger if d["kind"] == "blocking" and d["open"]]
     out["assumed"] = [d["id"] for d in ledger if d["kind"] == "default" and d["open"]]
     built = factory.build_round(folder)
@@ -244,6 +248,8 @@ def loop_state(
             out["mend"] = [role for role, found in mendable.items() if found]
     elif out["pending"]:
         out["next"] = "decide"
+    elif out["moving"]:
+        out["next"] = "move"
     elif tier == 1 and not decision and (upgrade or factory.upgrade_answer(ledger)):
         # A record with the tier still 1 is an upgrade cut short: the same one, finished.
         out["next"] = "upgrade"
@@ -289,6 +295,27 @@ def loop_state(
         kept_before = (prev["verified"] or {}).get("kept")
         out["handed"] = [{"role": a, "text": b} for a, b in cheap_nits(prev)] if kept_before else []
     return out, None
+
+
+def _moves(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:
+    """The first move the person answered whose requirement still stands unmoved in `spec.md`, as
+    `{"decision", "requirement"}` (241 R9), and a problem for each move the spec can't place: a
+    requirement its `## Requirements` doesn't hold, or holds twice (R10)."""
+    spec = folder / "spec.md"
+    items = factory.requirement_items(spec.read_text(encoding="utf-8") if spec.is_file() else "")
+    moving, problems = None, []
+    for d in factory.move_answers(ledger):
+        req = factory.MOVE_ANSWER_RE.match(d["answer"]).group(1).upper()
+        found = [x for x in items if x["id"] == req]
+        if len(found) != 1:
+            held = f"holds {req} {len(found)} times" if found else f"holds no {req}"
+            problems.append(
+                f"{d['id']} moves {req} to Verification, but spec.md's ## Requirements {held}: "
+                "edit spec.md by hand, then rerun"
+            )
+        elif not found[0]["moved"] and moving is None:
+            moving = {"decision": d["id"], "requirement": req}
+    return moving, problems
 
 
 def park_problem(park: dict) -> str:
@@ -343,6 +370,11 @@ def early_stop(folder: Path, rounds: list[dict], first: int) -> tuple[list[str],
     report = folder / "build" / f"round-{last['round']}.md"
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
     untestable = [m.group(1) for m in map(factory.UNTESTABLE_RE.match, lines) if m]
+    # A requirement the person already moved to Verification stops nothing (241 R16).
+    spec = folder / "spec.md"
+    text = spec.read_text(encoding="utf-8") if spec.is_file() else ""
+    moved = {item["id"] for item in factory.requirement_items(text) if item["moved"]}
+    untestable = [u for u in untestable if (u.split(":", 1)[0].split() or [""])[0] not in moved]
     return stuck, untestable
 
 

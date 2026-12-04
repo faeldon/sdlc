@@ -1,5 +1,5 @@
 {
-  "version": "1.11.0",
+  "version": "1.12.0",
   "config_keys": [
     "archive.command",
     "archive.target",
@@ -53,7 +53,7 @@
     "process": {
       "path": ".sdlc/SDLC.md",
       "layout": "answers",
-      "guide": "sha256:74200cfaf4a13cad"
+      "guide": "sha256:49d1de71eb3c9ecc"
     },
     "review": {
       "path": ".sdlc/REVIEW.md",
@@ -83,7 +83,7 @@
     "notes.md": "sha256:b7a4be5bca95078c",
     "plan.md": "sha256:c8f2e95ebf1071df",
     "retro.md": "sha256:8e93d7de4549d43a",
-    "spec.md": "sha256:44e198408d01b8a0"
+    "spec.md": "sha256:700e676d1ec5ee22"
   },
   "created": [],
   "gitignore_line": false,

@@ -42,6 +42,10 @@ saying why.>
 
 <The two commands here, and what each covers.>
 
+#### Checks only a person runs
+
+<What can't run unattended here (paid runs, deploys, manual QA), and who runs each.>
+
 ### Stage 5 — Ship → `/sdlc:ship`
 
 #### The path to users

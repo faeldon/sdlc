@@ -257,7 +257,18 @@ spec.
   `n/a` there is no requirement), once its round is reviewed. The approver is told which, and must
   ESCALATE, naming under `## Reconsider the approach` the next step it would take: a requirement to
   rewrite, a model to try, or an approach to change. A restart or an upgrade starts the count
-  afresh.
+  afresh. A Tier 2 requirement the builder finds untestable in the round it was started for
+  escalates nothing yet: it asks you first (the next bullet).
+- **A requirement no run can prove is asked, in round 1.** A Tier 2 builder that finds a
+  requirement no test the repo can run could show raises a blocking decision whose first option is
+  `move R<n> to Verification` and second `keep R<n>`, and writes no `- UNTESTABLE:` line for it.
+  If your answer starts `move R<n> to Verification`, `verdicts` names `move`, and `factory.py move`
+  makes one fixed edit to `spec.md`: the requirement's text becomes `Moved to Verification by
+  D<k>`, its number kept, and its words go to the end of `## Verification` as yours to check. No
+  agent edits the approved spec, and autopilot never answers a move. The builder is then resumed
+  with your answer. `keep R<n>`, a later round's untestable requirement, and a Tier 1's still go
+  to the approver and escalate as above; a `- UNTESTABLE:` line for a requirement already moved
+  stops nothing.
 - **An ESCALATE can go back.** `/sdlc-factory:build NNN` on an escalated change at `stage: test`
   asks once more, and on your yes (`yes, <words>` adds your own direction) `factory.py restart`
   keeps the old `decision.md` as `decision-<n>.md`, writes `build/round-<R>.restart.md` and sets
@@ -314,6 +325,7 @@ in `/sdlc:status`.
 | `rework` | `build` | the builder's report for the next round | `AGENT_TIMEOUT`, and the round limit |
 | `approve` | `build` | the approver's `decision.md` | `AGENT_TIMEOUT` |
 | `decide` | `build` | your answer to a blocking decision, in `decisions.md` | you |
+| `move` | `build` | `factory.py move`, run on your `move R<n> to Verification` answer | you |
 | `upgrade` | `build` | `factory.py upgrade`, run on your `upgrade to Tier 2` answer | you |
 | `spec` | `plan` or `design` | your yes to the upgraded change's spec | you |
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
@@ -339,7 +351,9 @@ They're gathered into the change's ledger, `.sdlc/work/NNN-slug/decisions.md`, e
 
 - **Blocking**: the run pauses, and the session running it, the only one that can talk to you,
   asks you. Your answer is written into the ledger (`- [x] D1 ... → decided: ...`) and the agent is
-  resumed with it.
+  resumed with it. Two answers change the change before the agent resumes: `upgrade to Tier 2`
+  (`factory.py upgrade`), and `move R<n> to Verification` (`factory.py move`, which moves the
+  requirement to the spec's Verification as yours to check).
 - **Default**: the run goes on with the agent's stated default, marked as assumed. The approver
   weighs each one: one the spec, the code or a round settles, it settles, and the ledger ticks it
   `→ settled by the approver: <reason>`, its call and never your word, still shown to you at the

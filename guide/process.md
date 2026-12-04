@@ -302,6 +302,14 @@ gate that ran zero tests is the quietest way for a broken change to reach `main`
 Whatever `commands.check` and `commands.build` name in `sdlc.py config`. A repo says here what
 each of its two runs and covers, so a green result can be read as what it is.
 
+#### Checks only a person runs
+
+A requirement names a check that runs with no person present: a test, a command, a `checks.md`
+section, or a file the gate checks. A paid run, a deploy, a manual pass, or a reviewer reading the
+diff is never a requirement's check; it goes in the spec's Verification, as the person's. A repo
+lists here what can't run unattended in it, and who runs each, so a spec, drafted by hand or by
+the factory, keeps those out of its requirements.
+
 ### Stage 5 — Ship → `/sdlc:ship`
 
 Shipping is a reviewed commit: run the gate → the slow gate if the diff calls for it → review

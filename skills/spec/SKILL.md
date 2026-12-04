@@ -94,7 +94,10 @@ read it, because each section's prompt says what goes in it, and a repo's own te
 sections its domain needs. Whatever the template, two things hold:
 
 - **Requirements** — numbered, each independently checkable. "R4. Saving a draft twice keeps one
-  draft, enforced by a test that fails when a second row appears", not "drafts should work".
+  draft, enforced by a test that fails when a second row appears", not "drafts should work". Each
+  names a check that runs with no person present (a test, a command, a `checks.md` section);
+  what only a person can run (a paid run, a deploy, a manual pass, as the process doc's *Checks
+  only a person runs* lists) goes in **Verification**.
 - **Contracts touched** — for each invariant the change comes near, what it says and how this stays
   inside it. If the design needs one to *change*, say so loudly; that's a policy edit and its own
   decision.

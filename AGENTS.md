@@ -313,9 +313,12 @@ second `--run`, `--begin`, `--eject` and `--stop` refuse while held, and `--canc
 steps; `fresh` moves a change's branch onto the base before a build or a spec, through `sdlc`'s own
 `base` and `resolve`; `upgrade` makes a Tier 1 change Tier 2 mid-run, only on the person's blocking
 answer starting `upgrade to Tier 2`, through `sdlc`'s own `upgrade`, once, its round counted as a
-restart's (`read_upgrade()`); a gate holds one of `gate_jobs` slots, locks in the git common dir,
-never `sdlc.lock`; a gate, build or accept record is read as a verdict only while the records
-ledger in the git common dir vouches for it (`vouched()`, `RECORDS_LEDGER`), which its writer
+restart's (`read_upgrade()`); `move` moves a Tier 2 requirement to the spec's Verification by one
+fixed edit of `spec.md`, only on the person's blocking answer starting `move R<n> to Verification`,
+the spec itself its record (`move_spec()`), so no agent edits an approved spec; a gate holds one
+of `gate_jobs` slots, locks in the git common dir, never `sdlc.lock`; a gate, build or accept
+record is read as a verdict only while the records ledger in the git common dir vouches for it
+(`vouched()`, `RECORDS_LEDGER`), which its writer
 appends to before it writes, so a record written in a worktree is never one; its WAIT approves
 itself only when no change carries a risk signal, recorded as `Sdlc-Landed: by=auto` (never a
 bare word, which `parse_trailers` drops), never as the person's. Autopilot
@@ -334,10 +337,10 @@ tell from its child.
 Its calls are always its own: `Sdlc-Landed: by=autopilot`, a third value beside `auto` and
 `person` that no reader folds into either, `→ decided by autopilot:` on the ledger
 (`DECIDED_AUTOPILOT`, never `DECIDED`), `opened_by: autopilot` on an intent; it never upgrades a
-change, runs cases, or runs a check the read-only list refuses, and it holds (`hold_causes()`) what
-touches `[autopilot] guards` (unset, the docs and `[review] irreversible` and `sensitive`) or a
-reply's `- CONTRACT:`/`- RELAX:` line, and takes a seed with an `Issue:` line only when `--seeds`
-names it, opened with its `closes:`. Its budgets, its limits
+change, moves a requirement, runs cases, or runs a check the read-only list refuses, and it holds
+(`hold_causes()`) what touches `[autopilot] guards` (unset, the docs and `[review] irreversible`
+and `sensitive`) or a reply's `- CONTRACT:`/`- RELAX:` line, and takes a seed with an `Issue:`
+line only when `--seeds` names it, opened with its `closes:`. Its budgets, its limits
 and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `sdlc.py`'s own
 `new`, `status --json` and `config` beside `fresh`, `upgrade` and the landing.
 `verdicts` decides from the rounds alone and reads no state file but `runs/mended` and the vouched

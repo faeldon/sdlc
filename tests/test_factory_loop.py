@@ -1543,3 +1543,191 @@ def test_the_step_record_never_reaches_the_loop(tmp_path, capsys) -> None:
     assert reading() == bare
     source = inspect.getsource(factory.run_state.loop_state)
     assert "STEP" not in source and "read_step" not in source
+
+
+# ---------------------------------------------------------------- a requirement moved (241)
+
+MOVE_Q = "Move R2 to Verification? No test the repo can run shows it."
+MOVE_LINE = f"- [x] D1 (builder round 1, blocking): {MOVE_Q} → decided: move R2 to Verification\n"
+MOVE_SPEC = (
+    "---\nid: 008\nkind: spec\n---\n\n# 008 — keep drafts · spec\n\n## Requirements\n\n"
+    "R1. Saving a draft twice keeps one draft, and `test_one_draft` fails on a second.\n\n"
+    "R2. The drafts list reads well on a phone,\n"
+    "  judged by eye at 375 pixels wide.\n"
+    "R3. A draft older than 30 days is gone, and `test_old_drafts` fails if one stays.\n\n"
+    "## Design\n\nA table.\n\n## Verification\n\n```bash\n./check.sh\n```\n\n"
+    "## Alternatives rejected\n\nNone.\n"
+)
+MOVED_SPEC = (
+    "---\nid: 008\nkind: spec\n---\n\n# 008 — keep drafts · spec\n\n## Requirements\n\n"
+    "R1. Saving a draft twice keeps one draft, and `test_one_draft` fails on a second.\n\n"
+    "R2. Moved to Verification by D1: the person checks it, not the factory.\n"
+    "R3. A draft older than 30 days is gone, and `test_old_drafts` fails if one stays.\n\n"
+    "## Design\n\nA table.\n\n## Verification\n\n```bash\n./check.sh\n```\n\n"
+    "- R2 (moved by D1), the person's to check: The drafts list reads well on a phone, judged by "
+    "eye at 375 pixels wide.\n\n"
+    "## Alternatives rejected\n\nNone.\n"
+)
+
+
+def _move_run(tmp_path: Path, ledger: str | None = MOVE_LINE, spec: str = MOVE_SPEC) -> Path:
+    """A Tier 2 run whose builder raised a move in round 1, with the person's answer: its folder."""
+    root = _change(tmp_path, 2, "build")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "spec.md").write_text(spec, encoding="utf-8", newline="\n")
+    _build_report(root, 1, f"- DECISION: [blocking] {MOVE_Q}\n")
+    if ledger is not None:
+        (folder / "decisions.md").write_text(f"# Decisions\n\n{ledger}", encoding="utf-8")
+    return root
+
+
+def _move(root, capsys) -> tuple[int, dict]:
+    return _run(capsys, factory.cmd_move, root, "008")
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "ledger, moves",
+    [
+        (MOVE_LINE, ["D1"]),
+        (MOVE_LINE.replace("move R2 to Verification", "Move r2 TO verification, please"), ["D1"]),
+        (f"- [ ] D1 (builder round 1, blocking): {MOVE_Q}\n", []),
+        (MOVE_LINE.replace("blocking", "default"), []),
+        (MOVE_LINE.replace("→ decided:", "→ decided by autopilot:"), []),
+        (MOVE_LINE.replace("→ decided:", "→ superseded by D2 → decided:"), []),
+        (MOVE_LINE.replace("move R2 to Verification", "keep R2"), []),
+        (MOVE_LINE.replace("move R2 to Verification", "move R2 to the plan"), []),
+    ],
+    ids=["person", "any-case", "open", "default", "autopilot", "superseded", "keep", "other"],
+)
+def test_only_the_persons_answer_moves_a_requirement(tmp_path, ledger, moves) -> None:
+    """241 R8: a blocking line ticked with the person's `move R<n> to Verification` answer, and
+    nothing else: never autopilot's, an open line, a default or a superseded one."""
+    root = _move_run(tmp_path, ledger)
+    found = factory.move_answers(factory.read_ledger(root / ".sdlc" / "work" / NAME))
+    assert [d["id"] for d in found] == moves, found
+
+
+@pytest.mark.portable
+def test_a_decided_move_names_the_move_step(tmp_path, capsys) -> None:
+    """241 R9: a decided move whose requirement stands unmoved names `move` before any gate or
+    review, naming the decision and the requirement; once moved, the run goes on."""
+    root = _move_run(tmp_path)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["moving"]) == ("move", {"decision": "D1", "requirement": "R2"}), out
+    assert "move" in factory.STEPS and "move" in factory.PAUSES
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    spec.write_text(MOVED_SPEC, encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["moving"]) == ("review", None), out
+    # A Tier 1 has no requirements to move.
+    root = _move_run(tmp_path / "tier1")
+    intent = root / ".sdlc" / "work" / NAME / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace("tier: 2", "tier: 1"), "utf-8")
+    assert _verdicts(root, capsys)["next"] == "review"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "spec, why",
+    [
+        (MOVE_SPEC.replace("R2. The drafts", "The drafts"), "holds no R2"),
+        (MOVE_SPEC.replace("R3. A draft", "R2. A draft"), "holds R2 2 times"),
+    ],
+    ids=["missing", "twice"],
+)
+def test_a_move_the_spec_cannot_place_stops(tmp_path, capsys, spec, why) -> None:
+    """241 R10: a move answer whose requirement the spec doesn't hold, or holds twice, is a
+    `rerun` stop naming the decision and saying to edit spec.md by hand."""
+    root = _move_run(tmp_path, spec=spec)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    problem = next(p for p in out["problems"] if "D1" in p)
+    assert why in problem and "edit spec.md by hand" in problem, problem
+
+
+@pytest.mark.portable
+def test_move_edits_the_spec_exactly(tmp_path, capsys) -> None:
+    """241 R11: the item replaced in place, its continuation lines included, one line at the end
+    of `## Verification`, nothing else; a second run is refused and writes nothing."""
+    root = _move_run(tmp_path)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    code, out = _move(root, capsys)
+    assert code == 0 and out["refusals"] == [], out
+    assert (out["decision"], out["requirement"]) == ("D1", "R2"), out
+    assert spec.read_bytes() == MOVED_SPEC.encode("utf-8")
+    code, out = _move(root, capsys)
+    assert code == 1 and "not 'move'" in out["refusals"][0], out
+    assert spec.read_bytes() == MOVED_SPEC.encode("utf-8")
+    # A list-marked, bolded item, its section at the end of the file.
+    marked = MOVE_SPEC.replace("R2. The drafts", "2. **R2.** The drafts")
+    marked = marked.split("## Alternatives")[0]
+    root = _move_run(tmp_path / "marked", spec=marked.rstrip("\n") + "\n")
+    assert _move(root, capsys)[0] == 0
+    text = (root / ".sdlc" / "work" / NAME / "spec.md").read_text(encoding="utf-8")
+    assert "\n2. **R2.** Moved to Verification by D1: the person checks it, not the factory.\nR3." \
+        in text  # fmt: skip
+    assert text.endswith(
+        "./check.sh\n```\n\n- R2 (moved by D1), the person's to check: The drafts list reads well "
+        "on a phone, judged by eye at 375 pixels wide.\n"
+    ), text
+    assert _verdicts(root, capsys)["next"] == "review"
+
+
+@pytest.mark.portable
+def test_move_refuses_and_writes_nothing(tmp_path, capsys) -> None:
+    """241 R12: autopilot's answer, a Tier 1 change, and a spec with no `## Verification` are each
+    refused, and spec.md is left byte for byte."""
+    robot = MOVE_LINE.replace("→ decided:", "→ decided by autopilot:")
+    no_verification = MOVE_SPEC.replace("## Verification", "## Checking")
+    cases = {
+        "autopilot": (robot, MOVE_SPEC, "autopilot"),
+        "verification": (MOVE_LINE, no_verification, "## Verification"),
+    }
+    for name, (ledger, text, why) in cases.items():
+        root = _move_run(tmp_path / name, ledger, text)
+        spec = root / ".sdlc" / "work" / NAME / "spec.md"
+        before = spec.read_bytes()
+        code, out = _move(root, capsys)
+        assert code == 1 and why in out["refusals"][0], (name, out)
+        assert spec.read_bytes() == before, name
+    root = _move_run(tmp_path / "tier1")
+    intent = root / ".sdlc" / "work" / NAME / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace("tier: 2", "tier: 1"), "utf-8")
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    before = spec.read_bytes()
+    code, out = _move(root, capsys)
+    assert code == 1 and "Tier 1" in out["refusals"][0], out
+    assert spec.read_bytes() == before
+
+
+def test_decided_waits_for_the_move(tmp_path, capsys, claude) -> None:
+    """241 R13: `decided` is refused while verdicts names `move`, and runs once the spec moved."""
+    root = _move_run(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir()
+    (folder / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["next"] == "move"
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 1 and any("move" in r for r in out["refusals"]), out
+    assert claude() == [], "no agent ran"
+    assert _move(root, capsys)[0] == 0
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0, out
+    assert len(claude()) == 1
+
+
+@pytest.mark.portable
+def test_an_untestable_line_for_a_moved_requirement_stops_nothing(tmp_path, capsys) -> None:
+    """241 R16: an `- UNTESTABLE:` line for a requirement the spec shows moved never sends the run
+    to the approver; one for a requirement still standing does (R17)."""
+    root = _move_run(tmp_path, spec=MOVED_SPEC)
+    _build_report(root, 1, "- UNTESTABLE: R2: judged by eye\n")
+    _round(root, 1)
+    out = _verdicts(root, capsys)
+    assert (out["untestable"], out["exhausted"]) == ([], False), out
+    root = _move_run(tmp_path / "standing", spec=MOVED_SPEC)
+    _build_report(root, 1, "- UNTESTABLE: R2: judged by eye\n- UNTESTABLE: R3: needs a clock\n")
+    _round(root, 1)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["untestable"]) == ("approve", ["R3: needs a clock"]), out

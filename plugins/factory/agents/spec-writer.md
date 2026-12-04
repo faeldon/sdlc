@@ -27,7 +27,9 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
    where that's the only one): the invariants a design stays inside. Its review doc
    (`docs.review`, else `.sdlc/REVIEW.md`, if present): the failure classes this repo's review
    adds to the plugin's review guide, which the review will look for, so design for them now.
-4. The code the change touches, and its tests. What it already promises is what its callers rely
+4. The repo's process doc (`docs.process` in `.sdlc/config.toml`, else the plugin's process
+   guide): its block *Checks only a person runs* says what can't run unattended in this repo.
+5. The code the change touches, and its tests. What it already promises is what its callers rely
    on.
 
 ## How to write it
@@ -38,7 +40,11 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
 - **Requirements are the point.** Number them (`R1.`, `R2.`), each independently checkable, each
   naming the test that would fail without it: "R4. Saving a draft twice keeps one draft, and a
   test fails if a second row appears", not "drafts should work". If you can't write a checkable
-  list, say so at the top instead of designing around the fog.
+  list, say so at the top instead of designing around the fog. Each requirement names a check
+  the factory runs with no person present: a test, a command, a `checks.md` section, or a file
+  the gate checks. A paid run, a deploy, a manual pass, or "review checks it" is never a
+  requirement's check: it goes in **Verification**, as the person's. Read the process doc's
+  *Checks only a person runs* for what that means in this repo.
 - **Nits taken in.** Take in only the nits the intent names (in its Problem, or on a `Nits taken
   in:` line in its Approach) or the person asks for, never one unasked. Each one taken becomes a
   requirement, and its id goes on the Requirements section's `Nits taken in: <id>, <id>` line; an

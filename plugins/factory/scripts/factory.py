@@ -185,9 +185,9 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 
 HELP_ORDER = (
     "config", "start", "fresh", "verdicts", "decisions", "ask", "carry", "defuse", "snapshot",
-    "gate", "check", "park", "shots", "write-spec", "stage", "restart", "upgrade", "agent",
-    "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept", "cases",
-    "land-fix", "ready", "escapes", "report-dir", "score", "slice", "answer", "autopilot",
+    "gate", "check", "park", "shots", "write-spec", "stage", "restart", "upgrade", "move",
+    "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
+    "cases", "land-fix", "ready", "escapes", "report-dir", "score", "slice", "answer", "autopilot",
 )  # fmt: skip
 
 
@@ -319,6 +319,16 @@ ARCHIVE_RE = re.compile(r"^decision-(\d+)\.md$")
 UPGRADED_RE = re.compile(r"^UPGRADED: (D\d+)\s*$")
 UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")
 UPGRADE_ANSWER_RE = re.compile(r"^upgrade to tier 2\b", re.I)
+# A Tier 2 requirement moved to the spec's Verification (241), on the person's answer to the
+# builder's round-1 blocking decision, which starts `move R<n> to Verification` in any case:
+# `move` edits `spec.md` (`move_spec()`), and the spec itself is the record of it.
+MOVE_ANSWER_RE = re.compile(r"^move (R\d+) to verification\b", re.I)
+# A requirement's first line in `## Requirements`: a list marker and `**` may come before `R<n>.`.
+REQ_ITEM_RE = re.compile(r"^(\s*(?:\d+\.\s+|[-*]\s+)?(\*\*)?(R\d+)\.(?(2)\*\*)?)\s*(.*)$")
+# A line that starts another item, any list marker or a requirement's id, ending the one before.
+ITEM_START_RE = re.compile(r"^\s*(?:\d+\.\s|[-*]\s|(?:\*\*)?R\d+\.)")
+MOVED = "Moved to Verification by D"
+MOVED_LINE_RE = re.compile(r"^- R\d+ \(moved by D\d+\), ")
 # What a builder report and a behaviour check end with: each command run (`$ <command>`), the tail
 # of its output, and `exit: <n>`. A result claimed without one is a stop, never taken on trust.
 # A note may follow the code after a space (`exit: 2 (hook refusal)`), since agents annotate by
@@ -1952,6 +1962,69 @@ def upgrade_answer(ledger: list[dict]) -> dict | None:
     return None
 
 
+def move_answers(ledger: list[dict], by: str = "person") -> list[dict]:
+    """Every ledger line that moves a requirement to Verification (241 R8): blocking, ticked and
+    decided by `by`, the person unless asked otherwise (never superseded), its answer starting
+    `move R<n> to Verification`. An open line, a default, or any other answer is none. Only the
+    person's move a requirement; `move` asks for autopilot's to say why it refuses."""
+    return [
+        d for d in ledger
+        if d["kind"] == "blocking" and d["decided_by"] == by
+        and MOVE_ANSWER_RE.match(d["answer"] or "")
+    ]  # fmt: skip
+
+
+def requirement_items(text: str) -> list[dict]:
+    """`spec.md`'s `## Requirements` items, each its id, its first and past-last line (in
+    `text.splitlines(keepends=True)`), its prefix (marker and `R<n>.`), its text with the prefix
+    dropped and its lines joined by single spaces, and whether it is `moved`. An item runs on
+    until a blank line, a line starting another item, or a heading."""
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, x in enumerate(lines) if x.rstrip() == "## Requirements"), None)
+    if start is None:
+        return []
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    items, i = [], start + 1
+    while i < end:
+        m = REQ_ITEM_RE.match(lines[i].rstrip("\r\n"))
+        if not m:
+            i += 1
+            continue
+        j = i + 1
+        while j < end and lines[j].strip() and not ITEM_START_RE.match(lines[j]):
+            j += 1
+        words = [m.group(4).strip()] + [x.strip() for x in lines[i + 1 : j]]
+        body = " ".join(w for w in words if w)
+        items.append({"id": m.group(3), "start": i, "end": j, "prefix": m.group(1),
+                      "text": body, "moved": body.startswith(MOVED)})  # fmt: skip
+        i = j
+    return items
+
+
+def move_spec(text: str, requirement: str, decision: str) -> str | None:
+    """`text` with `requirement` moved to Verification by `decision` (241 R11): its item replaced
+    in place by its prefix and the moved line, and the item's text added as one line at the end
+    of `## Verification`, after a blank line. None when the spec has no `## Verification`, or not
+    exactly one unmoved item for it."""
+    found = [x for x in requirement_items(text) if x["id"] == requirement]
+    if len(found) != 1 or found[0]["moved"]:
+        return None
+    item, lines = found[0], text.splitlines(keepends=True)
+    moved = f"{item['prefix']} {MOVED}{decision[1:]}: the person checks it, not the factory.\n"
+    lines[item["start"] : item["end"]] = [moved]
+    head = next((i for i, x in enumerate(lines) if x.rstrip() == "## Verification"), None)
+    if head is None:
+        return None
+    end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    while end > head + 1 and not lines[end - 1].strip():
+        end -= 1
+    if not lines[end - 1].endswith("\n"):
+        lines[end - 1] += "\n"
+    line = f"- {requirement} (moved by {decision}), the person's to check: {item['text']}\n"
+    lines[end:end] = ([] if MOVED_LINE_RE.match(lines[end - 1]) else ["\n"]) + [line]
+    return "".join(lines)
+
+
 def read_upgrade(folder: Path) -> tuple[dict | None, list[str]]:
     """The upgrade record, `build/round-<P>.upgraded.md`, as its round, the decision it names, that
     decision's question and the person's answer, and its own path in the folder; and what's wrong
@@ -2600,12 +2673,14 @@ AUTOPILOT_UPGRADES = (
     "autopilot never upgrades a change: an answer of `upgrade to Tier 2` is the person's"
 )
 
+AUTOPILOT_MOVES = "moving a requirement to Verification is the person's"
+
 
 def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
     """What autopilot answers an open ledger line with, and why it can't: a default its assumed
     default (`KEPT_ANSWER`), a look `LOOK_SEEN`, a blocking line the first `- OPTION:` its raiser
     gave, its recommendation. A blocking line with none, or whose first is `upgrade to Tier 2`
-    (216 R18), is the person's."""
+    (216 R18) or `move R<n> to Verification` (241 R15), is the person's."""
     if entry["kind"] == "default":
         return KEPT_ANSWER, None
     if entry["kind"] == "look":
@@ -2615,6 +2690,8 @@ def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
     answer = entry["options"][0]["option"]
     if UPGRADE_ANSWER_RE.match(answer):
         return None, AUTOPILOT_UPGRADES
+    if MOVE_ANSWER_RE.match(answer):
+        return None, AUTOPILOT_MOVES
     return answer, None
 
 
@@ -4637,6 +4714,48 @@ def cli_upgrade(root: Path, args) -> int:
     return cmd_upgrade(root, args.id)
 
 
+def cmd_move(root: Path, ident: str) -> int:
+    """Move a Tier 2 requirement to the spec's Verification, once the person's answer to a
+    blocking decision said so (241 R11, R12): refused unless `verdicts` names `move`, and for a
+    line autopilot decided, a Tier 1 change, or a spec with no `## Verification`. One fixed edit
+    of `spec.md` (`move_spec()`), no model in it; a rerun finds nothing left to move. Commits
+    nothing, and writes nothing else."""
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    out = {"change": folder.name}
+    if change_tier(folder) != 2:
+        return emit({**out, "refusals": ["move takes a Tier 2 change: a Tier 1 has no "
+                                         "numbered requirements to move"]}, 1)  # fmt: skip
+    robot = [d["id"] for d in move_answers(read_ledger(folder), "autopilot")]
+    state, refusal = run_state.loop_state(root, ident, None)
+    if refusal:
+        return emit({**out, "refusals": [refusal]}, 1)
+    if state["next"] != "move":
+        why = f"verdicts says {state['next']!r}, not 'move'"
+        if robot:
+            why += f": {', '.join(robot)} was decided by autopilot, and a move is the person's"
+        return emit({**out, "refusals": [why]}, 1)
+    moving = state["moving"]
+    out.update(decision=moving["decision"], requirement=moving["requirement"])
+    spec = folder / "spec.md"
+    text = move_spec(spec.read_text(encoding="utf-8"), moving["requirement"], moving["decision"])
+    if text is None:
+        why = "spec.md has no ## Verification to move the requirement to: edit it by hand"
+        return emit({**out, "refusals": [why]}, 1)
+    spec.write_text(text, encoding="utf-8", newline="\n")
+    return emit({**out, "spec": spec.relative_to(root).as_posix(), "refusals": []})
+
+
+@command(
+    "move",
+    "move a Tier 2 requirement to the spec's Verification on the person's answer",
+    arg("id"),
+)
+def cli_move(root: Path, args) -> int:
+    return cmd_move(root, args.id)
+
+
 def cmd_restart(root: Path, ident: str, words: str | None) -> int:
     """Send an escalated change back to the factory, once the person said yes: the checks `start`
     made (`restart_state()`), then `build/round-<R>.restart.md`, then `decision.md` renamed to
@@ -4774,7 +4893,7 @@ LAND_TASK_STEP = {
 }  # fmt: skip
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at: a
 # decision to answer, and an upgrade with the spec it owes. The board keeps a copy, pinned.
-PAUSES = ("decide", "upgrade", "spec")
+PAUSES = ("decide", "move", "upgrade", "spec")
 # What moves a stopped run on, by its way: the record's `NEXT:` line, the command and a few words,
 # so it reads in two lines of a card at phone width (the board's `next:`, `status`'s `→` line).
 WAYS = {
@@ -4807,8 +4926,8 @@ WAYS_WHY = {
 # table with what moves it on and what bounds it: `tests/test_factory_park.py` reads every value
 # `run_state.py` gives `out["next"]` and holds it to this list and the table.
 STEPS = (
-    "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "upgrade",
-    "spec", "parked", "done", "stop",
+    "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "move",
+    "upgrade", "spec", "parked", "done", "stop",
 )  # fmt: skip
 # The run's own token counts, as `runs/costs.jsonl` names them, from the result's `usage`.
 USAGE_FIELDS = {
@@ -5501,6 +5620,13 @@ def _task_prompt(
             return (
                 f"{decided} upgraded the change: `upgrade`, the spec and the builder's round "
                 f"{(upgrade or {}).get('round') or 'P'} answer it, never `decided`"
+            )
+        if state["next"] == "move":
+            moving = state["moving"]
+            return (
+                f"verdicts says 'move': {moving['decision']} moves {moving['requirement']} to "
+                "Verification first, with `factory.py move`, so the builder is resumed on the spec "
+                "it builds to"
             )
         if state["next"] in ("upgrade", "spec") or (
             upgrade and state["next"] == "build" and rnd == upgrade["round"]

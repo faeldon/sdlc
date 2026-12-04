@@ -255,6 +255,19 @@ def test_every_prompt_sits_in_a_guide_slot(answers: str, guide: str) -> None:
     assert not sdlc.PROMPT_RE.search(_text(guide)), f"{guide} carries a prompt"
 
 
+PERSON_CHECKS = "## Running the stages > ### Stage 4 — Test > #### Checks only a person runs"
+
+
+def test_the_process_guide_has_a_slot_for_checks_only_a_person_runs() -> None:
+    """241 R3: the process guide states the rule in a *Checks only a person runs* block under
+    Stage 4, and the process doc's default asks there what only a person runs in a host."""
+    guide = dict(sdlc.doc_units(_text("guide/process.md")))
+    answers = dict(sdlc.doc_units(_text("defaults/SDLC.md")))
+    assert PERSON_CHECKS in guide, sorted(guide)
+    assert PERSON_CHECKS in answers, sorted(answers)
+    assert sdlc.PROMPT_RE.search(answers[PERSON_CHECKS])
+
+
 def test_no_shipped_text_writes_a_seed_heading() -> None:
     """Ideas are tagged `[idea]`; `[seed]` is named only as the old tag, never written."""
     paths = [

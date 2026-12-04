@@ -192,6 +192,22 @@ reviewed, the run goes to the approver and then the person rather than to anothe
 only cost of a wrong claim is an escalation. It never stands in for a test you chose not to write.
 When every requirement has its test, write no such line; `- UNTESTABLE: none` is read as none.
 
+**In the round you were started for, a Tier 2 requirement asks first.** When your `build` task
+(not a rework, a fix or a resumed decision) finds a numbered requirement no test the repo can run
+could show, don't finish toward an escalation: raise a blocking decision, its first option `move
+R<n> to Verification` and its second `keep R<n>`, stop where the tree still works, and write no
+`- UNTESTABLE:` line for it. On the person's `move` answer the script moves the requirement to the
+spec's Verification, and you are resumed with the answer; on `keep`, write the `- UNTESTABLE:`
+line then. Never edit `spec.md` yourself. A Tier 1 change, and any later round, keep the
+`- UNTESTABLE: R<n>: <why>` line above.
+
+```
+- DECISION: [blocking] Move R3 to Verification? No test the repo can run shows the drawer reads well on a phone. Recommend move R3 to Verification.
+  - OPTION: move R3 to Verification — the person checks it at ship; the factory builds the rest
+  - OPTION: keep R3 — the run goes on, and ends ESCALATE on it
+  - WHY: it is judged by eye, and the repo has no screenshot check
+```
+
 **End it with `## Evidence`:** every command a claim above rests on (the tests you ran, anything
 you say passed or failed), each as the command on a `$ ` line, the tail of what it printed, and
 `exit: <n>`: every command, reads included (`cat`, `head`, `ls`), so it never rests on what the

@@ -136,7 +136,7 @@ DEADLINE_RE = re.compile(r"^DEADLINE: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$
 ATTEMPTS_RE = re.compile(r"^ATTEMPTS: (\d+)\s*$")
 NOTE_RE = re.compile(r"^- NOTE: (.+?)\s*$")
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at.
-PAUSES = ("decide", "upgrade", "spec")
+PAUSES = ("decide", "move", "upgrade", "spec")
 # A run upgraded to Tier 2 part way: `build/round-<P>.upgraded.md`, round P the upgraded run's
 # first, which `upgraded_build()` reads.
 UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")

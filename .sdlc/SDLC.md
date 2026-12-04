@@ -68,6 +68,12 @@ bare scratch repo through `uv run --script`, and `tests/test_archive.py`, which 
 through a fake `gh`, so it stays offline. There is no slow gate: nothing here needs a real
 service.
 
+#### Checks only a person runs
+
+`sdlc.py run-cases`, the skills' cases, is a paid model call each time, so it is the person's to
+run and never a requirement's check. So are ship's behaviour check and its UI passes, which run
+only at the person's prompt.
+
 ### Stage 5 — Ship → `/sdlc:ship`
 
 #### The path to users

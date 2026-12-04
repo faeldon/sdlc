@@ -1144,6 +1144,30 @@ def test_autopilot_never_upgrades(tmp_path, capsys, monkeypatch) -> None:
     assert _only(root2)[1]["place"] == "held" and not steps2.ran("upgrade")
 
 
+def test_autopilot_never_moves_a_requirement(tmp_path, capsys, monkeypatch) -> None:
+    """241 R15: a blocking decision recommending `move R<n> to Verification` is held, never
+    answered, and a reading that names `move` is held: `factory.py move` never runs under the
+    lock, and both hold with `AUTOPILOT_MOVES`."""
+    move = (
+        "- [ ] D1 (builder round 1, blocking): Move R3 to Verification?\n"
+        "  - OPTION: move R3 to Verification — the person checks it\n"
+        "  - OPTION: keep R3 — ends ESCALATE\n"
+    )
+    root, steps = _one_change(tmp_path, capsys, monkeypatch,
+                              ["build", {"next": "decide", "pending": ["D1"]}])  # fmt: skip
+    steps.hooks["decisions"] = _writes_ledger(move)
+    _loop(root, capsys)
+    _, mine, folder = _only(root)
+    assert mine["place"] == "held" and factory.AUTOPILOT_MOVES in mine["why"], mine
+    assert "- [ ] D1" in (folder / "decisions.md").read_text(encoding="utf-8")
+    assert not steps.ran("move") and not [a for _, a in steps.log if "move" in a]
+    root2, steps2 = _one_change(tmp_path / "two", capsys, monkeypatch, ["build", "move"])
+    _loop(root2, capsys)
+    held = _only(root2)[1]
+    assert held["place"] == "held" and factory.AUTOPILOT_MOVES in held["why"], held
+    assert not steps2.ran("move")
+
+
 HOLDS = {
     "guards": ('[autopilot]\nenabled = true\nguards = ["src/**"]\n', "touches guarded paths"),
     "contract": (ENABLED, "CONTRACT: the one WAIT"),
