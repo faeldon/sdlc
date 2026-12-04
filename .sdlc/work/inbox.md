@@ -659,29 +659,6 @@ Severity: low
 Paths: plugins/factory/scripts/landing.py
 Theme: factory
 
-## [2026-12-04-32] [idea] A board card says in one line what a stop needs, and keeps the raw problems folded
-
-A factory card that is mending, or stopped, prints every problem from `runs/stopped.md` in full,
-in red, under the card (`scripts/board.py`, the card's `problems`, drawn by `scripts/board.html`).
-An evidence stop on a builder that chained four commands with `;` filled a narrow column with
-three paragraphs, each repeating the whole chained command, about a run the person had nothing to
-do for: the supervisor was already mending it. A person learns to skip the red, and then misses
-the one card that does need them.
-
-What the card should show instead:
-- One line for the state, in the person's words, from what the card already reads: mending,
-  `mending the builder: re-running 3 commands it chained in one call` (not red: nothing is
-  asked of the person); stopped, the way-on sentence `read_stop()` already gives
-  (`needs you: rerun /sdlc-factory:build NNN`), the one line in red.
-- The problems themselves folded, `3 problems ▸`, opening to the text as it is now, or a link to
-  `runs/stopped.md`; a long command in a problem shortened to its first words, whole on hover.
-- Red kept for what sits under Needs you, as status's `■ Needs you` does, so the colour means
-  "act" on every card: mending, a gate running and a park are not red.
-
-Theme: board
-Origin: host
-Raised 2026-12-04.
-
 ## [2026-12-04-34] [idea] Build from a seed in one answer: the intent, a Tier 2's spec and the run behind one yes
 
 Today a seed takes three steps to start building: /sdlc:intent → yes → type /sdlc-factory:build
@@ -843,4 +820,16 @@ Raised 2026-12-04.
 
 Left undone by 259-evidence-citable-commands, carried forward when it landed: The behaviour reviewer cited a `cat` of the gate record it never ran (read with Read instead) on 253–256: its brief could say to cite only a command it ran in a shell, never a file it read with Read. Left out of 259 (D: default); file as its own bug.
 See .sdlc/work/259-evidence-citable-commands/notes.md in its commit.
+Raised 2026-12-04.
+
+## [2026-12-04-54] [idea] Make the board's "stopped early" progress lines neutral or folded
+
+Left undone by 260-card-stop-one-line, carried forward when it landed: `progressRow()`'s `stopped early: …` lines are still red `flag`s, though a run stopped early goes to the approver, not yet to the person: by 260's rule (red only for Needs you) they would be a neutral state line, or fold like a stop's problems.
+See .sdlc/work/260-card-stop-one-line/notes.md in its commit.
+Raised 2026-12-04.
+
+## [2026-12-04-55] [idea] Fold a long card problem (unreadable file) on the board
+
+Left undone by 260-card-stop-one-line, carried forward when it landed: A card's `c.problems` (a file that won't read) are still one red `flag` each, in full; a long one could fold the same way.
+See .sdlc/work/260-card-stop-one-line/notes.md in its commit.
 Raised 2026-12-04.
