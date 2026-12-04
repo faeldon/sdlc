@@ -768,3 +768,17 @@ person to run or confirm at the landing.
 Theme: factory
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-13] [idea] A person's direction reaches a running build, and an answered decision is never raised again
+
+A person's words can't reach a build once it runs: a direction given after a restart's yes ("keep
+the screen in this change, build it in mock mode") waited in decisions.md until the next step,
+because `restart --words` only works before the restart, and the builder meanwhile split the spec
+on the approver's suggestion. An approval given mid-review had no step to reach the builder. And a
+builder resumed once per decision raised the same canvas question twice after it was answered. Keep
+a direction file in the change's folder that the builder reads at the start of every step (build,
+rework, fix, mend), so words given mid-run land at the next step without a restart; and answer a
+decision the ledger already holds from the ledger, never raising it again.
+Theme: factory
+Origin: host
+Raised 2026-12-04.
