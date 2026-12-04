@@ -2249,6 +2249,23 @@ def test_ship_asks_the_question_the_script_words() -> None:
     assert "Leave out" not in steps["5"]
 
 
+def test_ship_s_fresh_review_reads_the_fix_diff_the_script_scopes() -> None:
+    """251 R15: the fresh review asks `preflight --fixes` what it reads, a `fixes` round's prompt
+    holds the fix diff and the findings it answers, and its note line says so; Step 5 shows the
+    wound-down lead, and Steps 5 and 6 say `fix <ids> first` fixes and asks again."""
+    fresh = " ".join((ROOT / "skills" / "ship" / "fresh.md").read_text(encoding="utf-8").split())
+    assert "sdlc.py preflight <NNN> --fixes --shipping" in fresh
+    assert fresh.index("--fixes --shipping") < fresh.index('"sdlc:reviewer"')
+    assert "On `scope: fixes`" in fresh and "the printed `diff`" in fresh
+    assert "each id in `answers`" in fresh
+    assert "`Fresh review: ran, on the fixes since round <since>`" in fresh
+    steps = {k: " ".join(v.split()) for k, v in _steps("ship").items()}
+    assert "Commit this after review round 2, filing F5 as a nit" in steps["5"]
+    assert "(yes / fix F5 first / edit the message)" in steps["5"]
+    assert "`fix <ids> first` or `fix all N first`:** make the fixes" in steps["5"]
+    assert "`fix <ids> first` fixes and asks again" in steps["6"]
+
+
 def test_intent_carries_an_entry_s_issues_onto_closes() -> None:
     steps = _steps("intent")
     assert "`Issue: #12, #15` becomes `closes: [12, 15]`" in steps["3"]

@@ -44,6 +44,7 @@ It declares its own dependencies (the block above), so it runs the same in any r
 from __future__ import annotations
 
 import argparse
+import difflib
 import fnmatch
 import hashlib
 import importlib.util
@@ -3005,6 +3006,7 @@ def cmd_findings(root: Path, ident: str) -> int:
 def cli_findings(root: Path, home: Path, args) -> int:
     if args.shipping:
         _mark_shipping(root, args.id, "review")
+        _record_round(root, args.id)
     return cmd_findings(root, args.id)
 
 
@@ -5443,16 +5445,35 @@ def _ship_marker_path(root: Path, change: str) -> Path | None:
     return where / SHIP_MARKER.format(change=change) if where else None
 
 
-def _write_ship_marker(root: Path, change: str, step: str) -> None:
-    """Write change `change`'s ship marker at `step`, whole, through a temporary file. Never a
-    failure: a marker that can't be written leaves the card to its own rules."""
+def _read_ship_marker(root: Path, change: str) -> dict:
+    """Change `change`'s ship marker as it stands, or `{}` when there is none or it won't read."""
+    path = _ship_marker_path(root, change)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_ship_marker(
+    root: Path, change: str, step: str, reviews: list[dict] | None = None
+) -> None:
+    """Write change `change`'s ship marker at `step`, whole, through a temporary file, with its
+    review rounds (`reviews`, 251), the ones it already holds when none are given, so every step
+    but `findings --shipping` keeps them. Never a failure: a marker that can't be written leaves
+    the card to its own rules."""
     path = _ship_marker_path(root, change)
     if path is None:
         return
     since = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if reviews is None:
+        kept = _read_ship_marker(root, change).get("reviews")
+        reviews = kept if isinstance(kept, list) else None
     with suppress(OSError):
         tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        data = {"change": change, "step": step, "since": since}
+        data: dict = {"change": change, "step": step, "since": since}
+        if reviews:
+            data["reviews"] = reviews
         tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
         os.replace(tmp, path)
 
@@ -5494,6 +5515,212 @@ def shipping_of(home: Path, change: str, stage: str | None, now: float) -> dict 
     if not 0 <= now - at < SHIP_STALE:
         return None
     return {"step": step, "since": since}
+
+
+# Ship's review rounds (251): each `findings --shipping`, the step that follows a review, records
+# the round in the change's ship marker (`reviews`), so a fix round's fresh review reads only what
+# changed since the last one (`fix_scope()`), and ship's question stops recommending another fix
+# round once one raises only Nits, or at `SHIP_ROUNDS` (`_question_head()`). On a deep diff a round
+# keeps each path's content as an unreferenced blob in the object store (`hash-object -w`), never a
+# stash or a commit: `git gc` prunes them in its own time, and a scope then falls back to full.
+SHIP_ROUNDS = 3
+SHIP_STAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def _git_input(root: Path, text: str, *args: str) -> str | None:
+    """stdout of a git command run in `root` with `text` on its stdin, or None when it fails."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), *args], input=text, capture_output=True,
+            encoding="utf-8", check=True,
+        )  # fmt: skip
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return out.stdout
+
+
+def _round_paths(root: Path, path: Path) -> list[str] | None:
+    """Every path change `path`'s diff against the base branch touches, both sides of a rename,
+    its own findings.md left out: what a review round reads. None with no merge base."""
+    rows = _diff_rows(root, path)
+    if rows is None:
+        return None
+    own = (path / FINDINGS).relative_to(checkout_of(path)).as_posix()
+    paths = dict.fromkeys(p for _, p_, to in rows for p in (p_, to) if p and p != own)
+    return sorted(paths)
+
+
+def _content_keys(checkout: Path, paths: list[str], write: bool = False) -> dict | None:
+    """Each path's blob id as its content stands in `checkout`, None for one that is no file;
+    written to the object store only with `write`. None when git fails."""
+    keys: dict = dict.fromkeys(paths)
+    files = [p for p in paths if (checkout / p).is_file()]
+    if not files:
+        return keys
+    args = ["hash-object", *(["-w"] if write else []), "--stdin-paths"]
+    out = _git_input(checkout, "".join(f"{p}\n" for p in files), *args)
+    ids = (out or "").split()
+    if len(ids) != len(files):
+        return None
+    keys.update(zip(files, ids, strict=True))
+    return keys
+
+
+def review_rounds_of(root: Path, change: str, now: float | None = None) -> list[dict]:
+    """Change `change`'s review rounds from its ship marker, in order; none when there are none,
+    they won't read, or the last is `SHIP_STALE` old or more, or dated ahead of `now` (R4)."""
+    rounds = _read_ship_marker(root, change).get("reviews")
+    if not isinstance(rounds, list) or not rounds:
+        return []
+    rounds = [r for r in rounds if isinstance(r, dict)]
+    try:
+        at = datetime.strptime(rounds[-1]["at"], SHIP_STAMP).replace(tzinfo=UTC).timestamp()
+    except (IndexError, KeyError, TypeError, ValueError):
+        return []
+    if not 0 <= (time.time() if now is None else now) - at < SHIP_STALE:
+        return []
+    return rounds
+
+
+def _blobs_gone(checkout: Path, blobs: dict) -> bool:
+    """Whether any blob id in `blobs` is missing from the object store, read-only."""
+    ids = [b for b in blobs.values() if b]
+    if not ids:
+        return False
+    out = _git_input(checkout, "".join(f"{b}\n" for b in ids), "cat-file", "--batch-check")
+    return out is None or any(line.endswith(" missing") for line in out.splitlines())
+
+
+def _texts(old: bytes, new: bytes) -> tuple[str, str] | None:
+    """Both sides as text, or None when either holds a NUL or isn't UTF-8."""
+    try:
+        if b"\0" in old or b"\0" in new:
+            return None
+        return old.decode("utf-8"), new.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _fix_diff(checkout: Path, paths: list[str], blobs: dict) -> str:
+    """A unified diff from each path's blob in `blobs` to its file now, read-only: `Binary <path>
+    changed` for a side that isn't text."""
+    parts = []
+    for p in paths:
+        old = b""
+        if blobs.get(p):
+            with suppress(subprocess.CalledProcessError, FileNotFoundError):
+                old = subprocess.run(
+                    ["git", "-C", str(checkout), "cat-file", "blob", blobs[p]],
+                    capture_output=True, check=True,
+                ).stdout  # fmt: skip
+        file = checkout / p
+        new = file.read_bytes() if file.is_file() else b""
+        texts = _texts(old, new)
+        if texts is None:
+            parts.append(f"Binary {p} changed\n")
+            continue
+        lines = difflib.unified_diff(
+            texts[0].splitlines(keepends=True), texts[1].splitlines(keepends=True),
+            f"a/{p}" if blobs.get(p) else "/dev/null", f"b/{p}" if file.is_file() else "/dev/null",
+        )  # fmt: skip
+        parts.append("".join(line if line.endswith("\n") else f"{line}\n" for line in lines))
+    return "".join(parts)
+
+
+def fix_scope(root: Path, path: Path) -> dict:
+    """What change `path`'s next fresh review reads (251 R5–R7), for `preflight --fixes`: `fixes`,
+    with the diff since the last round and the findings it answers, when that round kept its
+    content and the fixes touch only paths an earlier round read; else `full`, `why` saying which
+    case. Writes nothing: `hash-object` without `-w`, `cat-file` to read."""
+    checkout = checkout_of(path)
+    rounds = review_rounds_of(root, path.name)
+    last = rounds[-1] if rounds else {}
+    n = len(rounds)
+    answers = list(last.get("answered") or [])
+    out: dict = {"round": n + 1, "scope": "full", "why": None, "since": n or None, "paths": [],
+                 "new_paths": [], "answers": answers, "diff": ""}  # fmt: skip
+    blobs = last.get("blobs")
+    candidates = _round_paths(root, path)
+    if not rounds:
+        out["why"] = "no review round is recorded (round 1, a stale one, or no --shipping)"
+    elif not isinstance(blobs, dict):
+        out["why"] = f"round {n}'s diff wasn't deep, so its content wasn't kept"
+    elif (_git(checkout, "rev-parse", "HEAD") or "") != last.get("head"):
+        out["why"] = f"HEAD moved since round {n}: a rebase or a commit"
+    elif _blobs_gone(checkout, blobs):
+        out["why"] = f"a blob round {n} kept is gone from the object store"
+    elif candidates is None:
+        out["why"] = "no merge base with the base branch"
+    else:
+        union = sorted(set(blobs) | set(candidates))
+        keys = _content_keys(checkout, union)
+        if keys is None:
+            out["why"] = "git couldn't hash the diff's paths"
+            return out
+        changed = [p for p in union if keys[p] != blobs.get(p)]
+        read = {p for r in rounds for p in (r.get("read") or [])}
+        new = [p for p in changed if p not in read]
+        out["paths"] = changed
+        if new:
+            out["new_paths"] = new
+            out["why"] = f"the fixes touch {_and(new)}, which no earlier round read"
+        else:
+            out["scope"] = "fixes"
+            out["why"] = f"the fixes since round {n} touch only paths an earlier round read"
+            out["diff"] = _fix_diff(checkout, changed, blobs)
+    return out
+
+
+def record_review_round(root: Path, path: Path) -> None:
+    """Record change `path`'s review round in its ship marker (251 R1, R2, R6), for `findings
+    --shipping`: a tree that differs only in findings.md is the same round read again, its
+    `through` and `answered` brought up to date; any other is the next round, which reads every
+    path of the diff, or only its fixes' paths when `fix_scope()` scopes it to them. On a deep diff
+    it keeps each path's content as a blob. Never a failure."""
+    checkout = checkout_of(path)
+    candidates = _round_paths(root, path)
+    keys = _content_keys(checkout, candidates) if candidates is not None else None
+    if keys is None:
+        return
+    key = hashlib.sha1(json.dumps(keys, sort_keys=True).encode("utf-8")).hexdigest()
+    entries = findings_entries(path)["entries"]
+    through = max((_finding_number(e["id"]) or 0 for e in entries), default=0)
+    answered = [e["id"] for e in entries if e["disposition"] in ("open", "fix")]
+    rounds = review_rounds_of(root, path.name)
+    if rounds and rounds[-1].get("key") == key:
+        rounds[-1].update(through=through, answered=answered)
+    else:
+        scope = fix_scope(root, path)
+        read = scope["paths"] if scope["scope"] == "fixes" else candidates
+        entry = {"round": len(rounds) + 1, "at": datetime.now(UTC).strftime(SHIP_STAMP),
+                 "head": _git(checkout, "rev-parse", "HEAD"), "key": key, "through": through,
+                 "answered": answered, "read": sorted(read)}  # fmt: skip
+        if (_risk_report(root, path) or {}).get("deep"):
+            blobs = _content_keys(checkout, candidates, write=True)
+            if blobs is not None:
+                entry["blobs"] = blobs
+        rounds.append(entry)
+    _write_ship_marker(root, path.name, "review", rounds)
+
+
+def _record_round(root: Path, ident: str) -> None:
+    """`record_review_round()` for the change `ident` names, once it names exactly one; prints
+    nothing, so `findings`' output is the same with `--shipping` or without."""
+    with suppress(OSError):
+        found = [p for p in change_dirs(root) if names_change(p.name, ident)]
+        if len(found) == 1:
+            record_review_round(root, found[0])
+
+
+def question_rounds(rounds: list[dict], entries: list[dict]) -> dict | None:
+    """What ship's question needs of the review rounds (R10): the last round's number, and
+    whether no finding numbered above the round before's `through` is Important. None with no
+    rounds."""
+    if not rounds:
+        return None
+    before = (rounds[-2].get("through") or 0) if len(rounds) > 1 else 0
+    raised = [e for e in entries if (_finding_number(e["id"]) or 0) > before]
+    return {"round": len(rounds), "no_important": all(e["rank"] != "important" for e in raised)}
 
 
 def mend_running(rec: dict) -> dict | None:
@@ -8665,12 +8892,15 @@ def _issues(numbers: list[int]) -> str:
     return _and([f"#{n}" for n in sorted(set(numbers))])
 
 
-def _question_head(findings: list[dict]) -> tuple[str, list[str], bool]:
+def _question_head(findings: list[dict], rounds: dict | None = None) -> tuple[str, list[str], bool]:
     """How ship's question opens, its options, and whether a yes commits, from the change's
     findings: ship's recommendation leads, and `yes` takes it. Findings still `open` are fixed and
     reviewed again before any commit; ones proposed `fix` are fixed inside the yes, then committed.
     `fix all N first` is offered when more could be fixed than ship recommends: every finding not
-    already `fixed`, dismissed `wrong` or `intentional`, or pre-existing."""
+    already `fixed`, dismissed `wrong` or `intentional`, or pre-existing. From review round 2
+    (`rounds`, `question_rounds()`), when every `fix` finding is a Nit and the round raised no
+    Important or is `SHIP_ROUNDS` or later, it winds down (251 R10): `yes` commits, filing them as
+    nits, and `fix <ids> first` fixes them and asks again."""
     open_ = [e["id"] for e in findings if e["disposition"] == "open"]
     fix = [e for e in findings if e["disposition"] == "fix"]
     fixable = [
@@ -8687,8 +8917,20 @@ def _question_head(findings: list[dict]) -> tuple[str, list[str], bool]:
         )
     if fix:
         ids = _and([e["id"] for e in fix])
+        nits = "a nit" if len(fix) == 1 else "nits"
+        if (
+            all(e["rank"] == "nit" for e in fix)
+            and rounds
+            and rounds["round"] >= 2
+            and (rounds["no_important"] or rounds["round"] >= SHIP_ROUNDS)
+        ):
+            return (
+                f"Commit this after review round {rounds['round']}, filing {ids} as {nits}",
+                ["yes", f"fix {ids} first", *fix_all, "edit the message"],
+                True,
+            )
         unfixed = (
-            [f"commit without fixing, recording {ids} as {'a nit' if len(fix) == 1 else 'nits'}"]
+            [f"commit without fixing, recording {ids} as {nits}"]
             if all(e["rank"] == "nit" for e in fix)
             else []
         )
@@ -8732,13 +8974,14 @@ def ship_question(
     conflicts: list[str] | None = None,
     passes: dict | None = None,
     ci: dict | None = None,
+    rounds: dict | None = None,
 ) -> tuple[str | None, str | None]:
     """Ship's WAIT question for change `folder` (`.sdlc/work/NNN-slug`), as (question, None), or
     (None, why) when the issues named don't partition its `closes:` line: ship asks about every
     one, so the question never leaves one out. It opens with ship's recommendation from
-    `findings` (`_question_head()`). A question that commits has each clause only when its fact
-    is: the sensitive paths the diff touches, a red CI on the base's tip (`ci`, `base_ci()`'s
-    reading), the files a conflict with the base was resolved in
+    `findings` and the review `rounds` (`_question_head()`). A question that commits has each
+    clause only when its fact is: the sensitive paths the diff touches, a red CI on the base's
+    tip (`ci`, `base_ci()`'s reading), the files a conflict with the base was resolved in
     (`conflicts`, from the change's conflicts.md), a fresh review that didn't run (`fresh`, from
     findings.md's note), skill evals that didn't run (`cases`, from the same note), ship's passes
     that ran and those skipped (`passes`, each applying pass's note line, `_passes_said()`), how to
@@ -8755,7 +8998,7 @@ def ship_question(
     left = sorted(named - set(closing) - set(split))
     if left:
         return None, f"{_issues(left)} on closes: but given to neither --closing nor --split"
-    lead, options, commits = _question_head(findings or [])
+    lead, options, commits = _question_head(findings or [], rounds)
     if not commits:
         return f"{lead}? ({' / '.join(options)})", None
     clauses = []
@@ -8803,9 +9046,10 @@ def ship_question(
 def cmd_ship_question(root: Path, ident: str, context: bool, nits: bool,
                       closing: list[int], split: list[int], bugs: bool = False) -> int:  # fmt: skip
     """Print ship's WAIT question for a change, from what its Step 4 decided, its findings.md, and
-    what its diff touches and CI on the base's tip (`base_ci()`), which the script reads itself so
-    the skill can't leave a sensitive path, a red base or a recommended fix out. Writes no
-    artifact, only the CI cache."""
+    what its diff touches, CI on the base's tip (`base_ci()`) and the review rounds in its ship
+    marker (`review_rounds_of()`), which the script reads itself so the skill can't leave a
+    sensitive path, a red base, a recommended fix or a round out. Writes no artifact, only the CI
+    cache."""
     path = _one_change(root, ident)
     if path is None:
         return 1
@@ -8823,6 +9067,7 @@ def cmd_ship_question(root: Path, ident: str, context: bool, nits: bool,
         cfg["archive"]["target"], context, nits, closing, split, f"{rel}/inbox.md", bugs,
         risk["sensitive"], bool(risk["irreversible"]), found["fresh"], found["entries"],
         found["cases"], conflicts_resolved(path), passes, base_ci(home, cfg, CI_FRESH),
+        question_rounds(review_rounds_of(root, path.name), found["entries"]),
     )  # fmt: skip
     if question is None:
         print(f"⚠  {path.name}: {why}. Not asking.", file=sys.stderr)
@@ -8880,6 +9125,7 @@ def cmd_ship_preview(root: Path, ident: str) -> int:
     "everything ship looks up about a change, as JSON; writes nothing",
     arg("id", help="the 3-digit id, e.g. 025"),
     arg("--preview", action="store_true", help="print ship's WAIT preview instead"),
+    arg("--fixes", action="store_true", help="print what the next fresh review reads instead"),
     arg("--question", action="store_true", help="print ship's WAIT question instead, from:"),
     arg("--context", action="store_true", help="a context update was proposed"),
     arg("--nits", action="store_true", help="nits are added or retired"),
@@ -8895,9 +9141,10 @@ def cmd_ship_preview(root: Path, ident: str) -> int:
     arg("--shipping", action="store_true", help=SHIPPING_HELP),
 )  # fmt: skip
 def cli_preflight(root: Path, home: Path, args) -> int:
-    if args.question and args.preview:
+    outputs = [f"--{name}" for name in ("fixes", "question", "preview") if getattr(args, name)]
+    if len(outputs) > 1:
         print(
-            "⚠  preflight: --question and --preview are two outputs: run each on its own.",
+            f"⚠  preflight: {' and '.join(outputs)} are separate outputs: run each on its own.",
             file=sys.stderr,
         )
         return 1
@@ -8915,7 +9162,8 @@ def cli_preflight(root: Path, home: Path, args) -> int:
     if args.shipping:
         # Ship's question is open from the moment it is worded until a fix answer's own
         # `preflight` moves the card back to the gate.
-        _mark_shipping(root, args.id, "asking" if args.question or args.preview else "gate")
+        step = "review" if args.fixes else "gate"
+        _mark_shipping(root, args.id, "asking" if args.question or args.preview else step)
     if args.preview:
         return cmd_ship_preview(root, args.id)
     if args.question:
@@ -8928,7 +9176,19 @@ def cli_preflight(root: Path, home: Path, args) -> int:
             file=sys.stderr,
         )
         return 1
+    if args.fixes:
+        return cmd_fixes(root, args.id)
     return cmd_preflight(root, args.id)
+
+
+def cmd_fixes(root: Path, ident: str) -> int:
+    """Print what a change's next fresh review reads (`fix_scope()`), as JSON, for ship's
+    `fresh.md`. Writes nothing."""
+    path = _one_change(root, ident)
+    if path is None:
+        return 1
+    print(json.dumps(fix_scope(root, path), indent=2, ensure_ascii=False))
+    return 0
 
 
 def cmd_closes(root: Path, ident: str) -> int:

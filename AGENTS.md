@@ -245,9 +245,12 @@ the release's, else setup's (`setup_nudge()`). The check (`check_update()`) is o
 reading, `sdlc-ci.json` (`CI_CACHE`, `base_ci()`, which `status` and `preflight` write), and
 ship's marker of the step a ship by hand is at, `sdlc-ship.<NNN-slug>.json` (`SHIP_MARKER`,
 written by `base`, `resolve`, `preflight`, `accept` and `findings` only with `--shipping`, removed
-by `ship`, read by `shipping_of()` for the board and `status`), are the three writes made with no
-WAIT outside the six above, since each is state like the main lock, not an artifact, and dirties
-no checkout. `status` reads only the update cache (`update_nudge()`),
+by `ship`, read by `shipping_of()` for the board and `status`, and holding ship's review rounds,
+which `findings --shipping` records and `preflight --fixes` and the question read,
+`review_rounds_of()`), are the three writes made with no WAIT outside the six above, since each is
+state like the main lock, not an artifact, and dirties no checkout; on a deep diff a round also
+keeps each path's content as an unreferenced blob (`hash-object -w`), which `git gc` prunes.
+`status` reads only the update cache (`update_nudge()`),
 and reaches the tracker for CI at most once in `CI_EVERY` per tip; a copy read in place
 (`in_place()`, its root has `.git`) is never checked or told. `update` writes and reaches the
 network, so it is not in `READ_ONLY`. `/sdlc:update` runs the `claude plugin` steps the script

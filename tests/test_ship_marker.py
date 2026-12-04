@@ -101,6 +101,7 @@ STEPS = [
     (["findings", "001"], "review"),
     (["preflight", "001", "--question"], "asking"),
     (["preflight", "001", "--preview"], "asking"),
+    (["preflight", "001", "--fixes"], "review"),
 ]
 
 
@@ -118,7 +119,9 @@ def test_ship_steps_write_their_marker_only_when_shipping(
     assert not marker.exists(), "written without --shipping"
     _run(monkeypatch, capsys, tree, [*argv, "--shipping"])
     data = json.loads(marker.read_text(encoding="utf-8"))
-    assert set(data) == {"change", "step", "since"}
+    # `findings --shipping` also records the review round (251 R1).
+    rounds = {"reviews"} if argv[0] == "findings" else set()
+    assert set(data) == {"change", "step", "since"} | rounds
     assert (data["change"], data["step"]) == ("001-reopen-drafts", step)
     assert sdlc.shipping_of(root, "001-reopen-drafts", "build", sdlc.time.time()) == {
         "step": step, "since": data["since"],

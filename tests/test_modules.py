@@ -977,7 +977,8 @@ def test_the_bands_figures_are_autopilots(tmp_path, n) -> None:
 
 
 def test_agents_md_names_every_state_write_and_factory_read() -> None:
-    """245 R19: AGENTS.md names the ship marker among the writes made with no WAIT, and
+    """245 R19: AGENTS.md names the ship marker among the writes made with no WAIT (251 R17: with
+    its review rounds), and
     autopilot's state, its run lock and the run's report folder among core's reads of the
     factory."""
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
@@ -987,6 +988,8 @@ def test_agents_md_names_every_state_write_and_factory_read() -> None:
     updates = agents[agents.index("**Updates:") :]
     updates = " ".join(updates[: updates.index("\n\n")].split())
     assert "SHIP_MARKER" in updates and "three writes made with no WAIT" in updates
+    # 251 R17: the marker also holds ship's review rounds, and a deep diff's blobs are said.
+    assert "review rounds" in updates and "hash-object -w" in updates
     reads = agents[agents.index("**The factory:") :]
     reads = reads[: reads.index("\n\n")]
     assert "AUTOPILOT_STATE" in reads and "AUTOPILOT_RUN_LOCK" in reads

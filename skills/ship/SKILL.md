@@ -358,7 +358,7 @@ recommendation.** With every clause in and two findings proposed `fix`, it reads
 With nothing proposed `fix`, it opens `Commit this, …`. With a finding still `open`, it offers no
 commit: `Fix F1 and F2, then review again? (yes / fix all 3 first / edit the findings)`. `fix all N
 first` appears only when more findings could be fixed than you recommend, and `commit without
-fixing` only when every `fix` finding is a Nit. A refusal names an issue left out, given twice, or
+fixing` only when every `fix` finding is a Nit. From review round 2 (the script counts rounds), when every `fix` finding is a Nit and the round raised no Important, or at round 3, it winds down: `Commit this after review round 2, filing F5 as a nit, …? (yes / fix F5 first / edit the message)`. A refusal names an issue left out, given twice, or
 not on `closes:`, or a problem in `findings.md`: settle it in Step 4, then run it again. Never word
 the question by hand, nor the preview.
 
@@ -367,10 +367,10 @@ so the board no longer shows ship's question open):
 
 - **`yes` to `Fix …, then commit this`:** Step 6 makes each `Fix:` change, reruns the gate and this
   review, and commits only if all of it comes back clean.
-- **`yes` to `Fix …, then review again`, or `fix all N first`:** make the fixes (every finding the
+- **`yes` to `Fix …, then review again`, `fix <ids> first` or `fix all N first`:** make the fixes (every finding the
   option names, its size whatever it is), run the gate, rerun Step 3, and ask this question again.
   Nothing commits on this answer.
-- **`commit without fixing`:** each `fix` finding becomes `recorded`, its `[nit]` entry as shown,
+- **`commit without fixing`, or `yes` to `Commit this after review round …`:** each `fix` finding becomes `recorded`, its `[nit]` entry as shown,
   and Step 6 lands it as it stands.
 - **`edit the message`** or **`edit the findings`:** a different set to fix, a disposition changed,
   or the message reworded; the file is rewritten and the question asked again.
@@ -391,7 +391,7 @@ recover:` and the release impact too: changing one is an "edit the message" answ
 
 ## Step 6 — Land it
 
-**After a yes to `Fix …, then commit this`, fix first.** Make each `Fix:` change exactly as its line
+**After a yes to `Fix …, then commit this`, fix first** (`fix <ids> first` fixes and asks again, Step 5). Make each `Fix:` change exactly as its line
 says, run the gate (Step 1, the acceptance checks too), and rerun Step 3 on the new diff, which
 marks each one `fixed` and raises anything new after the highest id. Read it back with `sdlc.py
 findings <NNN> --shipping`; its new `trailer` line replaces the one in the approved message, and nothing else

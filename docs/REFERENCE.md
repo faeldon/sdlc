@@ -932,7 +932,14 @@ the gate and the review, and committing only when `sdlc.py ship NNN --fixed F2,F
 finds each `fixed` and nothing new; and `Fix F1, then review again? (yes / fix all 3 first / edit
 the findings)` while one is `open`, which commits nothing. `fix all N first` is there only when more
 could be fixed than ship recommends, and fixes them all, then asks again; `commit without fixing`
-only when every `fix` finding is a nit.
+only when every `fix` finding is a nit. Each `sdlc.py findings NNN --shipping` records the review
+round in ship's marker, so the loop ends: from round 2, when every `fix` finding is a nit and the
+round raised no important one, or from round 3 whatever it raised, the question winds down to
+`Commit this after review round 2, filing F5 as a nit, …? (yes / fix F5 first / edit the
+message)`. On a deep diff, a fix round's fresh review reads only the fixes since the last round and
+the findings they answer (`sdlc.py preflight NNN --fixes` prints them), and reads the whole diff
+again when a fix touches a path no earlier round read, when `HEAD` has moved, or when the last
+round's content is gone; its note line then reads `Fresh review: ran, on the fixes since round 1`.
 
 Ship asks it, as every skill asks its approval, in an `AskUserQuestion` dialog: the text before the
 parentheses is the question and each answer in them an option, in order (publish's put `no`
