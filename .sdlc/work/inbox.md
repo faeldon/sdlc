@@ -782,3 +782,16 @@ decision the ledger already holds from the ledger, never raising it again.
 Theme: factory
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-14] [idea] A decision approving an artifact records the version approved
+
+When a person approves an artifact a build depends on (a design, a board, a document kept outside
+the repo), the ledger records only that they approved it, not which version. A builder then built
+from a version from before the person's last two changes, and no reviewer could tell, since nothing
+said which version was the approved one. Let a decided line carry the version approved
+(`→ decided: approved @ <version>`), hand it to the builder with the decision, and have the
+reviewers flag a build that names another version. What a version is, and how a build names the one
+it used, stays the host's.
+Theme: factory
+Origin: host
+Raised 2026-12-04.
