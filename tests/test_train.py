@@ -782,7 +782,8 @@ def test_failing_acceptance_checks_as_stacked_eject_only_that_change(tmp_path, c
 def test_a_reply_still_unreadable_after_its_mend_ejects_only_that_change(tmp_path, capsys):
     """R8: change 2's behaviour check gives verdict lines that disagree, none of them first (a
     verdict after a preamble alone is read, as `opening()` says); mended once, it does so again,
-    which is a stop for the round and so 2's ejection alone; 1 and 3 land."""
+    and asked afresh once (264, the person's step), again, which is a stop for the round and so
+    2's ejection alone; 1 and 3 land."""
     root, trees = _three(tmp_path, check="true")
     _begin(root, capsys)
     unreadable = "I ran it first.\n\nVERDICT: CHANGES\n- CHANGE: x\n" + verdict(
@@ -806,7 +807,10 @@ def test_a_reply_still_unreadable_after_its_mend_ejects_only_that_change(tmp_pat
         in last["ejected"][0]["reason"]
     ), last["ejected"]
     steps = [(r["next"], r.get("change")) for r in readings]
-    assert steps.count(("mend", trees[1].name)) == 1, "mended once, then a stop"
+    assert steps.count(("mend", trees[1].name)) == 1, "mended once"
+    assert steps.count(("reask", trees[1].name)) == 1, "asked afresh once, then a stop"
+    assert steps.index(("reask", trees[1].name)) < steps.index(("eject", trees[1].name))
+    assert "/sdlc:ship" in last["ejected"][0]["reason"], last["ejected"]
     assert ("eject", trees[1].name) in steps
     mended = _git(trees[1], "show", f"HEAD:.sdlc/work/{trees[1].name}/{factory.MENDED.as_posix()}")
     assert mended.split("\n")[0] == "behaviour land-1"
@@ -1630,7 +1634,8 @@ def test_the_loop_runs_only_its_named_commands() -> None:
         "accept {change}", "agent {change} --task land-checks", "gate {change} --land --build",
     }, commands  # fmt: skip
     assert factory.landing.RUN_EJECTS == ("gate",)
-    assert set(factory.landing.RUN_STOPS) == {"accept", "stop"}
+    # 264 R9: a landing `reask` is a paid session, the person's: a stop, never a run step.
+    assert set(factory.landing.RUN_STOPS) == {"accept", "stop", "reask"}
 
 
 def _stubbed_loop(
@@ -1658,6 +1663,25 @@ def _stubbed_loop(
 
 def _step(nxt: str, **parts) -> dict:
     return {"next": nxt, "change": "002-bb", "worktree": "nowhere", "by": "auto", **parts}
+
+
+@pytest.mark.portable
+def test_a_train_stops_at_a_reask_and_never_ejects_for_it(tmp_path, capsys, monkeypatch) -> None:
+    """264 R9: a landing reading naming `reask` stops the loop, which runs nothing: no ejection
+    and no agent. The stop names the change, each role and that a fresh session is a paid run,
+    and its way on is `land-reask` for each role, then the landing again, or leaving it out."""
+    verdict_ = {"round": 1, "reask": ["behaviour", "code"], "mend": [], "problems": ["x"]}
+    code, out, ran = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("reask", verdict=verdict_))
+    assert code == 1 and ran == [], out
+    stopped = out["stopped"]
+    assert stopped["next"] == "reask" and stopped["change"] == "002-bb", stopped
+    assert "002-bb" in stopped["reason"] and "behaviour" in stopped["reason"], stopped
+    assert "code" in stopped["reason"] and "paid" in stopped["reason"], stopped
+    for role in ("behaviour", "code"):
+        assert f"factory.py agent 002 --task land-reask --role {role}" in stopped["way_on"]
+    assert "/sdlc-factory:land" in stopped["way_on"] and "leave 002 out" in stopped["way_on"]
+    assert not out["ejected"], out
+    assert "reask" not in factory.landing.RUN_STEPS and "reask" in factory.landing.RUN_STOPS
 
 
 @pytest.mark.portable

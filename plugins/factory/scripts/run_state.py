@@ -240,28 +240,41 @@ def loop_state(
     if reasonless := unreasoned(folder, ledger, decision):
         problems += reasonless
         mendable.setdefault("approver", []).extend(reasonless)
-    # Each role is mended once a round: one already mended (`runs/mended`) is a stop like any other.
-    done = factory.mended(folder)
+    # Each role is mended once a round, then asked afresh once (264, `runs/mended`'s two kinds of
+    # line): `owed` is every reply problem, `left` the roles with a mend left, `spent` those whose
+    # mend is used and whose reask isn't. A role with both used is the person's to ship by hand.
     rnd = last["round"] if last else 0
-    for role in [r for r in mendable if (r, built if r == "builder" else rnd) in done]:
-        del mendable[role]
-    every = {p for found in mendable.values() for p in found}
     # An agent's edit of the person's ledger or the spec: the person's to restore, never mended.
     problems += factory.edit_problems(root, folder)
+    owed = {role: found for role, found in mendable.items() if found}
+    mends, reasks = factory.mended(folder), factory.reasked(folder)
+
+    def key(role: str) -> tuple[str, int]:
+        return role, built if role == "builder" else rnd
+
+    left = [r for r in owed if key(r) not in mends]
+    spent = [r for r in owed if key(r) in mends and key(r) not in reasks]
+    replies = {p for found in owed.values() for p in found}
+    out["reask"] = []
     if moved:
         problems.append(f"HEAD moved from {head} to {tip}: no agent may commit")
     if last and last["round"] > built:
         problems.append(f"reviews/round-{last['round']}/ has no build/round-{last['round']}.md")
     if problems:
         out["next"] = "stop"
+        replied = set(problems) <= replies
         out["way"] = (
             "ship" if moved
-            else "mend" if set(problems) <= every
+            else "mend" if replied and left
+            else "reask" if replied and spent
+            else "hand" if replied
             else "parked" if set(problems) <= parks
             else "rerun"
         )  # fmt: skip
         if out["way"] == "mend":
-            out["mend"] = [role for role, found in mendable.items() if found]
+            out["mend"] = left
+        elif out["way"] == "reask":
+            out["reask"] = spent
     elif out["pending"]:
         out["next"] = "decide"
     elif out["moving"]:

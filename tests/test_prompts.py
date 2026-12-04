@@ -284,6 +284,24 @@ def _mend(c: Case, role: str) -> str:
     return c.task(state, "mend", role)
 
 
+def _reask(c: Case, role: str) -> str:
+    """264 R5: a role whose reply still won't read after its mend, asked afresh: its own task's
+    prompt for the round, then what the script found, as its mend words it."""
+    problems = ["build/round-1.md: no evidence",
+                "reviews/round-1/behaviour.md: `npm test` has no `exit:` line"]  # fmt: skip
+    c.preamble = role == "code"
+    state = _reviewed(1, next="stop", way="reask", reask=[role], problems=problems)
+    return c.task(state, "reask", role)
+
+
+def _land_reask(c: Case, role: str) -> str:
+    """264 R8: a landing reply still unread after its mend, asked afresh in a fresh session."""
+    c.preamble = role == "code"
+    problems = ["reviews/land-1/behaviour.md: `npm test` has no `exit:` line"]
+    c.verdict = {"next": "reask", "reask": [role], "mend": [], "problems": problems}
+    return c.land("land-reask", role)
+
+
 def _train_resolve_deleted(c: Case) -> str:
     """A modify/delete conflict: this change deleted src/b.py, which it split into two files."""
     deleted = {"path": "src/b.py", "side": "this change", "stage": 2, "base": "f0f0f0f",
@@ -409,6 +427,9 @@ CASES: dict[str, Callable[[Case], str]] = {
     "mend-verdict": lambda c: _mend(c, "code"),
     "mend-builder": lambda c: _mend(c, "builder"),
     "mend-behaviour": lambda c: _mend(c, "behaviour"),
+    "reask-builder": lambda c: _reask(c, "builder"),
+    "reask-verdict": lambda c: _reask(c, "code"),
+    "land-reask-evidence": lambda c: _land_reask(c, "behaviour"),
     "resolve": lambda c: _resolve(c, gone=False),
     "resolve-inbox": lambda c: _resolve(c, gone=True),
     "train-resolve": lambda c: c.land("train-resolve", "resolver"),
@@ -503,6 +524,7 @@ PROSE = (
     "approved these versions in decisions.md",
     "build from that version, and name it",
     "don't name the version the person approved",
+    "so you are asked once more, in a fresh session",
 )
 
 

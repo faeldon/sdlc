@@ -639,9 +639,9 @@ def test_a_confirmed_default_on_a_plain_change_is_done(tmp_path, capsys) -> None
     assert (out["next"], out["decision"], out["assumed"]) == ("done", "READY", ["D1"]), out
 
 
-def test_a_second_uncarried_ready_is_a_rerun(tmp_path, capsys, claude, monkeypatch) -> None:
+def test_a_second_uncarried_ready_is_a_reask(tmp_path, capsys, claude, monkeypatch) -> None:
     """202 R3: the approver is asked again once a round, by the `confirm` part naming each id; a
-    second READY still resting on it is a rerun stop."""
+    second READY still resting on it is a stop that asks it afresh (264), never a rerun."""
     root = _carried(tmp_path, capsys, "")
     folder = root / ".sdlc" / "work" / NAME
     (folder / "runs").mkdir()
@@ -652,7 +652,7 @@ def test_a_second_uncarried_ready_is_a_rerun(tmp_path, capsys, claude, monkeypat
     told = claude()[-1]["argv"][1]
     assert "may not carry to the landing: D1: no `- CONFIRM:` line" in told, told
     out = _verdicts(root, capsys)
-    assert (out["next"], out["way"], out["mend"]) == ("stop", "rerun", []), out
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "reask", []), out
 
 
 def test_confirm_on_an_escalate_still_needs_deciding(tmp_path, capsys) -> None:

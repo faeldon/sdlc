@@ -19,7 +19,7 @@ from pathlib import Path
 # Every `next` a reading names that the driver takes, `done` and `stop` included.
 DRIVER_STEPS = frozenset(
     {"commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-     "arbitrate", "mend", "fix", "close", "stop", "done"}
+     "arbitrate", "mend", "reask", "fix", "close", "stop", "done"}
 )  # fmt: skip
 
 
@@ -67,6 +67,7 @@ def drive_train(
     review=None,
     arbitrate=None,
     mend=None,
+    reask=None,
     fix=None,
     checks=None,
     strict: bool = False,
@@ -78,7 +79,9 @@ def drive_train(
     `resolve(tree, files)` writes a resolution; `review(folder, n, role)` a verdict (PASS by
     default); `arbitrate(folder, verdict)` the arbiter's answer (every change dropped by default);
     `mend(folder, n, role)` the role's reply again (a passing one by default), recorded in
-    `runs/mended` as `agent --task land-mend` records it; `fix(tree)` the builder's edit for a
+    `runs/mended` as `agent --task land-mend` records it; `reask(folder, n, role)` the reply a
+    fresh session gives when the person chose to ask it afresh (`mend`'s by default), recorded as
+    `agent --task land-reask` records it (264); `fix(tree)` the builder's edit for a
     stored fix, between `land-fix --ask` and `--commit`; `checks(folder, n)` the approver's
     judgement of a changed `checks.md` under the `Judged:` line the script writes (`CHECKS:
     HARMLESS` by default). A `commit` runs what the reading says
@@ -170,6 +173,17 @@ def drive_train(
                     reply.write_text(verdict(factory, role), encoding="utf-8")
                 with (folder / factory.MENDED).open("a", encoding="utf-8") as f:
                     f.write(f"{role} land-{n}\n")
+        elif nxt == "reask":
+            n = out["verdict"]["round"]
+            for role in out["verdict"]["reask"]:
+                again = reask or mend
+                if again is not None:
+                    again(folder, n, role)
+                else:
+                    reply = folder / "reviews" / f"land-{n}" / f"{role}.md"
+                    reply.write_text(verdict(factory, role), encoding="utf-8")
+                with (folder / factory.MENDED).open("a", encoding="utf-8") as f:
+                    f.write(f"{role} land-{n} reask\n")
         elif nxt == "fix":
             assert fix is not None, out
             if not out["asked"]:

@@ -353,7 +353,8 @@ tell from its child.
 Its calls are always its own: `Sdlc-Landed: by=autopilot`, a third value beside `auto` and
 `person` that no reader folds into either, `→ decided by autopilot:` on the ledger
 (`DECIDED_AUTOPILOT`, never `DECIDED`), `opened_by: autopilot` on an intent; it never upgrades a
-change, moves a requirement, runs cases, or runs a check the read-only list refuses, and it holds
+change, moves a requirement, runs cases, reasks an agent, or runs a check the read-only list
+refuses, and it holds
 (`hold_causes()`) what touches `[autopilot] guards` (unset, the docs and `[review] irreversible`
 and `sensitive`), the running plugin's own code whatever `guards` says (`own_paths()`), or a
 reply's `- CONTRACT:`/`- RELAX:` line, ends a run whose own code changes under it
@@ -377,7 +378,10 @@ an open default it may not carry to the landing (`uncarried()`), an ESCALATE wit
 script reads (`NO_REASON`, `unreasoned()`; a `- ESCALATED:` line in one pair of backticks is read
 unwrapped, `unwrapped()`, copied in `factory_records.py` and pinned), or a `verified.md` the
 script can't read, is the one stop a run mends, once a round for each role, a landing round counting
-as its own (`agent --task mend` or `--task land-mend`, recorded in `runs/mended`). No agent but the
+as its own (`agent --task mend` or `--task land-mend`, recorded in `runs/mended`); a reply still
+unread after its mend is a `reask` stop, one fresh session of that role a round, the landing's
+counted apart, run only behind the person's yes (`--task reask` or `--task land-reask`, recorded
+there too, `reasked()`), and after it `hand`, shipped by hand. No agent but the
 builder runs `checks.md` (`test_no_agent_but_the_builder_runs_checks`). Only the current
 `decision.md` is ever a run's decision: an ESCALATE sent back for another build (`restart_state()`,
 `cmd_restart()`) is kept as `decision-<n>.md`, never written over, and its new run counts its

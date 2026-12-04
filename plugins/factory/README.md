@@ -390,7 +390,7 @@ in `/sdlc:status`.
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
 | `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in | the next step taken: the loop names it until it runs |
 | `done` | `test` | nothing: the run has handed the change back | terminal |
-| `stop` | `build` | you: fix the cause and rerun, or ship it by hand; a `mend` stop, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies | you; a mend, `AGENT_TIMEOUT` |
+| `stop` | `build` | its way: `ship` after an agent's commit, read it and ship it by hand; `mend`, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies; `reask` once that mend is used, your rerun, whose yes asks that agent once more in a fresh session (a paid run); `hand` once the reask is used too, ship it by hand; `parked` past a park's deadline, free what it waits on and rerun; `rerun` otherwise, fix the cause and rerun, or ship it by hand | you; a mend or a reask, `AGENT_TIMEOUT`; one mend and one reask a role a round |
 
 ## Decisions that are yours
 
@@ -538,8 +538,9 @@ round.
                                 retrospective counts that landing's runs as waste, and its
                                 ejections and stops as overrides; a row that can't be written
                                 is a problem in the eject's or stop's output, never a refusal
-  runs/stopped.md               while the run is stopped: STOPPED: ship, mend or rerun, the NEXT:
-                                step in a few words, a longer sentence saying why, each
+  runs/stopped.md               while the run is stopped: STOPPED: ship, mend, reask, hand,
+                                parked or rerun, the NEXT: step in a few words, a longer
+                                sentence saying why, each
                                 - PROBLEM: as verdicts worded it, and, for a run that had
                                 stopped early, its - STUCK: and - UNTESTABLE: lines; removed by
                                 the first reading that finds the cause gone

@@ -1503,6 +1503,11 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
         )
     else:
         opening = f"Run the factory on {change}: the builder plans and builds it"
+    if reask := start.get(REASK):
+        opening = (
+            f"Run the factory on {change} again, first asking {_listed(reask_roles(reask))} "
+            f"afresh for round {reask['round']}'s reply (one fresh session each, a paid run)"
+        )
     revise = "revise a requirement / " if upgraded or start.get("spec") else ""
     clauses = run_clauses(start, check, sensitive)
     return f"{opening}{clauses} (yes / {revise}change the reviewers or rounds / no)"
@@ -1581,6 +1586,11 @@ def build_preview(
             f"Restart: decision.md kept as {restart['archive']}; the builder rebuilds from round "
             f"{restart['round']}"
         )
+    if reask := start.get(REASK):
+        lines += [
+            f"Reask: {who}, round {reask['round']}: one fresh session, a paid run"
+            for who in reask_roles(reask)
+        ]
     if upgraded := start.get("upgraded"):
         lines.append(
             f"Upgraded: before round {upgraded['round']}, on {upgraded['decision']}: "
@@ -1588,6 +1598,24 @@ def build_preview(
         )
         lines += (spec or "").splitlines()
     return _preview_cut("\n".join(lines), None)
+
+
+def reask_roles(reask: dict) -> list[str]:
+    """Each role a reask asks afresh, as the build gate's question names it: `the code
+    reviewer`, `the builder`."""
+    return [f"the {r} reviewer" if r in REVIEWERS else f"the {r}" for r in reask["roles"]]
+
+
+def start_reask(root: Path, ident: str) -> dict | None:
+    """The reask a rerun's yes approves (264 R12): `round` and `roles`, when the run's reading is
+    a `stop` whose way is `reask`; None otherwise, or when it can't be read."""
+    state, refusal = run_state.loop_state(root, ident, None)
+    if refusal or state.get("next") != "stop" or state.get("way") != REASK:
+        return None
+    return {
+        "round": max(mend_round(state, r) for r in state[REASK]),
+        "roles": list(state[REASK]),
+    }
 
 
 def _upgraded_spec(root: Path, folder: Path) -> str:
@@ -1662,6 +1690,10 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
         out["question"] = spec_question(root, folder.name)
     if purpose == "build" and not out["refusals"] and out["base"] is None:
         out["refusals"].append("no base branch: set [git] base in .sdlc/config.toml")
+    # A stop a rerun alone can't clear (264): its reask is named by this yes, and run after it.
+    building = purpose == "build" and stage == "build" and not out["refusals"]
+    if building and (reask := start_reask(root, ident)):
+        out[REASK] = reask
     if purpose == "build" and not out["refusals"]:
         base = out["base"]
         check = _base_check(root, base)
@@ -3942,9 +3974,11 @@ def cmd_verdicts(
     A stop names its `way` on (`WAYS`): `ship` when `HEAD` moved, `mend` when every problem is a
     missing `## Evidence`, verdict lines that disagree in the last round (`preamble()`), the
     arbiter's unread answers in the last round, or decision lines that disagree
-    (`decision_preamble()`), with the roles to mend in `mend`, `parked` when the one problem is a
-    park past its deadline, `rerun` otherwise. A role is mended
-    once a round: one `runs/mended` names for that round no longer counts as mendable.
+    (`decision_preamble()`), with the roles that have a mend left in `mend`; when every such reply
+    problem's role has used its mend, `reask` with the roles to ask afresh in `reask` (264), and
+    once those are used too, `hand`; `parked` when the one problem is a park past its deadline,
+    `rerun` otherwise. A role is mended once a round and asked afresh once a round, each counted
+    from `runs/mended` (`mended()`, `reasked()`).
 
     Run `decisions` first: this reads the ledger as it stands, and writes nothing, but with
     `--record`, which only the supervisor passes and only with `--head`: then a stop is written to
@@ -5866,7 +5900,7 @@ TRAIN_GATE_RE = re.compile(r"^GATE: (\d+) (PASS|FAIL) ([0-9a-f]+) (\S+)\s*$")
 LAND_ACCEPT = Path("build") / "land-accept.md"
 # A stopped run's record, written and removed only by `verdicts --record`, read by the board and
 # `sdlc.py status` (each with its own copies of these, pinned by tests), never by the loop.
-STOPPED_RE = re.compile(r"^STOPPED: (mend|rerun|ship|parked)\s*$")
+STOPPED_RE = re.compile(r"^STOPPED: (mend|rerun|ship|parked|reask|hand)\s*$")
 NEXT_RE = re.compile(r"^NEXT: (.+?)\s*$")
 PROBLEM_RE = re.compile(r"^- PROBLEM: (.+?)\s*$")
 # The step the supervisor's last reading named, and since when: written on every reading by
@@ -5918,6 +5952,7 @@ LAND_STEPS = (
 LAND_TASK_STEP = {
     "resolve": "resolve", "train-resolve": "resolve", "land-fix": "fix", "land-review": "review",
     "land-arbitrate": "arbitrate", "land-mend": "mend", "land-checks": "recheck",
+    "land-reask": "mend",
 }  # fmt: skip
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at: a
 # decision to answer, and an upgrade with the spec it owes. The board keeps a copy, pinned.
@@ -5929,6 +5964,8 @@ WAYS = {
     "mend": "rerun /sdlc-factory:build {id}, or /sdlc:ship {id}",
     "rerun": "fix its cause, then /sdlc-factory:build {id}, or /sdlc:ship {id}",
     "parked": "free {resource} (held by {holder}), then /sdlc-factory:build {id}",
+    "reask": "rerun /sdlc-factory:build {id} to ask afresh, once, or /sdlc:ship {id}",
+    "hand": "ship it by hand: /sdlc:ship {id}",
 }
 # The longer sentence under it, in the record's body, which the board's drawer shows. No reader
 # parses it: it matches none of `STOPPED_RE`, `NEXT_RE` or `PROBLEM_RE`.
@@ -5938,7 +5975,19 @@ WAYS_WHY = {
     "mend": (
         "A reply lacked its ## Evidence, or held answers that disagree. Rerunning"
         " /sdlc-factory:build {id} asks an agent again, once, for the reply in its shape; if that"
-        " reply still lacks it, ship it by hand with /sdlc:ship {id}."
+        " reply still lacks it, a rerun can ask it once more in a fresh session, or ship it by hand"
+        " with /sdlc:ship {id}."
+    ),
+    "reask": (
+        "A reply still won't read after the agent was asked again, and a rerun alone would read the"
+        " same reply. Rerunning /sdlc-factory:build {id} asks that agent once more, in a fresh"
+        " session (a paid run, behind its question), and writes its reply over the old one; or ship"
+        " it by hand with /sdlc:ship {id}."
+    ),
+    "hand": (
+        "A reply still won't read after the agent was asked again and then asked afresh, so no"
+        " rerun can change it. Ship it by hand with /sdlc:ship {id}, which reviews the change"
+        " afresh."
     ),
     "rerun": (
         "Fix the cause the problems below name, then rerun /sdlc-factory:build {id}, or ship it by"
@@ -5965,7 +6014,7 @@ USAGE_FIELDS = {
 TASKS = (
     "spec", "build", "fix", "review", "arbitrate", "rework", "decided", "mend", "approve",
     "resolve", "train-resolve", "land-fix", "land-review", "land-arbitrate", "land-mend",
-    "land-checks",
+    "land-checks", "reask", "land-reask",
 )  # fmt: skip
 # The role each task runs as; `review`, `mend` and `land-review` are told theirs.
 TASK_ROLE = {
@@ -5979,16 +6028,17 @@ TASK_PURPOSE = {
     "spec": "spec", "approve": "build", "rework": "rework", "fix": "gate-fix", "mend": "mend",
     "land-mend": "mend", "resolve": "land", "train-resolve": "land", "land-fix": "land",
     "land-review": "land", "land-arbitrate": "land", "land-checks": "land",
+    "reask": "rerun", "land-reask": "rerun",
 }  # fmt: skip
 # The tasks that are the build in the run's first round and rework after it.
 ROUND_PURPOSE = ("build", "review", "arbitrate", "decided")
 # The landing's tasks: the builder resolving a rebase's conflicts or making a fix the person asked
 # for, the resolver resolving a train's, the review of the change as it now stands on the base
-# branch, and the mend of a landing reply `land-verdicts` names. Never steps of the build's loop,
-# so `verdicts` names none.
+# branch, and the mend and the reask of a landing reply `land-verdicts` names. Never steps of the
+# build's loop, so `verdicts` names none.
 LAND_TASKS = (
     "resolve", "train-resolve", "land-fix", "land-review", "land-arbitrate", "land-mend",
-    "land-checks",
+    "land-checks", "land-reask",
 )  # fmt: skip
 # The step `verdicts` must name for a task to run, so no step is taken out of turn.
 TASK_STEP = {"build": "build", "fix": "fix", "review": "review", "arbitrate": "arbitrate",
@@ -5996,8 +6046,11 @@ TASK_STEP = {"build": "build", "fix": "fix", "review": "review", "arbitrate": "a
 # What the builder resumes on when a task carries on its own session. Never `train-resolve`: the
 # resolver is a session of its own, with every change in the train, not one change's builder.
 RESUMES = ("fix", "rework", "decided", "mend", "resolve", "land-fix")
-# The mends `agent` has filed, `<role> <round>` a line: the record that holds each to once a round.
+# The mends `agent` has filed, `<role> <round>` a line: the record that holds each to once a round;
+# and its reasks (264), `<role> <round> reask` (`<role> land-<n> reask` at landing), once a round
+# too, which the mends' readers skip.
 MENDED = Path("runs") / "mended"
+REASK = "reask"
 # The names a record from before the verifier became the arbiter holds, each read as the name it
 # has now: a role (`costs.jsonl`'s `role`, `runs/<role>.sessions`, `runs/mended`), a build step
 # (`STEP:`) or a landing step. It reads history, so it stays for good, and only readers apply it;
@@ -6035,6 +6088,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "reviews": "round rel"},
         "mend": {"evidence": "problems", "verdict": "", "decision": "", "confirm": "problems",
                  "reason": "", "arbitrate": "problems"},
+        "reask": {"builder": "rel round"},
         "resolve": {"main": "files", "gone": "gone inbox"},
         "train-resolve": {"main": "count base change files",
                           "change": "name this title pre rel spec", "this": "",
@@ -6051,6 +6105,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
 # mend the landing review's.
 TASK_PROMPTS = {
     "land-mend": ("mend", "land-review"), "mend": ("mend", "review"),
+    "reask": ("reask", "mend", "review", "approve", "arbitrate"),
+    "land-reask": ("mend", "land-review", "land-arbitrate"),
     **{t: (t,) for t in ("spec", "build", "fix", "review", "arbitrate", "rework", "approve",
                          "decided", "resolve", "train-resolve", "land-fix", "land-review",
                          "land-arbitrate", "land-checks")},
@@ -6263,6 +6319,19 @@ def mended(folder: Path) -> set[tuple[str, int]]:
         role, _, rnd = line.partition(" ")
         if rnd.strip().isdigit():
             found.add((RENAMED.get(role, role), int(rnd)))
+    return found
+
+
+def reasked(folder: Path) -> set[tuple[str, int]]:
+    """(role, round) for each reask `agent` has filed (264), from `runs/mended`'s
+    `<role> <round> reask` lines, which `mended()` skips: a role is asked afresh once a round,
+    after its mend, and a reply that still won't read is shipped by hand."""
+    path = folder / MENDED
+    found = set()
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        parts = line.split()
+        if len(parts) == 3 and parts[1].isdigit() and parts[2] == REASK:
+            found.add((RENAMED.get(parts[0], parts[0]), int(parts[1])))
     return found
 
 
@@ -6616,7 +6685,7 @@ def _task(
     if refusal:
         return refusal
     planned = _task_prompt(root, folder, state, task, role, decided, revise, recheck)
-    builder = TASK_ROLE.get(task) == "builder" or (task == "mend" and role == "builder")
+    builder = TASK_ROLE.get(task) == "builder" or (task in ("mend", REASK) and role == "builder")
     if isinstance(planned, str) or task in LAND_TASKS or not builder:
         return planned
     prompt, target, append = planned
@@ -6645,6 +6714,8 @@ def _task_prompt(
     reviews_dir = folder / "reviews" / f"round-{rnd}"
     if task in LAND_TASKS:
         return _land_task(root, folder, task, role)
+    if task == REASK:
+        return _reask_prompt(root, folder, state, role, head, rel)
     if task == "spec" and revise:
         words = read_revision(folder, revise)
         if words is None:
@@ -6887,6 +6958,40 @@ def _task_prompt(
     )
 
 
+def _reask_prompt(
+    root: Path, folder: Path, state: dict, role: str, head: str, rel: str
+) -> tuple[str, Path, bool] | str:
+    """A reask's prompt (264), for a fresh session of `role`: its own task's prompt for the stop's
+    round (the builder's `reask` part, which builds nothing new), then what the script found in
+    its last reply, as that role's mend words it; and the file the mend writes, written over. Only
+    for a role `verdicts` names in a `reask` stop's `reask`."""
+    if state["next"] != "stop" or state.get("way") != REASK or role not in state.get(REASK, []):
+        return f"verdicts says {state['next']!r}, not a reask for {role}"
+    reviewed = state["rounds"][-1]["round"] if state["rounds"] else 0
+    if role == "builder":
+        where = f"build/round-{state['built']}.md"
+        told = evidence_mend(state["problems"], where)
+        own = prompt_part("reask", "builder", rel=rel, round=state["built"])
+        return f"{head}{own} {told}", folder / where, False
+    if role in ("approver", "arbiter"):
+        task = "approve" if role == "approver" else "arbitrate"
+        own = _task_prompt(
+            root, folder, {**state, "next": task, "round": reviewed}, task, role, None
+        )
+        mend = _task_prompt(root, folder, state, "mend", role, None)
+        if isinstance(own, str) or isinstance(mend, str):
+            return own if isinstance(own, str) else mend
+        return f"{own[0]}\n\n{mend[0]}", mend[1], False
+    where = f"reviews/round-{reviewed}/{role}.md"
+    reply = folder / where
+    told = (
+        prompt_part("mend", "verdict")
+        if preamble(reply)
+        else evidence_mend(state["problems"], where)
+    )
+    return f"{head}{prompt_part('review', 'main', round=reviewed)} {told}", reply, False
+
+
 def evidence_mend(problems: list[str], where: str) -> str:
     """The evidence mend's prompt for the reply at `where`, naming every problem found in it
     (those starting with its path), joined by `; `, and no other reply's."""
@@ -7020,6 +7125,26 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
             return planned
         told = evidence_mend(state["problems"], f"reviews/land-{n}/{role}.md")
         return planned[0] + " " + told, planned[1], False
+    if task == "land-reask":
+        # A fresh session of the role (264 R8), told its own landing task and what the script
+        # found: the reviewer's `land-review`, the arbiter's `land-arbitrate`.
+        cfg, _ = load_config(root)
+        state = landing.land_verdict(root, folder, cfg, n)
+        if state["next"] != REASK or role not in state.get(REASK, []):
+            return f"land-verdicts says {state['next']!r}, not a reask for {role}"
+        own = _land_task(
+            root, folder, "land-arbitrate" if role == "arbiter" else "land-review", role
+        )
+        if isinstance(own, str):
+            return own
+        if role == "arbiter":
+            gone = [p for p in state["problems"] if p.startswith(f"reviews/land-{n}/{VERIFIED}")]
+            told = prompt_part("mend", "arbitrate", problems="; ".join(gone))
+        elif preamble(where / f"{role}.md"):
+            told = prompt_part("mend", "verdict")
+        else:
+            told = evidence_mend(state["problems"], f"reviews/land-{n}/{role}.md")
+        return f"{own[0]} {told}", own[1], False
     if task == "land-review":
         if role not in REVIEWERS:
             return f"land-review needs --role, one of {', '.join(REVIEWERS)}"
@@ -7126,12 +7251,14 @@ def cmd_agent(
     """Run one agent for one step of the change's loop, as a session of its own in the change's
     worktree, and file its reply: the builder resumed with its context for a rework, an answer or
     a mend, the spec-writer for a revision or a recheck of its draft, every other agent a fresh
-    session. Writes only in the change's folder: the reply, `runs/<agent>.sessions`, the run's
-    figures in `runs/costs.jsonl`, and, for a reply that owes evidence (`EVIDENCE_ROLES`), its
-    evidence record (`write_evidence_record()`), with the records ledger's line. A failed session
-    files no reply, only its figures when it reported any, and is reported, never retried. A
-    session of a role that edits (`EDITS_ROLES`) that changed a `WATCHED` file is a `problem`
-    naming it, its reply filed, with the vouched `runs/edited.md` (`session_edits()`)."""
+    session, a reask (264) a fresh one never recorded as the role's, so its next step resumes the
+    one that did the work. Writes only in the change's folder: the reply, `runs/<agent>.sessions`,
+    the run's figures in `runs/costs.jsonl`, and, for a reply that owes evidence
+    (`EVIDENCE_ROLES`), its evidence record (`write_evidence_record()`), with the records ledger's
+    line. A failed session files no reply, only its figures when it reported any, and is
+    reported, never retried. A session of a role that edits (`EDITS_ROLES`) that changed a
+    `WATCHED` file is a `problem` naming it, its reply filed, with the vouched `runs/edited.md`
+    (`session_edits()`)."""
     state, refusal = run_state.loop_state(root, ident, None)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -7151,6 +7278,18 @@ def cmd_agent(
         return emit({"refusals": [why]}, 1)
     if task == "mend" and role is None:
         why = "mend needs --role: one `verdicts` names in `mend`"
+        return emit({"refusals": [why]}, 1)
+    # A reask is a paid session the person's yes named (264 R6): never autopilot's, never out of
+    # turn, and once a role a round.
+    if task in (REASK, "land-reask"):
+        named = "verdicts" if task == REASK else "land-verdicts"
+        if role is None:
+            return emit({"refusals": [f"{task} needs --role: one `{named}` names in `reask`"]}, 1)
+        if autopilot_running(root):
+            why = f"{task} is a paid session behind the person's prompt: autopilot never asks one"
+            return emit({"refusals": [why]}, 1)
+    if task == REASK and (role, mend_round(state, role)) in reasked(folder):
+        why = f"{role} was asked afresh once in round {mend_round(state, role)}: ship it by hand"
         return emit({"refusals": [why]}, 1)
     if task == "mend" and (role, mend_round(state, role)) in mended(folder):
         why = f"{role} was mended once in round {mend_round(state, role)}: a second is a stop"
@@ -7175,10 +7314,11 @@ def cmd_agent(
         prompt += "\n\n" + autopilot_part(task, policy_doc(root))
     # The file the approver judges, hashed before it reads it: the record's first line.
     judged = landing.checks_sha(folder)[:16] if task == "land-checks" else None
-    if role in UI_REVIEWERS and task in ("review", "land-review"):
+    if role in UI_REVIEWERS and task in ("review", "land-review", REASK, "land-reask"):
         if not ui_complete(cfg["ui"]):
             return emit({"refusals": ["the base branch's [ui] needs serve, shoot and paths"]}, 1)
-        label = f"round-{state['round']}" if task == "review" else f"land-{land_round(folder)}"
+        rnd = state["round"] if task == "review" else mend_round(state, role)
+        label = f"land-{land_round(folder)}" if task in LAND_TASKS else f"round-{rnd}"
         paths, record = shots(root, folder, label, cfg["ui"], role)
         if record["problem"]:
             why = f"the screenshots failed, so the {role} review doesn't run blind: "
@@ -7190,7 +7330,8 @@ def cmd_agent(
             f"Changed: {', '.join(changed) or 'nothing'}."
         )
     # The docs reviewer reads the base branch's list, and the lines the diff left stale.
-    if role == "docs" and task in ("review", "land-review") and (base := _base(root)):
+    reviewing = ("review", "land-review", REASK, "land-reask")
+    if role == "docs" and task in reviewing and (base := _base(root)):
         prompt += docs_prompt(root, base)
     sessions = folder / "runs" / f"{agent_name(role)}.sessions"
     resumed = (role == "builder" and task in RESUMES) or bool(
@@ -7221,14 +7362,16 @@ def cmd_agent(
         record_closes(root, folder)
     except OSError as e:
         return emit({"refusals": [f"couldn't record the intent's closes: in the ledger: {e}"]}, 1)
-    if not resumed:
+    # A reask's session is never the role's to resume (264 R5): its next step resumes the one
+    # that did the work.
+    if not resumed and task not in (REASK, "land-reask"):
         sessions.parent.mkdir(parents=True, exist_ok=True)
         with sessions.open("a", encoding="utf-8", newline="\n") as f:
             f.write(session + "\n")
     # Once nothing is left to refuse it, the landing's step this session takes.
     if task in LAND_TASK_STEP:
         _record_land(root, folder, LAND_TASK_STEP[task])
-    elif task == "mend":
+    elif task in ("mend", REASK):
         step_before = _record_mend(folder, mend_round(state, role), role)
     meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
@@ -7239,7 +7382,7 @@ def cmd_agent(
     # What the run is for, fixed now, from the task, its round and the rows before it (174).
     if task in LAND_TASKS:
         where = {"land": land_round(folder)}
-    elif task == "mend":
+    elif task in ("mend", REASK):
         where = {"round": mend_round(state, role)}
     elif task == "decided":
         where = {"round": state["round"] or state["built"]}
@@ -7262,7 +7405,7 @@ def cmd_agent(
     out = {"change": folder.name, "task": task, "role": role, "model": model, "session": session}
     out.update(to=target.relative_to(root).as_posix() if target else None, exit=code)
     if problem:
-        if task == "mend":
+        if task in ("mend", REASK):
             _unrecord_mend(folder, step_before)
         return emit({**out, "problem": "; ".join(p for p in (problem, edited) if p)}, 1)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -7290,10 +7433,12 @@ def cmd_agent(
     # record that can't be written stops nothing, and the reply is judged as before (R6).
     if role in EVIDENCE_ROLES and evidence_record(folder, target) is not None:
         out["evidence"] = _record_evidence(root, folder, target, session, task, calls)
-    if task in ("mend", "land-mend"):
-        rnd = mend_round(state, role) if task == "mend" else f"land-{land_round(folder)}"
+    if task in ("mend", "land-mend", REASK, "land-reask"):
+        landed = task in LAND_TASKS
+        rnd = f"land-{land_round(folder)}" if landed else mend_round(state, role)
+        kind = f" {REASK}" if task in (REASK, "land-reask") else ""
         with (folder / MENDED).open("a", encoding="utf-8", newline="\n") as f:
-            f.write(f"{role} {rnd}\n")
+            f.write(f"{role} {rnd}{kind}\n")
     # The reply is filed for the person to read, and the run stops on the edit (276).
     if edited:
         return emit({**out, "problem": edited}, 1)

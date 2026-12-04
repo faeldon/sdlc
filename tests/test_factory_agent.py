@@ -566,7 +566,7 @@ def test_a_reviewer_s_disagreeing_verdicts_are_mended_by_the_same_reviewer(
     # Once: a second such reply from the same reviewer in the same round is a stop like any other.
     reply.write_text("Still.\n\nVERDICT: PASS\nVERDICT: CHANGES\n", encoding="utf-8")
     out = _verdicts(root, capsys)
-    assert (out["next"], out["way"], out["mend"]) == ("stop", "rerun", []), out
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "reask", []), out
     calls = len(claude())
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "code", None)
     assert code == 1 and "mended once" in out["refusals"][0] and len(claude()) == calls
@@ -597,7 +597,7 @@ def test_an_approver_s_disagreeing_decisions_are_mended_by_the_approver(
     assert _verdicts(root, capsys)["next"] == "done"
     decision.write_text("Again.\n\nDECISION: READY\nDECISION: ESCALATE\n", encoding="utf-8")
     out = _verdicts(root, capsys)
-    assert (out["next"], out["way"]) == ("stop", "rerun"), "once a round"
+    assert (out["next"], out["way"]) == ("stop", "reask"), "once a round, then afresh (264)"
     # No DECISION: line at all is nothing to mend: there is no answer to put first.
     decision.write_text("I couldn't decide.\n", encoding="utf-8")
     (folder / "runs" / "mended").unlink()
@@ -626,7 +626,7 @@ def test_a_verifier_s_unread_answers_are_mended_once(tmp_path, capsys, claude, m
     assert verified.read_text(encoding="utf-8") == "- KEPT: code: C1: code fix 1\n"
     assert _verdicts(root, capsys)["next"] == "rework"
     verified.write_text("- **KEPT:** code: C1: code fix 1\n", encoding="utf-8")
-    assert _verdicts(root, capsys)["way"] == "rerun"
+    assert _verdicts(root, capsys)["way"] == "reask"
     calls = len(claude())
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "arbiter", None)
     assert code == 1 and "mended once" in out["refusals"][0] and len(claude()) == calls
@@ -673,7 +673,7 @@ def test_the_builder_s_evidence_is_mended_once_a_round(tmp_path, capsys, monkeyp
     assert _verdicts(root, capsys)["mend"] == ["builder"]
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 0, out
-    assert _verdicts(root, capsys)["way"] == "rerun"
+    assert _verdicts(root, capsys)["way"] == "reask"
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 1 and "mended once" in out["refusals"][0]
     assert len(calls) == 1 and calls[0][-2:] == ["--resume", "s-b"]
@@ -1181,7 +1181,7 @@ def test_an_old_verifier_mend_counts_for_its_round(tmp_path, capsys) -> None:
     (folder / "runs").mkdir()
     (folder / "runs" / "mended").write_text("verifier 1\n", encoding="utf-8")
     assert factory.mended(folder) == {("arbiter", 1)}
-    assert _verdicts(root, capsys)["way"] == "rerun", "mended once already, as the verifier"
+    assert _verdicts(root, capsys)["way"] == "reask", "mended once already, as the verifier"
     assert factory.RENAMED == {
         "verifier": "arbiter",
         "verify": "arbitrate",
@@ -1347,3 +1347,205 @@ def test_an_answer_added_to_an_unvouched_record_records_nothing(tmp_path, capsys
     out = _decide(root, capsys, "D2")
     assert out["answered"] is False
     assert record.read_text(encoding="utf-8") == before
+
+
+# ---------------------------------------------------------------- a spent mend's way on (264)
+
+
+def _spent(root: Path, case: str) -> tuple[Path, str]:
+    """A round-1 run whose reply `case` names won't read, its role's one mend already used: the
+    folder and the role."""
+    folder = root / ".sdlc" / "work" / NAME
+    if case == "builder":
+        _report(root, 1, "Built it. The gate passed.\n")
+    else:
+        _round(root, 1, code="CHANGES" if case == "arbiter" else "PASS")
+    reviews = folder / "reviews" / "round-1"
+    if case == "behaviour":
+        (reviews / "behaviour.md").write_text("VERDICT: PASS\n\nIt ran fine.\n", encoding="utf-8")
+    elif case == "code":
+        (reviews / "code.md").write_text(DISAGREEING, encoding="utf-8")
+    elif case == "approver":
+        (folder / "decision.md").write_text(
+            "So:\n\nDECISION: ESCALATE\nDECISION: READY\n", encoding="utf-8"
+        )
+    elif case == "arbiter":
+        (reviews / "verified.md").write_text("- **KEPT:** code: C1: code fix 1\n", "utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    with (folder / "runs" / "mended").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(f"{case} 1\n")
+    return folder, case
+
+
+SPENT_CASES = ("builder", "behaviour", "code", "approver", "arbiter")
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("case", SPENT_CASES)
+def test_a_spent_mend_names_reask_not_rerun(tmp_path, capsys, case) -> None:
+    """264 R1: a stop whose every problem is a reply problem, its role's mend used and its reask
+    left, names `reask` with that role, never `rerun`: a rerun reads the same reply again."""
+    folder, role = _spent(_change(tmp_path), case)
+    out = _verdicts(folder.parents[2], capsys)
+    assert (out["next"], out["way"]) == ("stop", "reask"), out
+    assert (out["reask"], out["mend"]) == ([role], []), out
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("case", SPENT_CASES)
+def test_a_spent_reask_names_hand(tmp_path, capsys, case) -> None:
+    """264 R3: once the role's reask for the round is used too, the way is `hand`, ship it by hand,
+    never `rerun` or `reask`."""
+    folder, role = _spent(_change(tmp_path), case)
+    with (folder / "runs" / "mended").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(f"{role} 1 reask\n")
+    out = _verdicts(folder.parents[2], capsys)
+    assert (out["next"], out["way"], out["reask"], out["mend"]) == ("stop", "hand", [], []), out
+
+
+@pytest.mark.portable
+def test_a_mixed_stop_mends_first_then_reasks(tmp_path, capsys) -> None:
+    """264 R2: with one role's mend spent and another's left, the run mends the one left first,
+    then asks for the rest afresh."""
+    root = _change(tmp_path)
+    folder, _ = _spent(root, "code")
+    reviews = folder / "reviews" / "round-1"
+    (reviews / "behaviour.md").write_text("VERDICT: PASS\n\nIt ran fine.\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"], out["reask"]) == (
+        "stop", "mend", ["behaviour"], []
+    ), out  # fmt: skip
+    with (folder / "runs" / "mended").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("behaviour 1\n")
+    out = _verdicts(root, capsys)
+    assert (out["way"], sorted(out["reask"]), out["mend"]) == (
+        "reask", ["behaviour", "code"], []
+    ), out  # fmt: skip
+
+
+def test_a_spent_mend_beside_another_cause_stays_rerun(tmp_path, capsys) -> None:
+    """264 R4: a spent builder mend beside a third red gate is `rerun`: the gate's cause has to be
+    fixed whatever the builder says."""
+    from factory_helpers import _fixed, _gate, _gate_config
+
+    root = _change(tmp_path)
+    _gate_config(root, "exit 3")
+    _report(root, 1, "Built it. The gate passed.\n")
+    for _ in range(factory.GATE_FIXES):
+        _gate(root, capsys)
+        _fixed(root)
+    _gate(root, capsys)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "mended").write_text("builder 1\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["reask"]) == ("stop", "rerun", []), out
+
+
+@pytest.mark.portable
+def test_mend_and_reask_lines_are_counted_apart(tmp_path) -> None:
+    """264 R7: `mended()` and `land_mended()` skip a reask's line, `reasked()` and
+    `land_reasked()` read only those."""
+    folder = _change(tmp_path) / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir()
+    lines = ["builder 1", "code 2 reask", "behaviour land-1", "arbiter land-1 reask",
+             "verifier 3 reask"]  # fmt: skip
+    (folder / "runs" / "mended").write_text("".join(f"{x}\n" for x in lines), encoding="utf-8")
+    assert factory.mended(folder) == {("builder", 1)}
+    assert factory.reasked(folder) == {("code", 2), ("arbiter", 3)}
+    assert factory.landing.land_mended(folder, 1) == {"behaviour"}
+    assert factory.landing.land_reasked(folder, 1) == {"arbiter"}
+
+
+@pytest.mark.portable
+def test_a_reask_runs_a_fresh_session_and_writes_over_the_reply(tmp_path, capsys, monkeypatch):
+    """264 R5: `agent --task reask` runs the role in a fresh session, told its own task and what
+    the script found; writes over the reply the mend writes, records `runs/step.md` as a mend (put
+    back when the session fails), tags its cost `rerun`, writes the evidence record, appends its
+    `reask` line, and never adds its session to the role's `.sessions`."""
+    root = _change(tmp_path)
+    folder, _ = _spent(root, "builder")
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    last = {"next": "stop", "round": None, "limit": 3, "reviewers": ["code"]}
+    step = factory.step_text(last, "2020-01-01T00:00:00Z")
+    (folder / factory.STEP).write_text(step, encoding="utf-8")
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (1, [], "the session failed", None))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "builder", None)
+    assert code == 1 and (folder / factory.STEP).read_text(encoding="utf-8") == step
+    assert not factory.reasked(folder), "a failed reask is still left"
+    seen, calls = [], []
+
+    def session(argv, cwd):
+        calls.append(argv)
+        seen.append(factory.read_step((folder / factory.STEP).read_text(encoding="utf-8")))
+        return 0, ["Built it.\n\n## Evidence\n\n$ ./check.sh\n"], None, {"cost_usd": 0.5}, []
+
+    monkeypatch.setattr(factory, "_claude", session)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "builder", None)
+    assert code == 0 and out["to"] == f".sdlc/work/{NAME}/build/round-1.md", out
+    [argv] = calls
+    assert "--session-id" in argv and "--resume" not in argv and "s-b" not in argv
+    prompt = argv[argv.index("-p") + 1]
+    assert "in a fresh session" in prompt and "Build nothing new" in prompt, prompt
+    assert "build/round-1.md" in prompt and "factory.py check" in prompt, prompt
+    assert (seen[0]["step"], seen[0]["role"], seen[0]["round"]) == ("mend", "builder", 1)
+    report = folder / "build" / "round-1.md"
+    assert report.read_text(encoding="utf-8").startswith("Built it.\n\n## Evidence"), "written over"
+    costs = (folder / factory.COSTS).read_text(encoding="utf-8")
+    [row] = [json.loads(x) for x in costs.splitlines()]
+    assert (row["purpose"], row["task"], row["round"]) == ("rerun", "reask", 1), row
+    assert out["evidence"]["record"] == f".sdlc/work/{NAME}/build/round-1.evidence.md", out
+    lines = (folder / "runs" / "mended").read_text(encoding="utf-8").splitlines()
+    assert lines == ["builder 1", "builder 1 reask"]
+    assert (folder / "runs" / "builder.sessions").read_text(encoding="utf-8") == "s-b\n"
+
+
+@pytest.mark.portable
+def test_a_reask_is_refused_out_of_turn(tmp_path, capsys, monkeypatch) -> None:
+    """264 R6: no reask runs, and nothing is written, without `--role`, for a role `verdicts`
+    names in no `reask` stop (a mend left, or another role), a second time in a round, or under
+    autopilot."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _report(root, 1, "Built it. The gate passed.\n")
+    calls = []
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: calls.append(argv) or (0, ["x"]))
+
+    def refused(role: str | None, words: str) -> None:
+        before = _files(folder)
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", role, None)
+        assert code == 1 and words in out["refusals"][0], out
+        assert _files(folder) == before and not calls
+
+    refused(None, "reask needs --role")
+    refused("builder", "not a reask for builder")  # its mend is left
+    _spent(_change(tmp_path / "spent"), "builder")
+    root = tmp_path / "spent" / "repo"
+    folder = root / ".sdlc" / "work" / NAME
+    refused("code", "not a reask for code")
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    refused("builder", "autopilot never asks one")
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: False)
+    with (folder / "runs" / "mended").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("builder 1 reask\n")
+    refused("builder", "asked afresh once in round 1")
+
+
+def test_start_names_a_reask_in_its_question(tmp_path, capsys) -> None:
+    """264 R12: `start --for build` on a run whose reading is a `reask` stop gives `reask`, its
+    round and roles, and its question and preview name each role's reask as one fresh paid
+    session; a run with no such stop gains no field and asks as before."""
+    root = _change(tmp_path, stage="build")
+    _round(root, 1)
+    code, plain = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert code == 0 and "reask" not in plain, plain
+    folder, _ = _spent(root, "behaviour")
+    (folder / "reviews" / "round-1" / "code.md").write_text(DISAGREEING, encoding="utf-8")
+    with (folder / "runs" / "mended").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("code 1\n")
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert code == 0 and out["reask"] == {"round": 1, "roles": ["behaviour", "code"]}, out
+    for text in (out["question"], out["preview"]):
+        assert "the behaviour reviewer" in text and "the code reviewer" in text, text
+        assert "fresh" in text and "paid" in text, text
+    assert out["question"].startswith(plain["question"].split(":")[0]), out["question"]

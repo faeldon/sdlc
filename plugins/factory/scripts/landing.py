@@ -188,6 +188,15 @@ def land_mended(folder: Path, n: int) -> set[str]:
     return {factory.RENAMED.get(r, r) for r, _, rnd in pairs if rnd.strip() == f"land-{n}"}
 
 
+def land_reasked(folder: Path, n: int) -> set[str]:
+    """The roles `agent` has asked afresh in landing round `n` (264), from the
+    `<role> land-<n> reask` lines of `runs/mended`, which `land_mended()` skips."""
+    path = folder / factory.MENDED
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    want = [f"land-{n}", factory.REASK]
+    return {factory.RENAMED.get(p[0], p[0]) for p in map(str.split, lines) if p[1:] == want}
+
+
 def cases_failures(record: dict | None) -> dict[str, list[str]]:
     """Each failed case in a run's `scope.json` and the graders that failed in its runs, in
     order, once each. A copy of `sdlc.py`'s `cases_failures()`, pinned by a test."""
@@ -2757,7 +2766,7 @@ RUN_UNDER_WAY = "a train --run is under way: wait for it to end, or train --canc
 # Every `next` a train's reading can name.
 TRAIN_STEPS = (
     "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-    "arbitrate", "mend", "fix", "close", "stop", "done",
+    "arbitrate", "mend", "reask", "fix", "close", "stop", "done",
 )  # fmt: skip
 
 
@@ -2790,10 +2799,12 @@ RUN_STEPS = {
 RUN_EJECTS = ("gate",)
 
 
-# The steps that are the person's: a train that stops, and `accept` when the reading doesn't clear
+# The steps that are the person's: a train that stops, `accept` when the reading doesn't clear
 # its checks (`checks_clearance()`): a `checks.md` changed since the yes that the read-only list and
-# the approver haven't both cleared. A cleared `accept` the loop runs itself, from `RUN_STEPS`.
-RUN_STOPS = ("accept", "stop")
+# the approver haven't both cleared; and `reask` (264), a fresh paid session of an agent whose
+# landing reply won't read after its mend. A cleared `accept` the loop runs itself, from
+# `RUN_STEPS`; a `reask` never.
+RUN_STOPS = ("accept", "stop", "reask")
 
 
 RERUN = "rerun /sdlc-factory:land"
@@ -2909,6 +2920,14 @@ def _run_plan(main: Path, reading: dict) -> tuple[list | None, dict | None]:
 
     if nxt == "stop":
         return stop(reading.get("reason") or "the train stopped", f"{PUT_BACK}, then {RERUN}")
+    if nxt == "reask":
+        roles = (reading.get("verdict") or {}).get("reask") or []
+        asks = ", ".join(f"factory.py agent {num} --task land-reask --role {r}" for r in roles)
+        return stop(
+            f"{name}'s landing reply from {', '.join(roles)} still won't read after its mend: "
+            "asking afresh is a fresh session of each, a paid run, behind your prompt",
+            f"{asks}, then {RERUN}; or {RERUN} to leave {num} out",
+        )
     if nxt == "accept":
         # Read again from `checks.md` as it is now, just before the run (R9): a file edited since
         # the reading is never run on the reading's word.
@@ -3384,9 +3403,10 @@ def cmd_land_verdicts(root: Path, ident: str, record: bool = False) -> int:
     when one asks for changes, `pass` when none is kept, `mend` when every problem is one the
     agent that wrote it can answer again (a behaviour check's missing `## Evidence` or `exit:`,
     verdict lines that disagree, the arbiter's unread answers), with the roles in `mend`, each
-    once a landing round (`land_mended()`), or `stop`, with why: a red gate or check, a kept
-    change, a reply without a verdict, or a mendable problem beside one of those or after its one
-    mend.
+    once a landing round (`land_mended()`), `reask` once a role's mend is used, with the roles to
+    ask afresh in `reask`, each once a landing round (`land_reasked()`, 264), or `stop`, with why:
+    a red gate or check, a kept change, a reply without a verdict, a mendable problem beside one of
+    those, or one still there after its mend and its reask, which names `/sdlc:ship`.
     It writes nothing but with `record`, which the land skill passes: then a `stop` is written to
     `runs/land-step.md` with its problems, for the board."""
     cfg, _ = factory.load_config(root)
@@ -3443,10 +3463,13 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     problems += wrong
     if wrong:
         mendable["arbiter"] = wrong
-    # Each role is mended once a landing round: one already mended is a stop like any other.
-    for role in land_mended(folder, n) & set(mendable):
-        del mendable[role]
-    every = {p for found in mendable.values() for p in found}
+    # Each role is mended once a landing round, then asked afresh once (264), counted apart from
+    # every build round's: `left` has a mend left, `spent` a reask left.
+    owed = {role: found for role, found in mendable.items() if found}
+    mends, reasks = land_mended(folder, n), land_reasked(folder, n)
+    left = [r for r in owed if r not in mends]
+    spent = [r for r in owed if r in mends and r not in reasks]
+    replies = {p for found in owed.values() for p in found}
     # A gate or accept record the script didn't write is never read as a verdict (199): a stop,
     # never mended, whatever the round has settled.
     for record in (factory.land_gate_path(folder, n), factory.accept_path(folder)):
@@ -3475,10 +3498,20 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
         )
     out = {"change": folder.name, "round": n, "reviews": reviews, "missing": missing,
            "resolved": resolved, "fixed": fixed, "gate": gate, "accept": accept,
-           "problems": problems, "mend": []}  # fmt: skip
+           "problems": problems, "mend": [], "reask": []}  # fmt: skip
     asks = any(r["verdict"] == "CHANGES" for r in reviews.values())
-    if problems and set(problems) <= every:
-        out["next"], out["mend"] = "mend", [role for role, found in mendable.items() if found]
+    replied = bool(problems) and set(problems) <= replies
+    if replied and left:
+        out["next"], out["mend"] = "mend", left
+    elif replied and spent:
+        out["next"], out["reask"] = "reask", spent
+    elif replied:
+        num = folder.name.split("-", 1)[0]
+        out["next"] = "stop"
+        problems.append(
+            f"the reply still won't read after its mend and a fresh session in landing round {n}: "
+            f"ship it by hand with /sdlc:ship {num}"
+        )
     elif problems:
         out["next"] = "stop"
     elif gate and gate["current"] is None:

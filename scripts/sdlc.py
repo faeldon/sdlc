@@ -5522,7 +5522,13 @@ FACTORY_STOP_NEEDS = {
     "mend": "rerun to ask an agent again",
     "rerun": "fix its cause and rerun",
     "parked": "free what it waits on and rerun",
+    "reask": "rerun to ask an agent afresh",
+    "hand": "ship it by hand",
 }
+
+
+# The ways whose stop the supervisor answers itself, a mend or a reask, recorded as a `mend` step.
+MENDING_WAYS = ("mend", "reask")
 
 
 def park_line(park: dict) -> str:
@@ -5819,11 +5825,12 @@ def question_rounds(rounds: list[dict], entries: list[dict]) -> dict | None:
 
 def mend_running(rec: dict) -> dict | None:
     """The mend a stopped run is under (233): the record's `mending`
-    (`factory_records.mending()`) while its stop's way is `mend` and `now` is before the mend's
-    deadline, else None. Only files and their times decide: a `mend` the step record names was
-    written after the stop beside it, since every reading writes that record over."""
+    (`factory_records.mending()`) while its stop's way is `mend`, or `reask` (264), whose fresh
+    session records its step as a mend, and `now` is before the mend's deadline, else None. Only
+    files and their times decide: a `mend` the step record names was written after the stop beside
+    it, since every reading writes that record over."""
     stop, mend, now = rec.get("stopped") or {}, rec.get("mending"), rec.get("now")
-    if stop.get("way") != "mend" or not mend or not now:
+    if stop.get("way") not in MENDING_WAYS or not mend or not now:
         return None
     # Stamps in one fixed UTC form compare as text.
     return mend if now < mend["deadline"] else None
@@ -5863,7 +5870,7 @@ def needs_of(rec: dict) -> list[str]:
         stop, mend = rec.get("stopped"), rec.get("mending")
         if stop and mend_running(rec):
             pass  # The supervisor is mending it: nothing of the person's yet.
-        elif stop and stop.get("way") == "mend" and mend and rec.get("now"):
+        elif stop and stop.get("way") in MENDING_WAYS and mend and rec.get("now"):
             # A mend started and left past the agent's own timeout: no session is running it.
             needs.append(
                 f"stopped: mending the {mend['role']} since {mend['since'][11:16]} with no reply: "

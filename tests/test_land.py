@@ -2844,7 +2844,7 @@ def test_a_landing_mend_is_once_a_role_a_round(tmp_path, capsys, monkeypatch) ->
     assert calls[0][-2:] == ["--resume", "s-b"], "the reviewer resumed to put its verdict first"
     assert factory.mended(folder) == {("behaviour", 1)}, "and the landing's leaves the build's"
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
-    assert out["next"] == "stop", "still disagreeing after its one mend"
+    assert out["next"] == "reask", "still disagreeing after its one mend: asked afresh (264)"
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
     assert code == 1 and "not a mend for behaviour" in out["refusals"][0], out
     assert len(calls) == 1, "refused before any session"
@@ -2869,6 +2869,50 @@ def test_a_landing_mend_is_once_a_role_a_round(tmp_path, capsys, monkeypatch) ->
     assert calls[0][-2:] == ["--resume", "s-v"] and "- KEPT: <role>: C<n>:" in calls[0][2]
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert out["next"] == "pass", out
+
+
+@needs_uv
+def test_a_landing_round_reasks_once_then_stops(tmp_path, capsys, monkeypatch) -> None:
+    """264 R8: a landing reply still unread after its one mend is `reask`, counted apart from every
+    build round's; `land-reask` runs that role in a fresh session, writes over its reply under
+    `reviews/land-<n>/`, records the landing step `mend`, and is refused out of turn, a second
+    time, or under autopilot; after it, the round stops naming `/sdlc:ship`."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    reply = folder / "reviews" / "land-1" / "behaviour.md"
+    reply.write_text(NO_EXIT, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    mended = folder / "runs" / "mended"
+    mended.write_text("behaviour 1\nbehaviour 1 reask\n", encoding="utf-8")
+    calls = _replies(monkeypatch, NO_EXIT)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 1 and "not a reask for behaviour" in out["refusals"][0], "its mend is left"
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"], out["reask"]) == ("mend", ["behaviour"], []), out
+    with mended.open("a", encoding="utf-8", newline="\n") as f:
+        f.write("behaviour land-1\n")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"], out["reask"]) == ("reask", [], ["behaviour"]), out
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 1 and "autopilot never asks one" in out["refusals"][0] and not calls
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: False)
+    sessions = folder / "runs" / "reviewer-behaviour.sessions"
+    before = sessions.read_text(encoding="utf-8") if sessions.is_file() else None
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert (code, out["to"]) == (0, f".sdlc/work/{tree.name}/reviews/land-1/behaviour.md"), out
+    [argv] = calls
+    assert "--session-id" in argv and "--resume" not in argv
+    assert "Review landing round 1" in argv[argv.index("-p") + 1]
+    step = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
+    assert step["step"] == "mend", step
+    assert mended.read_text(encoding="utf-8").splitlines()[-1] == "behaviour land-1 reask"
+    assert (sessions.read_text(encoding="utf-8") if sessions.is_file() else None) == before
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"], out["reask"]) == ("stop", [], []), out
+    assert "/sdlc:ship 001" in out["problems"][-1], out["problems"]
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 1 and "not a reask for behaviour" in out["refusals"][0] and len(calls) == 1
 
 
 def test_the_landing_loop_names_its_mend() -> None:

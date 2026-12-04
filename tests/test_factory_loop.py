@@ -360,7 +360,9 @@ def test_each_way_on_fits_two_lines_at_phone_width() -> None:
     """120 (2026-11-17-82): a stop's `NEXT:` is the command and a few words, two lines at most of
     a 390px card's 12px monospace, and still names the command that moves the run on; the longer
     sentence is `WAYS_WHY`'s, in the record's body."""
-    assert set(factory.WAYS) == set(factory.WAYS_WHY) == {"ship", "mend", "rerun", "parked"}
+    assert set(factory.WAYS) == set(factory.WAYS_WHY) == {
+        "ship", "mend", "rerun", "parked", "reask", "hand"
+    }  # fmt: skip
     # A `parked` stop names what is held and by whom (222 R9), here a short resource and holder.
     words = {"id": "008", "resource": "staging db", "holder": "219-other"}
     for way, text in factory.WAYS.items():
@@ -368,10 +370,31 @@ def test_each_way_on_fits_two_lines_at_phone_width() -> None:
         assert len(line) <= 90, (way, len(line))
         # A park's way on is freeing what it waits on: shipping by hand would gate it busy again.
         assert way == "parked" or "/sdlc:ship 008" in line, way
-        assert way == "ship" or "/sdlc-factory:build 008" in line, way
+        # `hand` is the one way no rerun moves (264 R10): it never names one.
+        assert way in ("ship", "hand") or "/sdlc-factory:build 008" in line, way
         assert len(line) < len(factory.WAYS_WHY[way].format(**words)), way
         # Round 1's ux: the person reads both, so neither says the factory's word for asking again.
         assert "mend" not in line and "mend" not in factory.WAYS_WHY[way], way
+
+
+@pytest.mark.portable
+def test_stop_text_writes_every_way() -> None:
+    """264 R10: every way has its `NEXT:` and its sentence, and reads back through both copies of
+    `STOPPED_RE`; `hand` never names `/sdlc-factory:build`, and a record holding an old `rerun`
+    still reads."""
+    for way in factory.WAYS:
+        text = factory.stop_text(NAME, way, ["it broke"])
+        lines = text.splitlines()
+        assert factory.STOPPED_RE.match(lines[0]).group(1) == way, way
+        assert sdlc.factory_records.STOPPED_RE.match(lines[0]).group(1) == way, way
+        words = {"id": "008", "resource": "the resource", "holder": "unknown"}
+        assert lines[1] == f"NEXT: {factory.WAYS[way].format(**words)}", way
+        assert factory.WAYS_WHY[way].split()[0] in text, way
+    hand = factory.stop_text(NAME, "hand", ["it broke"])
+    assert "/sdlc-factory:build" not in hand and "/sdlc:ship 008" in hand
+    assert "/sdlc-factory:build 008" in factory.WAYS["reask"].format(id="008")
+    old = "STOPPED: rerun\nNEXT: fix it\n\n- PROBLEM: it broke\n"
+    assert sdlc.factory_records.STOPPED_RE.match(old.splitlines()[0]).group(1) == "rerun"
 
 
 @pytest.mark.portable
@@ -1880,7 +1903,7 @@ def _approved_once(root: Path, decision: str) -> Path:
 
 def test_an_escalate_with_no_reason_it_reads_is_a_stop(tmp_path, capsys) -> None:
     """246 R12: an ESCALATE whose only reason sits where no reader looks is a stop, `NO_REASON`,
-    the approver's to mend once a round; with that mend spent, the way is `rerun`, never
+    the approver's to mend once a round; with that mend spent, the way is `reask` (264), never
     `done`."""
     root = _change(tmp_path)
     folder = _approved_once(
@@ -1892,7 +1915,7 @@ def test_an_escalate_with_no_reason_it_reads_is_a_stop(tmp_path, capsys) -> None
     (folder / factory.MENDED).parent.mkdir(parents=True, exist_ok=True)
     (folder / factory.MENDED).write_text("approver 1\n", encoding="utf-8")
     out = _verdicts(root, capsys)
-    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    assert (out["next"], out["way"], out["reask"]) == ("stop", "reask", ["approver"]), out
 
 
 @pytest.mark.parametrize(

@@ -130,7 +130,10 @@ before the gate, and every refusal: no worktree for the change, or a stage this 
 the change at `stage: build`, and starts again from where its files say. `start` also gives
 `parked`: the park a host's busy answer left (`runs/parked.md`: its `resource`, `holder`, `retry`
 and `deadline`, the deadline cut to the base branch's `[park] deadline`), with `expired`, whether
-the deadline has passed; null with none. It writes nothing.
+the deadline has passed; null with none. On a run stopped at `stage: build` whose reading names a
+stop with `way` `reask`, it also gives `reask`: its `round` and the `roles` to ask afresh, each one
+fresh session, a paid run, which its `question` and `preview` name; no `reask` field otherwise. It
+writes nothing.
 
 **An escalated change can go back to the factory.** At `stage: test` with a `decision.md` that
 opens `DECISION: ESCALATE`, `start` gives a `restart` object instead of a refusal: `archive`, the
@@ -424,7 +427,18 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py park <NNN> --
 ```
 
 It refuses a park still within its deadline; a refusal is reported, and the run goes on to step 2,
-which reads the park as it stands. Every `factory.py agent` call below runs with
+which reads the park as it stands. **On a rerun whose `start` gave `reask`,** the yes approved
+asking each of its `roles` afresh: after the yes and before step 2, run one for each role, in the
+background, all together, then go to step 2 once each has exited:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task reask --role <a role in reask>
+```
+
+Each is a fresh session of that role, told its own task for the round and what the script found
+in its last reply, and its reply is written over the old one. It refuses, running nothing, a role
+`verdicts` no longer names; a refusal or a `problem` is reported, and step 2 reads the run as it
+stands. Never run a reask `start` didn't show. Every `factory.py agent` call below runs with
 `run_in_background`; when it exits, read its JSON (`to`, the file it wrote, or `problem`) and take
 the next step for that change. A `problem` is a stop, reported for that change alone.
 
@@ -632,8 +646,12 @@ the next step for that change. A `problem` is a stop, reported for that change a
      ```
 
      Never write the evidence or the verdict yourself, and never move a verdict to the first line.
-     A second reply that still needs a mend is a stop like any other: `agent` records each mend
-     in `runs/mended`, `verdicts` then names that stop `rerun`, and a second mend is refused.
+     `agent` records each mend in `runs/mended`, and a second mend in a round is refused. A role
+     whose mended reply still needs one is a stop whose `way` is `reask`, with the roles in
+     `reask`: a rerun's yes asks each afresh, once a round, in a fresh session (a paid run, see
+     Step 3). This run never does: report it and leave it. Once that is used too, the `way` is
+     `hand`: only `/sdlc:ship NNN` moves it. With a role still to mend beside one already
+     mended, the way is `mend`, naming only the role still to mend.
 
      **A stop whose `way` is `parked`** is a park past its deadline: report it, naming the
      resource and its holder, and leave it. The person frees the resource and reruns
@@ -641,7 +659,8 @@ the next step for that change. A `problem` is a stop, reported for that change a
 
      The reading that stopped wrote `runs/stopped.md`: its problems word for word, and the way on
      (`way`: `ship` after a commit, `mend` for evidence the script can't accept or an answer not
-     in its shape, `parked` for a park past its deadline, `rerun` otherwise) with its
+     in its shape, `reask` when that mend is used, `hand` when the reask is too, `parked` for a
+     park past its deadline, `rerun` otherwise) with its
      sentence, which the board and `/sdlc:status` show the person. Name that sentence in your
      report. Never write, edit or delete `runs/stopped.md` yourself: only a reading that finds the
      cause gone removes it, when the person reruns `/sdlc-factory:build NNN`.

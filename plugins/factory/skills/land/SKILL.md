@@ -310,6 +310,17 @@ for, and this skill runs that one command, then the loop again in the background
   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --stop
   ```
 
+- `reask`: a landing reply from each role in the reading's `verdict`'s `reask` still won't read
+  after its one mend. Show the stop's reason, then ask the person with `AskUserQuestion`, `header`
+  the skill's name, three answers in this order: `ask it afresh` (one fresh session of each role,
+  a paid run), `leave <NNN> out` and `stop the train`. Nothing is written before the answer, and
+  dismissed or empty runs nothing. Then run only the chosen one: `ask it afresh`, once for each
+  role, in the background, all together, behind the harness's prompt (a paid run, so no rule
+  grants it):
+  `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task land-reask --role <a role in reask>`;
+  `leave <NNN> out`, the `train --eject <NNN>` above; `stop the train`, the `train --stop` above,
+  then Step 4 without the loop. A reply that still won't read after its reask stops the landing
+  round, and the loop leaves the change out, naming `/sdlc:ship` as the way to land it.
 - `accept` (checks not cleared: show the person the stop's reason, which names each command), or
   a `commit` whose `before` names `accept` or `cases`: run `factory.py accept <NNN>` (or `cases
   <NNN>`) as above, behind the harness's prompt; the cases never run again once run, since each

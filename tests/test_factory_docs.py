@@ -316,3 +316,14 @@ def test_agents_md_names_every_core_agent() -> None:
     stems = [p.stem for p in sorted((ROOT / "agents").glob("*.md"))]
     assert "docs" in stems and [s for s in stems if f"sdlc:{s}" not in text] == []
     assert "four more core agents, `sdlc:security`, `sdlc:docs`, `sdlc:ui` and `sdlc:ux`" in text
+
+
+def test_the_readme_names_every_way() -> None:
+    """264 R15: the factory README's account of a stopped run, its `stop` row and its
+    `runs/stopped.md` line, names every way `WAYS` holds."""
+    lines = (ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").splitlines()
+    [row] = [line for line in lines if line.startswith("| `stop` |")]
+    at = next(i for i, line in enumerate(lines) if line.strip().startswith("runs/stopped.md"))
+    record = " ".join(lines[at : at + 3])
+    assert [w for w in factory.WAYS if f"`{w}`" not in row] == [], row
+    assert [w for w in factory.WAYS if w not in record] == [], record

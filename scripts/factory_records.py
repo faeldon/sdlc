@@ -114,7 +114,7 @@ REVIEWERS = ("code", "security", "test", "behaviour", "ui", "ux", "docs")
 GATE_FAIL_RE = re.compile(r"^Verdict: FAIL\s*$")
 # A stopped run's record, which `factory.py verdicts --record` writes and removes.
 STOPPED = Path("runs") / "stopped.md"
-STOPPED_RE = re.compile(r"^STOPPED: (mend|rerun|ship|parked)\s*$")
+STOPPED_RE = re.compile(r"^STOPPED: (mend|rerun|ship|parked|reask|hand)\s*$")
 NEXT_RE = re.compile(r"^NEXT: (.+?)\s*$")
 PROBLEM_RE = re.compile(r"^- PROBLEM: (.+?)\s*$")
 # The step a run's last `verdicts --record` read, and the longest an agent session can run: what

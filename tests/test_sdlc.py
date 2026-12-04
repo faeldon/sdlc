@@ -2905,6 +2905,8 @@ def test_a_stop_needs_its_way_on() -> None:
         ("rerun", "stopped: fix its cause and rerun"),
         ("mend", "stopped: rerun to ask an agent again"),
         ("ship", "stopped: review an agent's commit"),
+        ("reask", "stopped: rerun to ask an agent afresh"),
+        ("hand", "stopped: ship it by hand"),
     ):
         assert sdlc.needs_of(_rec(stopped={"way": way, "next": "x"})) == [need]
     assert sdlc.needs_of(_rec(stopped={"way": None, "next": "x"})) == [
@@ -2952,13 +2954,18 @@ def test_a_mend_under_way_needs_nobody_until_its_timeout() -> None:
     assert sdlc.mend_running(used_up) is None
     assert sdlc.needs_of(under_way | {"mending": None}) == ["stopped: rerun to ask an agent again"]
     assert sdlc.needs_of(under_way | {"now": None}) == ["stopped: rerun to ask an agent again"]
+    # 264 R11: a reask under way is mending too, and left past the timeout says so the same way.
+    reasking = under_way | {"stopped": {"way": "reask", "next": "x"}}
+    assert sdlc.needs_of(reasking) == [] and sdlc.mend_running(reasking) == mend
+    assert sdlc.needs_of(reasking | {"now": "2026-11-22T17:02:00Z"}) == [need]
+    assert sdlc.needs_of(reasking | {"mending": None}) == ["stopped: rerun to ask an agent afresh"]
 
 
 @pytest.mark.portable
 def test_a_stop_s_need_is_in_plain_words() -> None:
     """120 (2026-11-17-84): a stop's need never says the factory's own word for a way, and holds
     no comma, since `status` joins a change's needs with one."""
-    for way in ("rerun", "mend", "ship", "parked"):
+    for way in ("rerun", "mend", "ship", "parked", "reask", "hand"):
         [need] = sdlc.needs_of(_rec(stopped={"way": way, "next": "x"}))
         assert need.startswith("stopped: ") and "," not in need, need
         assert "mend" not in need, need

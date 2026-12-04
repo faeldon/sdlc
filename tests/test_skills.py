@@ -2531,6 +2531,27 @@ def test_only_autopilot_names_by_autopilot() -> None:
     assert own and not [c for c in own if "--by" in c], own
 
 
+def test_only_build_and_land_name_a_reask() -> None:
+    """264 R13, R14: a reask is a paid session the person approves, so only the build skill names
+    `--task reask` and only the land skill `--task land-reask`, which its *Resuming* names;
+    autopilot's script names neither."""
+    owner = {"--task reask": "sdlc-factory:build", "--task land-reask": "sdlc-factory:land"}
+    found = []
+    for skill in SKILLS:
+        text = "".join(p.read_text(encoding="utf-8") for p in [skill, *_side_files(skill)])
+        for words, own in owner.items():
+            if re.search(re.escape(words) + r"\b", text) and _id(skill) != own:
+                found.append(f"{_id(skill)}: {words}")
+    assert not found, found
+    build = _skill_text(BY_ID["sdlc-factory:build"])
+    assert "--task reask --role" in build
+    land = _skill_text(BY_ID["sdlc-factory:land"])
+    resuming = land.split("### Resuming", 1)[1].split("\n## ", 1)[0]
+    assert "--task land-reask --role" in resuming, resuming
+    autopilot = (ROOT / "plugins" / "factory" / "scripts" / "autopilot.py").read_text("utf-8")
+    assert "reask" not in autopilot
+
+
 # The writing commands of the other skills autopilot's rules must never reach.
 OTHER_WRITES = ("land", "train", "accept", "cases", "answer", "write-spec", "ship", "close",
                 "run-cases")  # fmt: skip

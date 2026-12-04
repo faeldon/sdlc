@@ -695,10 +695,11 @@ newest file its worktree has changed. One untouched for a day is `quiet`, and `/
 recommends finishing an open change only once it is: one touched since has a session on it. A
 factory run its supervisor stopped (`runs/stopped.md`, at `stage: build`) reads `stopped` in place
 of `quiet`, with each problem on a `⚠` line and the step that moves it on, ship it by hand or rerun
-`/sdlc-factory:build NNN`, on a `→` line under its title. A `mend` stop its supervisor is
-mending (`agent --task mend` has recorded it in `runs/step.md`) reads `mending` instead, with no
-`⚠` lines and `→ the factory is mending the <role>: wait for it`, and stays off Needs you until the
-mend replies or runs past the agent's 3-hour timeout. A factory run parked on a host resource
+`/sdlc-factory:build NNN`, on a `→` line under its title; once a role's reply has used its mend and
+its fresh session too, the only step is `/sdlc:ship NNN`. A `mend` or `reask` stop its supervisor
+is answering (`agent --task mend` or `--task reask` has recorded it in `runs/step.md` as a mend)
+reads `mending` instead, with no `⚠` lines and, for either, `→ the factory is mending the <role>:
+wait for it`, and stays off Needs you until the agent replies or runs past its 3-hour timeout. A factory run parked on a host resource
 (`runs/parked.md`, the factory's `[park]`, above) stays under Building with a `⏸ parked on
 <resource>, held by <holder>;` line and, under it, its next retry and its deadline.
 
@@ -712,10 +713,13 @@ NNN` line, and a factory landing in flight on its change's line.
 line, and under it a `needs you:` line saying what it waits for, or `nothing` when none is. The
 texts are the board's (below), read by the same rules: `fix:` and
 each problem, at any stage; at `build`, a stop's way on in plain words (`stopped: fix its cause and
-rerun`, `stopped: rerun to ask an agent again`, `stopped: review an agent's commit`, or `stopped:
+rerun`, `stopped: rerun to ask an agent again` for a mend whose reply still has to be read,
+`stopped: rerun to ask an agent afresh` once that mend is used, the rerun whose yes starts one
+fresh paid session of the role, `stopped: ship it by hand` once that is used too, `stopped:
+review an agent's commit`, or `stopped:
 read runs/stopped.md` for a record that won't read, `stopped: free what it waits on and rerun`
 for a park past its deadline, and `stopped: mending the <role> since HH:MM with no reply: rerun
-/sdlc-factory:build NNN if no session runs it` for a mend past the agent's timeout), `parked past its deadline: free <resource>` for a park past its
+/sdlc-factory:build NNN if no session runs it` for a mend or a reask past the agent's timeout), `parked past its deadline: free <resource>` for a park past its
 deadline that no stop has recorded yet, and `decide D<n>` for each unticked blocking decision; for an ESCALATE at `test`, `decide D<n>`, `confirm N defaults`, `reconsider the
 approach` (its `decision.md` holds that section, until the person acknowledges the look it is
 filed as, `reconsider the approach — <the section's first sentence>`), `acknowledge D<n>` for each `look` the approver

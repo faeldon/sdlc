@@ -3586,6 +3586,27 @@ def test_a_card_being_mended_is_building_with_a_mending_step(repo) -> None:
     ), need
 
 
+@pytest.mark.portable
+def test_a_card_being_reasked_is_building_and_a_hand_stop_needs_you(repo) -> None:
+    """264 R11: a `reask` stop whose fresh session runs is Building, mending, as a mend is; a
+    `reask` stop with none says to rerun to ask afresh, and a `hand` stop to ship it by hand, each
+    with its own `NEXT:`, never the old `rerun` words or a bare `read runs/stopped.md`."""
+    _mending_run(repo, "reask", 60)
+    card = _cards(repo)["013-draft-escapes"]
+    assert card["column"] == "building" and card["needs"] == [], card["needs"]
+    assert card["progress"]["steps"][0]["label"] == "mending builder"
+    folder = _mending_run(repo, "reask", 60)
+    (folder / factory.STEP).unlink()
+    card = _cards(repo)["013-draft-escapes"]
+    assert card["needs"] == ["stopped: rerun to ask an agent afresh"], card["needs"]
+    assert card["next"] == factory.WAYS["reask"].format(id="013"), card["next"]
+    _mending_run(repo, "hand", 60)
+    card = _cards(repo)["013-draft-escapes"]
+    assert card["column"] == "needs-you" and card["needs"] == ["stopped: ship it by hand"]
+    assert card["next"] == factory.WAYS["hand"].format(id="013"), card["next"]
+    assert "/sdlc-factory:build" not in card["next"]
+
+
 def test_status_lists_a_change_being_mended_under_building(repo, monkeypatch, capsys) -> None:
     """233: `status` reads the mend as the board does: under Building, saying it is mending,
     while the mend runs, and under Needs you once it is left past the agent's timeout."""
