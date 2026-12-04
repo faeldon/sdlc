@@ -679,22 +679,6 @@ Cost: S
 Value: med
 Raised by: 268-train-retries-index-lock (correctness)
 
-## [2026-12-04-59] [bug] The landing resolver's `sed -i -E` leaves `<file>-E` backups on macOS, which stop the train
-
-The train's resolver (`agent <NNN> --task train-resolve`) resolved 262-reconsider-note-clears's stacking conflict in `scripts/factory_records.py` and `tests/test_modules.py` correctly, but edited them with `sed -i -E …`. BSD `sed` on macOS reads `-E` after `-i` as the backup suffix, so it left `scripts/factory_records.py-E` and `tests/test_modules.py-E` beside the real files. The resolution check then refused it: "the resolution changed scripts/factory_records.py-E, tests/test_modules.py-E, outside the conflicted files", stopping the train with nothing wrong in the resolution. Fix: the resolver's brief (`plugins/factory/agents/resolver.md`) says to edit with its Edit tool, never `sed -i` (and the builder's too, where the same habit would leave stray files a snapshot then refuses); and the refusal could name a sed backup as one, so the way on is plain.
-
-Severity: med
-Paths: plugins/factory/agents/resolver.md, plugins/factory/agents/builder.md, plugins/factory/scripts/landing.py
-Theme: landing
-
-## [2026-12-04-60] [bug] A train change marked failed stays failed after the fix its own refusal names, so the only way on is to eject it
-
-When a landing command refuses a change in a train, `_train_fail()` (`plugins/factory/scripts/landing.py`) sets the change's `failed`, and the next reading names `eject`. The refusal for a resolution that strayed says "undo those edits in its worktree …, then factory.py resolve <NNN> --continue, or eject <NNN> from the train". On 2026-12-04, after the stray files were removed and `resolve 262 --continue` finished the rebase cleanly (`state: resolved`, stacked at `051cd2e`), `train` still read `next: eject` with the old reason: nothing but `train --eject` clears `failed`. So the advised fix can never resume the train, and 262, a correct change with a correct resolution, was ejected. Fix: clear `failed` when the step it failed on later succeeds (a `resolve --continue` that finishes, a rerun commit that lands), or have the refusal name only the ways on that work.
-
-Severity: med
-Paths: plugins/factory/scripts/landing.py
-Theme: landing
-
 ## [2026-12-04-61] [idea] Raise the cases sandbox's missing git with the plugin eval harness
 
 Left undone by 267-ship-cases-environment, carried forward when it landed: The cases' sandbox still has no working `/usr/bin/git` (xcrun's stub is refused the Command Line Tools): a case's scaffold can set neither the session's `PATH` nor the sandbox's read list, so every run depends on the session finding a git itself. Worth raising with the `plugin eval` harness, or worth a case-side remedy if it ever honours a workspace's settings `env`.
@@ -730,3 +714,29 @@ Paths: docs/CONTRIBUTING.md
 Cost: S
 Value: med
 Raised by: 269-landing-ship-args-agree (contract)
+
+## [2026-12-05-2] [idea] Name the factory's resolve --continue in cmd_resolve's conflict-marker refusal for a train change
+
+Left undone by 279-train-resolver-fixes, carried forward when it landed: `cmd_resolve()`'s conflict-marker refusal names `sdlc.py resolve <n> --continue` (and `--abort`, for a ship by hand) as its way on, where its sibling refusals name `factory.py resolve <n> --continue, or eject <n>`: in a train, `sdlc.py`'s `--continue` finishes the rebase without the train's own record of the stack, so the factory's is the way on that works.
+See .sdlc/work/279-train-resolver-fixes/notes.md in its commit.
+Raised 2026-12-05.
+
+## [2026-12-05-3] [nit] the suggested `rm -- …` joins paths without shell quoting; use `shlex.join(backups)` so a path with a space or metacharacter can't break or change the command
+
+Raised by the security review of 279-train-resolver-fixes, round 1: plugins/factory/scripts/landing.py:3367: the suggested `rm -- …` joins paths without shell quoting; use `shlex.join(backups)` so a path with a space or metacharacter can't break or change the command
+
+Theme: robustness
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 279-train-resolver-fixes (contract)
+
+## [2026-12-05-4] [nit] the intent's constraint "an ejection the person chose is never undone by a later success" has no test.
+
+Raised by the test review of 279-train-resolver-fixes, round 1: tests/test_train.py: the intent's constraint "an ejection the person chose is never undone by a later success" has no test. `train_names()` returns None for a non-live change, so the code holds, but a test that ejects, then runs `resolve --continue`, and asserts the change stays ejected would pin it.
+
+Theme: tests
+Paths: tests/test_train.py
+Cost: S
+Value: med
+Raised by: 279-train-resolver-fixes (correctness)
