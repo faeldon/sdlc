@@ -688,3 +688,17 @@ Paths: plugins/factory/scripts/landing.py
 Cost: S
 Value: med
 Raised by: 242-recover-items-as-written (contract)
+
+## [2026-12-04-8] [idea] The board shows a hand-run ship's progress, not "Needs you"
+
+While a change was shipped by hand (rebase, fixes, gates, five review rounds, about two hours),
+its card stayed in "Needs you". The board reads only the change's files (intent.md `stage: test`,
+decision.md `DECISION: ESCALATE`, runs/step.md `STEP: done`), and /sdlc:ship writes nothing it
+watches until `sdlc.py ship` stamps it shipped at the end, so "waiting on you" and "you're
+shipping it now" look the same. The factory fixed the same gap for mends (23a75e2). Have ship's
+own script steps (`base`/`resolve`, `preflight`, `gate`/`accept`, `findings`, `preflight
+--question`) write a step marker the board reads, `shipping: <rebase | gate | review | asking>`,
+so "Needs you" means only the question being open.
+Theme: board
+Origin: host
+Raised 2026-12-04.
