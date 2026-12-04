@@ -781,3 +781,12 @@ Raised 2026-12-04.
 Left undone by 256-land-step-placeholders, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:1846: `plain` there is the `refusals` value from `closed`. If that value were ever a plain string rather than a list, `_record_land()` would iterate it character by character. I did not check what `closed` returns, so this is only a possible problem, and not part of this change.
 See .sdlc/work/256-land-step-placeholders/notes.md in its commit.
 Raised 2026-12-04.
+
+## [2026-12-04-39] [bug] An escalated factory change stays under Needs you after every decision is answered
+
+`needs_of()` (`scripts/sdlc.py`, ~line 5562) adds "reconsider the approach" for any `decision.md` with a `## Reconsider the approach` section, and nothing clears it but landing or a rebuild: `/sdlc-factory:decide` answers every ledger item and reports `next: ship`, while `status` and the board still say "needs you: reconsider the approach". Seen on 258-build-report-names-land on 2026-12-04, whose approver's reconsider note itself said the approach was sound (only the scope too narrow). Fix: count the reconsider note as acknowledged once `decide` has answered every item, or have `decide` ask it as a look like the approver's other reasons, so `status` agrees with `decide`'s `next`.
+
+Severity: low
+Paths: scripts/sdlc.py, plugins/factory/skills/decide/SKILL.md, plugins/factory/scripts/factory.py
+Introduced by: 107-board-needs-you
+Theme: factory
