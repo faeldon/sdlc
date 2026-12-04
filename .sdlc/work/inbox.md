@@ -722,15 +722,6 @@ Severity: med
 Paths: evals/ship/case.yaml, evals/ship/scaffold.sh, evals/ship-open-finding, skills/ship/SKILL.md
 Theme: factory
 
-## [2026-12-04-46] [bug] split_draft misreads a fence inside a spec draft's notes
-
-`split_draft()` (`plugins/factory/scripts/factory.py`) splits the spec-writer's reply into the draft, its questions and any preamble. When the draft's notes or questions hold a fenced block, the split lands in the wrong place, so the draft or its questions come back cut or merged. Seen on 240-spec-failure-metrics and 246-own-files-and-readable-escalations; each needed `agent --task spec --recheck` to get a usable draft. Fix: track fences while splitting, so a ` ``` ` line inside a section never ends it, and test a reply whose notes hold a fenced block.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py
-Introduced by: 105-factory-run-records
-Theme: factory
-
 ## [2026-12-04-47] [bug] A transient git index.lock during a train's commit is recorded as a refusal the loop won't retry
 
 When a landing train's `commit` step meets a transient `index.lock` held by another git process, `land` fails and the train records it as a refusal (`_land_refused()`, `plugins/factory/scripts/landing.py`): a stop whose next step is `eject`, which the loop never retries. Seen on 248's landing: the only way on was `train --stop` and a fresh landing. Fix: tell a lock git reports (`index.lock` / "Another git process") from a real refusal, and retry that step after a short wait, a bounded number of times, before calling it a refusal.
@@ -794,4 +785,10 @@ Raised 2026-12-04.
 
 Left undone by 263-multiline-evidence, carried forward when it landed: Under `set -o pipefail` a red pipeline is read as each stage's red (263). That is right for a plain citation (it fails either way), but a negated `! X` citation whose pipeline failed in a later stage (`set -o pipefail; X | head`, `head` failing) would pass. No reply has cited one; if one ever does, read a non-zero pipefail exit as telling only for the last stage.
 See .sdlc/work/263-multiline-evidence/notes.md in its commit.
+Raised 2026-12-04.
+
+## [2026-12-04-57] [idea] Ask the spec-writer for an unwrapped draft
+
+Left undone by 266-split-draft-fences, carried forward when it landed: The spec-writer's prompt could ask for an unwrapped draft. Both writers wrapped it, and 240's person had to ask for the fence to go.
+See .sdlc/work/266-split-draft-fences/notes.md in its commit.
 Raised 2026-12-04.
