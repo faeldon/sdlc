@@ -606,23 +606,6 @@ Priority: high
 Origin: host
 Raised 2026-12-04.
 
-## [2026-12-04-12] [idea] A person's step a build meets doesn't end the run; it goes to the landing's checks
-
-A run that meets a requirement only a person can meet (an upload, a known value entered by hand, a
-canvas approval, a paid eval) marks it UNTESTABLE, and an untestable requirement exhausts the run:
-no rework of the round's kept changes, the approver next, and an ESCALATE ("blockers were never
-code"). Seen on one change's round 1 (five reviews, eight kept changes, none reworked, the main
-deliverable left unbuilt), on three more changes, and twice in a row on another where a paid eval
-was a requirement. 241 fixed the spec side (a requirement is only what the factory can check
-unattended); this is the run-time side, for a step the spec didn't foresee or an older spec. Let the
-builder name such a step as a person's (`- PERSON: <what, who runs it>`) rather than untestable:
-the run goes on with its rework, and land-check shows the step beside the acceptance checks, for the
-person to run or confirm at the landing.
-Theme: factory
-Priority: high
-Origin: host
-Raised 2026-12-04.
-
 ## [2026-12-04-13] [idea] A person's direction reaches a running build, and an answered decision is never raised again
 
 A person's words can't reach a build once it runs: a direction given after a restart's yes ("keep
@@ -802,3 +785,13 @@ is one answer from seed to build; for a Tier 2 the only spend before the yes is 
 run, which the question says.
 Theme: factory
 Raised 2026-12-04.
+
+## [2026-12-04-35] [nit] `test_person_steps_read_the_run_s_builder_reports` covers the restart cutoff but not the upgrade round (`read_upgrade()`), which R2 also names.
+
+Raised by the test review of 250-person-steps-at-landing, round 1: tests/test_factory_loop.py: `test_person_steps_read_the_run_s_builder_reports` covers the restart cutoff but not the upgrade round (`read_upgrade()`), which R2 also names. Add a case with `round-N.upgraded.md`
+
+Theme: tests
+Paths: tests/test_factory_loop.py
+Cost: S
+Value: med
+Raised by: 250-person-steps-at-landing (correctness)
