@@ -617,18 +617,6 @@ Paths: plugins/factory/scripts/autopilot.py
 Introduced by: 216-autopilot
 Theme: factory
 
-## [2026-12-04-51] [idea] Sweep the remaining "ready to ship" hand-off wording to land-first (build description, factory README, decide skill, root README)
-
-Left undone by 258-build-report-names-land, carried forward when it landed: Other places still say a factory change is "ready to ship" with ship as the hand-off, left out because the intent's Approach confines the change to build's four paragraphs: the build skill's own `description` (line 3: "ready for the person to ship", "Not for committing or shipping (/sdlc:ship, which the person runs)"), `plugins/factory/README.md` line 752 (its "changes ready to ship", which names `ready`'s own help text in `factory.py`), `plugins/factory/skills/decide/SKILL.md` (line 45) and the root `README.md` (line 171).
-See .sdlc/work/258-build-report-names-land/notes.md in its commit.
-Raised 2026-12-04.
-
-## [2026-12-04-52] [idea] Reword factory README line 752 to "ready to land" (and check `ready`'s help text in `factory.py`)
-
-Left undone by 258-build-report-names-land, carried forward when it landed: code: [correctness] plugins/factory/README.md:752: the same "ready to ship" wording the diff replaced elsewhere remains here: "the changes ready to ship and their order (`ready`)". Edit it to "ready to land" so the README is consistent with the lines changed at 60 and 72.
-See .sdlc/work/258-build-report-names-land/notes.md in its commit.
-Raised 2026-12-04.
-
 ## [2026-12-04-54] [idea] Make the board's "stopped early" progress lines neutral or folded
 
 Left undone by 260-card-stop-one-line, carried forward when it landed: `progressRow()`'s `stopped early: …` lines are still red `flag`s, though a run stopped early goes to the approver, not yet to the person: by 260's rule (red only for Needs you) they would be a neutral state line, or fold like a stop's problems.
@@ -774,4 +762,10 @@ each as a card in Designing (or a band of its own), labelled with the seed's id 
 spec-writer running or its draft waiting for the person's yes, read-only, gone once `open-seed`
 opens the change or `seed --discard` removes the folder.
 Theme: board
+Raised 2026-12-05.
+
+## [2026-12-05-11] [idea] Agent prompts say "at /sdlc:ship" where a factory change meets land's question
+
+Left undone by 281-land-first-wording, carried forward when it landed: The factory's agent prompts (`agents/builder.md`, `approver.md`, `arbiter.md`, the reviewers) still say a person reads their work "at `/sdlc:ship`", where for most factory changes it is `/sdlc-factory:land`'s question. Not a hand-off, so left out of 281.
+See .sdlc/work/281-land-first-wording/notes.md in its commit.
 Raised 2026-12-05.
