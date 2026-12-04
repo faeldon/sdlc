@@ -797,3 +797,27 @@ What the card should show instead:
 Theme: board
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-33] [bug] Builders keep citing commands they chained with `;`, so each such report costs the run its one mend
+
+`evidence_problems()` (`plugins/factory/scripts/factory.py`) is right to refuse a cited command
+that ran only as a part of a `;` chain: the chain's exit is its last command's, so it doesn't tell
+for the others ("it ran only as part of `…`, whose exit doesn't tell for it: run it on its own").
+A `&&` chain that exited 0 does tell (`_part_exit()`). But the builder's prompt
+(`plugins/factory/agents/builder.md`) never says so, and builders keep running their checks as one
+`pytest …; ruff check …; ruff format --check …; pytest …` call and citing each part. Seen on three
+changes in a day: each stopped after round 1's report with one problem a part, and the run spent
+its one builder mend having the builder rerun each command alone; a second evidence problem in the
+same run then had no mend left, and one change was shipped by hand. Repro: a builder report whose
+`## Evidence` cites `pytest a` and `ruff check b`, with the session's record holding only
+`pytest a; ruff check b` (exit 0): `verdicts` stops with two "run it on its own" problems, way
+`mend`. Fix: tell the builder and the resolver, where their prompts ask for `## Evidence`, to run
+each command they will cite as its own call, or to join them with `&&` and never `;`; and have the
+problem itself say so ("run it on its own, or join it with `&&`"), so a mend fixes it on the
+first try.
+
+Severity: med
+Paths: plugins/factory/agents/builder.md, plugins/factory/agents/resolver.md, plugins/factory/scripts/factory.py
+Introduced by: 249-cited-part-of-a-command
+Theme: factory
+Origin: host
