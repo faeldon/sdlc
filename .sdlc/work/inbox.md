@@ -327,22 +327,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-11-21-34] [idea] The board shows an autopilot run while it runs
-
-While `/sdlc-factory:autopilot` runs, the board says so at a glance: a red border across the top of
-the page, and a band under it with the run's state, read from autopilot's run state in the git
-common dir, opened read-only as the board opens the train's run lock today, never created and
-never written. The band shows how long it has run and how long it has left, its dollar cost
-against its cap, each risk budget (review debt and change risk) as spent against its limit, the
-wave under way, and the changes it has opened, building, landed and parked under Needs you. Each
-autopilot call waiting for the person's review is counted and links to the escalations file.
-Once the run stops, the border goes and the band says how it ended (seeds exhausted, a budget or
-the hours reached, turned off) and where its summary is. Cards autopilot opened carry a small mark,
-so they read apart from changes the person started by hand.
-After: 2026-11-21-32
-Theme: board
-Raised 2026-11-21.
-
 ## [2026-11-21-37] [idea] Scan the helpers portable tests call for unencoded reads and writes
 
 Left undone by 214-ci-green, carried forward when it landed: 275 `read_text`/`write_text` calls in non-portable tests and helpers name no encoding. They don't run on Windows today; a test moved into `portable` gets caught by the new check, but a helper it calls doesn't.
@@ -504,14 +488,6 @@ Cost: S
 Value: low
 Raised by: 230-nit-flow (correctness)
 
-## [2026-11-22-37] [bug] The board keeps a stale sdlc.py after a landing, and every card errors
-
-The board reloads board.py on each request but keeps sdlc.py loaded from when it started, so after a landing changes sdlc.py every card errors (seen: '_Names' object has no attribute '_park_deadline_at') and shows under Needs you until the board is restarted. It should notice sdlc.py changed and reload it, or say it needs a restart, rather than mislabel cards. How to see it: start `sdlc.py board`, land a change that adds a name to sdlc.py which board.py calls, then reload the page.
-
-Severity: med
-Paths: scripts/board.py, scripts/sdlc.py
-Theme: board
-
 ## [2026-11-22-39] [idea] A change the landing review kept goes back to the factory, not to ship by hand
 
 A change the landing review kept is pointed back to the factory, not to ship by hand: its ejection reason (landing.py:3220) and the land skill's resume and report steps say "rerun /sdlc-factory:land NNN and answer yes, with a fix", offering the kept CHANGE lines from verified.md as the fix's words; "ship it by hand" stays only for what the factory can't land (excluded, a second conflict, an unvouched record). Seen on 233: a two-sentence docs gap was sent to ship by hand.
@@ -641,20 +617,6 @@ Paths: plugins/factory/scripts/landing.py
 Cost: S
 Value: med
 Raised by: 242-recover-items-as-written (contract)
-
-## [2026-12-04-8] [idea] The board shows a hand-run ship's progress, not "Needs you"
-
-While a change was shipped by hand (rebase, fixes, gates, five review rounds, about two hours),
-its card stayed in "Needs you". The board reads only the change's files (intent.md `stage: test`,
-decision.md `DECISION: ESCALATE`, runs/step.md `STEP: done`), and /sdlc:ship writes nothing it
-watches until `sdlc.py ship` stamps it shipped at the end, so "waiting on you" and "you're
-shipping it now" look the same. The factory fixed the same gap for mends (23a75e2). Have ship's
-own script steps (`base`/`resolve`, `preflight`, `gate`/`accept`, `findings`, `preflight
---question`) write a step marker the board reads, `shipping: <rebase | gate | review | asking>`,
-so "Needs you" means only the question being open.
-Theme: board
-Origin: host
-Raised 2026-12-04.
 
 ## [2026-12-04-10] [idea] Ship's re-review after fixes reads the fixes, and the loop has a stopping rule
 
