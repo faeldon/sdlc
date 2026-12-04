@@ -754,3 +754,23 @@ Found by the review of 246-own-files-and-readable-escalations. `_unreviewed_at_t
 Severity: low
 Paths: plugins/factory/scripts/landing.py
 Theme: factory
+
+## [2026-12-04-29] [bug] The evidence check refuses a builder's command whose non-zero exit was the expected answer
+
+`evidence_problems()` (`plugins/factory/scripts/factory.py`) reports "its last run exited <n>" for any command the builder or the resolver cites whose last run exited non-zero, the case 249 widened to a cited part of a chained command. But a check of absence exits non-zero by design. A builder proved stale names were gone from the docs with `git grep -n "<old name>" -- docs tools; echo "exit: $?"`: grep found nothing and exited 1, the right answer, and the run stopped on round 2's report. Its one mend already spent on another evidence problem, `verdicts` named the stop `rerun`, which reads the same report and stops again, so the change was shipped by hand. Repro: a builder report whose `## Evidence` cites `git grep -n "nothing-matches" -- docs`, with the session's record showing exit 1: `verdicts` stops with "its last run exited 1". Fix: let a cited command state the exit it expects, so an expected non-zero passes and any other exit still fails: accept the negated form `! git grep …` (exit 0 when nothing matches), or read an `expect: <n>` note on the evidence line; tell the builder and resolver in their prompts to use it for an absence check.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md
+Introduced by: 244-evidence-from-transcript
+Theme: factory
+Origin: host
+
+## [2026-12-04-30] [bug] Shipping a stopped factory change by hand never shows its assumed decisions
+
+`preflight`'s branches name `factory.md` only when the change has a `decision.md` (`scripts/sdlc.py`, `SHIP_BRANCHES`). A factory run that stops before the approver (an evidence stop, a third red gate, a stop the person ships around) leaves no `decision.md`, but can leave defaults the builder assumed in `decisions.md`, unticked. `/sdlc:ship` then neither shows nor confirms them, the change lands on defaults the person never saw, and its commit carries the lines unticked. Repro: a Tier 2 factory change whose builder raised three `default` decisions, stopped by `verdicts` at round 2 before `approve`, then shipped with `/sdlc:ship NNN`: ship's question and preview say nothing of the three, and `sdlc.py ship` doesn't refuse. Fix: name `factory.md` (or a part of it for decisions) whenever `decisions.md` has an open `- [ ]` line, and have ship show each assumed default with its options, the person's yes confirming each as shown or changing one, as the landing's question does; `sdlc.py ship` refuses while one is still open, as it does for an undone note.
+
+Severity: med
+Paths: scripts/sdlc.py, skills/ship/SKILL.md, skills/ship/factory.md
+Introduced by: 056-ship-reads-rare-branches
+Theme: factory
+Origin: host
