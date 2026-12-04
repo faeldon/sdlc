@@ -1250,9 +1250,13 @@ def _note_says(folder: Path, line_re: re.Pattern) -> bool:
 
 def _unreviewed_at_test(root: Path, folder: Path, cfg: dict) -> list[str] | None:
     """`land_unreviewed()` for a change at `stage: test`, before any landing rebase can move a
-    file; nothing for one already shipped."""
-    meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
-    return land_unreviewed(root, folder, cfg) if meta.get("stage") == "test" else []
+    file, or one `sdlc.py ship` stamped `shipped` before its commit failed (277): with no commit
+    made, no rebase has moved anything either, so a rerun reads what the first attempt read.
+    Nothing for one already landed, its commit made."""
+    stage = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+    if stage == "test" or (stage == "shipped" and _commit_failed(root, folder)):
+        return land_unreviewed(root, folder, cfg)
+    return []
 
 
 def land_message(

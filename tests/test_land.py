@@ -3076,6 +3076,34 @@ def test_a_hand_edit_after_the_approver_is_a_signal_and_recorded(tmp_path, capsy
     assert "no snapshot of its last review" in signals
 
 
+@needs_uv
+def test_a_landing_rerun_after_a_failed_commit_keeps_what_no_review_read(tmp_path, capsys) -> None:
+    """277: a landing whose commit failed after `sdlc.py ship` stamped the change `shipped` is
+    rerun at `stage: shipped`; its commit still says what changed since the last review, as the
+    first attempt would have: the paths in its body and `unreviewed=<n>` on `Sdlc-Landed`. A
+    change already landed, its commit made, still reads nothing."""
+    metrics = _load("metrics_for_landing", ROOT / "scripts" / "metrics.py")
+    root = _repo(tmp_path)
+    tree = _ready(root, "edited", "edited's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    cfg = factory.load_config(tree)[0]
+    (tree / "README.md").write_text("edited's one, by hand\ntwo\nthree\n", encoding="utf-8")
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    assert "stage: shipped" in (folder / "intent.md").read_text(encoding="utf-8")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    said = "changed since its last review: README.md"
+    assert said in batch["batch"][0]["signals"], batch
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert "Changed since its last review: README.md\n" in body, body
+    assert metrics.parse_trailers(body)["landed"] == {"by": "person", "unreviewed": 1}
+    assert factory.landing._unreviewed_at_test(tree, folder, cfg) == [], "landed: nothing read"
+
+
 # ---------------------------------------------------------------- a fix asked at landing (104)
 
 FIX_WORDS = "keep the second line as TWO"
