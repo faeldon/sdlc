@@ -1567,6 +1567,8 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
             plain = "its commit failed: the landing's output gives git's words; rerun it once fixed"
             return _land_refused(root, folder, out, why, plain)
     # Else landed before, its commit made: it stands, and the train stacks it.
+    if landing_:
+        _train_cleared(root, folder)  # the commit this run made: a refusal before it is done with
     out.update(head=factory._git(root, "rev-parse", "--short", "HEAD"), retired_nits=nits)
     out.update(state="committed", round=factory.land_round(folder) or None)
     return factory.emit(out)
@@ -1721,6 +1723,19 @@ def _staged(root: Path) -> list[str] | None:
     commit would add. A rename is its old path and its new one (`--no-renames`), so a `git mv`
     can't hide the path it took away. None when git fails."""
     return _z_listing(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
+
+
+# What an in-place `sed` leaves beside the file it edits: BSD `sed -i -E` reads `-E` as the
+# backup's suffix, `sed -i -e` reads `-e`, and `.bak` is the suffix people give it (279).
+SED_BACKUPS = ("-E", "-e", ".bak")
+
+
+def _sed_backups(root: Path, stray: list[str], files: list[str]) -> list[str]:
+    """The `stray` paths that are an in-place sed's backup of one of `files`: untracked, named as
+    the file with a `SED_BACKUPS` suffix."""
+    untracked = {p for xy, p in _status_entries(root) or [] if xy == "??"}
+    named = {f"{f}{suffix}" for f in files for suffix in SED_BACKUPS}
+    return [p for p in stray if p in untracked and p in named]
 
 
 def _neither_side(root: Path, path: str) -> bool:
@@ -2110,6 +2125,23 @@ def _train_fail(root: Path, folder: Path, why: str) -> None:
         return
     state, mine = named
     mine["failed"] = why
+    write_train(root, state)
+
+
+def _train_cleared(root: Path, folder: Path) -> None:
+    """The step a landing command refused on, since done (a `resolve --continue` that finished, a
+    commit made on a rerun): the train that names the change forgets the refusal, and the fault
+    its reading made of it, so its next reading goes on (279). Read afresh, and only while the
+    change is live: an ejection, the person's choice, is never undone."""
+    named = train_names(root, folder)
+    if named is None:
+        return
+    state, mine = named
+    if not mine.get("failed") and mine.get("fault_cause") != "refusal":
+        return
+    mine["failed"] = None
+    if mine.get("fault_cause") == "refusal":
+        mine["fault"], mine["fault_cause"] = None, None
     write_train(root, state)
 
 
@@ -3339,13 +3371,27 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     # A moved file the resolution changed, staged or not: its text is neither side's.
     carried = [p for p in moved if _neither_side(root, p)]
     if stray:
-        listed = ", ".join(stray)
-        why = f"edited outside its conflicted files: {listed}"
-        plain = (
-            f"the resolution changed {listed}, outside the conflicted files: undo those edits in "
-            f"its worktree (git checkout HEAD -- <path>, or git rm --cached and delete a new "
-            f"file), then factory.py resolve "
-            f"{num} --continue, or eject {num} from the train"
+        backups = _sed_backups(root, stray, [*files, *moved])
+        edited = [p for p in stray if p not in backups]
+        whys, plains = [], []
+        if edited:
+            listed = ", ".join(edited)
+            whys.append(f"edited outside its conflicted files: {listed}")
+            plains.append(
+                f"the resolution changed {listed}, outside the conflicted files: undo those edits "
+                f"in its worktree (git checkout HEAD -- <path>, or git rm --cached and delete a "
+                f"new file)"
+            )
+        if backups:
+            listed = ", ".join(backups)
+            whys.append(f"left a sed backup of its conflicted files: {listed}")
+            plains.append(
+                f"the resolution left {listed}, the backup an in-place sed writes beside the "
+                f"file it edits: delete it in its worktree (rm -- {' '.join(backups)})"
+            )
+        why = "; ".join(whys)
+        plain = "; ".join(plains) + (
+            f", then factory.py resolve {num} --continue, or eject {num} from the train"
         )
         return _land_refused(root, folder, {}, why, plain)
     # What the landing deleted from the register stays deleted, whatever the agent kept: the
@@ -3387,6 +3433,7 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
         return _land_refused(root, folder, {}, why, plain)
     if named is not None and named[1].get("stacking"):
         _stacked_now(root, folder, named[0], named[1])
+    _train_cleared(root, folder)
     head = factory._git(root, "rev-parse", "--short", "HEAD")
     return factory.emit({"change": folder.name, "resolved": resolved, "carried": carried,
                  "state": "resolved", "dropped": dropped, "head": head})  # fmt: skip

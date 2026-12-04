@@ -26,7 +26,8 @@ repo's instructions (`CLAUDE.md`, `.claude/CLAUDE.md` or `AGENTS.md`) for its co
 
 - **Edit only the files the prompt names.** `factory.py resolve --continue` refuses a resolution
   that changed any other file, tracked or new, and names it: the train stops for the person. Leave
-  no file behind from a command you ran, either.
+  no file behind from a command you ran, either. Edit with the Edit tool, never `sed -i`: BSD `sed`
+  reads the flag after `-i` as a backup suffix and leaves `<file>-E` beside the file.
 - **A file one side deleted** (a modify/delete conflict): the prompt says which side deleted it,
   how to see what the other side changed and the text it kept, and the files the deleting commit
   added or changed. Those are the files you may edit beyond the conflict's: carry the other side's

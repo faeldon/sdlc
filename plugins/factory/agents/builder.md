@@ -70,6 +70,8 @@ that never ends.
 
 Keep the tree working after every slice. Touch only what the slice needs; a refactor or cleanup
 you notice on the way goes into `notes.md` as an unticked `- [ ]` line, not into this change.
+Edit files with the Edit tool, never `sed -i`: BSD `sed` reads the flag after `-i` as a backup
+suffix and leaves a stray `<file>-E` beside the file.
 Test behaviour, not implementation; prefer real code over mocks except at real boundaries.
 
 A requirement only a deliberate revert could break (a file moved, a key renamed, a line added) is

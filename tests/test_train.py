@@ -1030,6 +1030,78 @@ def test_a_resolution_outside_its_files_is_refused(tmp_path, capsys) -> None:
     assert _git(tree, "show", "HEAD:notes.txt") == "second's notes"
 
 
+def _failed(root: Path, name: str) -> str | None:
+    return json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"][name]["failed"]
+
+
+@needs_uv
+@pytest.mark.parametrize("suffix", ["-E", ".bak"])
+def test_a_sed_backup_is_named_and_a_resolution_that_then_finishes_goes_on(
+    tmp_path, capsys, suffix
+) -> None:
+    """279 (bugs 2026-12-04-59, -60): a resolution that leaves an in-place sed's backup of a
+    conflicted file is refused naming it as one, with deleting it as the way on; the train then
+    reads `eject`. Deleted, `resolve --continue` finishes, the change's refusal is cleared, and
+    the train's next reading goes on rather than ejecting a change whose resolution was right."""
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    tree, folder = trees[1], _folder(trees[1])
+    _resolving(tree, ["README.md"])
+    backup = tree / f"README.md{suffix}"
+    backup.write_text("second's one\ntwo\nthree\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert code == 1 and out["state"] == "refused", out
+    why = out["refusals"][0]
+    assert f"README.md{suffix}" in why and "sed backup" in why, why
+    step = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
+    assert any(f"rm -- README.md{suffix}" in p for p in step["problems"]), step
+    assert _failed(root, tree.name), "the refusal is the train's"
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("eject", tree.name), reading
+    backup.unlink()
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    assert _failed(root, tree.name) is None
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert reading["next"] != "eject" and not reading["ejected"], reading
+
+
+def _refusing_commits(root: Path, refuse: bool) -> None:
+    """A `commit-msg` hook in the scratch repo, shared by its worktrees, that refuses every
+    commit; False removes it."""
+    hook = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    hook = hook / "hooks" / "commit-msg"
+    if not refuse:
+        hook.unlink()
+        return
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\necho 'hook says no' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+
+
+@needs_uv
+def test_a_rerun_commit_that_lands_clears_the_trains_refusal(tmp_path, capsys) -> None:
+    """279: a train change whose landing commit is refused reads `eject`; once the cause is gone,
+    `land` run again makes the commit, which clears the refusal, and the train goes on."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    _begin(root, capsys, "person")
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("commit", tree.name), reading
+    _refusing_commits(root, True)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("eject", tree.name), reading
+    _refusing_commits(root, False)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _failed(root, tree.name) is None
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert reading["next"] != "eject" and not reading["ejected"], reading
+
+
 def _moving(tmp_path: Path, deletes_second: bool) -> tuple[Path, list[Path]]:
     """Two ready changes over `old.txt`: one moves it to `new.txt` (deletes it, adds the copy),
     the other edits its first line. With `deletes_second`, the second moves it (git's `UD` when it
