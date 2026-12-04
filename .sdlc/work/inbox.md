@@ -630,6 +630,7 @@ changed since the last review) and the findings it answers; run a full re-review
 touches a path no round read; and after N rounds (2 or 3), or a round that raises only Nits, lead
 the question with "commit, filing these as nits".
 Theme: ship
+Priority: high
 Origin: host
 Raised 2026-12-04.
 
@@ -646,6 +647,7 @@ builder name such a step as a person's (`- PERSON: <what, who runs it>`) rather 
 the run goes on with its rework, and land-check shows the step beside the acceptance checks, for the
 person to run or confirm at the landing.
 Theme: factory
+Priority: high
 Origin: host
 Raised 2026-12-04.
 
@@ -660,6 +662,7 @@ a direction file in the change's folder that the builder reads at the start of e
 rework, fix, mend), so words given mid-run land at the next step without a restart; and answer a
 decision the ledger already holds from the ledger, never raising it again.
 Theme: factory
+Priority: high
 Origin: host
 Raised 2026-12-04.
 
@@ -673,6 +676,7 @@ said which version was the approved one. Let a decided line carry the version ap
 reviewers flag a build that names another version. What a version is, and how a build names the one
 it used, stays the host's.
 Theme: factory
+Priority: high
 Origin: host
 Raised 2026-12-04.
 
@@ -685,6 +689,7 @@ round and the answer, and run only the reviewers its paths call for (security on
 touches a sensitive or trust-boundary path); full depth returns only when the delta needs it. The
 factory's counterpart of the idea that ship's re-review after fixes reads the fixes.
 Theme: factory
+Priority: high
 Origin: host
 Raised 2026-12-04.
 
@@ -694,6 +699,7 @@ Raised 2026-12-04.
 `minor`, and the only way to land it with `minor` was to ship by hand. Let the landing's question
 take a changed impact, as ship's "edit the message" does, recorded as the person's.
 Theme: factory
+Priority: high
 Origin: host
 Raised 2026-12-04.
 
@@ -703,6 +709,7 @@ The supervisor forgot the build's hand-back (`stage NNN test` after `done`), lea
 change at `stage: build`. Have `verdicts` return `next: handback` while a readable decision is in and
 the stage hasn't moved, so the hand-back is a step the loop names rather than one to remember.
 Theme: factory
+Priority: high
 Origin: host
 Raised 2026-12-04.
 
