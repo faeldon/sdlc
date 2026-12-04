@@ -735,3 +735,20 @@ the question with "commit, filing these as nits".
 Theme: ship
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-11] [bug] Close's commit takes another session's uncommitted edit to the inbox
+
+One session appended a seed to the main checkout's .sdlc/work/inbox.md; before its
+`inbox-commit`, another session's /sdlc:close made its Close commit, which included the
+half-filed seed, and the first session's inbox-commit then refused with "unchanged". The entry
+landed attributed to another change's Close commit (already pushed), and a half-written entry
+could land the same way. Close stages the register whole, taking whatever another session left:
+`_close_commit()` reads the working tree's register, uncommitted edits included, writes its plan
+over it and adds it. Fix: refuse or wait when the register holds uncommitted edits close didn't
+make, naming them, or apply close's own edits to HEAD's copy and commit only those hunks.
+
+Severity: high
+Paths: scripts/closing.py
+Introduced by: 134-register-never-conflicts
+Theme: robustness
+Origin: host
