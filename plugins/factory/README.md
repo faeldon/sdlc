@@ -57,7 +57,7 @@ reviewing, and deciding whether to escalate.
                 builder plans and builds, in its own session                    in order      (WAIT)
                 reviewers, in rounds, at the diff's depth                       (WAIT)
                 arbiter weighs what they ask for; builder reworks what it keeps
-                approver: READY or ESCALATE → "ready to ship"
+                approver: READY or ESCALATE → "ready to land"
 ```
 
 - **`/sdlc-factory:build NNN`**, the **supervisor** (Tier 2 at `stage: plan` or `design`, Tier 1
@@ -69,8 +69,8 @@ reviewing, and deciding whether to escalate.
   the agents, each one's model, the round limit, the permission mode the agents run in and the most
   agent runs it can take. Then the change runs unattended, except to ask you about a blocking
   decision (naming the change), and stops at `stage: test` with everything **uncommitted**, and
-  the supervisor says it's ready to ship. Ask it what's ready, and it lists every such change in
-  the order to ship them, a change after what it `depends_on`, with the others that touch the same
+  the supervisor says it's ready to land. Ask it what's ready, and it lists every such change in
+  the order to land them, a change after what it `depends_on`, with the others that touch the same
   paths. The supervisor never ships: you land them.
 - **`/sdlc-factory:decide NNN`**, on one change at `stage: test`: its open decisions and assumed
   defaults, one at a time, each with its background, the default, the alternatives the agent

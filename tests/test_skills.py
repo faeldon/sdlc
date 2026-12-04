@@ -2603,3 +2603,18 @@ def test_ship_marks_every_step() -> None:
     skill = (ROOT / "skills" / "ship" / "SKILL.md").read_text(encoding="utf-8")
     plain = [m.group(0) for m in SHIP_STEP_RE.finditer(skill) if m.group(1) == "preflight"]
     assert sum(c.split("--shipping")[0].strip().endswith("<NNN>") for c in plain) >= 2, plain
+
+
+def test_the_build_report_names_land_before_ship() -> None:
+    """258: a change the factory built lands with `/sdlc-factory:land`; build's overview and its
+    Step 4 report name it first, and `/sdlc:ship` only after it, for what land refuses."""
+    build = frontmatter.load(BY_ID["sdlc-factory:build"]).content
+    step4 = " ".join(build.split("## Step 4")[1].split("\n## ")[0].split())
+    overview = " ".join(
+        build.split("**It ends before anything is committed.**")[1].split("\n\n")[0].split()
+    )
+    report = step4.split("When the person asks what's ready")[0]
+    for name, text in (("step 4", step4), ("report", report), ("overview", overview)):
+        assert "/sdlc-factory:land" in text, name
+        first = text.index("/sdlc-factory:land")
+        assert "/sdlc:ship" not in text[:first], name

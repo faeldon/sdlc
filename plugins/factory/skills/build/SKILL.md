@@ -47,8 +47,10 @@ the person names the change it is about.
 
 **It ends before anything is committed.** Each change stays uncommitted in its worktree at
 `stage: test`, with every review and the decision in its folder, and the supervisor says it is
-ready to ship. The person ships it with `/sdlc:ship`, from that worktree, in the order they
-choose; the supervisor never does. No agent commits, pushes or merges, and a change stops if its
+ready to land. The person lands it with `/sdlc-factory:land NNN`, from the main checkout, in the
+order they choose; `/sdlc:ship`, from the change's worktree, is only for a change land refuses
+(an irreversible path with no `- RECOVER:` line in `decision.md`). The supervisor never lands or
+ships anything. No agent commits, pushes or merges, and a change stops if its
 `HEAD` moves.
 
 **Decisions that are the person's go through the supervisor.** When an agent reaches a call that
@@ -62,7 +64,7 @@ spec, the code or a round settles it marks `SETTLED`, and `decisions` ticks it `
 approver:`, its call and never the person's word; one the person can weigh from the landing's
 question it carries there (`- CONFIRM:`), left open for the landing's yes to confirm, so a READY
 needn't stop for it, unless the change touches a sensitive path or closes an issue; one it can't,
-it escalates, and with it the change. `/sdlc:ship` shows them all, and `/sdlc-factory:decide NNN`
+it escalates, and with it the change. The landing's question shows them all, and `/sdlc-factory:decide NNN`
 walks the person through what is left, one at a time.
 
 **Under the factory, the plan is accepted by approving this run.** The builder writes `plan.md` and
@@ -529,9 +531,9 @@ the next step for that change. A `problem` is a stop, reported for that change a
    uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py stage <NNN> test
    ```
 
-## Step 4 — Report it ready to ship
+## Step 4 — Report it ready to land
 
-Say `NNN-slug is ready to ship (READY|ESCALATE)`, leading with ESCALATE when that is the decision,
+Say `NNN-slug is ready to land (READY|ESCALATE)`, leading with ESCALATE when that is the decision,
 and report: the depth it ran at and why, the rounds it took, each round's gate attempts and their
 verdicts (or that no gate is configured), each round's verdicts by reviewer and
 how many changes the arbiter kept and dropped, the decision and its first reason, the decisions
@@ -544,7 +546,10 @@ to the landing, which the landing's yes confirms as shown, or `decide` takes fir
 what the run cost: the `cost` that `stage <NNN> test` printed, its `usd` total and the split
 `by_role` and `by_model`, called the API-equivalent cost Claude Code reported (on a subscription,
 where the spend went, not a bill), with `unknown` runs said when there are any. Say plainly that
-nothing is committed. Then go on with the other changes: this stops nothing.
+nothing is committed, and end by naming the next step: `/sdlc-factory:land <NNN>`, from the main
+checkout, an ESCALATE included, whose signals its one question shows; `/sdlc:ship <NNN>`, from the
+change's worktree, only for a change land refuses (an irreversible path with no `- RECOVER:` line
+in `decision.md`). Then go on with the other changes: this stops nothing.
 
 When the person asks what's ready, read it:
 
@@ -556,8 +561,9 @@ Show each change in its order, a change after what it `depends_on`, with its dec
 `cost`'s `usd` (the same API-equivalent figure) and the others it `overlaps` (changes touching
 the same paths, which ship more easily one after the other), and how to land them:
 `/sdlc-factory:land`, from the main checkout, takes them as one batch in
-this order, or `cd <worktree> && claude`, then `/sdlc:ship NNN`, one at a time. Never start either
-yourself.
+this order; only a change it refuses (its `excluded`, such as an irreversible path with no
+`- RECOVER:` line) is shipped by hand, `cd <worktree> && claude`, then `/sdlc:ship NNN`. Never
+start either yourself.
 
 ## Out of scope
 
