@@ -113,7 +113,7 @@ included), and core never calls `gh`. `sync` mirrors an open change and never cr
 interface: CONTRIBUTING.md, *Writing a tracker*; what a host sees: REFERENCE.md, *Trackers* and *The
 project doc*.
 
-**Writes before a WAIT.** Six, each a named exception to confirm-before-writing: ship's `base` and
+**Writes before a WAIT.** Seven, each a named exception to confirm-before-writing: ship's `base` and
 `resolve`, which move only the change's own branch and print the undo; the factory's `fresh`, which
 is those two, run through `sdlc.py` by its build and spec skills before the spec-writer drafts, and
 leaves the worktree as it found it on a conflict; ship's `findings.md`, which decides nothing; the
@@ -122,9 +122,14 @@ factory's `cases` (and `cases --skip`), which writes the same `Skill evals:` lin
 input file for a bug in the plugin, `UPSTREAM_INPUT` in the git common dir, which `upstream
 --render` turns into the exact body the WAIT shows, and which decides nothing and dirties no
 checkout. Its record, `UPSTREAM_RECORD`, is written only after the yes, and an upstream number never
-enters the host's issue records (`upstream_send()`). Never a stash (the stack is shared across
-worktrees), and never a merge of `main` into the branch, which close would put on `main`'s
-first-parent line, where `closed_changes()` walks. `cmd_base()`, `cmd_resolve()`.
+enters the host's issue records (`upstream_send()`). And the factory's seed path,
+`/sdlc-factory:build <register id>`, which drafts a seed's intent, a Tier 2's spec (the
+spec-writer's run) and the hashes of what its question shows in `.sdlc/reports/seeds/<id>/`, which
+ignores itself, and makes no branch, worktree, issue, commit or number until `open-seed` runs
+after the yes, refusing a draft that changed since it was shown (`cmd_seed()`,
+`cmd_open_seed()`). Never a stash (the stack is shared across worktrees), and never a merge of
+`main` into the branch, which close would put on `main`'s first-parent line, where
+`closed_changes()` walks. `cmd_base()`, `cmd_resolve()`.
 
 **Closing: `cmd_close()`,** in `scripts/closing.py` with `_main_lock()` and `_push()`. Every
 git step is one git refuses when something would be lost, and a rerun resumes where a failed
@@ -247,7 +252,7 @@ ship's marker of the step a ship by hand is at, `sdlc-ship.<NNN-slug>.json` (`SH
 written by `base`, `resolve`, `preflight`, `accept` and `findings` only with `--shipping`, removed
 by `ship`, read by `shipping_of()` for the board and `status`, and holding ship's review rounds,
 which `findings --shipping` records and `preflight --fixes` and the question read,
-`review_rounds_of()`), are the three writes made with no WAIT outside the six above, since each is
+`review_rounds_of()`), are the three writes made with no WAIT outside the seven above, since each is
 state like the main lock, not an artifact, and dirties no checkout; on a deep diff a round also
 keeps each path's content as an unreferenced blob (`hash-object -w`), which `git gc` prunes.
 `status` reads only the update cache (`update_nudge()`),

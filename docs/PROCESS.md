@@ -33,7 +33,7 @@ flowchart TD
   wfspec --> design
   plan -->|Tier 1| build
   design --> build["stage: build<br/>plan mode writes plan.md, then the code, test first"]
-  build -->|factory| fbuild["/sdlc-factory:build<br/>calls: config, start, fresh, agent, gate, verdicts, carry, decisions, stage<br/>builder, reviewers, arbiter and approver in rounds"]
+  build -->|factory| fbuild["/sdlc-factory:build<br/>calls: config, start, fresh, seed, open-seed, agent, gate, verdicts, carry, decisions, stage<br/>builder, reviewers, arbiter and approver in rounds"]
   fbuild --> wfbuild["WAIT: /sdlc-factory:build"]
   build -.->|any stage| spike["stage: spike<br/>thrown away; back to the stage it left"]
   build --> test["stage: test<br/>the gate: the host's check; the hand gate: sdlc.py gate"]

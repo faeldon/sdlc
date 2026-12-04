@@ -27,6 +27,17 @@ starts it. It starts no run: the supervisor's own WAIT does. A batch (`/sdlc:int
 groups separated by `;`) always does the same, and its report gives each change's
 `/sdlc-factory:build NNN`.
 
+Or skip `/sdlc:intent`: `/sdlc-factory:build <register id>` opens a seed and builds it behind the
+supervisor's one question. `seed` prepares a private folder for it, `.sdlc/reports/seeds/<id>/`,
+which ignores itself; the supervisor drafts the intent there, as `/sdlc:intent` would, the
+spec-writer drafts a Tier 2's spec there, and `start <id> --for build` asks one question showing
+the intent (its tier, `serves:` and `origin:`), the spec and the run. Nothing is created, filed or
+committed before the yes: then `open-seed` makes the change through `sdlc.py new` (its worktree,
+branch and issue), writes the intent and the spec draft as they were shown, with the number
+filled, and the run starts. A no removes the folder (`seed <id> --discard`) and leaves the seed in
+the register. A batch, or a repo that names a `commands.worktree_setup`, goes through
+`/sdlc:intent`.
+
 What stays deterministic, and the person's, is manual mode's:
 
 - **The stages.** `factory.py` refuses a step the change's tier and `stage:` don't allow, and
@@ -512,6 +523,24 @@ round.
                                 STEP: mend and its ROLE: while agent --task mend runs
 ```
 
+Before a seed's yes, its drafts live in the main checkout, never in a change's folder, ignored by
+git, and `open-seed` moves what the change keeps into it:
+
+```
+.sdlc/reports/seeds/<id>/
+  entry.md                      the register entry, as seed read it
+  intent.md                     the supervisor's draft intent, NNN for its number
+  decisions.md                  - [x] R<n> (person, revise): lines, the words of a revision
+  spec.md                       the spec template's scaffold, NNN kept, which the spec-writer fills
+  runs/spec-draft.md            the spec-writer's draft; moved into the change's runs/ with the
+                                change's spec.md frontmatter and its number
+  runs/spec-questions.md        its questions; runs/spec-writer.sessions and runs/costs.jsonl,
+                                its session and figures; each moved into the change as it is
+  shown                         the hashes of the drafts start showed, which open-seed checks
+  opened                        the change open-seed made, written as soon as new made it, so a
+                                rerun finishes the opening and never runs new twice
+```
+
 **What a run cost, while it runs.** Every agent run's result reports its cost and tokens, and
 `factory.py agent` keeps those figures in `runs/costs.jsonl`: numbers and names only, never a
 prompt or a reply. The hand-back to `stage: test` and `factory.py ready` give each change's total,
@@ -773,7 +802,9 @@ attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --
 through one function (`_run_check()`), the only places it runs a host's command, each holding one of `gate_jobs` slots,
 an OS lock on `sdlc-factory-gate-<k>.lock` in the git common dir that the OS frees however the gate
 ends, and that `sdlc.py gate`, the gate run by hand, takes too, through pinned copies; the change
-brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and `resolve`); each agent
+brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and `resolve`); a seed's private draft
+folder before its yes (`seed`, and `seed --discard`), and the change opened from it after
+(`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
 (`agent`, the one place it runs `claude`); an approved spec draft copied into `spec.md` byte for
 byte (`write-spec`); the screenshots a UI review reads, from `[ui]`'s own commands (`shots`, which
@@ -789,8 +820,8 @@ approver's judgement of changed checks, `agent --task land-checks`); for the eva
 (`escapes`), the slice of code to look at (`slice`), a report folder (`report-dir`) and the eval's
 scores (`score`). It never imports `sdlc.py`: installed from the marketplace, each plugin is cached
 on its own, so it reads the register and the `Close` commits' trailers with copies of `sdlc.py`'s
-parsing, pinned by tests. For `fresh`, `upgrade`, landing and autopilot (`new`, `status --json`,
-`config`) alone it runs the `sdlc.py` of its own version, beside it (`sdlc-path`: the clone's, or
+parsing, pinned by tests. For `fresh`, `upgrade`, landing, the seed path (`config`, `status
+--json`, `new` and `sync`) and autopilot (`new`, `status --json`, `config`) alone it runs the `sdlc.py` of its own version, beside it (`sdlc-path`: the clone's, or
 the cache's), so ship, base, upgrade, new and close have one implementation; another version is
 refused.
 

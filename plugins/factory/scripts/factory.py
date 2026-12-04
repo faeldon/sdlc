@@ -19,6 +19,9 @@ close keep one implementation.
 
     uv run --script factory.py config
     uv run --script factory.py start 008 --for build
+    uv run --script factory.py seed 2026-12-04-34
+    uv run --script factory.py start 2026-12-04-34 --for build
+    uv run --script factory.py open-seed 2026-12-04-34
     uv run --script factory.py fresh 008
     uv run --script factory.py decisions 008
     uv run --script factory.py ask 008 --answered D2,D3
@@ -51,6 +54,12 @@ it read, with since when and its depth (`DEPTH:`), to `runs/step.md`, which `age
 writes as it starts (`_record_mend()`),
 `agent` the reply an agent session returned (a spec draft to `runs/spec-draft.md` and its
 questions to `runs/spec-questions.md`, never to `spec.md`), and its id and figures under `runs/`.
+A seed's commands write only its private folder, `.sdlc/reports/seeds/<id>/`, before the yes:
+`seed` its `entry.md` (`--discard` removes the folder), `agent <id> --task spec` the scaffold
+`spec.md` and the spec-writer's run under `runs/`, and `start <id> --for build` the hashes of what
+it showed, `shown`; after the yes, `open-seed` runs `sdlc.py new` and `sync`, writes the change's
+`intent.md` and `runs/spec-draft.md`, moves the run's records into its folder and removes the
+seed's (261).
 The landing's commands (`land`, `land --close`, `resolve`, `gate --land`, `agent` on a landing
 task, `train --eject` and `--stop`, and `land-verdicts --record` on a stop) each write the step
 they take to `runs/land-step.md` (`_record_land()`), for the board's landing track; `land --close`
@@ -184,8 +193,9 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 
 
 HELP_ORDER = (
-    "config", "start", "fresh", "verdicts", "decisions", "ask", "carry", "defuse", "snapshot",
-    "gate", "check", "park", "shots", "write-spec", "stage", "restart", "upgrade", "move",
+    "config", "start", "seed", "open-seed", "fresh", "verdicts", "decisions", "ask", "carry",
+    "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "restart",
+    "upgrade", "move",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
     "cases", "land-fix", "ready", "escapes", "report-dir", "score", "slice", "answer", "autopilot",
 )  # fmt: skip
@@ -1409,6 +1419,32 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
     UI clause only when `[ui]` has `serve`, `shoot` and `paths`, since no UI review runs without
     all three."""
     change, restart, upgraded = start["change"], start.get("restart"), start.get("upgraded")
+    if restart:
+        archive = restart["archive"]
+        opening = (
+            f"Send {change} back to the factory: decision.md kept as {archive}, the builder "
+            f"rebuilds from round {restart['round']} with the approver's reasons"
+        )
+    elif upgraded:
+        opening = (
+            f"Write this spec and carry on {change}'s factory run as Tier 2: the builder, "
+            f"resumed, rewrites plan.md against it and builds round {upgraded['round']}"
+        )
+    elif start.get("spec"):
+        opening = (
+            f"Write this spec and run the factory on {change}: the builder plans and builds it"
+        )
+    else:
+        opening = f"Run the factory on {change}: the builder plans and builds it"
+    revise = "revise a requirement / " if upgraded or start.get("spec") else ""
+    clauses = run_clauses(start, check, sensitive)
+    return f"{opening}{clauses} (yes / {revise}change the reviewers or rounds / no)"
+
+
+def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
+    """The build gate's run clauses, from the gate to `stage: test`, as `build_question()` and
+    `seed_question()` both ask them: each starts `, `, and the last ends with the `?`."""
+    restart, upgraded = start.get("restart"), start.get("upgraded")
     more = " more" if restart or upgraded else ""
 
     def rounds(n: int) -> str:
@@ -1440,25 +1476,7 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
         f", an arbiter weighs each round's findings, the approver decides{again}, {runs}, agents "
         f"in {start['mode']}, all left uncommitted at stage: test?"
     )
-    if restart:
-        archive = restart["archive"]
-        opening = (
-            f"Send {change} back to the factory: decision.md kept as {archive}, the builder "
-            f"rebuilds from round {restart['round']} with the approver's reasons"
-        )
-    elif upgraded:
-        opening = (
-            f"Write this spec and carry on {change}'s factory run as Tier 2: the builder, "
-            f"resumed, rewrites plan.md against it and builds round {upgraded['round']}"
-        )
-    elif start.get("spec"):
-        opening = (
-            f"Write this spec and run the factory on {change}: the builder plans and builds it"
-        )
-    else:
-        opening = f"Run the factory on {change}: the builder plans and builds it"
-    revise = "revise a requirement / " if upgraded or start.get("spec") else ""
-    return f"{opening}{gate}{review}{tail} (yes / {revise}change the reviewers or rounds / no)"
+    return f"{gate}{review}{tail}"
 
 
 def build_preview(start: dict, check: str | None, spec: str | None = None) -> str:
@@ -1589,6 +1607,9 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
     arg("--for", dest="purpose", choices=sorted(STARTS), required=True),
 )
 def cli_start(root: Path, args) -> int:
+    if ENTRY_ID_RE.match(args.id):
+        # A register id: the seed form, which opens no change before the yes (261 R4).
+        return cmd_seed_start(root, args.id, args.purpose)
     return cmd_start(root, args.id, args.purpose)
 
 
@@ -5626,7 +5647,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
         "common": {"head": "rel root", "check": "script ident", "land-diff": "fork base",
                    "weigh": "ids", "weigh-no-confirm": "ids why", "weigh-bare": "ids"},
         "spec": {"draft": "", "upgraded": "round decision question answer before",
-                 "revise": "words", "recheck": "", "autopilot": "policy"},
+                 "revise": "words", "recheck": "", "autopilot": "policy", "seed": ""},
         "build": {"first": "", "restart": "before rel archive round", "restart-words": "words",
                   "upgraded": "decision answer round rel", "autopilot": "policy"},
         "fix": {"main": "round rel"},
@@ -6865,6 +6886,11 @@ def cli_agent(root: Path, args) -> int:
         return cmd_autopilot_agent(root, args.task, args.seed)
     if not args.id:
         raise UsageError(f"--task {args.task} needs the change's id")
+    if ENTRY_ID_RE.match(args.id):
+        # A seed has no change yet: only its spec-writer runs before the yes (261 R3).
+        if args.task != "spec":
+            raise UsageError(f"{args.id} is a seed, not a change: only --task spec takes one")
+        return cmd_seed_spec(root, args.id, args.revise, args.recheck)
     return cmd_agent(root, args.id, args.task, args.role, args.decision, args.revise, args.recheck)
 
 
@@ -7804,6 +7830,610 @@ def _reports(root: Path) -> Path:
     if not ignore.is_file():
         ignore.write_text("*\n", encoding="utf-8", newline="\n")
     return reports
+
+
+# ---------------------------------------------------------------- a seed built in one answer (261)
+#
+# `/sdlc-factory:build <seed id>` opens and builds a register seed behind one question. Before the
+# yes, everything is a private draft in the seed's folder under `.sdlc/reports/`, which ignores
+# itself: `seed` writes `entry.md`, the supervisor its draft `intent.md` (and `decisions.md` for a
+# revision's words), `agent <id> --task spec` the scaffold `spec.md` and the spec-writer's run
+# records under `runs/`, and `start <id> --for build` the hashes of what it showed, `shown`. No
+# branch, worktree, issue, commit or number exists until `open-seed`, after the yes, runs
+# `sdlc.py new` and moves what was shown into the change it made, then removes the folder.
+
+SEEDS = REPORTS / "seeds"
+SEED_ENTRY, SEED_SHOWN, SEED_OPENED = "entry.md", "shown", "opened"
+# What `open-seed` moves from the seed folder into the change's, as they are: the spec-writer's
+# session and figures, so the change's cost counts its run, its questions, and the revisions'
+# words, so a later `--revise` id follows on.
+SEED_MOVES = (Path("runs") / "spec-writer.sessions", COSTS, SPEC_QUESTIONS, Path("decisions.md"))
+# The line `sdlc.py new` ends with, naming the change it made, and the one naming the issue it
+# opened. `CREATED_RE` is a copy of autopilot's, pinned by a test.
+CREATED_RE = re.compile(r"^■ (\d{3,}-[a-z0-9][a-z0-9-]*) — tier")
+ISSUE_OPENED_RE = re.compile(r"^\s*opened\s+(\S+)\s*$")
+# The template's heading, `# NNN — TITLE`, as a draft keeps it, and its title. A copy of
+# autopilot's `NNN_HEADING_RE`, pinned by a test.
+NNN_HEADING_RE = re.compile(r"^# NNN\b", re.M)
+DRAFT_TITLE_RE = re.compile(r"^# NNN — (.+?)\s*$", re.M)
+# An entry's `Origin:` and `Issue:` lines, read as `/sdlc:intent` reads them.
+ORIGIN_LINE_RE = re.compile(r"^Origin:\s*(\S+)", re.M)
+ISSUE_LINE_RE = re.compile(r"^Issue:\s*(.*?)\s*$", re.M)
+ENTRY_TAG_RE = re.compile(r"^##\s*\[[^\]]+\]\s*\[([^\]]+)\]")
+SEED_INTENT = "/sdlc:intent {seed} and its `yes, for the factory`"
+
+
+def main_checkout(root: Path) -> Path:
+    """The repo's main checkout, the first git lists, from any of its checkouts."""
+    found = _all_checkouts(root)
+    return found[0] if found else root
+
+
+def seed_folder(main: Path, seed: str) -> Path:
+    """Where seed `seed`'s private drafts live until the yes: `.sdlc/reports/seeds/<id>/`."""
+    return main / SEEDS / seed
+
+
+def entry_text(main: Path, seed: str) -> str:
+    """The register entry for `seed`, its heading and its lines, from the main checkout. A copy of
+    autopilot's `seed_text()`, pinned by a test."""
+    path = main / INBOX
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    out, inside = [], False
+    for line in lines:
+        m = ENTRY_RE.match(line)
+        if m:
+            inside = m.group(1) == seed
+        elif inside and ENTRY_END_RE.match(line):
+            inside = False
+        if inside:
+            out.append(line)
+    return "\n".join(out).strip() + "\n"
+
+
+def entry_fields(text: str) -> dict:
+    """An entry's `kind` (its tag), `closes` (its `Issue:` numbers, None when a line isn't `#N`)
+    and `origin` (`host` only on `Origin: host`), read from `entry_text()`'s text."""
+    tag = ENTRY_TAG_RE.match(text)
+    closes: list[int] | None = []
+    for value in ISSUE_LINE_RE.findall(text):
+        found = [p.strip() for p in value.split(",") if p.strip()]
+        if not found or not all(re.fullmatch(r"#\d+", p) for p in found):
+            closes = None
+            break
+        closes += [int(p[1:]) for p in found if int(p[1:]) not in closes]
+    origin = ORIGIN_LINE_RE.search(text)
+    return {
+        "kind": tag.group(1) if tag else None,
+        "closes": closes,
+        "origin": "host" if origin and origin.group(1).lower() == "host" else "self",
+    }
+
+
+def template_file(main: Path, name: str) -> Path | None:
+    """The template `sdlc.py new` scaffolds `name` from: the host's override, else the plugin's
+    of this factory's own version; None when neither can be found."""
+    host = main / ".sdlc" / "templates" / name
+    if host.is_file():
+        return host
+    path, _ = sdlc_path()
+    return path.parents[1] / "templates" / name if path else None
+
+
+def _seed_items(main: Path) -> tuple[list[dict], list[str] | None, str | None]:
+    """`sdlc.py status --json`'s `next_up` items and the product doc's open outcome ids (None with
+    no product doc), or why they can't be read."""
+    code, data, said = _sdlc(["status", "--json"], main)
+    if code or data is None:
+        return [], None, f"sdlc.py status couldn't be read: {said.strip()[-300:]}"
+    items = list((data.get("next_up") or {}).get("items") or [])
+    outcomes = data.get("outcomes")
+    return items, list(outcomes) if isinstance(outcomes, list) else None, None
+
+
+def _seed_config(main: Path) -> tuple[dict, str | None]:
+    """`sdlc.py config`, or why it can't be read."""
+    code, data, said = _sdlc(["config"], main)
+    if code or data is None:
+        return {}, f"sdlc.py config couldn't be read: {said.strip()[-300:]}"
+    return data, None
+
+
+def _outcome_names(config: dict, open_ids: list[str] | None) -> list[dict] | None:
+    """Each open outcome's `id` and `name`, from `config`'s product doc; None without one."""
+    product = (config.get("docs") or {}).get("product") or {}
+    if not product.get("exists") or open_ids is None:
+        return None
+    listed = [o for o in product.get("outcomes") or [] if isinstance(o, dict)]
+    return [{"id": o.get("id"), "name": o.get("name")} for o in listed if o.get("id") in open_ids]
+
+
+def _location_refusals(root: Path, main: Path) -> list[str]:
+    """Why the seed path can't run from `root`: only from the main checkout, on the base branch,
+    where the spec is drafted on the code `new` branches the change from."""
+    if root.resolve() != main.resolve():
+        return [f"run it from the main checkout, {main.as_posix()}: the seed path drafts there"]
+    base = _base(main)
+    if base is None:
+        return ["no base branch: set [git] base in .sdlc/config.toml"]
+    if current_branch(main) != base:
+        return [f"the main checkout is on {current_branch(main)!r}, not the base branch {base}"]
+    return []
+
+
+def cmd_seed(root: Path, ident: str, discard: bool = False) -> int:
+    """Prepare seed `ident`'s private draft folder, `.sdlc/reports/seeds/<id>/`, writing only its
+    `entry.md`, and say what the skill drafts its intent from; or, with `discard`, remove that
+    folder and nothing else, refused once `open-seed` made the change. Refused, writing nothing,
+    for a batch, an id that isn't an open seed, an `Issue:` line that isn't `#N`, a checkout that
+    isn't the main one on the base branch, and a repo whose `.sdlc/work/` is ignored or that names
+    a `commands.worktree_setup`, which only `/sdlc:intent` runs. The register is never edited."""
+    main = main_checkout(root)
+    out: dict = {"seed": ident, "folder": None, "refusals": []}
+    if ";" in ident:
+        out["refusals"].append(
+            f"{ident!r} is a batch: build one seed at a time, or open the batch with "
+            + SEED_INTENT.format(seed=ident)
+        )
+        return emit(out, 1)
+    if not ENTRY_ID_RE.match(ident):
+        out["refusals"].append(f"{ident!r} isn't a register id (YYYY-MM-DD-N)")
+        return emit(out, 1)
+    folder = seed_folder(main, ident)
+    out["folder"] = folder.relative_to(main).as_posix()
+    opened = folder / SEED_OPENED
+    if discard:
+        if opened.is_file():
+            name = opened.read_text(encoding="utf-8").split()[0]
+            out["refusals"].append(
+                f"{ident} was opened as {name}: finish it with open-seed {ident}, never discard"
+            )
+            return emit(out, 1)
+        existed = folder.is_dir()
+        if existed:
+            shutil.rmtree(folder)
+        return emit({**out, "discarded": existed})
+    out["refusals"] = _location_refusals(root, main)
+    if out["refusals"]:
+        return emit(out, 1)
+    config, why = _seed_config(main)
+    items, open_ids, why_items = _seed_items(main) if not why else ([], None, None)
+    for problem in (why, why_items):
+        if problem:
+            out["refusals"].append(problem)
+    work = config.get("work") or {}
+    commands = config.get("commands") or {}
+    way = SEED_INTENT.format(seed=ident)
+    if work.get("ignored"):
+        out["refusals"].append(f".sdlc/work/ is ignored, so new refuses: {way} says how to fix it")
+    if commands.get("worktree_setup"):
+        out["refusals"].append(
+            f"commands.worktree_setup is a host command the factory never runs: open it with {way}"
+        )
+    item = next((i for i in items if i.get("id") == ident), None)
+    if not out["refusals"] and item is None:
+        hint = f"; it was opened: finish it with open-seed {ident}" if opened.is_file() else ""
+        out["refusals"].append(
+            f"{ident} isn't among status's open seeds: unknown, or an open change takes it{hint}"
+        )
+    text = entry_text(main, ident)
+    fields = entry_fields(text)
+    if item is not None and (item.get("issues") is None or fields["closes"] is None):
+        out["refusals"].append(
+            f"{ident}'s Issue: line isn't #N, so its closes: can't be written: fix the entry first"
+        )
+    if out["refusals"]:
+        return emit(out, 1)
+    _reports(main)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / SEED_ENTRY).write_text(text, encoding="utf-8", newline="\n")
+    kind = item.get("kind") or fields["kind"]
+    out.update(
+        kind=kind, title=item.get("title"), closes=fields["closes"],
+        fixes=[ident] if kind == "bug" else [], origin=fields["origin"],
+        intent_template=_intent_template(main), outcomes=_outcome_names(config, open_ids),
+        ids_from=(config.get("archive") or {}).get("ids_from"), base=_base(main),
+    )  # fmt: skip
+    return emit(out)
+
+
+@command(
+    "seed",
+    "prepare a seed's private draft folder for /sdlc-factory:build, or --discard it",
+    arg("id", help="the register id, YYYY-MM-DD-N"),
+    arg("--discard", action="store_true", help="remove the seed's draft folder, and nothing else"),
+)
+def cli_seed(root: Path, args) -> int:
+    return cmd_seed(root, args.id, args.discard)
+
+
+def _seed_draft(folder: Path) -> tuple[str | None, dict, str | None]:
+    """The seed's draft `intent.md`, its frontmatter, and its title (`# NNN — <title>`, else the
+    slug, de-hyphenated, as `new` titles a change with none); (None, {}, None) with no draft."""
+    path = folder / "intent.md"
+    if not path.is_file():
+        return None, {}, None
+    text = path.read_text(encoding="utf-8")
+    meta = frontmatter(text)
+    m = DRAFT_TITLE_RE.search(text)
+    return text, meta, m.group(1) if m else (meta.get("slug") or "").replace("-", " ")
+
+
+def seed_scaffold(main: Path, slug: str, title: str) -> str | None:
+    """The spec template as `sdlc.py`'s `render_template()` renders it for `new`, but with `NNN`
+    kept, since no number exists before the yes: the slug, today and the title filled."""
+    path = template_file(main, "spec.md")
+    if path is None or not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8")
+    stamp = date.today().isoformat()
+    return text.replace("SLUG", slug).replace("YYYY-MM-DD", stamp).replace("TITLE", title)
+
+
+def seed_spec_prompt(main: Path, folder: Path, words: str | None, recheck: bool) -> str:
+    """The seed's spec-writer prompt: a revision's or a recheck's part to the session resumed,
+    else `common.head` naming the seed folder and the main checkout, `spec.draft`, and
+    `spec.seed`, which says the change isn't opened and its scaffold's `NNN` stays."""
+    if words is not None:
+        return prompt_part("spec", "revise", words=words)
+    if recheck:
+        return prompt_part("spec", "recheck")
+    rel = folder.relative_to(main).as_posix()
+    head = prompt_part("common", "head", rel=rel, root=main)
+    return f"{head} {prompt_part('spec', 'draft')} {prompt_part('spec', 'seed')}"
+
+
+def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> int:
+    """Run the spec-writer on seed `seed`'s draft intent before any change exists, as a session in
+    the main checkout, and file its reply in the seed folder's `runs/` as `agent` files a change's
+    (`_file_draft()`). Writes only in that folder: the scaffold `spec.md` before a first draft,
+    the draft and its questions, `runs/spec-writer.sessions` and `runs/costs.jsonl`. `--revise`
+    (words from the folder's `decisions.md`) and `--recheck` resume the session. Refused, running
+    no agent, with no seed folder, no draft intent, or a draft that isn't Tier 2."""
+    main = main_checkout(root)
+    folder = seed_folder(main, seed)
+    rel = folder.relative_to(main).as_posix()
+    text, meta, title = _seed_draft(folder)
+    refusals = []
+    if not folder.is_dir():
+        refusals.append(f"no seed folder {rel}: run seed {seed} first")
+    elif text is None:
+        refusals.append(f"no draft intent.md in {rel}: draft the intent first")
+    elif meta.get("tier") != "2":
+        refusals.append(f"the draft is tier {meta.get('tier')}: only a Tier 2 has a spec")
+    if not refusals and (why := prompt_refusal("spec")):
+        refusals.append(why)
+    words = read_revision(folder, revise) if revise and not refusals else None
+    if revise and not refusals and words is None:
+        refusals.append(
+            f"{revise} isn't a `- [x] {revise} (person, revise): …` line in decisions.md"
+        )
+    sessions = folder / "runs" / "spec-writer.sessions"
+    resumed = bool(revise or recheck)
+    ids = sessions.read_text(encoding="utf-8").split() if sessions.is_file() else []
+    if resumed and not refusals and not ids:
+        refusals.append("no spec-writer session to resume: run --task spec first")
+    scaffold = None if refusals or resumed else seed_scaffold(main, meta.get("slug") or "", title)
+    if not refusals and not resumed and scaffold is None:
+        refusals.append("no spec.md template: install sdlc beside the factory")
+    if refusals:
+        return emit({"seed": seed, "refusals": refusals}, 1)
+    (folder / "runs").mkdir(parents=True, exist_ok=True)
+    if scaffold is not None:
+        (folder / "spec.md").write_text(scaffold, encoding="utf-8", newline="\n")
+    if resumed:
+        session, how = ids[-1], "--resume"
+    else:
+        session, how = str(uuid.uuid4()), "--session-id"
+        with sessions.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(session + "\n")
+    cfg, _ = load_config(main)
+    role = "spec-writer"
+    model = model_for(role, cfg, 2, "full")
+    argv = ["claude", "-p", seed_spec_prompt(main, folder, words, recheck)]
+    argv += ["--agent", f"sdlc-factory:{role}", "--model", model, "--permission-mode", cfg["mode"]]
+    argv += ["--output-format", "stream-json", "--verbose", how, session]
+    tagged = {"purpose": purpose_of("spec", role, None, 1, None, cost_rows(folder)),
+              "task": "spec", "round": None}  # fmt: skip
+    started = _utc_now()
+    code, replies, problem, figures, *_ = _claude(argv, main)
+    if figures:
+        record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
+    out = {"seed": seed, "task": "spec", "role": role, "model": model, "session": session,
+           "to": (folder / SPEC_DRAFT).relative_to(main).as_posix(), "exit": code}  # fmt: skip
+    if problem:
+        return emit({**out, "problem": problem}, 1)
+    reply = next((r for r in reversed(replies) if holds(role, r)), replies[-1])
+    return emit({**out, **_file_draft(main, folder, _placeholders(reply, main))})
+
+
+OUTCOME_ID_RE = re.compile(r"\bO\d+\b")
+
+
+def serving_clause(serves: str, outcomes: list[dict] | None) -> str | None:
+    """`/sdlc:intent`'s serving clause for a draft's `serves:` value: each outcome with its name,
+    `serving no outcome` for none, and None, no clause, without a product doc (`outcomes`)."""
+    if outcomes is None:
+        return None
+    names = {o.get("id"): o.get("name") for o in outcomes}
+    ids = list(dict.fromkeys(OUTCOME_ID_RE.findall(serves or "")))
+    if not ids:
+        return "serving no outcome"
+    return "serving " + _listed([f"{i} ({names[i]})" if names.get(i) else i for i in ids])
+
+
+def seed_question(
+    start: dict, check: str | None, sensitive: list[str], serving: str | None, origin: str,
+    ids_from: str | None,
+) -> str:  # fmt: skip
+    """The build gate's question for a seed, worded here so the skill never words its own: open
+    it as a change of its tier (`NNN` until `new` claims the number), what it serves and where it
+    came from as `/sdlc:intent` asks them, the GitHub issue a yes opens, the worktree, a Tier 2's
+    spec and its spend so far, then `build_question()`'s run clauses, unchanged. A Tier 2 offers
+    `revise a requirement` and leaves `no` to a dismissed dialog; a Tier 1 offers `no`."""
+    seed, tier, base = start["seed"], start["tier"], start["base"]
+    parts = [f"Open {seed} as Tier {tier} change NNN-{start['slug']} (NNN if still free when "
+             "created)"]  # fmt: skip
+    if serving:
+        parts.append(serving)
+    parts.append("found in a host" if origin == "host" else "found here")
+    question = ", ".join(parts)
+    if ids_from == "github":
+        question += ", opening its GitHub issue with this title and intent"
+    question += f", in a new worktree and branch off {base}"
+    if tier == 2:
+        question += ", write this spec (the spec-writer's draft run already spent)"
+    question += ", and run the factory on it: the builder plans and builds it"
+    question += run_clauses(start, check, sensitive)
+    answers = (
+        "yes / edit the intent / revise a requirement / change the tier"
+        if tier == 2
+        else "yes / edit the intent / change the tier / no"
+    )
+    return f"{question} ({answers})"
+
+
+def _frontmatter_lines(text: str) -> list[str]:
+    """The lines inside `text`'s `---` block, as written."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []
+    end = next((i for i, ln in enumerate(lines) if i and ln.strip() == "---"), len(lines))
+    return lines[1:end]
+
+
+def seed_preview(intent: str, spec: str | None, start: dict, check: str | None) -> str:
+    """The seed gate's dialog preview: the draft intent's frontmatter, `## Problem` and
+    `## Outcome`, a Tier 2's spec draft's `## Requirements`, then `build_preview()`'s run, cut to
+    `PREVIEW_LINES`; the skill shows all of it above."""
+    lines = _frontmatter_lines(intent)
+    for text, heading in (
+        (intent, "## Problem"),
+        (intent, "## Outcome"),
+        (spec, "## Requirements"),
+    ):
+        if text is not None:
+            lines += ["", heading, "", _section(text, heading).strip("\n")]
+    lines += ["", build_preview(start, check)]
+    return _preview_cut("\n".join(lines), None)
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
+    """Whether a build may start on seed `seed`'s drafts, and what it will run with, as `start`
+    says for a change: the run's fields for the draft's tier, the seed's, and the question and
+    preview the script words (`seed_question()`, `seed_preview()`). Its one write is `shown`, in
+    the seed folder: the hashes of the draft intent and a Tier 2's spec draft, which `open-seed`
+    checks before it makes the change. Refused, writing nothing, for any purpose but a build, with
+    no draft, a tier that isn't 1 or 2, no slug, a Tier 2 with no spec draft, or no base."""
+    main = main_checkout(root)
+    folder = seed_folder(main, seed)
+    cfg, warnings = load_config(main)
+    text, meta, _ = _seed_draft(folder)
+    tier = int(meta["tier"]) if meta.get("tier") in ("1", "2") else None
+    out: dict = {"seed": seed, "folder": folder.relative_to(main).as_posix(), "for": purpose,
+                 "tier": tier, "slug": meta.get("slug") or None, "spec": tier == 2}  # fmt: skip
+    out.update(**cfg, max_runs=max_runs(cfg), base=_base(main), warnings=warnings)
+    out.update(refusals=[], question=None, preview=None)
+    refusals = out["refusals"]
+    spec_draft = folder / SPEC_DRAFT
+    if purpose != "build":
+        refusals.append(f"a seed starts only a build, not a {purpose}: /sdlc-factory:build {seed}")
+    elif text is None:
+        refusals.append(f"no draft intent.md in {out['folder']}: run seed {seed}, then draft it")
+    elif tier is None or not out["slug"]:
+        refusals.append("the draft intent needs a slug and tier: 1 or 2")
+    elif tier == 2 and not spec_draft.is_file():
+        refusals.append(f"no spec draft yet: run agent {seed} --task spec first")
+    if not refusals and out["base"] is None:
+        refusals.append("no base branch: set [git] base in .sdlc/config.toml")
+    config, why = _seed_config(main) if not refusals else ({}, None)
+    _, open_ids, why_items = _seed_items(main) if not refusals and not why else ([], None, None)
+    refusals += [p for p in (why, why_items) if p]
+    if refusals:
+        return emit(out, 1)
+    out["light"] = {**cfg["light"], "reviewers": light_reviewers(cfg, tier)}
+    out["models_at"] = {
+        level: {role: model_for(role, cfg, tier, level) for role in ROLES}
+        for level in ("light", "full")
+    }
+    base = out["base"]
+    check = _base_check(main, base)
+    serving = serving_clause(meta.get("serves") or "", _outcome_names(config, open_ids))
+    ids_from = (config.get("archive") or {}).get("ids_from")
+    out["question"] = seed_question(
+        out, check, _sensitive(main, base), serving, meta.get("origin") or "self", ids_from
+    )
+    spec = spec_draft.read_text(encoding="utf-8") if tier == 2 else None
+    out["preview"] = seed_preview(text, spec, out, check)
+    shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if tier == 2 else None}
+    (folder / SEED_SHOWN).write_text(json.dumps(shown) + "\n", encoding="utf-8", newline="\n")
+    return emit(out)
+
+
+def _split_frontmatter(text: str) -> tuple[list[str], str] | None:
+    """`text`'s frontmatter block, its `---` lines included, each with its line ending, and the
+    rest, byte for byte; None when it opens with no closed block."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return None
+    end = next((i for i, ln in enumerate(lines) if i and ln.strip() == "---"), None)
+    if end is None:
+        return None
+    return lines[: end + 1], "".join(lines[end + 1 :])
+
+
+def _numbered(body: str, number: str) -> str:
+    """`body` with its first `# NNN` heading given the change's number."""
+    return NNN_HEADING_RE.sub(f"# {number}", body, count=1)
+
+
+def seeded_intent(scaffold: str, draft: str, values: dict[str, str], number: str) -> str:
+    """The change's `intent.md` from the seed's approved draft: the frontmatter `new` scaffolded,
+    kept line for line (`id:` as written, never through YAML), each of `values` set in place or
+    added before its closing `---`, then the draft's body byte for byte, its first `# NNN` heading
+    numbered. No `opened_by:`: the person's yes opened it, as autopilot's `opened_intent()` marks
+    its own."""
+    split, body = _split_frontmatter(scaffold), _split_frontmatter(draft)
+    if split is None or body is None:
+        raise ValueError("the scaffold or the draft has no frontmatter")
+    block = split[0]
+    head = block[1:-1]
+    for key, value in values.items():
+        line = f"{key}: {value}".rstrip() + "\n"
+        at = next((i for i, ln in enumerate(head) if ln.startswith(f"{key}:")), None)
+        if at is None:
+            head.append(line)
+        else:
+            head[at] = line
+    return "".join([block[0], *head, block[-1]]) + _numbered(body[1], number)
+
+
+def seeded_spec(scaffold: str, draft: str, number: str) -> str:
+    """The seed's spec draft as the change's `runs/spec-draft.md`: the change's scaffold `spec.md`
+    frontmatter, line for line, over the draft's body, its first `# NNN` heading numbered."""
+    split, body = _split_frontmatter(scaffold), _split_frontmatter(draft)
+    if split is None:
+        raise ValueError("the change's spec.md scaffold has no frontmatter")
+    rest = body[1] if body is not None else draft
+    return "".join(split[0]) + _numbered(rest, number)
+
+
+def _shown_refusals(folder: Path, seed: str, tier: str | None) -> list[str]:
+    """Why the drafts aren't the ones `start` showed: never shown, or changed since."""
+    try:
+        shown = json.loads((folder / SEED_SHOWN).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [f"nothing was shown: run start {seed} --for build and ask first"]
+    found = []
+    spec = folder / SPEC_DRAFT
+    if tier == "2" and (not spec.is_file() or shown.get("spec") != _sha(spec)):
+        found.append(f"the spec draft changed since start showed it: run start {seed} again")
+    intent = folder / "intent.md"
+    if not intent.is_file() or shown.get("intent") != _sha(intent):
+        found.append(f"the draft intent.md changed since start showed it: run start {seed} again")
+    return found
+
+
+def cmd_open_seed(root: Path, seed: str) -> int:
+    """After the person's yes, open seed `seed` as the change its drafts describe: refused,
+    running no `new`, while a draft differs from what `start` showed (`shown`) or the seed is no
+    longer open. Then `sdlc.py new` makes the change (its worktree, branch and, with GitHub
+    numbering, its issue), `opened` records its name in the seed folder at once, so a rerun after
+    a stop never runs `new` twice, and the rest follows, each step safe to repeat: the approved
+    intent written (`seeded_intent()`), a Tier 2's spec draft moved into the change's `runs/`
+    (`seeded_spec()`), the spec-writer's run records and the revisions' words moved
+    (`SEED_MOVES`), the closes recorded in the ledger, `sdlc.py sync` run (a failure reported,
+    never a refusal), and the seed folder removed last."""
+    main = main_checkout(root)
+    folder = seed_folder(main, seed)
+    out: dict = {"seed": seed, "change": None, "worktree": None, "head": None, "issue": None,
+                 "sync": None, "refusals": []}  # fmt: skip
+    if not folder.is_dir():
+        out["refusals"].append(f"no seed folder for {seed}: run seed {seed} first")
+        return emit(out, 1)
+    text, meta, title = _seed_draft(folder)
+    opened = folder / SEED_OPENED
+    if opened.is_file():
+        name, *rest = opened.read_text(encoding="utf-8").split()
+        issue = rest[0] if rest else None
+    else:
+        out["refusals"] = _shown_refusals(folder, seed, meta.get("tier"))
+        if not out["refusals"]:
+            items, _, why = _seed_items(main)
+            if why or not any(i.get("id") == seed for i in items):
+                out["refusals"].append(
+                    why or f"{seed} is no longer an open seed: another change took it, or it left "
+                    "the register"
+                )  # fmt: skip
+        if out["refusals"]:
+            return emit(out, 1)
+        argv = ["new", meta.get("slug") or "", "--tier", meta.get("tier") or "", "--title"]
+        code, _, said = _sdlc([*argv, title or "", "--worktree"], main)
+        lines = said.splitlines()
+        name = next((m.group(1) for ln in lines if (m := CREATED_RE.match(ln))), None)
+        issue = next((m.group(1) for ln in lines if (m := ISSUE_OPENED_RE.match(ln))), None)
+        if code or not name:
+            out["refusals"].append(f"sdlc.py new refused: {said.strip()[-300:]}")
+            return emit(out, 1)
+        record = name + "\n" + (f"{issue}\n" if issue else "")
+        opened.write_text(record, encoding="utf-8", newline="\n")
+    out.update(change=name, issue=issue)
+    tree = next((p for p, b in worktrees(main) if b == name), None)
+    if tree is None:
+        out["refusals"].append(f"{name} has no worktree: make it with git worktree add, then rerun")
+        return emit(out, 1)
+    change = tree / work_rel(tree) / name
+    number = name.split("-", 1)[0]
+    entry = entry_fields(
+        (folder / SEED_ENTRY).read_text(encoding="utf-8") if (folder / SEED_ENTRY).is_file() else ""
+    )
+    values = {"idea": seed, "depends_on": meta.get("depends_on", "")}
+    values.update({k: meta[k] for k in ("serves",) if k in meta})
+    values["origin"] = meta.get("origin") or entry["origin"]
+    if entry["closes"]:
+        values["closes"] = f"[{', '.join(str(n) for n in entry['closes'])}]"
+    if entry["kind"] == "bug":
+        values["fixes"] = f"[{seed}]"
+    intent = change / "intent.md"
+    if text is not None:
+        written = seeded_intent(intent.read_text(encoding="utf-8"), text, values, number)
+        intent.write_text(written, encoding="utf-8", newline="\n")
+    draft = folder / SPEC_DRAFT
+    if draft.is_file() and meta.get("tier") == "2":
+        target = change / SPEC_DRAFT
+        target.parent.mkdir(parents=True, exist_ok=True)
+        scaffold = (change / "spec.md").read_text(encoding="utf-8")
+        moved = seeded_spec(scaffold, draft.read_text(encoding="utf-8"), number)
+        target.write_text(moved, encoding="utf-8", newline="\n")
+        draft.unlink()
+    for rel in SEED_MOVES:
+        if (folder / rel).is_file():
+            (change / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(folder / rel, change / rel)
+    try:
+        record_closes(main, change)
+    except OSError as e:
+        out["refusals"].append(f"couldn't record the intent's closes: in the ledger: {e}; rerun")
+        return emit(out, 1)
+    code, data, said = _sdlc(["sync", number], main)
+    out["sync"] = data if data is not None else {"error": said.strip()[-300:] or f"exit {code}"}
+    out["synced"] = code == 0
+    out.update(worktree=str(tree), head=_git(tree, "rev-parse", "--short", "HEAD"))
+    shutil.rmtree(folder)
+    return emit(out)
+
+
+@command(
+    "open-seed",
+    "after the yes, open a seed's change from its shown drafts, through sdlc.py new",
+    arg("id", help="the register id, YYYY-MM-DD-N"),
+)
+def cli_open_seed(root: Path, args) -> int:
+    return cmd_open_seed(root, args.id)
 
 
 # ---------------------------------------------------------------- the page a change shows

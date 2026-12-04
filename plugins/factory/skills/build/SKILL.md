@@ -1,7 +1,7 @@
 ---
 name: build
-description: Add one change to the factory's supervisor, this session — the spec-writer drafts a Tier 2's spec first, and after one approval the builder plans and implements it in its own session in the change's worktree, reviewers check it in parallel rounds at a depth its diff's risk sets, an arbiter weighs what they ask for, the builder reworks what it keeps, and the approver writes a READY or ESCALATE decision — every agent in the background, so the supervisor stays free for the next change, and each ends uncommitted at stage test, ready for the person to ship. Use from the main checkout (or the change's worktree) once its intent is written, with sdlc-factory installed, as many times as there are changes to build. Not for committing or shipping (/sdlc:ship, which the person runs), not for drafting a spec alone (/sdlc-factory:spec), and never to merge or push.
-argument-hint: "[NNN — the change to add]"
+description: Add one change to the factory's supervisor, this session — the spec-writer drafts a Tier 2's spec first, and after one approval the builder plans and implements it in its own session in the change's worktree, reviewers check it in parallel rounds at a depth its diff's risk sets, an arbiter weighs what they ask for, the builder reworks what it keeps, and the approver writes a READY or ESCALATE decision — every agent in the background, so the supervisor stays free for the next change, and each ends uncommitted at stage test, ready for the person to ship. Given a register id instead of a change, it also opens that seed as a change behind the same one question, drafting the intent (and a Tier 2's spec) privately first, so nothing is created, filed or committed before the yes. Use from the main checkout (or the change's worktree) once its intent is written, with sdlc-factory installed, as many times as there are changes to build. Not for committing or shipping (/sdlc:ship, which the person runs), not for drafting a spec alone (/sdlc-factory:spec), and never to merge or push.
+argument-hint: "[NNN — the change to add, or a register id (YYYY-MM-DD-N) — the seed to open and build]"
 allowed-tools:
   - Read
   - Write
@@ -9,6 +9,8 @@ allowed-tools:
   - AskUserQuestion
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py config *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py start *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py seed *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py open-seed *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py fresh *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py decisions *)'
@@ -72,6 +74,9 @@ builds on it without a person reading it first, which plan mode would otherwise 
 start read-only `Explore` and `Plan` sub-agents of its own to read the code while it plans. That
 is the trade this layer makes, and the reviewers check the build against the plan as well as the
 spec.
+
+**Given a register id rather than a change**, skip Steps 0 and 1: *A seed — opened and built behind
+the one question*, after Step 1, says what runs before the question.
 
 ## Step 0 — The change and the run (mechanical, no confirmation needed)
 
@@ -233,6 +238,84 @@ and behaviour check must end with its `## Evidence` (each command its claims res
 ran it, which the script checks against what the session ran), or the change stops: the behaviour check runs the spec's end-to-end path, and reads `checks.md`
 without running it, which `/sdlc:ship` does under a prompt.
 
+## A seed — opened and built behind the one question
+
+**The argument's shape picks the path.** A register id (`2026-12-04-34`, as `/sdlc:status` prints
+it) is a seed: follow this section instead of Steps 0 and 1, then Step 2's question, then Step 3
+from its seed paragraph. Anything else is a change, and this section doesn't apply. A seed's path drafts
+everything privately in its folder, `.sdlc/reports/seeds/<id>/`, which ignores itself, and makes no
+worktree, branch, issue, commit or number before the yes: `open-seed` does all of that after it.
+There is no `fresh`: the spec is drafted in the main checkout, on the base branch `new` branches
+the change from.
+
+**S1. Prepare it** (mechanical, no confirmation needed):
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py config && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py seed <id>
+```
+
+`seed` writes the entry's text to `<folder>/entry.md` and gives what the intent is drafted from:
+`kind`, `title`, `closes` (the entry's `Issue:` numbers), `fixes` (the id, for a `[bug]`), `origin`
+(`host` only on `Origin: host`), `intent_template`, `outcomes` (each open outcome's `id` and `name`,
+null with no product doc), `ids_from` and `base`. **If there are refusals, show them and stop.**
+It refuses from anywhere but the main checkout on the base branch, for an id that isn't an open
+seed, an `Issue:` line that isn't `#N`, a repo whose `.sdlc/work/` is ignored or that names a
+`commands.worktree_setup` (which only `/sdlc:intent` runs), and a batch: those go through
+`/sdlc:intent <id>` and its `yes, for the factory`.
+
+**S2. Draft the intent** yourself, in this turn, as `/sdlc:intent` drafts one: read `<folder>/entry.md` and
+the code it names, the process doc's tier table (`/sdlc:intent`'s Step 2: propose the tier, and say
+why in a sentence), and, with `outcomes`, the product doc, to propose `serves:` as its Step 1 does,
+`- **Moves O<n>:**` lines included. Take in no nit unasked. `Write` it to `<folder>/intent.md`, in
+the intent template's shape (`intent_template`): frontmatter with `id: NNN`, `slug:`, `tier:`,
+`stage: plan`, `depends_on:`, `serves:` (only with a product doc), `origin:` (`seed`'s), `idea: <id>`,
+and `closes:` and `fixes:` from `seed`'s fields when they have any; then `# NNN — <title>`,
+`## Problem`, `## Outcome`, and for a Tier 1 `## Approach`, every section filled. Keep `NNN` as it
+is: the number exists only once `new` claims it.
+
+**S3. For a Tier 2, draft the spec**, in the background, and end the turn
+(`<id>: spec-writer started`):
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <id> --task spec
+```
+
+It writes the spec template's scaffold to `<folder>/spec.md` and runs the spec-writer in the main
+checkout, told the change isn't opened yet; its reply goes to `<folder>/runs/`, as Step 1 says of
+a change's. When it exits, check the draft as Step 1 does, with `--recheck` once.
+
+**S4. Ask for the run:**
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py start <id> --for build
+```
+
+`start` gives what it gives for a change (the run's reviewers, rounds, light depth, `models_at` for
+the draft's tier, `max_runs`, mode, `ui`, `base`), with `seed`, `tier`, `slug` and `spec` (true
+for a Tier 2), `question` and `preview` in the seed's form, and refusals (no draft, a Tier 2 with
+no spec draft, no base): show them and stop. Its one write is `<folder>/shown`, the hashes of the
+drafts it showed: `open-seed` refuses a draft that changed after it. Then show, naming the seed:
+the draft intent, its `serves:` and `origin:` lines each with where it came from in a comment,
+as `/sdlc:intent`'s Step 3 shows them (`serves: [O3]  # proposed from <id>: O3 (Few stops)`,
+`origin: self  # proposed from <id>` or `# inferred`); for a Tier 2 the spec draft and its
+questions; then the run, as Step 1 shows it for a change. Say that the only spend so far is the
+spec-writer's run, and that nothing exists yet but the seed folder. Then ask Step 2's question.
+
+**The seed's answers.** `edit the intent`: take the person's words, rewrite `<folder>/intent.md`,
+and for a Tier 2 also send the spec-writer the change, as a revision, with the words `the intent
+was edited: <their words>` (one more run, which the question says again); then run S4 again.
+`revise a requirement`: as Step 2 says, with the line in `<folder>/decisions.md`. `change the
+tier`: edit `tier:`, adding or removing the Approach; going to Tier 2 runs S3, going to Tier 1
+leaves the spec draft unused; then S4 again. The draft `intent.md` and `<folder>/decisions.md`
+are the only files this session writes before the yes, both in the seed folder, both deciding
+nothing. **A no** (a dismissed dialog, a typed no, or `no` on a Tier 1) removes the seed folder
+and nothing else; the seed stays in the register:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py seed <id> --discard
+```
+
 ## Step 2 — WAIT for explicit approval
 
 Ask `start`'s `question` literally, as printed; never word your own. The script words it in the
@@ -245,6 +328,14 @@ with `serve`, `shoot` and `paths`):
 
 With a spec draft, or `upgraded`, it opens by asking to write the spec and offers `revise a
 requirement` too; with a `restart`, it sends the change back and names the archive and the round.
+For a seed it opens the change first, its tier, what it serves and where it came from, the GitHub
+issue a yes opens with `ids_from: github`, the worktree, and a Tier 2's spec, then asks the same
+run:
+
+> `Open <id> as Tier <t> change NNN-<slug> (NNN if still free when created), serving <O3 (Few stops)>, found here, opening its GitHub issue with this title and intent, in a new worktree and branch off <base>, write this spec (the spec-writer's draft run already spent), and run the factory on it: the builder plans and builds it, <the run, as above> (yes / edit the intent / revise a requirement / change the tier)`
+
+A Tier 1 seed's ends `(yes / edit the intent / change the tier / no)`; a Tier 2's leaves its no to
+a dismissed dialog or a typed no. Its answers are *The seed's answers*, above.
 
 On a spec draft, a no leaves the change a Tier 2 at `stage: plan`, which `sdlc.py vet` reads as
 sound; the person comes back to it with `/sdlc-factory:build`, `/sdlc-factory:spec` or
@@ -254,8 +345,9 @@ A typed `yes, <words>` to it is a yes with the person's direction for the builde
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and `agent`'s `preview`
-then `start`'s `preview` with a spec draft, or `start`'s `preview` alone without one, each exactly
-as printed, as the `preview` of each yes option. A preview past 40 lines keeps its approving part
+then `start`'s `preview` with a spec draft, or `start`'s `preview` alone without one or for a seed
+(whose own holds the intent and the spec's Requirements), each exactly as printed, as the
+`preview` of each yes option. A preview past 40 lines keeps its approving part
 and ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no file holds them
 yet. Only a chosen `yes` (or `yes, …`), or a yes typed in Other, approves; dismissed, empty, timed
 out or refused is a no. If the tool is unavailable or refused, ask the same text, answers in
@@ -278,6 +370,24 @@ Changing the reviewers or rounds is an edit to `.sdlc/factory.toml`, and `start`
 its new `question`.
 
 ## Step 3 — Run it
+
+**For a seed, first open the change** the yes approved:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py open-seed <id>
+```
+
+It refuses, running nothing, when a draft changed after `start` showed it, or the seed is no
+longer open: show the refusal and stop. Otherwise it runs `sdlc.py new` (the worktree, the branch
+and, with GitHub numbering, the issue), writes the approved intent as the change's `intent.md`
+with its number, moves a Tier 2's spec draft into the change's `runs/` with the scaffold's
+frontmatter, and the spec-writer's run records and `decisions.md` with it, records its `closes:`,
+syncs the issue and removes the seed folder. It gives `change`, its `worktree`, `head` and the
+`issue` it opened; a failed `sync` is reported, not a stop. A stop part way is finished by running
+it again, which never runs `new` twice. From here the change is `<NNN>`, `change`'s number: carry on
+below as for a change with a spec draft (Tier 2) or without one (Tier 1), with `open-seed`'s `head`
+as every `verdicts`'s `--head`, and with the yes's words, if any, written into the change's
+`decisions.md` now.
 
 With a spec draft, copy it into `spec.md` and advance the change:
 

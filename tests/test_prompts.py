@@ -323,6 +323,9 @@ CASES: dict[str, Callable[[Case], str]] = {
     "spec-upgraded": lambda c: c.task(_state(next="spec", upgraded=UPGRADE), "spec", "spec-writer"),
     "spec-revise": _spec_revise,
     "spec-recheck": lambda c: c.task(_state(next="spec"), "spec", "spec-writer", recheck=True),
+    "spec-seed": lambda c: factory.seed_spec_prompt(
+        c.root, c.root / ".sdlc" / "reports" / "seeds" / "2026-12-04-34", None, False
+    ),
     "build": lambda c: c.task(_state(), "build", "builder"),
     "build-restart": lambda c: _restart(c, reconsider=False, words=False),
     "build-restart-reconsider": lambda c: _restart(c, reconsider=True, words=False),
