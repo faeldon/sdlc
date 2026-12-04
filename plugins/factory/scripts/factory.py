@@ -2639,6 +2639,27 @@ def _flipped(exit: int, flip: bool) -> str | None:
     return f"its last run exited {exit}" if exit else None
 
 
+FILE_READERS = ("cat", "head", "tail")
+READ_NOT_RUN = (
+    "if you read it with Read, it is no command: cite what you ran, or name the file in prose"
+)
+
+
+def _reads_a_file(command: str) -> bool:
+    """Whether `command` is one `cat`, `head`, `tail` or `sed -n` of a file, alone: the shape a
+    file read with the Read tool takes when it is cited as if it ran (278)."""
+    if len(command_parts(command)) != 1:
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if not words or (words[0] not in FILE_READERS and words[:2] != ["sed", "-n"]):
+        return False
+    operands = [w for w in words[1:] if not w.startswith("-") and not w.isdigit()]
+    return len(operands) > (words[0] == "sed")
+
+
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
     """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge,
     and the only caller of `read_evidence()`. With the reply's record there and vouched for
@@ -2650,8 +2671,10 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     resolver only where that call's exit tells the part's (`_part_exit()`); the latest of a whole
     run and a telling part run is the one judged (263). A citation led by `! `
     expects a non-zero exit of the command after it, which the builder may have run bare or
-    negated (`_expected_run()`, 255). With no record it can trust, `read_evidence()`'s rules apply
-    as before (R9). Each problem starts with the reply's path."""
+    negated (`_expected_run()`, 255). A file read never run (`_reads_a_file()`) is refused
+    in words saying a file read with the Read tool is no command (278). With no record it can
+    trust, `read_evidence()`'s rules apply as before (R9). Each problem starts with the reply's
+    path."""
     where = reply.relative_to(folder).as_posix()
     text = reply.read_text(encoding="utf-8")
     record = evidence_record(folder, reply)
@@ -2695,7 +2718,8 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             alike = [k for k in dict.fromkeys(reversed(last))
                      if k.removeprefix(NEGATED).split()[:1] == first]  # fmt: skip
             ran = f"; it ran {', '.join(f'`{k}`' for k in alike[:3])}" if alike else ""
-            problems.append(f"{where}: `{shown}`: the session never ran it{ran}")
+            read = f"; {READ_NOT_RUN}" if _reads_a_file(command) else ""
+            problems.append(f"{where}: `{shown}`: the session never ran it{ran}{read}")
         elif call["exit"] is None:
             problems.append(f"{where}: `{shown}`: its last run has no exit ({call['why']})")
         elif role not in RUNS_THE_CHANGE and (wrong := _flipped(call["exit"], flip)):

@@ -668,7 +668,7 @@ def test_a_cited_part_of_a_call_counts_as_run(tmp_path) -> None:
         assert _parted(tmp_path, cited, calls, "behaviour") == [], cited
     assert _parted(tmp_path, "cat other.md", calls, "behaviour") == [
         "reviews/round-1/behaviour.md: `cat other.md`: the session never ran it; it ran "
-        "`cat gate.md | head -12; ls build`"
+        "`cat gate.md | head -12; ls build`; " + factory.READ_NOT_RUN
     ]
     assert _parted(tmp_path, "uv run pytest -q t.py", calls, "behaviour") == [
         "reviews/round-1/behaviour.md: `uv run pytest -q t.py`: its last run has no exit (it ran "
@@ -877,3 +877,48 @@ def test_a_piped_part_says_how_to_cite_it(tmp_path) -> None:
         assert "run it unpiped, or after `set -o pipefail`" in found[0], unsure
     found = _parted(tmp_path, pytest_, [_call(f"{pytest_} && make", 1)])
     assert found[0].endswith("run it on its own, or join it with `&&`"), "no pipe, 259's words"
+
+
+# ---------------------------------------------------------------- 278: a file read, cited as run
+
+READ_WITH_READ = (
+    "if you read it with Read, it is no command: cite what you ran, or name the file in prose"
+)
+
+
+def test_a_cited_file_read_never_run_says_so(tmp_path) -> None:
+    """278: a cited `cat`, `head`, `tail` or `sed -n` of a file the session never ran is still
+    refused, and its refusal says a file read with the Read tool is no command, to cite what ran
+    or name the file in prose; any other command never run keeps 244's words, and a file read the
+    session did run still passes."""
+    gate = ".sdlc/work/NNN-slug/build/round-1.gate.md"
+    for cited in (f"cat {gate}", f"head -20 {gate}", f"tail -n 5 {gate}", f"sed -n '1,9p' {gate}"):
+        found = _parted(tmp_path, cited, [_call("git status", 0)], "behaviour")
+        assert found == [
+            f"reviews/round-1/behaviour.md: `{cited}`: the session never ran it; " + READ_WITH_READ
+        ], found
+        assert _parted(tmp_path, cited, [_call(cited, 0)], "behaviour") == [], cited
+    for other in ("uv run pytest -q t.py", "cat", "sed 's/a/b/' f.md", "cat a.md | wc -l"):
+        found = _parted(tmp_path, other, [_call("git status", 0)], "behaviour")
+        assert found == [f"reviews/round-1/behaviour.md: `{other}`: the session never ran it"], (
+            other,
+            found,
+        )
+
+
+@pytest.mark.portable
+def test_the_behaviour_brief_cites_only_what_ran_in_a_shell() -> None:
+    """278: the behaviour check's brief says, where it asks for `## Evidence` and where it names
+    the gate record, that a file read with the Read tool is no command: it is named in prose,
+    never cited as a `$ ` line."""
+    text = " ".join((AGENTS / "reviewer-behaviour.md").read_text(encoding="utf-8").split())
+    said = "cite only a command you ran in a shell"
+    assert said in text, said
+    assert (
+        "A file you read with the Read tool is no command: name it in prose, never as a `$ ` line"
+        in text
+    )
+    gate, evidence = text.index("## What you're given"), text.index("End with `## Evidence`")
+    assert text.count("Read tool is no command") == 2, "said at the gate record and at Evidence"
+    assert text.index("Read tool is no command") < text.index("## What to run"), gate
+    assert text.rindex("Read tool is no command") > evidence

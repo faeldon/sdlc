@@ -429,7 +429,7 @@ def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
             assert "exactly as you ran it" in text, path.name
     assert owing == ["builder.md", "resolver.md", "reviewer-behaviour.md"], owing
     behaviour = " ".join((FACTORY / "agents" / "reviewer-behaviour.md").read_text("utf-8").split())
-    assert "round-N.gate.md`, as you cite any command" in behaviour
+    assert "round-N.gate.md` in a shell and cite it as you ran it" in behaviour
     mend = (FACTORY / "prompts" / "mend.md").read_text(encoding="utf-8")
     assert "exactly as you ran it" in mend
 
