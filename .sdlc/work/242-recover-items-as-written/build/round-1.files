@@ -1,4 +1,0 @@
-44ab80413a5cb841bf13927fca9bbfb38cf0a9840783ebcfec21b70d6692eea8  plugins/factory/agents/approver.md
-eff74abd2512f214cb199094c4133c74e4519e33c975ffce1b8398ac00a68eaa  plugins/factory/scripts/factory.py
-4adb7d8ae49883ef94bcd65f1ae2385baddb1d5aee45297b66167aefb7521403  plugins/factory/scripts/landing.py
-809ba206931d6d02e0c2aac31c07d1ff6980df12a9c10e0285930ca2eaa46ba9  tests/test_land.py

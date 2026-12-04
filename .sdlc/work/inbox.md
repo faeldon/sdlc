@@ -610,21 +610,6 @@ Paths: plugins/factory/skills/build/SKILL.md, tests/test_skills.py
 Introduced by: 103-landing-does-what-ship-does
 Origin: host
 
-## [2026-11-23-1] [bug] Land excludes a change whose RECOVER line covers its paths with a brace list or a note after a glob
-
-`unrecovered()` (`plugins/factory/scripts/landing.py`) splits each `- RECOVER:` subject on every comma before matching it against the irreversible paths, and matches each piece as a path or a glob. A subject the approver writes in either of two natural shapes then covers nothing it names:
-
-- **A brace list:** `plugins/analyst/skills/{intent,spec,plan,build,test,status}/SKILL.md` splits into `plugins/analyst/skills/{intent`, `spec`, `plan`, … `status}/SKILL.md`, none of which matches.
-- **A glob with a note after it:** `plugins/analyst/skills/*/SKILL.md (build, intent, plan, ship, spec, status, test)` splits into `plugins/analyst/skills/*/SKILL.md (build` and single words, so the glob carries ` (build` and matches nothing.
-
-Seen in a host on 2026-11-23: two READY or answered changes (124 and 125), both reviewed at their depth with a `How to recover` for every file, were each excluded from `/sdlc-factory:land` with "decision.md proposes no How to recover for …/build/SKILL.md, …: ship it by hand", and had to go to `/sdlc:ship`. The message also lists only the first five missing paths, so it reads as if the approver skipped files it had covered.
-
-Fix: split a subject on commas outside `{…}` and `(…)`, expand a `{a,b}` brace list before matching, and drop a trailing parenthetical note from a pattern; or have the approver's instructions (`agents/approver.md`, the `- RECOVER: <path or glob>` line) forbid both shapes and require one path or plain glob per comma-separated item. Either way, a refusal should quote the `RECOVER:` subject it couldn't read, so the person sees the approver's line rather than a list of paths. Tests in the factory's landing tests should fail on both subjects above.
-
-Severity: med
-Paths: plugins/factory/scripts/landing.py, plugins/factory/agents/approver.md
-Origin: host
-
 ## [2026-12-04-1] [idea] Evidence from the agent session's transcript, not the agent's own copy of it
 
 Today a builder or behaviour check runs commands with the Bash tool, then copies each one into its
@@ -672,42 +657,6 @@ Priority: high
 Origin: host
 Raised 2026-12-04.
 
-## [2026-12-04-3] [bug] Landing keeps only the first line of a multi-line RECOVER item, so the commit's "How to recover" loses its steps
-
-`landing.py` reads each `- RECOVER:` item one line at a time (`factory.RECOVER_RE.match(line)`,
-`plugins/factory/scripts/landing.py:281`; the regex is `plugins/factory/scripts/factory.py:6150`),
-so lines indented under an item are dropped. An approver wrote one path's recovery as an item
-ending in a colon, with its steps as an indented numbered list under it:
-
-    - RECOVER: <path>: as <admin role>, typed by the person:
-      1. Revoke the two roles from every user who holds them.
-      2. Drop both roles.
-      3. Disable any test user created for the smoke pass.
-
-`land-check`'s `recover`, the landing question's preview and the commit's "How to recover:"
-(`landing.py:402`, `:488`) each carried only `<path>: as <admin role>, typed by the person:`, a
-line that promises steps and gives none. The person approved a recovery they could not read, and
-the commit, which is where a later revert looks, lost the steps. They survived only in
-decision.md, archived to the change's issue.
-
-Should: carry an item's indented lines as part of it, in `recover`, the preview and the commit;
-or have the approver write each recovery on one line and refuse an item that ends in ":" with
-indented lines under it, so it can't land half-shown.
-
-How to see it: in a change at stage test, a decision.md holding a `- RECOVER: <path>: do this:`
-item with indented `1. …` lines under it; run `factory.py land-check <NNN>` and read `recover`.
-It holds the first line only.
-
-Seen in a host on 2026-12-03, on a change whose RECOVER for an account SQL file had three
-numbered steps. Related: 2026-11-23-1 (`unrecovered()` splits the same subjects on commas); one
-fix to how RECOVER items are parsed may take both.
-
-Severity: med
-Paths: plugins/factory/scripts/landing.py, plugins/factory/scripts/factory.py
-Introduced by: 103-landing-does-what-ship-does
-Theme: landing
-Origin: host
-
 ## [2026-12-04-4] [idea] Record a hash of spec.md at the end of /sdlc:spec so hand-written specs get drift figures
 
 Left undone by 240-spec-failure-metrics, carried forward when it landed: A spec written with `/sdlc:spec` still has no drift: recording a hash of `spec.md` when design ends would give it one (the intent's resolved question names it as a possible follow-up).
@@ -729,3 +678,13 @@ Paths: plugins/factory/scripts/factory.py
 Cost: S
 Value: med
 Raised by: 241-requirements-the-factory-checks (contract)
+
+## [2026-12-04-7] [nit] brace expansion in `recover_subjects()` has no cap; a subject with many `{a,b}` groups grows exponentially; return None past a fixed count so the refusal quotes it
+
+Raised by the security review of 242-recover-items-as-written, round 1: plugins/factory/scripts/landing.py:384: brace expansion in `recover_subjects()` has no cap; a subject with many `{a,b}` groups grows exponentially; return None past a fixed count so the refusal quotes it
+
+Theme: robustness
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 242-recover-items-as-written (contract)
