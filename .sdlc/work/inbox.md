@@ -876,3 +876,9 @@ Theme: factory
 A train follows main moving under it (land.moves) by re-stacking every change and gating the tip again, but a commit that touches only .sdlc/work/inbox.md (File/Update/Retire) can't change what the gate tests. On 2026-12-04, register commits during 255's train cost it two extra gates and two landing review rounds. Treat a move whose new commits touch only the register as no move: rebase without a new gate or review.
 Theme: landing
 Raised 2026-12-04.
+
+## [2026-12-04-50] [idea] A light run's last round can rework a doc-only kept change
+
+At the light depth a run has 2 rounds, so a change the arbiter keeps in round 2 is never reworked: the run ends exhausted and the approver escalates. On 2026-12-04, 258 escalated over one README word ("ready to ship" → "ready to land"). When the last round's kept changes touch only docs, allow one small rework and a docs-only review instead of escalating.
+Theme: factory
+Raised 2026-12-04.
