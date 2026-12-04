@@ -627,12 +627,6 @@ Paths: plugins/factory/scripts/autopilot.py
 Introduced by: 216-autopilot
 Theme: factory
 
-## [2026-12-04-49] [idea] A landing train doesn't re-stack and re-gate when the base branch moved only by register commits
-
-A train follows main moving under it (land.moves) by re-stacking every change and gating the tip again, but a commit that touches only .sdlc/work/inbox.md (File/Update/Retire) can't change what the gate tests. On 2026-12-04, register commits during 255's train cost it two extra gates and two landing review rounds. Treat a move whose new commits touch only the register as no move: rebase without a new gate or review.
-Theme: landing
-Raised 2026-12-04.
-
 ## [2026-12-04-51] [idea] Sweep the remaining "ready to ship" hand-off wording to land-first (build description, factory README, decide skill, root README)
 
 Left undone by 258-build-report-names-land, carried forward when it landed: Other places still say a factory change is "ready to ship" with ship as the hand-off, left out because the intent's Approach confines the change to build's four paragraphs: the build skill's own `description` (line 3: "ready for the person to ship", "Not for committing or shipping (/sdlc:ship, which the person runs)"), `plugins/factory/README.md` line 752 (its "changes ready to ship", which names `ready`'s own help text in `factory.py`), `plugins/factory/skills/decide/SKILL.md` (line 45) and the root `README.md` (line 171).
