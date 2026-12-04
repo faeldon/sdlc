@@ -1,5 +1,0 @@
-{"step": "cases", "round": null, "seconds": 450.0, "since": "2026-12-04T03:32:40Z"}
-{"step": "ship", "round": null, "seconds": 2.0, "since": "2026-12-04T03:40:10Z"}
-{"step": "stack", "round": 1, "seconds": 1.0, "since": "2026-12-04T03:40:12Z"}
-{"step": "gate", "round": 1, "seconds": 287.0, "since": "2026-12-04T03:40:13Z"}
-{"step": "review", "round": 1, "seconds": 74.0, "since": "2026-12-04T03:45:00Z"}
