@@ -566,20 +566,6 @@ Priority: high
 Origin: host
 Raised 2026-12-04.
 
-## [2026-12-04-14] [idea] A decision approving an artifact records the version approved
-
-When a person approves an artifact a build depends on (a design, a board, a document kept outside
-the repo), the ledger records only that they approved it, not which version. A builder then built
-from a version from before the person's last two changes, and no reviewer could tell, since nothing
-said which version was the approved one. Let a decided line carry the version approved
-(`→ decided: approved @ <version>`), hand it to the builder with the decision, and have the
-reviewers flag a build that names another version. What a version is, and how a build names the one
-it used, stays the host's.
-Theme: factory
-Priority: high
-Origin: host
-Raised 2026-12-04.
-
 ## [2026-12-04-16] [idea] The landing's question lets the person change the impact
 
 `/sdlc-factory:land` stamps the approver's impact. An approver said `major`, the person judged
@@ -763,3 +749,13 @@ Theme: landing
 Left undone by 267-ship-cases-environment, carried forward when it landed: The cases' sandbox still has no working `/usr/bin/git` (xcrun's stub is refused the Command Line Tools): a case's scaffold can set neither the session's `PATH` nor the sandbox's read list, so every run depends on the session finding a git itself. Worth raising with the `plugin eval` harness, or worth a case-side remedy if it ever honours a workspace's settings `env`.
 See .sdlc/work/267-ship-cases-environment/notes.md in its commit.
 Raised 2026-12-04.
+
+## [2026-12-04-62] [nit] `_task_prompt()`'s review branch picks reviewers from `(state.get("answered") or state)["reviewers"]`.
+
+Raised by the test review of 274-decision-records-version, round 1: tests/test_prompts.py: `_task_prompt()`'s review branch picks reviewers from `(state.get("answered") or state)["reviewers"]`. The "answered" state path is never exercised in a test, so a reviewer could be told twice or not at all in that state without a test failing
+
+Theme: tests
+Paths: tests/test_prompts.py
+Cost: S
+Value: med
+Raised by: 274-decision-records-version (correctness)
