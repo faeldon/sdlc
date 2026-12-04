@@ -590,22 +590,6 @@ Cost: S
 Value: med
 Raised by: 242-recover-items-as-written (contract)
 
-## [2026-12-04-10] [idea] Ship's re-review after fixes reads the fixes, and the loop has a stopping rule
-
-On a deep diff, every fix round reruns Step 3 in full, a fresh review of the whole diff included.
-One change took five rounds: 1 Important + 4 Nit; 1 Important + 3 Nit (the Important a bug in
-round 1's own fix); 2 Nit (both in round 2's fixes); 3 Nit; 3 Nit. Each round cost a review and a
-gate. The re-review earns its keep (rounds 2 and 3 caught real bugs in fixes), but reading the
-whole diff each time keeps reaching further into the original change, and only the person's
-"commit without fixing" ends it. After a fix round, give the fresh reviewer the fix diff (what
-changed since the last review) and the findings it answers; run a full re-review only when a fix
-touches a path no round read; and after N rounds (2 or 3), or a round that raises only Nits, lead
-the question with "commit, filing these as nits".
-Theme: ship
-Priority: high
-Origin: host
-Raised 2026-12-04.
-
 ## [2026-12-04-13] [idea] A person's direction reaches a running build, and an answered decision is never raised again
 
 A person's words can't reach a build once it runs: a direction given after a restart's yes ("keep
