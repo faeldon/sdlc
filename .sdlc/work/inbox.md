@@ -673,14 +673,6 @@ See .sdlc/work/244-evidence-from-transcript/notes.md in its commit.
 Raised 2026-12-04.
 Theme: factory
 
-## [2026-12-04-26] [bug] land-fix amends an untracked stray into the change's commit
-
-Found by the review of 246-own-files-and-readable-escalations. `cmd_land_fix()`'s `--commit` passes every path `_dirty()` lists outside the change's folder to `_amend_record()` as the builder's fix, untracked files included, so a file a gate run wrote after the landing's commit is amended into it: the fault 246 closed at the commit step, by another path.
-
-Severity: med
-Paths: plugins/factory/scripts/landing.py
-Theme: factory
-
 ## [2026-12-04-27] [bug] A landing's stop record copies absolute paths into the committed change folder
 
 Found by the review of 246-own-files-and-readable-escalations. `runs/land-step.md`'s `- PROBLEM:` line holds a refused command's stderr word for word, so `sdlc.py ship`'s "ran the change's own code: <absolute path>" lands in the change's folder, which is committed with the change; `test_nothing_in_the_repo_is_forbidden` then fails the next gate until the record is removed.
@@ -779,3 +771,15 @@ Paths: tests/test_factory_loop.py
 Cost: S
 Value: med
 Raised by: 250-person-steps-at-landing (correctness)
+
+## [2026-12-04-36] [idea] Vouch land-fix's untracked list in the records ledger
+
+Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `build/land-<k>.untracked` sits in the change's folder, where the builder could edit it during its round, and the records ledger doesn't vouch for it. It guards against an accidental stray (a gate run's leftover), not a builder that rewrites the list. Vouching it (`RECORD_GLOBS`) would close that, if it's ever worth it.
+See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
+Raised 2026-12-04.
+
+## [2026-12-04-37] [idea] Have `_ship_args()` call `_untracked_outside()`
+
+Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `_ship_args()` builds the same "untracked outside the folder and `STATE_FILES`" list inline; it could call `_untracked_outside()`. Left alone: out of this change's scope, and 250 is editing nearby.
+See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
+Raised 2026-12-04.
