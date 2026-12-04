@@ -369,14 +369,21 @@ SOURCES = {"direction": "from the direction doc", "register": "suggested from th
 
 def status_read(main: Path) -> tuple[list[dict], dict, str | None]:
     """`sdlc.py status --json`'s `next_up` items and its `direction` (231 R1), through the
-    `sdlc.py` of the factory's own version, or why they can't be read."""
+    `sdlc.py` of the factory's own version, or why they can't be read. The direction carries the
+    product doc's open `outcomes` too (253): None with no product doc, or none read."""
     code, data, said = factory._sdlc(["status", "--json"], main)
     empty = {"goals": [], "milestones": [], "problems": []}
     if code or data is None:
-        return [], empty, f"sdlc.py status couldn't be read: {said.strip()[-300:]}"
+        return (
+            [],
+            {**empty, "outcomes": None},
+            f"sdlc.py status couldn't be read: {said.strip()[-300:]}",
+        )
     direction = data.get("direction") if isinstance(data.get("direction"), dict) else {}
+    outcomes = data.get("outcomes")
     return (list((data.get("next_up") or {}).get("items") or []),
-            {k: list(direction.get(k) or []) for k in empty}, None)  # fmt: skip
+            {**{k: list(direction.get(k) or []) for k in empty},
+             "outcomes": list(outcomes) if isinstance(outcomes, list) else None}, None)  # fmt: skip
 
 
 def _item_title(item: dict) -> str:
@@ -1041,17 +1048,19 @@ def seed_text(main: Path, seed: str) -> str:
 
 def open_seed(
     main: Path, state: dict, seed: str, opened: dict[str, str], issues: list[int] | None = (),
-    planned: dict | None = None,
+    planned: dict | None = None, direction: dict | None = None,
 ) -> dict:  # fmt: skip
     """Open `seed` as a change (R12): the intent-writer drafts its intent, `sdlc.py new` makes its
     worktree at the tier the draft says (never above the bounds' level), and the draft is written
-    as its `intent.md` with `idea:` and `opened_by: autopilot` stamped in by line. `opened` maps
-    the seeds opened before it in the run to their change, so a `depends_on:` naming one reads as
-    that change. `issues`, the seed's `Issue:` numbers, become its `closes:` line, as
-    `/sdlc:intent` writes it, so the landing's `issue` signal and the issue's close still hold;
-    None (a line that can't be read) holds the seed before any agent runs (D9). `planned`, the
-    planner's WAVE line for it, goes into the brief as `Planned:` after the entry (231 R10): the
-    draft's own `tier:` still decides."""
+    as its `intent.md` with `idea:`, `serves:`, `origin:` and `opened_by: autopilot` stamped in
+    by line. `opened` maps the seeds opened before it in the run to their change, so a
+    `depends_on:` naming one reads as that change. `issues`, the seed's `Issue:` numbers, become
+    its `closes:` line, as `/sdlc:intent` writes it, so the landing's `issue` signal and the
+    issue's close still hold; None (a line that can't be read) holds the seed before any agent
+    runs (D9). `planned`, the planner's WAVE line for it, goes into the brief as `Planned:` after
+    the entry (231 R10): the draft's own `tier:` still decides. `direction`, `status_read()`'s,
+    gives the open outcomes and goals its `serves:` is kept to (`intent_serves()`); its `origin:`
+    is the seed's (`seed_origin()`) and its heading gets its number (253)."""
     if issues is None:
         return {"seed": seed, "hold": "its Issue: line isn't #N, so its closes: can't be written",
                 "results": []}  # fmt: skip
@@ -1093,8 +1102,13 @@ def open_seed(
         return {"seed": seed, "hold": f"{created} has no worktree", "results": [result]}
     folder = tree / factory.work_rel(tree) / created
     intent = folder / "intent.md"
+    direction = direction or {}
+    serves = intent_serves(state.get("goal"), meta.get("serves") or "",
+                           direction.get("outcomes"), direction.get("goals") or [])  # fmt: skip
     intent.write_text(
-        opened_intent(intent.read_text(encoding="utf-8"), draft, seed, depends, list(issues)),
+        opened_intent(intent.read_text(encoding="utf-8"), draft, seed, depends, list(issues),
+                      number=created.split("-")[0], serves=serves,
+                      origin=seed_origin(main, seed)),
         encoding="utf-8", newline="\n",
     )  # fmt: skip
     head = factory._git(tree, "rev-parse", "--short", "HEAD") or ""
@@ -1110,12 +1124,52 @@ def _slug(text: str) -> str:
     return re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-"))
 
 
+# An outcome id on a goal's or the intent-writer's `serves:` line, and a goal id to read through.
+OUTCOME_ID_RE = re.compile(r"\bO\d+\b")
+GOAL_REF_RE = re.compile(r"\bG\d+\b")
+# The template's heading, `# NNN — TITLE`, as a draft keeps it: given the change's number.
+NNN_HEADING_RE = re.compile(r"^# NNN\b", re.M)
+ORIGIN_LINE_RE = re.compile(r"^Origin:\s*(\S+)", re.M)
+
+
+def seed_origin(main: Path, seed: str) -> str:
+    """The intent's `origin:` (253): `host` when the seed's register entry says `Origin: host`,
+    else `self`. Read from the register, never chosen by the intent-writer."""
+    m = ORIGIN_LINE_RE.search(seed_text(main, seed))
+    return "host" if m and m.group(1).lower() == "host" else "self"
+
+
+def intent_serves(
+    goal: dict | None, written: str, outcomes: list[str] | None, goals: list[dict]
+) -> str | None:
+    """The `serves:` value an intent autopilot opens carries (253): the run's goal's outcomes (a
+    goal id read through the direction's open `goals`), else the intent-writer's own `written`
+    ids, each kept only while the product doc holds it open (`outcomes`), else `none`, so a bad
+    pick never fails `vet`. None, no line at all, when there is no product doc (`outcomes`
+    None), where `vet` refuses one. Autopilot's call, as `opened_by: autopilot` marks it."""
+    if outcomes is None:
+        return None
+    by_goal = {g.get("id"): g.get("serves") or [] for g in goals}
+    from_goal = [
+        o
+        for ref in (goal or {}).get("serves") or []
+        for o in (by_goal.get(ref, []) if GOAL_REF_RE.fullmatch(ref) else [ref])
+    ]
+    for found in (from_goal, OUTCOME_ID_RE.findall(written or "")):
+        kept = [o for o in dict.fromkeys(found) if o in outcomes]
+        if kept:
+            return f"[{', '.join(kept)}]"
+    return "none"
+
+
 def opened_intent(
-    scaffold: str, draft: str, seed: str, depends: list[str], closes: list[int] = ()
-) -> str:
+    scaffold: str, draft: str, seed: str, depends: list[str], closes: list[int] = (), *,
+    number: str | None = None, serves: str | None = None, origin: str | None = None,
+) -> str:  # fmt: skip
     """The scaffold `new` wrote, its frontmatter kept line for line (`id:` as it is, never through
-    YAML), `idea:`, `depends_on:`, `closes:` (when the seed names issues) and
-    `opened_by: autopilot` set by line, then the draft's body."""
+    YAML), `idea:`, `depends_on:`, `closes:` (when the seed names issues), `serves:` (when there
+    is a product doc), `origin:` and `opened_by: autopilot` set by line, then the draft's body,
+    its first `# NNN` heading given the change's `number` (253)."""
     lines = scaffold.splitlines(keepends=True)
     close = next((i for i, ln in enumerate(lines) if i and ln.strip() == "---"), None)
     if not lines or lines[0].strip() != "---" or close is None:
@@ -1125,6 +1179,10 @@ def opened_intent(
               "opened_by": "autopilot"}  # fmt: skip
     if closes:
         values["closes"] = f"[{', '.join(str(n) for n in closes)}]"
+    if serves is not None:
+        values["serves"] = serves
+    if origin is not None:
+        values["origin"] = origin
     for key, value in values.items():
         line = f"{key}: {value}".rstrip() + "\n"
         at = next((i for i, ln in enumerate(head) if ln.startswith(f"{key}:")), None)
@@ -1135,6 +1193,8 @@ def opened_intent(
     body_lines = draft.splitlines(keepends=True)
     end = next((i for i, ln in enumerate(body_lines) if i and ln.strip() == "---"), None)
     body = "".join(body_lines[end + 1 :] if end is not None else body_lines)
+    if number:
+        body = NNN_HEADING_RE.sub(f"# {number}", body, count=1)
     return "".join(["---\n", *head, "---\n", "\n" if not body.startswith("\n") else "", body])
 
 
@@ -1142,13 +1202,15 @@ def open_wave(main: Path, state: dict, items: list[dict], room: int) -> dict:
     """The planner's wave, each seed in it opened in its order, the budgets read before each
     (R27): an intent opened is a call, so a spent debt opens no more."""
     planned = plan_wave(main, state, items, room)
+    # The product doc's open outcomes and the direction's goals, read once for the wave (253).
+    _, direction, _ = status_read(main) if planned["wave"] else ([], {}, None)
     opened, done = {s: m["change"] for s, m in state["seeds"].items() if m.get("change")}, []
     issues = {i.get("id"): i.get("issues", []) for i in items}
     lines = {w["seed"]: w for w in (planned.get("plan") or {}).get("wave") or []}
     for seed in planned["wave"]:
         if spent(main, state):
             break
-        got = open_seed(main, state, seed, opened, issues.get(seed, []), lines.get(seed))
+        got = open_seed(main, state, seed, opened, issues.get(seed, []), lines.get(seed), direction)
         if got.get("change"):
             opened[seed] = got["change"]
             state["calls"].append(got["call"])

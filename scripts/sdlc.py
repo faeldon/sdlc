@@ -11544,11 +11544,18 @@ def cli_status(root: Path, home: Path, args) -> int:
     if getattr(args, "json", False):
         # The factory's autopilot reads its candidates here (216 R10): `next_up()`'s items, in
         # rank order, each with its `id`, `group`, `rule`, `label`, `kind` and `theme`. Read-only.
-        # Beside them, the direction doc's open goals and milestones, a run's goal (231 R1).
+        # Beside them, the direction doc's open goals and milestones, a run's goal (231 R1), and
+        # the product doc's open outcome ids, null with no doc: the `serves:` an intent autopilot
+        # opens may name (253).
         cfg = load_config(home)[0]
         found = next_up(home, cfg, a["open"], date.fromisoformat(a["today"]))
+        product = product_doc(home, cfg)
+        outcomes = None if product is None else [
+            i["id"] for i in product["items"] if i["status"] == "open"
+        ]  # fmt: skip
         print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"]},
-                          "direction": direction_open(home, cfg)}))  # fmt: skip
+                          "direction": direction_open(home, cfg),
+                          "outcomes": outcomes}))  # fmt: skip
         return 0
     a["ready"] = ready_to_close(root) + held_by_rebase(home)
     # Unconfigured, status shows only a count, so the intents behind it aren't read.

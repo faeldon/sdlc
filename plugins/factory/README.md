@@ -631,7 +631,9 @@ subprocess of `factory.py`: `verdicts`' next step, through the same commands the
 `Close` commit, a Tier 2's spec drafted and copied (`write-spec --by autopilot`); asks the planner
 for the next wave's plan while there is room (`agent --task wave`, its reply checked by the script)
 and the intent-writer for each seed's intent (`agent --task intent --seed`, its brief carrying the
-plan's tier and reason), opened by `sdlc.py new` with `idea:` and `opened_by: autopilot`; and
+plan's tier and reason), opened by `sdlc.py new` with `idea:`, `serves:` (the goal's open
+outcomes, else the writer's, else `none`), the seed's `origin:`, its number in the heading and
+`opened_by: autopilot`; and
 lands what is ready as a train (`land-check`, `train --begin --by autopilot`, `train --run`),
 waiting up to `wait` minutes for a change nearly ready when landing them together saves a run.
 

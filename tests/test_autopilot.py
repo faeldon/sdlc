@@ -635,6 +635,7 @@ class Steps:
         self.hooks: dict = {}
         self.briefs: list[str] = []
         self.items = SEEDS
+        self.outcomes: list[str] | None = None
         monkeypatch.setattr(ap, "run_step", self)
         monkeypatch.setattr(factory, "_sdlc", self.sdlc)
         monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
@@ -645,7 +646,7 @@ class Steps:
         if args[0] == "config":
             return 0, DOCS, ""
         if args[:2] == ["status", "--json"]:
-            return 0, {"next_up": {"items": self.items}}, ""
+            return 0, {"next_up": {"items": self.items}, "outcomes": self.outcomes}, ""
         if args[0] == "preflight":
             return 0, {"checks": {"checks": []}}, ""
         if args[0] == "new":
@@ -854,6 +855,89 @@ def test_opened_intent_says_autopilot_opened_it(tmp_path, capsys, monkeypatch) -
     assert any("opened_by:" in e for e in sdlc.load_change(bad, folder.parents[2])["errors"])
     record = (folder / "runs" / "autopilot.md").read_text(encoding="utf-8")
     assert f"opened from seed {S1}" in record and "held:" in record
+
+
+SCAFFOLD = (
+    "---\nid: 007\nslug: keep-drafts\ntier: 1\nstage: plan\nidea:\ndepends_on:\n---\n\n"
+    "# 007 — TITLE\n"
+)
+
+
+def test_opened_intent_stamps_serves_origin_and_number() -> None:
+    """253: `opened_intent()` sets `serves:` and `origin:` by line beside `idea:`, `id:` kept as
+    written, and gives the body's `# NNN` heading the change's number; a `serves` of None (no
+    product doc) writes no line, since `vet` refuses one there."""
+    draft = (
+        "---\nslug: keep-drafts\ntier: 1\nserves: [O9]\n---\n\n# NNN — Keep drafts\n\n"
+        "## Problem\n\nNo NNN here is touched.\n\n# NNN — a later heading\n"
+    )
+    text = ap.opened_intent(SCAFFOLD, draft, S1, [], number="007", serves="[O1, O3]",
+                            origin="host")  # fmt: skip
+    head, body = text.split("---")[1], text.split("---", 2)[2]
+    assert re.search(r"^id: 007$", head, re.M), head
+    assert re.search(r"^serves: \[O1, O3\]$", head, re.M), head
+    assert re.search(r"^origin: host$", head, re.M), head
+    assert re.search(rf"^idea: {S1}$", head, re.M), head
+    assert "serves: [O9]" not in text, "the writer's line is the script's to choose"
+    assert body.lstrip().startswith("# 007 — Keep drafts\n"), body
+    assert "No NNN here is touched." in body and "# NNN — a later heading" in body
+    bare = ap.opened_intent(SCAFFOLD, draft, S1, [], number="007", serves=None, origin="self")
+    assert "serves:" not in bare.split("---")[1] and "origin: self" in bare
+
+
+def test_intent_serves_prefers_the_goal_then_the_writer() -> None:
+    """253: the goal's outcomes when it has open ones (a goal id read through the direction's
+    goals), else the writer's own ids the product doc holds open, else `none`; nothing at all
+    with no product doc."""
+    goals = [{"id": "G1", "serves": ["O1", "O2"]}]
+    assert ap.intent_serves({"serves": ["O3"]}, "[O1]", ["O1", "O3"], goals) == "[O3]"
+    assert ap.intent_serves({"serves": ["G1", "O3"]}, "", ["O1", "O3"], goals) == "[O1, O3]"
+    assert ap.intent_serves({"serves": ["O2"]}, "[O1, O7]", ["O1", "O3"], goals) == "[O1]"
+    assert ap.intent_serves(None, "O3, O1", ["O1", "O3"], goals) == "[O3, O1]"
+    assert ap.intent_serves({"serves": []}, "none", ["O1"], goals) == "none"
+    assert ap.intent_serves(None, "[O2]", ["O1"], goals) == "none", "never a struck outcome"
+    assert ap.intent_serves({"serves": ["O1"]}, "[O1]", None, goals) is None
+
+
+def test_seed_origin_reads_the_register(tmp_path) -> None:
+    """253: `origin:` is the seed's `Origin: host` line, never the writer's choice; else `self`."""
+    root = tmp_path
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(
+        f"# Inbox\n\n## [{S1}] [bug] Lost\n\nLost it.\n\nOrigin: host\n\n"
+        f"## [{S2}] [idea] Kept\n\nOrigin: self\n\n## [{S3}] [idea] Plain\n\nPlain.\n",
+        encoding="utf-8",
+    )
+    assert [ap.seed_origin(root, s) for s in (S1, S2, S3)] == ["host", "self", "self"]
+
+
+def test_an_opened_intent_passes_vet_with_a_product_doc(tmp_path, capsys, monkeypatch) -> None:
+    """253: in a repo with a product doc, the intent autopilot files carries `serves:` (the
+    writer's pick kept to the open outcomes), `origin: host` from the seed's `Origin: host` line
+    and its number in the heading, and `vet` finds nothing wrong with it as soon as it is filed,
+    so the change shows as building, not as needing the person."""
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "PRODUCT.md").write_text(PRODUCT, encoding="utf-8")
+    inbox = root / ".sdlc" / "work" / "inbox.md"
+    inbox.write_text(REGISTER.replace("Keep them.\n", "Keep them.\n\nOrigin: host\n"), "utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "product")
+    draft = _draft("keep-drafts").replace("tier: 1\n", "tier: 1\nserves: [O3, O2]\n")
+    draft = draft.replace("# keep-drafts\n", "# NNN — Keep drafts\n")
+    steps = Steps(root, monkeypatch, {S1: draft}, [[S1], []], {"keep-drafts": ["stop"]})
+    steps.outcomes = ["O1", "O3"]
+    _begin(root, capsys)
+    _loop(root, capsys)
+    (name,) = ap.read_state(root)["changes"]
+    folder = root / ".claude" / "worktrees" / name / ".sdlc" / "work" / name
+    text = (folder / "intent.md").read_text(encoding="utf-8")
+    head = text.split("---")[1]
+    assert re.search(r"^serves: \[O3\]$", head, re.M), head
+    assert re.search(r"^origin: host$", head, re.M), head
+    assert "\n# 001 — Keep drafts\n" in text and "NNN" not in text, text
+    rec = sdlc.load_change(folder, folder.parents[2])
+    assert rec["serves"] == ["O3"] and rec["origin"] == "host", rec
+    assert not rec["errors"], rec["errors"]
 
 
 def test_a_seed_with_an_issue_is_opened_with_closes(tmp_path, capsys, monkeypatch) -> None:
@@ -1797,6 +1881,36 @@ def test_goals_come_from_the_real_status_json(tmp_path) -> None:
     assert direction["problems"] == []
     items, why = ap.status_items(root)
     assert why is None and items, "next_up is still read"
+
+
+PRODUCT = """# Product
+
+> The doc.
+
+## Outcomes
+
+- O1. **Kept.** No draft is lost
+- ~~O2. **Synced.** Drafts sync~~ Dropped: not wanted
+- O3. **Small.** Logs stay small
+"""
+
+
+@needs_uv
+def test_status_json_gives_the_open_outcomes(tmp_path) -> None:
+    """253: `status --json` gives `outcomes`, the product doc's open outcome ids in its order,
+    never a struck one, so autopilot stamps only a `serves:` that `vet` accepts; `null` with no
+    product doc, where `vet` refuses any `serves:` line."""
+    root = _repo(tmp_path)
+    code, data, said = factory._sdlc(["status", "--json"], root)
+    assert code == 0, said
+    assert data["outcomes"] is None
+    (root / ".sdlc" / "PRODUCT.md").write_text(PRODUCT, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "product")
+    code, data, said = factory._sdlc(["status", "--json"], root)
+    assert code == 0, said
+    assert data["outcomes"] == ["O1", "O3"]
+    assert ap.status_read(root)[1]["outcomes"] == ["O1", "O3"]
 
 
 GOAL_ITEMS = [
