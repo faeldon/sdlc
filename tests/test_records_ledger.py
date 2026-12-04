@@ -33,10 +33,13 @@ def _ledger(root: Path) -> Path:
 
 
 def _rows(root: Path) -> list[dict]:
+    """The ledger's rows but for evidence records, which `_build_report()` writes for its report
+    (280): what these tests count is the gate's."""
     path = _ledger(root)
     if not path.is_file():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return [row for row in rows if not row["record"].endswith(".evidence.md")]
 
 
 def _digest(path: Path) -> str:

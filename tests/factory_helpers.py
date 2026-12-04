@@ -91,6 +91,8 @@ def _review(root: Path, n: int, role: str, verdict: str, *changes: str) -> None:
     tail = EVIDENCE if role == "behaviour" else ""
     text = f"{verdict}\n{body}\n## Notes\n\nFine.\n{tail}"
     (folder / f"{role}.md").write_text(text, encoding="utf-8")
+    if role == "behaviour":
+        _recorded(folder / f"{role}.md")
 
 
 # What a builder report and a behaviour check end with: each command, its output's tail, its exit.
@@ -103,6 +105,39 @@ def _build_report(root: Path, n: int, *lines: str) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     text = "Built slice 1.\n" + "".join(lines) + EVIDENCE
     (folder / f"round-{n}.md").write_text(text, encoding="utf-8")
+    _recorded(folder / f"round-{n}.md")
+
+
+def said_calls(text: str) -> list[dict]:
+    """The calls a reply's `## Evidence` says its session ran: each `$ ` line, with the `exit:`
+    typed after it before the next one (0 when none). What a test's stand-in session ran, given
+    to `agent` as its stream's calls or written as the reply's record (`_recorded()`)."""
+    lines = text.splitlines()
+    if "## Evidence" not in [line.strip() for line in lines]:
+        return []
+    calls: list[dict] = []
+    for line in lines[[line.strip() for line in lines].index("## Evidence") + 1 :]:
+        if line.lstrip().startswith("$ "):
+            calls.append({"command": line.strip()[2:], "exit": 0, "why": None, "output": ""})
+        elif calls and (m := factory.EXIT_RE.match(line)):
+            calls[-1]["exit"] = int(m.group(1))
+    return calls
+
+
+def _recorded(reply: Path, text: str | None = None) -> None:
+    """A vouched evidence record for the reply at `reply`, in a change's folder, written by
+    `write_evidence_record()` from the calls the reply says it ran (`said_calls()`), as `agent`
+    writes one from a real session: a reply filed by hand is judged on its record, since 280
+    judges no reply without one. A reply that owes no record is left as it is."""
+    folder = next(p for p in reply.parents if p.parent.name == "work")
+    record = factory.evidence_record(folder, reply)
+    if record is None:
+        return
+    root = folder.parents[2]
+    if record.is_file():
+        record.unlink()
+    text = reply.read_text(encoding="utf-8") if text is None else text
+    factory.write_evidence_record(root, folder, reply, "s-test", "build", said_calls(text))
 
 
 def _verified(root: Path, n: int, kept: list[str] = (), dropped: list[str] = ()) -> None:
@@ -387,7 +422,8 @@ def _answered_round(root: Path, capsys, monkeypatch, *paths: str) -> Path:
         for p in paths:
             (root / p).parent.mkdir(parents=True, exist_ok=True)
             (root / p).write_text("answered\n", encoding="utf-8")
-        return 0, ["Answered it.\n" + EVIDENCE], None, None
+        reply = "Answered it.\n" + EVIDENCE
+        return 0, [reply], None, None, said_calls(reply)
 
     monkeypatch.setattr(factory, "_claude", session)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")

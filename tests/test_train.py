@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import pytest
+from factory_helpers import _recorded, said_calls
 from train_driver import DRIVER_STEPS, asked, drive_train, fake_claude, verdict, verified
 from uv_run import uv_script
 
@@ -364,6 +365,7 @@ def _ready(
     (folder / "reviews" / "round-1").mkdir(parents=True)
     for role in REVIEWED:
         (folder / "reviews" / "round-1" / f"{role}.md").write_text(verdict(factory, role), "utf-8")
+        _recorded(folder / "reviews" / "round-1" / f"{role}.md")
     return tree
 
 
@@ -457,6 +459,7 @@ def _keeping(name: str):
         text = verdict(factory, role, "CHANGES", ("bb.txt:1: say more",)) if asks else None
         text = text or verdict(factory, role)
         (folder / "reviews" / f"land-{n}" / f"{role}.md").write_text(text, encoding="utf-8")
+        _recorded(folder / "reviews" / f"land-{n}" / f"{role}.md")
 
     def arbitrate(folder: Path, found: dict) -> None:
         verified(factory, folder, found["round"], kept=asked(found))
@@ -859,9 +862,11 @@ def test_a_reply_still_unreadable_after_its_mend_ejects_only_that_change(tmp_pat
     def review(folder: Path, n: int, role: str) -> None:
         text = unreadable if folder.name == trees[1].name else verdict(factory, role)
         (folder / "reviews" / f"land-{n}" / f"{role}.md").write_text(text, encoding="utf-8")
+        _recorded(folder / "reviews" / f"land-{n}" / f"{role}.md")
 
     def mend(folder: Path, n: int, role: str) -> None:
         (folder / "reviews" / f"land-{n}" / f"{role}.md").write_text(unreadable, encoding="utf-8")
+        _recorded(folder / "reviews" / f"land-{n}" / f"{role}.md")
 
     readings = drive_train(factory, root, capsys, review=review, mend=mend)
     last = readings[-1]
@@ -956,7 +961,8 @@ def test_a_train_conflict_goes_to_the_resolver_with_every_change(tmp_path, capsy
         calls.append(argv)
         _resolving(trees[1], ["README.md"])
         figures = {"usd": 0.25, "duration_ms": 900, "turns": 2}
-        return 0, "Kept both lines.\n\n## Evidence\n\n$ true\nexit: 0\n", None, figures
+        reply = "Kept both lines.\n\n## Evidence\n\n$ true\nexit: 0\n"
+        return 0, reply, None, figures, said_calls(reply)
 
     monkeypatch.setattr(factory, "_claude", fake)
     runs = folder / "runs"
@@ -2486,6 +2492,7 @@ def _killed_at_its_gate(tmp_path: Path, capsys, popen: dict, kill) -> None:
     for tree in trees:
         for land in (_folder(tree) / "reviews").glob("land-*"):
             (land / "behaviour.md").write_text(verdict(factory, "behaviour"), encoding="utf-8")
+            _recorded(land / "behaviour.md")
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
     names = [t.name for t in trees]

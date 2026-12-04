@@ -161,7 +161,6 @@ def test_the_gate_records_no_temp_path_or_user_name(tmp_path, capsys, monkeypatc
     assert "    drafter said hi" in record
     for path in {str(temp), str(temp.resolve()), "pytest-of-drafter"}:
         assert path not in record, path
-    assert factory.is_read("ls <tmp>/pytest-of-<user>/x")
 
 
 def _forbidden_shapes() -> re.Pattern:

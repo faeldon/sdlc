@@ -16,6 +16,8 @@ import json
 import os
 from pathlib import Path
 
+from factory_helpers import _recorded
+
 # Every `next` a reading names that the driver takes, `done` and `stop` included.
 DRIVER_STEPS = frozenset(
     {"commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
@@ -158,6 +160,7 @@ def drive_train(
                 else:
                     reply = folder / "reviews" / f"land-{n}" / f"{role}.md"
                     reply.write_text(verdict(factory, role), encoding="utf-8")
+                    _recorded(reply)
         elif nxt == "arbitrate":
             if arbitrate is not None:
                 arbitrate(folder, out["verdict"])
@@ -171,6 +174,7 @@ def drive_train(
                 else:
                     reply = folder / "reviews" / f"land-{n}" / f"{role}.md"
                     reply.write_text(verdict(factory, role), encoding="utf-8")
+                    _recorded(reply)
                 with (folder / factory.MENDED).open("a", encoding="utf-8") as f:
                     f.write(f"{role} land-{n}\n")
         elif nxt == "reask":

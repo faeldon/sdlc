@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from factory_helpers import _recorded, said_calls
 from train_driver import drive_train
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -213,6 +214,7 @@ def _ready(
             (folder / "reviews" / "round-1" / f"{role}.md").write_text(
                 _verdict(role), encoding="utf-8"
             )
+            _recorded(folder / "reviews" / "round-1" / f"{role}.md")
     return tree
 
 
@@ -272,6 +274,7 @@ def test_a_batch_lands_in_order_and_a_conflict_is_resolved_reviewed_and_closed(
     for role in REVIEWED:
         evidence = "\n\n## Evidence\n$ true\nexit: 0\n" if role == "behaviour" else "\n"
         (reviews / f"{role}.md").write_text(f"VERDICT: PASS{evidence}", encoding="utf-8")
+        _recorded(reviews / f"{role}.md")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, second, "002")
     assert out["next"] == "pass", out
     signals, _ = factory.landing.land_signals(
@@ -1792,16 +1795,19 @@ def test_a_landing_resolution_counts_until_its_review_passes(tmp_path, capsys) -
     assert len(roles) > 1, roles
     for role in roles[1:]:
         (reviews / f"{role}.md").write_text(_verdict(role), encoding="utf-8")
+        _recorded(reviews / f"{role}.md")
     assert asks(), f"while {roles[0]} is missing"
     (reviews / f"{roles[0]}.md").write_text(
         _verdict(roles[0], "CHANGES", ("README.md:1: keep both",)), encoding="utf-8"
     )
+    _recorded(reviews / f"{roles[0]}.md")
     (reviews / "verified.md").write_text(
         f"- KEPT: {roles[0]}: README.md:1: keep both\n", encoding="utf-8"
     )
     assert asks(), "with a change the arbiter kept"
     (reviews / "verified.md").unlink()
     (reviews / f"{roles[0]}.md").write_text(_verdict(roles[0]), encoding="utf-8")
+    _recorded(reviews / f"{roles[0]}.md")
     assert not asks(), "every reviewer at the run's depth passed it"
     assert factory.landing._amend_record(tree, folder) is None
     assert not asks(), "the landing's own record moved HEAD: the pass still stands"
@@ -1841,6 +1847,7 @@ def test_a_resolution_the_build_reviewed_is_no_signal_and_one_after_it_is(tmp_pa
     (folder / "reviews" / "round-1").mkdir(parents=True)
     for role in roles:
         (folder / "reviews" / "round-1" / f"{role}.md").write_text(_verdict(role), encoding="utf-8")
+        _recorded(folder / "reviews" / "round-1" / f"{role}.md")
     assert asked() == [], "the round's reviewers read the resolution as it stands"
     (tree / "README.md").write_text("rebuilt's one, edited after\ntwo\nthree\n", encoding="utf-8")
     assert asked() == [f"{said}: README.md"], "edited after the round's snapshot"
@@ -1866,6 +1873,7 @@ def test_an_auto_landing_never_closes_over_a_resolution_no_review_passed(tmp_pat
     cfg = factory.load_config(tree)[0]
     for role in factory.landing.land_verdict(tree, folder, cfg, 1)["missing"]:
         (reviews / f"{role}.md").write_text(_verdict(role), encoding="utf-8")
+        _recorded(reviews / f"{role}.md")
     code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
     assert code == 0 and "merge" in out["done"], out
 
@@ -2945,61 +2953,10 @@ def test_resolve_onto_the_base_outside_a_train(tmp_path, capsys) -> None:
     assert not list((_folder(tree) / "reviews").glob("land-*")), "no landing round opened"
 
 
-# A command that is not a read, with its output and no exit: 123 moved it off `head`, which a
-# read showing its output now passes, so 109's tests still test a real missing exit.
+# A landing behaviour check filed with no evidence record (280), and one whose record shows its
+# command run (`_recorded()`).
 NO_EXIT = "VERDICT: PASS\n\nIt reopens.\n\n## Evidence\n\n$ uv run pytest -q\n3 passed\n"
 PASSED = "VERDICT: PASS\n\nIt reopens.\n\n## Evidence\n\n$ head -5 intent.md\n---\nexit: 0\n"
-
-
-@pytest.mark.portable
-def test_no_exit_is_not_a_read() -> None:
-    """123 R7: `NO_EXIT` keeps 109's landing tests on a real missing exit; were it a read again,
-    they would pass for the wrong reason."""
-    assert factory.read_evidence(NO_EXIT, "r") == ["r: `uv run pytest -q` has no `exit:` line"]
-
-
-# 119-ui-review-folders' two landing behaviour replies, as bug 2026-11-17-90 quotes their commands,
-# rebuilt with the elided arguments filled in: every command a read, its output shown, no exit.
-W119 = ".sdlc/work/119-ui-review-folders"
-CHAIN_119 = (
-    f'grep -n "^VERDICT" {W119}/build/round-1.gate.md ; '
-    f'grep -n "^VERDICT" {W119}/build/land-1.gate.md ; '
-    f"cmp {W119}/build/round-1.gate.md {W119}/build/land-1.gate.md"
-)
-REPLY_119 = f"""VERDICT: PASS
-
-The landing gate's verdict matches the build's; nothing the rebase touched changed the result.
-
-## Evidence
-
-$ {CHAIN_119}
-1:VERDICT: PASS
-1:VERDICT: PASS
-"""
-MENDED_119 = f"""VERDICT: PASS
-
-The plan still says what was built.
-
-## Evidence
-
-$ cat {W119}/plan.md
-# 119 — Review folders in the UI · plan
-
-## Files to change
-"""
-
-
-@needs_uv
-def test_119s_landing_replies_pass(tmp_path, capsys) -> None:
-    """123 R5: 119's landing replies, a chain of reads and the mend's `cat`, each showing its output
-    and no `exit:`, pass: the landing is neither mended nor stopped for the missing exits."""
-    root, tree = _landing(tmp_path, capsys)
-    reply = _folder(tree) / "reviews" / "land-1" / "behaviour.md"
-    for text in (REPLY_119, MENDED_119):
-        reply.write_text(text, encoding="utf-8")
-        code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
-        assert out["next"] not in ("mend", "stop"), out
-        assert not any("exit:" in p for p in out.get("problems", [])), out
 
 
 def _landing(tmp_path: Path, capsys, config: str | None = None) -> tuple[Path, Path]:
@@ -3018,14 +2975,17 @@ def _landing(tmp_path: Path, capsys, config: str | None = None) -> tuple[Path, P
     return root, tree
 
 
-def _replies(monkeypatch, reply: str, figures: dict | None = None) -> list[list[str]]:
-    """A stand-in for `claude -p` that replies `reply`, reporting `figures`; the argv of each
-    call, in order."""
+def _replies(
+    monkeypatch, reply: str, figures: dict | None = None, ran: str | None = None
+) -> list[list[str]]:
+    """A stand-in for `claude -p` that replies `reply`, reporting `figures`, its session's stream
+    the calls `ran` says it ran (`reply`'s own when None, `said_calls()`); the argv of each call,
+    in order."""
     calls: list[list[str]] = []
 
     def fake(argv: list[str], cwd: Path):
         calls.append(argv)
-        return 0, [reply], None, figures
+        return 0, [reply], None, figures, said_calls(reply if ran is None else ran)
 
     monkeypatch.setattr(factory, "_claude", fake)
     return calls
@@ -3080,13 +3040,14 @@ def test_a_landing_review_with_no_fork_point_is_refused(tmp_path, capsys, monkey
 
 @needs_uv
 def test_a_landing_review_missing_an_exit_is_mended_not_stopped(tmp_path, capsys) -> None:
-    """109 R1: a landing behaviour check whose read has no `exit:` is a mend, not a stop."""
+    """109 R1: a landing behaviour check with no evidence record (280) is a mend, not a stop."""
     root, tree = _landing(tmp_path, capsys)
     reviews = _folder(tree) / "reviews" / "land-1"
     (reviews / "behaviour.md").write_text(NO_EXIT, encoding="utf-8")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
     (reviews / "behaviour.md").write_text("VERDICT: PASS\n\nIt reopens.\n", encoding="utf-8")
+    _recorded(reviews / "behaviour.md")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), "no section at all"
 
@@ -3098,19 +3059,22 @@ def test_a_landing_verdict_that_disagrees_is_mended(tmp_path, capsys) -> None:
     root, tree = _landing(tmp_path, capsys)
     reviews = _folder(tree) / "reviews" / "land-1"
     (reviews / "behaviour.md").write_text("I ran it.\n\n" + PASSED, encoding="utf-8")
+    _recorded(reviews / "behaviour.md")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert out["next"] == "pass" and not out["problems"], out
     (reviews / "behaviour.md").write_text("I ran it.\nVERDICT: CHANGES\n" + PASSED, "utf-8")
+    _recorded(reviews / "behaviour.md")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
     (reviews / "behaviour.md").write_text("I couldn't run it.\n", encoding="utf-8")
+    _recorded(reviews / "behaviour.md")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert out["next"] == "stop", "no verdict anywhere: nothing to put first"
 
 
 @needs_uv
 def test_a_landing_stops_for_cause_even_beside_a_mendable_problem(tmp_path, capsys) -> None:
-    """109 R6: a red landing gate beside a missing exit stops the landing; a mend can't move it."""
+    """109 R6: a red landing gate beside a missing record stops the landing: no mend moves it."""
     config = '[commands]\ncheck = "test ! -f broken.txt"\n'
     root, tree = _landing(tmp_path, capsys, config)
     (tree / "broken.txt").write_text("", encoding="utf-8")
@@ -3153,6 +3117,7 @@ def test_a_landing_mend_is_once_a_role_a_round(tmp_path, capsys, monkeypatch) ->
     folder = _folder(tree)
     reviews = folder / "reviews" / "land-1"
     (reviews / "behaviour.md").write_text("Ran it.\nVERDICT: CHANGES\n" + PASSED, "utf-8")
+    _recorded(reviews / "behaviour.md")
     (folder / "runs").mkdir(exist_ok=True)
     (folder / "runs" / "mended").write_text("behaviour 1\n", encoding="utf-8")
     (folder / "runs" / "reviewer-behaviour.sessions").write_text("s-b\n", encoding="utf-8")
@@ -3171,6 +3136,7 @@ def test_a_landing_mend_is_once_a_role_a_round(tmp_path, capsys, monkeypatch) ->
         "VERDICT: CHANGES\n- CHANGE: README.md:1: keep both\n\n## Evidence\n$ true\nexit: 0\n",
         encoding="utf-8",
     )
+    _recorded(reviews / "behaviour.md")
     # 111: an answer naming no change of the landing round says which round: land-1, not round 1.
     (reviews / "verified.md").write_text("- KEPT: behaviour: C9: made up\n", encoding="utf-8")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
@@ -3202,7 +3168,8 @@ def test_a_landing_round_reasks_once_then_stops(tmp_path, capsys, monkeypatch) -
     (folder / "runs").mkdir(exist_ok=True)
     mended = folder / "runs" / "mended"
     mended.write_text("behaviour 1\nbehaviour 1 reask\n", encoding="utf-8")
-    calls = _replies(monkeypatch, NO_EXIT)
+    # The fresh session runs nothing its reply cites, so the reply is still unread after it (280).
+    calls = _replies(monkeypatch, NO_EXIT, ran="")
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
     assert code == 1 and "not a reask for behaviour" in out["refusals"][0], "its mend is left"
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
@@ -3258,6 +3225,7 @@ def _pass_behaviour(folder: Path, n: int) -> None:
     (folder / "reviews" / f"land-{n}" / "behaviour.md").write_text(
         _verdict("behaviour"), encoding="utf-8"
     )
+    _recorded(folder / "reviews" / f"land-{n}" / "behaviour.md")
 
 
 def _agents_sections(text: str) -> list[str]:
@@ -3281,6 +3249,7 @@ def test_a_landing_writes_its_rounds_findings_into_its_commit(tmp_path, capsys) 
     (folder / "reviews" / "round-1" / "behaviour.md").write_text(
         _verdict("behaviour") + f"- PREEXISTING: {old}\n", encoding="utf-8"
     )
+    _recorded(folder / "reviews" / "round-1" / "behaviour.md")
     assert _run(capsys, factory.cmd_carry, tree, "001")[1]["findings"] == 1
     ship = (
         "## F9. [important] [correctness] Ship's own\n\nEvidence: README.md:1\nClass: logic\n"
@@ -3298,6 +3267,7 @@ def test_a_landing_writes_its_rounds_findings_into_its_commit(tmp_path, capsys) 
         + f"- PREEXISTING: {pre}\n- PREEXISTING: {old}\n",
         encoding="utf-8",
     )
+    _recorded(land / "behaviour.md")
     (land / "verified.md").write_text(
         f"- KEPT: behaviour: {kept}\n- DROPPED: behaviour: {dropped} — not in the code\n",
         encoding="utf-8",
@@ -3554,7 +3524,8 @@ def _builder_edits(tree: Path, captured: dict):
     def fake(argv: list[str], cwd: Path):
         captured["argv"] = argv
         (tree / "README.md").write_text("fixed's one\nTWO\nthree\n", encoding="utf-8")
-        return 0, ["Kept TWO.\n\n## Evidence\n$ true\nexit: 0\n"], None, None
+        reply = "Kept TWO.\n\n## Evidence\n$ true\nexit: 0\n"
+        return 0, [reply], None, None, said_calls(reply)
 
     return fake
 
@@ -3637,6 +3608,7 @@ def test_a_fix_asked_at_landing_is_built_gated_and_reviewed_at_depth(
     assert FIX_WORDS in review[0] and "the person asked for" in review[0], review
     for role in roles:
         (folder / "reviews" / "land-1" / f"{role}.md").write_text(_verdict(role), encoding="utf-8")
+        _recorded(folder / "reviews" / "land-1" / f"{role}.md")
     assert _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")[1]["next"] == "pass"
     code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
     assert code == 0 and "merge" in out["done"], out
@@ -3664,7 +3636,8 @@ def test_a_fix_amends_the_builders_new_files_and_refuses_a_stray(
     def fake(argv: list[str], cwd: Path):
         (tree / "README.md").write_text("strays' one\nTWO\nthree\n", encoding="utf-8")
         (tree / "new.txt").write_text("the builder's own\n", encoding="utf-8")
-        return 0, ["Kept TWO.\n\n## Evidence\n$ true\nexit: 0\n"], None, None
+        reply = "Kept TWO.\n\n## Evidence\n$ true\nexit: 0\n"
+        return 0, [reply], None, None, said_calls(reply)
 
     (folder / "runs").mkdir(exist_ok=True)
     (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
@@ -3729,13 +3702,15 @@ def test_a_fix_commit_needs_an_ask(tmp_path, capsys) -> None:
     assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
     # 181 R6: a report that claims nothing, claims with lines that disagree, or shows no evidence.
     report = folder / "build" / "land-1.md"
-    for text, said in (
-        ("Done.\n\n## Evidence\n$ true\nexit: 0\n", "doesn't say `FIX: ALREADY MADE`"),
-        (f"Hm.\n{ALREADY_MADE}\nFIX: NOT MADE\n\n## Evidence\n$ true\nexit: 0\n", "first"),
-        (f"{ALREADY_MADE}\n\nIt holds.\n", "## Evidence"),
-        (f"{ALREADY_MADE}\n\n## Evidence\n$ grep -c TWO README.md\n", "has no `exit:` line"),
+    # Each report recorded as its session ran it (280): the last ran nothing it cites.
+    for text, said, ran in (
+        ("Done.\n\n## Evidence\n$ true\nexit: 0\n", "doesn't say `FIX: ALREADY MADE`", None),
+        (f"Hm.\n{ALREADY_MADE}\nFIX: NOT MADE\n\n## Evidence\n$ true\n", "first", None),
+        (f"{ALREADY_MADE}\n\nIt holds.\n", "## Evidence", None),
+        (f"{ALREADY_MADE}\n\n## Evidence\n$ grep -c TWO README.md\n", "never ran it", ""),
     ):
         report.write_text(text, encoding="utf-8")
+        _recorded(report, ran)
         code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
         assert code == 1 and "changed nothing" in out["refusals"][0], out
         assert said in " ".join(out["refusals"]), (text, out)
@@ -3760,6 +3735,7 @@ def _already_made(root: Path, capsys, slug: str, by: str = "person") -> tuple[Pa
     code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", "R1", False)
     assert (code, out["round"]) == (0, 1), out
     (folder / "build" / "land-1.md").write_text(MADE_REPORT, encoding="utf-8")
+    _recorded(folder / "build" / "land-1.md")
     return tree, folder, out
 
 

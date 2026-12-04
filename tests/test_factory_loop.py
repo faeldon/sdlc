@@ -43,6 +43,7 @@ from factory_helpers import (
     _verdicts,
     _verified,
     factory,
+    said_calls,
     sdlc,
 )
 
@@ -1785,7 +1786,7 @@ def test_move_never_trips_the_builder_s_next_session(tmp_path, capsys, monkeypat
     (folder / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
     before = (folder / "spec.md").read_bytes()
     assert _move(root, capsys)[0] == 0 and (folder / "spec.md").read_bytes() != before
-    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None))
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None, []))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
     assert code == 0 and "problem" not in out, out
     assert not (folder / factory.EDITED).exists()
@@ -2064,7 +2065,7 @@ def test_a_rework_round_an_answer_adds_to_reviews_in_full(tmp_path, capsys, monk
     (folder / "decisions.md").write_text(ANSWER_LEDGER, encoding="utf-8")
     (folder / "runs").mkdir(exist_ok=True)
     (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
-    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None))
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None, []))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
     assert code == 0 and out["answered"] is False, out
     out = _verdicts(root, capsys)
@@ -2081,7 +2082,7 @@ def test_a_restart_round_reviews_in_full(tmp_path, capsys, monkeypatch) -> None:
     assert code == 0, out
     _build_report(root, 4)
     (folder / "decisions.md").write_text(ANSWER_LEDGER, encoding="utf-8")
-    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None))
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None, []))
     (folder / "runs").mkdir(exist_ok=True)
     (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
     code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
@@ -2174,7 +2175,9 @@ def test_an_answer_round_starting_a_restart_reviews_in_full(tmp_path, capsys, mo
     (folder / "runs").mkdir(exist_ok=True)
     (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
     reply = "Answered it.\n" + EVIDENCE
-    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [reply], None, None))
+    monkeypatch.setattr(
+        factory, "_claude", lambda argv, cwd: (0, [reply], None, None, said_calls(reply))
+    )
     code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
     assert code == 0 and out["answered"] is True, out
     _run(capsys, factory.cmd_snapshot, root, "008", 4)

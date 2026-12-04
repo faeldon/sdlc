@@ -3472,12 +3472,12 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     # in the worktree, and a staged path must be one of those or `REBASE_HEAD`'s own (198 R1-R4):
     # the script, not the prompt, holds a resolution to the files it was given (149 R8, R9),
     # whoever resolved it, whether it staged its change or not. The report's evidence record is
-    # the script's own (244 R4).
+    # the script's own (244 R4), as is the note of a record it couldn't write (280).
     n = factory.land_round(folder)
     marker = folder / "runs" / "land-resolved"
     report = Path("build") / f"land-{n}.md"
     record = factory.evidence_record(folder, folder / report).relative_to(folder)
-    own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), report, record)
+    own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), report, record, factory.UNRECORDED)
     records = [(folder / r).relative_to(root).as_posix() for r in own]
     stray = _stray(root, [*records, *moved])
     if stray is None:

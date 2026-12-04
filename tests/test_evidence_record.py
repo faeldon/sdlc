@@ -2,13 +2,12 @@
 
 `factory.py agent` reads each Bash call the session ran from the stream `claude -p` printed
 (`session_calls()`), writes them to a record under the change's `build/`, vouched for in the
-records ledger, and `evidence_problems()` checks the commands a reply cites against it, falling
-back to `read_evidence()` when there is no record it can trust.
+records ledger, and `evidence_problems()` checks the commands a reply cites against it. A reply
+with no record it can trust is a stop naming the record, never judged on its own lines (280).
 """
 
 from __future__ import annotations
 
-import ast
 import json
 from pathlib import Path
 
@@ -306,6 +305,31 @@ def test_no_secret_reaches_the_record() -> None:
     assert factory.redacted_calls(calls)[0]["why"] is None, "no why stays none"
 
 
+@pytest.mark.portable
+def test_redaction_keeps_a_count_of_tokens() -> None:
+    """280: a key naming a count of tokens (`max_tokens`, `num_tokens`, `tokens_used`) is kept;
+    any other name holding a secret's word is still redacted, its value gone, a suffix after the
+    word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), as 244 redacted it."""
+    for line in ("max_tokens: 4096", "num_tokens=12", "tokens_used: 310"):
+        assert factory._redacted(line) == line, line
+    key = "sk-" + "ant-" + "api03-" + "Zz9" * 10
+    for line, value in (
+        (f"api_key: {key}", key),
+        ("x-api-key: plainvalue123", "plainvalue123"),
+        ("access_token=abc123", "abc123"),
+        ("CLIENT_SECRET = hush", "hush"),
+        ("AWS_SECRET_ACCESS_KEY=zzz", "zzz"),
+        ("credentials: hidden", "hidden"),
+        ("DB_PASSWORD: hunter2", "hunter2"),
+        ("SECRET_KEY_BASE=abc123def", "abc123def"),
+        ("DB_PASSWORD_PROD=hunter2", "hunter2"),
+        ("token_value=zzz", "zzz"),
+        ("password_file=/run/pw", "/run/pw"),
+    ):
+        got = factory._redacted(line)
+        assert value not in got and factory.REDACTED in got, (line, got)
+
+
 def test_the_record_holds_no_refused_line(tmp_path, capsys, monkeypatch) -> None:
     """R4: the record is written through `_own_folder()` and `_placeholders()`, so the repo's
     scan refuses none of its lines, and no path of this machine is in it."""
@@ -327,7 +351,7 @@ def test_the_record_holds_no_refused_line(tmp_path, capsys, monkeypatch) -> None
 
 def test_an_edited_record_is_not_read(tmp_path, capsys, monkeypatch) -> None:
     """R5: a record edited after the script wrote it is no record: its exits aren't believed, the
-    reply is judged by the old rules, and `land` names it as forged."""
+    reply is a stop naming the record (280), and `land` names it as forged."""
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     _session(monkeypatch, CITES, _stream(("./check.sh", "Exit code 1\nFAILED", True)))
@@ -340,17 +364,23 @@ def test_an_edited_record_is_not_read(tmp_path, capsys, monkeypatch) -> None:
     record.write_text(record.read_text(encoding="utf-8").replace("Exit: 1", "Exit: 0"), "utf-8")
     assert not factory.vouched(root, folder, record)
     found = factory.evidence_problems(root, folder, reply, "builder")
-    assert found == factory.read_evidence(CITES, "build/round-1.md"), found
+    assert found == [
+        "build/round-1.md: its evidence record, build/round-1.evidence.md, isn't one the script "
+        "wrote: no command it cites can be checked"
+    ], found
     assert "build/round-1.evidence.md" in " ".join(factory.landing.forged_records(root, folder))
     assert "build/*.evidence.md" in factory.RECORD_GLOBS
 
 
-def test_a_failed_record_files_the_reply_and_falls_back(tmp_path, capsys, monkeypatch) -> None:
-    """R6: when the record can't be vouched for, or the session gave no stream, the reply is
-    still filed, `agent` exits 0 naming why in `evidence`, and the reply is judged as before."""
+def test_a_failed_record_files_the_reply_and_is_named(tmp_path, capsys, monkeypatch) -> None:
+    """R6, 280: when the record can't be vouched for, or the session gave no stream, the reply is
+    still filed and `agent` exits 0 naming why in `evidence`; the failure is kept in
+    `runs/unrecorded` and `evidence_problems()` names it, even beside an earlier run's record. A
+    later run whose record is written clears it."""
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     reply = folder / "build" / "round-1.md"
+    unrecorded = folder / factory.UNRECORDED
 
     def refuse(*args, **kwargs):
         raise OSError("the ledger is locked")
@@ -363,16 +393,30 @@ def test_a_failed_record_files_the_reply_and_falls_back(tmp_path, capsys, monkey
         out["evidence"]["record"] is None and "the ledger is locked" in out["evidence"]["problem"]
     )
     assert not (folder / "build" / "round-1.evidence.md").exists()
-    assert factory.evidence_problems(root, folder, reply, "builder") == factory.read_evidence(
-        CITES, "build/round-1.md"
+    assert "build/round-1.md: no evidence record: the ledger is locked" in unrecorded.read_text(
+        encoding="utf-8"
     )
+    found = factory.evidence_problems(root, folder, reply, "builder")
+    assert found == [
+        "build/round-1.md: its session's evidence record wasn't written (no evidence record: the "
+        "ledger is locked): no command it cites can be checked"
+    ], found
     monkeypatch.undo()
+    # A run whose record is written clears the failure; a later run with no stream is named
+    # again, though the earlier run's record is there and vouched.
+    reply.unlink()
+    _session(monkeypatch, CITES, _stream(("./check.sh", "ok", False)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["evidence"]["problem"] is None, out
+    assert "round-1.md" not in unrecorded.read_text(encoding="utf-8")
+    assert factory.evidence_problems(root, folder, reply, "builder") == []
     reply.unlink()
     _session(monkeypatch, CITES, None)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0 and reply.is_file(), out
     assert out["evidence"]["record"] is None and "stream" in out["evidence"]["problem"]
-    assert not (folder / "build" / "round-1.evidence.md").exists()
+    found = factory.evidence_problems(root, folder, reply, "builder")
+    assert len(found) == 1 and "wasn't written (the session gave no stream" in found[0], found
 
 
 @pytest.mark.portable
@@ -459,21 +503,16 @@ def _judged(tmp_path, rel: str, reply: str, *runs: list[dict], role: str = "buil
     return factory.evidence_problems(root, folder, path, role)
 
 
-def test_read_evidence_has_one_caller() -> None:
-    """R7: `read_evidence()` is called by `evidence_problems()` alone, in every factory script."""
-    callers = []
+@pytest.mark.portable
+def test_no_old_rules_remain() -> None:
+    """280: the old rules' judge and its read allowlist are gone from every factory script, and
+    nothing names them."""
     for path in sorted(SCRIPTS.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for fn in ast.walk(tree):
-            if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
-                continue
-            for node in ast.walk(fn):
-                name = getattr(getattr(node, "func", None), "attr", None) or getattr(
-                    getattr(node, "func", None), "id", None
-                )
-                if isinstance(node, ast.Call) and name == "read_evidence":
-                    callers.append(f"{path.name}:{fn.name}")
-    assert sorted(set(callers)) == ["factory.py:evidence_problems"], callers
+        text = path.read_text(encoding="utf-8")
+        for name in ("read_evidence(", "is_read(", "_simple_read("):
+            assert name not in text, (path.name, name)
+    for name in ("read_evidence", "is_read", "READS"):
+        assert not hasattr(factory, name), name
 
 
 TYPED = "Built slice 1.\n\n## Evidence\n\n$ ./check.sh\n12 passed\nexit: 0\n"
@@ -489,7 +528,6 @@ def test_a_typed_exit_never_passes(tmp_path, capsys, monkeypatch) -> None:
     code, state = _run(capsys, factory.cmd_verdicts, root, "008", None)
     want = "build/round-1.md: `./check.sh`: its last run exited 1"
     assert want in state["problems"] and state["mend"] == ["builder"], state
-    assert factory.read_evidence(TYPED, "build/round-1.md") == [], "the old rules would pass it"
 
 
 def test_a_command_never_run_is_named(tmp_path) -> None:
@@ -575,25 +613,32 @@ OLD = [
 ]
 
 
-def test_without_a_record_the_old_rules_apply(tmp_path) -> None:
-    """R9: a reply with no record, as one filed before this change, is judged by `read_evidence()`
-    exactly, whatever its role."""
+def test_without_a_record_the_reply_is_a_stop(tmp_path) -> None:
+    """280: a reply with no record is one problem naming the record it lacks, whatever its role
+    and whatever it types: a typed `exit: 0` never passes."""
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     replies = (
-        ("build/round-1.md", "builder"),
-        ("reviews/round-2/behaviour.md", "behaviour"),
-        ("build/land-1.md", "builder"),
-        ("reviews/land-1/behaviour.md", "behaviour"),
+        ("build/round-1.md", "builder", "build/round-1.evidence.md"),
+        ("reviews/round-2/behaviour.md", "behaviour", "build/round-2.behaviour.evidence.md"),
+        ("build/land-1.md", "builder", "build/land-1.evidence.md"),
+        ("reviews/land-1/behaviour.md", "behaviour", "build/land-1.behaviour.evidence.md"),
     )
-    for rel, role in replies:
+    for rel, role, record in replies:
         path = folder / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         for text in OLD:
             path.write_text(text, encoding="utf-8")
-            assert factory.evidence_problems(root, folder, path, role) == factory.read_evidence(
-                text, rel
-            ), (rel, text)
+            assert factory.evidence_problems(root, folder, path, role) == [
+                f"{rel}: it has no evidence record, {record}: no command it cites can be checked"
+            ], (rel, text)
+    # A directory where the record goes is no record either.
+    path = folder / "build" / "round-1.md"
+    path.write_text(TYPED, encoding="utf-8")
+    (folder / "build" / "round-1.evidence.md").mkdir()
+    found = factory.evidence_problems(root, folder, path, "builder")
+    assert found == ["build/round-1.md: it has no evidence record, build/round-1.evidence.md: no "
+                     "command it cites can be checked"], found  # fmt: skip
 
 
 # ---------------------------------------------------------------- R12: the agents cite

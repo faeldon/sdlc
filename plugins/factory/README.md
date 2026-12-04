@@ -356,9 +356,9 @@ spec.
   A citation led by `! ` expects the command after it to exit non-zero, run bare or negated, so a
   check that something is gone (`! git grep -n "<old name>" -- docs`) passes when nothing matches
   and fails while a match remains; one never run still fails.
-  A reply with no record the script can trust (one
-  filed before this rule, or whose record couldn't be written) is judged by the old rules: each
-  command with its `exit:`, but a read that shows its output (`is_read()`). A verdict or decision that
+  A reply with no record the script can trust (none there, one it didn't write, or one whose
+  latest run couldn't be written, which `agent` notes in `runs/unrecorded`) is never judged on
+  its own lines: its evidence is a problem naming the record. A verdict or decision that
   follows prose is read where it stands (`opening()`). A reply without its evidence, or holding
   answers the script can't read (verdict or decision lines that disagree, none of them first, or
   an arbiter's answers in another shape), goes back to the agent that wrote it once a round, a

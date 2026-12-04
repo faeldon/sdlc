@@ -348,48 +348,14 @@ HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 MOVED = "Moved to Verification by D"
 MOVED_LINE_RE = re.compile(r"^- R\d+ \(moved by D\d+\), ")
 # What a builder report and a behaviour check end with: each command its claims rest on
-# (`$ <command>`), checked against the session's own record of it (`evidence_problems()`, 244).
-# Without a record the script can trust, the old rules: each command, the tail of its output, and
-# `exit: <n>`, a result claimed without one a stop, never taken on trust. A note may follow the
-# code after a space (`exit: 2 (hook refusal)`), since agents annotate by habit; an `exit:` with
-# no code (`exit: nonzero`, `exit: not run`) is still no exit (232).
+# (`$ <command>`), checked against the session's own record of it (`evidence_problems()`, 244),
+# never against the reply's own `exit:` lines: with no record the script can trust, the reply is a
+# stop naming the record (280).
 EVIDENCE = "## Evidence"
-# The one exit rule: `sdlc.py`'s `EVIDENCE_EXIT_RE` is the same pattern, pinned by
-# `tests/test_modules.py` (244 R11).
+# An `exit: <n>` line, as an echoed exit prints it (`ECHO_EXIT_RE`): a note may follow the code
+# after a space, and an `exit:` with no code is no exit (232). `sdlc.py`'s `EVIDENCE_EXIT_RE` is
+# the same pattern, pinned by `tests/test_modules.py` (244 R11).
 EXIT_RE = re.compile(r"^\s*exit:\s*(-?\d+)(?:\s.*)?$")
-# The one judge of a read, a command the script can tell changes nothing (`is_read()`): a reply
-# that leaves a read's `exit:` off is still read when it shows its output, which is its result,
-# though every agent is asked for every exit (215). A closed allowlist, each
-# program under its own condition; anything else, or anything it can't see into, is not a read.
-READS = frozenset(
-    {"cat", "head", "tail", "grep", "egrep", "fgrep", "ls", "wc", "cmp", "diff", "nl", "cut"}
-    | {"tr", "stat", "pwd", "cd", "echo", "true", "test", "[", "jq"}
-)
-SEPARATORS = frozenset({"|", "||", "&&", ";"})
-REDIRECTS = frozenset({"<", ">", ">>", ">&", "&>"})
-ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-AWK_PRINT_RE = re.compile(r"\bprintf?\b[^;}\n]*>")
-# awk allows space between a builtin's name and its `(`: `system ("rm f")` runs as well.
-AWK_RUNS_RE = re.compile(r"system\s*\(|@load|@include")
-SED_ADDR = r"(?:\d+|\$|/(?:[^/\\]|\\.)*/)"
-SED_PRINT_RE = re.compile(rf"^\s*(?:{SED_ADDR}(?:\s*,\s*{SED_ADDR})?)?\s*p\s*$")
-GIT_READS = frozenset(
-    {"show", "diff", "log", "status", "rev-parse", "ls-files", "ls-tree", "cat-file", "grep"}
-    | {"blame", "merge-base", "shortlog", "describe"}
-)
-# git's options that run another program from a read, each with the length of its shortest
-# abbreviation git takes: a diff driver (`--ext-diff`), a textconv filter (`--textc` is
-# `--textconv`, `--text` a read), and gpg (`--show-signature`, which git takes whole). A pretty
-# format with a `%G` placeholder (`--format=%G?`) runs gpg too (`GIT_FORMATS`). What git config
-# turns on with no option, `log.showSignature` or a `diff.<driver>.textconv`, a command can't
-# show, so it is not covered; `-c` before the subcommand is never a read.
-GIT_RUNS = (
-    ("--ext-diff", len("--ext")),
-    ("--textconv", len("--textc")),
-    ("--show-signature", len("--show-signature")),
-)
-GIT_FORMATS = ("--format", "--pretty")
-FIND_REFUSED = ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fls")
 # The reviewers whose replies owe evidence too: the ones that run the change.
 RUNS_THE_CHANGE = ("behaviour",)
 # The gate, the base branch's `[commands] check`, which this script runs on each build before any
@@ -2029,224 +1995,16 @@ def person_steps(folder: Path) -> list[str]:
     return steps
 
 
-def _substitutes(command: str) -> bool:
-    """Whether the shell would run something inside `command` before it runs: a backtick, `$(`,
-    `<(` or `>(` anywhere but in single-quoted text, where the shell substitutes nothing."""
-    quote, escaped = "", False
-    for i, ch in enumerate(command):
-        if quote == "'":
-            quote = "" if ch == "'" else quote
-        elif escaped:
-            escaped = False
-        elif ch == "\\":
-            escaped = True
-        elif ch == "`" or command[i : i + 2] in ("$(", "<(", ">("):
-            return True
-        elif ch == "'" and not quote:
-            quote = "'"
-        elif ch == '"':
-            quote = "" if quote else '"'
-    return False
-
-
-def _awk_reads(args: list[str]) -> bool:
-    """awk changes nothing when its only options are `-F` and `-v` (so no `-f`, `-i`, `-l` or `-E`
-    reads a program or loads an extension the script can't see), and its program holds no pipe, no
-    `system(`, no `@load`/`@include`, and no print with a `>` in it."""
-    program, i = None, 0
-    while i < len(args):
-        arg = args[i]
-        if arg == "--":
-            program = args[i + 1] if i + 1 < len(args) else None
-            break
-        if not arg.startswith("-") or arg == "-":
-            program = arg
-            break
-        if arg in ("-F", "-v"):
-            i += 2
-            continue
-        if arg[:2] in ("-F", "-v"):
-            i += 1
-            continue
-        return False
-    if program is None:
-        return False
-    if "|" in program or AWK_RUNS_RE.search(program):
-        return False
-    return not AWK_PRINT_RE.search(program)
-
-
-def _sed_reads(args: list[str]) -> bool:
-    """sed changes nothing when it edits nothing in place and every script only prints lines."""
-    scripts, files, take = [], [], False
-    for arg in args:
-        if take:
-            scripts.append(arg)
-            take = False
-        elif arg in ("-e", "--expression"):
-            take = True
-        elif arg.startswith("--expression="):
-            scripts.append(arg.split("=", 1)[1])
-        elif arg in ("-n", "-E", "-r", "--quiet", "--silent"):
-            continue
-        elif arg.startswith("-") and arg != "-":
-            return False
-        else:
-            files.append(arg)
-    if not scripts and files:
-        scripts.append(files.pop(0))
-    if take or not scripts:
-        return False
-    return all(SED_PRINT_RE.match(part) for s in scripts for part in s.split(";"))
-
-
-def _git_reads(args: list[str]) -> bool:
-    """git changes nothing in a subcommand that only shows, with no option that writes a file
-    or runs another program (`GIT_RUNS`, `GIT_FORMATS`)."""
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        if args[i] == "-C" and i + 1 < len(args):
-            i += 2
-        elif args[i] == "--no-pager":
-            i += 1
-        else:
-            return False
-    if i >= len(args) or args[i] not in GIT_READS:
-        return False
-    rest = args[i + 1 :]
-    for k, arg in enumerate(rest):
-        name = arg.split("=", 1)[0]
-        if name in ("--output", "--open-files-in-pager") or arg.startswith("-O"):
-            return False
-        if any(len(name) >= n and option.startswith(name) for option, n in GIT_RUNS):
-            return False
-        # A format's value, after `=` or as the next word, holding a `%G` placeholder runs gpg.
-        if name in GIT_FORMATS:
-            value = arg.split("=", 1)[1] if "=" in arg else " ".join(rest[k + 1 : k + 2])
-            if "%G" in value:
-                return False
-    return True
-
-
-def _simple_read(words: list[str]) -> bool:
-    """One simple command, its redirections already taken out, judged by its own program."""
-    if not words or ASSIGNMENT_RE.match(words[0]):
-        return False
-    name, args = words[0], words[1:]
-    if name in READS:
-        return True
-    if name == "awk":
-        return _awk_reads(args)
-    if name == "sed":
-        return _sed_reads(args)
-    if name == "git":
-        return _git_reads(args)
-    if name == "sort":
-        return not any(
-            a.startswith(("--o", "--compress"))
-            or (a.startswith("-") and not a.startswith("--") and "o" in a)
-            for a in args
-        )
-    if name == "file":  # `-C` (`--compile`) writes `<magic>.mgc`
-        return not any(
-            a.startswith("--co") or (a.startswith("-") and not a.startswith("--") and "C" in a)
-            for a in args
-        )
-    if name == "rg":
-        return not any(a.startswith("--pre") for a in args)  # `--pre <cmd>` runs a program
-    if name == "find":
-        return not any(a.startswith(FIND_REFUSED) for a in args)
-    return False
-
-
-def is_read(command: str) -> bool:
-    """Whether the script can tell `command` changes nothing: every stage of it, split at `|`,
-    `||`, `&&` and `;`, a program on the closed allowlist under that program's condition, with no
-    substitution, no assignment, and no output redirected anywhere but `/dev/null` or a descriptor.
-    Pure, and strict: a read judged a non-read costs one mend; the other way loses a result."""
-    if _substitutes(command):
-        return False
-    # A filed reply names this machine's paths by the marks (`_placeholders()`), whose `<` and `>`
-    # are part of a word there, never a redirect.
-    for mark, word in ((HOME_MARK, "HOME"), (CLONE_MARK, "CLONE"), (TMP_MARK, "TMP"),
-                       (USER_MARK, "USER")):  # fmt: skip
-        command = command.replace(mark, word)
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split, lexer.commenters = True, ""
-    try:
-        tokens = list(lexer)
-    except ValueError:
-        return False
-    stages: list[list[str]] = [[]]
-    i = 0
-    while i < len(tokens):
-        token = tokens[i]
-        if token in SEPARATORS:
-            stages.append([])
-        elif token in REDIRECTS:
-            if i + 1 >= len(tokens):
-                return False
-            target = tokens[i + 1]
-            # Only `>&` takes a descriptor (`2>&1`, `>&2`): after `>`, `>>` or `&>` a digit is
-            # a file's name (`cat a >2` writes `2`).
-            descriptor = token == ">&" and target.isdigit()
-            if token != "<" and target != "/dev/null" and not descriptor:
-                return False
-            i += 1
-        elif token and all(ch in lexer.punctuation_chars for ch in token):
-            return False
-        else:
-            stages[-1].append(token)
-        i += 1
-    return all(_simple_read(stage) for stage in stages)
-
-
-def read_evidence(text: str, where: str) -> list[str]:
-    """What's wrong with a reply's `## Evidence` section: missing, no command in it, or a command
-    whose `exit:` line never comes before the next command or the section's end, unless it is a
-    read (`is_read()`) that printed a line, neither blank nor a fence, which is its result. A `## `
-    line ends the section only outside a command's output: with no command open (after its
-    `exit:`), or after a blank line unless the open command is a read that has printed. Any other
-    is the open command's output, so a read that prints Markdown keeps its headings (bug
-    2026-11-20-17). So a command that owes its `exit:` finds it past a heading only when no blank
-    line comes before that heading, and after a read that printed, a blank line and a heading,
-    the section stays open: a later `$ ` line is a command that owes its own `exit:`."""
-    lines = text.splitlines()
-    if EVIDENCE not in [line.strip() for line in lines]:
-        return [f"{where} has no `{EVIDENCE}` section: each command it ran, its output, its exit"]
-    start = [line.strip() for line in lines].index(EVIDENCE) + 1
-    commands, open_cmd, printed, problems = 0, None, False, []
-
-    def close() -> None:
-        if open_cmd and not (printed and is_read(open_cmd)):
-            problems.append(f"{where}: `{open_cmd}` has no `exit:` line")
-
-    blank = False
-    for line in lines[start:]:
-        if line.startswith("## ") and (
-            open_cmd is None or (blank and not (printed and is_read(open_cmd)))
-        ):
-            break
-        blank = not line.strip()
-        if line.lstrip().startswith("$ "):
-            close()
-            open_cmd, printed, commands = line.strip()[2:], False, commands + 1
-        elif EXIT_RE.match(line):
-            open_cmd = None
-        elif line.strip() and not line.lstrip().startswith(("```", "~~~")):
-            printed = True
-    close()
-    if not commands:
-        problems.append(f"{where}'s `{EVIDENCE}` shows no command run (`$ <command>`)")
-    return problems
-
-
 # The evidence record (244 R4): what each run of an agent that owes evidence ran, read from its
 # own session's stream (`session_calls()`), one file per reply under the change's `build/`, where
 # no reader of rounds or reviews looks (`evidence_record()`). A `## Run <k>` section a run,
 # appended, never rewritten, each version vouched for in the records ledger before it is written.
 # Every line of a command and of its output is indented, so neither can open a section.
 EVIDENCE_ROLES = ("builder", "resolver", *RUNS_THE_CHANGE)
+# Each reply whose session's run the record couldn't be given, with why, one `<reply>: <why>` line
+# from the change's folder, the latest run's outcome alone: a run written drops its reply's line
+# (`_note_unrecorded()`). Its run's calls are in no record, so the reply is a stop (280).
+UNRECORDED = Path("runs") / "unrecorded"
 EVIDENCE_TAIL = 20
 EVIDENCE_WIDTH = 240
 EVIDENCE_INDENT = "    "
@@ -2263,9 +2021,14 @@ RECORD_EXIT_RE = re.compile(r"^Exit: (?:(-?\d+)|none \((.*)\))$")
 # What a record never holds (round 1, security C1): a credential a call printed or named, each
 # shape written as `REDACTED`, in its command and in all of its output before the tail is cut, so a
 # key block cut in half is still found. A record is committed and pushed: a secret in it is in the
-# history for good. Conservative: an ordinary word that fits a shape is redacted too.
+# history for good. Conservative: any name holding a secret's word is a secret's, a suffix after
+# the word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), but for `tokens`, a count of them
+# (`max_tokens: 4096`), never a token (280).
 REDACTED = "<redacted>"
-SECRET_NAME = r"[A-Za-z0-9_]*(?:token|secret|password|passwd|api_key|apikey|private|credential)"
+SECRET_NAME = (
+    r"[A-Za-z0-9_-]*(?:token(?!s)|secret|password|passwd|passphrase|api[-_]?key|apikey|private"
+    r"|credential)[A-Za-z0-9_]*"
+)
 SECRET_SHAPES = (
     # A PEM private key block, its end line or the output's end closing it.
     (
@@ -2279,7 +2042,7 @@ SECRET_SHAPES = (
     # `NAME=value`, `NAME: value`, `"name": "value"`, a name holding a secret's word.
     (
         re.compile(
-            rf"""(\b{SECRET_NAME}[A-Za-z0-9_]*["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""",
+            rf"""(\b{SECRET_NAME}["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""",
             re.I,
         ),
         rf"\g<1>{REDACTED}",
@@ -2319,14 +2082,48 @@ def _record_evidence(
     root: Path, folder: Path, target: Path, session: str, task: str, calls: list[dict] | None
 ) -> dict:
     """`write_evidence_record()` for one agent run, as `agent` reports it: the record's path, or
-    why there is none, never raising."""
-    if calls is None:
-        return {"record": None, "problem": "the session gave no stream to read its calls from"}
+    why there is none, never raising. Either way `UNRECORDED` is told (`_note_unrecorded()`)."""
+    problem = "the session gave no stream to read its calls from"
+    if calls is not None:
+        try:
+            path = write_evidence_record(root, folder, target, session, task, calls)
+        except OSError as e:
+            problem = f"no evidence record: {e}"
+        else:
+            _note_unrecorded(root, folder, target, None)
+            return {"record": path.relative_to(root).as_posix(), "problem": None}
+    _note_unrecorded(root, folder, target, problem)
+    return {"record": None, "problem": problem}
+
+
+def _note_unrecorded(root: Path, folder: Path, target: Path, why: str | None) -> None:
+    """`UNRECORDED` with the reply at `target`'s line dropped, and, when `why` is given, its line
+    for this run added, through `_own_folder()` and `_placeholders()`: an OSError's why names a
+    path. A note that can't be written is left: a reply with no record is a stop without it."""
+    path = folder / UNRECORDED
+    rel = target.relative_to(folder).as_posix()
     try:
-        path = write_evidence_record(root, folder, target, session, task, calls)
-    except OSError as e:
-        return {"record": None, "problem": f"no evidence record: {e}"}
-    return {"record": path.relative_to(root).as_posix(), "problem": None}
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        lines = [line for line in lines if not line.startswith(f"{rel}: ")]
+        if why is not None:
+            lines.append(_placeholders(_own_folder(f"{rel}: {' '.join(why.split())}",
+                                                   folder.name), root))  # fmt: skip
+        if lines or path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
+    except (OSError, UnicodeDecodeError):
+        pass
+
+
+def unrecorded(folder: Path, reply: Path) -> str | None:
+    """Why the latest run of the reply at `reply` has no record (`UNRECORDED`), or None."""
+    path, rel = folder / UNRECORDED, reply.relative_to(folder).as_posix()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    except (OSError, UnicodeDecodeError):
+        return None
+    found = [line.removeprefix(f"{rel}: ") for line in lines if line.startswith(f"{rel}: ")]
+    return found[-1] if found else None
 
 
 def evidence_record(folder: Path, target: Path) -> Path | None:
@@ -2661,8 +2458,8 @@ def _reads_a_file(command: str) -> bool:
 
 
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
-    """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge,
-    and the only caller of `read_evidence()`. With the reply's record there and vouched for
+    """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge.
+    With the reply's record there and vouched for
     (`evidence_record()`, `vouched()`), each command its `## Evidence` cites is checked against
     the record's last run of it (R8): never run, run with no exit, or, for the builder and the
     resolver alone, exited non-zero; its `exit:` lines and copied output are never read, and a
@@ -2673,13 +2470,19 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     expects a non-zero exit of the command after it, which the builder may have run bare or
     negated (`_expected_run()`, 255). A file read never run (`_reads_a_file()`) is refused
     in words saying a file read with the Read tool is no command (278). With no record it can
-    trust, `read_evidence()`'s rules apply as before (R9). Each problem starts with the reply's
-    path."""
+    trust, or with its latest run's write failed (`unrecorded()`), the reply is one problem naming
+    the record, its own lines never read (280). Each problem starts with the reply's path."""
     where = reply.relative_to(folder).as_posix()
     text = reply.read_text(encoding="utf-8")
     record = evidence_record(folder, reply)
-    if record is None or not record.is_file() or not vouched(root, folder, record):
-        return read_evidence(text, where)
+    unchecked = "no command it cites can be checked"
+    if (why := unrecorded(folder, reply)) is not None:
+        return [f"{where}: its session's evidence record wasn't written ({why}): {unchecked}"]
+    named = f", {record.relative_to(folder).as_posix()}" if record else ""
+    if record is None or not record.is_file():
+        return [f"{where}: it has no evidence record{named}: {unchecked}"]
+    if not vouched(root, folder, record):
+        return [f"{where}: its evidence record{named}, isn't one the script wrote: {unchecked}"]
     calls = read_evidence_record(record.read_text(encoding="utf-8"))
     cited = cited_commands(text)
     if cited is None:
@@ -7454,7 +7257,7 @@ def cmd_agent(
     if task == "decided":
         out["answered"] = record_answer(root, folder, target, decided, before)
     # What the session ran, from its own stream, beside the reply that owes evidence for it: a
-    # record that can't be written stops nothing, and the reply is judged as before (R6).
+    # record that can't be written is noted in `runs/unrecorded`, and the reply stops (280).
     if role in EVIDENCE_ROLES and evidence_record(folder, target) is not None:
         out["evidence"] = _record_evidence(root, folder, target, session, task, calls)
     if task in ("mend", "land-mend", REASK, "land-reask"):

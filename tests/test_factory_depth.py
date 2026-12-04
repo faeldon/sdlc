@@ -258,154 +258,17 @@ def test_the_landing_review_judges_a_tier_2_light_run_with_its_test_reviewer(
     assert out["missing"] == ["code", "test", "behaviour", "docs"], out
 
 
-@pytest.mark.parametrize(
-    "text, problem",
-    [
-        ("Built it. The gate passed.\n", "has no `## Evidence` section"),
-        ("Built it.\n\n## Evidence\n\nAll green.\n", "shows no command run"),
-        ("Built.\n\n## Evidence\n\n$ ./check.sh\n12 passed\n$ pytest\nexit: 0\n", "`./check.sh`"),
-        ("Built.\n\n## Evidence\n\n$ ./check.sh\n12 passed\n\n## Notes\n\nexit: 0\n", "no `exit:`"),
-        (
-            "Built.\n\n## Evidence\n\n$ uv run pytest -q | grep passed\n12 passed\n",
-            "`uv run pytest -q | grep passed` has no `exit:`",
-        ),
-    ],
-)
-def test_a_builder_report_without_its_evidence_stops_the_run(
-    tmp_path, capsys, text: str, problem: str
-) -> None:
+def test_a_builder_report_without_its_record_stops_the_run(tmp_path, capsys) -> None:
+    """280: a builder report with no evidence record stops the run naming the record, whatever
+    exits it types."""
     root = _change(tmp_path)
-    _report(root, 1, text)
+    _report(root, 1, "Built.\n\n## Evidence\n\n$ ./check.sh\n12 passed\nexit: 0\n")
     out = _verdicts(root, capsys)
     assert out["next"] == "stop"
-    assert any("build/round-1.md" in p and problem in p for p in out["problems"]), out["problems"]
-
-
-# 123 R1: what the script can tell changes nothing, and what it can't.
-READS = [
-    "cat plan.md",
-    "grep -n x a ; grep -n x b ; cmp a b",
-    "git -C . show HEAD:a",
-    "sed -n '1,5p' f",
-    "jq '.a | .b' f.json",
-    "awk '$2 > 0 {print $1}' f",
-    "awk -F, -v n=2 '{print $n}' f",
-    "cat a 2>&1",
-    "rg -n x src",
-    "file x",
-    "file -b -m magic x",
-    "git diff",
-    "git diff --text --no-ext-diff --no-textconv",
-    "git log -p --exit-code",
-    "git log --format='%H %s'",
-    "git show HEAD",
-    "git log --no-show-signature -1",
-]
-NON_READS = [
-    "./check.sh",
-    "uv run pytest -q | grep passed",
-    "sed -i s/a/b/ f",
-    "cat a > b",
-    "cat $(x)",
-    "find . -delete",
-    "git diff --output=f",
-    "tee f",
-    "xargs rm",
-    "X=1 cat f",
-    "jq . f > g",
-    "awk '{print > \"out\"}' f",
-    "awk '{print | \"sh\"}' f",
-    "awk 'BEGIN{system(\"rm f\")}'",
-    "awk -i inplace '{print}' f",
-    "awk -f prog.awk f",
-    "awk 'BEGIN{system (\"rm f\")}'",
-    "cat a >2",
-    "cat a > 2",
-    "echo hi >> 1",
-    "cat a 2>1",
-    "cat a &>1",
-    "rg --pre ./x y",
-    "rg --pre=./x y",
-    "rg --pre-glob '*.gz' --pre ./x y",
-    "file -C -m magic",
-    "file -bC -m magic",
-    "file --compile -m magic",
-    "file --comp -m magic",
-    "git diff --ext-diff",
-    "git log -p --ext",
-    "git show --textconv HEAD:a",
-    "git -C . blame --textc a",
-    "git cat-file --textconv HEAD:a",
-    "git -c diff.external=./x diff",
-    "git log --show-signature",
-    "git show --show-signature HEAD",
-    "git -C . log -1 --show-signature --oneline",
-    "git log --format=%G?",
-    "git log --pretty=format:'%h %GS'",
-    "git log --pretty=tformat:%GK",
-    "git show -s --format='%GG' HEAD",
-    "git shortlog --format=%GS",
-    "git log --format %G?",
-    "git log --pretty %GF",
-    "git -c log.showSignature=true log",
-]
-
-
-@pytest.mark.portable
-def test_a_read_is_only_what_the_script_can_tell_changes_nothing() -> None:
-    """123 R1: `is_read()` passes only the closed allowlist, judged stage by stage; anything it
-    can't see into, or that writes, redirects or runs something else, is not a read."""
-    wrong = [c for c in READS if not factory.is_read(c)]
-    wrong += [c for c in NON_READS if factory.is_read(c)]
-    assert not wrong, wrong
-
-
-@pytest.mark.portable
-def test_a_read_showing_its_output_needs_no_exit() -> None:
-    """123 R2: a read followed by a non-blank, non-fence line owes no `exit:`, fenced or not."""
-    plain = "## Evidence\n\n$ cat plan.md\n# Plan\n$ grep -n x a ; cmp a b\n3:x\n"
-    fenced = "## Evidence\n\n```\n$ git -C . show HEAD:a\nline\n```\n"
-    assert factory.read_evidence(plain, "r") == []
-    assert factory.read_evidence(fenced, "r") == []
-
-
-@pytest.mark.portable
-def test_a_read_naming_a_mark_is_still_a_read() -> None:
-    """135: a filed reply names this machine's paths by `<home>` and `<path-to-clone>`, whose `<`
-    and `>` are words there, never redirects: a read naming one owes no `exit:`, as the path it
-    replaced didn't. A real redirect beside a mark still makes it a non-read."""
-    for mark in (factory.HOME_MARK, factory.CLONE_MARK):
-        command = f"ls {mark}/.nvm/bin"
-        assert factory.is_read(command), command
-        text = f"## Evidence\n\n$ {command}\nnode\n"
-        assert factory.read_evidence(text, "r") == [], text
-        assert not factory.is_read(f"cat {mark}/a > {mark}/b")
-        assert not factory.is_read(f"cat {mark}/a >out")
-
-
-@pytest.mark.portable
-def test_a_silent_read_still_needs_its_exit() -> None:
-    """123 R3: a read that prints nothing, before the next `$` or the end, a fence or a blank line
-    all it shows, still owes its exit: the exit is its only result."""
-    for text in (
-        "## Evidence\n\n$ cmp a b\n$ ./check.sh\n1 passed\nexit: 0\n",
-        "## Evidence\n\n```\n$ cmp a b\n\n```\n",
-    ):
-        assert factory.read_evidence(text, "r") == ["r: `cmp a b` has no `exit:` line"], text
-
-
-@pytest.mark.portable
-def test_evidence_citing_the_gate_record_is_a_read() -> None:
-    """155 R10: a reviewer's evidence may cite the gate's record by reading it, which owes no
-    exit; a run of `factory.py check` is a command like any other, and owes its own."""
-    record = ".sdlc/work/008-reopen-drafts/build/round-1.gate.md"
-    for cite in (f"cat {record}", f"head -n 3 {record}"):
-        text = f"## Evidence\n\n$ {cite}\nGATE: PASS\n"
-        assert factory.read_evidence(text, "r") == [], cite
-    run = "uv run --quiet --script <path-to-clone>/plugins/factory/scripts/factory.py check 008"
-    assert factory.read_evidence(f"## Evidence\n\n$ {run}\n12 passed\n", "r") == [
-        f"r: `{run}` has no `exit:` line"
-    ]
+    assert (
+        "build/round-1.md: it has no evidence record, build/round-1.evidence.md: no command it "
+        "cites can be checked" in out["problems"]
+    ), out["problems"]
 
 
 FACTORY = ROOT / "plugins" / "factory"
@@ -434,40 +297,6 @@ def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
     assert "exactly as you ran it" in mend
 
 
-@pytest.mark.portable
-def test_todays_stopped_commands_with_their_exits_read_clean() -> None:
-    """215: the three commands that stopped runs on 2026-11-21 for a missing `exit:` read clean
-    with one, and each is still flagged without it: the script's rule didn't loosen."""
-    stopped = (
-        "cat .sdlc/work/008-reopen-drafts/build/round-1.gate.md (head)",
-        "gh run view 123 --log-failed | grep FAILED",
-        "uv run --quiet --script <path-to-clone>/scripts/sdlc.py vet",
-    )
-    for command in stopped:
-        with_exit = f"## Evidence\n\n$ {command}\nsome output\nexit: 0\n"
-        assert factory.read_evidence(with_exit, "r") == [], command
-        without = f"## Evidence\n\n$ {command}\nsome output\n"
-        assert factory.read_evidence(without, "r") == [f"r: `{command}` has no `exit:` line"]
-
-
-def test_a_builders_read_needs_no_exit(tmp_path, capsys) -> None:
-    """123 R6: the builder's report goes through the same parser: its gate shows its exit, a read
-    after it shows only its output, and the run goes on to review."""
-    root = _change(tmp_path)
-    evidence = "$ ./check.sh\n12 passed\nexit: 0\n$ cat plan.md\n# Plan\n"
-    _report(root, 1, f"Built.\n\n## Evidence\n\n{evidence}")
-    out = _verdicts(root, capsys)
-    assert (out["next"], out["problems"]) == ("review", []), out
-
-
-def test_a_report_showing_each_command_and_its_exit_goes_on(tmp_path, capsys) -> None:
-    root = _change(tmp_path)
-    fenced = "```\n$ ./check.sh\n12 passed\nexit: 0\n$ uv run pytest -q\n3 failed\nexit: 1\n```\n"
-    _report(root, 1, f"Built.\n\n## Evidence\n\n{fenced}")
-    out = _verdicts(root, capsys)
-    assert (out["next"], out["problems"]) == ("review", []), "a failing exit is evidence too"
-
-
 def test_only_the_newest_report_owes_evidence(tmp_path, capsys) -> None:
     """A run started before the rule keeps its old reports; the next one is checked."""
     root = _change(tmp_path)
@@ -486,32 +315,6 @@ def test_the_behaviour_check_owes_evidence_too(tmp_path, capsys) -> None:
     out = _verdicts(root, capsys)
     assert out["next"] == "stop"
     assert any("reviews/round-1/behaviour.md" in p for p in out["problems"]), out["problems"]
-
-
-@pytest.mark.parametrize(
-    "exit_line, missing",
-    [
-        ("exit: 2 (hook refusal; the command did not run)", False),
-        ("exit: 0 # ok", False),
-        ("exit: 1", False),
-        ("exit: nonzero (task failed)", True),
-        ("exit: not run (blocked by the guard hook)", True),
-        ("exit: 2x", True),
-    ],
-)
-def test_an_exit_with_a_note_after_its_code_is_an_exit(
-    tmp_path, capsys, exit_line: str, missing: bool
-) -> None:
-    """232: a behaviour check's `exit:` with a note after its code is read; one with no code
-    still names the missing exit, since the code is what the evidence proves."""
-    root = _change(tmp_path)
-    _round(root, 1)
-    reply = root / ".sdlc" / "work" / NAME / "reviews" / "round-1" / "behaviour.md"
-    reply.write_text(f"VERDICT: PASS\n\n## Evidence\n\n$ ./check.sh\n{exit_line}\n")
-    out = _verdicts(root, capsys)
-    named = [p for p in out["problems"] if "`./check.sh` has no `exit:`" in p]
-    assert bool(named) is missing, out["problems"]
-    assert (out["next"] == "stop") is missing, out
 
 
 def test_a_host_s_own_reviewers_are_kept_and_behaviour_is_one_it_can_name(tmp_path) -> None:

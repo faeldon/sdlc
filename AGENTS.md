@@ -374,22 +374,23 @@ with a deadline from the base branch alone, past which it stops; `STEPS` and the
 table bound every step. A builder report and a behaviour check end with `## Evidence`, citing
 the commands their claims rest on, which `evidence_problems()` alone judges against the record
 `agent` writes from the session's own stream (`session_calls()`, `build/*.evidence.md`, vouched),
-never the reply's own `exit:` lines; with no record it can trust, `read_evidence()`'s old rules
-apply (`is_read()`); a reply whose evidence fails, holding verdict or decision lines that disagree,
-none of them first (`opening()`, `preamble()`, `decision_preamble()`), a READY decision that leaves
-an open default it may not carry to the landing (`uncarried()`), an ESCALATE with no reason the
-script reads (`NO_REASON`, `unreasoned()`; a `- ESCALATED:` line in one pair of backticks is read
-unwrapped, `unwrapped()`, copied in `factory_records.py` and pinned), or a `verified.md` the
-script can't read, is the one stop a run mends, once a round for each role, a landing round counting
-as its own (`agent --task mend` or `--task land-mend`, recorded in `runs/mended`); a reply still
-unread after its mend is a `reask` stop, one fresh session of that role a round, the landing's
-counted apart, run only behind the person's yes (`--task reask` or `--task land-reask`, recorded
-there too, `reasked()`), and after it `hand`, shipped by hand. No agent but the
-builder runs `checks.md` (`test_no_agent_but_the_builder_runs_checks`). Only the current
-`decision.md` is ever a run's decision: an ESCALATE sent back for another build (`restart_state()`,
-`cmd_restart()`) is kept as `decision-<n>.md`, never written over, and its new run counts its
-rounds from the round its `build/round-<R>.restart.md` names. The eval and the review write only
-under `.sdlc/reports/`, and never the register.
+never the reply's own `exit:` lines; with no record it can trust, or one whose latest run couldn't
+be written (`runs/unrecorded`, `unrecorded()`), its evidence fails; a reply whose evidence fails,
+holding verdict or decision lines that disagree, none of them first (`opening()`, `preamble()`,
+`decision_preamble()`), a READY decision that leaves an open default it may not carry to the landing
+(`uncarried()`), an ESCALATE with no reason the script reads (`NO_REASON`, `unreasoned()`; a `-
+ESCALATED:` line in one pair of backticks is read unwrapped, `unwrapped()`, copied in
+`factory_records.py` and pinned), or a `verified.md` the script can't read, is the one stop a run
+mends, once a round for each role, a landing round counting as its own (`agent --task mend` or
+`--task land-mend`, recorded in `runs/mended`); a reply still unread after its mend is a `reask`
+stop, one fresh session of that role a round, the landing's counted apart, run only behind the
+person's yes (`--task reask` or `--task land-reask`, recorded there too, `reasked()`), and after it
+`hand`, shipped by hand. No agent but the builder runs `checks.md`
+(`test_no_agent_but_the_builder_runs_checks`). Only the current `decision.md` is ever a run's
+decision: an ESCALATE sent back for another build (`restart_state()`, `cmd_restart()`) is kept as
+`decision-<n>.md`, never written over, and its new run counts its rounds from the round its
+`build/round-<R>.restart.md` names. The eval and the review write only under `.sdlc/reports/`, and
+never the register.
 
 ## Invariants the tests enforce
 
