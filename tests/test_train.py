@@ -10,6 +10,7 @@ Nothing here runs an agent: a review or a resolution is written as the agent wou
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import inspect
 import json
@@ -2128,13 +2129,16 @@ def _killed_at_its_gate(tmp_path: Path, capsys, popen: dict, kill) -> None:
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **popen,
     )  # fmt: skip
     started = Path(str(flag) + ".started")
-    deadline = time.monotonic() + STARTED_WITHIN
-    while not started.exists() and loop.poll() is None and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert started.exists(), f"the gate never started (exit {loop.poll()})"
-    kill(loop)
-    loop.wait(30)
-    flag.touch()
+    try:
+        deadline = time.monotonic() + STARTED_WITHIN
+        while not started.exists() and loop.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert started.exists(), f"the gate never started (exit {loop.poll()})"
+    finally:  # 239: the loop and its blocking check never outlive the test, pass or fail
+        with contextlib.suppress(OSError):
+            kill(loop)
+        loop.wait(30)
+        flag.touch()
     for tree in trees:
         for land in (_folder(tree) / "reviews").glob("land-*"):
             (land / "behaviour.md").write_text(verdict(factory, "behaviour"), encoding="utf-8")

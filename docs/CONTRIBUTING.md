@@ -84,7 +84,9 @@ none may depend on running alone or in order. `check.sh` runs as many workers as
 a gate gives it one (the factory's gate, `factory.py check`, `sdlc.py gate`: the machine's cores
 divided by `gate_jobs`), else one per core. No test reads this machine's memory pressure:
 `conftest.py` stands in a reading of none for every copy of the scripts a test module loaded,
-unless the test is marked `real_memory`. `pyproject.toml` only gives the tests an
+and sets `SDLC_NO_MEMORY_READING=1`, which turns the reading off in any gate a test starts as a
+child process, unless the test is marked `real_memory`. That variable is the suite's own switch,
+not a host's: a real gate never has it set. `pyproject.toml` only gives the tests an
 environment; the script declares its own dependencies inline, and the two lists are kept in step.
 
 The tests marked `browser` drive the board's page in Chromium through Playwright, which is in the

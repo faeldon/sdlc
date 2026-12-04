@@ -3950,6 +3950,10 @@ MEMORY_PSI = 10.0
 MEMORY_FREE = 0.10
 MEMORY_LOAD = 90
 MACOS_PRESSURE = ("sysctl", "-n", "kern.memorystatus_vm_pressure_level")
+# This repo's test suite's own switch (239), never a host's: `tests/conftest.py` sets it to `1` for
+# every test not marked `real_memory`, so a gate a test starts, in its process or a child, never
+# reads the machine's memory. A real gate never has it set.
+NO_MEMORY_READING = "SDLC_NO_MEMORY_READING"
 
 
 def pressure_of(system: str, text: str) -> bool | None:
@@ -3985,8 +3989,11 @@ def pressure_of(system: str, text: str) -> bool | None:
 
 def memory_pressure() -> bool | None:
     """This machine's memory pressure (`pressure_of()`), None where it has no reading or reading
-    fails: never an error. Each platform's means is imported or opened here only."""
+    fails: never an error. Each platform's means is imported or opened here only. None, unread,
+    while `NO_MEMORY_READING` is `1`, the test suite's switch."""
     try:
+        if os.environ.get(NO_MEMORY_READING) == "1":
+            return None
         if sys.platform == "darwin":
             done = subprocess.run(
                 list(MACOS_PRESSURE), capture_output=True, encoding="utf-8", errors="replace",

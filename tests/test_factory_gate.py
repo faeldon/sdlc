@@ -1089,3 +1089,59 @@ def test_a_test_never_reads_this_machines_memory() -> None:
     `real_memory`, so the suite's own gates never wait on the machine it runs on."""
     assert factory.memory_pressure() is None
     assert factory.memory_pressure.__name__ == "<lambda>"
+
+
+@pytest.mark.real_memory
+@pytest.mark.portable
+def test_the_variable_turns_the_reading_off(monkeypatch) -> None:
+    """239: with `SDLC_NO_MEMORY_READING=1`, the suite's own switch, the reading is None even where
+    the machine says pressure; with it unset, or set to anything else, the machine is read."""
+    monkeypatch.setattr(factory, "pressure_of", lambda system, text: True)
+    monkeypatch.setattr(factory.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        factory.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "4\n", "")
+    )
+    monkeypatch.delenv(factory.NO_MEMORY_READING, raising=False)
+    assert factory.memory_pressure() is True
+    monkeypatch.setenv(factory.NO_MEMORY_READING, "0")
+    assert factory.memory_pressure() is True
+    monkeypatch.setenv(factory.NO_MEMORY_READING, "1")
+    assert factory.memory_pressure() is None
+
+
+# A `factory.py gate` started as a child, whose machine always says pressure: `pressure_of()`
+# stands in for every platform's reading, and its waits are cut short.
+PRESSED = """\
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
+factory = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(factory)
+factory.pressure_of = lambda system, text: True
+factory.MEMORY_POLL, factory.SLOT_WAIT = 0.1, 1.0
+sys.argv = [sys.argv[1], "gate", "008"]
+sys.exit(factory.main())
+"""
+
+
+def test_a_child_gate_never_reads_memory_in_the_suite(tmp_path) -> None:
+    """239: the suite's setup reaches a gate a test starts as a child process. Without the variable
+    the child waits for memory (the stand-in says pressure); with the environment `conftest.py`
+    gives every test, it runs at once."""
+    assert os.environ.get(factory.NO_MEMORY_READING) == "1"
+    root = _change(tmp_path)
+    _gate_config(root, "echo ok")
+    _build_report(root, 1)
+
+    def gate(env: dict[str, str]) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-c", PRESSED, str(FACTORY_PY)], cwd=root, env=env,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=60,
+        )  # fmt: skip
+
+    unset = {k: v for k, v in os.environ.items() if k != factory.NO_MEMORY_READING}
+    waited = gate(unset)
+    assert f"{NAME}: waiting for memory" in waited.stderr, waited
+    ran = gate(dict(os.environ))
+    assert ran.returncode == 0, ran
+    assert "waiting for memory" not in ran.stderr, ran
+    assert json.loads(ran.stdout)["waited"] == 0.0, ran.stdout

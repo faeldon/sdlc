@@ -1021,8 +1021,34 @@ def test_the_memory_copies_are_the_factorys() -> None:
     for system, text, pressure in PRESSURE_SAMPLES:
         got = sdlc.pressure_of(system, text)
         assert got is factory.pressure_of(system, text) is pressure, (system, text)
-    for name in ("MEMORY_POLL", "MEMORY_PSI", "MEMORY_FREE", "MEMORY_LOAD", "MACOS_PRESSURE"):
+    names = ("MEMORY_POLL", "MEMORY_PSI", "MEMORY_FREE", "MEMORY_LOAD", "MACOS_PRESSURE",
+             "NO_MEMORY_READING")  # fmt: skip
+    for name in names:
         assert getattr(sdlc, name) == getattr(factory, name), name
+    assert _source_of("memory_pressure", sdlc) == _source_of("memory_pressure", factory)
+
+
+def _source_of(name: str, module) -> str:
+    """The source of `module`'s top-level function `name`, read from its file: `conftest.py`
+    stands a lambda in for the loaded `memory_pressure()`."""
+    text = Path(module.__file__).read_text(encoding="utf-8")
+    node = next(n for n in ast.parse(text).body if getattr(n, "name", None) == name)
+    return ast.get_source_segment(text, node)
+
+
+@pytest.mark.real_memory
+@pytest.mark.portable
+def test_the_hand_gates_reading_follows_the_suites_switch(monkeypatch) -> None:
+    """239: the hand gate's copy reads nothing while `SDLC_NO_MEMORY_READING` is `1`, as the
+    factory's does, even where the machine says pressure."""
+    monkeypatch.setattr(sdlc, "pressure_of", lambda system, text: True)
+    monkeypatch.setattr(sdlc.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        sdlc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "4\n", "")
+    )
+    assert sdlc.memory_pressure() is True
+    monkeypatch.setenv(sdlc.NO_MEMORY_READING, "1")
+    assert sdlc.memory_pressure() is None
 
 
 @pytest.mark.portable

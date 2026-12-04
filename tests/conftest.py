@@ -34,10 +34,13 @@ def _scripts_that_read_memory() -> list[ModuleType]:
 def no_memory_reading(request, monkeypatch) -> None:
     """A gate in a test never reads this machine's memory (237): a suite run under pressure would
     otherwise stall its own gates for up to `SLOT_WAIT`. Each loaded script's `memory_pressure()`
-    gives no reading; a test marked `real_memory` reads the machine, and a test's own stand-in
-    replaces this one."""
+    gives no reading, and `SDLC_NO_MEMORY_READING=1` (the scripts' `NO_MEMORY_READING`) turns it off
+    in every child process a test starts (239); a test marked `real_memory` reads the machine, and
+    a test's own stand-in replaces this one."""
     if request.node.get_closest_marker("real_memory"):
+        monkeypatch.delenv("SDLC_NO_MEMORY_READING", raising=False)
         return
+    monkeypatch.setenv("SDLC_NO_MEMORY_READING", "1")
     for script in _scripts_that_read_memory():
         monkeypatch.setattr(script, "memory_pressure", lambda: None)
 
