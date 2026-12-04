@@ -706,33 +706,6 @@ Theme: factory
 Origin: host
 Raised 2026-12-04.
 
-## [2026-12-04-18] [bug] Ship and land stage untracked files nothing in the change wrote
-
-Worktrees collect untracked files (a lock file a tool wrote was one), and `sdlc.py ship` stages everything
-the checkout has uncommitted (`_stage_change()`, untracked files included; the factory's landing runs
-the same ship), so one would have been committed with the change. List untracked files outside the
-change's diff, refuse to stage ones nothing in the change wrote, and say which; the person can add a
-file deliberately.
-
-Severity: high
-Paths: scripts/sdlc.py, plugins/factory/scripts/factory.py
-Introduced by: 014-ship-landing-edits
-Theme: robustness
-Origin: host
-
-## [2026-12-04-19] [bug] A look line written inside backticks isn't parsed, so an ESCALATE shows nothing to decide
-
-An approver wrote its `- ESCALATED: look:` line inside backticks; `decisions` never filed it, so
-/sdlc-factory:decide found nothing open on a change whose decision.md said ESCALATE. `REASON_RE`
-(`^\s*- ESCALATED:…`) never matches a line that starts with a backtick. Parse a look line inside
-backticks, or refuse a decision.md that says ESCALATE while giving no reason the ledger can read.
-
-Severity: high
-Paths: plugins/factory/scripts/factory.py
-Introduced by: 145-escalations-that-clear
-Theme: factory
-Origin: host
-
 ## [2026-12-04-20] [idea] Retire read_evidence() and the old-rules evidence fallback
 
 Left undone by 244-evidence-from-transcript, carried forward when it landed: Retire `read_evidence()`, `is_read()` and the fallback once no run in flight predates 244 (the spec's *Ask first*).
@@ -750,3 +723,27 @@ Raised 2026-12-04.
 Left undone by 244-evidence-from-transcript, carried forward when it landed: The credential redaction (round 1, security C1) errs wide: a line such as `max_tokens: 4096` in a call's output is redacted too. Narrow it if a record shows that costing a reader.
 See .sdlc/work/244-evidence-from-transcript/notes.md in its commit.
 Raised 2026-12-04.
+
+## [2026-12-04-26] [bug] land-fix amends an untracked stray into the change's commit
+
+Found by the review of 246-own-files-and-readable-escalations. `cmd_land_fix()`'s `--commit` passes every path `_dirty()` lists outside the change's folder to `_amend_record()` as the builder's fix, untracked files included, so a file a gate run wrote after the landing's commit is amended into it: the fault 246 closed at the commit step, by another path.
+
+Severity: med
+Paths: plugins/factory/scripts/landing.py
+Theme: factory
+
+## [2026-12-04-27] [bug] A landing's stop record copies absolute paths into the committed change folder
+
+Found by the review of 246-own-files-and-readable-escalations. `runs/land-step.md`'s `- PROBLEM:` line holds a refused command's stderr word for word, so `sdlc.py ship`'s "ran the change's own code: <absolute path>" lands in the change's folder, which is committed with the change; `test_nothing_in_the_repo_is_forbidden` then fails the next gate until the record is removed.
+
+Severity: med
+Paths: plugins/factory/scripts/landing.py, plugins/factory/scripts/factory.py
+Theme: factory
+
+## [2026-12-04-28] [bug] A landing rerun after a failed commit drops "Changed since its last review"
+
+Found by the review of 246-own-files-and-readable-escalations. `_unreviewed_at_test()` reads the paths changed since the last review only at `stage: test`; a rerun after a failed commit runs at `stage: shipped`, so the commit that lands omits the paths and `unreviewed=<n>` from `Sdlc-Landed`.
+
+Severity: low
+Paths: plugins/factory/scripts/landing.py
+Theme: factory

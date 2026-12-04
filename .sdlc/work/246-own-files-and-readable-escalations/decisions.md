@@ -1,6 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, default): On a rerun after a failed commit, the landing passes the same `--leave` flags but no `--add` for the build's new file. The first run already staged it, so ship now stages it as a tracked edit. The spec's "passes different flags" is read as "different `--leave`, or a different commit". Going ahead unless told otherwise. → settled by the approver: The spec's R8 only requires that a rerun after a failed commit be the same commit. `test_land_commits_the_builds_new_file_and_leaves_a_stray` in round 2 covers that rerun and asserts the exact `--add`/`--leave` flags and the commit's contents. The test reviewer confirmed it fails if the code is reverted. Ship's R3 would refuse `--add` on a path that is already staged, so the build's reading is the only one that works.
-  - OPTION: same `--leave`, same commit — follows what git shows; ship's R3 would refuse `--add` on a path that is already staged anyway
-  - OPTION: identical flags on both runs — the landing would have to remember the first run's `--add` list, and ship would have to accept an already-staged path in `--add`
-  - WHY: the rerun's commit is byte for byte what the first run would have made, which is what R8 protects
