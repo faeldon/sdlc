@@ -825,3 +825,17 @@ the stage hasn't moved, so the hand-back is a step the loop names rather than on
 Theme: factory
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-18] [bug] Ship and land stage untracked files nothing in the change wrote
+
+Worktrees collect untracked files (a lock file a tool wrote was one), and `sdlc.py ship` stages everything
+the checkout has uncommitted (`_stage_change()`, untracked files included; the factory's landing runs
+the same ship), so one would have been committed with the change. List untracked files outside the
+change's diff, refuse to stage ones nothing in the change wrote, and say which; the person can add a
+file deliberately.
+
+Severity: high
+Paths: scripts/sdlc.py, plugins/factory/scripts/factory.py
+Introduced by: 014-ship-landing-edits
+Theme: robustness
+Origin: host
