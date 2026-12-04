@@ -839,3 +839,16 @@ Paths: scripts/sdlc.py, plugins/factory/scripts/factory.py
 Introduced by: 014-ship-landing-edits
 Theme: robustness
 Origin: host
+
+## [2026-12-04-19] [bug] A look line written inside backticks isn't parsed, so an ESCALATE shows nothing to decide
+
+An approver wrote its `- ESCALATED: look:` line inside backticks; `decisions` never filed it, so
+/sdlc-factory:decide found nothing open on a change whose decision.md said ESCALATE. `REASON_RE`
+(`^\s*- ESCALATED:…`) never matches a line that starts with a backtick. Parse a look line inside
+backticks, or refuse a decision.md that says ESCALATE while giving no reason the ledger can read.
+
+Severity: high
+Paths: plugins/factory/scripts/factory.py
+Introduced by: 145-escalations-that-clear
+Theme: factory
+Origin: host
