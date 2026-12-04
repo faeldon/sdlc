@@ -221,16 +221,6 @@ Cost: S
 Value: low
 Raised by: 204-scorecard-reads-true (correctness)
 
-## [2026-11-20-58] [nit] `_vouch()` calls `closing._unlock` but `_try_lock` from the local module.
-
-Raised by the code review of 199-landing-records-unforgeable, round 1: scripts/sdlc.py:3283: `_vouch()` calls `closing._unlock` but `_try_lock` from the local module. Both work, but a one-line comment would say why the pair is split.
-
-Theme: docs
-Paths: scripts/sdlc.py
-Cost: S
-Value: low
-Raised by: 199-landing-records-unforgeable (correctness)
-
 ## [2026-11-20-60] [nit] "An agent editing the change's worktree can't forge one" overstates the protection when the builder and resolver have Bash.
 
 Raised by the security review of 199-landing-records-unforgeable, round 1: plugins/factory/README.md: "An agent editing the change's worktree can't forge one" overstates the protection when the builder and resolver have Bash. Say that it protects against the Edit and Write tools, not against a shell that can reach the git common dir
@@ -334,16 +324,6 @@ See .sdlc/work/214-ci-green/notes.md in its commit.
 Raised 2026-11-21.
 Theme: tests
 
-## [2026-11-21-38] [nit] `_hand_digests` runs `git hash-object` once per call and ignores its stderr.
-
-Raised by the code review of 214-ci-green, round 1: scripts/sdlc.py:3076: `_hand_digests` runs `git hash-object` once per call and ignores its stderr. If it fails, the fallback silently hashes raw bytes, so a git failure could make a record read stale only on the next run. That is safe, but a one-line comment saying so would help.
-
-Theme: docs
-Paths: scripts/sdlc.py
-Cost: S
-Value: low
-Raised by: 214-ci-green (correctness)
-
 ## [2026-11-21-44] [nit] the `# fmt: skip` on the parametrize decorator exists only to keep the table on one line; a plain `ids=` list would format normally
 
 Raised by the test review of 217-train-gates-every-tip, round 1: tests/test_train.py:1546: the `# fmt: skip` on the parametrize decorator exists only to keep the table on one line; a plain `ids=` list would format normally
@@ -421,16 +401,6 @@ Raised by the code review of 229-park-hardening, round 1: docs/REFERENCE.md:249:
 
 Theme: docs
 Paths: docs/REFERENCE.md
-Cost: S
-Value: low
-Raised by: 229-park-hardening (correctness)
-
-## [2026-11-22-23] [nit] `_park_deadline_at()` runs a `git show` for each build-stage change inside the status loop.
-
-Raised by the code review of 229-park-hardening, round 1: scripts/sdlc.py:11036: `_park_deadline_at()` runs a `git show` for each build-stage change inside the status loop. Read it once before the loop, as `_gate_jobs_at()` is.
-
-Theme: refactor
-Paths: scripts/sdlc.py
 Cost: S
 Value: low
 Raised by: 229-park-hardening (correctness)
@@ -686,15 +656,6 @@ Raised 2026-12-04.
 Left undone by 256-land-step-placeholders, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:1846: `plain` there is the `refusals` value from `closed`. If that value were ever a plain string rather than a list, `_record_land()` would iterate it character by character. I did not check what `closed` returns, so this is only a possible problem, and not part of this change.
 See .sdlc/work/256-land-step-placeholders/notes.md in its commit.
 Raised 2026-12-04.
-
-## [2026-12-04-39] [bug] An escalated factory change stays under Needs you after every decision is answered
-
-`needs_of()` (`scripts/sdlc.py`, ~line 5562) adds "reconsider the approach" for any `decision.md` with a `## Reconsider the approach` section, and nothing clears it but landing or a rebuild: `/sdlc-factory:decide` answers every ledger item and reports `next: ship`, while `status` and the board still say "needs you: reconsider the approach". Seen on 258-build-report-names-land on 2026-12-04, whose approver's reconsider note itself said the approach was sound (only the scope too narrow). Fix: count the reconsider note as acknowledged once `decide` has answered every item, or have `decide` ask it as a look like the approver's other reasons, so `status` agrees with `decide`'s `next`.
-
-Severity: low
-Paths: scripts/sdlc.py, plugins/factory/skills/decide/SKILL.md, plugins/factory/scripts/factory.py
-Introduced by: 107-board-needs-you
-Theme: factory
 
 ## [2026-12-04-42] [bug] A stop whose one mend is spent tells the person to rerun the build, which reads the same reply and stops again
 
