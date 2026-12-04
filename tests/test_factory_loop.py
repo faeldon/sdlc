@@ -1739,6 +1739,22 @@ def test_decided_waits_for_the_move(tmp_path, capsys, claude) -> None:
 
 
 @pytest.mark.portable
+def test_move_never_trips_the_builder_s_next_session(tmp_path, capsys, monkeypatch) -> None:
+    """276: `move` edits spec.md between sessions, so the builder resumed after it, leaving both
+    files alone, stops nothing and leaves no `runs/edited.md`."""
+    root = _move_run(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir()
+    (folder / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    before = (folder / "spec.md").read_bytes()
+    assert _move(root, capsys)[0] == 0 and (folder / "spec.md").read_bytes() != before
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0 and "problem" not in out, out
+    assert not (folder / factory.EDITED).exists()
+
+
+@pytest.mark.portable
 def test_an_untestable_line_for_a_moved_requirement_stops_nothing(tmp_path, capsys) -> None:
     """241 R16: an `- UNTESTABLE:` line for a requirement the spec shows moved never sends the run
     to the approver; one for a requirement still standing does (R17)."""

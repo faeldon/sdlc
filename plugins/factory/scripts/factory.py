@@ -3931,7 +3931,9 @@ def cmd_verdicts(
       and ask for it, `written` true once `spec.md` is no longer its scaffold. At `stage: build`,
       `build` at that round, the builder resumed.
     - `done`: the decision is in.
-    - `stop`: a problem, or `HEAD` moved: an agent committed, which none may.
+    - `stop`: a problem, or `HEAD` moved: an agent committed, which none may. An agent's edit of
+      `decisions.md` or `spec.md` in its own session (the vouched `runs/edited.md`,
+      `edit_problems()`) is one, never mended: the person restores the file.
 
     What has been built and what has been reviewed are compared by round: a builder report newer
     than the last complete review round is always reviewed, whether it came from a rework or from
@@ -4371,6 +4373,7 @@ RECORD_GLOBS = (
     "build/*.evidence.md",
     "build/round-*.answered.md",
     "runs/parked.md",
+    "runs/edited.md",
 )
 
 
@@ -4435,6 +4438,107 @@ def vouched(root: Path, folder: Path, path: Path) -> bool:
         except ValueError:
             continue
     return False
+
+
+# The roles whose agents can edit the change's worktree, its folder included: those `agent` watches.
+EDITS_ROLES = ("builder", "resolver")
+# The record of an agent's edit to a file that is the person's or the script's alone (276).
+EDITED = Path("runs") / "edited.md"
+# The files no agent may change in its own session: the person's answers, the approved spec, and
+# the record of an edit to either, so a later session can't clear a stop by removing it.
+WATCHED = ("decisions.md", "spec.md", EDITED.as_posix())
+
+
+def watched_texts(folder: Path) -> dict[str, bytes | None]:
+    """Each of `WATCHED` as it stands in change `folder`, its bytes, or None when it isn't there."""
+    out: dict[str, bytes | None] = {}
+    for rel in WATCHED:
+        try:
+            out[rel] = (folder / rel).read_bytes()
+        except OSError:
+            out[rel] = None
+    return out
+
+
+def session_edits(
+    root: Path, folder: Path, role: str, task: str, session: str, before: dict[str, bytes | None]
+) -> str | None:
+    """The stop an agent's session is when it changed a `WATCHED` file from `before`, its texts as
+    the session started, or None when it changed none. Each changed file gets a section of the
+    vouched `EDITED` record, which starts from the record as it was when the session changed it,
+    and a file there before gets a copy of it as it was, `runs/<name>.<session>.before`, written
+    over whatever stands there and named on the section's `COPY:` line, for the person to restore
+    from (`edit_problems()` cites it only while it still holds `WAS:`). The script writes either
+    file only between sessions, so none of its writes is read as an agent's. A record the ledger
+    can't take is said in the stop, never a pass."""
+    now = watched_texts(folder)
+    changed = [rel for rel in WATCHED if now[rel] != before.get(rel)]
+    if not changed:
+        return None
+    path = folder / EDITED
+    old = before.get(EDITED.as_posix())
+    text = (old if EDITED.as_posix() in changed else now[EDITED.as_posix()]) or b""
+    text = text.decode("utf-8", errors="replace")
+    for rel in changed:
+        was = before.get(rel)
+        digest = hashlib.sha256(was).hexdigest() if was is not None else "missing"
+        text += "" if not text or text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n"
+        text += f"EDITED: {rel}\nBY: {role}, task {task}, session {session}\nWAS: {digest}\n"
+        if was is not None and rel != EDITED.as_posix():
+            # A session id is read from `runs/<agent>.sessions`, which the agent can edit.
+            tag = re.sub(r"[^A-Za-z0-9-]", "_", session)
+            copy = Path("runs") / f"{Path(rel).name}.{tag}.before"
+            (folder / copy).parent.mkdir(parents=True, exist_ok=True)
+            (folder / copy).write_bytes(was)
+            text += f"COPY: {copy.as_posix()}\n"
+    names = ", ".join(changed)
+    stop = f"the {role} changed {names} in its own session ({task}), which no agent may"
+    try:
+        _vouch(root, folder, path, text)
+    except OSError as e:
+        return f"{stop}; and its record couldn't be written: {e}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return f"{stop}: see {EDITED.as_posix()}"
+
+
+def edit_problems(root: Path, folder: Path) -> list[str]:
+    """The stop an `EDITED` record in change `folder` is, one problem a file it names, for
+    `verdicts` and `land-verdicts`: never mended, since only the person restores the file. A
+    record the ledger doesn't vouch for is a stop too. A section's `COPY:` is offered to restore
+    from only while its hash is the section's `WAS:`: a copy the agent replaced, or wrote ahead of
+    the script, is never one."""
+    path = folder / EDITED
+    rel = EDITED.as_posix()
+    if not path.is_file():
+        return []
+    if not vouched(root, folder, path):
+        return [f"{rel} isn't a record the script wrote: remove it, then rerun"]
+    sections: list[dict[str, str]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, _, value = line.partition(": ")
+        if key == "EDITED":
+            sections.append({"EDITED": value.strip()})
+        elif key in ("BY", "WAS", "COPY") and sections:
+            sections[-1][key] = value.strip()
+    problems = []
+    for section in sections:
+        name, was, copy = section["EDITED"], section.get("WAS", "missing"), section.get("COPY")
+        try:
+            held = hashlib.sha256((folder / copy).read_bytes()).hexdigest() if copy else None
+        except OSError:
+            held = None
+        if held is not None and held == was:
+            fix = f"restore it (as it was: {copy})"
+        elif was == "missing":
+            fix = "remove it (it wasn't there)"
+        else:
+            fix = f"restore it to the text whose sha256 is WAS {was}"
+        problems.append(
+            f"an agent changed {name} in its own session ({section.get('BY', 'unnamed')}): {fix}, "
+            f"then remove {rel} and rerun"
+        )
+    return problems or [f"{rel} names no edit: remove it, then rerun"]
 
 
 # The ledger's other row: what a change's intent said it closes (`closes:`, as text) when a run
@@ -7025,7 +7129,9 @@ def cmd_agent(
     session. Writes only in the change's folder: the reply, `runs/<agent>.sessions`, the run's
     figures in `runs/costs.jsonl`, and, for a reply that owes evidence (`EVIDENCE_ROLES`), its
     evidence record (`write_evidence_record()`), with the records ledger's line. A failed session
-    files no reply, only its figures when it reported any, and is reported, never retried."""
+    files no reply, only its figures when it reported any, and is reported, never retried. A
+    session of a role that edits (`EDITS_ROLES`) that changed a `WATCHED` file is a `problem`
+    naming it, its reply filed, with the vouched `runs/edited.md` (`session_edits()`)."""
     state, refusal = run_state.loop_state(root, ident, None)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -7143,9 +7249,13 @@ def cmd_agent(
     rnd, land = where.get("round"), where.get("land")
     purpose = purpose_of(task, role, rnd, first, land, cost_rows(folder))
     tagged = {"purpose": purpose, "task": task, **where}
+    # What the person and the script alone write, as the session finds it, for an agent that
+    # can edit: read again the moment it ends, before the script writes anything (276).
+    watched = watched_texts(folder) if role in EDITS_ROLES else None
     started = _utc_now()
     # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
     code, replies, problem, figures, *streamed = _claude(argv, root)
+    edited = session_edits(root, folder, role, task, session, watched) if watched else None
     calls = streamed[0] if streamed else None
     if figures:
         record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
@@ -7154,7 +7264,7 @@ def cmd_agent(
     if problem:
         if task == "mend":
             _unrecord_mend(folder, step_before)
-        return emit({**out, "problem": problem}, 1)
+        return emit({**out, "problem": "; ".join(p for p in (problem, edited) if p)}, 1)
     target.parent.mkdir(parents=True, exist_ok=True)
     # The last reply that holds the role's answer, else the last: a background task's notice
     # answered after the verdict never replaces it (`holds()`). `replies[-1]` is safe: `_claude()`
@@ -7184,6 +7294,9 @@ def cmd_agent(
         rnd = mend_round(state, role) if task == "mend" else f"land-{land_round(folder)}"
         with (folder / MENDED).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}\n")
+    # The reply is filed for the person to read, and the run stops on the edit (276).
+    if edited:
+        return emit({**out, "problem": edited}, 1)
     # The approver's decision ends the build: a line the repo's scan would refuse, anywhere in
     # the folder the change will commit, is said now, not first at the landing's gate.
     if task == "approve" and (lines := forbidden_lines(folder, root)):

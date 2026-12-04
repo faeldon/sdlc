@@ -3451,6 +3451,8 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
                 f"{record.relative_to(folder).as_posix()} isn't a record the script wrote: ship "
                 "it by hand"
             )
+    # An agent's edit of the person's ledger or the spec, in a build or a landing session (276).
+    problems += factory.edit_problems(root, folder)
     # The rebased change is gated by the script before any reviewer reads it, as each build was.
     # Red is a stop, never a fix: the landing has no builder round, so the person ships it.
     gate = _land_gate_state(root, folder, n, settled)

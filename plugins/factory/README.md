@@ -502,6 +502,14 @@ round.
   runs/parked.md                PARKED: gate, then what is held, by whom, since, the retry, the
                                 deadline and the attempts: a busy host's park, vouched as a gate
                                 record is, removed by the next attempt that isn't busy
+  runs/edited.md                EDITED: decisions.md or spec.md, then BY: the role, task and
+                                session, WAS: its hash before and COPY: the copy of it as it was,
+                                runs/<name>.<session>.before, offered only while it still holds
+                                WAS: a builder or resolver session changed a file that is yours
+                                or the script's alone, and the run stops until you restore it and
+                                remove the record; vouched as a gate record is. The files are
+                                compared before and after each session, which is no sandbox: a
+                                process the agent left running can write after the second look
   reviews/round-<N>/<role>.md   each opens VERDICT: PASS or VERDICT: CHANGES, then - CHANGE: lines
   reviews/round-<N>/verified.md - KEPT: and - DROPPED: lines, one per change asked for, by its id
   decisions.md                  the ledger of the calls that are yours, each one's options under it

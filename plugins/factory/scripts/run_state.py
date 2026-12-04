@@ -9,7 +9,8 @@ an ESCALATE with no reason the script reads (`unreasoned()`), and the gate as it
 (`_gate_state()`, `read_gate()`) and the park in front of it (`_park_state()`). What a round
 changed (`reworked()`) and a round only answers wrote (`answer_round()`) are `factory.py`'s, since
 it reads them too. It decides from the rounds alone, reading no state file but `runs/mended`,
-the vouched `runs/parked.md` and the vouched answered records (`build/round-<N>.answered.md`),
+the vouched `runs/parked.md`, the vouched `runs/edited.md` (an agent's edit of `decisions.md` or
+`spec.md`, a stop) and the vouched answered records (`build/round-<N>.answered.md`),
 and the clock only for a park, as `now`, which its caller may give (222 R7); it writes nothing,
 and runs no process but the `git` calls `factory._git` makes for it: never `claude`, never a
 host's command.
@@ -245,6 +246,8 @@ def loop_state(
     for role in [r for r in mendable if (r, built if r == "builder" else rnd) in done]:
         del mendable[role]
     every = {p for found in mendable.values() for p in found}
+    # An agent's edit of the person's ledger or the spec: the person's to restore, never mended.
+    problems += factory.edit_problems(root, folder)
     if moved:
         problems.append(f"HEAD moved from {head} to {tip}: no agent may commit")
     if last and last["round"] > built:

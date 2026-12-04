@@ -1,0 +1,180 @@
+"""276: a run stops when an agent that edits (the builder, the resolver) changes `decisions.md`
+or `spec.md` in its own session: the person's answers and the approved spec are theirs alone.
+
+Each session is a stand-in for `_claude()`, never the `claude` fixture, whose shebang script
+Windows can't run (214). `factory.py` is loaded by path, once, in `factory_helpers.py`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from factory_helpers import NAME, _change, _round, _run, _verdicts, factory
+
+LEDGER = "# Decisions\n\n- [ ] D1 (builder round 1, default): Page at 50? Going ahead with 50.\n"
+
+
+def _session(monkeypatch, edit=None, reply: str = "Built it.\n\n## Evidence\n") -> list:
+    """Stand in for `_claude()`: run `edit` as the agent's own act, then reply."""
+    calls = []
+
+    def session(argv, cwd):
+        calls.append(argv)
+        if edit:
+            edit()
+        return 0, [reply], None, None
+
+    monkeypatch.setattr(factory, "_claude", session)
+    return calls
+
+
+def _folder(root: Path) -> Path:
+    return root / ".sdlc" / "work" / NAME
+
+
+@pytest.mark.portable
+def test_a_builder_session_that_edits_the_ledger_stops_the_run(tmp_path, capsys, monkeypatch):
+    """A builder that ticks a decision itself: `agent` names decisions.md in its problem, writes
+    the vouched `runs/edited.md` and the ledger as it was, and `verdicts` reads a `rerun` stop."""
+    root = _change(tmp_path)
+    folder = _folder(root)
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    ticked = LEDGER.replace("- [ ] D1", "- [x] D1").rstrip("\n") + " → decided: 50\n"
+    edit = lambda: (folder / "decisions.md").write_text(ticked, encoding="utf-8")  # noqa: E731
+    _session(monkeypatch, edit)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 1 and "decisions.md" in out["problem"], out
+    assert "spec.md" not in out["problem"], "spec.md was left alone"
+    assert (folder / "build" / "round-1.md").is_file(), "the reply is filed for the person"
+    record = folder / factory.EDITED
+    assert factory.vouched(root, folder, record)
+    assert "EDITED: decisions.md" in record.read_text(encoding="utf-8")
+    [copy] = (folder / "runs").glob("decisions.md.*.before")
+    assert copy.read_text(encoding="utf-8") == LEDGER
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    assert any("decisions.md" in p and "builder" in p for p in out["problems"]), out
+
+
+@pytest.mark.portable
+def test_a_builder_session_that_writes_the_spec_stops_the_run(tmp_path, capsys, monkeypatch):
+    """spec.md, written where none was (a Tier 1 change), is an edit too: its record says it was
+    missing, and keeps no copy of what wasn't there."""
+    root = _change(tmp_path, tier=1)
+    folder = _folder(root)
+    (folder / "spec.md").unlink()
+    edit = lambda: (folder / "spec.md").write_text("# a spec\n", encoding="utf-8")  # noqa: E731
+    _session(monkeypatch, edit)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 1 and "spec.md" in out["problem"], out
+    text = (folder / factory.EDITED).read_text(encoding="utf-8")
+    assert "EDITED: spec.md" in text and "WAS: missing" in text, text
+    assert not list((folder / "runs").glob("spec.md*.before")), "nothing was there to keep"
+
+
+@pytest.mark.portable
+def test_a_reviewer_is_not_watched(tmp_path, capsys, monkeypatch):
+    """A role with no Edit isn't watched, so the supervisor's `decisions` beside a reviewer that
+    still runs never stops the run (the Approach's constraint: this guards the builder and the
+    resolver)."""
+    root = _change(tmp_path)
+    folder = _folder(root)
+    _round(root, 1, code="PASS")
+    (folder / "reviews" / "round-1" / "code.md").unlink()
+    edit = lambda: (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")  # noqa: E731
+    _session(monkeypatch, edit, "VERDICT: PASS\n")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
+    assert code == 0 and "problem" not in out, out
+    assert not (folder / factory.EDITED).exists()
+
+
+@pytest.mark.portable
+def test_the_script_s_own_writes_never_trip_the_next_session(tmp_path, capsys, monkeypatch):
+    """`write-spec` and the supervisor's answer write between sessions, never in one, so the next
+    builder session that leaves both files alone stops nothing."""
+    root = _change(tmp_path, stage="plan")
+    folder = _folder(root)
+    scaffold = "# 008 — spec\n\n<the problem>\n<the requirements>\n"
+    (folder / "spec.md").write_text(scaffold, encoding="utf-8")
+    (folder / "runs").mkdir()
+    (folder / "runs" / "spec-draft.md").write_text("# 008 — spec\n\nR1. It works.\n", "utf-8")
+    code, out = _run(capsys, factory.cmd_write_spec, root, "008")
+    assert code == 0, out
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    calls = _session(monkeypatch)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and "problem" not in out and len(calls) == 1, out
+    assert not (folder / factory.EDITED).exists()
+
+
+@pytest.mark.portable
+def test_a_session_cannot_clear_the_stop(tmp_path, capsys, monkeypatch):
+    """The record is watched with the files: a later session that removes it writes it again,
+    its earlier entries kept, and one the script didn't write is a stop of its own."""
+    root = _change(tmp_path)
+    folder = _folder(root)
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    edit = lambda: (folder / "decisions.md").write_text("gone\n", encoding="utf-8")  # noqa: E731
+    _session(monkeypatch, edit)
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 1
+    record = folder / factory.EDITED
+    before = factory.watched_texts(folder)
+    record.unlink()
+    problem = factory.session_edits(root, folder, "builder", "fix", "s-2", before)
+    assert problem and factory.EDITED.as_posix() in problem, problem
+    assert factory.vouched(root, folder, record)
+    text = record.read_text(encoding="utf-8")
+    assert "EDITED: decisions.md" in text and f"EDITED: {factory.EDITED.as_posix()}" in text
+    copy = folder / "runs" / "decisions.md.s-2.before"
+    assert not copy.exists(), "decisions.md was left alone in s-2"
+    assert factory.landing.forged_records(root, folder) == []
+    record.write_text("EDITED: nothing\n", encoding="utf-8")
+    assert factory.EDITED.as_posix() in factory.RECORD_GLOBS
+    assert factory.landing.forged_records(root, folder) == [factory.EDITED.as_posix()]
+    out = _verdicts(root, capsys)
+    assert out["next"] == "stop"
+    assert any("isn't a record the script wrote" in p for p in out["problems"]), out
+
+
+@pytest.mark.portable
+def test_a_landing_stops_on_an_agent_s_edit(tmp_path, capsys):
+    """`land-verdicts` reads the record too: a landing round with an edit stops."""
+    root = _change(tmp_path)
+    folder = _folder(root)
+    _round(root, 1)
+    (folder / "decision.md").write_text("DECISION: READY\n\nFine.\n", encoding="utf-8")
+    land = folder / "reviews" / "land-1"
+    land.mkdir(parents=True)
+    _, out = _run(capsys, factory.landing.cmd_land_verdicts, root, "008")
+    assert out["next"] != "stop", out
+    before = factory.watched_texts(folder)
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    assert factory.session_edits(root, folder, "builder", "land-fix", "s-1", before)
+    _, out = _run(capsys, factory.landing.cmd_land_verdicts, root, "008")
+    assert out["next"] == "stop" and any("decisions.md" in p for p in out["problems"]), out
+
+
+@pytest.mark.portable
+def test_a_copy_the_agent_placed_is_never_the_restore_source(tmp_path):
+    """A copy is the person's to restore from only when it holds what the record's `WAS:` names:
+    one an agent placed under the session's own name, or one left from an earlier stop, is never
+    cited, and the stop says the digest to restore to instead."""
+    root = _change(tmp_path)
+    folder = _folder(root)
+    ledger = folder / "decisions.md"
+    ledger.write_text(LEDGER, encoding="utf-8")
+    ticked = LEDGER.replace("- [ ] D1", "- [x] D1").rstrip("\n") + " → decided: 50\n"
+    before = factory.watched_texts(folder)
+    (folder / "runs").mkdir()
+    for name in ("decisions.md.before", "decisions.md.s-1.before"):
+        (folder / "runs" / name).write_text(ticked, encoding="utf-8")
+    ledger.write_text(ticked, encoding="utf-8")
+    assert factory.session_edits(root, folder, "builder", "fix", "s-1", before)
+    copy = folder / "runs" / "decisions.md.s-1.before"
+    assert copy.read_text(encoding="utf-8") == LEDGER, "the script's copy replaces the agent's"
+    [problem] = factory.edit_problems(root, folder)
+    assert "decisions.md.s-1.before" in problem and "decisions.md.before" not in problem, problem
+    copy.write_text(ticked, encoding="utf-8")
+    [problem] = factory.edit_problems(root, folder)
+    assert ".before" not in problem and "WAS" in problem, problem
