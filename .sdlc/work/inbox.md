@@ -671,3 +671,39 @@ Theme: robustness
 Priority: high
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-3] [bug] Landing keeps only the first line of a multi-line RECOVER item, so the commit's "How to recover" loses its steps
+
+`landing.py` reads each `- RECOVER:` item one line at a time (`factory.RECOVER_RE.match(line)`,
+`plugins/factory/scripts/landing.py:281`; the regex is `plugins/factory/scripts/factory.py:6150`),
+so lines indented under an item are dropped. An approver wrote one path's recovery as an item
+ending in a colon, with its steps as an indented numbered list under it:
+
+    - RECOVER: <path>: as <admin role>, typed by the person:
+      1. Revoke the two roles from every user who holds them.
+      2. Drop both roles.
+      3. Disable any test user created for the smoke pass.
+
+`land-check`'s `recover`, the landing question's preview and the commit's "How to recover:"
+(`landing.py:402`, `:488`) each carried only `<path>: as <admin role>, typed by the person:`, a
+line that promises steps and gives none. The person approved a recovery they could not read, and
+the commit, which is where a later revert looks, lost the steps. They survived only in
+decision.md, archived to the change's issue.
+
+Should: carry an item's indented lines as part of it, in `recover`, the preview and the commit;
+or have the approver write each recovery on one line and refuse an item that ends in ":" with
+indented lines under it, so it can't land half-shown.
+
+How to see it: in a change at stage test, a decision.md holding a `- RECOVER: <path>: do this:`
+item with indented `1. …` lines under it; run `factory.py land-check <NNN>` and read `recover`.
+It holds the first line only.
+
+Seen in a host on 2026-12-03, on a change whose RECOVER for an account SQL file had three
+numbered steps. Related: 2026-11-23-1 (`unrecovered()` splits the same subjects on commas); one
+fix to how RECOVER items are parsed may take both.
+
+Severity: med
+Paths: plugins/factory/scripts/landing.py, plugins/factory/scripts/factory.py
+Introduced by: 103-landing-does-what-ship-does
+Theme: landing
+Origin: host
