@@ -673,14 +673,6 @@ See .sdlc/work/244-evidence-from-transcript/notes.md in its commit.
 Raised 2026-12-04.
 Theme: factory
 
-## [2026-12-04-27] [bug] A landing's stop record copies absolute paths into the committed change folder
-
-Found by the review of 246-own-files-and-readable-escalations. `runs/land-step.md`'s `- PROBLEM:` line holds a refused command's stderr word for word, so `sdlc.py ship`'s "ran the change's own code: <absolute path>" lands in the change's folder, which is committed with the change; `test_nothing_in_the_repo_is_forbidden` then fails the next gate until the record is removed.
-
-Severity: med
-Paths: plugins/factory/scripts/landing.py, plugins/factory/scripts/factory.py
-Theme: factory
-
 ## [2026-12-04-28] [bug] A landing rerun after a failed commit drops "Changed since its last review"
 
 Found by the review of 246-own-files-and-readable-escalations. `_unreviewed_at_test()` reads the paths changed since the last review only at `stage: test`; a rerun after a failed commit runs at `stage: shipped`, so the commit that lands omits the paths and `unreviewed=<n>` from `Sdlc-Landed`.
@@ -782,4 +774,10 @@ Raised 2026-12-04.
 
 Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `_ship_args()` builds the same "untracked outside the folder and `STATE_FILES`" list inline; it could call `_untracked_outside()`. Left alone: out of this change's scope, and 250 is editing nearby.
 See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
+Raised 2026-12-04.
+
+## [2026-12-04-38] [idea] Check that `closed`'s `refusals` is always a list before `_record_land()` iterates it
+
+Left undone by 256-land-step-placeholders, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:1846: `plain` there is the `refusals` value from `closed`. If that value were ever a plain string rather than a list, `_record_land()` would iterate it character by character. I did not check what `closed` returns, so this is only a possible problem, and not part of this change.
+See .sdlc/work/256-land-step-placeholders/notes.md in its commit.
 Raised 2026-12-04.
