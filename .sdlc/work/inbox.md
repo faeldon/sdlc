@@ -774,12 +774,3 @@ Paths: scripts/sdlc.py, skills/ship/SKILL.md, skills/ship/factory.md
 Introduced by: 056-ship-reads-rare-branches
 Theme: factory
 Origin: host
-
-## [2026-12-04-31] [bug] Autopilot's intents are missing serves:, origin: and their number
-
-`opened_intent()` (`plugins/factory/scripts/autopilot.py`) stamps only `idea:`, `depends_on:`, `closes:` and `opened_by:` onto the intent-writer's draft, and the intent-writer isn't asked for `serves:`. With a product doc, `vet` flags every change autopilot opens with "serves: missing", which puts it under Needs you on the board and in `status` from the moment it opens, while it is still building; a seed's `Origin: host` isn't carried into the intent's `origin:`; and the title keeps the template's `# NNN —`. Seen on 250, 251 and 252, all three opened by one run and shown as needing the person while autopilot reported them building. Fix: stamp `serves:` (the run's goal's outcomes, else the writer's choice from the product doc, else `none`), `origin:` from the seed's `Origin:` line, and the change's number into the title.
-
-Severity: med
-Paths: plugins/factory/scripts/autopilot.py, plugins/factory/agents/intent-writer.md
-Introduced by: 216-autopilot
-Theme: factory
