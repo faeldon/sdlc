@@ -332,7 +332,11 @@ spec.
   it is one stage of a `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that
   ran (`command_parts()`, quotes respected), but for the builder and the resolver only where that
   call's exit is the part's own: the last stage of the last command, or of any command in a
-  trailing `&&` run when the call exited 0, so `pytest … | tail` never passes a failed pytest.
+  trailing `&&` run when the call exited 0, so `pytest … | tail` never passes a failed pytest,
+  and its refusal says to run it unpiped or after `set -o pipefail`, under which every stage is
+  read as the last. A citation is judged by its latest run, whole or as a part whose exit the
+  call tells, so a green `fix && X` clears an earlier red `X`. A citation whose quote or heredoc
+  is still open at a line's end reads on through the lines after it, as the shell would.
   A citation led by `! ` expects the command after it to exit non-zero, run bare or negated, so a
   check that something is gone (`! git grep -n "<old name>" -- docs`) passes when nothing matches
   and fails while a match remains; one never run still fails.

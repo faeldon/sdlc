@@ -2263,10 +2263,47 @@ def _command_key(command: str) -> str:
     return " ".join(ECHO_EXIT_RE.sub("", _redacted(command)).split())
 
 
+HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
+
+
+def _still_open(command: str) -> bool:
+    """Whether `command`, read so far, goes on past its last line, as the shell would read it
+    (263): a `\\` ending it, a `'` or `"` quote not yet closed, by the quote rules
+    `command_parts()` applies, or an unquoted `<<WORD` heredoc whose body no line `WORD` has
+    ended yet (any indentation of that line allowed, since a reply may indent its citation)."""
+    quote, ends = "", []
+    for line in command.split("\n"):
+        if ends:
+            if line.strip() == ends[0]:
+                ends.pop(0)
+            continue
+        i, n = 0, len(line)
+        while i < n:
+            ch = line[i]
+            if quote == "'":
+                quote = "" if ch == "'" else quote
+            elif ch == "\\":
+                i += 1
+            elif quote == '"':
+                quote = "" if ch == '"' else quote
+            elif ch in "'\"":
+                quote = ch
+            elif line.startswith("<<<", i):
+                i += 2
+            elif m := HEREDOC_RE.match(line, i):
+                ends.append(m.group(3))
+                i = m.end() - 1
+            elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+                break
+            i += 1
+    return bool(quote or ends or command.rstrip(" \t").endswith("\\"))
+
+
 def cited_commands(text: str) -> list[str] | None:
     """The commands a reply's `## Evidence` cites, in order, each once: every `$ <command>` line
-    from the heading to the next `## ` heading outside a fence, or the reply's end, a line ending
-    in `\\` continued onto the next. None when the reply has no `## Evidence`."""
+    from the heading to the next `## ` heading outside a fence, or the reply's end, read on
+    through the lines after it while it is still open (`_still_open()`: a `\\` at its end, a
+    quote or a heredoc not yet closed, 263). None when the reply has no `## Evidence`."""
     lines = text.splitlines()
     stripped = [line.strip() for line in lines]
     if EVIDENCE not in stripped:
@@ -2277,7 +2314,7 @@ def cited_commands(text: str) -> list[str] | None:
         s = line.strip()
         if going_on:
             cited[-1] += "\n" + line
-            going_on = s.endswith("\\")
+            going_on = _still_open(cited[-1])
             continue
         if s.startswith(("```", "~~~")):
             fence = None if fence and s.startswith(fence) else (fence or s[:3])
@@ -2285,7 +2322,7 @@ def cited_commands(text: str) -> list[str] | None:
             break
         elif s.startswith("$ "):
             cited.append(s[2:])
-            going_on = s.endswith("\\")
+            going_on = _still_open(cited[-1])
     return list(dict.fromkeys(c for c in cited if c.strip()))
 
 
@@ -2345,17 +2382,47 @@ def command_parts(command: str) -> list[tuple[str, str]]:
     return parts
 
 
+def _pipefail(parts: list[tuple[str, str]], before: int) -> bool:
+    """Whether `set -o pipefail` (`-euo pipefail` and the like) is on for part `before` of a
+    call (263): set by a part ahead of it that runs whatever came before (every separator up to
+    it `;`, or none) and isn't piped itself, and not turned off (`+o pipefail`) since."""
+    on = False
+    for j in range(before):
+        if any(sep not in ("", ";") for sep, _ in parts[1 : j + 1]):
+            break
+        words = parts[j][1].split()
+        if words[:1] != ["set"] or (j + 1 < len(parts) and parts[j + 1][0] == "|"):
+            continue
+        for flag, word in zip(words, words[1:], strict=False):
+            if word == "pipefail" and flag[:1] in "-+" and flag.endswith("o"):
+                on = flag[0] == "-"
+    return on
+
+
+def _piped(parts: list[tuple[str, str]], i: int) -> bool:
+    """Whether part `i` is a pipeline's earlier stage, piped into the next, with no
+    `set -o pipefail` on for it (`_pipefail()`), so the call's exit never tells its own (263)."""
+    if i + 1 >= len(parts) or parts[i + 1][0] != "|":
+        return False
+    while i and parts[i][0] == "|":
+        i -= 1
+    return not _pipefail(parts, i)
+
+
 def _part_exit(parts: list[tuple[str, str]], i: int, exit: int) -> int | None:
     """Part `i`'s own exit, when a call of `parts` that exited `exit` tells it (249): the last
     stage of the last command, that command after a `;` or first, has the call's exit; the last
     stage of any command in the `&&` run after the last `;` or `||` exited 0 when the call did.
+    Under `set -o pipefail` (`_pipefail()`, 263), every stage of a pipeline is read as its last.
     None for any other part: a pipeline's earlier stage, or a command whose exit was masked."""
     seps = [sep for sep, _ in parts]
-    if i + 1 < len(parts) and seps[i + 1] == "|":
-        return None
     first = i
     while first and seps[first] == "|":
         first -= 1
+    if _piped(parts, i):
+        return None
+    while i + 1 < len(parts) and seps[i + 1] == "|":
+        i += 1
     after = [sep for sep in seps[i + 1 :] if sep != "|"]
     if not after and seps[first] in ("", ";"):
         return exit
@@ -2364,11 +2431,14 @@ def _part_exit(parts: list[tuple[str, str]], i: int, exit: int) -> int | None:
     return None
 
 
-def _part_run(calls: list[dict], key: str) -> tuple[dict, int | None] | None:
+def _part_run(calls: list[dict], key: str) -> tuple[dict, int | None, bool] | None:
     """The last call one of whose parts (`command_parts()`, an echoed exit dropped first) has
-    `key`, with or without a `2>&1` that only merges its output, and that part's own exit as the
-    call tells it (`_part_exit()`), None when it doesn't or the call has none; None when no call
-    has such a part."""
+    `key`, with or without a `2>&1` that only merges its output, and whose exit tells that part's
+    (`_part_exit()`), else the last such call at all (263): `(call, known, piped)`, `known` the
+    part's own exit as the call tells it, None when it doesn't or the call has none, `piped` when
+    the part is a pipeline's earlier stage with no pipefail (`_piped()`). None when no call has
+    such a part."""
+    untelling = None
     for call in reversed(calls):
         parts = command_parts(ECHO_EXIT_RE.sub("", call["command"]))
         if len(parts) < 2:
@@ -2377,8 +2447,11 @@ def _part_run(calls: list[dict], key: str) -> tuple[dict, int | None] | None:
             words = _command_key(parts[i][1]).split()
             if key in (" ".join(words), " ".join(w for w in words if w != "2>&1")):
                 known = None if call["exit"] is None else _part_exit(parts, i, call["exit"])
-                return call, known
-    return None
+                piped = _piped(parts, i)
+                if known is not None:
+                    return call, known, piped
+                untelling = untelling or (call, None, piped)
+    return untelling
 
 
 NEGATED = "! "
@@ -2386,20 +2459,30 @@ NEGATED = "! "
 
 def _expected_run(
     calls: list[dict], key: str
-) -> tuple[dict | None, tuple[dict, int | None] | None, bool]:
-    """The record's last run of citation `key` (255): `(call, part, flip)`, `call` the last call
-    run whole as `key`, else None and `part` the last call with `key` as a part, as `_part_run()`
-    gives it, else None. A citation led by `NEGATED` expects the command after it to exit
-    non-zero, so it matches a run of that command too, `flip` True when the run found is one:
-    whichever of the two ran last, a whole run judged before a part."""
+) -> tuple[dict | None, tuple[dict, int | None, bool] | None, bool]:
+    """The record's latest run of citation `key` (255, 263): `(call, part, flip)`, `call` the last
+    call run whole as `key` and `part` None, or `call` None and `part` the last call with `key` as
+    a part, as `_part_run()` gives it, whichever ran later; a part whose exit the call doesn't
+    tell never outranks a whole run, and is found only when no whole run is. A citation led by
+    `NEGATED` expects the command after it to exit non-zero, so it matches a run of that command
+    too, `flip` True when the run found is one."""
     bare = key.removeprefix(NEGATED).strip() if key.startswith(NEGATED) else None
     keys = {key: False, **({bare: True} if bare else {})}
+    order = {id(call): i for i, call in enumerate(calls)}
+    whole = None
     for call in reversed(calls):
         flip = keys.get(_command_key(call["command"]))
         if flip is not None:
-            return call, None, flip
-    order = {id(call): i for i, call in enumerate(calls)}
+            whole = (call, flip)
+            break
     found = [(run, keys[k]) for k in keys if (run := _part_run(calls, k)) is not None]
+    telling = [(run, flip) for run, flip in found if run[1] is not None]
+    if telling:
+        part, flip = max(telling, key=lambda x: order[id(x[0][0])])
+        if whole is None or order[id(part[0])] > order[id(whole[0])]:
+            return None, part, flip
+    if whole is not None:
+        return whole[0], None, whole[1]
     if not found:
         return None, None, False
     part, flip = max(found, key=lambda x: order[id(x[0][0])])
@@ -2422,7 +2505,8 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     resolver alone, exited non-zero; its `exit:` lines and copied output are never read, and a
     `$ ` line that never ran but that a call printed is copied output. A citation no call ran
     whole counts as run when it is a part of one (`_part_run()`, 249), for the builder and the
-    resolver only where that call's exit tells the part's (`_part_exit()`). A citation led by `! `
+    resolver only where that call's exit tells the part's (`_part_exit()`); the latest of a whole
+    run and a telling part run is the one judged (263). A citation led by `! `
     expects a non-zero exit of the command after it, which the builder may have run bare or
     negated (`_expected_run()`, 255). With no record it can trust, `read_evidence()`'s rules apply
     as before (R9). Each problem starts with the reply's path."""
@@ -2447,12 +2531,16 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         citing += 1
         shown = " ".join(command.split())
         if part is not None:
-            call, known = part
+            call, known, piped = part
             whole = " ".join(call["command"].split())
             if call["exit"] is None:
                 problems.append(f"{where}: `{shown}`: its last run has no exit ({call['why']})")
             elif role in RUNS_THE_CHANGE:
                 continue
+            elif known is None and piped:
+                problems.append(f"{where}: `{shown}`: it ran only as part of `{whole}`, whose "
+                                "exit is its pipe's last stage's: run it unpiped, or after "
+                                "`set -o pipefail`")  # fmt: skip
             elif known is None:
                 problems.append(f"{where}: `{shown}`: it ran only as part of `{whole}`, whose "
                                 "exit doesn't tell for it: run it on its own, or join it with "

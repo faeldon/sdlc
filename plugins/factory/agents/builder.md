@@ -223,7 +223,9 @@ you say passed), each on a `$ ` line, written exactly as you ran it, with no `ex
 copied output. The script reads each command's exit and output from your session itself, and
 keeps its output's tail beside your report, so run a cited command unpiped: a pipe's exit is its
 last stage's. Run each command you'll cite as its own call, or join them with `&&`, never `;`
-(a `;` chain's exit is its last command's alone), and cite each exactly as it ran.
+(a `;` chain's exit is its last command's alone), and cite each exactly as it ran. Cite a
+command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every line of it, or put the
+script in a file and cite that file's run.
 
 ```
 ## Evidence

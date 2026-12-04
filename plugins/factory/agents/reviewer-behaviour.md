@@ -95,7 +95,8 @@ Then `## Notes`: each check in `checks.md` and what you expect of it, and anythi
 run and why. **End with `## Evidence`:** every command your verdict rests on, as `$ <command>`,
 written exactly as you ran it, with no `exit:` line and no copied output: the script reads each
 one's exit and output from your session itself, so run a cited command unpiped (a pipe's exit is
-its last stage's). A cited command that failed is your evidence for a CHANGE, never a stop; one
+its last stage's). Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran,
+every line of it, or put the script in a file and cite that file's run. A cited command that failed is your evidence for a CHANGE, never a stop; one
 you never ran, or whose last run has no exit, is. A command a hook refused never ran, so it is no
 `$ ` line: list it under `## Notes`, as one you couldn't run, with the hook's message. A result
 without its `$` line is a claim, and the skill's script stops the run on a reply without this

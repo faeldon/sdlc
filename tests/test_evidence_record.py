@@ -612,7 +612,8 @@ def test_the_evidence_prompts_ask_for_citations() -> None:
         assert 'echo "exit: $?"' not in text and "exit: <n>" not in text, name
         assert "\nexit: 0" not in (AGENTS / name).read_text(encoding="utf-8"), name
         for said in ("exactly as you ran it", "no `exit:` line and no copied output",
-                     "from your session itself", "unpiped"):  # fmt: skip
+                     "from your session itself", "unpiped",
+                     "every line of it", "put the script in a file"):  # 263  # fmt: skip
             assert said in text, (name, said)
         if name != "reviewer-behaviour.md":
             assert "whose success is a non-zero exit" in text, name  # 255
@@ -682,13 +683,14 @@ def test_a_cited_part_has_no_better_exit_than_the_call_s(tmp_path) -> None:
     """249: for the builder and the resolver, a cited part passes only where the call's exit is
     that part's: the last stage of the last command after a `;` (any exit), or the last stage of
     any command in an `&&` run after the last `;` or `||` when the call exited 0. A failing
-    pytest behind `| tail` is refused, never passed, and the refusal names the `&&` way (259)."""
+    pytest behind `| tail` is refused, never passed, and the refusal names the pipe (263); any
+    other part the call's exit doesn't tell names the `&&` way (259)."""
     hidden = "uv run pytest -q t.py"
     piped = _call(f"{hidden} 2>&1 | tail -4", 0, "1 failed")
     found = _parted(tmp_path, hidden, [piped])
     assert found == [
         f"build/round-1.md: `{hidden}`: it ran only as part of `{hidden} 2>&1 | tail -4`, whose "
-        "exit doesn't tell for it: run it on its own, or join it with `&&`"
+        "exit is its pipe's last stage's: run it unpiped, or after `set -o pipefail`"
     ], found
     for role in ("builder", "resolver"):
         assert _parted(tmp_path, "tail -4", [piped], role) == [], role
@@ -773,7 +775,7 @@ def test_a_negated_citation_of_a_part(tmp_path) -> None:
         f"build/round-1.md: `{cited}`: its last run exited 0, where `!` expects a non-zero exit"
     ]
     piped = _call(f"{ABSENT} | head -3", 0)
-    assert "doesn't tell" in _parted(tmp_path, cited, [piped])[0]
+    assert "run it unpiped" in _parted(tmp_path, cited, [piped])[0]
     negated = _call(f"cd wt && {cited}", 0)
     assert _parted(tmp_path, cited, [negated]) == []
     assert "doesn't tell" in _parted(tmp_path, cited, [{**negated, "exit": 1}])[0]
@@ -794,3 +796,84 @@ def test_an_answer_record_is_a_vouched_record(tmp_path) -> None:
     record = folder / "build" / "round-2.answered.md"
     record.write_text(record.read_text(encoding="utf-8").replace("D1", "D9"), encoding="utf-8")
     assert factory.landing.forged_records(root, folder) == ["build/round-2.answered.md"]
+
+
+# ---------------------------------------------------------------- 263: what actually ran
+
+PROBE = "python3 -I -c \"\nimport json\nprint(json.dumps({1: 2}))\nprint('done')\n\""
+
+
+def test_a_multi_line_citation_reads_as_it_ran(tmp_path) -> None:
+    """263: a citation whose quote or heredoc is still open at a line's end reads on until it
+    closes, and matches the record as run; one the record doesn't hold still never ran; the
+    citation after it is read on its own."""
+    heredoc = "cat <<'EOF' > a.txt\none $x\n## not a heading\nEOF"
+    single = "sh -c '\necho \"one\"\necho two\n'"
+    calls = [_call(PROBE, 0), _call(heredoc, 0), _call(single, 0), _call("git status", 0)]
+    indented = PROBE.replace("\n", "\n  ")
+    for cited in (PROBE, indented, heredoc, single, "cat <<-EOF\n\tx\n\tEOF"):
+        reply = f"Done.\n\n## Evidence\n\n$ {cited}\n$ git status\n"
+        found = _judged(tmp_path, "build/round-1.md", reply,
+                        [*calls, _call("cat <<-EOF\n\tx\n\tEOF", 0)])  # fmt: skip
+        assert found == [], (cited, found)
+    assert factory.cited_commands(f"## Evidence\n\n$ {PROBE}\n$ git status\n") == [
+        PROBE, "git status"
+    ]  # fmt: skip
+    other = PROBE.replace("done", "gone")
+    found = _judged(tmp_path, "build/round-1.md", f"Done.\n\n## Evidence\n\n$ {other}\n", calls)
+    assert len(found) == 1 and "the session never ran it" in found[0], found
+    found = _judged(tmp_path, "build/round-1.md", f"Done.\n\n## Evidence\n\n$ {PROBE}\n", [])
+    assert len(found) == 1 and "the session never ran it" in found[0], found
+    assert factory.cited_commands('## Evidence\n\n$ echo "a\\"\nb"\n$ ls\n') == [
+        'echo "a\\"\nb"',
+        "ls",
+    ], "an escaped quote leaves it open"
+    assert factory.cited_commands("## Evidence\n\n$ echo it\\'s\n$ ls\n") == ["echo it\\'s", "ls"]
+    assert factory.cited_commands('## Evidence\n\n$ cat <<< "x"\n$ ls\n') == ['cat <<< "x"', "ls"]
+
+
+def test_the_latest_run_wins_whole_or_part(tmp_path) -> None:
+    """263: a citation is judged by its latest run, whole or as a part whose exit the call tells:
+    a later green `fix && X` clears an earlier red `X`, a later red `X` fails an earlier green
+    chain, and a later part whose exit doesn't tell never outranks a whole run."""
+    check = "npm run check"
+    red, green = _call(check, 2, "1 failed"), _call(check, 0)
+    fixed = _call(f"sed -i '' s/a/b/ t.js && {check}", 0)
+    assert _parted(tmp_path, check, [red, fixed]) == []
+    reply = f"Done.\n\n## Evidence\n\n$ {check}\n"
+    assert _judged(tmp_path, "build/round-1.md", reply, [red], [fixed]) == [], "across runs too"
+    assert _parted(tmp_path, check, [fixed, red]) == [
+        f"build/round-1.md: `{check}`: its last run exited 2"
+    ]
+    assert _parted(tmp_path, check, [green, _call(f"{check} | tail -3", 0)]) == []
+    assert _parted(tmp_path, check, [red, _call(f"{check} | tail -3", 0)]) == [
+        f"build/round-1.md: `{check}`: its last run exited 2"
+    ], "an untelling part never clears a red whole run"
+    masked = _call(f"cd wt; {check} || true", 0)
+    assert _parted(tmp_path, check, [red, masked])[0].endswith("its last run exited 2")
+
+
+def test_a_piped_part_says_how_to_cite_it(tmp_path) -> None:
+    """263: a cited command run piped into another is refused, the pipeline's exit being its last
+    stage's, and the refusal names the pipe and both ways to cite it; after an unconditional
+    `set -o pipefail` in the same call, every stage's exit is told by the pipeline's."""
+    pytest_ = "uv run --group dev pytest -q tests/test_a.py"
+    piped = f"{pytest_} 2>&1 | tail -3"
+    assert _parted(tmp_path, pytest_, [_call(piped, 0, "1 failed")]) == [
+        f"build/round-1.md: `{pytest_}`: it ran only as part of `{piped}`, whose exit is its "
+        "pipe's last stage's: run it unpiped, or after `set -o pipefail`"
+    ]
+    for pipefail in ("set -o pipefail; ", "set -euo pipefail\n", "cd wt; set -o pipefail && "):
+        run = _call(f"{pipefail}{piped}", 0)
+        assert _parted(tmp_path, pytest_, [run]) == [], pipefail
+        red = _parted(tmp_path, pytest_, [{**run, "exit": 1}])
+        assert len(red) == 1 and "unpiped" not in red[0], (pipefail, red)
+    assert _parted(tmp_path, pytest_, [_call(f"set -o pipefail; {piped}", 1)]) == [
+        f"build/round-1.md: `{pytest_}`: its last run exited 1"
+    ], "a red pipe under pipefail is the stage's red"
+    for unsure in ("a || set -o pipefail; ", "cd wt && set -o pipefail; ", "set +o pipefail; ",
+                   "set -o pipefail | cat; ", "echo set -o pipefail; "):  # fmt: skip
+        found = _parted(tmp_path, pytest_, [_call(f"{unsure}{piped}", 0)])
+        assert "run it unpiped, or after `set -o pipefail`" in found[0], unsure
+    found = _parted(tmp_path, pytest_, [_call(f"{pytest_} && make", 1)])
+    assert found[0].endswith("run it on its own, or join it with `&&`"), "no pipe, 259's words"
