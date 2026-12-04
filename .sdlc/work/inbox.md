@@ -774,3 +774,26 @@ Paths: scripts/sdlc.py, skills/ship/SKILL.md, skills/ship/factory.md
 Introduced by: 056-ship-reads-rare-branches
 Theme: factory
 Origin: host
+
+## [2026-12-04-32] [idea] A board card says in one line what a stop needs, and keeps the raw problems folded
+
+A factory card that is mending, or stopped, prints every problem from `runs/stopped.md` in full,
+in red, under the card (`scripts/board.py`, the card's `problems`, drawn by `scripts/board.html`).
+An evidence stop on a builder that chained four commands with `;` filled a narrow column with
+three paragraphs, each repeating the whole chained command, about a run the person had nothing to
+do for: the supervisor was already mending it. A person learns to skip the red, and then misses
+the one card that does need them.
+
+What the card should show instead:
+- One line for the state, in the person's words, from what the card already reads: mending,
+  `mending the builder: re-running 3 commands it chained in one call` (not red: nothing is
+  asked of the person); stopped, the way-on sentence `read_stop()` already gives
+  (`needs you: rerun /sdlc-factory:build NNN`), the one line in red.
+- The problems themselves folded, `3 problems ▸`, opening to the text as it is now, or a link to
+  `runs/stopped.md`; a long command in a problem shortened to its first words, whole on hover.
+- Red kept for what sits under Needs you, as status's `■ Needs you` does, so the colour means
+  "act" on every card: mending, a gate running and a park are not red.
+
+Theme: board
+Origin: host
+Raised 2026-12-04.
