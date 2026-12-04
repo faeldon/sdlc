@@ -799,3 +799,22 @@ Severity: med
 Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/reviewer-behaviour.md
 Introduced by: 244-evidence-from-transcript
 Theme: factory
+
+## [2026-12-04-41] [bug] A cited command's earlier red run outranks the later green run of the same command inside an `&&` chain
+
+`evidence_problems()` (`plugins/factory/scripts/factory.py`) looks up a cited command first as a whole call (`last[key]`). Only when no whole call matches does it fall back to a part of a chain (`_part_run()`). So a builder that ran `npm run check` alone, saw it fail, fixed the test, then ran `sed -i … && npm run check` (exit 0) is stopped with "its last run exited 2". The exact-match lookup finds the stale red run and never sees the later green one. Seen on one change in a host, costing its one builder mend. Repro: a session record with call 1 `X` (exit 2) and call 2 `fix && X` (exit 0), and a report citing `$ X`: `verdicts` stops on exit 2. Fix: take the latest run of the command, whole or as a part whose exit the call tells (`_part_exit`), and judge that one.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py
+Introduced by: 249-cited-part-of-a-command
+Theme: factory
+Origin: host
+
+## [2026-12-04-42] [bug] A stop whose one mend is spent tells the person to rerun the build, which reads the same reply and stops again
+
+When a role's one mend has been used and its reply still fails the evidence check, `verdicts` names the stop's way `rerun`, and `runs/stopped.md` and the board say to "fix its cause, then /sdlc-factory:build NNN". A rerun reads the same reply file and stops on the same problems, so `rerun` can never move the run on. The only ways forward are to ship by hand or to edit a record no one should edit. This happened twice in a host: one change was shipped by hand, and another is stuck now. The same dead end ejected 254-stopped-run-assumed-decisions from a landing train on 2026-12-04, where the stop's way-on was to leave the change out. Fix: when the stop is an unreadable reply after its mend, name the way `ship` (or a new `reask`). Or let a rerun start a fresh session of that role for that round, once, writing over the reply, so that "rerun" means something.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
+Theme: factory
+Origin: host
