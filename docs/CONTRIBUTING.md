@@ -120,10 +120,12 @@ uv run --quiet --script scripts/sdlc.py cases compare .sdlc/reports/cases-<date>
 measure of the skills, whose verdicts it sets beside the full run before. Results go under
 `.sdlc/reports/`, never committed. In a change's scope a case that fails reruns alone, once, in the
 same call and under the same cap, and fails only when the rerun fails too (`passed on rerun`
-otherwise); a full run reruns nothing, and a case fails on two failed runs of its three. A run
-whose trace shows, in a tool's result, that the sandbox couldn't start git (`xcode-select: Failed
-to locate 'git'`, a stale xcrun cache) is `environment`: never rerun, never counted against the
-skill. Each failed run's trace is copied into the run's `traces/`, and each run's temporary
+otherwise); a full run reruns nothing, and a case fails on two failed runs of its three. On macOS
+the sandbox can't start `/usr/bin/git`, xcrun's stub (`xcode-select: Failed to locate 'git'` in a
+tool's result), and every run meets it; a session gets on only with a git it finds itself. A
+failed run that never got past it, with no later `sdlc.py` call that came back without an error,
+is `environment`: never rerun, never counted against the skill. One that got past it failed on
+its graders. Each failed run's trace is copied into the run's `traces/`, and each run's temporary
 workspace is removed after; `run-cases --keep` keeps the workspaces too. The run prints, and
 writes into its `scope.json`, each case's verdict with its runs' failing graders and traces, and
 `note`, the `Skill evals:` line ship and the landing write as given. At a landing, a failed,

@@ -367,6 +367,21 @@ def test_in_place_is_never_told(
     assert _network(argvs) == []
 
 
+def test_an_unreadable_git_is_read_in_place(tmp_path: Path, monkeypatch) -> None:
+    """267: a sandbox that refuses a read of the running copy's `.git` (the skills' cases) gets
+    an answer, never a traceback, and the answer is in place: nothing is checked or told."""
+    locked = tmp_path / "locked"
+    (locked / "plugin" / ".git").mkdir(parents=True)
+    monkeypatch.setattr(sdlc, "PLUGIN_DIR", locked / "plugin")
+    locked.chmod(0o600)  # no search permission: a stat below it is refused, as the sandbox's is
+    try:
+        assert sdlc.in_place() is True
+    finally:
+        locked.chmod(0o700)
+    monkeypatch.setattr(sdlc, "PLUGIN_DIR", tmp_path / "nothing")
+    assert sdlc.in_place() is False, "a copy with no `.git` is not in place"
+
+
 def test_steps_in_order(tmp_path: Path, host: Path, plugin: Path, claude: dict, capsys) -> None:
     """R8: the marketplace, each stale install here (sdlc first, user before project), the
     restart, setup, the commit; another repo's install in `elsewhere`, never in a step, and this

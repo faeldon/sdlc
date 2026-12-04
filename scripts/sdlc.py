@@ -3735,9 +3735,13 @@ CASES_RUN = "cases"  # a run's folder: `cases-<date>-<n>`
 # What a run grants: a case's own `allowed_tools` grants none of these.
 CASE_TOOLS = ("Bash", "Write", "Edit")
 CASE_CAP = {"change": ("1", "5"), "full": ("3", "20")}  # runs per case, and the USD ceiling
-# What a tool's result says when the eval's macOS sandbox couldn't start git (a stale xcrun cache):
-# a run that failed with it in its trace is the environment's, never the skill's.
+# What a tool's result says when the eval's macOS sandbox couldn't start git: `/usr/bin/git` is
+# xcrun's stub, which the sandbox refuses its Command Line Tools and its cache. Every run there
+# meets it, so a failed run is the environment's only when it never got past it (267).
 CASE_ENV_MARKERS = ("xcode-select: Failed to locate 'git'",)
+# What a Bash call runs when it is the skill's own flow: a call of it that comes back without an
+# error after the marker is a run that got past the sandbox.
+CASE_SCRIPT = "sdlc.py"
 CASE_RESULTS = ("passed", "passed on rerun", "failed", "environment")
 CAP_WHY = "not rerun: the cost cap"
 UNAVAILABLE = ("currently unavailable", "early access")
@@ -3815,35 +3819,50 @@ def case_runs(result: dict | None) -> dict[str, list[dict]]:
 
 
 def _environment_run(trace: Path | None) -> bool:
-    """Whether a run's trace shows the sandbox couldn't start git: one of `CASE_ENV_MARKERS` in a
-    tool's result (a `user` entry's `tool_result`, as text or text blocks), never in the agent's
-    own words or the prompt. False for a trace that can't be read."""
+    """Whether a run's trace shows the sandbox couldn't start git and the run never got past it:
+    one of `CASE_ENV_MARKERS` in a tool's result (a `user` entry's `tool_result`, as text or text
+    blocks), never in the agent's own words or the prompt, and no later Bash call naming
+    `CASE_SCRIPT` that came back without an error and without the marker (267). False for a
+    trace that can't be read."""
     try:
         lines = trace.read_text(encoding="utf-8", errors="replace").splitlines() if trace else []
     except OSError:
         return False
+    script_calls: set[str] = set()
+    seen = False
     for line in lines:
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("type") != "user":
+        if not isinstance(entry, dict) or entry.get("type") not in ("assistant", "user"):
             continue
         content = (entry.get("message") or {}).get("content")
         for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict) or block.get("type") != "tool_result":
+            if not isinstance(block, dict):
+                continue
+            if entry["type"] == "assistant":
+                given = block.get("input") if block.get("type") == "tool_use" else None
+                command = given.get("command") if isinstance(given, dict) else None
+                if isinstance(command, str) and CASE_SCRIPT in command:
+                    script_calls.add(block.get("id"))
+                continue
+            if block.get("type") != "tool_result":
                 continue
             said = block.get("content")
             if isinstance(said, list):
                 said = "\n".join(b.get("text", "") for b in said if isinstance(b, dict))
             if isinstance(said, str) and any(m in said for m in CASE_ENV_MARKERS):
-                return True
-    return False
+                seen = True
+            elif seen and block.get("tool_use_id") in script_calls and not block.get("is_error"):
+                return False
+    return seen
 
 
 def classify_runs(runs: dict[str, list[dict]]) -> None:
     """Mark each failed run whose trace (the kept copy, else the eval's own) shows the sandbox
-    couldn't start git as `environment`. A passing run never is."""
+    couldn't start git, and that it never got past it (`_environment_run()`), as `environment`.
+    A passing run never is."""
     for case_runs_ in runs.values():
         for r in case_runs_:
             where = r.get("kept") or r.get("trace_path")
@@ -10492,8 +10511,16 @@ def release_source() -> str | None:
 
 def in_place() -> bool:
     """Whether the running copy is a checkout (a clone registered as a marketplace from its path,
-    or a `--plugin-dir` worktree) rather than Claude Code's cached copy, which has no `.git`."""
-    return (PLUGIN_DIR / ".git").exists()
+    or a `--plugin-dir` worktree) rather than Claude Code's cached copy, which has no `.git`.
+    A `.git` whose read is refused (the skills' cases' sandbox, 267) is in place: something is
+    there, and the answer that checks and tells nothing is the safe one."""
+    try:
+        os.stat(PLUGIN_DIR / ".git")
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def latest_release(source: str | None) -> tuple[str | None, str | None]:

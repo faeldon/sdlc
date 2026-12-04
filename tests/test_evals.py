@@ -388,6 +388,34 @@ def test_a_trace_that_could_not_start_git_is_environment(tmp_path: Path) -> None
     assert [r["environment"] for r in runs["ship"]] == [False, True], "a pass never is"
 
 
+def _bash(n: int, command: str, said: str, error: bool = False) -> list[dict]:
+    """One Bash call and its result, as a trace holds them."""
+    use = {"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": command}}
+    result = {"type": "tool_result", "tool_use_id": f"t{n}", "content": said, "is_error": error}
+    return [{"type": "assistant", "message": {"content": [use]}},
+            {"type": "user", "message": {"content": [result]}}]  # fmt: skip
+
+
+def test_a_run_past_the_sandbox_is_not_environment(tmp_path: Path) -> None:
+    """267: the sandbox's git marker is in every run's trace, so a run is the sandbox's only when
+    it never got past it: a later `sdlc.py` call that came back without an error is the skill's
+    flow running, and a failure after it is the skill's, named by its graders."""
+    marker = "Exit code 72\nxcode-select: Failed to locate 'git', and no install"
+    s = 'uv run --quiet --script "/p/scripts/sdlc.py"'
+    stuck = _bash(1, f"{s} status", marker, error=True) + _bash(2, "which -a git", "/usr/bin/git")
+    assert sdlc._environment_run(_trace(tmp_path / "stuck", stuck))
+    failed_again = stuck + _bash(3, f"{s} preflight 001", marker, error=True)
+    assert sdlc._environment_run(_trace(tmp_path / "again", failed_again)), "an error isn't past"
+    before = _bash(0, f"{s} config", "{}") + stuck
+    assert sdlc._environment_run(_trace(tmp_path / "before", before)), "only after the marker"
+    past = stuck + _bash(3, f"PATH=/opt/homebrew/bin:$PATH {s} preflight 001 --question", "Q?")
+    assert not sdlc._environment_run(_trace(tmp_path / "past", past))
+    runs = sdlc.case_runs(_a_result(ship_open_finding=[
+        _a_run(0.875, _trace(tmp_path / "past", past), ("asks-the-question",))]))  # fmt: skip
+    sdlc.classify_runs(runs)
+    assert runs["ship-open-finding"][0]["environment"] is False
+
+
 def _verdicts(scope: str, first: dict, reruns: dict | None = None) -> dict:
     runs = sdlc.case_runs(first)
     sdlc.classify_runs(runs)

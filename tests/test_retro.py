@@ -3843,7 +3843,9 @@ def test_a_hosts_retrospective_never_mentions_the_cases(tmp_path: Path, capsys) 
             return [p for v in value for p in keys(v, path)]
         return []
 
-    named = [p for p in keys(json.loads(out)) if "cases" in str(p[-1]).lower()]
+    # A key that is a doc's path is read by its last part: the checkout's own path may say
+    # "cases" (a worktree named for a change about them, 267).
+    named = [p for p in keys(json.loads(out)) if "cases" in Path(str(p[-1])).name.lower()]
     assert all(p[:2] == ("tests", "times") for p in named), named
     for text in (out, report):
         for said in ("skills' cases", "Skill evals", "run-cases"):
