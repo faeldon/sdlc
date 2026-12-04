@@ -627,15 +627,6 @@ Paths: plugins/factory/scripts/autopilot.py
 Introduced by: 216-autopilot
 Theme: factory
 
-## [2026-12-04-48] [bug] The landing's own landing.py and the change's own sdlc.py can disagree on ship's arguments
-
-A landing runs `main`'s `landing.py`, which calls the change's own `sdlc.py ship` in this repo (`_own_script()`). When a change alters what `ship` requires (as 246 did: an unclaimed untracked file now refuses without `--add`/`--leave`), `main`'s `landing.py` passes the old arguments and the change's new `ship` refuses its own landing. 246's factory landing stopped this way and had to be shipped by hand. Fix: let the landing read what arguments the change's `ship` needs (or have `ship` accept the landing's old form for one release), or run the change's own `landing.py` too, so the two always agree.
-
-Severity: low
-Paths: plugins/factory/scripts/landing.py, scripts/sdlc.py, scripts/closing.py
-Introduced by: 015-own-script-handoff
-Theme: factory
-
 ## [2026-12-04-49] [idea] A landing train doesn't re-stack and re-gate when the base branch moved only by register commits
 
 A train follows main moving under it (land.moves) by re-stacking every change and gating the tip again, but a commit that touches only .sdlc/work/inbox.md (File/Update/Retire) can't change what the gate tests. On 2026-12-04, register commits during 255's train cost it two extra gates and two landing review rounds. Treat a move whose new commits touch only the register as no move: rebase without a new gate or review.
@@ -735,3 +726,13 @@ Paths: tests/test_board.py
 Cost: S
 Value: med
 Raised by: 272-handback-step-verdicts-names (correctness)
+
+## [2026-12-05-1] [nit] the pin also closes a hole: before it, a change could edit its own `preflight`/`ship` and so ease its own landing's signals.
+
+Raised by the security review of 269-landing-ship-args-agree, round 1: docs/CONTRIBUTING.md:68: the pin also closes a hole: before it, a change could edit its own `preflight`/`ship` and so ease its own landing's signals. Saying so would stop a later change from undoing the pin as only a convenience
+
+Theme: docs
+Paths: docs/CONTRIBUTING.md
+Cost: S
+Value: med
+Raised by: 269-landing-ship-args-agree (contract)
