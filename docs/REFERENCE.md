@@ -1740,8 +1740,11 @@ branch and off until `enabled = true`) is `by=autopilot`, `autopilot=1` on `Sdlc
 an intent autopilot opened says `opened_by: autopilot`, which `vet` reads and `status` shows. A change landed with paths that changed after its
 last review round (a hand edit after the approver) says how many on the same line,
 `Sdlc-Landed: by=person unreviewed=<n>`, or `unreviewed=unknown` when the run left no snapshot to
-compare, with the paths in the commit's body, never in a trailer. Close carries it to
-`Sdlc-Totals` as `unreviewed=`, beside `auto=`, on a landed change whose commit has it; no other
+compare, with the paths in the commit's body, never in a trailer. A change whose impact the
+person changed at the landing (`yes, with a change`) says so on the same line,
+`Sdlc-Landed: by=person impact=<part> proposed=<part|unset>`, the person's and the approver's,
+before any `unreviewed=`; a landing without them shipped the approver's impact. Close carries
+the unreviewed count to `Sdlc-Totals` as `unreviewed=`, beside `auto=`, on a landed change whose commit has it; no other
 change has the field.
 
 A stop is the person: an entry the harness sent (a background task's notice, a compaction summary)

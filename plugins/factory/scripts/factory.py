@@ -7671,6 +7671,9 @@ OWN_SCRIPT_ENV = "SDLC_OWN_SCRIPT"
 # landing that calls them and the half that answers always come from one tree (269).
 UNSET_FOR_SDLC = ("SDLC_CLOSE_RAN", OWN_SCRIPT_ENV, "VIRTUAL_ENV")
 # What the approver proposes as the change's release impact, read by land.
+# The release impacts, a copy of `sdlc.py`'s `IMPACTS`, pinned by `tests/test_train.py`: what a
+# person may give a change at the landing (`train --begin --impact`, 275).
+IMPACTS = ("major", "minor", "patch", "none")
 IMPACT_RE = re.compile(r"^\s*- IMPACT:\s*(major|minor|patch|none)\b")
 # Who passed the batch's gate, on each landed change's commit: the person, or no one (`auto`).
 LANDED = "Sdlc-Landed"
@@ -9630,10 +9633,24 @@ def cli_resolve(root: Path, args) -> int:
     arg("--run", action="store_true", help="take every step until done or a stop"),
     arg("--cancel", action="store_true", help="stop a running loop between steps"),
     arg("--fix", metavar="NNN=R<n>", help="with --begin: the person's fix to make"),
+    arg(
+        "--impact",
+        action="append",
+        metavar="NNN=<part>",
+        help="with --begin: the impact the person gives a change",
+    ),
 )
 def cli_train(root: Path, args) -> int:
     return landing.cmd_train(
-        root, args.begin, args.by, args.eject, args.stop, args.run, args.cancel, args.fix
+        root,
+        args.begin,
+        args.by,
+        args.eject,
+        args.stop,
+        args.run,
+        args.cancel,
+        args.fix,
+        args.impact,
     )
 
 

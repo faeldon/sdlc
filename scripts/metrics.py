@@ -152,6 +152,9 @@ commit without it was closed before it was recorded: unrecorded, never unchanged
 A change `/sdlc-factory:land` landed may say on its `Sdlc-Landed` how many paths changed after its
 last review (`unreviewed=<n>`, or `unknown` with no snapshot to compare). `landed_unreviewed()`
 carries it to `Sdlc-Totals` as `unreviewed=`, beside `auto=`; a change without it has none.
+When the person gave the change an impact at the landing other than its approver's (275), the line
+says so before any `unreviewed=`: `impact=<part>` the person's, `proposed=<part|unset>` the
+approver's, read back as fields of `landed`. A landing without them shipped the approver's.
 
 `Sdlc-Landed: by=<who>` has three values, each kept apart from the others: `person`, whose yes
 passed the batch's gate; `auto`, a batch with no risk signal that passed itself; and `autopilot`

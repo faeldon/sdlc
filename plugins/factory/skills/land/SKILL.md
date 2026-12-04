@@ -1,6 +1,6 @@
 ---
 name: land
-description: Land a batch of factory changes that are ready to ship as one train — each one shipped with the impact its approver proposed, its acceptance checks and skills' cases run, its undone notes carried or dropped, its agents' nits filed as [nit] entries, its assumed decisions confirmed and How to recover in its commit, as ship does, then committed, stacked in order on the base branch (a conflict resolved by one landing agent and reviewed again), gated once at the tip (a red tip bisected and the change at fault left out), the slow gate run there when a change calls for it, its acceptance checks run again as stacked (the approver judges an acceptance check changed since the yes, which runs unattended only when it passes the read-only list and the approver finds it harmless), and closed in order, archived and pushed as git.push says — through sdlc's own ship and close, behind one approval for the whole batch, which passes itself when no change in it carries a risk signal. Use from the main checkout once the supervisor says changes are ready; after the one yes the train runs unattended in the background (factory.py train --run), stopping only where the person is needed, and a rerun resumes it past that stop. Not for a change built by hand (/sdlc:ship and /sdlc:close), not for one touching an irreversible path its approver proposed no way back for (ship that by hand), and never with --force.
+description: Land a batch of factory changes that are ready to ship as one train — each one shipped with the impact its approver proposed or the one the person gives, its acceptance checks and skills' cases run, its undone notes carried or dropped, its agents' nits filed as [nit] entries, its assumed decisions confirmed and How to recover in its commit, as ship does, then committed, stacked in order on the base branch (a conflict resolved by one landing agent and reviewed again), gated once at the tip (a red tip bisected and the change at fault left out), the slow gate run there when a change calls for it, its acceptance checks run again as stacked (the approver judges an acceptance check changed since the yes, which runs unattended only when it passes the read-only list and the approver finds it harmless), and closed in order, archived and pushed as git.push says — through sdlc's own ship and close, behind one approval for the whole batch, which passes itself when no change in it carries a risk signal. Use from the main checkout once the supervisor says changes are ready; after the one yes the train runs unattended in the background (factory.py train --run), stopping only where the person is needed, and a rerun resumes it past that stop. Not for a change built by hand (/sdlc:ship and /sdlc:close), not for one touching an irreversible path its approver proposed no way back for (ship that by hand), and never with --force.
 argument-hint: "[NNN… — the ready changes to land; every one when none is named]"
 allowed-tools:
   - Read
@@ -134,7 +134,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact, its acceptance checks run as shown, and again as stacked, its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its build check run once at the tip, its undone notes carried or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a fix / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked, its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its build check run once at the tip, its undone notes carried or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 
@@ -149,10 +149,14 @@ right after what the preview holds, and stop.
 
 **Do nothing until the person says yes.** Approval is for this batch only. `leave one out` is
 the person naming which: run Step 0 again with the rest, and ask again. To change a proposed
-disposition, leave that change out and ship it with `/sdlc:ship`. `yes, with a fix` approves the
-batch too, and asks for a fix to one change in it before it is gated: take the change and the
-person's words for the fix from what they typed in Other, or else ask for both as plain text. That
-is not a second approval, and nothing is written until Step 3. Then Step 3, with `--by person`.
+disposition, leave that change out and ship it with `/sdlc:ship`. `yes, with a change` approves
+the batch too, and asks for a fix to one change in it before it is gated, another impact for one
+or more changes than its approver's, or both. For a fix, take the change and the person's words
+for it from what they typed in Other, or else ask for both as plain text. For an impact, take each
+change and its impact from what they typed, each impact one of `major`, `minor`, `patch` or
+`none`; when a change or its impact is unclear, or what they typed isn't one of the four, ask for
+it as plain text. That is not a second approval, and nothing is written until Step 3. Then Step 3,
+with `--by person`.
 
 ## Step 3 — The train, unattended
 
@@ -173,14 +177,19 @@ hash and each check); a `checks.md` changed since runs unattended only when ever
 command passes the script's read-only list and the approver judges it harmless, and otherwise
 stops at `accept` for you.
 
-**A fix the person asked for** (`yes, with a fix`), only for the change it named: write their
+**A fix the person asked for** (`yes, with a change`), only for the change it named: write their
 words at the end of the change's `decisions.md`, in its folder in its worktree (`Write` it with a
 `# Decisions` heading first when it doesn't exist), as a ticked line, `- [x] R<n> (person, fix):
 <their words, as they gave them>`, `<n>` one past the highest `R` there, and pass
 `--fix <NNN>=R<n>` to `--begin`. The words never go on the command line, only their id.
 
+**An impact the person gave** (`yes, with a change`), for each change they named: pass
+`--impact <NNN>=<part>` to `--begin`, `<part>` the one of `major`, `minor`, `patch` or `none` you
+took from their answer, never their words. `--begin` checks each against the batch and the four,
+and refuses any other `--by` than `person`; one equal to the approver's changes nothing.
+
 Then begin the train over the batch, in `land-check`'s order, with who passed the gate (and the
-fix, with `--by person` only):
+fix and the impacts, with `--by person` only):
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --begin <NNN…> --by <auto or person>
@@ -208,7 +217,8 @@ commands, and only one loop runs at a time (the run lock). The steps:
   a dropped one ticked `→ dropped: <reason>`), files each nit to file as a `[nit]` entry with its
   `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by:` lines (its `filed_nits`, ids from the
   same `next-entry` call; one already filed for the change is never filed twice), and ticks each
-  assumed decision confirmed. Then it sets the approver's impact, runs `sdlc.py ship` (stamped
+  assumed decision confirmed. Then it sets the impact the person gave, where they gave one, else
+  the approver's, runs `sdlc.py ship` (stamped
   shipped, the change's files staged; an untracked file the newest build round's snapshot doesn't
   name, or any with no snapshot, refuses, naming it, as a ship by hand does), adds a `Retire`
   line to `entries.md` for each open nit on a `Nits taken in:` line in its intent's Approach or

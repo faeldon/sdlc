@@ -416,21 +416,23 @@ def test_the_question_says_the_batch_is_stacked_and_gated_once() -> None:
     agent and reviewed again, up to date as often as the base moves, closed in order."""
     plain = factory.landing.land_question([_entry("001-a"), _entry("002-b")], "main", 4)
     assert plain == (
-        "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact, "
+        "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact as "
+        "shown, or the one you give, "
         "committed, stacked in this order on main, gated once at the tip (a red tip bisected, "
         "the change at fault left out with why and the rest landed; a conflict resolved by one "
         "landing agent and reviewed again), brought up to date as often as main moves while "
         "landing, up to 4 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
         "says? "
-        "(yes / yes, with a fix / leave one out / no)"
+        "(yes / yes, with a change / leave one out / no)"
     )
     assert "its builder" not in plain, "one landing agent, never each change's own builder"
     one = factory.landing.land_question(
         [_entry("001-a", checks=[{"name": "x", "command": "true"}])], "t"
     )
     assert one.startswith("Land 1 change in this order, 001-a, each shipped with its approver's "
-                          "impact, its acceptance checks run as shown, and again as stacked, "
+                          "impact as shown, or the one you give, its acceptance checks run "
+                          "as shown, and again as stacked, "
                           "committed, stacked in this "
                           "order on t, gated once at the tip")  # fmt: skip
 
@@ -552,6 +554,68 @@ def test_a_rerun_resumes_the_train_and_a_second_refuses(tmp_path, capsys) -> Non
     readings = drive_train(factory, root, capsys)
     assert readings[-1]["next"] == "done" and readings[-1]["landed"] == [t.name for t in trees]
     assert len([s for s in _first_parent(root) if s.startswith("Close ")]) == 3
+
+
+# ---------------------------------------------------------------- the person's impact (275 R3)
+
+
+@pytest.mark.portable
+def test_factory_impacts_match_sdlcs() -> None:
+    """275 R3: `factory.py` never imports `sdlc.py`, so its `IMPACTS` is a copy, pinned here."""
+    assert factory.IMPACTS == sdlc.IMPACTS
+
+
+@needs_uv
+def test_train_begin_stores_the_persons_impact(tmp_path, capsys) -> None:
+    """275 R3: `--impact <NNN>=<part>` is stored on that change's train entry; one equal to the
+    approver's is no change, and nothing is stored for it."""
+    root, trees = _three(tmp_path)
+    names = [t.name for t in trees]
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=names, by="person",
+                     impacts=["001=major", "2=minor"])  # fmt: skip
+    assert (code, out["state"]) == (0, "begun"), out
+    changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
+    assert changes[names[0]]["impact"] == "major"
+    assert "impact" not in changes[names[1]], "the approver's minor: no change"
+    assert "impact" not in changes[names[2]]
+
+
+@needs_uv
+@pytest.mark.parametrize("by", ["auto", "autopilot"])
+def test_train_begin_refuses_an_impact_not_by_person(tmp_path, capsys, monkeypatch, by) -> None:
+    """275 R3: only the person's yes carries a changed impact; any other `--by` is refused, and
+    no state is written."""
+    root, trees = _three(tmp_path)
+    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[trees[0].name], by=by,
+                     impacts=["001=patch"])  # fmt: skip
+    assert code == 1 and "--by person" in out["refusals"][0], out
+    assert not _state_file(root).exists()
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "impacts, said",
+    [
+        (["003=minor"], "isn't in the batch"),
+        (["001=huge"], "isn't one of major, minor, patch, none"),
+        (["001"], "isn't one of major, minor, patch, none"),
+        (["001=major", "1=patch"], "two impacts"),
+    ],
+)
+def test_train_begin_refuses_an_impact_outside_the_batch_or_the_values(
+    tmp_path, capsys, impacts, said
+) -> None:
+    """275 R3: a change not in the batch, a value not among the four, or one change named with two
+    values: refused before any state is written."""
+    root, trees = _three(tmp_path)
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[t.name for t in trees[:2]],
+                     by="person", impacts=impacts)  # fmt: skip
+    assert code == 1 and said in out["refusals"][0], out
+    assert not _state_file(root).exists()
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[trees[0].name], by="person",
+                     impacts=["001=major", "001=major"])  # fmt: skip
+    assert code == 0, "the same value twice is one value"
 
 
 @needs_uv

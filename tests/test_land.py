@@ -720,14 +720,15 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
     """103 R3: the script words the question, a clause for each thing some change holds."""
     plain = factory.landing.land_question([_entry("001-a"), _entry("002-b")], "main")
     assert plain == (
-        "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact, "
+        "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact as "
+        "shown, or the one you give, "
         "committed, stacked in this order on main, gated once at the tip (a red tip bisected, "
         "the change at fault left out with why and the rest landed; a conflict resolved by one "
         "landing agent and reviewed again), brought up to date as often as main moves while "
         "landing, up to 3 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
         "says? "
-        "(yes / yes, with a fix / leave one out / no)"
+        "(yes / yes, with a change / leave one out / no)"
     )
     moving = factory.landing.land_question([_entry("001-a")], "main", 5)
     assert "as often as main moves while landing, up to 5 times" in moving, "the base's land.moves"
@@ -746,7 +747,8 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "trunk",
     )
     assert full == (
-        "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact, its "
+        "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact as "
+        "shown, or the one you give, its "
         "acceptance checks run as shown, and again as stacked, its skills' cases run as shown (at "
         "most $10), its undone notes carried "
         "or dropped and its assumed decisions confirmed as shown, with how to recover shown, "
@@ -756,13 +758,13 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "landing, up to 3 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
         "says? "
-        "(yes / yes, with a fix / leave one out / no)"
+        "(yes / yes, with a change / leave one out / no)"
     )
     only = factory.landing.land_question([_entry("001-a", checks=[check])], "main")
     assert "its acceptance checks run as shown, and again as stacked, committed" in only
     assert "$" not in only and "build" not in only, "185 R10: no build clause unless called for"
     built = factory.landing.land_question([_entry("001-a", build=True), _entry("002-b")], "main")
-    assert "impact, its slow gate run once at the tip, committed" in built, built
+    assert "give, its slow gate run once at the tip, committed" in built, built
     assert "acceptance" not in built, "no checks clause without checks"
     assert only.startswith("Land 1 change in this order, 001-a,")
     cases_only = factory.landing.land_question([_entry("001-a", cases=cases)], "main")
@@ -784,13 +786,14 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
     # 217 R7: on a base with no check, the question says the tip isn't gated, and why.
     ungated = factory.landing.land_question([_entry("001-a")], "main", gated=False)
     assert ungated == (
-        "Land 1 change in this order, 001-a, each shipped with its approver's impact, "
+        "Land 1 change in this order, 001-a, each shipped with its approver's impact as shown, "
+        "or the one you give, "
         "committed, stacked in this order on main, not gated, since main names no [commands] "
         "check (a conflict resolved by one landing agent and reviewed again), brought up to date "
         "as often as main moves while landing, up to 3 times (a move that touches only the "
         "register rebased as each change closes, never gated or reviewed again), and closed in "
         "order, pushed as "
-        "git.push says? (yes / yes, with a fix / leave one out / no)"
+        "git.push says? (yes / yes, with a change / leave one out / no)"
     )
     assert factory.landing.land_question([_entry("001-a")], "main", gated=True) == (
         factory.landing.land_question([_entry("001-a")], "main")
@@ -866,9 +869,9 @@ def test_the_landing_question_names_person_steps() -> None:
         "confirmed by you as shown, committed"
     ) in asked, asked
     alone = factory.landing.land_question([_entry("001-a", person=[STEP])], "main")
-    assert "impact, its person's steps run or confirmed by you as shown, committed" in alone
+    assert "give, its person's steps run or confirmed by you as shown, committed" in alone
     for q in (asked, alone):
-        assert q.endswith("(yes / yes, with a fix / leave one out / no)")
+        assert q.endswith("(yes / yes, with a change / leave one out / no)")
     for none in ([_entry("001-a")], [_entry("001-a", person=[])]):
         assert "person's steps" not in factory.landing.land_question(none, "main")
 
@@ -967,6 +970,7 @@ def test_the_dialog_shows_each_failed_or_skipped_case() -> None:
     }
     assert factory.landing.land_shown([_entry("007-a", cases=cases)]) == (
         "007-a\n"
+        "  Impact: none proposed\n"
         "  Skills' cases (at most $5): ship-basic, ship-risky\n"
         "  - failed: ship-basic (asks-the-question), trace in .sdlc/reports/cases-1/traces\n"
         "  - hit the environment: ship-risky"
@@ -977,10 +981,29 @@ def test_the_dialog_shows_each_failed_or_skipped_case() -> None:
     )
 
 
+def test_land_shown_names_each_changes_impact() -> None:
+    """275 R1: each change's impact, right under its title: the approver's part, or none proposed,
+    so the yes approves an impact the dialog shows."""
+    title = {"title": "Drafts are paged", "problem": "p", "outcome": "o"}
+    check = {"name": "It runs", "command": "true"}
+    shown = factory.landing.land_shown(
+        [_entry("007-a", intent=title, impact="major", checks=[check]), _entry("008-b")]
+    )
+    assert shown == (
+        "007-a — Drafts are paged\n"
+        "  Impact: major (its approver's)\n"
+        "  Acceptance checks:\n"
+        "  - It runs: true\n"
+        "\n"
+        "008-b\n"
+        "  Impact: none proposed"
+    ), shown
+
+
 def test_the_dialog_shows_each_disposition_and_assumed_decision() -> None:
     """131: what the question calls `as shown` is in the text the dialog shows: each change by its
     title, each undone note with its disposition, each assumed decision, check, case, recovery and
-    agent nit to file, and a change with none of them by its title alone."""
+    agent nit to file, and a change with none of them by its title and impact alone (275 R1)."""
     title = {"title": "Drafts are paged", "problem": "p", "outcome": "o"}
     bug = "filed as a bug, med: The second line is never read (README.md, docs/a.md)"
     shown = factory.landing.land_shown([
@@ -1001,6 +1024,7 @@ def test_the_dialog_shows_each_disposition_and_assumed_decision() -> None:
     ])  # fmt: skip
     assert shown == (
         "007-page-drafts — Drafts are paged\n"
+        "  Impact: none proposed\n"
         "  Acceptance checks:\n"
         "  - It runs: true\n"
         "  Skills' cases (at most $5): ship-basic\n"
@@ -1015,8 +1039,143 @@ def test_the_dialog_shows_each_disposition_and_assumed_decision() -> None:
         "  Agents' nits to file:\n"
         "  - [nit] Rename x (naming, S, low; a.py)\n"
         "\n"
-        "008-plain — Plain"
+        "008-plain — Plain\n"
+        "  Impact: none proposed"
     )
+
+
+# ---------------------------------------------------------------- the person's impact (275)
+
+
+def _given(root: Path, capsys, tree: Path, *impacts: str) -> dict:
+    """A train of one begun by the person's yes, with the impacts they gave, then its `land`."""
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[tree.name], by="person",
+                     impacts=list(impacts))  # fmt: skip
+    assert (code, out["state"]) == (0, "begun"), out
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    return out
+
+
+def _landed_impact(tree: Path) -> str:
+    rel = f".sdlc/work/{tree.name}/intent.md"
+    return factory.frontmatter(_git(tree, "show", f"HEAD:{rel}")).get("impact")
+
+
+@needs_uv
+def test_a_batch_landed_with_a_changed_impact_stamps_it(tmp_path, capsys) -> None:
+    """275 R4: the person's impact, stored on the change's train entry, is the one its commit's
+    `intent.md` reads; the approver's `decision.md` is left as it was."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "stamped", "stamped's one", impact="major")
+    _given(root, capsys, tree, "001=minor")
+    assert _landed_impact(tree) == "minor"
+    assert factory.landing.read_impact(_folder(tree)) == "major", "the approver's record stands"
+
+
+@needs_uv
+def test_a_batch_landed_without_a_change_keeps_the_approvers(tmp_path, capsys) -> None:
+    """275 R4, R5: with no impact given, or one equal to the approver's, the commit reads the
+    approver's, and its trailer is today's, byte for byte."""
+    root = _repo(tmp_path)
+    for slug, given in (("kept", ()), ("same", ("002=major",))):
+        tree = _ready(root, slug, f"{slug}'s one", impact="major")
+        code, out = _run(capsys, factory.landing.cmd_train, root, begin=[tree.name], by="person",
+                         impacts=list(given))  # fmt: skip
+        assert code == 0, out
+        num = tree.name.split("-")[0]
+        code, out = _run(capsys, factory.landing.cmd_land, tree, num, "person")
+        assert (code, out["state"]) == (0, "committed"), out
+        assert _landed_impact(tree) == "major"
+        assert _git(tree, "log", "-1", "--format=%B").splitlines()[-1] == "Sdlc-Landed: by=person"
+        factory.landing.write_train(root, None)
+
+
+@needs_uv
+def test_a_changed_impact_is_recorded_on_sdlc_landed(tmp_path, capsys) -> None:
+    """275 R5: the commit says whose impact it is, `impact=` and `proposed=` after `by=` and
+    before any `unreviewed=`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "recorded", "recorded's one", impact="major")
+    _given(root, capsys, tree, "1=minor")
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert body.splitlines()[-1] == "Sdlc-Landed: by=person impact=minor proposed=major", body
+    message = factory.landing.land_message(
+        tree, _folder(tree), "person", False, (), ["README.md"], persons="patch", proposed=None
+    )
+    assert message.splitlines()[-1] == (
+        "Sdlc-Landed: by=person impact=patch proposed=unset unreviewed=1"
+    )
+
+
+@needs_uv
+def test_a_persons_impact_lands_a_change_with_none_proposed(tmp_path, capsys) -> None:
+    """275 R6: an approver who proposed no impact no longer stops the landing when the person
+    gave one; the batch still carries the signal, so it is never clear."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "unproposed", "unproposed's one")
+    decision = _folder(tree) / "decision.md"
+    decision.write_text("DECISION: READY\n\nIt does what it says.\n", encoding="utf-8")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert "decision.md proposes no `- IMPACT:`" in batch["batch"][0]["signals"], batch
+    assert batch["clear"] is False
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "no impact to set" in out["refusals"][0], "none given: refused as today"
+    _given(root, capsys, tree, "001=patch")
+    assert _landed_impact(tree) == "patch"
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert body.splitlines()[-1] == "Sdlc-Landed: by=person impact=patch proposed=unset", body
+
+
+@needs_uv
+def test_a_changed_impact_never_clears_a_batch(tmp_path, capsys) -> None:
+    """275 R7: the signals read only the approver's `decision.md`: an approver's `major` stays
+    `impact: major`, the batch not clear and `land --by auto` refused, whatever the person gave;
+    and no self-approving `--begin` carries an impact."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "major", "major's one", impact="major")
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[tree.name], by="auto",
+                     impacts=["001=minor"])  # fmt: skip
+    assert code == 1 and "--by person" in out["refusals"][0], out
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[tree.name], by="person",
+                     impacts=["001=minor"])  # fmt: skip
+    assert code == 0, out
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = batch["batch"][0]
+    assert "impact: major" in entry["signals"] and "impact" in entry["signal_kinds"], entry
+    assert (entry["impact"], batch["clear"]) == ("major", False)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "the gate is the person's" in out["refusals"][0], out
+    assert "impact: major" in out["refusals"][0]
+
+
+LAND_SKILL = ROOT / "plugins" / "factory" / "skills" / "land" / "SKILL.md"
+
+
+def test_the_land_skill_passes_a_changed_impact_by_value() -> None:
+    """275 R8: the skill passes each impact the person gave as `--impact <NNN>=<part>`, one of the
+    four values, never their words, and its quoted question ends with the script's answers."""
+    text = LAND_SKILL.read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    assert "--impact <NNN>=<part>" in flat
+    assert all(f"`{part}`" in flat for part in factory.IMPACTS), "names the four values"
+    answers = factory.landing.land_question([_entry("001-a")], "main").rsplit(" (", 1)[1]
+    quoted = [ln for ln in text.splitlines() if ln.startswith("> `Land <n> changes")]
+    assert len(quoted) == 1 and quoted[0].endswith(f"({answers}`"), quoted
+    assert "yes, with a change" in answers
+    description = " ".join(text.split("description:", 1)[1].split("\n", 1)[0].split())
+    assert "or the one the person gives" in description, description
+
+
+def test_no_doc_names_yes_with_a_fix() -> None:
+    """275 R9: the answer is `yes, with a change` everywhere the factory or the README speaks;
+    only the change folders, whose history keeps the old words, still say the old one."""
+    factory_files = (ROOT / "plugins" / "factory").rglob("*")
+    kept = (".md", ".py", ".toml")
+    paths = [ROOT / "README.md", *(p for p in factory_files if p.is_file() and p.suffix in kept)]
+    stale = [p.relative_to(ROOT).as_posix() for p in paths
+             if "yes, with a fix" in p.read_text(encoding="utf-8")]  # fmt: skip
+    assert stale == []
 
 
 @needs_uv
@@ -1145,6 +1304,26 @@ def test_a_landing_whose_commit_failed_commits_on_rerun(tmp_path, capsys) -> Non
     assert _git(tree, "show", "HEAD:.sdlc/work/inbox.md") == REGISTER.rstrip("\n"), "134 R1"
     held = _git(tree, "show", f"HEAD:.sdlc/work/{tree.name}/entries.md")
     assert f"Retire 2026-11-17-11: taken in by {tree.name}" in held
+
+
+@needs_uv
+def test_a_rerun_after_a_failed_commit_keeps_the_persons_impact(tmp_path, capsys) -> None:
+    """275 R4, R5: the rerun after a failed commit (`_commit_failed()`) writes the trailer the
+    first run would have, `impact=` and `proposed=` included, on the impact the first run set."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "retried", "retried's one", impact="major")
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[tree.name], by="person",
+                     impacts=["001=minor"])  # fmt: skip
+    assert code == 0, out
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    message = _git(tree, "log", "-1", "--format=%B")
+    assert message.splitlines()[-1] == "Sdlc-Landed: by=person impact=minor proposed=major"
+    assert _landed_impact(tree) == "minor"
 
 
 def test_a_landing_that_met_gits_lock_names_it_and_isnt_ejected(
@@ -2428,8 +2607,9 @@ def test_land_question_names_the_nits() -> None:
         [_entry("001-a"), _entry("002-b", nits=[TERSE_FILED])], "main"
     )
     assert one == plain.replace(
-        "each shipped with its approver's impact, ",
-        "each shipped with its approver's impact, its agents' nits filed as shown, ",
+        "each shipped with its approver's impact as shown, or the one you give, ",
+        "each shipped with its approver's impact as shown, or the one you give, its agents' nits "
+        "filed as shown, ",
     )
     notes = factory.landing.land_question(
         [_entry("001-a", nits=[TERSE_FILED], undone=[{"line": 1, "text": "t", "seed": "t"}],

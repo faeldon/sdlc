@@ -1043,6 +1043,23 @@ def test_landed_by_autopilot_is_its_own_value() -> None:
     assert first["first"] == first["of"] - 0 and "autopilot" not in ("yes", "fixed", "no")
 
 
+def test_sdlc_landed_reads_back_impact_and_proposed() -> None:
+    """275 R5: a landing whose person changed the impact says so on `Sdlc-Landed`, `impact=` and
+    `proposed=` before any `unreviewed=`, read back as fields of `landed`, and the module's
+    contract documents both."""
+    tip = metrics.parse_trailers("Sdlc-Landed: by=person impact=minor proposed=major unreviewed=2")
+    assert tip["landed"] == {
+        "by": "person",
+        "impact": "minor",
+        "proposed": "major",
+        "unreviewed": 2,
+    }
+    unset = metrics.parse_trailers("Sdlc-Landed: by=person impact=patch proposed=unset")
+    assert unset["landed"] == {"by": "person", "impact": "patch", "proposed": "unset"}
+    doc = " ".join(metrics.__doc__.split())
+    assert "`impact=<part>`" in doc and "`proposed=<part|unset>`" in doc, "documented"
+
+
 @pytest.mark.parametrize("unreviewed", [2, "unknown"])
 def test_a_landing_with_unreviewed_paths_carries_them_to_totals(unreviewed) -> None:
     """104 R15: `unreviewed=` on a landed change's `Sdlc-Landed` is carried to `Sdlc-Totals`,

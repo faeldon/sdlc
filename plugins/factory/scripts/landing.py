@@ -602,7 +602,8 @@ def intent_parts(folder: Path) -> dict:
 
 def land_shown(batch: list[dict]) -> str:
     """What the batch's question calls `as shown`, for the dialog to show beside its yes: each
-    change by its name and intent's title, then each part `land_parts()` gives it, only those it
+    change by its name and intent's title, its approver's impact (or none proposed) right under
+    it (275 R1), then each part `land_parts()` gives it, only those it
     has: its checks, its person's steps, its cases and their cap, each undone note with its
     disposition, each assumed decision with what the build assumed and the approver's reason
     (`_assumed_shown()`), each
@@ -616,6 +617,10 @@ def land_shown(batch: list[dict]) -> str:
     for c in batch:
         title = (c.get("intent") or {}).get("title")
         lines = [f"{c['change']} — {title}" if title else c["change"]]
+        impact = c.get("impact")
+        lines.append(
+            f"  Impact: {impact} (its approver's)" if impact else "  Impact: none proposed"
+        )
         lines += listed("Acceptance checks", [f"{k['name']}: {k['command']}" for k in c["checks"]])
         lines += listed("Person's steps", c.get("person") or [])
         if c["cases"]:
@@ -826,7 +831,8 @@ def _cases_signals(cases: dict) -> list[str]:
 def land_question(
     batch: list[dict], base: str, moves: int | None = None, gated: bool = True
 ) -> str:
-    """The batch's question, worded here so the skill never words its own: a clause for the checks
+    """The batch's question, worded here so the skill never words its own: each change shipped
+    with its approver's impact or the one the person gives; a clause for the checks
     (run as shown, and again as stacked), the person's steps (run or confirmed by the person),
     the cases, the base branch's build at the tip (a change
     whose `build` is true, `build_due()`), for failed or skipped cases approved as shown, for the
@@ -836,14 +842,14 @@ def land_question(
     tip, a red tip bisected and the change at fault left out, a conflict resolved by one landing
     agent and reviewed again, closed in order); the most times it follows `base` moving
     (`land.moves`, the default's when none is given), a move of the register alone aside (270);
-    and its four answers, `yes, with a fix`
-    among them. Without `gated` (a base branch naming no `[commands] check`), it says the tip is
+    and its four answers, `yes, with a change` (a fix, another impact, or both, 275 R2) among
+    them. Without `gated` (a base branch naming no `[commands] check`), it says the tip is
     not gated, and why, in place of the gate's clause (217 R7)."""
     if moves is None:
         moves = factory.DEFAULTS["land"]["moves"]
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
-    parts = ["each shipped with its approver's impact"]
+    parts = ["each shipped with its approver's impact as shown, or the one you give"]
     with_cases = sum(1 for c in batch if c["cases"])
     if any(c["checks"] for c in batch):
         # Again as stacked, by the loop itself while `checks.md` is the file this yes covers.
@@ -887,7 +893,7 @@ def land_question(
         f"landing, up to {moves} times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
         "says? "
-        "(yes / yes, with a fix / leave one out / no)"
+        "(yes / yes, with a change / leave one out / no)"
     )
 
 
@@ -1278,6 +1284,8 @@ def land_message(
     refs: bool,
     nits: list[str] = (),
     unreviewed: list[str] | None = (),
+    persons: str | None = None,
+    proposed: str | None = None,
 ) -> str:
     """The landed change's commit message: its title, its Problem's first sentence and its folder,
     a `Retired nits:` paragraph naming each nit it took in, ship's `Carried forward:`, `Dropped:`
@@ -1285,9 +1293,10 @@ def land_message(
     and `decision.md`'s `- RECOVER:` lines, so a rerun's message is the same), as `/sdlc:ship`
     writes them, the paths changed since its last review (`unreviewed`, None when there is no
     snapshot to compare), `Refs #N` when its number is its issue's, and who passed the gate, with
-    `unreviewed=<n|unknown>` when anything is. No `Sdlc-Findings`: the factory's rounds stood in
-    for ship's review, and retro reads a missing line as unanswered. Paths go in the body, never
-    in a trailer."""
+    `impact=<persons> proposed=<the approver's, or unset>` when the person gave the impact (275
+    R5), then `unreviewed=<n|unknown>` when anything is. No `Sdlc-Findings`: the factory's
+    rounds stood in for ship's review, and retro reads a missing line as unanswered. Paths go in
+    the body, never in a trailer."""
     text = (folder / "intent.md").read_text(encoding="utf-8")
     title = next((ln for ln in text.splitlines() if ln.startswith("# ")), f"# {folder.name}")
     title = re.sub(r"^#\s+\d{3,}\s+—\s+", "", title).lstrip("# ").strip()
@@ -1308,6 +1317,8 @@ def land_message(
         if lines:
             paragraphs.append("\n".join([head, *lines]))
     landed = f"{factory.LANDED}: by={by}"
+    if persons:
+        landed += f" impact={persons} proposed={proposed or 'unset'}"
     if unreviewed is None:
         paragraphs.append("No snapshot of its last review.")
         landed += " unreviewed=unknown"
@@ -1437,13 +1448,16 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
     """Whether `land --by` can take change `folder`, read before anything is written: `refusal`,
     why it can't at all (not ready, `ship it by hand`, or `the gate is the person's` for `auto`
     with a signal standing), else None; `before`, what the skill runs first at `stage: test`
-    (`accept`, `cases`); and what the landing reads on the way (`meta`, `impact`, `pre`,
-    `unreviewed`). The gate's rule is the script's, never only the skill's: a change only a
+    (`accept`, `cases`); and what the landing reads on the way (`meta`, `pre`, `unreviewed`,
+    and `impact`: the person's from the train (`persons`, 275 R4, R6), else the approver's
+    (`proposed`)). The gate's rule is the script's, never only the skill's: a change only a
     person can ship is refused whoever passed the gate. The train's reading asks the same
     question before it names `commit`."""
     out: dict = {"refusal": None, "before": [], "pre": None, "unreviewed": (), "impact": None}
     out["meta"] = meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
-    out["impact"] = impact = read_impact(folder)
+    out["proposed"] = read_impact(folder)
+    out["persons"] = persons_impact(root, folder)
+    out["impact"] = impact = out["persons"] or out["proposed"]
     decision = factory.read_decision(folder)[0]
     if meta.get("stage") not in ("test", "shipped") or decision is None:
         return {**out, "refusal": f"{folder.name} isn't ready: stage test with a decision"}
@@ -1482,7 +1496,8 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
 
 
 def cmd_land(root: Path, ident: str, by: str) -> int:
-    """Land change `ident`'s first half, in its worktree: the approver's impact on `intent.md`,
+    """Land change `ident`'s first half, in its worktree: the impact on `intent.md` (the one the
+    person gave at `train --begin`, else the approver's, 275 R4),
     `sdlc.py ship` (stamped, the change's own paths staged; the seed is retired at close) and the
     commit with `land_message()`; `filed_nits`, the `[nit]` entries the person's yes filed
     (`_dispose()`). It stops there, `state: committed`, the commit the train's pre-train commit:
@@ -1500,6 +1515,7 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
     if ready_["refusal"]:
         return factory.emit({**out, "refusals": [ready_["refusal"]]}, 1)
     meta, impact, pre, unreviewed = (ready_[k] for k in ("meta", "impact", "pre", "unreviewed"))
+    whose = {"persons": ready_["persons"], "proposed": ready_["proposed"]}
     # Before anything is committed, every gate, build and accept record in the folder is one the
     # script wrote (199); the train then gates the commit made here, a train of one included.
     landing_ = meta.get("stage") == "test" or _commit_failed(root, folder)
@@ -1546,7 +1562,7 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
         if nits:
             retire_nits(folder, nits)
             factory._git(root, "add", "--", (folder / ENTRIES).relative_to(root).as_posix())
-        if why := _land_commit(root, folder, by, nits, unreviewed):
+        if why := _land_commit(root, folder, by, nits, unreviewed, **whose):
             plain = "its commit failed: the landing's output gives git's words; rerun it once fixed"
             return _land_refused(root, folder, out, why, plain)
     elif _commit_failed(root, folder):
@@ -1566,7 +1582,7 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
         if nits:
             retire_nits(folder, nits)
             factory._git(root, "add", "--", (folder / ENTRIES).relative_to(root).as_posix())
-        if why := _land_commit(root, folder, by, nits, unreviewed):
+        if why := _land_commit(root, folder, by, nits, unreviewed, **whose):
             plain = "its commit failed: the landing's output gives git's words; rerun it once fixed"
             return _land_refused(root, folder, out, why, plain)
     # Else landed before, its commit made: it stands, and the train stacks it.
@@ -1612,13 +1628,19 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
 
 
 def _land_commit(
-    root: Path, folder: Path, by: str, nits: list[str], unreviewed: list[str] | None
+    root: Path,
+    folder: Path,
+    by: str,
+    nits: list[str],
+    unreviewed: list[str] | None,
+    persons: str | None = None,
+    proposed: str | None = None,
 ) -> str | None:
     """The landing's one commit of what `sdlc.py ship` staged, with `land_message()`: None, or
     why it failed, in git's own words (the tail of its stderr, else its stdout)."""
     _, cfg_out, _ = factory._sdlc(["config"], root)
     refs = ((cfg_out or {}).get("archive") or {}).get("ids_from") == "github"
-    message = land_message(root, folder, by, refs, nits, unreviewed)
+    message = land_message(root, folder, by, refs, nits, unreviewed, persons, proposed)
     try:
         subprocess.run(
             ["git", "-C", str(root), "commit", "-q", "-F", "-"], input=message,
@@ -2141,6 +2163,13 @@ def train_names(root: Path, folder: Path) -> tuple[dict, dict] | None:
     return state, state["changes"][folder.name]
 
 
+def persons_impact(root: Path, folder: Path) -> str | None:
+    """The impact the person gave change `folder` at the landing, stored on its entry in the
+    train under way (`train --begin --impact`, 275 R3); None when they gave none."""
+    named = train_names(root, folder)
+    return named[1].get("impact") if named else None
+
+
 def _train_fail(root: Path, folder: Path, why: str) -> None:
     """A landing command's refusal, told to the train that names the change: its next reading
     ejects the change, and the rest of the train goes on (R8)."""
@@ -2292,19 +2321,21 @@ def cmd_train(
     run: bool = False,
     cancel: bool = False,
     fix: str | None = None,
+    impacts: list[str] | None = None,
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
-    changes in `ready`'s order, refused while one is under way (R19). The plain reading names the
-    step the skill takes next and the change it is for, writing the state file alone: `commit`
-    (`land <NNN> --by`, after `before`'s `accept` or `cases`), `stack` (`resolve <NNN> --onto
-    <onto>`), `resolve` (the stack conflicts in `files`: `agent --task train-resolve`, then
-    `resolve --continue`), `gate` (`gate <NNN> --land`, at the tip or a bisected prefix),
-    `eject` (`train --eject <NNN>`, with its `reason` and `cause`: `gate`, `review` or
-    `refusal`), `accept`, `review`, `arbitrate` and `mend` (as `land-verdicts` names them, in
-    `verdict`), `fix` (the person's fix stored at `--begin --fix <NNN>=R<n>`, once that change
-    sits in the stack, before any gate: `land-fix --ask`, unless `asked`, `agent --task
-    land-fix`, `land-fix --commit`),
-    `close` (`land <NNN> --close`), `stop` (`train --stop`, with its `reason`) or `done`.
+    changes in `ready`'s order, refused while one is under way (R19), with the person's own
+    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3). The plain
+    reading names the step the skill takes next and the change it is for, writing the state file
+    alone: `commit` (`land <NNN> --by`, after `before`'s `accept` or `cases`), `stack` (`resolve
+    <NNN> --onto <onto>`), `resolve` (the stack conflicts in `files`: `agent --task
+    train-resolve`, then `resolve --continue`), `gate` (`gate <NNN> --land`, at the tip or a
+    bisected prefix), `eject` (`train --eject <NNN>`, with its `reason` and `cause`: `gate`,
+    `review` or `refusal`), `accept`, `review`, `arbitrate` and `mend` (as `land-verdicts`
+    names them, in `verdict`), `fix` (the person's fix stored at `--begin --fix <NNN>=R<n>`,
+    once that change sits in the stack, before any gate: `land-fix --ask`, unless `asked`,
+    `agent --task land-fix`, `land-fix --commit`), `close` (`land <NNN> --close`), `stop`
+    (`train --stop`, with its `reason`) or `done`.
     `--eject` puts the change at fault back at its pre-train commit, its records and the reason
     amended in, and the rest re-stack; `--stop` puts every change not landed back and ends the
     train (R11). `--run` takes the steps itself until `done` or a stop (`_run_loop()`), holding
@@ -2323,7 +2354,7 @@ def cmd_train(
     if run:
         return _train_run(main)
     if begin:
-        return _train_begin(main, cfg, begin, by, fix)
+        return _train_begin(main, cfg, begin, by, fix, impacts)
     state = factory.read_train(main)
     if state is None:
         if eject or stop:
@@ -2337,7 +2368,12 @@ def cmd_train(
 
 
 def _train_begin(
-    main: Path, cfg: dict, idents: list[str], by: str | None, fix: str | None = None
+    main: Path,
+    cfg: dict,
+    idents: list[str],
+    by: str | None,
+    fix: str | None = None,
+    impacts: list[str] | None = None,
 ) -> int:
     if why := factory.by_refusal(main, by):
         return factory.emit({"refusals": [why]}, 1)
@@ -2377,6 +2413,9 @@ def _train_begin(
                    "decisions.md")  # fmt: skip
             return factory.emit({"refusals": [why]}, 1)
         stored = {"change": at["change"], "ask": ask, "round": None, "done": False}
+    given, why = _persons_impacts(picked, by, impacts or [])
+    if why:
+        return factory.emit({"refusals": [why]}, 1)
     tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or ""
     # The landing round each change already has, from an earlier train: this train never judges
     # a change by that round's replies (`_fresh_round()` opens a new one).
@@ -2397,7 +2436,8 @@ def _train_begin(
             r["change"]: {"worktree": r["worktree"], "pre": None, "on": None, "stacked": None,
                           "stacking": None, "landed": None, "ejected": None, "failed": None,
                           "fault": None, "rounds_before": before[r["change"]],
-                          **approved[r["change"]]}
+                          **approved[r["change"]],
+                          **({"impact": given[r["change"]]} if r["change"] in given else {})}
             for r in picked
         },
         "base_tip": tip, "expected": tip, "moves": 0, "register_moves": 0, "gates": [],
@@ -2409,6 +2449,33 @@ def _train_begin(
     if stored:
         out["fix"] = {"change": stored["change"], "ask": stored["ask"]}
     return factory.emit(out)
+
+
+def _persons_impacts(
+    picked: list[dict], by: str | None, impacts: list[str]
+) -> tuple[dict[str, str], str | None]:
+    """The impacts the person gave at the landing (275 R3), each `<NNN>=<part>`, by change: only
+    on `--by person`, each change in the batch, each part one of `IMPACTS`, one part a change.
+    One equal to the approver's (`read_impact()`) is no change, and left out. Or why not."""
+    if impacts and by != "person":
+        return {}, ("train --begin --impact needs --by person: an impact is given in the person's "
+                    "yes")  # fmt: skip
+    given: dict[str, str] = {}
+    for item in impacts:
+        ident, _, part = item.partition("=")
+        if part not in factory.IMPACTS:
+            return {}, f"--impact {item}: {part!r} isn't one of {', '.join(factory.IMPACTS)}"
+        at = next((r for r in picked if factory.names_change(r["change"], ident)), None)
+        if at is None:
+            return {}, f"--impact names {ident}, which isn't in the batch"
+        if given.setdefault(at["change"], part) != part:
+            return {}, f"--impact gives {at['change']} two impacts: {given[at['change']]}, {part}"
+    out = {}
+    for name, part in given.items():
+        tree = Path(next(r["worktree"] for r in picked if r["change"] == name))
+        if read_impact(tree / factory.work_rel(tree) / name) != part:
+            out[name] = part
+    return out, None
 
 
 def _change_checkouts(main: Path) -> dict[str, Path]:

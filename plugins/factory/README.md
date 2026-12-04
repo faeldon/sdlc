@@ -95,7 +95,8 @@ reviewing, and deciding whether to escalate.
   not yet green on the change as it stands), or ship. It reads
   through `factory.py ask`, which writes nothing, and starts no agent.
 - **`/sdlc-factory:land [NNN…]`**, from the main checkout: the ready
-  changes as one batch, in that order, each shipped with the impact its approver proposed and
+  changes as one batch, in that order, each shipped with the impact its approver proposed, or the one you
+  give, and
   the nits on its intent's or spec's `Nits taken in:` line retired, committed, and landed as a **train**, through
   `sdlc`'s own `ship` and `close` (`factory.py` runs the `sdlc.py` of its own version, beside it,
   never a copy, and pins its `ship` and `preflight` to it: in the plugin's own repo they never hand
@@ -123,11 +124,15 @@ reviewing, and deciding whether to escalate.
   step that fails on git's lock (another git process holding `index.lock`) is tried again after a
   short wait, a few times, before it stops, and that stop names the lock and never ejects; rerun `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
   in flight, and one loop runs at a time, under a run lock in the git common dir. Answer
-  `yes, with a fix` and name the change, and the fix goes to its own builder, is gated, and every
+  `yes, with a change` and name the change and a fix, and the fix goes to its own builder, is gated, and every
   reviewer at its depth reads it before it lands; a builder that finds it already made edits
   nothing, answers `FIX: ALREADY MADE` with its evidence, and the train goes on to the gate and
   that review all the same. Your words for it go into the change's
-  `decisions.md` as a ticked `(person, fix)` line, never on a command line. A path changed after
+  `decisions.md` as a ticked `(person, fix)` line, never on a command line. Answer
+  `yes, with a change` and name a change and one of `major`, `minor`, `patch` or `none`, and it
+  ships with that impact in place of its approver's (`train --begin --impact <NNN>=<part>`), its
+  commit saying whose it is (`Sdlc-Landed: by=person impact=<yours> proposed=<theirs>`); an
+  approver's `impact: major` is still a signal, whatever you give. A path changed after
   the last review round any other way is a signal, and the commit says so (`unreviewed=<n>`).
   One approval covers the batch, and it **passes itself when no change in it carries a risk
   signal** (a sensitive or irreversible path, `impact: major`, an ESCALATE, an open or assumed

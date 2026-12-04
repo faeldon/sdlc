@@ -1,0 +1,12 @@
+VERDICT: PASS
+
+## Notes
+
+- **Trust boundary: the person's impact, which reaches git, the train state and `intent.md`.** `--impact <NNN>=<part>` comes from the model's reading of what the person typed under `yes, with a change`. `_persons_impacts()` (`landing.py`) accepts it only under `--by person`. The value has to be exactly one of `factory.IMPACTS` (`major`, `minor`, `patch`, `none`), and a bare `NNN` with no `=` gives `''`, which is refused. It must name a change in the batch, matched with `names_change()`, and gives each change at most one part. So the text that reaches the `Sdlc-Landed` trailer (`impact=<part> proposed=<part|unset>`) and the `impact:` line in `intent.md` is always one of four fixed words. No injection into the commit message, the frontmatter or argv is possible. The skill keeps the person's words off the command line, as the intent's constraint requires.
+- **Spoofing and elevation (who may set the impact).** `--by auto` and `--by autopilot` can't carry `--impact`, so a train that approves itself never ships an impact nobody approved. `persons_impact()` reads only the train now under way (`train_names()`), so an earlier train's stored impact can't leak into a later landing.
+- **The `impact: major` signal still holds.** The signal check (`landing.py:777`, `:929`) still reads the approver's `read_impact()`, not the person's. A person who lowers `major` is answering the same question that the signal raised, so the batch still can't land by itself.
+- **Repudiation is improved.** A changed impact now shows on the `Sdlc-Landed` trailer as the person's, next to the approver's, so the approver's call stays separate from the person's in history.
+- **The landing round's conflict resolution** (`build/land-1.md`) only merges two wordings of the question in `land_question()`, its docstring, `SKILL.md` and the four question tests. It changes no security behaviour.
+- **No new dependency, secret, destructive operation or wider permission.** `allowed-tools` in `SKILL.md` is unchanged.
+- **The gate record is missing.** There is no `build/land-1.gate.md` in the change folder: the landing gate runs at the train's tip, so this round has no gate record for me to read. The round-2 gate (`build/round-2.gate.md`) was green.
+- **Checked:** the whole diff of `landing.py`, `factory.py`, `metrics.py`, `land/SKILL.md` and `REFERENCE.md` from `eb3e97a8`; the round 1 and round 2 security reviews; and where the signal reads the impact. I ran no tests.
