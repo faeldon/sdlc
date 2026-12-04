@@ -420,7 +420,9 @@ def test_the_question_says_the_batch_is_stacked_and_gated_once() -> None:
         "committed, stacked in this order on main, gated once at the tip (a red tip bisected, "
         "the change at fault left out with why and the rest landed; a conflict resolved by one "
         "landing agent and reviewed again), brought up to date as often as main moves while "
-        "landing, up to 4 times, and closed in order, pushed as git.push says? "
+        "landing, up to 4 times (a move that touches only the register rebased as each "
+        "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
+        "says? "
         "(yes / yes, with a fix / leave one out / no)"
     )
     assert "its builder" not in plain, "one landing agent, never each change's own builder"
@@ -1441,11 +1443,12 @@ def _file_an_idea(root: Path, capsys, n: int) -> None:
 
 @needs_uv
 def test_a_move_mid_train_re_stacks_the_rest_and_counts_once(tmp_path, capsys) -> None:
-    """R10: an `inbox-commit` between `Close A` and B is a move: B and C re-stack onto the base,
-    the new tip is gated once more, B is reviewed again, the move counts once for the train, and
-    B lands with `Close B`'s parent being B. With `[land] moves = 1` on the base branch, that
-    first move is followed and a second, before C closes, stops the train, C back at its
-    pre-train commit."""
+    """R10, 270 R4: an `inbox-commit` and a commit touching a code path, between `Close A` and B,
+    are a move: B and C re-stack onto the base, the new tip is gated once more, B is reviewed
+    again, the move counts once for the train, and B lands with `Close B`'s parent being B. With
+    `[land] moves = 1` on the base branch, that first move is followed and a second, before C
+    closes, stops the train, C back at its pre-train commit. The register beside a code path is
+    never a register-only move."""
     root = _repo(tmp_path, check="true")
     (root / ".sdlc" / "factory.toml").write_text("[land]\nmoves = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
@@ -1458,6 +1461,7 @@ def test_a_move_mid_train_re_stacks_the_rest_and_counts_once(tmp_path, capsys) -
     assert readings[-1]["next"] == "close" and readings[-1]["change"] == names[1], readings[-1]
     pre = {n: c["pre"] for n, c in readings[-1]["changes"].items()}
     _file_an_idea(root, capsys, 1)
+    _move(root, 1)
     more = drive_train(factory, root, capsys, until=lambda o: o.get("landed") == names[:2])
     assert more[-1]["moves"] == 1, "one move, counted once for the train"
     steps = [(r["next"], r.get("change")) for r in readings + more]
@@ -1465,13 +1469,14 @@ def test_a_move_mid_train_re_stacks_the_rest_and_counts_once(tmp_path, capsys) -
     assert [c for step, c in steps if step == "stack"].count(names[1]) == 2, "B re-stacked"
     assert [c for step, c in steps if step == "review"].count(names[1]) == 2, "B reviewed again"
     subjects = _first_parent(root)
-    assert subjects[:3] == [f"Close {names[1]}", _title(root, names[1]),
+    assert subjects[:4] == [f"Close {names[1]}", _title(root, names[1]), "main moves on, 1",
                             "File 2026-10-02-1"], subjects  # fmt: skip
     assert "Late 1" in (root / INBOX).read_text(encoding="utf-8")
     text = _git(root, "show", f"{_closes(root)[names[1]]}:.sdlc/work/{names[1]}/runs/land-train.md")
     assert "STACKED ON: " + names[0] in text and "TIP GATE: PASS" in text
 
     _file_an_idea(root, capsys, 2)
+    _move(root, 2)
     rest = drive_train(factory, root, capsys)
     assert rest[-2]["next"] == "stop" and "moved 2 times" in rest[-2]["reason"], rest[-2]
     assert rest[-1]["state"] == "stopped"
@@ -1490,6 +1495,114 @@ def _title(root: Path, name: str) -> str:
     """A landed change's commit subject: its intent's title, as `land_message()` writes it."""
     own = _closes(root)
     return _git(root, "log", "-1", "--format=%s", own[name])
+
+
+# ------------------------------------------------- a move of the register alone (270)
+
+
+def _commit(root: Path, paths: dict[str, str], subject: str) -> str:
+    for path, text in paths.items():
+        (root / path).write_text(text, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--allow-empty", "-m", subject)
+    return _git(root, "rev-parse", "HEAD")
+
+
+@pytest.mark.portable
+def test_a_register_only_move_is_told_from_any_other(tmp_path, monkeypatch) -> None:
+    """270 R1: a move is the register's alone when the base's new tip descends from the tip the
+    train expected, their trees differ in the register or nowhere, and no live change's own
+    commits touch the register; anything else, git failing included, is not."""
+    root = _repo(tmp_path)
+    only = factory.landing.register_only
+    filed = REGISTER + "\n## [2026-10-02-1] [idea] Late\n\nx\n"
+    old = _git(root, "rev-parse", "HEAD")
+    new = _commit(root, {INBOX: filed}, "File 2026-10-02-1")
+    assert only(root, old, new, []) is True, "a File commit"
+    mixed = _commit(root, {"elsewhere.txt": "code\n"}, "a code commit")
+    assert only(root, old, mixed, []) is False, "a File commit and a code path"
+    empty = _commit(root, {}, "changes nothing")
+    assert only(root, mixed, empty, []) is True, "no path at all"
+    _git(root, "checkout", "-q", "-b", "side", old)
+    rewritten = _commit(root, {INBOX: filed + "y\n"}, "a rewritten base")
+    assert only(root, new, rewritten, []) is False, "the old tip isn't the new one's ancestor"
+    carrying = _commit(root, {INBOX: filed + "z\n"}, "a change's own register edit")
+    live = [{"on": rewritten, "stacked": carrying}, {"on": None, "stacked": None}]
+    _git(root, "checkout", "-q", "main")
+    assert only(root, old, new, live) is False, "a live change carries the register"
+    assert only(root, old, new, live[1:]) is True, "a change not stacked yet carries nothing"
+    monkeypatch.setattr(factory.landing, "_z_listing", lambda *a: None)
+    assert only(root, old, new, []) is False, "git failing"
+
+
+@needs_uv
+def test_a_register_only_move_lands_with_no_new_gate(tmp_path, capsys) -> None:
+    """270 R2, R3: an idea filed before B's close and another before C's are followed by the
+    close's own rebase past: nothing re-stacks, the tip is gated once, B is reviewed once, and
+    under `[land] moves = 1` the train still lands all three, the two moves counted apart."""
+    root = _repo(tmp_path, check="true")
+    (root / ".sdlc" / "factory.toml").write_text("[land]\nmoves = 1\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "land.moves = 1")
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb", "cc")]
+    names = [t.name for t in trees]
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("landed") == names[:1])
+    _file_an_idea(root, capsys, 1)
+    readings += drive_train(factory, root, capsys, until=lambda o: o.get("landed") == names[:2])
+    _file_an_idea(root, capsys, 2)
+    readings += drive_train(factory, root, capsys)
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == names, last
+    assert (last["moves"], last["register_moves"]) == (0, 2), last
+    ended = json.loads(_ran(capsys, factory.landing._run_end, root, last, []))
+    assert (ended["moves"], ended["register_moves"]) == (0, 2), ended
+    steps = [(r["next"], r.get("change")) for r in readings]
+    assert [c for step, c in steps if step == "gate"] == [names[2]], "one gate, at the tip"
+    assert [c for step, c in steps if step == "stack"].count(names[1]) == 1, "B stacked once"
+    assert [c for step, c in steps if step == "review"].count(names[1]) == 1, "B reviewed once"
+    own = _closes(root)
+    landing = _git(root, "ls-tree", "-d", "--name-only", own[names[1]],
+                   f".sdlc/work/{names[1]}/reviews/")  # fmt: skip
+    assert f".sdlc/work/{names[1]}/reviews/land-2" not in landing.splitlines(), landing
+    attempts = [a for name, sha in own.items() for a in _gate_attempts(root, sha, name)]
+    assert [a["verdict"] for a in attempts] == ["PASS"], attempts
+    assert _first_parent(root)[:8] == [
+        f"Close {names[2]}", _title(root, names[2]), "File 2026-10-02-2",
+        f"Close {names[1]}", _title(root, names[1]), "File 2026-10-02-1",
+        f"Close {names[0]}", _title(root, names[0]),
+    ]  # fmt: skip
+    register = (root / INBOX).read_text(encoding="utf-8")
+    assert "Late 1" in register and "Late 2" in register
+
+
+@needs_uv
+def test_a_change_carrying_the_register_re_stacks_on_a_register_move(tmp_path, capsys) -> None:
+    """270 R6: B's own commit edits the register, so even a `File` commit alone, before B's close,
+    is followed as any move: B re-stacks, where only `resolve --onto` handles the register."""
+    root = _repo(tmp_path, check="true")
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
+    names = [t.name for t in trees]
+    code, out = _run(capsys, factory.landing.cmd_land, trees[1], names[1][:3], "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    text = (trees[1] / INBOX).read_text(encoding="utf-8")
+    (trees[1] / INBOX).write_text(text.replace("# Inbox", "# Inbox, as B left it"), "utf-8")
+    _git(trees[1], "add", INBOX)
+    _git(trees[1], "commit", "-q", "--amend", "--no-edit")
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("landed") == names[:1])
+    _file_an_idea(root, capsys, 1)
+    more = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "stack")
+    assert (more[-1]["change"], more[-1]["moves"]) == (names[1], 1), more[-1]
+    steps = [(r["next"], r.get("change")) for r in readings + more]
+    assert [c for step, c in steps if step == "stack"].count(names[1]) == 2, "B re-stacked"
+    assert more[-1].get("register_moves") == 0, more[-1]
+
+
+def _ran(capsys, fn, *args) -> str:
+    capsys.readouterr()
+    fn(*args)
+    return capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- waiting its turn (145 R22)

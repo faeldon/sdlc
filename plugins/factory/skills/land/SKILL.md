@@ -134,7 +134,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact, its acceptance checks run as shown, and again as stacked, its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its build check run once at the tip, its undone notes carried or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times, and closed in order, pushed as git.push says? (yes / yes, with a fix / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact, its acceptance checks run as shown, and again as stacked, its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its build check run once at the tip, its undone notes carried or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a fix / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 
@@ -269,7 +269,8 @@ commands, and only one loop runs at a time (the run lock). The steps:
   past the `Close` commits before it, its `runs/land-train.md` and the landing's record amended
   in, and `sdlc.py close` merges, archives, removes its folder, worktree and branch, and pushes as
   `git.push` says. When the base branch moved since the train last stacked (`moved`), every change
-  not landed re-stacks and is gated again, up to `land.moves` times.
+  not landed re-stacks and is gated again, up to `land.moves` times, but past a move that touches
+  only the register it rebases each change as it closes, with no new gate or review.
 
 **It stops at the first of these**, exits, and changes nothing more: an ejection with any other
 `cause` (`review`: a landing review that kept a change, a reply still unreadable after its one

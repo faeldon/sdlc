@@ -835,7 +835,8 @@ def land_question(
     with any; what the train does (stacked in this order, gated once at the
     tip, a red tip bisected and the change at fault left out, a conflict resolved by one landing
     agent and reviewed again, closed in order); the most times it follows `base` moving
-    (`land.moves`, the default's when none is given); and its four answers, `yes, with a fix`
+    (`land.moves`, the default's when none is given), a move of the register alone aside (270);
+    and its four answers, `yes, with a fix`
     among them. Without `gated` (a base branch naming no `[commands] check`), it says the tip is
     not gated, and why, in place of the gate's clause (217 R7)."""
     if moves is None:
@@ -883,7 +884,9 @@ def land_question(
         f"Land {n} change{'s' if n != 1 else ''} in this order, {names}, {', '.join(parts)}, "
         f"committed, stacked in this order on {base}, {gate}, "
         f"brought up to date as often as {base} moves while "
-        f"landing, up to {moves} times, and closed in order, pushed as git.push says? "
+        f"landing, up to {moves} times (a move that touches only the register rebased as each "
+        "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
+        "says? "
         "(yes / yes, with a fix / leave one out / no)"
     )
 
@@ -1782,9 +1785,18 @@ def _close_stopped(root: Path, folder: Path, why: str, plain: str | None = None)
     return factory.emit({"refusals": [why]}, 1)
 
 
+def _train_followed(root: Path, state: dict, tip: str) -> None:
+    """A move of the register alone (`register_only()`), followed without a re-stack: the train
+    expects the new tip, and counts the move apart from `moves` (270 R2, R3)."""
+    state["expected"] = tip
+    state["register_moves"] = state.get("register_moves", 0) + 1
+    write_train(root, state)
+
+
 def _train_moved(root: Path, folder: Path, state: dict, tip: str) -> int:
     """The base moved under the train: every change not landed re-stacks onto its new tip, is
-    gated again at the new tip, and the move counts once for the train (`state: moved`)."""
+    gated again at the new tip, and the move counts once for the train (`state: moved`). Never a
+    move of the register alone, which `_train_followed()` takes."""
     state["moves"] += 1
     state["base_tip"] = state["expected"] = tip
     for name in train_live(state):
@@ -1804,6 +1816,9 @@ def cmd_land_close(root: Path, ident: str) -> int:
     tip the train expects (another tip is a move: counted once for the train, every change not
     landed unstacked to stack on the base anew, `state: moved`, nothing closed), the change's own
     commits are rebased onto the base past the `Close` commits before it (`--onto <base> <on>`),
+    and past a move of the register alone (`register_only()`, counted as `register_moves`, nothing
+    re-stacked or gated again; in the race after a refused close, `state: moved` with
+    `register_only`, and the next reading closes the same change),
     its `runs/land-train.md` and record amended in, and after the close the train records it
     landed and the new tip it expects. Outside a train a base that moved is a stop: the train is
     what brings a change up to date."""
@@ -1874,12 +1889,16 @@ def cmd_land_close(root: Path, ident: str) -> int:
         _write_train_record(root, folder, state, folder.name)
         merged = _is_ancestor(root, head, tip)  # a close that stopped after its merge, rerun
         if tip != state["expected"] and not merged:
-            return _train_moved(root, folder, state, tip)
+            live = [state["changes"][n] for n in train_live(state)]
+            if not register_only(root, state["expected"], tip, live):
+                return _train_moved(root, folder, state, tip)
+            _train_followed(root, state, tip)
         if why := _amend_record(root, folder):
             return _close_stopped(root, folder, why, _amend_plain(why, num))
         if not merged and mine.get("on") and mine["on"] != tip:
-            # Past the `Close` commits of the changes before it: its own commits, replayed onto
-            # the base, whose tree differs from what it sat on only under the change folders.
+            # Past the `Close` commits of the changes before it, and a move of the register
+            # alone: its own commits, replayed onto the base, whose tree differs from what it sat
+            # on only under the change folders and the register.
             onto = f"refs/heads/{base}"
             done = subprocess.run(
                 ["git", "-C", str(root), "rebase", "-q", "--onto", onto, mine["on"]],
@@ -1904,7 +1923,12 @@ def cmd_land_close(root: Path, ident: str) -> int:
             write_train(main, state)
         elif code and not (closed or {}).get("done") and tip != state["expected"]:
             # A move racing the close, read from the base, never from close's words.
-            return _train_moved(root, folder, state, tip)
+            live = [state["changes"][n] for n in train_live(state)]
+            if not register_only(main, state["expected"], tip, live):
+                return _train_moved(root, folder, state, tip)
+            _train_followed(main, state, tip)
+            return factory.emit({"change": folder.name, "state": "moved", "register_only": True,
+                                 "moves": state["moves"]})  # fmt: skip
     if code and not (closed or {}).get("done") and folder.is_dir():
         plain = (closed or {}).get("refusals") or [
             f"sdlc.py close failed: run /sdlc:close {ident} by hand to see why"
@@ -2171,6 +2195,27 @@ def _tree_changed(root: Path, a: str, b: str) -> bool:
     return done.returncode == 1
 
 
+def register_only(root: Path, old: str, new: str, live: list[dict]) -> bool:
+    """Whether the base moved from `old` to `new` by the register alone (270): `new` descends
+    from `old`, their trees differ in `INBOX` or nowhere (the gate tests a tree, so a commit and
+    its revert, or a `Drop` record, change nothing it could see), and no live change's own commits
+    (`on`..`stacked`) touch the register, whose conflict only `resolve --onto` handles. False
+    when git fails."""
+    register = factory.INBOX.as_posix()
+    if not _is_ancestor(root, old, new):
+        return False
+    moved = _z_listing(root, "diff", "--name-only", "--no-renames", "-z", old, new)
+    if moved is None or any(p != register for p in moved):
+        return False
+    for mine in live:
+        if mine.get("on") and mine.get("stacked"):
+            own = _z_listing(root, "diff", "--name-only", "-z", mine["on"], mine["stacked"],
+                             "--", register)  # fmt: skip
+            if own != []:
+                return False
+    return True
+
+
 def _train_took_part(root: Path, state: dict, name: str) -> list[dict]:
     """The train's gates change `name` took part in: those whose gated commit has its stacked
     commit as an ancestor, itself included."""
@@ -2355,7 +2400,8 @@ def _train_begin(
                           **approved[r["change"]]}
             for r in picked
         },
-        "base_tip": tip, "expected": tip, "moves": 0, "gates": [], "ejections": [],
+        "base_tip": tip, "expected": tip, "moves": 0, "register_moves": 0, "gates": [],
+        "ejections": [],
         "began": factory._utc_now(), "fix": stored,
     }  # fmt: skip
     write_train(main, state)
@@ -2385,7 +2431,8 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         "landed": [n for n in state["order"] if state["changes"][n].get("landed")],
         "ejected": [{"change": e["change"], "reason": e["reason"],
                      "cause": e.get("cause") or "refusal"} for e in state["ejections"]],
-        "moves": state["moves"], "limit": cfg["land"]["moves"], "gates": len(state["gates"]),
+        "moves": state["moves"], "register_moves": state.get("register_moves", 0),
+        "limit": cfg["land"]["moves"], "gates": len(state["gates"]),
         "ungated": _ungated(main, base), "problems": [],
     }  # fmt: skip
 
@@ -3016,7 +3063,8 @@ def _clearance_now(main: Path, reading: dict) -> dict:
 
 
 def _run_end(main: Path, reading: dict, undos: list[dict], stopped: dict | None = None) -> int:
-    """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`, `gates`,
+    """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`,
+    `register_moves`, `gates`,
     `ungated`, `ejected` with each one's `reason` and `cause`), the undo of each ejection it
     made, and `done` or `stopped`. A stop that names a change is recorded in its
     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
@@ -3025,13 +3073,14 @@ def _run_end(main: Path, reading: dict, undos: list[dict], stopped: dict | None 
     if state is not None:
         summary = {
             "landed": [n for n in state["order"] if state["changes"][n].get("landed")],
-            "live": train_live(state), "moves": state["moves"], "gates": len(state["gates"]),
+            "live": train_live(state), "moves": state["moves"],
+            "register_moves": state.get("register_moves", 0), "gates": len(state["gates"]),
             "ungated": _ungated(main, state["base"]),
             "ejected": [{"change": e["change"], "reason": e["reason"],
                          "cause": e.get("cause") or "refusal"} for e in state["ejections"]],
         }  # fmt: skip
     else:
-        keys = ("landed", "live", "moves", "gates", "ungated", "ejected")
+        keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
         summary = {k: reading.get(k) for k in keys}
     out = {**summary, "undos": undos}
     if stopped is None:

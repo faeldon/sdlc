@@ -319,8 +319,9 @@ through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`): a ba
 committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own
 rebase (`resolve --onto`), the gate run once at the tip and a red tip bisected by prefix, the change
 at fault ejected back to its pre-train commit (`--eject`, `reset --keep`), and each closed in order
-by `land --close`, which rebases it onto the base past the `Close` commits before it; after the yes,
-`train --run` takes those steps itself (`_run_loop()`, each a subprocess of the script, `RUN_STEPS`
+by `land --close`, which rebases it onto the base past the `Close` commits before it and past a
+move of the register alone, never gated again (`register_only()`); after the yes, `train --run`
+takes those steps itself (`_run_loop()`, each a subprocess of the script, `RUN_STEPS`
 and no other command), ejecting only a gate's fault and stopping at every other ejection, a red
 build, `accept` only for checks not cleared (`checks.md` changed since the yes and not cleared by
 the approver and the read-only list together, `checks_clearance()`) and a refused push, under a run

@@ -811,7 +811,8 @@ is landing shows the landing's track instead (its acceptance checks or cases, th
 resolving, stacking or waiting, gate, acceptance run again after the commit, review, arbitrate,
 close), from the
 `runs/land-step.md` each landing command writes as it starts its step: the landing round, how
-often the base branch has moved out of `[land] moves`, a change's place in a train (`2 of 3`) and
+often the base branch has moved out of `[land] moves`, register-only moves aside, a change's
+place in a train (`2 of 3`) and
 what it waits on there (`waiting to stack on 140`), the current step timed against closed
 changes' landings (each step's time is kept in `runs/land-times.jsonl` as the next replaces it),
 or, for a step with no history or one that is open-ended (a conflict, a fix, a mend, a paid case

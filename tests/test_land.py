@@ -8,7 +8,9 @@ review or a resolution is written as the agent would reply.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import shutil
 import subprocess
@@ -722,7 +724,9 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "committed, stacked in this order on main, gated once at the tip (a red tip bisected, "
         "the change at fault left out with why and the rest landed; a conflict resolved by one "
         "landing agent and reviewed again), brought up to date as often as main moves while "
-        "landing, up to 3 times, and closed in order, pushed as git.push says? "
+        "landing, up to 3 times (a move that touches only the register rebased as each "
+        "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
+        "says? "
         "(yes / yes, with a fix / leave one out / no)"
     )
     moving = factory.landing.land_question([_entry("001-a")], "main", 5)
@@ -749,7 +753,9 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "committed, stacked in this order on trunk, gated once at the tip (a red tip bisected, "
         "the change at fault left out with why and the rest landed; a conflict resolved by one "
         "landing agent and reviewed again), brought up to date as often as trunk moves while "
-        "landing, up to 3 times, and closed in order, pushed as git.push says? "
+        "landing, up to 3 times (a move that touches only the register rebased as each "
+        "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
+        "says? "
         "(yes / yes, with a fix / leave one out / no)"
     )
     only = factory.landing.land_question([_entry("001-a", checks=[check])], "main")
@@ -781,12 +787,26 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "Land 1 change in this order, 001-a, each shipped with its approver's impact, "
         "committed, stacked in this order on main, not gated, since main names no [commands] "
         "check (a conflict resolved by one landing agent and reviewed again), brought up to date "
-        "as often as main moves while landing, up to 3 times, and closed in order, pushed as "
+        "as often as main moves while landing, up to 3 times (a move that touches only the "
+        "register rebased as each change closes, never gated or reviewed again), and closed in "
+        "order, pushed as "
         "git.push says? (yes / yes, with a fix / leave one out / no)"
     )
     assert factory.landing.land_question([_entry("001-a")], "main", gated=True) == (
         factory.landing.land_question([_entry("001-a")], "main")
     ), "gated by default"
+
+
+def test_the_land_question_names_register_moves() -> None:
+    """270 R7: the yes covers a move of the register alone landing with no new gate, so the
+    question says so, gated or not, right after the bound on following the base."""
+    clause = (
+        "up to 2 times (a move that touches only the register rebased as each change closes, "
+        "never gated or reviewed again), and closed in order"
+    )
+    for gated in (True, False):
+        asked = factory.landing.land_question([_entry("001-a")], "main", 2, gated=gated)
+        assert clause in asked, asked
 
 
 STEP = "R4: run the paid eval suite and check it passes, the maintainer"
@@ -3170,6 +3190,72 @@ def test_a_move_racing_close_reads_as_moved(tmp_path, capsys, monkeypatch) -> No
     assert (step["step"], step["moves"]) == ("stack", 1), "back to its stack, the move counted"
     monkeypatch.setattr(factory, "_sdlc", real)
     assert _run(capsys, factory.landing.cmd_train, root)[1]["next"] == "stack", "onto the base anew"
+
+
+def _registered(root: Path) -> Path:
+    """The scratch host's register, committed on the base branch."""
+    register = root / ".sdlc" / "work" / "inbox.md"
+    register.parent.mkdir(parents=True, exist_ok=True)
+    register.write_text("# Inbox\n\n> The register.\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "the register")
+    return register
+
+
+def _file_idea(root: Path, register: Path, n: int) -> None:
+    """Another session files an idea: `inbox-commit`'s `File` commit, its JSON kept off stdout."""
+    register.write_text(
+        register.read_text(encoding="utf-8") + f"\n## [2026-10-02-{n}] [idea] Late {n}\n\nx\n",
+        encoding="utf-8",
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert sdlc.cmd_inbox_commit(root) == 0
+
+
+@needs_uv
+def test_a_register_only_move_racing_close_closes_next(tmp_path, capsys, monkeypatch) -> None:
+    """270 R5: an `inbox-commit` lands after the train's check and before close's merge, so close
+    refuses. The landing follows it as a register-only move: `moved`, `register_only`, `moves`
+    unchanged, and the next reading closes the same change, which then merges."""
+    root = _repo(tmp_path)
+    register = _registered(root)
+    tree = _ready(root, "raced", "raced's one")
+    reading = _stack(root, tree, capsys)
+    assert reading["next"] == "close", reading
+    real = factory._sdlc
+
+    def racing(args: list[str], cwd: Path):
+        if args[0] == "close":
+            _file_idea(root, register, 1)
+            return 1, {"refusals": ["anything at all"], "done": []}, "anything at all"
+        return real(args, cwd)
+
+    monkeypatch.setattr(factory, "_sdlc", racing)
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert (code, out) == (
+        0, {"change": tree.name, "state": "moved", "register_only": True, "moves": 0}
+    ), out  # fmt: skip
+    monkeypatch.setattr(factory, "_sdlc", real)
+    reading = _run(capsys, factory.landing.cmd_train, root)[1]
+    assert (reading["next"], reading["change"]) == ("close", tree.name), reading
+    assert (reading["moves"], reading["register_moves"]) == (0, 1), reading
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and "merge" in out["done"], out
+    assert "Late 1" in register.read_text(encoding="utf-8")
+
+
+@needs_uv
+def test_a_register_only_move_outside_a_train_still_stops(tmp_path, capsys) -> None:
+    """270 R8: outside a train, a base that moved by the register alone still stops the close:
+    the train is what brings a change up to date."""
+    root = _repo(tmp_path)
+    register = _registered(root)
+    tree = _ready(root, "alone", "alone's one")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "auto")[1]["state"] == "committed"
+    _file_idea(root, register, 1)
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 1 and "moved since" in out["refusals"][0], out
+    assert "was gated" in out["refusals"][0], out
 
 
 def test_the_bound_on_following_main_is_the_base_branchs(tmp_path) -> None:

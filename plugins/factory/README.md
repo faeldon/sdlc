@@ -108,7 +108,9 @@ reviewing, and deciding whether to escalate.
   reaches the base branch. Then the changes close in order, each by close's fast-forward, so the
   base branch's history reads as a one-at-a-time landing. When the base branch moves under the
   train, every change not landed re-stacks onto it and the tip is gated again, up to `[land] moves`
-  times. A rerun resumes a train under way, and the board shows each change's place in it. After
+  times, but past a move that touches only the register it rebases each change as it closes, with
+  no new gate or review and nothing counted against `[land] moves`. A rerun resumes a train under
+  way, and the board shows each change's place in it. After
   your yes the skill runs each change's acceptance checks and cases behind their own prompts, then
   starts `factory.py train --run` in the background and ends its turn: the loop takes every
   step itself and starts the landing's agents, ejects a change the gate found at fault as your
