@@ -534,13 +534,6 @@ See .sdlc/work/240-spec-failure-metrics/notes.md in its commit.
 Raised 2026-12-04.
 Theme: retro
 
-## [2026-12-04-5] [idea] Stop a run when an agent edits decisions.md or spec.md
-
-Left undone by 241-requirements-the-factory-checks, carried forward when it landed: pre-existing: plugins/factory/scripts/factory.py:1107: the run never checks the builder's own edits under `.sdlc/work/` (`decisions.md`, `spec.md`), so a builder could write a person's `→ decided:` answer itself. Snapshotting the hashes of `decisions.md` and `spec.md` before each agent run, and treating an agent's change to either as a stop, would close it.
-See .sdlc/work/241-requirements-the-factory-checks/notes.md in its commit.
-Raised 2026-12-04.
-Theme: factory
-
 ## [2026-12-04-7] [nit] brace expansion in `recover_subjects()` has no cap; a subject with many `{a,b}` groups grows exponentially; return None past a fixed count so the refusal quotes it
 
 Raised by the security review of 242-recover-items-as-written, round 1: plugins/factory/scripts/landing.py:384: brace expansion in `recover_subjects()` has no cap; a subject with many `{a,b}` groups grows exponentially; return None past a fixed count so the refusal quotes it
