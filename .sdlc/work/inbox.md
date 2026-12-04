@@ -681,16 +681,6 @@ Severity: low
 Paths: plugins/factory/scripts/landing.py
 Theme: factory
 
-## [2026-12-04-30] [bug] Shipping a stopped factory change by hand never shows its assumed decisions
-
-`preflight`'s branches name `factory.md` only when the change has a `decision.md` (`scripts/sdlc.py`, `SHIP_BRANCHES`). A factory run that stops before the approver (an evidence stop, a third red gate, a stop the person ships around) leaves no `decision.md`, but can leave defaults the builder assumed in `decisions.md`, unticked. `/sdlc:ship` then neither shows nor confirms them, the change lands on defaults the person never saw, and its commit carries the lines unticked. Repro: a Tier 2 factory change whose builder raised three `default` decisions, stopped by `verdicts` at round 2 before `approve`, then shipped with `/sdlc:ship NNN`: ship's question and preview say nothing of the three, and `sdlc.py ship` doesn't refuse. Fix: name `factory.md` (or a part of it for decisions) whenever `decisions.md` has an open `- [ ]` line, and have ship show each assumed default with its options, the person's yes confirming each as shown or changing one, as the landing's question does; `sdlc.py ship` refuses while one is still open, as it does for an undone note.
-
-Severity: med
-Paths: scripts/sdlc.py, skills/ship/SKILL.md, skills/ship/factory.md
-Introduced by: 056-ship-reads-rare-branches
-Theme: factory
-Origin: host
-
 ## [2026-12-04-32] [idea] A board card says in one line what a stop needs, and keeps the raw problems folded
 
 A factory card that is mending, or stopped, prints every problem from `runs/stopped.md` in full,
