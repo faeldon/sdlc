@@ -635,12 +635,6 @@ Left undone by 263-multiline-evidence, carried forward when it landed: Under `se
 See .sdlc/work/263-multiline-evidence/notes.md in its commit.
 Raised 2026-12-04.
 
-## [2026-12-04-57] [idea] Ask the spec-writer for an unwrapped draft
-
-Left undone by 266-split-draft-fences, carried forward when it landed: The spec-writer's prompt could ask for an unwrapped draft. Both writers wrapped it, and 240's person had to ask for the fence to go.
-See .sdlc/work/266-split-draft-fences/notes.md in its commit.
-Raised 2026-12-04.
-
 ## [2026-12-04-58] [nit] `_met_lock` excludes a gate's or accept's output, and no test pins that.
 
 Raised by the test review of 268-train-retries-index-lock, round 1: tests/test_train.py:1: `_met_lock` excludes a gate's or accept's output, and no test pins that. A red gate whose output mentions `index.lock` should stay a single try. Its `problem` branch is also untested; only `refusals` and `said` are exercised.
