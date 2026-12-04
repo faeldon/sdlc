@@ -5055,6 +5055,48 @@ def _unmerged(tree: Path) -> list[str]:
     return [p for p in done.stdout.split("\0") if p]
 
 
+def _unstaged(tree: Path) -> list[str]:
+    """The tracked files `tree`'s worktree changed against its index (modified or deleted), as
+    `_unmerged()` names them (`-z`, no strip), less the unmerged ones and `.sdlc/last-id`. At a
+    rebase's stop the index already holds what git merged cleanly, so these are the resolver's own
+    edits (243 R3). Empty when git fails."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(tree), "diff", "--name-only", "-z"],
+            capture_output=True, encoding="utf-8", check=True,
+        )  # fmt: skip
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return []
+    skip = {*_unmerged(tree), f".sdlc/{LAST_ID}"}
+    return list(dict.fromkeys(p for p in done.stdout.split("\0") if p and p not in skip))
+
+
+def _blocking(tree: Path) -> list[str]:
+    """Every path `git status --porcelain -z` shows in `tree`, untracked ones included: what a
+    rebase that won't go on may be stopping on, named beside git's own message (243 R4)."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(tree), "status", "--porcelain", "-z"],
+            capture_output=True, encoding="utf-8", check=True,
+        )  # fmt: skip
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return []
+    found, parts = [], iter(done.stdout.split("\0"))
+    for entry in parts:
+        if len(entry) > 3:
+            found.append(entry[3:])
+            if entry[0] in "RC":
+                next(parts, None)  # a rename's or copy's source follows it
+    return found
+
+
+def _stuck(tree: Path, said: str, done: subprocess.CompletedProcess) -> str:
+    """A refusal for a rebase that won't go on: what the worktree holds, then git's message."""
+    paths = _blocking(tree)
+    held = f" (the worktree shows: {', '.join(paths)})" if paths else ""
+    return f"{said}{held}: {(done.stderr or done.stdout).strip()[-300:]}"
+
+
 def _settle_last_id(tree: Path) -> None:
     """`.sdlc/last-id` conflicted: the higher number kept and staged, as `base` keeps it, so no
     number is handed out twice. Never the agent's to resolve. A copy of `factory.py`'s
@@ -5109,10 +5151,12 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
     leaving each conflicted file for the agent and doing every git step itself. `start` commits
     the uncommitted work as one temporary commit (`refs/sdlc/aside/<branch>`), rebases the branch
     onto the base and stops at the first conflict; `continue`, once the files hold no markers,
-    stages them and goes on, stopping again at the next; when the rebase is done, the temporary
-    commit is undone (a mixed reset), so the work is uncommitted on the new base, and the change's
-    `conflicts.md` gets a section naming the files resolved. `abort` puts the worktree back where
-    `start` found it, at any point before ship commits, keeping the resolved work under
+    stages them, and every tracked file the resolver edited beside them (`_unstaged()`, named in
+    `outside` and recorded with the conflicted ones), and goes on, stopping again at the next, or
+    refusing with what the worktree shows (`_blocking()`) when git won't; when the rebase is done,
+    the temporary commit is undone (a mixed reset), so the work is uncommitted on the new base, and
+    the change's `conflicts.md` gets a section naming the files resolved. `abort` puts the worktree
+    back where `start` found it, at any point before ship commits, keeping the resolved work under
     `refs/sdlc/end/<branch>` (`RESOLVE_REFS`). Ship's side file for it is
     `skills/ship/conflict.md`. `.sdlc/last-id` is settled by the script, never the agent. Never a
     stash, a merge of the base, `--force` or `--hard`; only the change's own branch moves."""
@@ -5122,8 +5166,8 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
         ident = here if DIR_RE.match(here) else None
     found = [(t, b) for t, b in trees if names_change(b, ident)] if ident else []
     main = main_root(root)
-    report: dict = {"change": ident, "state": None, "conflicted": [], "resolved": [],
-                    "base": None, "undo": None, "reason": None}  # fmt: skip
+    report: dict = {"change": ident, "state": None, "conflicted": [], "outside": [],
+                    "resolved": [], "base": None, "undo": None, "reason": None}  # fmt: skip
 
     def emit(code: int) -> int:
         print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -5179,7 +5223,7 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
             # Only `.sdlc/last-id` conflicted, and it is settled: go on.
             done = _go_on(tree, env)
             if done.returncode and not _unmerged(tree):
-                return refuse(f"the rebase stopped: {(done.stderr or done.stdout).strip()[-300:]}")
+                return refuse(_stuck(tree, "the rebase stopped", done))
         return finish()
 
     if mode == "continue":
@@ -5195,11 +5239,18 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
         if marked:
             report["conflicted"] = files
             return refuse(f"conflict markers left in: {', '.join(marked)}")
+        # Read before any `git add` changes the index it is read against.
+        outside = _unstaged(tree)
         for f in files:
             _git(tree, "add", "--", f)
+        for f in outside:
+            _git(tree, "add", "-A", "--", f)
+        if outside:
+            report["outside"] = outside
+            _set_pending(tree, branch, [*(_pending(tree, branch) or []), *outside])
         done = _go_on(tree, env)
         if done.returncode and _rebasing(tree) and not _unmerged(tree):
-            return refuse(f"the rebase won't go on: {(done.stderr or done.stdout).strip()[-300:]}")
+            return refuse(_stuck(tree, "the rebase won't go on", done))
         return step()
 
     if mode == "abort":

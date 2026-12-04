@@ -9,6 +9,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -205,7 +207,8 @@ def test_a_close_rerun_files_each_entry_once(tmp_path, capsys, monkeypatch) -> N
 
 def test_close_and_inbox_commit_keep_both_entries(tmp_path, capsys, monkeypatch) -> None:
     """R7: close writes the register under `_main_lock()`, rereading it there, so an idea written
-    between close's check and its write is kept beside what close files. Since close holds the
+    between close's check and its write is kept beside what close files, and (243) left
+    uncommitted for its own `inbox-commit`. Since close holds the
     lock from its merge (139 R13), the idea is written before the lock, as `/sdlc:idea` writes
     the file before its `inbox-commit` waits for it (139 R15); that commit then finds nothing
     left to record, since the `Close` commit carries the entry."""
@@ -231,9 +234,12 @@ def test_close_and_inbox_commit_keep_both_entries(tmp_path, capsys, monkeypatch)
     assert text.count("[2026-10-03-1] [idea] Late") == 1
     assert text.count("[2026-10-02-1] [idea] Page the drafts") == 1
     assert "Reopen drafts" not in text
-    assert _git(root, "show", f"HEAD:{INBOX}") == text.rstrip("\n"), "kept in the Close commit"
-    assert sdlc.cmd_inbox_commit(root) == 1
-    assert "nothing to record" in json.loads(capsys.readouterr().out)["refusals"][0]
+    # 243 R6, R7: the Close commit holds close's own edits alone; the idea is left uncommitted
+    # for its own `inbox-commit`, which records it.
+    assert "[2026-10-03-1]" not in _git(root, "show", f"HEAD:{INBOX}"), "not in the Close commit"
+    assert sdlc.cmd_inbox_commit(root) == 0, capsys.readouterr().out
+    assert _git(root, "log", "-1", "--format=%s") == "File 2026-10-03-1"
+    assert _git(root, "show", f"HEAD:{INBOX}") == text.rstrip("\n")
 
 
 def test_drop_refuses_while_the_change_holds_entries(tmp_path, capsys) -> None:
@@ -308,3 +314,125 @@ def test_two_landings_and_an_idea_never_conflict_on_the_register(
         assert text.count(f"] [idea] {title}\n") == 1, (title, text)
     assert "Reopen drafts" not in text and "Share drafts" not in text
     assert "Keep drafts" in text and "Terse wording" in text
+
+
+def _raw(root: Path, *args: str) -> bytes:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True).stdout
+
+
+LATE = _entry("2026-10-03-1", "Late")
+
+
+def _shipped_with_a_held_entry(tmp_path: Path) -> tuple[Path, Path, str]:
+    """A shipped change taking 2026-10-01-2 and holding 2026-10-02-1, and the register text its
+    `Close` commit should hold: its plan on the base's committed register."""
+    root = _repo(tmp_path)
+    tree, folder = _open(root, "reopen", "2026-10-01-2")
+    _held(folder, _entry("2026-10-02-1", "Page the drafts"))
+    _ship(root, tree, folder)
+    planned = sdlc.closing._branch_register_plan(root, folder.name, REGISTER)["text"]
+    return root, folder, planned
+
+
+def _another_session_writes(monkeypatch, text) -> None:
+    """A stand-in for a step between the merge and `remove folder`: another session's
+    `/sdlc:idea` writes the main checkout's register there, before its `inbox-commit`."""
+    real = sdlc.closing.measure_change
+
+    def measure(main, branch, cfg):
+        reg = main / INBOX
+        reg.write_bytes(text(reg.read_bytes()))
+        return real(main, branch, cfg)
+
+    monkeypatch.setattr(sdlc.closing, "measure_change", measure)
+
+
+@pytest.mark.portable
+def test_close_commits_only_its_own_register_edits(tmp_path, capsys, monkeypatch) -> None:
+    """243 R6, R7 (bug 2026-12-04-11): the `Close` commit holds close's plan on `HEAD`'s
+    register, byte for byte, never another session's uncommitted entry; the working copy keeps
+    that entry beside close's edits, for its own `inbox-commit` to file alone."""
+    root, folder, planned = _shipped_with_a_held_entry(tmp_path)
+    _another_session_writes(monkeypatch, lambda b: b + b"\n" + LATE.encode("utf-8"))
+    monkeypatch.chdir(root)
+    code, out = _close(root, "001", capsys)
+    assert code == 0 and "register_left" not in out, out
+    assert _git(root, "log", "-1", "--format=%s") == f"Close {folder.name}"
+    assert _raw(root, "show", f"HEAD:{INBOX}") == planned.encode("utf-8")
+    text = _register(root)
+    assert text.count("[2026-10-03-1] [idea] Late") == 1, "the other entry kept"
+    assert text.count("[2026-10-02-1]") == 1 and "Reopen drafts" not in text, "close's edits too"
+    added = [
+        ln[1:] for ln in _git(root, "diff", "-U0", "HEAD", "--", INBOX).splitlines()
+        if ln[:1] in "+-" and ln[:3] not in ("+++", "---")
+    ]  # fmt: skip
+    assert added and all(ln in LATE.splitlines() for ln in added), added
+    assert sdlc.cmd_inbox_commit(root) == 0
+    assert _git(root, "log", "-1", "--format=%s") == "File 2026-10-03-1"
+    assert _git(root, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("why", ["refusals", "changed"])
+def test_close_leaves_a_register_it_cannot_merge_into_and_says_why(
+    tmp_path, capsys, monkeypatch, why
+) -> None:
+    """243 R8: a working copy close's plan refuses on (it holds the held id with other text), or
+    one that changed between close's read and its write, is left byte for byte, the `Close`
+    commit still made, and `register_left` says why."""
+    root, folder, planned = _shipped_with_a_held_entry(tmp_path)
+    if why == "refusals":
+        other = _entry("2026-10-02-1", "Someone else's").encode("utf-8")
+        _another_session_writes(monkeypatch, lambda b: b + b"\n" + other)
+    else:
+        _another_session_writes(monkeypatch, lambda b: b + b"\n" + LATE.encode("utf-8"))
+        real = sdlc.closing._branch_register_plan
+
+        def racing(main, branch, register):
+            if LATE in register:  # close's plan on the working copy: a third edit lands
+                reg = main / INBOX
+                reg.write_bytes(reg.read_bytes() + b"\nThe other session, still typing.\n")
+            return real(main, branch, register)
+
+        monkeypatch.setattr(sdlc.closing, "_branch_register_plan", racing)
+    monkeypatch.chdir(root)
+    capsys.readouterr()
+    code = sdlc.closing.cmd_close(root, "001")
+    out = json.loads(capsys.readouterr().out)
+    left = (root / INBOX).read_bytes()
+    assert code == 0 and out["register_left"], out
+    assert _git(root, "log", "-1", "--format=%s") == f"Close {folder.name}"
+    assert _raw(root, "show", f"HEAD:{INBOX}") == planned.encode("utf-8")
+    assert b"Reopen drafts" in left, "close's edits never written over the other session's"
+    if why == "changed":
+        assert left.endswith(b"still typing.\n")
+
+
+def test_a_failed_close_commit_keeps_another_sessions_register_edit(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """243 R9: a `Close` commit git refuses leaves the main checkout as close found it: the
+    folder back, nothing staged, and the working register the other session's, byte for byte."""
+    root, folder, _ = _shipped_with_a_held_entry(tmp_path)
+    seen: dict = {}
+
+    def write(b: bytes) -> bytes:
+        seen["text"] = b + b"\n" + LATE.encode("utf-8")
+        return seen["text"]
+
+    _another_session_writes(monkeypatch, write)
+    real = subprocess.run
+
+    def run(cmd, *a, **k):
+        if list(cmd[:2]) == ["git", "-C"] and len(cmd) > 3 and cmd[3] == "commit":
+            return subprocess.CompletedProcess(cmd, 1, "", "a stand-in refusal")
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(sdlc.closing.subprocess, "run", run)
+    monkeypatch.chdir(root)
+    code, out = _close(root, "001", capsys)
+    monkeypatch.setattr(sdlc.closing.subprocess, "run", real)
+    assert code == 1 and "a stand-in refusal" in " ".join(out["refusals"]), out
+    assert (root / INBOX).read_bytes() == seen["text"]
+    assert _git(root, "diff", "--cached", "--name-only") == ""
+    assert (root / ".sdlc" / "work" / folder.name / "intent.md").is_file()
+    assert _git(root, "status", "--porcelain") == f"M {INBOX}"

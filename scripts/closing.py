@@ -655,51 +655,97 @@ def _close_commit(
     where: str | None,
     trailers: list[str] | None = None,
     closes: str | None = None,
+    left: dict | None = None,
 ) -> str | None:
     """Remove the change's folder from `main` in a commit of its own, with the change's register
-    edits (`_branch_register_plan()`): why not, or None. The register is read, written and
-    committed under `_main_lock()`, which `inbox-commit` takes, so an entry filed meanwhile is
-    kept. A folder `main` no longer tracks was removed by an earlier run, register and all, which
-    is done, so a rerun writes no second set of trailers or entries. `trailers` end the message,
-    where git reads them as trailers; `closes`, the tracker's line for closing its issue on the
-    push, ends the paragraph before."""
+    edits (`_branch_register_plan()`): why not, or None. Under `_main_lock()`, which
+    `inbox-commit` takes, the register committed is the plan run on `HEAD`'s committed copy,
+    staged as a blob, never `git add` of the file, so an edit another session made to the working
+    copy and hasn't committed yet never rides in a `Close` commit (243). The working copy gets
+    close's edits beside that one, for the other session's `inbox-commit` to file alone; when the
+    plan refuses on it, or it changed while close read it, it is left as it was, and `left` (the
+    report) says why under `register_left`. A folder `main` no longer tracks was removed by an
+    earlier run, register and all, which is done, so a rerun writes no second set of trailers or
+    entries. `trailers` end the message, where git reads them as trailers; `closes`, the
+    tracker's line for closing its issue on the push, ends the paragraph before."""
     folder = f"{sdlc.work_rel(main)}/{branch}"
     if not sdlc._git(main, "ls-files", folder):
         return None
     said = f"Its artifacts are in {sha}" + (f", and archived to {where}." if where else ".")
     register = sdlc.register_path(sdlc.work_dir(main))
     reg = f"{sdlc.work_rel(main)}/{register.name}"
+
+    def git(*args: str, data: bytes | None = None) -> subprocess.CompletedProcess:
+        # Bytes in and out where a blob is read or written, so no newline is translated.
+        return subprocess.run(["git", "-C", str(main), *args], input=data, capture_output=True)
+
+    def read() -> str | None:
+        return register.read_text(encoding="utf-8") if register.is_file() else None
+
     with _main_lock(main):
-        before = register.read_text(encoding="utf-8") if register.is_file() else None
-        plan = _branch_register_plan(main, branch, before or "")
+        shown = git("show", f"HEAD:{reg}")
+        head = shown.stdout.decode("utf-8") if shown.returncode == 0 else ""
+        plan = _branch_register_plan(main, branch, head)
         if plan["refusals"]:
             return "; ".join(plan["refusals"])
-        wrote = plan["text"] != (before or "")
+        work = read()
+        if work == head or (work is None and shown.returncode != 0):
+            text, why = plan["text"], None
+        else:
+            other = _branch_register_plan(main, branch, work or "")
+            text, why = other["text"], None
+            if other["refusals"]:
+                why = "; ".join(other["refusals"])
+            elif read() != work:
+                why = "it changed while close read it"
+        wrote = why is None and text != (work or "")
         if wrote:
             register.parent.mkdir(parents=True, exist_ok=True)
-            register.write_text(plan["text"], encoding="utf-8", newline="\n")
-        for args in (
-            *([["add", "--", reg]] if wrote else []),
+            register.write_text(text, encoding="utf-8", newline="\n")
+        elif why is not None and left is not None:
+            left["register_left"] = (
+                f"{reg} has uncommitted edits close left as they were ({why}); its `Close` "
+                "commit holds close's edits on the committed register"
+            )
+        # Staged whenever there is a register, even unchanged, so the index holds close's text
+        # and nothing another session may have staged meanwhile.
+        staged = shown.returncode == 0 or plan["text"] != ""
+
+        def undo(step: str, err: bytes | str) -> str:
+            # Put the folder, the index and the working register back as close found them, or
+            # the rerun that finishes this would find main dirty, and the other session's edit
+            # would be lost.
+            sdlc._git(main, "reset", "-q", "HEAD", "--", folder, *([reg] if staged else []))
+            sdlc._git(main, "checkout", "-q", "--", folder)
+            if wrote and work is None:
+                register.unlink(missing_ok=True)
+            elif wrote:
+                register.write_text(work, encoding="utf-8", newline="\n")
+            why = err.decode("utf-8", "replace") if isinstance(err, bytes) else err
+            return f"git {step} failed: {why.strip()}"
+
+        steps: list[list[str]] = []
+        if staged:
+            made = git("hash-object", "-w", "--stdin", "--path", reg,
+                       data=plan["text"].encode("utf-8"))  # fmt: skip
+            blob = made.stdout.decode("utf-8").strip()
+            if made.returncode or not blob:
+                return undo("hash-object", made.stderr or made.stdout)
+            steps.append(["update-index", "--add", "--cacheinfo", f"100644,{blob},{reg}"])
+        steps += [
             ["rm", "-r", "-q", folder],
             [
                 "commit", "-q", "-m", f"Close {branch}",
                 "-m", said + (f"\n{closes}" if closes else ""),
                 *(["-m", "\n".join(trailers)] if trailers else []),
             ],
-        ):  # fmt: skip
+        ]  # fmt: skip
+        for args in steps:
             made = subprocess.run(
                 ["git", "-C", str(main), *args], capture_output=True, encoding="utf-8"
             )
             if made.returncode != 0:
-                # Put the folder and the register back, or the rerun that finishes this would
-                # find main dirty.
-                sdlc._git(main, "reset", "-q", "HEAD", "--", folder, *([reg] if wrote else []))
-                sdlc._git(main, "checkout", "-q", "--", folder)
-                if wrote and before is None:
-                    register.unlink(missing_ok=True)
-                elif wrote:
-                    register.write_text(before, encoding="utf-8", newline="\n")
-                return f"git {args[0]} failed: {made.stderr.strip() or made.stdout.strip()}"
+                return undo(args[0], made.stderr.strip() or made.stdout.strip())
     return None
 
 
@@ -1166,7 +1212,7 @@ def _step_remove_folder(c: _Close) -> str | None:
     at = sdlc._git(c.main, "rev-parse", "--verify", "-q", c.start)
     based = [f"{sdlc.BASE_KEY}: {at}"] if at else []
     trailers = c.captured + based + fixes + origin_trailer(c.main, c.branch)
-    return _close_commit(c.main, c.branch, c.sha, where, trailers, closes)
+    return _close_commit(c.main, c.branch, c.sha, where, trailers, closes, c.report)
 
 
 def _step_tell_issues(c: _Close) -> None:

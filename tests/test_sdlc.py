@@ -1523,6 +1523,70 @@ def test_resolve_settles_the_counter_and_keeps_an_earlier_record(tmp_path: Path,
     assert sdlc.conflicts_resolved(folder) == ["x", "README.md"]
 
 
+def test_resolve_continue_stages_edits_outside_the_conflicted_files(tmp_path: Path, capsys) -> None:
+    """243 R1, R2 (bug 2026-12-04-9): a tracked file the resolution edited beyond the conflicted
+    ones is staged with them, so the rebase goes on, and is named in `outside`, `resolved` and
+    conflicts.md for the review."""
+    root = _repo(tmp_path)
+    _commit_on_main(root, "notes.txt", "version 1\n")
+    tree = _opened(root)
+    (tree / "README.md").write_text("our line\n", encoding="utf-8")
+    _commit_on_main(root, "README.md", "their line\n")
+    code, out = _resolve(tree, "001", capsys)
+    assert out["conflicted"] == ["README.md"], out
+    (tree / "README.md").write_text("their line, and our line\n", encoding="utf-8")
+    (tree / "notes.txt").write_text("version 2\n", encoding="utf-8")
+    code, out = _resolve(tree, "001", capsys, "continue")
+    assert (code, out["state"]) == (0, "clean"), out
+    assert out["outside"] == ["notes.txt"], out
+    assert out["resolved"] == ["README.md", "notes.txt"], out
+    assert (tree / "notes.txt").read_text(encoding="utf-8") == "version 2\n"
+    assert "notes.txt" in _git(tree, "diff", "--name-only", "HEAD").splitlines(), "uncommitted"
+    record = (tree / ".sdlc" / "work" / "001-thing" / "conflicts.md").read_text(encoding="utf-8")
+    assert "- notes.txt" in record and "- README.md" in record
+
+
+def test_resolve_outside_never_names_a_cleanly_merged_file(tmp_path: Path, capsys) -> None:
+    """243 R3: the replayed commit's own clean merge is already staged at the stop, so `outside`,
+    read worktree against index, never names it; only the resolver's edit is there."""
+    root = _repo(tmp_path)
+    _commit_on_main(root, "notes.txt", "version 1\n")
+    _commit_on_main(root, "clean.txt", "clean\n")
+    tree = _opened(root)
+    (tree / "README.md").write_text("our line\n", encoding="utf-8")
+    (tree / "clean.txt").write_text("clean, and ours\n", encoding="utf-8")
+    _commit_on_main(root, "README.md", "their line\n")
+    code, out = _resolve(tree, "001", capsys)
+    assert out["conflicted"] == ["README.md"], out
+    (tree / "README.md").write_text("their line, and our line\n", encoding="utf-8")
+    (tree / "notes.txt").write_text("version 2\n", encoding="utf-8")
+    code, out = _resolve(tree, "001", capsys, "continue")
+    assert (code, out["state"], out["outside"]) == (0, "clean", ["notes.txt"]), out
+    assert "clean.txt" not in out["resolved"], out
+    assert (tree / "clean.txt").read_text(encoding="utf-8") == "clean, and ours\n"
+
+
+def test_resolve_refusal_names_what_blocks_the_rebase(tmp_path: Path, capsys, monkeypatch) -> None:
+    """243 R4: a rebase that won't go on with nothing unmerged is refused naming every path the
+    worktree shows, never git's message alone."""
+    root = _repo(tmp_path)
+    tree = _opened(root)
+    (tree / "README.md").write_text("our line\n", encoding="utf-8")
+    _commit_on_main(root, "README.md", "their line\n")
+    _resolve(tree, "001", capsys)
+    (tree / "README.md").write_text("both\n", encoding="utf-8")
+    (tree / "stray.txt").write_text("left here\n", encoding="utf-8")
+
+    def stuck(where, env):
+        return subprocess.CompletedProcess([], 1, "", "error: you must edit all merge conflicts")
+
+    monkeypatch.setattr(sdlc, "_go_on", stuck)
+    code, out = _resolve(tree, "001", capsys, "continue")
+    assert (code, out["state"]) == (1, "refused"), out
+    assert "stray.txt" in out["reason"] and "README.md" in out["reason"], out
+    assert "you must edit all merge conflicts" in out["reason"], out
+
+
 def test_base_follows_a_trunk_that_isnt_main(tmp_path: Path, capsys) -> None:
     """Fast-forward with no commits of its own, rebase with some: both onto `git.base`."""
     root = _repo(tmp_path, "master")

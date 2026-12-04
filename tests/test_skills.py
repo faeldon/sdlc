@@ -2510,3 +2510,14 @@ def test_autopilot_single_quotes_the_goal() -> None:
     for n in ("1", "3"):
         assert "single-quoted" in steps[n], n
         assert "`'\\''`" in steps[n], n
+
+
+def test_ship_conflict_says_edits_outside_the_list_are_named() -> None:
+    """243 R5: an edit beyond the conflicted files is staged and named in `outside` and
+    conflicts.md, Step 3 reads it like the rest, and the abort rule stays."""
+    text = (ROOT / "skills" / "ship" / "conflict.md").read_text(encoding="utf-8")
+    step0 = text.split("## Step 0", 1)[1].split("## Step 1", 1)[0]
+    assert "`outside`" in step0 and "`conflicts.md`" in step0
+    assert "refused twice on the same" in step0 and "--abort" in step0
+    step3 = text.split("## Step 3", 1)[1]
+    assert "`outside`" in step3

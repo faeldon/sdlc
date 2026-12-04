@@ -512,8 +512,9 @@ fast-forward that carries the uncommitted work, or a rebase of the branch's own 
 clean tree, reported with the command that undoes it. When that would conflict, ship resolves it
 in the same run (`sdlc.py resolve`): the uncommitted work is set aside as a commit kept under
 `refs/sdlc/aside/<branch>`, the branch rebases, the agent merges each conflicted file so both
-sides survive, and the work comes back uncommitted on the new base. The files resolved are
-recorded in the change's `conflicts.md` and named in ship's question, and `sdlc.py resolve <NNN>
+sides survive, and the work comes back uncommitted on the new base. A tracked file the agent
+edits beside the conflicted ones is staged with them as part of the resolution. The files
+resolved, those included, are recorded in the change's `conflicts.md` and named in ship's question, and `sdlc.py resolve <NNN>
 --abort` puts the worktree back until ship commits. Anything else `base` refuses stops ship,
 untouched, for the person. A Tier 1 change that turns out to need a spec is upgraded in place
 with `sdlc.py upgrade <NNN>`, from its own worktree, at `stage: plan` or `build`: it sets
@@ -529,7 +530,11 @@ it, so no landing conflicts on it: what `/sdlc:ship` or the factory's landing fi
 bugs, nits, a seed split off an issue) and each nit it retires (a `Retire <id>: <reason>` line) is
 held in the change's own `.sdlc/work/NNN-slug/entries.md`, committed with it, and `/sdlc:close`
 files those entries and deletes the seed the intent's `idea:` names, the bugs its `fixes:` names and
-the retired nits in the change's `Close` commit, under the lock `inbox-commit` takes. Close checks
+the retired nits in the change's `Close` commit, under the lock `inbox-commit` takes. It makes
+those edits to the register the base branch has committed, so an entry another session has written
+in the main checkout and not yet committed never lands in a `Close` commit: it stays uncommitted,
+close's edits beside it, for that session's `inbox-commit` (or, where close's edits can't be made
+beside it, left as it was, which close's report says under `register_left`). Close checks
 the file before it merges, and refuses one it can't read or a held id the register holds with
 other text; a rerun files nothing twice. `ship` refuses while the register has uncommitted edits,
 and `/sdlc:drop` while `entries.md` holds an entry, which a drop would never file. Every entry there is a

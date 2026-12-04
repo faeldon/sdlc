@@ -41,6 +41,12 @@ of the branch's commits stopping: merge those files the same way and continue. `
 lists `resolved` and records them in the change's `conflicts.md`: say which files, and go on to
 Step 1. The `.sdlc/last-id` counter is the script's to settle, never yours.
 
+A resolution sometimes needs an edit beyond the conflicted files (a number one side renumbered, a
+name the other side renamed). Make it: `--continue` stages every tracked file you changed beside
+the conflicted ones as part of the resolution, lists it in `outside`, and records it in
+`conflicts.md` with them, so the review reads it. When `--continue` still refuses, its reason
+names what the worktree holds: fix that, and continue once more.
+
 **When it can't be done safely, put it back and stop.** A `--continue` refused twice on the same
 files, a file whose two sides can't both be kept (each undoes what the other meant), or anything
 `resolve` refuses outright:
@@ -61,7 +67,7 @@ so. A failure elsewhere is reported as any failing gate is.
 ## Step 3
 
 **The resolution is part of the diff.** In the correctness pass, read each file `conflicts.md`
-lists in its final form against both sides (`git log -p` on the base, as in Step 0, and the
+lists in its final form, those `outside` named included, against both sides (`git log -p` on the base, as in Step 0, and the
 change's own intent): a line one side added and the merge dropped is an Important finding, of
 class `merge dropped a side`. Ship's question names the resolved files itself, from
 `conflicts.md`, so `findings.md` needs no line about it.
