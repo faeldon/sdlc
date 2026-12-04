@@ -2434,7 +2434,8 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
                 continue
             elif known is None:
                 problems.append(f"{where}: `{shown}`: it ran only as part of `{whole}`, whose "
-                                "exit doesn't tell for it: run it on its own")  # fmt: skip
+                                "exit doesn't tell for it: run it on its own, or join it with "
+                                "`&&`")  # fmt: skip
             elif wrong := _flipped(known, flip):
                 problems.append(f"{where}: `{shown}`: {wrong}")
             continue

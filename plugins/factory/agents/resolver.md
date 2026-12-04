@@ -57,7 +57,8 @@ you noticed and left alone.
 **End it with `## Evidence`:** every command a claim above rests on, each on a `$ ` line, written
 exactly as you ran it, with no `exit:` line and no copied output. The script reads each command's
 exit and output from your session itself, so run a cited command unpiped: a pipe's exit is its
-last stage's.
+last stage's. Run each command you'll cite as its own call, or join them with `&&`, never `;`
+(a `;` chain's exit is its last command's alone), and cite each exactly as it ran.
 
 ```
 ## Evidence

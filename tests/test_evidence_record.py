@@ -605,7 +605,8 @@ AGENTS = Path(__file__).resolve().parents[1] / "plugins" / "factory" / "agents"
 def test_the_evidence_prompts_ask_for_citations() -> None:
     """R12: the builder, the resolver and the behaviour check cite each command as they ran it,
     with no `exit:` line and no copied output, told the script reads both from the session and
-    to run a cited command unpiped; none asks for an echoed exit."""
+    to run a cited command unpiped; none asks for an echoed exit. The builder and the resolver
+    run each cited command as its own call, or join them with `&&`, never `;` (259)."""
     for name in ("builder.md", "resolver.md", "reviewer-behaviour.md"):
         text = " ".join((AGENTS / name).read_text(encoding="utf-8").split())
         assert 'echo "exit: $?"' not in text and "exit: <n>" not in text, name
@@ -616,6 +617,8 @@ def test_the_evidence_prompts_ask_for_citations() -> None:
         if name != "reviewer-behaviour.md":
             assert "whose success is a non-zero exit" in text, name  # 255
             assert '`! git grep -n "<old name>" -- docs`' in text, name
+            for said in ("as its own call", "join them with `&&`, never `;`"):  # 259
+                assert said in text, (name, said)
 
 
 # ---------------------------------------------------------------- 249: a cited part of a call
@@ -679,13 +682,13 @@ def test_a_cited_part_has_no_better_exit_than_the_call_s(tmp_path) -> None:
     """249: for the builder and the resolver, a cited part passes only where the call's exit is
     that part's: the last stage of the last command after a `;` (any exit), or the last stage of
     any command in an `&&` run after the last `;` or `||` when the call exited 0. A failing
-    pytest behind `| tail` is refused, never passed."""
+    pytest behind `| tail` is refused, never passed, and the refusal names the `&&` way (259)."""
     hidden = "uv run pytest -q t.py"
     piped = _call(f"{hidden} 2>&1 | tail -4", 0, "1 failed")
     found = _parted(tmp_path, hidden, [piped])
     assert found == [
         f"build/round-1.md: `{hidden}`: it ran only as part of `{hidden} 2>&1 | tail -4`, whose "
-        "exit doesn't tell for it: run it on its own"
+        "exit doesn't tell for it: run it on its own, or join it with `&&`"
     ], found
     for role in ("builder", "resolver"):
         assert _parted(tmp_path, "tail -4", [piped], role) == [], role
