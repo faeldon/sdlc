@@ -752,3 +752,19 @@ Paths: scripts/closing.py
 Introduced by: 134-register-never-conflicts
 Theme: robustness
 Origin: host
+
+## [2026-12-04-12] [idea] A person's step a build meets doesn't end the run; it goes to the landing's checks
+
+A run that meets a requirement only a person can meet (an upload, a known value entered by hand, a
+canvas approval, a paid eval) marks it UNTESTABLE, and an untestable requirement exhausts the run:
+no rework of the round's kept changes, the approver next, and an ESCALATE ("blockers were never
+code"). Seen on one change's round 1 (five reviews, eight kept changes, none reworked, the main
+deliverable left unbuilt), on three more changes, and twice in a row on another where a paid eval
+was a requirement. 241 fixed the spec side (a requirement is only what the factory can check
+unattended); this is the run-time side, for a step the spec didn't foresee or an older spec. Let the
+builder name such a step as a person's (`- PERSON: <what, who runs it>`) rather than untestable:
+the run goes on with its rework, and land-check shows the step beside the acceptance checks, for the
+person to run or confirm at the landing.
+Theme: factory
+Origin: host
+Raised 2026-12-04.
