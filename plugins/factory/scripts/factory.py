@@ -7638,10 +7638,14 @@ PROMPTS_DIR = FACTORY_ROOT / "prompts"
 # as the train runs each step (`landing.py`'s `_run_one()`).
 FACTORY_SCRIPT = Path(__file__).resolve()
 SDLC_TIMEOUT = 3600
+# The variable that stops `sdlc.py`'s own-script handoff: a copy of its `OWN_SCRIPT_ENV`, pinned.
+OWN_SCRIPT_ENV = "SDLC_OWN_SCRIPT"
 # The environment a landing step runs `sdlc.py` in: without a flag that would stop close handing
-# itself to the main checkout's script, or ship to the change's own, and without this session's
-# virtualenv, so `uv` builds the script's own.
-UNSET_FOR_SDLC = ("SDLC_CLOSE_RAN", "SDLC_OWN_SCRIPT", "VIRTUAL_ENV")
+# itself to the main checkout's script and then the merged one, and without this session's
+# virtualenv, so `uv` builds the script's own. The landing's `ship` and `preflight` are pinned
+# (`_sdlc(..., pinned=True)`) to this factory's own version, never the change's, so the half of a
+# landing that calls them and the half that answers always come from one tree (269).
+UNSET_FOR_SDLC = ("SDLC_CLOSE_RAN", OWN_SCRIPT_ENV, "VIRTUAL_ENV")
 # What the approver proposes as the change's release impact, read by land.
 IMPACT_RE = re.compile(r"^\s*- IMPACT:\s*(major|minor|patch|none)\b")
 # Who passed the batch's gate, on each landed change's commit: the person, or no one (`auto`).
@@ -7723,15 +7727,19 @@ def sdlc_path(factory: Path = FACTORY_ROOT) -> tuple[Path | None, str | None]:
     return None, f"no sdlc {mine} beside this factory: install sdlc, which the factory depends on"
 
 
-def _sdlc(args: list[str], cwd: Path) -> tuple[int, dict | None, str]:
+def _sdlc(args: list[str], cwd: Path, *, pinned: bool = False) -> tuple[int, dict | None, str]:
     """Run `sdlc.py <args>` of this factory's own version from `cwd`, and return its exit, its
-    JSON when it printed one, and its output. Text mode in UTF-8, no shell, nothing on stdin."""
+    JSON when it printed one, and its output. Text mode in UTF-8, no shell, nothing on stdin.
+    `pinned` stops `sdlc.py` handing the command to a change's own `scripts/` (`OWN_SCRIPT_ENV`),
+    so this version answers it too."""
     path, why = sdlc_path()
     if path is None:
         return 1, None, why or ""
     uv = shutil.which("uv")
     argv = [uv, "run", "--quiet", "--script"] if uv else [sys.executable]
     env = {k: v for k, v in os.environ.items() if k not in UNSET_FOR_SDLC}
+    if pinned:
+        env[OWN_SCRIPT_ENV] = "factory"
     try:
         done = subprocess.run(
             [*argv, str(path), *args], cwd=cwd, capture_output=True, encoding="utf-8",

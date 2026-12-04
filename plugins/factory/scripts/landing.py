@@ -306,7 +306,7 @@ def resolution_signals(root: Path, folder: Path, cfg: dict) -> list[str]:
 
 def _preflight(folder: Path, worktree: Path) -> tuple[dict | None, str]:
     """`sdlc.py preflight` on the change, from its worktree: its JSON, or None and what it said."""
-    _, pre, out = factory._sdlc(["preflight", folder.name], worktree)
+    _, pre, out = factory._sdlc(["preflight", folder.name], worktree, pinned=True)
     return pre, out
 
 
@@ -1533,7 +1533,7 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
         nits = factory.named_nits(root, folder)
         # Before ship stages the change's paths, so the step goes into the change's commit.
         factory._record_land(root, folder, "ship")
-        code, _, said = factory._sdlc(["ship", folder.name, *flags], root)
+        code, _, said = factory._sdlc(["ship", folder.name, *flags], root, pinned=True)
         if code:
             why = f"sdlc.py ship refused: {said.strip()[-500:]}"
             plain = SHIP_REFUSED.format(id=folder.name.split("-")[0])
@@ -1553,7 +1553,7 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
         if why:
             return _land_refused(root, folder, out, why, plain)
         factory._record_land(root, folder, "ship")
-        code, _, said = factory._sdlc(["ship", folder.name, *flags], root)
+        code, _, said = factory._sdlc(["ship", folder.name, *flags], root, pinned=True)
         if code:
             why = f"sdlc.py ship refused: {said.strip()[-500:]}"
             plain = SHIP_REFUSED.format(id=folder.name.split("-")[0])

@@ -98,8 +98,9 @@ reviewing, and deciding whether to escalate.
   changes as one batch, in that order, each shipped with the impact its approver proposed and
   the nits on its intent's or spec's `Nits taken in:` line retired, committed, and landed as a **train**, through
   `sdlc`'s own `ship` and `close` (`factory.py` runs the `sdlc.py` of its own version, beside it,
-  never a copy). The train stacks each change on the one before it, in order, on the base
-  branch; a stack that conflicts goes to the `resolver`, an agent of its own given every change's
+  never a copy, and pins its `ship` and `preflight` to it: in the plugin's own repo they never hand
+  off to a change's own `scripts/`, so a change to `ship`'s arguments lands like any other).
+  The train stacks each change on the one before it, in order, on the base branch; a stack that conflicts goes to the `resolver`, an agent of its own given every change's
   spec and diff, which may edit only the conflicted files, and every reviewer at that change's depth
   checks the resolution before it lands. The base branch's gate runs once, at the stack's tip; a red
   tip is bisected by prefix and the change at fault is ejected, back to its commit as it was before

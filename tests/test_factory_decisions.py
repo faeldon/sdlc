@@ -200,7 +200,7 @@ def test_a_superseded_default_is_neither_assumed_nor_a_signal_nor_a_decision(
     code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
     assert code == 1 and "D1 isn't a decided line" in out["refusals"][0], out
 
-    monkeypatch.setattr(factory, "_sdlc", lambda args, cwd: (0, {}, ""))
+    monkeypatch.setattr(factory, "_sdlc", lambda args, cwd, **kw: (0, {}, ""))
     cfg = factory.load_config(root)[0]
     open_signal = "decisions still open or assumed in decisions.md"
     assert open_signal in factory.landing.land_signals(folder, root, "READY", cfg)[0], (

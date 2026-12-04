@@ -93,6 +93,37 @@ def test_the_landing_runs_the_sdlc_of_its_own_version_from_the_clone_or_the_cach
     assert found is None and "version 1.7.0" in why and "one version" in why
 
 
+# ---------------------------------------------------------------- pinned to its own version (269)
+
+
+def test_the_factory_names_the_own_script_variable_as_sdlc_does() -> None:
+    """269 R6: the factory's name for the variable that stops `sdlc.py`'s own-script handoff is a
+    copy of `sdlc.py`'s, never an import."""
+    assert factory.OWN_SCRIPT_ENV == sdlc.OWN_SCRIPT_ENV
+    assert factory.OWN_SCRIPT_ENV in factory.UNSET_FOR_SDLC
+
+
+@pytest.mark.portable
+def test_a_pinned_sdlc_call_stops_the_own_script_handoff(tmp_path, monkeypatch) -> None:
+    """269 R1: `_sdlc(..., pinned=True)` runs `sdlc.py` with the variable set to `factory`, so the
+    factory's own version answers; unpinned, the variable is removed, a stray one included, as
+    before, so close still hands itself off."""
+    script = tmp_path / "sdlc.py"
+    script.write_text(
+        "import json, os\nprint(json.dumps({'own': os.environ.get('SDLC_OWN_SCRIPT'),"
+        " 'venv': os.environ.get('VIRTUAL_ENV')}))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(factory, "sdlc_path", lambda: (script, None))
+    monkeypatch.setattr(factory.shutil, "which", lambda name: None)
+    monkeypatch.setenv("SDLC_OWN_SCRIPT", "off")
+    monkeypatch.setenv("VIRTUAL_ENV", "somewhere")
+    code, data, said = factory._sdlc(["ship", "001-x"], tmp_path, pinned=True)
+    assert (code, data) == (0, {"own": "factory", "venv": None}), said
+    code, data, said = factory._sdlc(["ship", "001-x"], tmp_path)
+    assert (code, data) == (0, {"own": None, "venv": None}), said
+
+
 # ---------------------------------------------------------------- the message
 
 
@@ -446,8 +477,8 @@ def _with_cases(monkeypatch, scope: list[str]) -> None:
     scratch repo has none (`_cases_report()` is `available: false` outside this plugin's repo)."""
     real = factory._sdlc
 
-    def fake(args: list[str], cwd: Path):
-        code, data, out = real(args, cwd)
+    def fake(args: list[str], cwd: Path, **kw):
+        code, data, out = real(args, cwd, **kw)
         if args[0] == "preflight" and data is not None:
             data["cases"] = {"available": True, "scope": scope}
         return code, data, out
@@ -1127,13 +1158,100 @@ def _ship_calls(monkeypatch) -> list[list[str]]:
     calls: list[list[str]] = []
     real = factory._sdlc
 
-    def recording(args, cwd):
+    def recording(args, cwd, **kw):
         if args[:1] == ["ship"]:
             calls.append(list(args))
-        return real(args, cwd)
+        return real(args, cwd, **kw)
 
     monkeypatch.setattr(factory, "_sdlc", recording)
     return calls
+
+
+@needs_uv
+def test_the_landing_pins_every_ship_and_preflight_and_never_close(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """269 R2, R4: the landing's `preflight` and both its `ship` calls (the `stage: test` path, and
+    the rerun after a failed commit) are pinned to the factory's own version; its `close` is
+    never pinned, so close's handoff to main's script and then the merged one still runs."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "pinned", "pinned's one")
+    calls: list[tuple[str, bool]] = []
+    real = factory._sdlc
+
+    def recording(args, cwd, *, pinned=False):
+        calls.append((args[0], pinned))
+        return real(args, cwd, pinned=pinned)
+
+    monkeypatch.setattr(factory, "_sdlc", recording)
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    _hook(root, None)
+    _stack(root, tree, capsys, "person")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0, out
+    ships = [p for c, p in calls if c == "ship"]
+    assert ships == [True, True], calls
+    assert any(c == "preflight" for c, _ in calls), calls
+    assert all(p for c, p in calls if c in sdlc.OWN_SCRIPT_CMDS), calls
+    assert ("close", False) in calls and ("close", True) not in calls, calls
+
+
+@needs_uv
+def test_a_change_whose_ship_wants_a_new_flag_lands_through_the_factory(tmp_path, capsys) -> None:
+    """269 R3: in a repo laid out as the plugin's own, a change whose own `scripts/sdlc.py` makes
+    `ship` refuse without a flag only it knows still lands through the factory's landing: the
+    landing's `ship` runs the factory's own version, and the change's copy never runs."""
+    root = _repo(tmp_path)
+    _plugin(root, "sdlc", "1.0.0")
+    (root / "scripts").mkdir()
+    (root / "scripts" / "sdlc.py").write_text("# main's copy\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "laid out as the plugin's own")
+    assert sdlc._own_repo(root)
+    tree = _ready(root, "new-flag", "new-flag's one")
+    marker = tmp_path / "the-change-s-own-ran"
+    (tree / "scripts" / "sdlc.py").write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('ran', encoding='utf-8')\n"
+        "if sys.argv[1:2] == ['ship'] and '--a-flag-only-the-change-knows' not in sys.argv:\n"
+        "    print('⚠  ship needs --a-flag-only-the-change-knows', file=sys.stderr)\n"
+        "    sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    _resnap(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert not marker.exists(), "the change's own sdlc.py ran for the landing"
+    committed = _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "scripts/sdlc.py" in committed, committed
+
+
+def test_every_landing_call_to_an_own_script_command_is_pinned() -> None:
+    """269 R2: each `factory._sdlc([...])` call in `landing.py` whose command `sdlc.py` would
+    hand to a change's own script passes `pinned=True`, so a call added later can't reopen the
+    split between main's landing and the change's `ship`."""
+    import ast
+
+    source = (ROOT / "plugins" / "factory" / "scripts" / "landing.py").read_text(encoding="utf-8")
+    found, unpinned = [], []
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        if node.func.attr != "_sdlc" or not node.args or not isinstance(node.args[0], ast.List):
+            continue
+        first = node.args[0].elts[:1]
+        name = first[0].value if first and isinstance(first[0], ast.Constant) else None
+        if name not in sdlc.OWN_SCRIPT_CMDS:
+            continue
+        found.append(name)
+        pinned = [k for k in node.keywords if k.arg == "pinned"]
+        if not (pinned and isinstance(pinned[0].value, ast.Constant) and pinned[0].value.value):
+            unpinned.append(f"{name} at line {node.lineno}")
+    assert sorted(found) == ["preflight", "ship", "ship"], found
+    assert unpinned == [], unpinned
 
 
 def _flags(args: list[str], flag: str) -> list[str]:

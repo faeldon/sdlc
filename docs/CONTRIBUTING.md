@@ -65,7 +65,9 @@ Before it lands, a change runs its own script where it writes. In this repo, onc
 themselves to that worktree's `scripts/sdlc.py` before reading their arguments, so a flag the
 change adds works, and say so (`ran the change's own code`); close has its own handoff. A change script that crashes hands back to the running copy with a warning, so a
 half-built script never blocks a stage; one that runs but is wrong is skipped with
-`SDLC_OWN_SCRIPT=off` before the command. Skill text has no handoff: `/reload-plugins` it.
+`SDLC_OWN_SCRIPT=off` before the command. A factory landing runs `ship` and `preflight` from
+its own version, never the change's, so the landing and the `ship` it runs always agree; to run
+the change's own `ship`, ship it by hand. Skill text has no handoff: `/reload-plugins` it.
 
 ## The gate
 
