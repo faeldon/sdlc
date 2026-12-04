@@ -659,22 +659,6 @@ Severity: low
 Paths: plugins/factory/scripts/landing.py
 Theme: factory
 
-## [2026-12-04-34] [idea] Build from a seed in one answer: the intent, a Tier 2's spec and the run behind one yes
-
-Today a seed takes three steps to start building: /sdlc:intent → yes → type /sdlc-factory:build
-NNN → yes (and for a Tier 2 the spec is approved in that second question). The person mostly
-accepts the intent as drafted; the spec is what they review. If /sdlc-factory:build accepted a
-register id, it would draft the intent privately (as autopilot keeps its drafts in its report
-folder), and for a Tier 2 run the spec-writer on that draft straight away, then ask one question
-showing the intent (with its tier, serves: and origin:), the spec and the run. The yes creates the
-change, its worktree and its issue through sdlc.py new, writes spec.md, and starts the build;
-nothing public or committed happens before it. Its answers keep the parts separable: edit the
-intent, revise a requirement, change the tier, no. For a Tier 1, whose Approach is its spec, it
-is one answer from seed to build; for a Tier 2 the only spend before the yes is the spec-writer's
-run, which the question says.
-Theme: factory
-Raised 2026-12-04.
-
 ## [2026-12-04-35] [nit] `test_person_steps_read_the_run_s_builder_reports` covers the restart cutoff but not the upgrade round (`read_upgrade()`), which R2 also names.
 
 Raised by the test review of 250-person-steps-at-landing, round 1: tests/test_factory_loop.py: `test_person_steps_read_the_run_s_builder_reports` covers the restart cutoff but not the upgrade round (`read_upgrade()`), which R2 also names. Add a case with `round-N.upgraded.md`
