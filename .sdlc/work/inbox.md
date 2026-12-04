@@ -795,3 +795,15 @@ it used, stays the host's.
 Theme: factory
 Origin: host
 Raised 2026-12-04.
+
+## [2026-12-04-15] [idea] A round after a person's answer reviews what the answer changed
+
+Each answer that departs from a default costs a whole round: a round whose only new work was one
+decided answer reran every reviewer on the whole change at full depth. When a round's only new work
+is a `decided` step or a restart's words, give its reviewers the delta since the last reviewed
+round and the answer, and run only the reviewers its paths call for (security only when the delta
+touches a sensitive or trust-boundary path); full depth returns only when the delta needs it. The
+factory's counterpart of the idea that ship's re-review after fixes reads the fixes.
+Theme: factory
+Origin: host
+Raised 2026-12-04.
