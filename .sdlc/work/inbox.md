@@ -690,12 +690,6 @@ A train follows main moving under it (land.moves) by re-stacking every change an
 Theme: landing
 Raised 2026-12-04.
 
-## [2026-12-04-50] [idea] A light run's last round can rework a doc-only kept change
-
-At the light depth a run has 2 rounds, so a change the arbiter keeps in round 2 is never reworked: the run ends exhausted and the approver escalates. On 2026-12-04, 258 escalated over one README word ("ready to ship" → "ready to land"). When the last round's kept changes touch only docs, allow one small rework and a docs-only review instead of escalating.
-Theme: factory
-Raised 2026-12-04.
-
 ## [2026-12-04-51] [idea] Sweep the remaining "ready to ship" hand-off wording to land-first (build description, factory README, decide skill, root README)
 
 Left undone by 258-build-report-names-land, carried forward when it landed: Other places still say a factory change is "ready to ship" with ship as the hand-off, left out because the intent's Approach confines the change to build's four paragraphs: the build skill's own `description` (line 3: "ready for the person to ship", "Not for committing or shipping (/sdlc:ship, which the person runs)"), `plugins/factory/README.md` line 752 (its "changes ready to ship", which names `ready`'s own help text in `factory.py`), `plugins/factory/skills/decide/SKILL.md` (line 45) and the root `README.md` (line 171).
