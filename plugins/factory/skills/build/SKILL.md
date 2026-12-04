@@ -481,7 +481,9 @@ the next step for that change. A `problem` is a stop, reported for that change a
      When `exhausted` is true, whether the rounds ran out or the run stopped early on `stuck` or
      `untestable`, the approver is told which, and asked whether the approach should be
      reconsidered; only an ESCALATE with a `## Reconsider the approach` section passes the next
-     call.
+     call. When `verdicts` lists `person`, the person's steps the builder named (`- PERSON:`),
+     the approver is told of them, to judge the rest as if each is done at the landing; they stop
+     nothing, and the landing shows them to the person.
 
      ```bash
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py carry <NNN> && \

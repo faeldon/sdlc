@@ -192,6 +192,16 @@ reviewed, the run goes to the approver and then the person rather than to anothe
 only cost of a wrong claim is an escalation. It never stands in for a test you chose not to write.
 When every requirement has its test, write no such line; `- UNTESTABLE: none` is read as none.
 
+A step only a person can take, at the landing, is theirs, not an untestable requirement: an upload,
+a known value typed in by hand, an approval on a canvas, a paid eval. Name each on one line,
+`- PERSON: <what, who runs it>` (`- PERSON: R4: run the paid eval suite and check it passes, the
+maintainer`; a step that is no requirement names none), in any round. It stops nothing: the run
+reworks as it would, and the landing shows the step for the person to run or confirm before
+their yes. Write `- PERSON:` when a person can do or confirm it at the landing, and
+`- UNTESTABLE:` only when no one can show it before it lands. In a Tier 2's first `build` round, a
+numbered requirement no test can show still asks `move`/`keep` first (below). A person's step
+never stands in for a test the repo could run, and never goes in `checks.md`.
+
 **In the round you were started for, a Tier 2 requirement asks first.** When your `build` task
 (not a rework, a fix or a resumed decision) finds a numbered requirement no test the repo can run
 could show, don't finish toward an escalation: raise a blocking decision, its first option `move

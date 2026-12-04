@@ -21,6 +21,10 @@ Round ${round} kept again what round ${before} kept: ${stuck}; nothing a further
 
 The builder reports these requirements can't be tested: ${untestable}.
 
+## person
+
+The builder names these as steps for a person at the landing, never an agent's: ${person}. Judge the rest of the change as if each is done there; if one stands in for a test the repo could run, ESCALATE and say so.
+
 ## next-step
 
 Under `${reconsider}`, name the next step you'd take: a requirement to rewrite, a model to try, or an approach to change.

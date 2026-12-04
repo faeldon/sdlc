@@ -164,6 +164,7 @@ def loop_state(
     out.update(head_moved=moved, problems=problems, warnings=warnings, round=None, missing=[])
     out["mend"] = []
     out.update(exhausted=False, stuck=stuck, untestable=untestable)
+    out["person"] = factory.person_steps(folder)
     out.update({k: run[k] for k in ("depth", "sensitive", "why", "reviewers")})
     out["limit"] = first - 1 + run["rounds"]
     out["first"] = first

@@ -297,6 +297,10 @@ KEPT_RE = re.compile(r"^\s*- KEPT:\s*([a-z]+):\s*(.+?)\s*$")
 # its round is reviewed and verified, the run goes to the approver, never to another rework. An
 # empty answer (`none`, `n/a`, any case, a period or not) is no requirement, so it never matches.
 UNTESTABLE_RE = re.compile(r"^\s*- UNTESTABLE:\s*(?!\s*(?i:none|n/?a)\.?\s*$)(.+?)\s*$")
+# A builder report's step for a person at the landing, `<what, who runs it>` (250): it sends the
+# run nowhere, and the landing shows it for the person to run or confirm (`person_steps()`). An
+# empty answer is no step, as for `UNTESTABLE_RE`.
+PERSON_RE = re.compile(r"^\s*- PERSON:\s*(?!\s*(?i:none|n/?a)\.?\s*$)(.+?)\s*$")
 DROPPED_RE = re.compile(r"^\s*- DROPPED:\s*([a-z]+):\s*(.+?)\s*$")
 DROP_WHY = " — "
 # An answer may open with its change's id, `C<n>`, as the arbitrate prompt numbers them
@@ -1683,6 +1687,25 @@ def build_round(folder: Path) -> int:
     """The newest builder report's round, `build/round-<N>.md`; 0 before the first."""
     names = [p.stem[6:] for p in (folder / "build").glob("round-*.md")]
     return max((int(n) for n in names if n.isdigit()), default=0)
+
+
+def person_steps(folder: Path) -> list[str]:
+    """The person's steps the current run's builder reports name (`PERSON_RE`), each once by its
+    whitespace collapsed, in round then line order: from `build/round-<N>.md` alone, N from the
+    run's first round (the newer of the newest restart's and the upgrade's, as
+    `_rounds_at_depth()` reads them) to the newest; an earlier run's were sent back with its code,
+    and a gate's or a landing's record is no builder report (250 R2)."""
+    restarts, upgrade = read_restarts(folder)[0], read_upgrade(folder)[0]
+    first = max([1] + [r["round"] for r in restarts[-1:]] + ([upgrade["round"]] if upgrade else []))
+    steps: list[str] = []
+    for n in range(first, build_round(folder) + 1):
+        path = folder / "build" / f"round-{n}.md"
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        for m in filter(None, map(PERSON_RE.match, lines)):
+            step = " ".join(m.group(1).split())
+            if step not in steps:
+                steps.append(step)
+    return steps
 
 
 def _substitutes(command: str) -> bool:
@@ -3449,7 +3472,8 @@ def cmd_verdicts(
     - `rework`: resume the builder with `round`'s kept changes; its report is
       `build/round-<round+1>.md`. Never when the round stopped the run early (`early_stop()`):
       `stuck`, the changes its arbiter kept two rounds running, or `untestable`, the requirements
-      its builder report says no test can show.
+      its builder report says no test can show. A person's step (`person`, `person_steps()`)
+      stops nothing: it waits for the landing.
     - `approve`: carry what's unresolved to notes.md and run the approver; `exhausted` when the
       rounds ran out with changes kept or the run stopped early, and the approver must escalate.
     - `decide`: a blocking decision in `decisions.md` is waiting for the person (`pending`).
@@ -5446,7 +5470,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
         "arbitrate": {"main": "round", "counts": "untouched repeats settled"},
         "rework": {"main": "round rel verified", "handed": ""},
         "approve": {"main": "", "upgraded": "round decision", "stuck": "round before stuck",
-                    "untestable": "untestable", "next-step": "reconsider", "exhausted": "",
+                    "untestable": "untestable", "person": "person", "next-step": "reconsider",
+                    "exhausted": "",
                     "undone": "", "irreversible": "base touched", "autopilot": "policy"},
         "decided": {"main": "decided answer", "reviews": "round rel"},
         "mend": {"evidence": "problems", "verdict": "", "decision": "", "confirm": "problems",
@@ -6144,6 +6169,8 @@ def _task_prompt(
             prompt += " " + prompt_part("approve", "next-step", reconsider=RECONSIDER)
         elif state["exhausted"]:
             prompt += " " + prompt_part("approve", "exhausted")
+        if person := state.get("person") or []:
+            prompt += " " + prompt_part("approve", "person", person="; ".join(person))
         prompt += weigh_text(
             read_ledger(folder), state.get("sensitive") or [], intent_closes(folder)
         )

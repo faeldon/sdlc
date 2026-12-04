@@ -342,6 +342,9 @@ CASES: dict[str, Callable[[Case], str]] = {
     "approve-upgraded": lambda c: _approve(c, upgraded=UPGRADE),
     "approve-stuck": lambda c: _approve(c, stuck=["code: src/a.py:1: rename a"]),
     "approve-untestable": lambda c: _approve(c, untestable=["R4: judged by eye"]),
+    "approve-person": lambda c: _approve(
+        c, person=["R4: run the paid eval suite, the maintainer", "upload the logo, the person"]
+    ),
     "approve-exhausted": lambda c: _approve(c, exhausted=True),
     "approve-defaults": lambda c: _approve_defaults(c, bare=False),
     "approve-defaults-bare": lambda c: _approve_defaults(c, bare=True),

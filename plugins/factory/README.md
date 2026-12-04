@@ -269,6 +269,16 @@ spec.
   with your answer. `keep R<n>`, a later round's untestable requirement, and a Tier 1's still go
   to the approver and escalate as above; a `- UNTESTABLE:` line for a requirement already moved
   stops nothing.
+- **A step only a person can take waits for the landing.** An upload, a value typed in by hand, an
+  approval on a canvas or a paid eval is the builder's `- PERSON: <what, who runs it>` line, not
+  `- UNTESTABLE:`, in any round, `none` or `n/a` naming none. It stops nothing: a round with kept
+  changes and rounds left reworks, `verdicts` lists the run's steps as `person` (its builder
+  reports since its restart or upgrade, each once), and the approver is told of them. `land-check`
+  shows each change's steps as `person`, under `Person's steps` right after its acceptance checks,
+  and the question adds `its person's steps run or confirmed by you as shown`: you run or confirm
+  each before answering, and `leave one out` covers one you couldn't. A step is a signal, so the
+  batch never passes itself over it, autopilot holds the change for you, and no agent, `accept` or
+  the train loop ever runs one. A Tier 2's first-round `move`/`keep` question still comes first.
 - **An ESCALATE can go back.** `/sdlc-factory:build NNN` on an escalated change at `stage: test`
   asks once more, and on your yes (`yes, <words>` adds your own direction) `factory.py restart`
   keeps the old `decision.md` as `decision-<n>.md`, writes `build/round-<R>.restart.md` and sets

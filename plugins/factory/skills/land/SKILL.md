@@ -63,7 +63,9 @@ loop landing it now: say so, that `train --cancel` stops it after the step in fl
 depends on), or those named: `batch`, each with its `intent` (its `title`, `problem` and
 `outcome`, quoted from its `intent.md`), its decision, the impact its approver proposed,
 the others it `overlaps`, its `signals`, and what the yes approves for it: `checks` (each
-acceptance check's `name` and `command`), `cases` (the skills' cases in `scope`, with `cap_usd`,
+acceptance check's `name` and `command`), `person` (each person's step its builder reports
+name, `- PERSON:`, for the person to run or confirm, never a check and never run by the loop),
+`cases` (the skills' cases in `scope`, with `cap_usd`,
 the ceiling of its own run, whether its note says anything of them yet, `noted`, and from that note
 the cases that `failed`, each with its failing `graders`, those that hit the `environment`, why
 they were `skipped`, and the `run`), `undone` (each unticked `notes.md` item, with the `seed` title, the
@@ -76,7 +78,7 @@ change, with its `title`, `text`, `theme`, `paths`, `cost`, `value`, `pass`, `ro
 or a bug proposed on a severity that isn't the process doc's, with no paths, or on an item that
 isn't `pre-existing:`); `over_limit`, those past `batch`; `question`, the batch's question, worded
 by the script; `shown`, what that question calls `as shown`, rendered by the script for the dialog
-(each change by its title, then its acceptance checks, cases, undone notes with their dispositions, assumed
+(each change by its title, then its acceptance checks, `Person's steps`, cases, undone notes with their dispositions, assumed
 decisions, `How to recover:` lines and agents' nits to file); and `clear`, true when no change in the batch has a
 signal.
 
@@ -85,8 +87,9 @@ signal.
 Show the batch in its order. Open each change with what it is, its `intent` quoted as the script
 gives it, never summarised: its name and `title`, then its Problem and its Outcome. Then its
 decision, its impact, the changes it overlaps (where a rebase may conflict), and each signal.
-Under each change, what the yes approves for it, each part only when it has one: each acceptance check's name and its command, as written; the skills'
-cases in scope and their cap (`at most $<cap_usd>`, a paid run); each undone item and its
+Under each change, what the yes approves for it, each part only when it has one: each acceptance check's name and its command, as written; each person's step, as written,
+which the person runs or confirms before answering (a step they couldn't do is `leave one out`);
+the skills' cases in scope and their cap (`at most $<cap_usd>`, a paid run); each undone item and its
 disposition (`→ seed: <title>`, `→ dropped: <reason>`, or a bug's `shown` line, `filed as a bug,
 <severity>: <title> (<paths>)`); each assumed decision by id, with what the build assumed; each
 nit to file, its `shown` line, `[nit] <title> (<theme>, <cost>, <value>; <paths>)`; and the
@@ -115,7 +118,8 @@ asking`, and go to Step 3 with `--by auto`. A signal is anything the plugin's ru
 decide alone: a sensitive or irreversible path, `impact: major` or none proposed, an ESCALATE, a
 decision still open or assumed, an issue someone filed (`closes:`), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), a fix
-made while landing, acceptance checks, skills' cases in scope (and any that failed, hit the
+made while landing, acceptance checks, a person's step (`person`, which autopilot never lands),
+skills' cases in scope (and any that failed, hit the
 environment or were skipped), undone notes, nits to file (and how many fell past the cap of 5), or
 `land.auto` off. A
 change landed with paths no review read says so on its commit (`Sdlc-Landed: by=person
@@ -130,7 +134,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact, its acceptance checks run as shown, and again as stacked, its skills' cases run as shown (at most $<total>), its build check run once at the tip, its undone notes carried or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times, and closed in order, pushed as git.push says? (yes / yes, with a fix / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact, its acceptance checks run as shown, and again as stacked, its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its build check run once at the tip, its undone notes carried or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times, and closed in order, pushed as git.push says? (yes / yes, with a fix / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 

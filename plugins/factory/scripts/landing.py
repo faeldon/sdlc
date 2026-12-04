@@ -456,7 +456,8 @@ def nit_findings(root: Path, folder: Path, cfg: dict) -> list[dict]:
 
 def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | None = None) -> dict:
     """What the batch's yes approves for change `folder`, each part empty when it has none: its
-    acceptance checks, its skills' cases with the cap, its undone notes, each with its whole text
+    acceptance checks, its person's steps (`factory.person_steps()`, never a check), its skills'
+    cases with the cap, its undone notes, each with its whole text
     (`note_items()`) and the disposition the approver proposed for its first line or its whole
     text (a seed titled by the note's first sentence when none was; a bug with what the question
     shows of it), its assumed decisions (the open defaults, each with what the build assumed, its
@@ -497,6 +498,7 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     return {
         "checks": [{"name": c["name"], "command": c["command"]}
                    for c in (pre.get("checks") or {}).get("checks") or []],
+        "person": factory.person_steps(folder),
         "cases": _cases_part(root or folder.parents[2], folder, scope) if scope else {},
         "undone": undone,
         "assumed": [{"id": d["id"], "text": d["text"],
@@ -563,8 +565,9 @@ def intent_parts(folder: Path) -> dict:
 def land_shown(batch: list[dict]) -> str:
     """What the batch's question calls `as shown`, for the dialog to show beside its yes: each
     change by its name and intent's title, then each part `land_parts()` gives it, only those it
-    has: its checks, its cases and their cap, each undone note with its disposition, each assumed
-    decision with what the build assumed and the approver's reason (`_assumed_shown()`), each
+    has: its checks, its person's steps, its cases and their cap, each undone note with its
+    disposition, each assumed decision with what the build assumed and the approver's reason
+    (`_assumed_shown()`), each
     default the approver settled with its reason, its `How to recover:` lines, the agents' nits
     to file, by their `shown` line, and for an escalation how each of its reasons was cleared."""
 
@@ -576,6 +579,7 @@ def land_shown(batch: list[dict]) -> str:
         title = (c.get("intent") or {}).get("title")
         lines = [f"{c['change']} — {title}" if title else c["change"]]
         lines += listed("Acceptance checks", [f"{k['name']}: {k['command']}" for k in c["checks"]])
+        lines += listed("Person's steps", c.get("person") or [])
         if c["cases"]:
             scope = ", ".join(c["cases"]["scope"])
             lines.append(f"  Skills' cases (at most ${c['cases']['cap_usd']}): {scope}")
@@ -647,8 +651,8 @@ UNREVIEWED_UNKNOWN = "no snapshot of its last review"
 # `unread` is a preflight that couldn't be read, so nothing else is known.
 SIGNAL_KINDS = (
     "sensitive", "irreversible", "issue", "ci", "impact", "escalated", "open", "assumed",
-    "settled", "resolved", "fixed", "unreviewed", "auto_off", "undone", "checks", "cases", "nits",
-    "unread",
+    "settled", "resolved", "fixed", "unreviewed", "auto_off", "undone", "checks", "person",
+    "cases", "nits", "unread",
 )  # fmt: skip
 
 
@@ -752,6 +756,8 @@ def land_signals(
         add("undone", f"undone notes to dispose of: {n}")
     if n := len((pre.get("checks") or {}).get("checks") or []):
         add("checks", f"acceptance checks to run: {n}")
+    if n := len(parts["person"]):
+        add("person", f"person's steps to run or confirm: {n}")
     if n := len((pre.get("cases") or {}).get("scope") or []):
         add("cases", f"skills' cases in scope: {n}", *_cases_signals(parts["cases"]))
     if n := len(parts["nits"]):
@@ -783,7 +789,8 @@ def land_question(
     batch: list[dict], base: str, moves: int | None = None, gated: bool = True
 ) -> str:
     """The batch's question, worded here so the skill never words its own: a clause for the checks
-    (run as shown, and again as stacked), the cases, the base branch's build at the tip (a change
+    (run as shown, and again as stacked), the person's steps (run or confirmed by the person),
+    the cases, the base branch's build at the tip (a change
     whose `build` is true, `build_due()`), for failed or skipped cases approved as shown, for the
     dispositions and confirmations, for the agents' nits to file, and for `How to recover:`, each
     only when some change in the batch has one, and the cases' total ceiling, the cap per change
@@ -802,6 +809,8 @@ def land_question(
     if any(c["checks"] for c in batch):
         # Again as stacked, by the loop itself while `checks.md` is the file this yes covers.
         parts.append("its acceptance checks run as shown, and again as stacked")
+    if any(c.get("person") for c in batch):
+        parts.append("its person's steps run or confirmed by you as shown")
     if with_cases:
         parts.append(
             f"its skills' cases run as shown (at most ${factory.CASE_CAP_USD * with_cases})"

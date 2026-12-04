@@ -260,7 +260,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     folder = root / ".sdlc" / "work" / NAME
     L = factory.landing
     cases = {"failed": [{"case": "c1", "graders": []}], "skipped": "over budget"}
-    parts = {"undone": [], "nits": ["2026-11-01-1"], "cases": cases}
+    parts = {"undone": [], "nits": ["2026-11-01-1"], "cases": cases, "person": ["R4: run it, me"]}
     monkeypatch.setattr(L, "land_parts", lambda folder, pre, root=None, cfg=None: parts)
     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: ["one", "two"])
     monkeypatch.setattr(L, "nit_findings", lambda root, folder, cfg: [])
@@ -306,6 +306,34 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     assert (
         len(entry["signal_kinds"]) == len(entry["signals"]) and "sensitive" in entry["signal_kinds"]
     )
+
+
+def test_autopilot_holds_a_change_with_a_person_step(tmp_path, monkeypatch) -> None:
+    """250 R11: a change whose `land-check` signals include a person's step is held for the
+    person, never begun or landed; the rest of the batch lands."""
+    stepped, plain = "008-stepped", "009-plain"
+    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (stepped, plain)}}
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    batch = [
+        {"change": stepped, "signal_kinds": ["person"],
+         "signals": ["person's steps to run or confirm: 1"]},
+        {"change": plain, "signal_kinds": [], "signals": []},
+    ]  # fmt: skip
+    outs = {"land-check": {"batch": batch}, "train": {"landed": [plain]}}
+    calls: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        calls.append(list(argv))
+        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, [stepped, plain])
+    assert got["held"] == {
+        stepped: "a person's step is in it: only the person runs or confirms it"
+    }, got["held"]
+    begun = next(c for c in calls if c[:2] == ["train", "--begin"])
+    assert "008" not in begun and "009" in begun, begun
+    assert got["landed"] == [plain]
 
 
 def test_change_risk_weighs_pushed_and_stacked() -> None:

@@ -1749,6 +1749,89 @@ def test_an_untestable_line_for_a_moved_requirement_stops_nothing(tmp_path, caps
     assert (out["next"], out["untestable"]) == ("approve", ["R3: needs a clock"]), out
 
 
+# ---------------------------------------------------------------- a person's step (250)
+
+
+def test_an_empty_person_answer_is_no_step() -> None:
+    """250 R1: `- PERSON:` names a step for a person at the landing; an empty answer (`none`,
+    `n/a`, `na`, any case, a period or not) names none."""
+    for empty in EMPTY_UNTESTABLE:
+        assert not factory.PERSON_RE.match(f"- PERSON: {empty}"), empty
+    m = factory.PERSON_RE.match("- PERSON: R3: upload the logo, the person")
+    assert m and m.group(1) == "R3: upload the logo, the person"
+    for word in ("nonetheless", "none of R3 can run here, the person"):
+        assert factory.PERSON_RE.match(f"- PERSON: {word}"), "only an empty answer"
+
+
+def test_person_steps_read_the_run_s_builder_reports(tmp_path) -> None:
+    """250 R2: the current run's builder reports' steps, whitespace collapsed, each once, in round
+    then line order; never a round before a restart, a gate's record or a landing's."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    assert factory.person_steps(folder) == []
+    _build_report(root, 1, "- PERSON: an old step, the person\n")
+    (folder / "decision-1.md").write_text(RECONSIDERED, encoding="utf-8")
+    (folder / "build" / "round-2.restart.md").write_text("RESTART: decision-1.md\n")
+    _build_report(root, 2, "- PERSON: R4: upload  the logo, the person\n- PERSON: none\n")
+    (folder / "build" / "round-2.gate.md").write_text("- PERSON: a gate's, the person\n")
+    (folder / "build" / "land-1.md").write_text("- PERSON: a landing's, the person\n")
+    _build_report(
+        root, 3, "- PERSON: R4: upload the logo, the person\n",
+        "- PERSON: confirm the price, the maintainer\n",
+    )  # fmt: skip
+    assert factory.person_steps(folder) == [
+        "R4: upload the logo, the person", "confirm the price, the maintainer",
+    ]  # fmt: skip
+
+
+def test_a_person_step_still_reworks(tmp_path, capsys) -> None:
+    """250 R3: a round naming a person's step, its arbiter keeping changes with rounds left,
+    reworks as it would without the line."""
+    root = _change(tmp_path)
+    _build_report(root, 1, "- PERSON: R4: run the paid eval suite, the maintainer\n")
+    _round(root, 1, code="CHANGES")
+    _verified(root, 1, kept=["code: code fix 1"])
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["exhausted"], out["untestable"]) == ("rework", False, []), out
+
+
+def test_verdicts_lists_person_steps(tmp_path, capsys) -> None:
+    """250 R4: `verdicts` prints the run's steps as `person`; a step alone exhausts nothing."""
+    root = _change(tmp_path)
+    _build_report(root, 1, "- PERSON: R4: run the paid eval suite, the maintainer\n")
+    _round(root, 1)
+    out = _verdicts(root, capsys)
+    assert out["person"] == ["R4: run the paid eval suite, the maintainer"], out
+    assert (out["next"], out["exhausted"]) == ("approve", False), out
+    assert _verdicts(_change(tmp_path / "none"), capsys)["person"] == []
+
+
+def test_an_untestable_line_still_stops_beside_a_person_step(tmp_path, capsys) -> None:
+    """250 R5: a report with both lines stops early on its `- UNTESTABLE:`, as before 250."""
+    root = _change(tmp_path)
+    _build_report(
+        root, 1, "- PERSON: R4: upload the logo, the person\n",
+        "- UNTESTABLE: R3: judged by eye\n",
+    )  # fmt: skip
+    _round(root, 1, code="CHANGES")
+    _verified(root, 1, kept=["code: code fix 1"])
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["exhausted"]) == ("approve", True), out
+    assert out["untestable"] == ["R3: judged by eye"], out
+
+
+def test_the_person_line_is_documented() -> None:
+    """250 R12: the builder's prompt, the factory README and the land skill name the line."""
+    plugin = ROOT / "plugins" / "factory"
+    builder = (plugin / "agents" / "builder.md").read_text(encoding="utf-8")
+    assert "- PERSON:" in builder and "- UNTESTABLE:" in builder
+    assert "- PERSON:" in (plugin / "README.md").read_text(encoding="utf-8")
+    land = (plugin / "skills" / "land" / "SKILL.md").read_text(encoding="utf-8")
+    assert "`person`" in land and "Person's steps" in land
+    build = (plugin / "skills" / "build" / "SKILL.md").read_text(encoding="utf-8")
+    assert "person's steps" in build
+
+
 # ---------------------------------------------------------------- an escalation it can read (246)
 
 

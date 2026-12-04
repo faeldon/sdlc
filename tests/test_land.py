@@ -758,6 +758,89 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
     ), "gated by default"
 
 
+STEP = "R4: run the paid eval suite and check it passes, the maintainer"
+
+
+def _stepped(root: Path, slug: str) -> Path:
+    """A ready change whose round-1 builder report names a person's step (250)."""
+    tree = _ready(root, slug, f"{slug}'s one")
+    (_folder(tree) / "build" / "round-1.md").write_text(
+        f"Built.\n\n- PERSON: {STEP}\n", encoding="utf-8"
+    )
+    return tree
+
+
+@needs_uv
+def test_land_check_carries_person_steps(tmp_path, capsys) -> None:
+    """250 R7: each batch entry carries its person's steps, read from its builder reports, and
+    an entry with none an empty list; the dialog lists them right after its checks (R9)."""
+    root = _repo(tmp_path)
+    stepped, plain = _stepped(root, "stepped"), _ready(root, "plain", "plain's one")
+    (_folder(stepped) / "checks.md").write_text(CHECKS, encoding="utf-8")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    by = {c["change"]: c for c in batch["batch"]}
+    assert by[stepped.name]["person"] == [STEP] and by[plain.name]["person"] == []
+    assert (
+        f"  Acceptance checks:\n  - It runs: true\n  Person's steps:\n  - {STEP}" in batch["shown"]
+    )
+    assert batch["shown"].count("Person's steps") == 1, batch["shown"]
+
+
+@needs_uv
+def test_a_person_step_keeps_the_batch_from_clearing(tmp_path, capsys) -> None:
+    """250 R8: a person's step is a signal of its own kind, so the batch is never clear and `land
+    --by auto` refuses it; the person's yes lands it."""
+    root = _repo(tmp_path)
+    tree = _stepped(root, "stepped")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = batch["batch"][0]
+    assert entry["signal_kinds"] == ["person"], entry["signals"]
+    assert entry["signals"] == ["person's steps to run or confirm: 1"]
+    assert batch["clear"] is False
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "person's steps to run or confirm" in out["refusals"][0], out
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+
+
+def test_the_landing_question_names_person_steps() -> None:
+    """250 R9: the clause for person's steps comes right after the checks', only when a change
+    has one; the four answers stay."""
+    check = {"name": "x", "command": "true"}
+    asked = factory.landing.land_question(
+        [_entry("001-a", checks=[check], person=[STEP]), _entry("002-b")], "main"
+    )
+    assert (
+        "its acceptance checks run as shown, and again as stacked, its person's steps run or "
+        "confirmed by you as shown, committed"
+    ) in asked, asked
+    alone = factory.landing.land_question([_entry("001-a", person=[STEP])], "main")
+    assert "impact, its person's steps run or confirmed by you as shown, committed" in alone
+    for q in (asked, alone):
+        assert q.endswith("(yes / yes, with a fix / leave one out / no)")
+    for none in ([_entry("001-a")], [_entry("001-a", person=[])]):
+        assert "person's steps" not in factory.landing.land_question(none, "main")
+
+
+@needs_uv
+def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
+    """250 R10: a step is never a check: not among `checks`, not run by `accept` or the loop, no
+    `command`, and the train's steps are the ones they were."""
+    root = _repo(tmp_path)
+    tree = _stepped(root, "stepped")
+    folder = _folder(tree)
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = batch["batch"][0]
+    assert entry["checks"] == [] and entry["person"] == [STEP]
+    assert not any("acceptance checks" in s for s in entry["signals"]), entry["signals"]
+    assert factory.landing._checks_now(folder, tree)[0] == []
+    assert "Acceptance checks" not in batch["shown"] and "acceptance" not in batch["question"]
+    assert set(factory.landing.RUN_STEPS) == {
+        "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
+        "arbitrate", "mend", "fix", "close",
+    }  # fmt: skip
+
+
 @needs_uv
 @pytest.mark.parametrize("check", [None, "true"], ids=["no-check", "check"])
 def test_land_check_words_an_ungated_question(tmp_path, capsys, check) -> None:
