@@ -110,8 +110,9 @@ Keep its output in view; the steps below read its parts by name, and run none of
 - **`cases`**: in this plugin's own repo, the skills' cases this diff calls for (`scope`), which
   Step 1 runs; `available: false` everywhere else, and then nothing below mentions them.
 - **`branches`**: the files beside this skill this change calls for: `factory.md` (a change built
-  by agents, with a `decision.md`), `undone.md`, `closes.md`, `recover.md`, `fresh.md`, then
-  `security.md`, `behaviour.md`, `ui.md` and `docs.md` as `passes` applies, `cases.md`, `conflict.md`.
+  by agents, with a `decision.md`), `assumed.md` (an open line in `decisions`), `undone.md`,
+  `closes.md`, `recover.md`, `fresh.md`, then `security.md`, `behaviour.md`, `ui.md` and `docs.md`
+  as `passes` applies, `cases.md`, `conflict.md`.
 
 Empty is the usual answer for the first three, and for `branches`. A non-empty `problems` names the
 part that has one; a problem in `checks` stops Step 1, and one in `nits` is said in Step 4.
@@ -303,8 +304,9 @@ then its `Severity:` (one of the process doc's words, as `/sdlc:bug` asks) and `
 a first body line `Found by the review of <NNN-slug>.` No `Introduced by:`: that line is for one
 confirmed.
 
-**How to recover** (`recover.md`), **agent verdicts** (`factory.md`), **undone items**
-(`undone.md`) and **issues it closes** (`closes.md`): each when `branches` names its file.
+**How to recover** (`recover.md`), **agent verdicts** (`factory.md`), **assumed decisions**
+(`assumed.md`), **undone items** (`undone.md`) and **issues it closes** (`closes.md`): each when
+`branches` names its file.
 
 **Ids.** Take an id for every entry this ship would file in `.sdlc/work/inbox.md`, the new nits, the
 pre-existing bugs, the seeds undone items are carried to and the seeds issues are split off as,
@@ -353,7 +355,7 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py preflight <NNN> 
 Ask exactly what it prints for `--question`. **Its first option, `yes`, is always your
 recommendation.** With every clause in and two findings proposed `fix`, it reads:
 
-> `Fix F2 and F4, then commit this, touching sensitive paths <a> and <b>, without the fresh review (<why>), with how to recover it shown, with the context update shown, the nits shown recorded in .sdlc/work/inbox.md, the bugs shown filed in .sdlc/work/inbox.md, closing #N and #M when it lands and splitting #K off as a seed, and .sdlc/work/NNN-<slug>/ stamped shipped, then update its issue? (yes / fix all 5 first / commit without fixing, recording F2 and F4 as nits / edit the message)`
+> `Fix F2 and F4, then commit this, touching sensitive paths <a> and <b>, without the fresh review (<why>), with assumed decisions D2 and D3 confirmed as shown and D4 changed as shown, with how to recover it shown, with the context update shown, the nits shown recorded in .sdlc/work/inbox.md, the bugs shown filed in .sdlc/work/inbox.md, closing #N and #M when it lands and splitting #K off as a seed, and .sdlc/work/NNN-<slug>/ stamped shipped, then update its issue? (yes / fix all 5 first / commit without fixing, recording F2 and F4 as nits / edit the message)`
 
 With nothing proposed `fix`, it opens `Commit this, …`. With a finding still `open`, it offers no
 commit: `Fix F1 and F2, then review again? (yes / fix all 3 first / edit the findings)`. `fix all N
@@ -385,9 +387,10 @@ no. If the tool is unavailable or refused, ask the same text, answers in parenth
 what the preview holds, and stop.
 
 **Do not commit until the human says go.** Approval is per-invocation, never standing. Never
-`git push`, under any circumstances. The approval covers the undone items' dispositions, every
-finding's disposition, the `Fix:` changes it names, the nits, the bugs, the context update, `How to
-recover:` and the release impact too: changing one is an "edit the message" answer, asked again.
+`git push`, under any circumstances. The approval covers the assumed decisions as shown, the undone
+items' dispositions, every finding's disposition, the `Fix:` changes it names, the nits, the bugs,
+the context update, `How to recover:` and the release impact too: changing one is an "edit the
+message" answer, asked again.
 
 ## Step 6 — Land it
 
@@ -408,8 +411,8 @@ files goes, whole, into the change's `.sdlc/work/NNN-slug/entries.md`, committed
 <reason>` line per retired nit, then each `## [<id>] [<tag>] <title>` entry as the register will
 hold it. The seed `idea:` names and the bugs `fixes:` names are never listed: close reads them.
 
-First the undone items (`undone.md`), then the issues it closes (`closes.md`), each exactly as
-approved, when `branches` names its file.
+First the assumed decisions (`assumed.md`), the undone items (`undone.md`), then the issues it
+closes (`closes.md`), each exactly as approved, when `branches` names its file.
 
 Then the nits and the pre-existing bugs, exactly as approved, into `entries.md` (`Write` it first
 with its title when missing). `findings.md` is already as approved: nothing here edits it.
@@ -429,8 +432,9 @@ nothing more: no `Co-Authored-By:` line naming an agent and no "Generated with" 
 harness's own guidance says. The host chose that at setup, and a `.claude/settings.local.json` can
 still turn the harness's lines back on.
 
-Then, with a `--leave <path>` for each path Step 0 set apart, an `--add <path>` for each
-untracked one it kept, and `--fixed F2,F4 --through F5` after a yes that fixed:
+Then, with a `--leave <path>` for each path Step 0 set apart, an `--add <path>` for each untracked
+one it kept, `--confirmed D2,D3` for the defaults the yes confirmed (`assumed.md`), and
+`--fixed F2,F4 --through F5` after a yes that fixed:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py ship <NNN>   # stamps and stages
@@ -449,11 +453,12 @@ out: its tracked edits, the untracked files `--add` names, its folder (`entries.
 context docs it edited, and any `.sdlc/last-id` its `new` wrote (the counter, which reaches `main` this way). It prints each path it staged, and never commits. The
 commit message names `NNN-slug`, which is how the commit and its folder find each other.
 
-If `ship` refuses over an undone item, one was missed: give it the disposition the human approved.
-If there isn't one, stop and ask; never tick it to get past the refusal. The same goes for the
-impact: set the one approved, never one picked to get past it. Two seeds sharing the `idea:`'s
-title, a left-out path already staged, or an untracked file neither flag names, is a refusal
-before anything is written: say which and stop, and ask about an untracked file as Step 0 does.
+If `ship` refuses over an undone item or a ledger line, one was missed: give it the disposition the
+human approved. If there isn't one, stop and ask; never tick it to get past the refusal. The same
+goes for the impact: set the one approved, never one picked to get past it. Two seeds sharing the
+`idea:`'s title, a left-out path already staged, or an untracked file neither flag names, is a
+refusal before anything is written: say which and stop, and ask about an untracked file as Step 0
+does.
 
 **Read what was staged before committing.** Confirm everything Step 0 flagged as unrelated is still
 unstaged. A generated or ignored file in the staged list means the ignore file lost a rule: say

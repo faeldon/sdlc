@@ -4293,6 +4293,59 @@ def cli_run_cases(root: Path, home: Path, args) -> int:
     return cmd_run_cases(root, None if args.full else args.id, args.keep)
 
 
+def _ledger_refusal(path: Path, ledger: dict, confirmed: list[str]) -> bool:
+    """Whether ship refuses change `path` over its run's ledger (`open_ledger()`'s `ledger`),
+    saying why: a `confirmed` id that is neither an open default nor one the landing's tick
+    confirmed already, then any open default or blocking line `confirmed` doesn't name, or an
+    open box that won't read. A look line never refuses."""
+    name = factory_records.LEDGER_FILE
+    open_ids = [d["id"] for d in ledger["assumed"]]
+    bad = [
+        d for d in dict.fromkeys(confirmed)
+        if d not in open_ids and d not in factory_records.confirmed_defaults(path)
+    ]  # fmt: skip
+    if bad:
+        print(
+            f"⚠  {path.name}: --confirmed {', '.join(bad)}: not an open default in its {name}, "
+            "nor one already confirmed: name only the defaults the yes confirmed as shown. "
+            "Not stamping.",
+            file=sys.stderr,
+        )
+        return True
+    left = [d for d in ledger["assumed"] if d["id"] not in confirmed] + ledger["blocking"]
+    garbled = factory_records.GARBLED_LEDGER in ledger["problems"]
+    if not left and not garbled:
+        return False
+    print(
+        f"⚠  {path.name}/{name} has {len(left) + garbled} line(s) still open:\n"
+        + "".join(f"     {name}:{d['line']}  {d['id']} ({d['by']}): {d['text']}\n"
+                  for d in sorted(left, key=lambda d: d["line"]))
+        + (f"     {factory_records.GARBLED_LEDGER}\n" if garbled else "")
+        + "   Answer each: a default the yes confirmed as shown goes in --confirmed; one the "
+        "person changed, and a blocking line they answered, is ticked with their answer, "
+        "`- [x] … → decided: <their words>`. Then re-run. Not stamping.",
+        file=sys.stderr,
+    )  # fmt: skip
+    return True
+
+
+def _tick_confirmed(path: Path, ledger: dict, confirmed: list[str]) -> None:
+    """Tick each open default `confirmed` names in change `path`'s ledger, in place, as the
+    factory's landing ticks one (`- [x]` + the line + `DECIDED` + `CONFIRMED`), leaving every
+    other byte as it was. Runs after ship's last refusal."""
+    at = {d["line"] - 1 for d in ledger["assumed"] if d["id"] in confirmed}
+    if not at:
+        return
+    ledger_path = path / factory_records.LEDGER_FILE
+    lines = ledger_path.read_bytes().decode("utf-8").splitlines(keepends=True)
+    for i in at:
+        line = lines[i]
+        end = line[len(line.rstrip("\r\n")) :]
+        tick = factory_records.DECIDED + factory_records.CONFIRMED
+        lines[i] = "- [x]" + line.rstrip()[5:] + tick + end
+    ledger_path.write_text("".join(lines), encoding="utf-8", newline="\n")
+
+
 def cmd_ship(
     root: Path,
     ident: str,
@@ -4300,6 +4353,7 @@ def cmd_ship(
     fixed: list[str] | tuple[str, ...] = (),
     through: str | None = None,
     add: list[str] | tuple[str, ...] = (),
+    confirmed: list[str] | tuple[str, ...] = (),
 ) -> int:
     """Stamp a change shipped and stage what it owns, for /sdlc:ship to commit: every tracked path
     its checkout has uncommitted, every path under its folder and each `STATE_FILES` path, untracked
@@ -4311,7 +4365,9 @@ def cmd_ship(
     and a rerun is harmless. Never commits. After a yes to `Fix …, then commit`, `fixed` names the
     findings the yes approved fixing and `through` the highest id the question was asked over: it
     refuses unless each of them reads `fixed` and the rerun review raised nothing new, so a
-    surprise asks again."""
+    surprise asks again. A factory run's ledger lands with no line open: `confirmed` names the
+    defaults the yes confirmed as shown, which it ticks as the landing does (`_tick_confirmed()`),
+    and it refuses while any other default or blocking line is open (254)."""
     path = _one_change(root, ident)
     if path is None:
         return 1
@@ -4404,6 +4460,12 @@ def cmd_ship(
             "`→ dropped: <reason>`. Then re-run. Not stamping.",
             file=sys.stderr,
         )
+        return 1
+
+    # Nor does a call an agent assumed, unseen: each open default is confirmed by the yes that
+    # showed it, or ticked with the person's answer (254).
+    ledger = factory_records.open_ledger(path)
+    if _ledger_refusal(path, ledger, list(confirmed)):
         return 1
 
     # The release that carries this change proposes its bump from this line. Asked for
@@ -4502,6 +4564,7 @@ def cmd_ship(
             file=sys.stderr,
         )
         return 1
+    _tick_confirmed(path, ledger, list(confirmed))
     intent.write_text(stamped, encoding="utf-8", newline="\n")
     # The ship is done: its marker goes, so the card reads the stamp alone (245 R5).
     if marker := _ship_marker_path(root, path.name):
@@ -4558,10 +4621,16 @@ def cmd_ship(
         help="the findings a yes approved fixing, `F2,F4`: each must read fixed",
     ),
     arg("--through", metavar="ID", help="the highest finding id the question was asked over"),
+    arg(
+        "--confirmed",
+        metavar="IDS",
+        help="a factory run's open defaults the yes confirmed as shown, `D2,D3`: ticked",
+    ),
 )  # fmt: skip
 def cli_ship(root: Path, home: Path, args) -> int:
     fixed = [f.strip() for f in (args.fixed or "").split(",") if f.strip()]
-    return cmd_ship(root, args.id, args.leave, fixed, args.through, args.add)
+    confirmed = [d.strip() for d in (args.confirmed or "").split(",") if d.strip()]
+    return cmd_ship(root, args.id, args.leave, fixed, args.through, args.add, confirmed)
 
 
 def _seed_title(text: str) -> str:
@@ -8817,6 +8886,10 @@ def _pass_applies(parts: dict, name: str) -> bool:
 # names, so whether a branch applies is the script's call, never the skill's.
 SHIP_BRANCHES = {
     "factory.md": lambda parts, path: (path / factory_records.DECISION_FILE).exists(),
+    # A run's open ledger lines, whether or not it reached its approver (254).
+    "assumed.md": lambda parts, path: bool(
+        parts["decisions"]["assumed"] or parts["decisions"]["blocking"]
+    ),
     "undone.md": lambda parts, path: bool(parts["undone"]["items"]),
     "closes.md": lambda parts, path: bool(parts["closes"]["closes"]),
     "recover.md": lambda parts, path: bool((parts["risk"] or {}).get("irreversible")),
@@ -8842,7 +8915,8 @@ def cmd_preflight(root: Path, ident: str) -> int:
     """Everything /sdlc:ship's Step 0 looks up about a change, as one JSON object: its undone
     items, the nits its diff touches, the issues it would close, its acceptance checks, the
     findings an earlier run of its review left, the sensitive and irreversible paths it touches,
-    and the context docs its diff could have made wrong, each part as its own command gives it,
+    the context docs its diff could have made wrong, each part as its own command gives it, and
+    `decisions`, a factory run's open ledger lines (`factory_records.open_ledger()`, 254),
     then `branches`, the files beside ship's skill that these call for, `untracked`, the untracked
     paths outside the change's own files (`_own_untracked()`), for Step 0 to ask about, and `ci`,
     CI on the base branch's tip (`base_ci()`, with `CI_FRESH`, so a landing's preflights share one
@@ -8866,6 +8940,7 @@ def cmd_preflight(root: Path, ident: str) -> int:
         "risk": _risk_report(root, path),
         "context": _context_report(checkout, trunk),
         "cases": _cases_report(root, path),
+        "decisions": factory_records.open_ledger(path),
     }
     parts["passes"] = _passes_report(root, path, parts["risk"])
     parts["branches"] = ship_branches(parts, path)
@@ -8874,7 +8949,7 @@ def cmd_preflight(root: Path, ident: str) -> int:
     tree = Path(_git(path, "rev-parse", "--show-toplevel") or checkout)
     parts["untracked"] = _own_untracked(tree, path)[1]
     parts["ci"] = base_ci(home, cfg, CI_FRESH)  # after the problems: a red base never refuses
-    for name in ("nits", "checks", "findings"):
+    for name in ("nits", "checks", "findings", "decisions"):
         problems += [f"{name}: {p}" for p in (parts[name] or {}).get("problems") or []]
     out = {"change": path.name, "tier": rec["tier"], "stage": rec["stage"],
            "folder": _shown(path, root), **parts, "problems": problems}  # fmt: skip
@@ -8975,6 +9050,8 @@ def ship_question(
     passes: dict | None = None,
     ci: dict | None = None,
     rounds: dict | None = None,
+    assumed: list[str] | None = None,
+    changed: list[str] | None = None,
 ) -> tuple[str | None, str | None]:
     """Ship's WAIT question for change `folder` (`.sdlc/work/NNN-slug`), as (question, None), or
     (None, why) when the issues named don't partition its `closes:` line: ship asks about every
@@ -8984,8 +9061,10 @@ def ship_question(
     tip (`ci`, `base_ci()`'s reading), the files a conflict with the base was resolved in
     (`conflicts`, from the change's conflicts.md), a fresh review that didn't run (`fresh`, from
     findings.md's note), skill evals that didn't run (`cases`, from the same note), ship's passes
-    that ran and those skipped (`passes`, each applying pass's note line, `_passes_said()`), how to
-    recover what a revert can't undo, the context update shown, the
+    that ran and those skipped (`passes`, each applying pass's note line, `_passes_said()`), each
+    open default in a factory run's ledger (`assumed`, its ids), confirmed as shown or, named in
+    `changed`, changed as shown (254), how to recover what a revert can't undo, the context
+    update shown, the
     nits recorded in `register`, the pre-existing findings filed there as bugs, the issues closed
     and split off, and the issue update unless `archive.target` is `none`."""
     named = set(closes)
@@ -8998,6 +9077,9 @@ def ship_question(
     left = sorted(named - set(closing) - set(split))
     if left:
         return None, f"{_issues(left)} on closes: but given to neither --closing nor --split"
+    stray = [d for d in dict.fromkeys(changed or []) if d not in (assumed or [])]
+    if stray:
+        return None, f"--changed {', '.join(stray)}: not an open default in its ledger"
     lead, options, commits = _question_head(findings or [], rounds)
     if not commits:
         return f"{lead}? ({' / '.join(options)})", None
@@ -9021,6 +9103,8 @@ def ship_question(
     if cases and not cases["ran"]:
         clauses.append(f"without the skill evals ({cases['why'] or 'no reason given'})")
     clauses += _passes_clauses(passes or {})
+    if assumed:
+        clauses.append(_assumed_clause(assumed, set(changed or [])))
     if irreversible:
         clauses.append("with how to recover it shown")
     if context:
@@ -9043,13 +9127,26 @@ def ship_question(
     return f"{lead}{body}{then}? ({' / '.join(options)})", None
 
 
+def _assumed_clause(assumed: list[str], changed: set[str]) -> str:
+    """Ship's question's clause for a run's open defaults: `with assumed decisions D2 and D3
+    confirmed as shown`, `… D2 confirmed as shown and D4 changed as shown`, or every one changed."""
+    kept = [d for d in assumed if d not in changed]
+    moved = [d for d in assumed if d in changed]
+    first = kept or moved
+    said = [f"{_and(kept)} confirmed as shown"] if kept else []
+    said += [f"{_and(moved)} changed as shown"] if moved else []
+    return f"with assumed decision{'s' if len(first) > 1 else ''} {' and '.join(said)}"
+
+
 def cmd_ship_question(root: Path, ident: str, context: bool, nits: bool,
-                      closing: list[int], split: list[int], bugs: bool = False) -> int:  # fmt: skip
+                      closing: list[int], split: list[int], bugs: bool = False,
+                      changed: list[str] | None = None) -> int:  # fmt: skip
     """Print ship's WAIT question for a change, from what its Step 4 decided, its findings.md, and
-    what its diff touches, CI on the base's tip (`base_ci()`) and the review rounds in its ship
-    marker (`review_rounds_of()`), which the script reads itself so the skill can't leave a
-    sensitive path, a red base, a recommended fix or a round out. Writes no artifact, only the CI
-    cache."""
+    what its diff touches, CI on the base's tip (`base_ci()`), the review rounds in its ship
+    marker (`review_rounds_of()`) and a factory run's open defaults
+    (`factory_records.open_ledger()`), which the script reads itself so the skill can't leave a
+    sensitive path, a red base, a recommended fix, a round or an assumed decision out; `changed`
+    names the defaults the person changed. Writes no artifact, only the CI cache."""
     path = _one_change(root, ident)
     if path is None:
         return 1
@@ -9068,6 +9165,7 @@ def cmd_ship_question(root: Path, ident: str, context: bool, nits: bool,
         risk["sensitive"], bool(risk["irreversible"]), found["fresh"], found["entries"],
         found["cases"], conflicts_resolved(path), passes, base_ci(home, cfg, CI_FRESH),
         question_rounds(review_rounds_of(root, path.name), found["entries"]),
+        [d["id"] for d in factory_records.open_ledger(path)["assumed"]], changed,
     )  # fmt: skip
     if question is None:
         print(f"⚠  {path.name}: {why}. Not asking.", file=sys.stderr)
@@ -9089,34 +9187,63 @@ def _readable_findings(path: Path) -> dict | None:
     return found
 
 
-def ship_preview(folder: str, findings: list[dict], rows: list[tuple[str, str, str | None]]) -> str:
+def ship_preview(
+    folder: str,
+    findings: list[dict],
+    rows: list[tuple[str, str, str | None]],
+    assumed: list[dict] | None = None,
+    changed: set[str] | frozenset[str] = frozenset(),
+) -> str:
     """What ship's yes commits, for its WAIT's dialog preview: each finding by id, rank and
-    disposition, every path the diff touches (`<status> <path>`, a rename `R <old> → <new>`), and
-    the stamp line for change `folder`, cut to `PREVIEW_LINES` (ship shows all of it above). The
-    commit message comes before it, in the skill: the message is the model's, never the script's."""
+    disposition, each open default of a factory run's ledger (`assumed`, `open_ledger()`'s), as
+    confirmed with its first option or as `changed` (254), every path the diff touches
+    (`<status> <path>`, a rename `R <old> → <new>`), and the stamp line for change `folder`, cut to
+    `PREVIEW_LINES` (ship shows all of it above). The commit message comes before it, in the
+    skill: the message is the model's, never the script's."""
     said = [f"{e['id']} {e['rank']} → {e['disposition']}: {e['title']}" for e in findings]
     lines = ["Findings:", *said] if said else ["Findings: none"]
+    if assumed:
+        lines.append("Assumed decisions:")
+        for d in assumed:
+            if d["id"] in changed:
+                lines.append(f"{d['id']} changed: {d['text']}")
+            else:
+                first = f" — assumed: {d['options'][0]['option']}" if d["options"] else ""
+                lines.append(f"{d['id']} confirmed: {d['text']}{first}")
     lines.append("Paths:")
     lines += [f"{s} {p} → {to}" if to else f"{s} {p}" for s, p, to in rows]
     lines.append(f"{folder}/ stamped shipped")
     return _preview_cut("\n".join(lines), None)
 
 
-def cmd_ship_preview(root: Path, ident: str) -> int:
+def cmd_ship_preview(root: Path, ident: str, changed: list[str] | None = None) -> int:
     """Print ship's WAIT preview for a change (`ship_preview()`), refusing a findings.md that won't
-    read as its question does. Writes nothing."""
+    read, or a `changed` id that isn't an open default, as its question does. Writes nothing."""
     path = _one_change(root, ident)
     if path is None:
         return 1
     found = _readable_findings(path)
     if found is None:
         return 1
+    assumed = factory_records.open_ledger(path)["assumed"]
+    stray = [d for d in dict.fromkeys(changed or []) if d not in [a["id"] for a in assumed]]
+    if stray:
+        print(
+            f"⚠  {path.name}: --changed {', '.join(stray)}: not an open default in its ledger. "
+            "Not asking.",
+            file=sys.stderr,
+        )
+        return 1
     rows = _diff_rows(root, path)
     if rows is None:
         trunk = load_config(main_root(root))[0]["git"]["base"]
         print(f"⚠  no merge base with {trunk!r}: is this a git checkout?", file=sys.stderr)
         return 1
-    print(ship_preview(f"{work_rel(root)}/{path.name}", found["entries"], rows))
+    print(
+        ship_preview(
+            f"{work_rel(root)}/{path.name}", found["entries"], rows, assumed, set(changed or [])
+        )
+    )
     return 0
 
 
@@ -9137,6 +9264,10 @@ def cmd_ship_preview(root: Path, ident: str) -> int:
     arg(
         "--split", action="append", type=int, default=[], metavar="N",
         help="an issue on closes: split off as a seed; repeatable",
+    ),
+    arg(
+        "--changed", action="append", default=[], metavar="D<n>",
+        help="an open default the person changed; repeatable, with --question or --preview",
     ),
     arg("--shipping", action="store_true", help=SHIPPING_HELP),
 )  # fmt: skip
@@ -9165,11 +9296,19 @@ def cli_preflight(root: Path, home: Path, args) -> int:
         step = "review" if args.fixes else "gate"
         _mark_shipping(root, args.id, "asking" if args.question or args.preview else step)
     if args.preview:
-        return cmd_ship_preview(root, args.id)
+        return cmd_ship_preview(root, args.id, args.changed)
     if args.question:
         return cmd_ship_question(
-            root, args.id, args.context, args.nits, args.closing, args.split, args.bugs
+            root,
+            args.id,
+            args.context,
+            args.nits,
+            args.closing,
+            args.split,
+            args.bugs,
+            args.changed,
         )
+    given += ["--changed"] if args.changed else []
     if given:
         print(
             f"⚠  preflight: {', '.join(given)} only word ship's question; add --question.",

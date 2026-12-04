@@ -33,14 +33,11 @@ answer, so it never stops you raising the same fault as a finding of your own.
 ## Step 4
 
 **Agent verdicts.** Show `decision.md` under the findings: the decision, its reasons and its open
-items, first and plainly when it is `ESCALATE`. Then every decision in `decisions.md` still
-unticked: each is an assumption the build rests on that the person hasn't confirmed, and the
-approval below confirms it or sends the change back. A line marked `→ superseded by D<m>` is no
-assumption the build rests on: show it as one line beside D<m>, the default that replaced it
-(`D2, superseded by D4: …`), never as its own open item. Show each open default with its `- OPTION:`
-and `- WHY:` lines as the ledger holds them, the default first. A default the approver carried to
-the landing (`- CONFIRM: D<n>: <reason>` in `decision.md`, on a READY) is still an open item: show
-its reason beside it, and say the approval below confirms it, as the landing's yes would. Then, as a list of its own, each
+items, first and plainly when it is `ESCALATE`. The ledger's open defaults are `assumed.md`'s,
+which `branches` names whenever one is open. A default the approver carried to the landing
+(`- CONFIRM: D<n>: <reason>` in `decision.md`, on a READY) is still one of them: show its reason
+beside the default `assumed.md` shows, which ship's yes confirms as the landing's would. Then, as
+a list of its own, each
 line marked `→ settled by the approver:` with its reason (`Settled by the approver: D3: … (spec R4
 forbids it)`): neither decided nor assumed, never an open item and never the person's word. Then
 each reviewer's verdict from the highest

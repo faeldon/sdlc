@@ -523,6 +523,8 @@ RECORD_NAMES = {
     "REVISION_RE", "RESTART_RE", "reconsider_section", "spec_counts",
     # 246: a reason line in backticks.
     "WRAPPED_RE", "unwrapped",
+    # 254: ship's reader of a run's open ledger lines, with each default's alternatives.
+    "OPTION_RE", "WHY_RE", "sub_lines", "open_ledger", "confirmed_defaults",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -752,6 +754,25 @@ DECISIONS = [
     "DECISION: READY\n\nThe build holds.\n",
     "DECISION: ESCALATE\n\n  ## Reconsider the approach  \nDrop R3.\n\n## Notes\n\nR9 too.\n",
 ]
+
+
+# A ledger line's indented alternatives: in order with a why, a why first, none, and a run a
+# line that is neither ends.
+SUB_LINES = [
+    ["  - OPTION: 50 — one screen", "  - OPTION: 100 — fewer pages", "  - WHY: the spec"],
+    ["  - WHY: first", "  - WHY: second", "  - OPTION: a — b"],
+    ["- [ ] D2 (builder, default): next"],
+    ["  - OPTION: a — b", "prose", "  - OPTION: c — d"],
+    [],
+]
+
+
+@pytest.mark.parametrize("lines", SUB_LINES)
+def test_sub_lines_is_the_factorys(lines) -> None:
+    """254 R9: core's `sub_lines()` is a copy of `factory.py`'s, reading every run alike."""
+    records = _load("factory_records_sub_lines", RECORDS_PY)
+    factory = _load("factory_sub_lines_theirs", FACTORY_PY)
+    assert records.sub_lines(lines) == factory.sub_lines(lines)
 
 
 @pytest.mark.parametrize("text", DECISIONS)

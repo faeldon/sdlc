@@ -951,8 +951,13 @@ asked as text.
 the nits its diff touches, the issues on its `closes:` line, its acceptance checks, its earlier
 findings and the context docs its diff could have made wrong, each part as `undone`,
 `nits --change`, `closes`, `checks`, `findings` and `context` give it, then `branches`, the files
-beside ship's skill those parts call for, which ship reads and no others, and `untracked`, each
-untracked file outside the change's folder and `.sdlc/last-id`. `sdlc.py ship` stages the change's
+beside ship's skill those parts call for, which ship reads and no others, `untracked`, each
+untracked file outside the change's folder and `.sdlc/last-id`, and `decisions`, a factory run's
+open `decisions.md` lines: each assumed default with its alternatives, and each blocking line,
+which stops ship until the person answers it. A run that stopped before its approver can leave
+such a default, so ship shows each one, its question confirms each as shown (`--changed D<n>`
+for one the person changed), and `sdlc.py ship NNN --confirmed D2,D3` ticks the confirmed ones
+in the landing's own form, refusing while any default or blocking line is still open. `sdlc.py ship` stages the change's
 tracked edits and its own folder, but refuses while an untracked file outside them is named by
 neither `--add PATH` (commit it with the change) nor `--leave PATH` (keep it out), so a file a tool
 left behind never rides along unseen. `preflight` writes nothing, and setup's read-only rules
@@ -960,8 +965,9 @@ allow it, `nits` and `findings` too.
 `preflight NNN --question` words ship's approval question from what its review decided
 (`--context`, `--nits`, and each issue on `closes:` once as `--closing N` or `--split N`), and
 refuses an issue left out. `preflight NNN --preview` prints what goes under the commit message in
-the question's dialog preview: each finding's id, rank and disposition, every path the diff touches,
-and the stamp line, cut past 40 lines. It writes nothing, and refuses a `findings.md` that won't
+the question's dialog preview: each finding's id, rank and disposition, each assumed decision as
+confirmed or changed (it takes `--changed` too), every path the diff touches, and the stamp line,
+cut past 40 lines. It writes nothing, and refuses a `findings.md` that won't
 read as `--question` does.
 
 `.claude/worktrees/` belongs in `.gitignore`, and `.sdlc/work/` must not be in it: `sdlc.py new` refuses

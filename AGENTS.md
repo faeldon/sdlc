@@ -290,7 +290,9 @@ settings files (`factory_enabled()`, `config`'s `factory`, nothing run), for int
 reads the files a run leaves in a change's folder, the base branch's `gate_jobs` and the gate slots'
 lock files, for the hand gate (`_hand_slot()`), and appends the hand gate's line to the
 factory's records ledger in the git common dir (`_vouch()`, its line `factory_records.py`'s copy,
-pinned), the one file core writes for the factory to read, the train's run lock, for the board
+pinned), the one file core writes for the factory to read, and, at ship's yes alone, ticks a run's
+open defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and
+reads the train's run lock, for the board
 (`train_run_held()`), autopilot's state and run lock in the git common dir (`AUTOPILOT_STATE`,
 `AUTOPILOT_RUN_LOCK`) and its run's report folder, `.sdlc/reports/autopilot/<id>/` (its costs,
 `escalations.md` and `summary.md`), for the board's band (`autopilot_band()`), and the base

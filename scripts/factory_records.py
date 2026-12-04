@@ -24,7 +24,9 @@ retrospective a closed change's own commit) comes in through the caller's callab
 
 Two readers of the ledger sit side by side, as they were before they moved: `reading()`, what
 `status` and `needs_of()` read, and `card_reading()`, a board card's. Merging them would change a
-card's fields; that is for a change that means to.
+card's fields; that is for a change that means to. A third, `open_ledger()`, is ship's: the same
+rule over open lines, with each default's alternatives and line number, which ship shows, asks
+about and ticks (254).
 """
 
 from __future__ import annotations
@@ -92,6 +94,10 @@ DROPPED_RE = re.compile(r"^\s*- DROPPED:\s*([a-z]+):\s*(.+?)\s*$")
 VERIFIED = "verified.md"
 # The heading an escalation a run's rounds ran out on holds, in `decision.md`.
 RECONSIDER = "## Reconsider the approach"
+# A decision's alternatives, the default first, and why it was chosen: the indented lines under its
+# ledger line (`sub_lines()`). Copies of `factory.py`'s, pinned by a test.
+OPTION_RE = re.compile(r"^\s+- OPTION:\s*(.+?)\s+—\s+(.+?)\s*$")
+WHY_RE = re.compile(r"^\s+- WHY:\s*(.+?)\s*$")
 # An open box the ledger can't read: a problem, never an answered decision.
 OPEN_BOX = "- [ ]"
 GARBLED_LEDGER = "decisions.md: an open line that doesn't read as a decision"
@@ -514,6 +520,71 @@ def reading(folder: Path) -> dict:
         found["problems"].append(GARBLED_LEDGER)
     found["specifying"] = specifying(folder)
     return found
+
+
+def sub_lines(lines: list[str]) -> tuple[list[dict], str | None]:
+    """The run of `OPTION_RE` and `WHY_RE` lines `lines` starts with, as options in their order
+    and the first why; the first line that is neither ends it. A copy of `factory.py`'s."""
+    options, why = [], None
+    for line in lines:
+        if m := OPTION_RE.match(line):
+            options.append({"option": m.group(1), "notes": m.group(2)})
+        elif m := WHY_RE.match(line):
+            why = why or m.group(1)
+        else:
+            break
+    return options, why
+
+
+def open_ledger(folder: Path) -> dict:
+    """The ledger's lines still open, as ship reads them (254): `assumed`, each unticked default
+    as `{"id", "by", "text", "options", "why", "line"}` (`sub_lines()`, `line` from 1), `blocking`,
+    each unticked blocking line as `{"id", "by", "text", "line"}`, and `problems`: `GARBLED_LEDGER`
+    for an open box that won't read, a line for each open blocking line (ship's yes can't answer
+    one), or a file that won't read. A look line is never listed, open or not, nor is any ticked
+    line: superseded, settled, decided or autopilot's. Empty with no ledger. Never raises."""
+    found: dict = {"assumed": [], "blocking": [], "problems": []}
+    path = folder / LEDGER_FILE
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    except (OSError, UnicodeDecodeError) as e:
+        found["problems"].append(f"{LEDGER_FILE}: {e}")
+        return found
+    garbled = False
+    for i, line in enumerate(lines):
+        m = LEDGER_RE.match(line)
+        garbled = garbled or not m and line.startswith(OPEN_BOX)
+        if not m or m.group(1) != " " or m.group(4) == "look":
+            continue
+        item = {"id": m.group(2), "by": m.group(3), "text": m.group(5)}
+        if m.group(4) == "default":
+            options, why = sub_lines(lines[i + 1 :])
+            found["assumed"].append(item | {"options": options, "why": why, "line": i + 1})
+        else:
+            found["blocking"].append(item | {"line": i + 1})
+            found["problems"].append(
+                f"{m.group(2)} ({m.group(3)}, blocking) is still open at {LEDGER_FILE}:{i + 1}: "
+                "ship's yes can't answer it; it needs the person's answer first"
+            )
+    if garbled:
+        found["problems"].append(GARBLED_LEDGER)
+    return found
+
+
+def confirmed_defaults(folder: Path) -> set[str]:
+    """The ids of the ledger's defaults ticked exactly as the landing ticks one, `DECIDED +
+    CONFIRMED` (254 R8): what a rerun of ship's `--confirmed` may name again. Never raises."""
+    path = folder / LEDGER_FILE
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    except (OSError, UnicodeDecodeError):
+        return set()
+    return {
+        m.group(2)
+        for m in map(LEDGER_RE.match, text.splitlines())
+        if m and m.group(1) == "x" and m.group(4) == "default"
+        and m.group(5).partition(DECIDED)[2] == CONFIRMED
+    }  # fmt: skip
 
 
 def card_reading(folder: Path, problems: list[str]) -> dict:

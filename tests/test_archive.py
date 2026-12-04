@@ -84,10 +84,12 @@ def _open(root: Path, slug: str = "thing") -> Path:
 
 def _ship_all(root: Path, ident: str) -> int:
     """`sdlc.cmd_ship()` with every untracked file outside the change's folder named by `--add`
-    (246): these tests are about close, and each such file is the change's own."""
+    (246), and a factory run's open defaults confirmed as ship's yes confirms them (254): these
+    tests are about close, and each such file is the change's own."""
     folder = sdlc._one_change(root, ident)
     tree = Path(sdlc._git(folder, "rev-parse", "--show-toplevel"))
-    return sdlc.cmd_ship(root, ident, add=sdlc._own_untracked(tree, folder)[1])
+    confirmed = [d["id"] for d in sdlc.factory_records.open_ledger(folder)["assumed"]]
+    return sdlc.cmd_ship(root, ident, add=sdlc._own_untracked(tree, folder)[1], confirmed=confirmed)
 
 
 def _shipped(
@@ -802,7 +804,7 @@ def test_close_records_rework_and_the_happy_path_from_the_factorys_files(
     back = sdlc.metrics.parse_trailers(body)
     assert back["mode"] == "factory"
     assert back["rework"] == {"final": 10, "rounds": 2, "changes": 1, "escalate": 0,
-                              "blocking": 1, "defaults": 1, "defaults_open": 1,
+                              "blocking": 1, "defaults": 1, "defaults_open": 0,
                               "defaults_settled": 0}  # fmt: skip
     assert back["reviews"] == {"code": {"changes": 1, "requests": 2},
                                "test": {"changes": 0, "requests": 0}}  # fmt: skip

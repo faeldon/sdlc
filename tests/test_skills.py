@@ -1336,9 +1336,10 @@ def test_ship_branches_are_the_files_beside_ship() -> None:
 def test_ship_s_skill_stays_under_its_budget() -> None:
     """Every ship run reads `SKILL.md` whole: what only some runs need goes in a branch file.
     210's preview clause and `--preview` call bind every run, so they stay: the budget rose by 5.
-    245's `--shipping` marks every run's steps for the board, so it stays too: by 3 more."""
+    245's `--shipping` marks every run's steps for the board, so it stays too: by 3 more. 254's
+    pointers to `assumed.md` and `--confirmed` sit in the steps that read every branch: by 5."""
     lines = len(BY_ID["sdlc:ship"].read_text(encoding="utf-8").splitlines())
-    assert lines <= 483, f"ship's SKILL.md is {lines} lines"
+    assert lines <= 488, f"ship's SKILL.md is {lines} lines"
 
 
 def test_ship_skill_names_untracked_and_add() -> None:
@@ -2059,20 +2060,46 @@ def test_decide_asks_each_look_and_runs_nothing_for_a_gate() -> None:
 
 def test_ship_shows_settled_defaults_apart() -> None:
     """137 R12: ship shows a settled line as its own list with its reason, and each open default
-    with its alternatives."""
+    with its alternatives (`assumed.md` since 254, for a run with or without its decision)."""
     flat = " ".join((ROOT / "skills" / "ship" / "factory.md").read_text(encoding="utf-8").split())
     assert "`- [x] … → settled by the approver: <reason>`" in flat
     assert "neither decided nor assumed, never an open item and never the person's word" in flat
-    assert "with its `- OPTION:` and `- WHY:` lines as the ledger holds them" in flat
+    assumed = " ".join((ROOT / "skills" / "ship" / "assumed.md").read_text("utf-8").split())
+    assert "with its `- OPTION:` and `- WHY:` lines as the ledger holds them" in assumed
 
 
 def test_ship_shows_carried_defaults() -> None:
-    """202 R11: ship still shows every unticked default, now with the approver's CONFIRM reason
-    beside a carried one, and says the approval confirms it."""
+    """202 R11: ship still shows every unticked default (`assumed.md` since 254), with the
+    approver's CONFIRM reason beside a carried one (`factory.md`), and says the approval confirms
+    it."""
     flat = " ".join((ROOT / "skills" / "ship" / "factory.md").read_text(encoding="utf-8").split())
-    assert "every decision in `decisions.md` still unticked" in flat
+    assumed = " ".join((ROOT / "skills" / "ship" / "assumed.md").read_text("utf-8").split())
+    assert "every decision in `decisions.md` still unticked" in assumed
     assert "`- CONFIRM: D<n>: <reason>`" in flat
-    assert "the approval below confirms it" in flat
+    assert "the approval below confirms it" in assumed
+
+
+def test_ship_s_assumed_branch_confirms_and_changes_by_the_script() -> None:
+    """254 R12: `assumed.md` shows each open default with its alternatives, asks a change again
+    with `--changed`, ticks a changed one with the person's words and confirms the rest with
+    `--confirmed`, and stops on an open blocking line; `factory.md` no longer says it twice, and
+    `SKILL.md` names the pieces."""
+    steps = _steps("ship", "assumed.md")
+    assert {"0", "4", "6"} <= steps.keys(), steps.keys()
+    assert "`/sdlc-factory:decide <NNN>`" in steps["0"] and "`factory.enabled`" in steps["0"]
+    assert "blocking" in steps["0"] and "stop" in steps["0"]
+    assert "`- OPTION:` and `- WHY:`" in steps["4"] and "the default first" in steps["4"]
+    assert "--changed D<n>" in steps["4"] and '"edit the message"' in steps["4"]
+    assert "`Fix:`" in steps["4"] and "`open`" in steps["4"]
+    assert "→ decided: <their words>" in steps["6"] and "`--confirmed`" in steps["6"]
+    factory = " ".join((ROOT / "skills" / "ship" / "factory.md").read_text("utf-8").split())
+    assert "Show each open default with its `- OPTION:`" not in factory
+    assert "every decision in `decisions.md` still unticked" not in factory
+    assert "`assumed.md`" in factory, "the CONFIRM reason sits beside the default it shows"
+    ship = _steps("ship")
+    assert "`assumed.md`" in ship["0"] and "`decisions`" in ship["0"]
+    assert "**assumed decisions** (`assumed.md`)" in ship["4"]
+    assert "the assumed decisions" in ship["5"] and "--confirmed" in ship["6"]
 
 
 def test_decide_writes_answers_only_after_its_wait() -> None:

@@ -76,7 +76,9 @@ true
 
 FULL = (
     "Fix F2 and F4, then commit this, touching sensitive paths <a> and <b>, "
-    "without the fresh review (<why>), with how to recover it shown, "
+    "without the fresh review (<why>), "
+    "with assumed decisions D2 and D3 confirmed as shown and D4 changed as shown, "
+    "with how to recover it shown, "
     "with the context update shown, the nits shown recorded in .sdlc/work/inbox.md, "
     "the bugs shown filed in .sdlc/work/inbox.md, "
     "closing #N and #M when it lands and splitting #K off as a seed, and "
@@ -216,6 +218,7 @@ PLAIN = {
     "closes": {"closes": []},
     "risk": {"sensitive": [], "irreversible": [], "deep": False},
     "cases": {"available": False},
+    "decisions": {"assumed": [], "blocking": [], "problems": []},
     "passes": {name: {"applies": False, "why": "x"} for name in ("security", "behaviour", "ui")},
 }
 
@@ -242,6 +245,12 @@ def _passes(*names: str) -> dict:
         ("passes", _passes("ui"), ["ui.md"]),
         ("passes", _passes("ui", "security", "behaviour"),
          ["security.md", "behaviour.md", "ui.md"]),
+        # 254 R2: an open default or blocking line, with or without a decision.md.
+        ("decisions", {"assumed": [{"id": "D2"}], "blocking": [], "problems": []},
+         ["assumed.md"]),
+        ("decisions", {"assumed": [], "blocking": [{"id": "D3"}], "problems": []},
+         ["assumed.md"]),
+        ("decisions", {"assumed": [], "blocking": [], "problems": []}, []),
     ],
 )  # fmt: skip
 def test_ship_branches_condition(tmp_path: Path, part, value, expected) -> None:
@@ -268,7 +277,8 @@ def test_question_with_every_clause_matches_ship_s_example() -> None:
     question, why = _ask(folder=".sdlc/work/NNN-<slug>", closes=[1, 2, 3], context=True,
                          nits=True, bugs=True, closing=[1, 2], split=[3],
                          sensitive=["<a>", "<b>"], irreversible=True,
-                         fresh={"ran": False, "why": "<why>"}, findings=FIVE)  # fmt: skip
+                         fresh={"ran": False, "why": "<why>"}, findings=FIVE,
+                         assumed=["D2", "D3", "D4"], changed=["D4"])  # fmt: skip
     assert why is None
     assert question == FULL.replace("#N", "#1").replace("#M", "#2").replace("#K", "#3")
     skill = (ROOT / "skills" / "ship" / "SKILL.md").read_text(encoding="utf-8")
@@ -865,3 +875,173 @@ def test_preview_refuses_the_question_s_flags_rather_than_ignoring_them(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "--nits only word ship's question, which --preview doesn't ask" in captured.err
+
+
+# ---------------------------------------------------------------- a stopped run's ledger (254)
+
+# A ledger with one of each line ship must tell apart: an open default with its alternatives, a
+# superseded one, a settled one, an open look, a confirmed one, an open default with no options,
+# and one autopilot answered.
+LEDGER = (
+    "# Decisions\n\n"
+    "- [ ] D1 (builder, default): Page the list at 50?\n"
+    "  - OPTION: 50 — one screen's worth\n"
+    "  - OPTION: 100 — fewer pages\n"
+    "  - WHY: the spec's list view shows 50\n"
+    "- [x] D2 (builder, default): Keep the badge? → superseded by D6\n"
+    "- [x] D3 (builder, default): Sort by date? → settled by the approver: spec R4\n"
+    "- [ ] D4 (approver round 2, look): The drawer's spacing\n"
+    "- [x] D5 (code, default): Name it drafts? → decided: the assumed default, confirmed when "
+    "landing\n"
+    "- [ ] D6 (code, default): Drop the badge on a shipped card?\n"
+    "- [x] D7 (builder, blocking): Keep 30 days? → decided by autopilot: 30 days\n"
+)
+BLOCKING = "- [ ] D8 (builder, blocking): Keep drafts forever?\n"
+
+
+def test_preflight_reads_the_ledger_s_open_lines(change, capsys) -> None:
+    """254 R1: `decisions` lists each open default with its options and why, and nothing that is
+    a look, superseded, settled, decided or autopilot's."""
+    root, folder = change
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    _, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    part = out["decisions"]
+    assert [(d["id"], d["by"], d["text"]) for d in part["assumed"]] == [
+        ("D1", "builder", "Page the list at 50?"),
+        ("D6", "code", "Drop the badge on a shipped card?"),
+    ]
+    assert part["assumed"][0]["options"] == [
+        {"option": "50", "notes": "one screen's worth"},
+        {"option": "100", "notes": "fewer pages"},
+    ]
+    assert part["assumed"][0]["why"] == "the spec's list view shows 50"
+    assert part["assumed"][1]["options"] == [] and part["assumed"][1]["why"] is None
+    assert part["blocking"] == [] and part["problems"] == []
+    assert out["problems"] == []
+
+
+def test_preflight_s_decisions_part_is_empty_without_a_ledger(change, capsys) -> None:
+    """254 R1: no `decisions.md`, nothing listed."""
+    root, _ = change
+    _, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert out["decisions"] == {"assumed": [], "blocking": [], "problems": []}
+
+
+def test_preflight_refuses_an_open_blocking_line(change, capsys) -> None:
+    """254 R3: an open blocking line, or an open box that won't read, is a problem naming it."""
+    root, folder = change
+    (folder / "decisions.md").write_text(LEDGER + BLOCKING, encoding="utf-8")
+    code, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert code == 1
+    assert [d["id"] for d in out["decisions"]["blocking"]] == ["D8"]
+    said = [p for p in out["problems"] if p.startswith("decisions: ")]
+    assert len(said) == 1 and "D8" in said[0], out["problems"]
+    (folder / "decisions.md").write_text(LEDGER + "- [ ] Keep drafts?\n", encoding="utf-8")
+    code, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert code == 1 and out["problems"] == [f"decisions: {sdlc.factory_records.GARBLED_LEDGER}"]
+
+
+def test_preflight_names_assumed_md_for_a_stopped_run(change, capsys) -> None:
+    """254 R2: an open default with no `decision.md` names `assumed.md`; with one, both."""
+    root, folder = change
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    _, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert out["branches"][0] == "assumed.md"
+    (folder / "decision.md").write_text("DECISION: READY\n", encoding="utf-8")
+    _, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert out["branches"][:2] == ["factory.md", "assumed.md"]
+
+
+ASK = ("--question", "--closing", "12", "--split", "15")
+
+
+def test_ship_question_confirms_each_open_default(change, capsys) -> None:
+    """254 R4: the script reads the ledger itself, and the question confirms every open default,
+    one or several, and none without a ledger."""
+    root, folder = change
+    code, out, _ = _preview(root, capsys, *ASK)
+    assert code == 0 and "assumed decision" not in out
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    code, out, err = _preview(root, capsys, *ASK)
+    assert code == 0, err
+    assert "Commit this, with assumed decisions D1 and D6 confirmed as shown, closing #12" in out
+    one = LEDGER.replace("- [ ] D6", "- [x] D6").replace("card?\n", "card? → decided: no\n")
+    (folder / "decisions.md").write_text(one, encoding="utf-8")
+    code, out, _ = _preview(root, capsys, *ASK)
+    assert code == 0 and "with assumed decision D1 confirmed as shown, closing" in out
+
+
+@pytest.mark.parametrize(
+    "changed, clause",
+    [
+        (["D6"], "with assumed decision D1 confirmed as shown and D6 changed as shown, closing"),
+        (["D1", "D6"], "with assumed decisions D1 and D6 changed as shown, closing"),
+        (["D6", "D6"], "with assumed decision D1 confirmed as shown and D6 changed as shown,"),
+    ],
+)
+def test_ship_question_names_a_changed_default(change, capsys, changed, clause) -> None:
+    """254 R4: `--changed D<n>` says that one changed; the rest are confirmed, never both."""
+    root, folder = change
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    flags = [f for d in changed for f in ("--changed", d)]
+    code, out, err = _preview(root, capsys, *ASK, *flags)
+    assert code == 0, err
+    assert clause in out
+    assert not any(f"{d} confirmed" in out for d in changed)
+
+
+@pytest.mark.parametrize("given", ["D4", "D5", "D8", "D9", "x"])
+def test_ship_question_refuses_a_changed_id_that_isn_t_an_open_default(
+    change, capsys, given
+) -> None:
+    """254 R5: a look, a ticked default, a blocking line, an unknown id or a word: refused."""
+    root, folder = change
+    (folder / "decisions.md").write_text(LEDGER + BLOCKING, encoding="utf-8")
+    code, out, err = _preview(root, capsys, *ASK, "--changed", given)
+    assert (code, out) == (1, "")
+    assert f"--changed {given}: not an open default" in err and "Not asking." in err
+
+
+def test_ship_preview_lists_each_assumed_decision(change, capsys) -> None:
+    """254 R6: after `Findings:`, before `Paths:`, each open default, confirmed with its first
+    option or changed, as `--changed` says."""
+    root, folder = change
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    code, out, err = _preview(root, capsys, "--preview")
+    assert code == 0, err
+    lines = out.splitlines()
+    at = lines.index("Assumed decisions:")
+    assert lines[at - 1] == "Findings: none" and lines[at + 3] == "Paths:"
+    assert lines[at + 1 : at + 3] == [
+        "D1 confirmed: Page the list at 50? — assumed: 50",
+        "D6 confirmed: Drop the badge on a shipped card?",
+    ]
+    code, out, err = _preview(root, capsys, "--preview", "--changed", "D1")
+    assert code == 0, err
+    assert "D1 changed: Page the list at 50?" in out.splitlines()
+    assert "D1 confirmed" not in out
+    code, out, err = _preview(root, capsys, "--preview", "--changed", "D4")
+    assert (code, out) == (1, "") and "--changed D4: not an open default" in err
+
+
+def test_preview_refuses_question_only_flags_but_changed(change, capsys) -> None:
+    """254 R6: `--changed` words the preview too, so only it rides with `--preview`."""
+    root, folder = change
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    assert _preview(root, capsys, "--preview", "--changed", "D6")[0] == 0
+    code, out, err = _preview(root, capsys, "--preview", "--changed", "D6", "--nits")
+    assert (code, out) == (1, "") and "--nits only word ship's question" in err
+    code, out, err = _preview(root, capsys, "--changed", "D6")
+    assert (code, out) == (1, "") and "--changed only word" in err
+
+
+def test_a_change_without_a_ledger_ships_as_before(change, capsys) -> None:
+    """254 R10: no ledger, no new clause, no new block: the question and preview read as before."""
+    root, _ = change
+    code, out, _ = _preview(root, capsys, *ASK)
+    assert code == 0 and out.strip() == (
+        "Commit this, closing #12 when it lands and splitting #15 off as a seed, and "
+        ".sdlc/work/001-reopen-drafts/ stamped shipped? (yes / edit the message)"
+    )
+    code, out, _ = _preview(root, capsys, "--preview")
+    assert code == 0 and out.splitlines()[:2] == ["Findings: none", "Paths:"]
