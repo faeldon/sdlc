@@ -174,6 +174,22 @@ def test_preflight_writes_nothing(change, capsys) -> None:
     assert before == after
 
 
+def test_preflight_lists_untracked_paths_outside_the_change(change, capsys) -> None:
+    """246 R5: `untracked` names each untracked path outside the change's folder and
+    `STATE_FILES`, in `git status`'s order; the folder's own untracked file and `.sdlc/last-id`
+    are never in it, and it adds no problem."""
+    root, folder = change
+    _, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert out["untracked"] == []
+    (root / "tool.lock").write_text("pid\n", encoding="utf-8")
+    (root / "scripts" / "new.py").write_text("y = 2\n", encoding="utf-8")
+    (folder / "entries.md").write_text("# entries\n", encoding="utf-8")
+    (root / ".sdlc" / "last-id").write_text("1\n", encoding="utf-8")
+    code, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert out["untracked"] == ["scripts/new.py", "tool.lock"]
+    assert code == 0 and out["problems"] == [], out["problems"]
+
+
 def test_preflight_exits_1_on_a_part_s_problems_and_prints_every_part(change, capsys) -> None:
     root, folder = change
     (folder / "checks.md").write_text("# Acceptance checks\n\n```sh\ntrue\n```\n")

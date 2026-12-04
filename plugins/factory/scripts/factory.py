@@ -435,6 +435,10 @@ ESCALATED_RE = re.compile(r"^\s*- ESCALATED:\s*(D\d+):\s*(.+?)\s*$")
 # neither, nor `D<n>`, still needs the person: it reads as a look.
 REASON_RE = re.compile(r"^\s*- ESCALATED:\s*([^\s:]+):\s*(.+?)\s*$")
 REASON_KINDS = ("gate", "look")
+# A line in one pair of backticks, round all of it past its indent or round what follows its
+# bullet: an approver that wraps its `- ESCALATED:` line still gives it (246). Nothing else
+# before the bullet is read, so a quoted example in prose is never a reason.
+WRAPPED_RE = re.compile(r"^(\s*)(?:`(- .*)`|(- )`(.*)`)\s*$")
 LOOK_SOURCE_RE = re.compile(r"^approver round (\d+)$")
 SETTLED = " → settled by the approver: "
 # The answer `/sdlc-factory:decide` writes when the person keeps the default the build assumed.
@@ -501,6 +505,19 @@ def _git(root: Path, *args: str) -> str | None:
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
     return out.stdout.strip()
+
+
+def _git_z(root: Path, *args: str) -> list[str] | None:
+    """The `\\0`-separated fields a git listing run with `-z` prints in `root`, read as git printed
+    them: never through `_git()`, whose strip takes a first path's leading space (246). None if git
+    is absent or the command fails."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return [f for f in out.stdout.split("\0") if f]
 
 
 def _utf8_streams() -> None:
@@ -1103,11 +1120,12 @@ def _base_check(root: Path, base: str) -> str | None:
 
 def _changed_paths(root: Path, base: str) -> list[str]:
     """Every path the change touches against where it left the base branch, uncommitted and
-    untracked included, both sides of a rename, leaving out the change folders."""
+    untracked included, both sides of a rename, leaving out the change folders. Read with `-z`, so
+    a path is as `git status -z` names it, never git-quoted: the landing matches the two (246)."""
     fork = _git(root, "merge-base", base, "HEAD")
-    tracked = _git(root, "diff", "--name-only", "--no-renames", fork) if fork else None
-    untracked = _git(root, "ls-files", "--others", "--exclude-standard")
-    paths = (tracked or "").splitlines() + (untracked or "").splitlines()
+    tracked = _git_z(root, "diff", "--name-only", "-z", "--no-renames", fork) if fork else None
+    untracked = _git_z(root, "ls-files", "-z", "--others", "--exclude-standard")
+    paths = (tracked or []) + (untracked or [])
     return sorted({p for p in paths if p and not p.startswith(work_rel(root) + "/")})
 
 
@@ -2609,6 +2627,15 @@ def raised_decisions(
     return found
 
 
+def unwrapped(line: str) -> str:
+    """`line` with the one pair of backticks `WRAPPED_RE` finds taken off, the backticks inside it
+    kept; else `line` as it is. `factory_records.py` holds a copy, pinned by a test."""
+    m = WRAPPED_RE.match(line)
+    if not m:
+        return line
+    return m.group(1) + (m.group(2) if m.group(2) is not None else m.group(3) + m.group(4))
+
+
 def approver_weighing(
     folder: Path,
 ) -> tuple[list[tuple[str, str]], dict[str, dict], dict[str, str]]:
@@ -2627,7 +2654,7 @@ def approver_weighing(
             settles.append((m.group(1), m.group(2)))
         elif m := CONFIRM_RE.match(line):
             confirms.setdefault(m.group(1), m.group(2))
-        elif (m := ESCALATED_RE.match(line)) and m.group(1) not in escalated:
+        elif (m := ESCALATED_RE.match(unwrapped(line))) and m.group(1) not in escalated:
             options, chose = sub_lines(lines[i + 1 :])
             escalated[m.group(1)] = {"why": m.group(2), "options": options, "chose": chose}
     return settles, escalated, confirms
@@ -2642,7 +2669,7 @@ def escalation_reasons(folder: Path) -> list[dict]:
         return []
     found = []
     for line in path.read_text(encoding="utf-8").splitlines():
-        m = REASON_RE.match(line)
+        m = REASON_RE.match(unwrapped(line))
         if not m or re.fullmatch(r"D\d+", m.group(1)):
             continue
         word, text = m.group(1), m.group(2)
@@ -2713,6 +2740,13 @@ def no_confirm_why(sensitive: list[str], closes: str | None) -> list[str]:
 # line for it, or a CONFIRM `no_confirm_why()` bars. Its problems open with this; the approver is
 # asked again once a round (`mend.md`'s `confirm`).
 UNCARRIED = "decision.md is READY on an open default it may not carry to the landing"
+# An ESCALATE that gives the person nothing the script reads to decide (246 R12): no open ledger
+# line, no escalated default, no `gate` or `look` reason and no `RECONSIDER` section. A stop the
+# approver mends once a round (`mend.md`'s `reason`), never a run handed on with nothing to decide.
+NO_REASON = (
+    "decision.md is ESCALATE with no reason the script reads: give each reason its own "
+    "`- ESCALATED:` line with its kind, never inside backticks"
+)
 
 
 def weigh_text(ledger: list[dict], sensitive: list[str] = (), closes: str | None = None) -> str:
@@ -5374,7 +5408,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "undone": "", "irreversible": "base touched", "autopilot": "policy"},
         "decided": {"main": "decided answer", "reviews": "round rel"},
         "mend": {"evidence": "problems", "verdict": "", "decision": "", "confirm": "problems",
-                 "arbitrate": "problems"},
+                 "reason": "", "arbitrate": "problems"},
         "resolve": {"main": "files", "gone": "gone inbox"},
         "train-resolve": {"main": "count base change files",
                           "change": "name this title pre rel spec", "this": "",
@@ -6117,6 +6151,8 @@ def _task_prompt(
         if carried:
             told = prompt_part("mend", "confirm", problems="; ".join(carried))
             return told, folder / "decision.md", False
+        if NO_REASON in state["problems"]:
+            return prompt_part("mend", "reason"), folder / "decision.md", False
         return prompt_part("mend", "decision"), folder / "decision.md", False
     if role == "arbiter":
         where = f"reviews/round-{reviewed}/{VERIFIED}"

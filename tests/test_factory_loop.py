@@ -1731,3 +1731,50 @@ def test_an_untestable_line_for_a_moved_requirement_stops_nothing(tmp_path, caps
     _round(root, 1)
     out = _verdicts(root, capsys)
     assert (out["next"], out["untestable"]) == ("approve", ["R3: needs a clock"]), out
+
+
+# ---------------------------------------------------------------- an escalation it can read (246)
+
+
+def _approved_once(root: Path, decision: str) -> Path:
+    """Round 1 built and reviewed clean, and the approver's `decision` on it."""
+    _round(root, 1)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decision.md").write_text(decision, encoding="utf-8")
+    return folder
+
+
+def test_an_escalate_with_no_reason_it_reads_is_a_stop(tmp_path, capsys) -> None:
+    """246 R12: an ESCALATE whose only reason sits where no reader looks is a stop, `NO_REASON`,
+    the approver's to mend once a round; with that mend spent, the way is `rerun`, never
+    `done`."""
+    root = _change(tmp_path)
+    folder = _approved_once(
+        root, "DECISION: ESCALATE\n\nThe page reads oddly.\n\n> - ESCALATED: look: at 390px\n"
+    )
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
+    assert factory.NO_REASON in out["problems"], out["problems"]
+    (folder / factory.MENDED).parent.mkdir(parents=True, exist_ok=True)
+    (folder / factory.MENDED).write_text("approver 1\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "- ESCALATED: look: the drafts page reads oddly at 390px\n",
+        "`- ESCALATED: look: the drafts page reads oddly at 390px`\n",
+        "## Reconsider the approach\n\nSplit it.\n",
+        "## Reconsider the approach  \n\nSplit it.\n",
+    ],
+    ids=["look", "backticked-look", "reconsider", "reconsider-trailing-space"],
+)
+def test_an_escalate_with_one_look_reason_is_done(tmp_path, capsys, body) -> None:
+    """246 R12: one readable look reason, or a `## Reconsider the approach` section alone, is a
+    reason: the run is done, never stopped for `NO_REASON`."""
+    root = _change(tmp_path)
+    _approved_once(root, f"DECISION: ESCALATE\n\nWhy.\n\n{body}")
+    out = _verdicts(root, capsys)
+    assert out["next"] == "done" and factory.NO_REASON not in out["problems"], out

@@ -461,6 +461,7 @@ def test_ship_refuses_a_deep_diff_whose_note_says_nothing_of_the_fresh_review(ch
     _git(root, "checkout", "-q", "001-reopen-drafts")
     (root / "drafts").mkdir()
     (root / "drafts" / "store.py").write_text("x = 1\n", encoding="utf-8")
+    _git(root, "add", "--", "drafts/store.py")  # the change's own file, tracked (246)
     _write(folder, FINDINGS)
     assert sdlc.cmd_ship(root, "001") == 1
     assert "Fresh review" in capsys.readouterr().err

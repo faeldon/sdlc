@@ -53,6 +53,16 @@ factory = None  # factory.py's own names, bound by factory.py right after it loa
 
 # What the board shows for a stop `sdlc.py ship` caused, whose own words are its stderr.
 SHIP_REFUSED = "sdlc.py ship refused to ship it: run /sdlc:ship {id} by hand to see why"
+# What `sdlc.py new` writes under `.sdlc/` beside a change's folder: `sdlc.py`'s `STATE_FILES`,
+# pinned by a test. A change's own, never an untracked file the landing has to place (246).
+STATE_FILES = ("last-id",)
+# The plain line for a landing that finds an untracked file the build's snapshot doesn't name,
+# or no snapshot to tell (246 R7, R8).
+UNSNAPPED = (
+    "untracked files the build didn't write: remove each, or stage it with git add, then rerun "
+    "the landing, or ship it by hand"
+)
+STATUS_FAILED = "git status failed in the change's worktree: rerun the landing once git works"
 
 
 # The plain line for each why `_amend_record()` gives, by its opening words: what failed and what
@@ -1419,12 +1429,12 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
 
 def cmd_land(root: Path, ident: str, by: str) -> int:
     """Land change `ident`'s first half, in its worktree: the approver's impact on `intent.md`,
-    `sdlc.py ship` (stamped, every path staged; the seed is retired at close) and the commit with
-    `land_message()`; `filed_nits`, the `[nit]` entries the person's yes filed (`_dispose()`). It
-    stops there, `state: committed`, the commit the train's pre-train commit: bringing the change
-    up to date is the train's (`cmd_train()`, `resolve --onto`), never a rebase here. A change
-    landed before, its commit made, is `committed` again with nothing written. Or `refused`,
-    with why."""
+    `sdlc.py ship` (stamped, the change's own paths staged; the seed is retired at close) and the
+    commit with `land_message()`; `filed_nits`, the `[nit]` entries the person's yes filed
+    (`_dispose()`). It stops there, `state: committed`, the commit the train's pre-train commit:
+    bringing the change up to date is the train's (`cmd_train()`, `resolve --onto`), never a
+    rebase here. A change landed before, its commit made, is `committed` again with nothing
+    written. Or `refused`, with why."""
     folder, refusal = factory.find_change(root, ident)
     out: dict = {"change": None, "state": "refused", "refusals": [], "filed_nits": []}
     refusal = factory.by_refusal(root, by) or refusal
@@ -1454,6 +1464,9 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
         if "cases" in ready_["before"]:
             why = f"its skills' cases haven't run: run factory.py cases {num}"
             return factory.emit({**out, "refusals": [why]}, 1)
+        flags, why, plain = _ship_args(root, folder)
+        if why:
+            return _land_refused(root, folder, out, why, plain)
         if not _set_impact(folder / "intent.md", impact):
             return factory.emit(
                 {**out, "refusals": ["no impact to set: intent.md has no impact: line"]}, 1
@@ -1467,9 +1480,9 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
         if (pre.get("risk") or {}).get("deep") and not _note_says(folder, factory.FRESH_RE):
             factory._note_line(folder, factory.FRESH_RE, factory.FRESH_SKIPPED)
         nits = factory.named_nits(root, folder)
-        # Before ship stages every path, so the step goes into the change's commit.
+        # Before ship stages the change's paths, so the step goes into the change's commit.
         factory._record_land(root, folder, "ship")
-        code, _, said = factory._sdlc(["ship", folder.name], root)
+        code, _, said = factory._sdlc(["ship", folder.name, *flags], root)
         if code:
             why = f"sdlc.py ship refused: {said.strip()[-500:]}"
             plain = SHIP_REFUSED.format(id=folder.name.split("-")[0])
@@ -1485,8 +1498,11 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
     elif _commit_failed(root, folder):
         # Shipped, but its commit never made: ship again (a rerun is harmless) and commit what
         # the first run would have. Its disposals, checks and impact ran before ship stamped it.
+        flags, why, plain = _ship_args(root, folder)
+        if why:
+            return _land_refused(root, folder, out, why, plain)
         factory._record_land(root, folder, "ship")
-        code, _, said = factory._sdlc(["ship", folder.name], root)
+        code, _, said = factory._sdlc(["ship", folder.name, *flags], root)
         if code:
             why = f"sdlc.py ship refused: {said.strip()[-500:]}"
             plain = SHIP_REFUSED.format(id=folder.name.split("-")[0])
@@ -1503,6 +1519,40 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
     out.update(head=factory._git(root, "rev-parse", "--short", "HEAD"), retired_nits=nits)
     out.update(state="committed", round=factory.land_round(folder) or None)
     return factory.emit(out)
+
+
+def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | None]:
+    """What the landing passes `sdlc.py ship` for the untracked files in worktree `root` outside
+    change `folder` and `STATE_FILES` (246 R7, R8): `--add` for each the newest build round's
+    snapshot names, which the reviewers and the gate saw. Any other, a stray, is why the landing
+    refuses, naming each, as a ship by hand does: left in the worktree it would stop the train at
+    its next step and at close anyway, and a file a person added by hand is staged first, when it
+    counts as a tracked edit the landing's yes was shown (`land_unreviewed()`). With such files and
+    no snapshot, why too. Each why comes with its plain line for the board. Read from `git
+    status`, so a rerun after a failed commit finds the build's files already staged."""
+    entries = _status_entries(root)
+    if entries is None:
+        return [], "git status failed in the change's worktree", STATUS_FAILED
+    own = (f"{folder.resolve().relative_to(root.resolve()).as_posix()}/",)
+    state = {f".sdlc/{name}" for name in STATE_FILES}
+    found = [p for xy, p in entries if xy == "??" and not p.startswith(own) and p not in state]
+    if not found:
+        return [], None, None
+    snap = factory.read_snapshot(folder, factory.build_round(folder))
+    if snap is None:
+        why = (
+            f"untracked outside the change's folder, with no snapshot of build round "
+            f"{factory.build_round(folder)} to say whether the build wrote them: "
+            + ", ".join(found)
+        )
+        return [], why, UNSNAPPED
+    if strays := [p for p in found if p not in snap]:
+        why = "untracked outside the change's folder, not in the build's snapshot: " + ", ".join(
+            strays
+        )
+        return [], why, UNSNAPPED
+    # Each path joined to its flag, so a name that starts with `-` is never read as an option.
+    return [f"--add={p}" for p in found], None, None
 
 
 def _land_commit(

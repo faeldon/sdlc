@@ -361,15 +361,16 @@ the commands their claims rest on, which `evidence_problems()` alone judges agai
 never the reply's own `exit:` lines; with no record it can trust, `read_evidence()`'s old rules
 apply (`is_read()`); a reply whose evidence fails, holding verdict or decision lines that disagree,
 none of them first (`opening()`, `preamble()`, `decision_preamble()`), a READY decision that leaves
-an open default it may not carry to the
-landing (`uncarried()`), or a `verified.md` the script can't read, is the one stop a run mends, once
-a round for each role, a landing round counting as its own (`agent --task mend` or
-`--task land-mend`, recorded in `runs/mended`). No agent but the builder runs `checks.md`
-(`test_no_agent_but_the_builder_runs_checks`). Only the current `decision.md` is ever a run's
-decision: an ESCALATE sent back for another build (`restart_state()`, `cmd_restart()`) is kept as
-`decision-<n>.md`, never written over, and its new run counts its rounds from the round its
-`build/round-<R>.restart.md` names. The eval and the review write only under `.sdlc/reports/`, and
-never the register.
+an open default it may not carry to the landing (`uncarried()`), an ESCALATE with no reason the
+script reads (`NO_REASON`, `unreasoned()`; a `- ESCALATED:` line in one pair of backticks is read
+unwrapped, `unwrapped()`, copied in `factory_records.py` and pinned), or a `verified.md` the
+script can't read, is the one stop a run mends, once a round for each role, a landing round counting
+as its own (`agent --task mend` or `--task land-mend`, recorded in `runs/mended`). No agent but the
+builder runs `checks.md` (`test_no_agent_but_the_builder_runs_checks`). Only the current
+`decision.md` is ever a run's decision: an ESCALATE sent back for another build (`restart_state()`,
+`cmd_restart()`) is kept as `decision-<n>.md`, never written over, and its new run counts its
+rounds from the round its `build/round-<R>.restart.md` names. The eval and the review write only
+under `.sdlc/reports/`, and never the register.
 
 ## Invariants the tests enforce
 

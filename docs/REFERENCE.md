@@ -944,8 +944,12 @@ asked as text.
 the nits its diff touches, the issues on its `closes:` line, its acceptance checks, its earlier
 findings and the context docs its diff could have made wrong, each part as `undone`,
 `nits --change`, `closes`, `checks`, `findings` and `context` give it, then `branches`, the files
-beside ship's skill those parts call for, which ship reads and no others. It writes nothing, and
-setup's read-only rules allow it, `nits` and `findings` too.
+beside ship's skill those parts call for, which ship reads and no others, and `untracked`, each
+untracked file outside the change's folder and `.sdlc/last-id`. `sdlc.py ship` stages the change's
+tracked edits and its own folder, but refuses while an untracked file outside them is named by
+neither `--add PATH` (commit it with the change) nor `--leave PATH` (keep it out), so a file a tool
+left behind never rides along unseen. `preflight` writes nothing, and setup's read-only rules
+allow it, `nits` and `findings` too.
 `preflight NNN --question` words ship's approval question from what its review decided
 (`--context`, `--nits`, and each issue on `closes:` once as `--closing N` or `--split N`), and
 refuses an issue left out. `preflight NNN --preview` prints what goes under the commit message in

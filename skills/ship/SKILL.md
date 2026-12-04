@@ -121,10 +121,10 @@ other: whether a branch applies is the script's call, never this skill's. A file
 sections belong to that step, where this skill names the file.
 
 **Check the working tree for unrelated work.** If the diff mixes something else in with this
-change, say so plainly and ask whether to commit them separately. Do not silently bundle them — a
-large unrelated diff hiding a real change is how review gets skipped. Each path the human chooses
-to commit separately is one Step 6 passes to `sdlc.py ship` as `--leave <path>`, since `ship`
-stages everything else the checkout has uncommitted.
+change, say so plainly and ask whether to commit them separately: never bundle them silently. Ask
+the same of each path in `preflight`'s `untracked`, an untracked file outside the change's folder
+that `ship` refuses until named. Step 6 passes `--add <path>` for each one the human keeps with
+the change, and `--leave <path>` for each path they choose to commit separately.
 
 ## Step 1 — Run the gate
 
@@ -429,8 +429,8 @@ nothing more: no `Co-Authored-By:` line naming an agent and no "Generated with" 
 harness's own guidance says. The host chose that at setup, and a `.claude/settings.local.json` can
 still turn the harness's lines back on.
 
-Then, with a `--leave <path>` for each path Step 0's approval set apart, and `--fixed F2,F4
---through F5` after a yes that fixed:
+Then, with a `--leave <path>` for each path Step 0 set apart, an `--add <path>` for each
+untracked one it kept, and `--fixed F2,F4 --through F5` after a yes that fixed:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py ship <NNN>   # stamps and stages
@@ -444,16 +444,16 @@ commit. "Nothing to sync" is fine. A failure never undoes the commit: report wha
 that `sdlc.py sync <NNN>` can be rerun; `/sdlc:close` renders the issue a last time anyway.
 
 `ship` stamps the folder shipped, says what close will retire (the seed `idea:` names, each bug
-`fixes:` names) and file from `entries.md`, and stages every path the checkout has uncommitted but
-the ones left out: the change's code, its folder (`entries.md` with it), the context docs it
-edited, and any `.sdlc/last-id` its `new` wrote (the counter, which reaches `main` this way). It prints each path it staged, and never commits. The
+`fixes:` names) and file from `entries.md`, and stages what the change owns but the paths left
+out: its tracked edits, the untracked files `--add` names, its folder (`entries.md` with it), the
+context docs it edited, and any `.sdlc/last-id` its `new` wrote (the counter, which reaches `main` this way). It prints each path it staged, and never commits. The
 commit message names `NNN-slug`, which is how the commit and its folder find each other.
 
 If `ship` refuses over an undone item, one was missed: give it the disposition the human approved.
 If there isn't one, stop and ask; never tick it to get past the refusal. The same goes for the
 impact: set the one approved, never one picked to get past it. Two seeds sharing the `idea:`'s
-title, or a left-out path that is already staged, is a refusal before anything is written: say
-which and stop.
+title, a left-out path already staged, or an untracked file neither flag names, is a refusal
+before anything is written: say which and stop, and ask about an untracked file as Step 0 does.
 
 **Read what was staged before committing.** Confirm everything Step 0 flagged as unrelated is still
 unstaged. A generated or ignored file in the staged list means the ignore file lost a rule: say

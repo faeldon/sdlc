@@ -1546,6 +1546,55 @@ def test_escalation_reasons_read_the_current_decision_alone(tmp_path) -> None:
     assert factory.escalation_reasons(folder) == []
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "`- ESCALATED: look: the `drafts` page reads oddly — at phone width`\n",
+        "- `ESCALATED: look: the `drafts` page reads oddly — at phone width`\n",
+    ],
+    ids=["whole-line", "after-bullet"],
+)
+def test_a_backticked_look_line_is_a_reason(tmp_path, capsys, line) -> None:
+    """246 R9: a reason line in one pair of backticks, round the whole line or what follows its
+    bullet, reads as the line unwrapped, the backticks inside it kept, and `decisions` files it;
+    a quoted example in prose is still no reason."""
+    root = _escalated_for(tmp_path, capsys, line, "> - ESCALATED: look: an example in prose\n")
+    folder = root / ".sdlc" / "work" / NAME
+    text = "the `drafts` page reads oddly — at phone width"
+    assert factory.escalation_reasons(folder) == [{"kind": "look", "text": text}]
+    assert _ledger_text(root) == f"# Decisions\n\n- [ ] D1 (approver round 1, look): {text}\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "`- ESCALATED: D2: logging is a policy call`\n",
+        "- `ESCALATED: D2: logging is a policy call`\n",
+    ],
+    ids=["whole-line", "after-bullet"],
+)
+def test_a_backticked_escalated_default_is_weighed(tmp_path, line) -> None:
+    """246 R10: `approver_weighing()` reads a backticked `- ESCALATED: D<n>:` line, in both wrapped
+    forms, with the OPTION and WHY lines under it; never as a gate or look reason."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _decision(
+        root,
+        line,
+        "  - OPTION: no — nothing to leak; harder to trace\n",
+        "  - WHY: the safer default\n",
+    )
+    escalated = factory.approver_weighing(folder)[1]
+    assert escalated == {
+        "D2": {
+            "why": "logging is a policy call",
+            "options": [{"option": "no", "notes": "nothing to leak; harder to trace"}],
+            "chose": "the safer default",
+        }
+    }, escalated
+    assert factory.escalation_reasons(folder) == []
+
+
 def test_a_look_reason_is_filed_once(tmp_path, capsys) -> None:
     """145 R3: a look reason becomes one `look` line, sourced by the newest round; a gate reason
     none; a rerun writes nothing."""

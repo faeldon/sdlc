@@ -2633,13 +2633,98 @@ def test_ship_stages_the_change_and_leaves_what_it_is_told_to(tmp_path: Path, ca
     (root / ".sdlc" / "last-id").write_text("1\n", encoding="utf-8")
     (root / "unrelated.txt").write_text("x\n", encoding="utf-8")
     head = _git(root, "rev-parse", "HEAD")
-    assert sdlc.cmd_ship(root, "001", ["unrelated.txt"]) == 0
+    assert sdlc.cmd_ship(root, "001", ["unrelated.txt"], add=["drafts.py", "with space.txt"]) == 0
     assert _staged(root) == [
         ".sdlc/last-id", ".sdlc/work/001-reopen-drafts/intent.md", "drafts.py",
         "with space.txt",
     ]  # fmt: skip
     assert "  staged with space.txt" in capsys.readouterr().out
     assert _git(root, "rev-parse", "HEAD") == head, "ship never commits"
+
+
+def test_ship_stages_an_untracked_file_only_when_added(tmp_path: Path, capsys) -> None:
+    """246 R1: the change's folder (its untracked `entries.md`) and `.sdlc/last-id` are staged
+    unasked; an untracked file outside them only when `--add` names it."""
+    root, d = _seeded(tmp_path, "Reopen drafts")
+    (root / "drafts.py").write_text("x = 1\n", encoding="utf-8")
+    (d / "entries.md").write_text("# 001-reopen-drafts — entries\n", encoding="utf-8")
+    (root / ".sdlc" / "last-id").write_text("1\n", encoding="utf-8")
+    assert sdlc.cmd_ship(root, "001", add=["drafts.py"]) == 0, capsys.readouterr().err
+    assert _staged(root) == [
+        ".sdlc/last-id", ".sdlc/work/001-reopen-drafts/entries.md",
+        ".sdlc/work/001-reopen-drafts/intent.md", "drafts.py",
+    ]  # fmt: skip
+
+
+def test_ship_refuses_an_untracked_file_nothing_claims_before_any_write(
+    tmp_path: Path, capsys
+) -> None:
+    """246 R2: an untracked path outside the change's own files that neither flag names refuses
+    before the first write, naming the path and both flags: the intent unstamped, nothing staged,
+    the ship marker kept."""
+    root, d = _seeded(tmp_path, "Reopen drafts")
+    (root / "drafts.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "tool.lock").write_text("pid\n", encoding="utf-8")
+    sdlc._write_ship_marker(root, d.name, "commit")
+    marker = sdlc._ship_marker_path(root, d.name)
+    assert marker is not None and marker.is_file()
+    before = (d / "intent.md").read_text(encoding="utf-8")
+    assert sdlc.cmd_ship(root, "001", add=["drafts.py"]) == 1
+    err = capsys.readouterr().err
+    assert "tool.lock" in err and "--add" in err and "--leave" in err, err
+    assert "drafts.py" not in err, "an added path is claimed"
+    assert (d / "intent.md").read_text(encoding="utf-8") == before
+    assert _staged(root) == [] and marker.is_file()
+    assert sdlc.cmd_ship(root, "001", ["tool.lock"], add=["drafts.py"]) == 0
+    assert "tool.lock" not in _staged(root) and "drafts.py" in _staged(root)
+
+
+@pytest.mark.parametrize("case", ["tracked", "folder", "misspelt", "directory", "left"])
+def test_an_added_path_that_is_not_an_unclaimed_untracked_file_refuses(
+    tmp_path: Path, capsys, case
+) -> None:
+    """246 R3: `--add` names only an untracked path outside the change's own files, and never
+    one `--leave` names too; anything else refuses before any write."""
+    root, d = _seeded(tmp_path, "Reopen drafts")
+    (root / "src").mkdir()
+    (root / "src" / "drafts.py").write_text("x = 1\n", encoding="utf-8")
+    (d / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    added = {
+        "tracked": "README.md", "folder": ".sdlc/work/001-reopen-drafts/notes.md",
+        "misspelt": "src/draft.py", "directory": "src", "left": "src/drafts.py",
+    }[case]  # fmt: skip
+    (root / "README.md").write_text("changed\n", encoding="utf-8")
+    leave = ["src/drafts.py"]
+    before = (d / "intent.md").read_text(encoding="utf-8")
+    assert sdlc.cmd_ship(root, "001", leave, add=[added]) == 1
+    assert f"--add {added}" in capsys.readouterr().err
+    assert (d / "intent.md").read_text(encoding="utf-8") == before
+    assert _staged(root) == []
+
+
+def test_ship_adds_named_paths_only(tmp_path: Path, monkeypatch) -> None:
+    """246 R4: every `git add` ship makes names its paths after `--`: never `-A`, `.` or a
+    directory."""
+    root, d = _seeded(tmp_path, "Reopen drafts")
+    (root / "src").mkdir()
+    (root / "src" / "drafts.py").write_text("x = 1\n", encoding="utf-8")
+    (d / "entries.md").write_text("# 001-reopen-drafts — entries\n", encoding="utf-8")
+    calls: list[tuple[str, ...]] = []
+    real = sdlc._git_err
+
+    def recording(tree, *args):
+        calls.append(args)
+        return real(tree, *args)
+
+    monkeypatch.setattr(sdlc, "_git_err", recording)
+    assert sdlc.cmd_ship(root, "001", add=["src/drafts.py"]) == 0
+    adds = [c for c in calls if c and c[0] == "add"]
+    assert adds, calls
+    for args in adds:
+        assert args[1] == "--", args
+        paths = args[2:]
+        assert not {"-A", "--all", "."} & set(paths), args
+        assert all((root / p).is_file() or not (root / p).exists() for p in paths), args
 
 
 def test_ship_stages_beside_a_deletion_already_staged(tmp_path: Path, capsys) -> None:
@@ -2653,7 +2738,7 @@ def test_ship_stages_beside_a_deletion_already_staged(tmp_path: Path, capsys) ->
     _git(root, "add", "half.txt")
     (root / "half.txt").write_text("z\n", encoding="utf-8")
     (root / "drafts.py").write_text("x = 1\n", encoding="utf-8")
-    assert sdlc.cmd_ship(root, "001") == 0
+    assert sdlc.cmd_ship(root, "001", add=["drafts.py"]) == 0
     assert _staged(root) == [
         ".sdlc/work/001-reopen-drafts/intent.md", "drafts.py", "gone.txt", "half.txt",
     ]  # fmt: skip

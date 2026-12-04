@@ -92,7 +92,7 @@ def _shipped(root: Path, slug: str, counter: bool = True) -> tuple[Path, Path]:
     if not counter:
         (tree / ".sdlc" / "last-id").unlink()
     (tree / f"{branch}.txt").write_text("the change\n", encoding="utf-8")
-    assert sdlc.cmd_ship(tree, branch.split("-")[0]) == 0
+    assert sdlc.cmd_ship(tree, branch.split("-")[0], add=[f"{branch}.txt"]) == 0
     _git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", f"ship {branch}")
     return tree, folder
 

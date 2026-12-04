@@ -1341,6 +1341,20 @@ def test_ship_s_skill_stays_under_its_budget() -> None:
     assert lines <= 483, f"ship's SKILL.md is {lines} lines"
 
 
+def test_ship_skill_names_untracked_and_add() -> None:
+    """246 R6: Step 0 asks about each path `preflight`'s `untracked` part names, and Step 6 turns
+    the answers into `--add` and `--leave`; no sentence still says ship stages everything the
+    checkout has uncommitted."""
+    text = " ".join(BY_ID["sdlc:ship"].read_text(encoding="utf-8").split())
+    step0 = text.split("## Step 0", 1)[1].split("## Step 1", 1)[0]
+    assert "`untracked`" in step0 and "--add <path>" in step0, step0[-800:]
+    step6 = text.split("## Step 6", 1)[1].split("## Step 7", 1)[0]
+    assert "--add <path>" in step6 and "--leave <path>" in step6
+    for said in ("stages everything else the checkout has uncommitted",
+                 "stages every path the checkout has uncommitted"):  # fmt: skip
+        assert said not in text, said
+
+
 def test_the_rule_matcher_can_fail() -> None:
     rule = _rule_regex("Bash(git diff *)")
     assert rule.match("git diff") and rule.match("git diff --stat HEAD")

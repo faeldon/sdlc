@@ -30,5 +30,5 @@ When the spec names no path to run, or the person declines a command's prompt, t
 
 **What the path left behind.** Compare the two `git status --short` lists. Name each path the
 second shows that the first didn't, in the evidence and here. Propose removing it, or setting it
-apart: Step 6 passes a path set apart to `sdlc.py ship` as `--leave <path>`. Nothing the check wrote
-is committed unasked.
+apart: Step 6 passes a path set apart to `sdlc.py ship` as `--leave <path>`, and one the person
+keeps as `--add <path>`. Nothing the check wrote is committed unasked.

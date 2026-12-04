@@ -83,7 +83,7 @@ def _entry(entry_id: str, title: str, tag: str = "idea") -> str:
 
 def _ship(root: Path, tree: Path, folder: Path, capsys=None) -> None:
     (tree / f"{folder.name}.txt").write_text("the change\n", encoding="utf-8")
-    assert sdlc.cmd_ship(tree, folder.name[:3]) == 0
+    assert sdlc.cmd_ship(tree, folder.name[:3], add=[f"{folder.name}.txt"]) == 0
     _git(tree, "commit", "-q", "-m", f"ship {folder.name}")
 
 

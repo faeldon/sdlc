@@ -1,0 +1,4 @@
+- KEPT: docs: C1: AGENTS.md "The factory" paragraph: the list of stops a run mends omits `NO_REASON`, an ESCALATE with no reason the script reads, and the reply reader's unwrapping of a one-pair backtick `- ESCALATED:` line (`unwrapped()`)
+
+## Notes
+I ran nothing. I read the diff. It adds `NO_REASON` and a `mend.md` `reason` part, and it routes `_task_prompt` to that part when `NO_REASON` is in the state's problems. So the mended-stops list in AGENTS.md is now incomplete. The `untouched` flag doesn't apply, because the staleness comes from this change's own diff, not from older code. The diff also adds `unwrapped()` in `factory.py` and a copy in `factory_records.py`, with a pinning test. I did not check whether AGENTS.md should name `unwrapped()` or only point to `factory.py`. Either option the change gives is acceptable.

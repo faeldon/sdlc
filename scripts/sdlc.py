@@ -4297,15 +4297,19 @@ def cmd_ship(
     leave: list[str] | tuple[str, ...] = (),
     fixed: list[str] | tuple[str, ...] = (),
     through: str | None = None,
+    add: list[str] | tuple[str, ...] = (),
 ) -> int:
-    """Stamp a change shipped and stage everything its checkout has uncommitted but `leave`, for
-    /sdlc:ship to commit. The register is never edited here: close retires the seeds and bugs the
-    change names and files what its `entries.md` holds (`register_plan()`), so ship refuses an
-    uncommitted edit to it and says what close will do. Runs after
-    ship's WAIT; every refusal comes before the first write, and a rerun is harmless. Never
-    commits. After a yes to `Fix …, then commit`, `fixed` names the findings the yes approved
-    fixing and `through` the highest id the question was asked over: it refuses unless each of
-    them reads `fixed` and the rerun review raised nothing new, so a surprise asks again."""
+    """Stamp a change shipped and stage what it owns, for /sdlc:ship to commit: every tracked path
+    its checkout has uncommitted, every path under its folder and each `STATE_FILES` path, untracked
+    ones included, and each untracked path `add` names, but never one `leave` names. Any other
+    untracked path (`_own_untracked()`'s unclaimed) refuses until `add` or `leave` names it (246).
+    The register is never edited here: close retires the seeds and bugs the change names and files
+    what its `entries.md` holds (`register_plan()`), so ship refuses an uncommitted edit to it and
+    says what close will do. Runs after ship's WAIT; every refusal comes before the first write,
+    and a rerun is harmless. Never commits. After a yes to `Fix …, then commit`, `fixed` names the
+    findings the yes approved fixing and `through` the highest id the question was asked over: it
+    refuses unless each of them reads `fixed` and the rerun review raised nothing new, so a
+    surprise asks again."""
     path = _one_change(root, ident)
     if path is None:
         return 1
@@ -4461,6 +4465,31 @@ def cmd_ship(
             file=sys.stderr,
         )
         return 1
+    # An untracked file outside the change's own is committed only when named: a stray a tool
+    # wrote never rides along unseen (246).
+    unclaimed = _own_untracked(tree, path)[1]
+    wrong = [p for p in add if p not in unclaimed or p in leave]
+    if wrong:
+        print(
+            "".join(
+                f"⚠  --add {p}: not an untracked file outside the change's folder, or named by "
+                "--leave too\n"
+                for p in wrong
+            )  # fmt: skip
+            + "   --add names only an untracked file `git status --porcelain` lists, from the "
+            "checkout's root, that the change's folder doesn't hold. Not stamping.",
+            file=sys.stderr,
+        )
+        return 1
+    unnamed = [p for p in unclaimed if p not in add and p not in leave]
+    if unnamed:
+        print(
+            f"⚠  untracked outside the change's folder: {', '.join(unnamed)}. Name each with "
+            "--add PATH to commit it with the change, or --leave PATH to keep it out, and "
+            "re-run. Not stamping.",
+            file=sys.stderr,
+        )
+        return 1
 
     stamp = date.today().isoformat()
     stamped, unplaced = stamp_shipped(intent.read_text(encoding="utf-8"), stamp)
@@ -4498,7 +4527,7 @@ def cmd_ship(
             f"  close files {len(held['ids'])} entr{'y' if len(held['ids']) == 1 else 'ies'} and "
             f"retires {len(held['retire'])} nit(s) from {_shown(path, root)}/{ENTRIES}"
         )
-    paths, err = _stage_change(tree, leave)
+    paths, err = _stage_change(tree, path, leave, add)
     if err:
         print(f"⚠  git add failed: {err}. Fix it and re-run ship.", file=sys.stderr)
         return 1
@@ -4518,6 +4547,10 @@ def cmd_ship(
         help="a path not to stage, to commit apart; repeatable",
     ),
     arg(
+        "--add", action="append", default=[], metavar="PATH",
+        help="an untracked file outside the change's folder to stage with it; repeatable",
+    ),
+    arg(
         "--fixed",
         metavar="IDS",
         help="the findings a yes approved fixing, `F2,F4`: each must read fixed",
@@ -4526,7 +4559,7 @@ def cmd_ship(
 )  # fmt: skip
 def cli_ship(root: Path, home: Path, args) -> int:
     fixed = [f.strip() for f in (args.fixed or "").split(",") if f.strip()]
-    return cmd_ship(root, args.id, args.leave, fixed, args.through)
+    return cmd_ship(root, args.id, args.leave, fixed, args.through, args.add)
 
 
 def _seed_title(text: str) -> str:
@@ -4646,14 +4679,37 @@ def held_entries(text: str) -> dict:
     return out
 
 
-def _stage_change(tree: Path, leave: list[str] | tuple[str, ...]) -> tuple[list[str], str | None]:
-    """Stage every path the checkout has uncommitted, untracked ones included, but `leave`, and
-    never by `-A`: the paths are named after `--`. Nothing outside git. A path already staged as
-    it is in the tree is listed but not added: git refuses a staged deletion's path."""
-    entries = [(xy, p) for xy, p in _status_entries(tree) if p not in leave]
-    add = [p for xy, p in entries if xy[1] != " "]
+def _stage_change(
+    tree: Path,
+    path: Path,
+    leave: list[str] | tuple[str, ...],
+    add: list[str] | tuple[str, ...] = (),
+) -> tuple[list[str], str | None]:
+    """Stage what change `path` owns in its checkout `tree`, but `leave`: every tracked path with
+    uncommitted edits, its own untracked files (`_own_untracked()`) and the untracked paths `add`
+    names; never by `-A`: the paths are named after `--`. Nothing outside git. A path already
+    staged as it is in the tree is listed but not added: git refuses a staged deletion's path."""
+    own = set(_own_untracked(tree, path)[0]) | set(add)
+    entries = [
+        (xy, p) for xy, p in _status_entries(tree)
+        if p not in leave and (xy != "??" or p in own)
+    ]  # fmt: skip
+    staging = [p for xy, p in entries if xy[1] != " "]
     paths = [p for _, p in entries]
-    return paths, (_git_err(tree, "add", "--", *add) if add else None)
+    return paths, (_git_err(tree, "add", "--", *staging) if staging else None)
+
+
+def _own_untracked(tree: Path, path: Path) -> tuple[list[str], list[str]]:
+    """The untracked paths in checkout `tree`, as `git status --porcelain -z` names them and in its
+    order, split in two: the change's own, under its folder `path` or a `STATE_FILES` path its
+    `new` wrote, and the rest, unclaimed, which nothing in the change says it wrote (246)."""
+    folder = path.resolve().relative_to(tree.resolve()).as_posix() + "/"
+    state = {f"{HOST_DIR}/{name}" for name in STATE_FILES}
+    own, unclaimed = [], []
+    for xy, p in _status_entries(tree):
+        if xy == "??":
+            (own if p.startswith(folder) or p in state else unclaimed).append(p)
+    return own, unclaimed
 
 
 # A dropped change says why under this heading of its intent, and its frontmatter's `dropped_at:`
@@ -8560,10 +8616,12 @@ def cmd_preflight(root: Path, ident: str) -> int:
     items, the nits its diff touches, the issues it would close, its acceptance checks, the
     findings an earlier run of its review left, the sensitive and irreversible paths it touches,
     and the context docs its diff could have made wrong, each part as its own command gives it,
-    then `branches`, the files beside ship's skill that these call for, and `ci`, CI on the base
-    branch's tip (`base_ci()`, with `CI_FRESH`, so a landing's preflights share one call), which
-    never adds a problem. Writes no artifact, only the CI cache in the git common dir, so it is
-    allowed without a prompt. Exits 1 when a part reports problems, after printing every part."""
+    then `branches`, the files beside ship's skill that these call for, `untracked`, the untracked
+    paths outside the change's own files (`_own_untracked()`), for Step 0 to ask about, and `ci`,
+    CI on the base branch's tip (`base_ci()`, with `CI_FRESH`, so a landing's preflights share one
+    call); neither of the last two ever adds a problem. Writes no artifact, only the CI cache in
+    the git common dir, so it is allowed without a prompt. Exits 1 when a part reports problems,
+    after printing every part."""
     path = _one_change(root, ident)
     if path is None:
         return 1
@@ -8585,6 +8643,9 @@ def cmd_preflight(root: Path, ident: str) -> int:
     parts["passes"] = _passes_report(root, path, parts["risk"])
     parts["branches"] = ship_branches(parts, path)
     problems = [f"{name}: no merge base with {trunk!r}" for name, p in parts.items() if p is None]
+    # After the problems: an untracked file is a question for Step 0, never a refusal here.
+    tree = Path(_git(path, "rev-parse", "--show-toplevel") or checkout)
+    parts["untracked"] = _own_untracked(tree, path)[1]
     parts["ci"] = base_ci(home, cfg, CI_FRESH)  # after the problems: a red base never refuses
     for name in ("nits", "checks", "findings"):
         problems += [f"{name}: {p}" for p in (parts[name] or {}).get("problems") or []]

@@ -381,7 +381,8 @@ def test_a_refused_step_lands_nothing_of_that_change(tmp_path, capsys) -> None:
     register = tree / ".sdlc" / "work" / "inbox.md"
     register.write_bytes(REGISTER.encode("utf-8"))
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert code == 1 and "sdlc.py ship refused" in out["refusals"][0], out
+    # An untracked register is refused before ship runs (246), a tracked one by ship itself.
+    assert code == 1 and out["state"] == "refused", out
     assert register.read_bytes() == REGISTER.encode("utf-8"), "the register as it was"
 
 
@@ -410,6 +411,15 @@ CHECKS = "# Checks\n\n> Acceptance checks.\n\n## It runs\n\n```sh\ntrue\n```\n"
 
 def _folder(tree: Path) -> Path:
     return tree / ".sdlc" / "work" / tree.name
+
+
+def _resnap(tree: Path) -> None:
+    """Build round 1's snapshot taken again, as the build left the tree: the files it wrote are
+    the ones the landing adds (246)."""
+    hashes = factory._tree_hashes(tree, "main")
+    factory.snapshot_path(_folder(tree), 1).write_text(
+        "".join(f"{digest}  {p}\n" for p, digest in hashes.items()), encoding="utf-8"
+    )
 
 
 def _held(tree: Path) -> Path:
@@ -1001,6 +1011,93 @@ def test_a_landing_whose_commit_failed_commits_on_rerun(tmp_path, capsys) -> Non
     assert _git(tree, "show", "HEAD:.sdlc/work/inbox.md") == REGISTER.rstrip("\n"), "134 R1"
     held = _git(tree, "show", f"HEAD:.sdlc/work/{tree.name}/entries.md")
     assert f"Retire 2026-11-17-11: taken in by {tree.name}" in held
+
+
+def _ship_calls(monkeypatch) -> list[list[str]]:
+    """Every `sdlc.py ship` argument list the landing passes, recorded as it runs."""
+    calls: list[list[str]] = []
+    real = factory._sdlc
+
+    def recording(args, cwd):
+        if args[:1] == ["ship"]:
+            calls.append(list(args))
+        return real(args, cwd)
+
+    monkeypatch.setattr(factory, "_sdlc", recording)
+    return calls
+
+
+def _flags(args: list[str], flag: str) -> list[str]:
+    """The paths `args` passes `flag`, each joined to it as `--flag=PATH`."""
+    return [a.removeprefix(f"{flag}=") for a in args if a.startswith(f"{flag}=")]
+
+
+@needs_uv
+def test_land_commits_the_builds_new_file_and_refuses_a_stray(tmp_path, capsys, monkeypatch):
+    """246 R7: the build's new file, in its newest round's snapshot, is added; a file written after
+    the snapshot refuses the ship step, a person's landing included, named, with nothing staged or
+    stamped (revised at ship, F8: left out, it would stop the train at its next step and at close).
+    R8: a rerun after a failed commit passes the same flags, and commits what the first run would
+    have."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "strays", "strays' one")
+    folder = _folder(tree)
+    (tree / "drafts.py").write_text("x = 1\n", encoding="utf-8")
+    _resnap(tree)
+    (tree / "tool.lock").write_text("pid\n", encoding="utf-8")
+    calls = _ship_calls(monkeypatch)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    assert "tool.lock" in out["refusals"][0] and "drafts.py" not in out["refusals"][0], out
+    assert calls == [] and _git(tree, "diff", "--cached", "--name-only") == ""
+    assert "stage: test" in (folder / "intent.md").read_text(encoding="utf-8")
+    (tree / "tool.lock").unlink()
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    first, rerun = calls
+    assert (_flags(first, "--add"), _flags(first, "--leave")) == (["drafts.py"], [])
+    # The first run staged drafts.py, so the rerun's ship stages it as a tracked edit.
+    assert _flags(rerun, "--add") == [] and _flags(rerun, "--leave") == [], rerun
+    committed = _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "drafts.py" in committed, committed
+    assert _git(tree, "status", "--porcelain") == ""
+
+
+@needs_uv
+def test_land_adds_a_build_file_whose_name_needs_quoting(tmp_path, capsys) -> None:
+    """246, F9 at ship: the snapshot is read with `-z`, so a new file whose name git would quote
+    (non-ASCII, or starting with `-`) matches `git status -z`'s raw name and is added, joined to
+    its flag (`--add=PATH`), never refused as a stray nor read as an option."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "quoted", "quoted's one")
+    for name in ("naïve.py", "-x.py"):
+        (tree / name).write_text("x = 1\n", encoding="utf-8")
+    _resnap(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    committed = _git(tree, "-c", "core.quotePath=off", "show", "--name-only", "--format=", "HEAD")
+    assert {"naïve.py", "-x.py"} <= set(committed.splitlines()), committed
+
+
+@needs_uv
+def test_land_without_a_snapshot_refuses_an_untracked_path(tmp_path, capsys) -> None:
+    """246 R8: an untracked path outside the change's own files, with no snapshot of the newest
+    build round to say whether the build wrote it, refuses the ship step, naming the path:
+    nothing staged, nothing stamped."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "unsnapped", "unsnapped's one")
+    folder = _folder(tree)
+    factory.snapshot_path(folder, 1).unlink()
+    (tree / "tool.lock").write_text("pid\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    assert "tool.lock" in out["refusals"][0] and "snapshot" in out["refusals"][0], out
+    assert _git(tree, "diff", "--cached", "--name-only") == ""
+    assert "stage: test" in (folder / "intent.md").read_text(encoding="utf-8")
 
 
 REGISTER = """# Ideas
@@ -2246,6 +2343,8 @@ def test_a_batch_with_checks_a_note_and_an_irreversible_path_lands_through_facto
     (deployed / "deploy" / "run.sh").write_text("echo hi\n", encoding="utf-8")
     with (_folder(deployed) / "decision.md").open("a", encoding="utf-8") as f:
         f.write("- RECOVER: deploy/: fix forward: a release without deploy/run.sh\n")
+    for tree in (checked, deployed):
+        _resnap(tree)
 
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     assert [c["change"] for c in batch["batch"]] == [checked.name, deployed.name]
@@ -2843,6 +2942,8 @@ def test_a_hand_edit_after_the_approver_is_a_signal_and_recorded(tmp_path, capsy
     )
     (tree / "README.md").write_text("edited's one, by hand\ntwo\nthree\n", encoding="utf-8")
     (tree / "added.txt").write_text("by hand\n", encoding="utf-8")
+    # 246: a file added by hand is staged first; an untracked one the landing refuses as a stray.
+    _git(tree, "add", "--", "added.txt")
     assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md", "added.txt"]
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     said = "changed since its last review: README.md, added.txt"
@@ -2853,6 +2954,8 @@ def test_a_hand_edit_after_the_approver_is_a_signal_and_recorded(tmp_path, capsy
     assert (code, out["state"]) == (0, "committed"), out
     body = _git(tree, "log", "-1", "--format=%B")
     assert "Changed since its last review: README.md, added.txt\n" in body, body
+    # 246: the file added by hand, staged, is committed, as its body says.
+    assert "added.txt" in _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
     assert metrics.parse_trailers(body)["landed"] == {"by": "person", "unreviewed": 2}
 
     factory.snapshot_path(folder, 1).unlink()
@@ -3421,6 +3524,7 @@ def test_the_entries_factory_holds_are_the_ones_close_files(tmp_path, capsys) ->
     which the factory's copies match; and close files every entry and retires the nit."""
     assert factory.landing.ENTRIES == sdlc.ENTRIES
     assert factory.landing.RETIRE_RE.pattern == sdlc.RETIRE_LINE_RE.pattern
+    assert factory.landing.STATE_FILES == sdlc.STATE_FILES, "246: what `new` writes is the change's"
     root, tree = _landed_holding(tmp_path, capsys)
     folder = _folder(tree)
     held = sdlc.held_entries((folder / factory.landing.ENTRIES).read_text(encoding="utf-8"))

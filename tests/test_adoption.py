@@ -76,7 +76,7 @@ def _land(root: Path, number: str, slug: str, rel: str) -> None:
         encoding="utf-8",
     )
     (tree / f"{slug}.txt").write_text("the change itself\n", encoding="utf-8")
-    assert _run(tree, "ship", number).returncode == 0
+    assert _run(tree, "ship", number, "--add", f"{slug}.txt").returncode == 0
     _git(tree, "commit", "-q", "-m", f"ship {number}")
     closed = _run(root, "close", number)
     assert closed.returncode == 0, closed.stdout + closed.stderr
@@ -220,7 +220,7 @@ def test_a_bare_repo_runs_a_change_from_new_to_close(tmp_path: Path, trunk: str)
     asked = _run(tree, "preflight", "001", "--question")
     assert asked.returncode == 0 and asked.stdout.startswith("Commit this"), asked.stderr
 
-    shipped = _run(tree, "ship", "001")
+    shipped = _run(tree, "ship", "001", "--add", "feature.txt")
     assert shipped.returncode == 0, shipped.stderr
     # One commit carries the code, the change's folder and the counter `new` wrote beside it,
     # every one of them staged by `ship` itself.
@@ -322,7 +322,7 @@ def test_a_bare_repo_files_a_bug_and_closes_the_change_that_fixes_it(tmp_path: P
     assert vet.returncode == 0, vet.stdout + vet.stderr
     assert "■ Bugs" not in _run(tree, "status").stdout, "a bug being fixed isn't counted open"
 
-    shipped = _run(tree, "ship", "001")
+    shipped = _run(tree, "ship", "001", "--add", "report.txt")
     assert shipped.returncode == 0, shipped.stderr
     assert f"close retires bug {bug_id}" in shipped.stdout
     assert ".sdlc/work/inbox.md" not in _git(tree, "diff", "--cached", "--name-only").splitlines()
@@ -612,7 +612,10 @@ def test_the_plugins_own_close_runs_mains_code_then_the_merged_code(tmp_path: Pa
         )
         edit(tree)
         number = tree.name.split("-")[0]
-        shipped = _by(script, tree, "ship", number)
+        # Each new file the edit wrote is the change's own, so ship is told to add it (246).
+        new = _git(tree, "ls-files", "--others", "--exclude-standard").splitlines()
+        adds = [a for p in new if not p.startswith(".sdlc/") for a in ("--add", p)]
+        shipped = _by(script, tree, "ship", number, *adds)
         assert shipped.returncode == 0, shipped.stderr
         # A change that edits scripts/ ships on its own code; one that doesn't, on main's.
         edits_scripts = bool(_git(tree, "status", "--porcelain", "--", "scripts"))

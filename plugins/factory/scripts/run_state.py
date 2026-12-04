@@ -5,8 +5,9 @@ What lives here is `loop_state()`, the one reading of a build run that `verdicts
 what earlier rounds settled (`settled()`), the untouched changes (`_untouched()`), the cheap nits a
 rework is handed (`cheap_nits()`), what a rework changed (`reworked()`), whether the approver's
 reply disagrees with itself (`decision_preamble()`), the open defaults a READY may not carry to
-the landing (`uncarried()`) and the gate as it stands (`_gate_state()`,
-`read_gate()`) and the park in front of it (`_park_state()`). It decides from the rounds alone,
+the landing (`uncarried()`), an ESCALATE with no reason the script reads (`unreasoned()`), and
+the gate as it stands (`_gate_state()`, `read_gate()`) and the park in front of it
+(`_park_state()`). It decides from the rounds alone,
 reading no state file but `runs/mended` and the vouched `runs/parked.md`, and the clock only for a
 park, as `now`, which its caller may give (222 R7); it writes nothing, and runs no process but the
 `git` calls `factory._git` makes for it: never `claude`, never a host's command.
@@ -117,6 +118,21 @@ def uncarried(
     return found
 
 
+def unreasoned(folder: Path, ledger: list[dict], decision: str | None) -> list[str]:
+    """`[factory.NO_REASON]` when the decision is ESCALATE and gives no reason the script reads
+    (246 R12): no open blocking or default line in the ledger, no escalated default
+    (`approver_weighing()`), no `gate` or `look` reason (`escalation_reasons()`), and no
+    `RECONSIDER` section; else []."""
+    if decision != "ESCALATE":
+        return []
+    if any(d["open"] and d["kind"] in ("blocking", "default") for d in ledger):
+        return []
+    if factory.approver_weighing(folder)[1] or factory.escalation_reasons(folder):
+        return []
+    lines = (folder / "decision.md").read_text(encoding="utf-8").splitlines()
+    return [] if factory.RECONSIDER in [line.strip() for line in lines] else [factory.NO_REASON]
+
+
 def loop_state(
     root: Path, ident: str, head: str | None, now: datetime | None = None
 ) -> tuple[dict, str | None]:
@@ -224,6 +240,11 @@ def loop_state(
     if carried:
         problems += carried
         mendable.setdefault("approver", []).extend(carried)
+    # An ESCALATE with nothing the script reads for the person to decide: the approver's to give
+    # again, each reason on its own line.
+    if reasonless := unreasoned(folder, ledger, decision):
+        problems += reasonless
+        mendable.setdefault("approver", []).extend(reasonless)
     # Each role is mended once a round: one already mended (`runs/mended`) is a stop like any other.
     done = factory.mended(folder)
     rnd = last["round"] if last else 0

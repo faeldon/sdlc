@@ -205,9 +205,10 @@ commands, and only one loop runs at a time (the run lock). The steps:
   `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by:` lines (its `filed_nits`, ids from the
   same `next-entry` call; one already filed for the change is never filed twice), and ticks each
   assumed decision confirmed. Then it sets the approver's impact, runs `sdlc.py ship` (stamped
-  shipped, every path staged), adds a `Retire` line to `entries.md` for each open nit on a
-  `Nits taken in:` line in its intent's Approach or spec's Requirements (its `retired_nits`; an
-  id anywhere else retires nothing), and commits with the change's composed message
+  shipped, the change's files staged; an untracked file the newest build round's snapshot doesn't
+  name, or any with no snapshot, refuses, naming it, as a ship by hand does), adds a `Retire`
+  line to `entries.md` for each open nit on a `Nits taken in:` line in its intent's Approach or
+  spec's Requirements (its `retired_nits`; an id anywhere else retires nothing), and commits with the change's composed message
   (`Retired nits:`, `Carried forward:`, `Dropped:` and `How to recover:` in it, as ship's). The
   change's branch never edits the register: close files what `entries.md` holds, and retires the
   seed, the bugs and the nits, in its `Close` commit.

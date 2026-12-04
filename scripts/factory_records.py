@@ -67,6 +67,9 @@ LEDGER_RE = re.compile(r"^- \[( |x)\] (D\d+) \(([^,)]+), (blocking|default|look)
 # but `D<n>` a look), and the source `decisions` files a look line under; with the factory's
 # `newest_round()`, what tells a current look line from history.
 REASON_RE = re.compile(r"^\s*- ESCALATED:\s*([^\s:]+):\s*(.+?)\s*$")
+# A reason line in one pair of backticks, read as the line unwrapped (246): `factory.py`'s
+# `WRAPPED_RE`, pinned by a test.
+WRAPPED_RE = re.compile(r"^(\s*)(?:`(- .*)`|(- )`(.*)`)\s*$")
 REASON_KINDS = ("gate", "look")
 LOOK_SOURCE_RE = re.compile(r"^approver round (\d+)$")
 DECIDED = " → decided: "
@@ -427,12 +430,21 @@ def newest_round(folder: Path) -> int:
     return max([built, *reviewed])
 
 
+def unwrapped(line: str) -> str:
+    """`line` with the one pair of backticks `WRAPPED_RE` finds taken off, as `factory.py`'s
+    `unwrapped()` does (a test pins the two); else `line` as it is."""
+    m = WRAPPED_RE.match(line)
+    if not m:
+        return line
+    return m.group(1) + (m.group(2) if m.group(2) is not None else m.group(3) + m.group(4))
+
+
 def reasons(lines: list[str]) -> list[dict]:
     """A decision's `gate` and `look` reasons, as `factory.py`'s `escalation_reasons()` reads them
     (a test pins the two): each `{"kind", "text"}`, in order."""
     found = []
     for line in lines:
-        m = REASON_RE.match(line)
+        m = REASON_RE.match(unwrapped(line))
         if not m or re.fullmatch(r"D\d+", m.group(1)):
             continue
         word, text = m.group(1), m.group(2)

@@ -521,6 +521,8 @@ RECORD_NAMES = {
     "ROLE_RE", "mending",
     # 240: what a run left about its spec.
     "REVISION_RE", "RESTART_RE", "reconsider_section", "spec_counts",
+    # 246: a reason line in backticks.
+    "WRAPPED_RE", "unwrapped",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.

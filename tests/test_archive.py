@@ -82,6 +82,14 @@ def _open(root: Path, slug: str = "thing") -> Path:
     return next((root / ".claude" / "worktrees").glob(f"*-{slug}/.sdlc/work/*-{slug}"))
 
 
+def _ship_all(root: Path, ident: str) -> int:
+    """`sdlc.cmd_ship()` with every untracked file outside the change's folder named by `--add`
+    (246): these tests are about close, and each such file is the change's own."""
+    folder = sdlc._one_change(root, ident)
+    tree = Path(sdlc._git(folder, "rev-parse", "--show-toplevel"))
+    return sdlc.cmd_ship(root, ident, add=sdlc._own_untracked(tree, folder)[1])
+
+
 def _shipped(
     root: Path, slug: str = "thing", extra: dict[str, str] | None = None, origin: str = ""
 ) -> str:
@@ -95,7 +103,7 @@ def _shipped(
         _with_origin(root, slug, origin)
     for name, text in (extra or {}).items():
         (folder / name).write_text(text, encoding="utf-8")
-    assert sdlc.cmd_ship(root, folder.name.split("-")[0]) == 0
+    assert _ship_all(root, folder.name.split("-")[0]) == 0
     tree = sdlc.checkout_of(folder)
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", f"ship {folder.name}")
@@ -315,7 +323,7 @@ def _landing(root: Path, files: dict[str, str]) -> str:
     for path, text in files.items():
         (tree / path).parent.mkdir(parents=True, exist_ok=True)
         (tree / path).write_text(text, encoding="utf-8")
-    assert sdlc.cmd_ship(root, folder.name.split("-")[0]) == 0
+    assert _ship_all(root, folder.name.split("-")[0]) == 0
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", f"ship {folder.name}")
     return folder.name
@@ -775,7 +783,7 @@ def _factory_shipped(root: Path, files: dict[str, str] = FACTORY_FILES) -> str:
     (tree / "lib.py").write_text("x = 1\n" * 7)
     (tree / "tests").mkdir(exist_ok=True)
     (tree / "tests" / "test_lib.py").write_text("y = 1\n" * 3)
-    assert sdlc.cmd_ship(root, folder.name.split("-")[0]) == 0
+    assert _ship_all(root, folder.name.split("-")[0]) == 0
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", f"ship {folder.name}")
     return folder.name
@@ -1614,7 +1622,7 @@ def test_a_field_github_refuses_is_skipped_and_the_rest_land(
     assert any(s.startswith("project:") and "scopes" in s for s in out["skipped"]), out
 
     _set(folder, "impact:\n", "impact: none\n")
-    assert sdlc.cmd_ship(root, "001") == 0
+    assert _ship_all(root, "001") == 0
     tree = sdlc.checkout_of(folder)
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", "ship 001-thing")
@@ -1758,7 +1766,7 @@ def _shipped_closing(root: Path, closes: str) -> str:
     folder = _open(root)
     _set(folder, "impact:\n", "impact: none\n")
     _set(folder, "depends_on:\n", f"depends_on:\ncloses: [{closes}]\n")
-    assert sdlc.cmd_ship(root, "001") == 0
+    assert _ship_all(root, "001") == 0
     tree = sdlc.checkout_of(folder)
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", "ship 001-thing")
@@ -2031,7 +2039,7 @@ def test_a_full_pass_leaves_an_issue_an_unpushed_commit_closes(tmp_path, gh, cap
     code, out = _sync(root, capsys, "001")
     assert code == 0 and {"name": "triaged"} in _issue(gh, 50)["labels"], out
     _set(folder, "impact:\n", "impact: none\n")
-    assert sdlc.cmd_ship(root, "001") == 0
+    assert _ship_all(root, "001") == 0
     tree = sdlc.checkout_of(folder)
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", "ship 001-thing")
@@ -2062,7 +2070,7 @@ def test_intake_says_a_dangling_issue_an_unpushed_commit_closes_waits_on_the_pus
     code, out = _sync(root, capsys, "001")
     assert code == 0 and {"name": "triaged"} in _issue(gh, 50)["labels"], out
     _set(folder, "impact:\n", "impact: none\n")
-    assert sdlc.cmd_ship(root, "001") == 0
+    assert _ship_all(root, "001") == 0
     tree = sdlc.checkout_of(folder)
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", "ship 001-thing")
@@ -2227,7 +2235,7 @@ def test_a_seed_split_off_at_ship_is_told_where_it_stays_at_close(tmp_path, gh, 
         encoding="utf-8",
     )
     _set(folder, "impact:\n", "impact: none\n")
-    assert sdlc.cmd_ship(root, "001") == 0
+    assert _ship_all(root, "001") == 0
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", "ship 001-thing")
     code, out = _close(root, capsys, "001")
@@ -2329,7 +2337,7 @@ def test_a_first_commit_without_the_folder_reaches_and_counts(
     _git(tree, "commit", "-q", "-m", "a first step, without the folder")
     intent = folder / "intent.md"
     intent.write_text(intent.read_text().replace("impact:\n", "impact: none\n", 1))
-    assert sdlc.cmd_ship(root, folder.name.split("-")[0]) == 0
+    assert _ship_all(root, folder.name.split("-")[0]) == 0
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", f"ship {folder.name}")
     code, out = _close(root, capsys, "001", check=True)
@@ -2400,7 +2408,7 @@ def _lead_shipped(root: Path, monkeypatch, opened: str | None, files: dict | Non
         (folder / name).write_text(text, encoding="utf-8")
     intent = folder / "intent.md"
     intent.write_text(intent.read_text().replace("impact:\n", "impact: none\n", 1))
-    assert sdlc.cmd_ship(root, folder.name.split("-")[0]) == 0
+    assert _ship_all(root, folder.name.split("-")[0]) == 0
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", f"ship {folder.name}")
     monkeypatch.delenv("GIT_AUTHOR_DATE")
@@ -2850,7 +2858,7 @@ def _tier2_shipped(root: Path, files: dict[str, str] | None = None) -> str:
     for rel, body in {"spec.md": SPEC, "plan.md": PLAN, **(files or {})}.items():
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
         (folder / rel).write_text(body, encoding="utf-8")
-    assert sdlc.cmd_ship(root, folder.name.split("-")[0]) == 0
+    assert _ship_all(root, folder.name.split("-")[0]) == 0
     tree = sdlc.checkout_of(folder)
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", f"ship {folder.name}")

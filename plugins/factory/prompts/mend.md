@@ -21,6 +21,10 @@ Your reply holds DECISION: lines that disagree, so the script can't read your de
 
 Your decision is READY, but it rests on open defaults it may not carry to the landing: ${problems}. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it: ESCALATE, or give each default named a line it may give, `- SETTLED: D<n>: <the reason>` when the spec, the code or a round answers it, or `- CONFIRM: D<n>: <what the build assumed, and why the person's yes at the landing is enough>` only on a change that touches no sensitive path and closes no issue.
 
+## reason
+
+Your decision is ESCALATE, but the script reads no reason in it for the person to decide. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it, and each reason on its own line, as plain text and never inside backticks: `- ESCALATED: D<n>: <why>` for an open default, `- ESCALATED: gate: <what a green check would show fixed>`, `- ESCALATED: look: <what the person must see>`, or a `## Reconsider the approach` section.
+
 ## arbitrate
 
 The script couldn't read your answers: ${problems}. Reply again, the whole reply, answering each change exactly once as plain text with no emphasis, `- KEPT: <role>: C<n>: <why>` or `- DROPPED: <role>: C<n>: <the change> — <why>`.

@@ -233,6 +233,12 @@ def _mend_confirm(c: Case) -> str:
     return c.task(state, "mend", "approver")
 
 
+def _mend_reason(c: Case) -> str:
+    """246 R12: an ESCALATE with no reason the script reads is asked again for its reasons."""
+    state = _reviewed(1, next="stop", problems=[factory.NO_REASON], mend=["approver"])
+    return c.task(state, "mend", "approver")
+
+
 def _mend(c: Case, role: str) -> str:
     problems = ["reviews/round-1/verified.md: C2 answered twice", "build/round-1.md: no evidence",
                 "reviews/round-1/behaviour.md: `npm test` has no `exit:` line"]  # fmt: skip
@@ -348,6 +354,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "decided-other": lambda c: _decided(c, "code round 1"),
     "mend-approver": lambda c: _mend(c, "approver"),
     "mend-confirm": _mend_confirm,
+    "mend-reason": _mend_reason,
     "mend-arbiter": lambda c: _mend(c, "arbiter"),
     "mend-verdict": lambda c: _mend(c, "code"),
     "mend-builder": lambda c: _mend(c, "builder"),
