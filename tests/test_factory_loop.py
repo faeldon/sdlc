@@ -1570,6 +1570,22 @@ MOVED_SPEC = (
 )
 
 
+@pytest.mark.portable
+def test_a_requirement_ends_at_a_heading() -> None:
+    """Nit 2026-12-04-6: an item ends at a heading line of any level, as `requirement_items()`
+    says, even with no blank line before it; a `#` that opens no heading is the item's text."""
+    spec = MOVE_SPEC.replace(
+        "  judged by eye at 375 pixels wide.\n",
+        "  judged by eye at 375 pixels wide, #3 of 4.\n### Later\nNot an item.\n",
+    )
+    items = {x["id"]: x["text"] for x in factory.requirement_items(spec)}
+    assert items == {
+        "R1": "Saving a draft twice keeps one draft, and `test_one_draft` fails on a second.",
+        "R2": "The drafts list reads well on a phone, judged by eye at 375 pixels wide, #3 of 4.",
+        "R3": "A draft older than 30 days is gone, and `test_old_drafts` fails if one stays.",
+    }, items
+
+
 def _move_run(tmp_path: Path, ledger: str | None = MOVE_LINE, spec: str = MOVE_SPEC) -> Path:
     """A Tier 2 run whose builder raised a move in round 1, with the person's answer: its folder."""
     root = _change(tmp_path, 2, "build")

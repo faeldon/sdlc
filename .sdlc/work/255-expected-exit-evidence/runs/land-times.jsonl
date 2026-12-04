@@ -1,0 +1,16 @@
+{"step": "ship", "round": null, "seconds": 4.0, "since": "2026-12-04T09:10:20Z"}
+{"step": "stack", "round": 1, "seconds": 2.0, "since": "2026-12-04T09:10:24Z"}
+{"step": "gate", "round": 1, "seconds": 881.0, "since": "2026-12-04T09:10:26Z"}
+{"step": "review", "round": 1, "seconds": 65.0, "since": "2026-12-04T09:25:07Z"}
+{"step": "close", "round": 1, "seconds": 1.0, "since": "2026-12-04T09:26:12Z"}
+{"step": "stack", "round": 1, "seconds": 2.0, "since": "2026-12-04T09:26:13Z"}
+{"step": "stack", "round": 2, "seconds": 1.0, "since": "2026-12-04T09:26:15Z"}
+{"step": "gate", "round": 2, "seconds": 911.0, "since": "2026-12-04T09:26:16Z"}
+{"step": "review", "round": 2, "seconds": 51.0, "since": "2026-12-04T09:41:27Z"}
+{"step": "mend", "round": 2, "seconds": 24.0, "since": "2026-12-04T09:42:18Z"}
+{"step": "close", "round": 2, "seconds": 1.0, "since": "2026-12-04T09:42:42Z"}
+{"step": "stack", "round": 2, "seconds": 1.0, "since": "2026-12-04T09:42:43Z"}
+{"step": "stack", "round": 3, "seconds": 1.0, "since": "2026-12-04T09:42:44Z"}
+{"step": "gate", "round": 3, "seconds": 488.0, "since": "2026-12-04T09:42:45Z"}
+{"step": "review", "round": 3, "seconds": 13.0, "since": "2026-12-04T09:50:53Z"}
+{"step": "mend", "round": 3, "seconds": 18.0, "since": "2026-12-04T09:51:06Z"}

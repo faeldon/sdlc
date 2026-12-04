@@ -66,4 +66,7 @@ $ uv run pytest -q tests/test_drafts.py
 ```
 
 Claim no result this section doesn't cite. The script stops the run on a reply without this
-section, and on a cited command you never ran, or whose last run failed or has no exit.
+section, and on a cited command you never ran, or whose last run failed or has no exit. A check
+whose success is a non-zero exit, as a check that something is gone, you run and cite negated,
+`! git grep -n "<old name>" -- docs`: it passes when nothing matches and fails while a match
+remains.

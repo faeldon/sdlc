@@ -301,6 +301,9 @@ spec.
   ran (`command_parts()`, quotes respected), but for the builder and the resolver only where that
   call's exit is the part's own: the last stage of the last command, or of any command in a
   trailing `&&` run when the call exited 0, so `pytest … | tail` never passes a failed pytest.
+  A citation led by `! ` expects the command after it to exit non-zero, run bare or negated, so a
+  check that something is gone (`! git grep -n "<old name>" -- docs`) passes when nothing matches
+  and fails while a match remains; one never run still fails.
   A reply with no record the script can trust (one
   filed before this rule, or whose record couldn't be written) is judged by the old rules: each
   command with its `exit:`, but a read that shows its output (`is_read()`). A verdict or decision that

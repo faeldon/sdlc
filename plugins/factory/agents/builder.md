@@ -225,6 +225,8 @@ Claim no result this section doesn't cite: "the suite passes" with no `$` line f
 not a result. The script checks each cited command against your session's last run of it, and
 stops the run on one you never ran, one whose last run has no exit (run in the background, or
 refused) and one whose last run failed; so cite what your claims rest on, and say a failure you
-meant to see (a test red before its fix) in the report above. A command a hook refused never
-ran, so it is no `$ ` line: say so in the report above, with the hook's message. A report without
-this section stops the run too.
+meant to see (a test red before its fix) in the report above. A check whose success is a non-zero
+exit, as a check that something is gone, you run and cite negated,
+`! git grep -n "<old name>" -- docs`: it passes when nothing matches and fails while a match
+remains. A command a hook refused never ran, so it is no `$ ` line: say so in the report above,
+with the hook's message. A report without this section stops the run too.

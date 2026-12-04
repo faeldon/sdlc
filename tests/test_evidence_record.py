@@ -613,6 +613,9 @@ def test_the_evidence_prompts_ask_for_citations() -> None:
         for said in ("exactly as you ran it", "no `exit:` line and no copied output",
                      "from your session itself", "unpiped"):  # fmt: skip
             assert said in text, (name, said)
+        if name != "reviewer-behaviour.md":
+            assert "whose success is a non-zero exit" in text, name  # 255
+            assert '`! git grep -n "<old name>" -- docs`' in text, name
 
 
 # ---------------------------------------------------------------- 249: a cited part of a call
@@ -717,3 +720,58 @@ def test_248_s_round_2_behaviour_check_has_no_evidence_problem(tmp_path) -> None
     assert len(calls) > 3
     found = _judged(tmp_path, "reviews/round-2/behaviour.md", reply, calls, role="behaviour")
     assert found == [], found
+
+
+# ---------------------------------------------------------------- 255: an expected non-zero exit
+
+ABSENT = 'git grep -n "old-name" -- docs'
+
+
+def test_a_negated_citation_expects_a_non_zero_exit(tmp_path) -> None:
+    """255: a citation led by `! ` passes when the record's last run of the command without it
+    exited non-zero, or of the command with it exited 0, and fails on any other exit; one never
+    run, or run with no exit, still fails, `!` or not."""
+    cited = f"! {ABSENT}"
+    for runs in ([_call(ABSENT, 1)], [_call(f'{ABSENT}; echo "exit: $?"', 1, "exit: 1")],
+                 [_call(cited, 0)], [_call(cited, 1), _call(ABSENT, 1)]):  # fmt: skip
+        for role in ("builder", "resolver"):
+            assert _parted(tmp_path, cited, runs, role) == [], (runs, role)
+    assert _parted(tmp_path, cited, [_call(ABSENT, 0, "docs/a.md:3:old-name")]) == [
+        f"build/round-1.md: `{cited}`: its last run exited 0, where `!` expects a non-zero exit"
+    ], "a match that remains fails"
+    assert _parted(tmp_path, cited, [_call(ABSENT, 1), _call(cited, 1)]) == [
+        f"build/round-1.md: `{cited}`: its last run exited 1"
+    ], "a negated run is judged by its own exit, and the last run wins"
+    assert _parted(tmp_path, cited, [_call(ABSENT, 1), _call(ABSENT, 0)])[0].endswith(
+        "its last run exited 0, where `!` expects a non-zero exit"
+    )
+    other = "git grep -n other -- docs"
+    assert _parted(tmp_path, cited, [_call(other, 1)]) == [
+        f"build/round-1.md: `{cited}`: the session never ran it; it ran `{other}`"
+    ], "an expected exit never lets an unrun command pass"
+    assert _parted(tmp_path, cited, [_call(ABSENT, None, why="it ran in the background")]) == [
+        f"build/round-1.md: `{cited}`: its last run has no exit (it ran in the background)"
+    ]
+    assert _parted(tmp_path, ABSENT, [_call(ABSENT, 1)]) == [
+        f"build/round-1.md: `{ABSENT}`: its last run exited 1"
+    ], "with no `!`, the exit rule stands"
+    unrun = _parted(tmp_path, ABSENT, [_call(cited, 0)])
+    assert unrun[0].endswith(f"the session never ran it; it ran `{cited}`"), unrun
+
+
+def test_a_negated_citation_of_a_part(tmp_path) -> None:
+    """255: a `! ` citation run bare as a part of a call expects that part's own exit non-zero,
+    where the call's exit tells it (`_part_exit()`); a `! ` part run negated is judged as any
+    part; a behaviour check's rule is left as it was."""
+    cited = f"! {ABSENT}"
+    after = _call(f"cd wt; {ABSENT}", 1)
+    assert _parted(tmp_path, cited, [after]) == []
+    assert _parted(tmp_path, cited, [{**after, "exit": 0}]) == [
+        f"build/round-1.md: `{cited}`: its last run exited 0, where `!` expects a non-zero exit"
+    ]
+    piped = _call(f"{ABSENT} | head -3", 0)
+    assert "doesn't tell" in _parted(tmp_path, cited, [piped])[0]
+    negated = _call(f"cd wt && {cited}", 0)
+    assert _parted(tmp_path, cited, [negated]) == []
+    assert "doesn't tell" in _parted(tmp_path, cited, [{**negated, "exit": 1}])[0]
+    assert _parted(tmp_path, cited, [_call(ABSENT, 0)], "behaviour") == []

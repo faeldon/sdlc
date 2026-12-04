@@ -327,6 +327,8 @@ MOVE_ANSWER_RE = re.compile(r"^move (R\d+) to verification\b", re.I)
 REQ_ITEM_RE = re.compile(r"^(\s*(?:\d+\.\s+|[-*]\s+)?(\*\*)?(R\d+)\.(?(2)\*\*)?)\s*(.*)$")
 # A line that starts another item, any list marker or a requirement's id, ending the one before.
 ITEM_START_RE = re.compile(r"^\s*(?:\d+\.\s|[-*]\s|(?:\*\*)?R\d+\.)")
+# A Markdown heading of any level, which ends an item too.
+HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 MOVED = "Moved to Verification by D"
 MOVED_LINE_RE = re.compile(r"^- R\d+ \(moved by D\d+\), ")
 # What a builder report and a behaviour check end with: each command its claims rest on
@@ -2177,6 +2179,39 @@ def _part_run(calls: list[dict], key: str) -> tuple[dict, int | None] | None:
     return None
 
 
+NEGATED = "! "
+
+
+def _expected_run(
+    calls: list[dict], key: str
+) -> tuple[dict | None, tuple[dict, int | None] | None, bool]:
+    """The record's last run of citation `key` (255): `(call, part, flip)`, `call` the last call
+    run whole as `key`, else None and `part` the last call with `key` as a part, as `_part_run()`
+    gives it, else None. A citation led by `NEGATED` expects the command after it to exit
+    non-zero, so it matches a run of that command too, `flip` True when the run found is one:
+    whichever of the two ran last, a whole run judged before a part."""
+    bare = key.removeprefix(NEGATED).strip() if key.startswith(NEGATED) else None
+    keys = {key: False, **({bare: True} if bare else {})}
+    for call in reversed(calls):
+        flip = keys.get(_command_key(call["command"]))
+        if flip is not None:
+            return call, None, flip
+    order = {id(call): i for i, call in enumerate(calls)}
+    found = [(run, keys[k]) for k in keys if (run := _part_run(calls, k)) is not None]
+    if not found:
+        return None, None, False
+    part, flip = max(found, key=lambda x: order[id(x[0][0])])
+    return None, part, flip
+
+
+def _flipped(exit: int, flip: bool) -> str | None:
+    """What's wrong with a run that exited `exit`, `flip` when its citation expects non-zero
+    (`_expected_run()`): None when it did what was expected."""
+    if flip:
+        return None if exit else "its last run exited 0, where `!` expects a non-zero exit"
+    return f"its last run exited {exit}" if exit else None
+
+
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
     """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge,
     and the only caller of `read_evidence()`. With the reply's record there and vouched for
@@ -2185,9 +2220,10 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     resolver alone, exited non-zero; its `exit:` lines and copied output are never read, and a
     `$ ` line that never ran but that a call printed is copied output. A citation no call ran
     whole counts as run when it is a part of one (`_part_run()`, 249), for the builder and the
-    resolver only where that call's exit tells the part's (`_part_exit()`). With no record it can
-    trust, `read_evidence()`'s rules apply as before (R9). Each problem starts with the reply's
-    path."""
+    resolver only where that call's exit tells the part's (`_part_exit()`). A citation led by `! `
+    expects a non-zero exit of the command after it, which the builder may have run bare or
+    negated (`_expected_run()`, 255). With no record it can trust, `read_evidence()`'s rules apply
+    as before (R9). Each problem starts with the reply's path."""
     where = reply.relative_to(folder).as_posix()
     text = reply.read_text(encoding="utf-8")
     record = evidence_record(folder, reply)
@@ -2203,12 +2239,11 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     problems, citing = [], 0
     for command in cited:
         key = _command_key(command)
-        call = last.get(key)
-        if call is None and _command_key(f"$ {command}") in printed:
+        call, part, flip = _expected_run(calls, key)
+        if call is None and part is None and _command_key(f"$ {command}") in printed:
             continue
         citing += 1
         shown = " ".join(command.split())
-        part = _part_run(calls, key) if call is None else None
         if part is not None:
             call, known = part
             whole = " ".join(call["command"].split())
@@ -2219,18 +2254,19 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             elif known is None:
                 problems.append(f"{where}: `{shown}`: it ran only as part of `{whole}`, whose "
                                 "exit doesn't tell for it: run it on its own")  # fmt: skip
-            elif known:
-                problems.append(f"{where}: `{shown}`: its last run exited {known}")
+            elif wrong := _flipped(known, flip):
+                problems.append(f"{where}: `{shown}`: {wrong}")
             continue
         if call is None:
-            first = key.split()[0] if key else ""
-            alike = [k for k in dict.fromkeys(reversed(last)) if k.split()[:1] == [first]]
+            first = key.removeprefix(NEGATED).split()[:1]
+            alike = [k for k in dict.fromkeys(reversed(last))
+                     if k.removeprefix(NEGATED).split()[:1] == first]  # fmt: skip
             ran = f"; it ran {', '.join(f'`{k}`' for k in alike[:3])}" if alike else ""
             problems.append(f"{where}: `{shown}`: the session never ran it{ran}")
         elif call["exit"] is None:
             problems.append(f"{where}: `{shown}`: its last run has no exit ({call['why']})")
-        elif call["exit"] and role not in RUNS_THE_CHANGE:
-            problems.append(f"{where}: `{shown}`: its last run exited {call['exit']}")
+        elif role not in RUNS_THE_CHANGE and (wrong := _flipped(call["exit"], flip)):
+            problems.append(f"{where}: `{shown}`: {wrong}")
     if not citing:
         problems.append(f"{where}'s `{EVIDENCE}` cites no command (`$ <command>`)")
     return problems
@@ -2368,7 +2404,7 @@ def requirement_items(text: str) -> list[dict]:
     """`spec.md`'s `## Requirements` items, each its id, its first and past-last line (in
     `text.splitlines(keepends=True)`), its prefix (marker and `R<n>.`), its text with the prefix
     dropped and its lines joined by single spaces, and whether it is `moved`. An item runs on
-    until a blank line, a line starting another item, or a heading."""
+    until a blank line, a line starting another item, or a heading of any level."""
     lines = text.splitlines(keepends=True)
     start = next((i for i, x in enumerate(lines) if x.rstrip() == "## Requirements"), None)
     if start is None:
@@ -2381,7 +2417,11 @@ def requirement_items(text: str) -> list[dict]:
             i += 1
             continue
         j = i + 1
-        while j < end and lines[j].strip() and not ITEM_START_RE.match(lines[j]):
+        while (
+            j < end
+            and lines[j].strip()
+            and not (ITEM_START_RE.match(lines[j]) or HEADING_LINE_RE.match(lines[j]))
+        ):
             j += 1
         words = [m.group(4).strip()] + [x.strip() for x in lines[i + 1 : j]]
         body = " ".join(w for w in words if w)
@@ -2990,22 +3030,21 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     writing nothing: the approver's `decision`; `items`, every open ledger line in id order, each
     with the reply that raised it (`reply_path()`), its question, its options (the default first;
     none on a ledger from before them), why the default was chosen, and the approver's reason for
-    escalating it from the current `decision.md` (`escalated`), or for carrying it
-    to the landing (`confirm`, a READY's `- CONFIRM:` line); and `settled`, the defaults the
-    approver settled, with its reasons; a `look` line replies to `decision.md`. `gate` is each
-    `gate` reason of the current decision, whether a green hand gate cleared it
-    (`hand_gate_state()`), and the record's path; None with none; and `autopilot`, each line
-    autopilot answered (`DECIDED_AUTOPILOT`), its id, kind, question and answer. A run still
-    building asks its own, so any other stage is refused.
+    escalating it from the current `decision.md` (`escalated`), or for carrying it to the landing
+    (`confirm`, a READY's `- CONFIRM:` line); and `settled`, the defaults the approver settled,
+    with its reasons; a `look` line replies to `decision.md`. `gate` is each `gate` reason of the
+    current decision, whether a green hand gate cleared it (`hand_gate_state()`), and the record's
+    path; None with none; and `autopilot`, each line autopilot answered (`DECIDED_AUTOPILOT`), its
+    id, kind, question and answer. A run still building asks its own, so any other stage is
+    refused.
 
     With `answered`, the ids the person just answered, comma-separated (never their words), it
     also says `next`: `decide` while any line is open; `rebuild` when an answer (a look's aside)
     isn't `KEPT_ANSWER`, so the build doesn't follow it, or one that is kept a default the build
     never made (`unbuilt`, `unbuilt_defaults()`, listed with any `next`), `then` naming how
     (`/sdlc-factory:build NNN` for an ESCALATE, `/sdlc:ship NNN` for a READY, which `restart`
-    refuses); `gate` while a
-    `gate` reason isn't cleared, `then` `sdlc.py gate NNN`; `ship` otherwise. An id that isn't a
-    decided line is refused."""
+    refuses); `gate` while a `gate` reason isn't cleared, `then` `sdlc.py gate NNN`; `ship`
+    otherwise. An id that isn't a decided line is refused."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -3605,6 +3644,7 @@ def agent_findings(rounds: list[dict]) -> list[dict]:
                         continue
                     found[(role, text)] = item
     built = [r for r in rounds if r.get("kind", "round") == "round"]
+    nit_paths: dict[str, list[tuple[int, str | None]]] = {}  # each role's nits' paths, by round
     filed = 0
     for (role, text), item in found.items():
         if item["rank"] != "nit":
@@ -3623,10 +3663,12 @@ def agent_findings(rounds: list[dict]) -> list[dict]:
         elif nit["cost"] == "L":
             item.update(disposition="recorded", reason=IDEA_REASON, note=True)
         elif later:
+            if role not in nit_paths:
+                nit_paths[role] = [(r["round"], _nit_path(role, n["text"])) for r in built
+                                   if r["complete"] and role in r["reviews"]
+                                   for n in r["reviews"][role].get("nits") or []]  # fmt: skip
             path = _nit_path(role, text)
-            again = [r["round"] for r in later
-                     for n in r["reviews"][role].get("nits") or []
-                     if path and _nit_path(role, n["text"]) == path]  # fmt: skip
+            again = [rnd for rnd, at in nit_paths[role] if rnd > last and path and at == path]
             if again:
                 item.update(disposition="minor", reason=REPEAT_REASON.format(round=again[-1]))
             else:
