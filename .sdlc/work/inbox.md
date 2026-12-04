@@ -557,15 +557,6 @@ Theme: style
 Priority: high
 Raised by the retrospective of 2026-11-22.
 
-## [2026-11-22-52] [bug] Build's report and overview still send a factory change to /sdlc:ship, though 103 made land do what ship does
-
-Since 103 (closed 2026-11-17), `/sdlc-factory:land` does everything `/sdlc:ship` does for a factory change, an ESCALATE included as one of the signals its single question covers. But `skills/build/SKILL.md` still words the hand-off as ship's. Its overview says "ready to ship. The person ships it with `/sdlc:ship`, from that worktree", its decisions paragraph says "`/sdlc:ship` shows them all", and Step 4 has the supervisor say "NNN-slug is ready to ship". Land appears only lower down, as one of two equal options when the person asks what's ready. A supervisor following the text steers the person to ship by hand. Seen in a host on 2026-11-22: a supervisor told the person to `cd` into an escalated change's worktree and run `/sdlc:ship 123`, and the person had to ask whether land would do. Fix: build's overview, decisions paragraph and Step 4 report name `/sdlc-factory:land NNN` from the main checkout as the way on, and `/sdlc:ship` only for what land refuses: a change built by hand, or an irreversible path with no way back proposed. A test in `tests/test_skills.py` should fail if build's report names ship before land.
-
-Severity: low
-Paths: plugins/factory/skills/build/SKILL.md, tests/test_skills.py
-Introduced by: 103-landing-does-what-ship-does
-Origin: host
-
 ## [2026-12-04-4] [idea] Record a hash of spec.md at the end of /sdlc:spec so hand-written specs get drift figures
 
 Left undone by 240-spec-failure-metrics, carried forward when it landed: A spec written with `/sdlc:spec` still has no drift: recording a hash of `spec.md` when design ends would give it one (the intent's resolved question names it as a possible follow-up).
@@ -858,4 +849,16 @@ Raised 2026-12-04.
 
 At the light depth a run has 2 rounds, so a change the arbiter keeps in round 2 is never reworked: the run ends exhausted and the approver escalates. On 2026-12-04, 258 escalated over one README word ("ready to ship" → "ready to land"). When the last round's kept changes touch only docs, allow one small rework and a docs-only review instead of escalating.
 Theme: factory
+Raised 2026-12-04.
+
+## [2026-12-04-51] [idea] Sweep the remaining "ready to ship" hand-off wording to land-first (build description, factory README, decide skill, root README)
+
+Left undone by 258-build-report-names-land, carried forward when it landed: Other places still say a factory change is "ready to ship" with ship as the hand-off, left out because the intent's Approach confines the change to build's four paragraphs: the build skill's own `description` (line 3: "ready for the person to ship", "Not for committing or shipping (/sdlc:ship, which the person runs)"), `plugins/factory/README.md` line 752 (its "changes ready to ship", which names `ready`'s own help text in `factory.py`), `plugins/factory/skills/decide/SKILL.md` (line 45) and the root `README.md` (line 171).
+See .sdlc/work/258-build-report-names-land/notes.md in its commit.
+Raised 2026-12-04.
+
+## [2026-12-04-52] [idea] Reword factory README line 752 to "ready to land" (and check `ready`'s help text in `factory.py`)
+
+Left undone by 258-build-report-names-land, carried forward when it landed: code: [correctness] plugins/factory/README.md:752: the same "ready to ship" wording the diff replaced elsewhere remains here: "the changes ready to ship and their order (`ready`)". Edit it to "ready to land" so the README is consistent with the lines changed at 60 and 72.
+See .sdlc/work/258-build-report-names-land/notes.md in its commit.
 Raised 2026-12-04.
