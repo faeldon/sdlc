@@ -768,3 +768,16 @@ when its `Issue:` line isn't `#N`.
 After: 2026-12-05-7
 Theme: factory
 Raised 2026-12-05.
+
+## [2026-12-05-9] [idea] The board shows the register: a seed count in its header, and a seeds view grouped by theme with the next recommended
+
+The board shows open changes only; the register (`.sdlc/work/inbox.md`) is seen only through
+`/sdlc:status`. Add a count of open seeds to the board's header; clicking it opens a view listing
+every seed grouped by theme as `status --all` groups them, each with its kind, severity or cost,
+priority, age, `Issue:` and `After:` lines, and the command that starts it; and the one seed
+`status` recommends next, marked. Built from the same functions `status` uses (`grouped`,
+`next_up`), never a second ranking, and read-only like the rest of the board. A seed being drafted
+on build's seed path (`.sdlc/reports/seeds/<id>/`) shows there too, so a spec-writer's run before
+the yes is visible.
+Theme: board
+Raised 2026-12-05.
