@@ -1,4 +1,0 @@
-4f71143c40a39e2f344a72258bb75b7debb33aeef517f26522306136f47389cd  plugins/factory/README.md
-01c9acd7f66e44fdf3f48e8ade254b8c966d5f38f91407a3ad664d756fd0292c  plugins/factory/scripts/autopilot.py
-a0f1130300311cfa6c044346895247ac6d646d6a1110800bf5f1b2de91e5f06d  plugins/factory/scripts/landing.py
-e87f6bf06cd5ff86fc61870e31fb6f88a61d0667b68dfa4fe35fbe2cd3984a2b  tests/test_autopilot.py

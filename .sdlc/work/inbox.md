@@ -572,15 +572,6 @@ Left undone by 256-land-step-placeholders, carried forward when it landed: pre-e
 See .sdlc/work/256-land-step-placeholders/notes.md in its commit.
 Raised 2026-12-04.
 
-## [2026-12-04-43] [bug] Autopilot leaves a held change at stage: build when its run ends
-
-Autopilot holds a change that touches the code it runs or a guarded path (`hold_causes()`, `plugins/factory/scripts/autopilot.py`), but leaves it at `stage: build` even once its `decision.md` reads READY. When the run ends, nothing hands it back to `stage: test`, so `/sdlc-factory:land`'s `land-check` (which takes only `stage: test` changes) never sees it, and `status` lists it under Building. On 2026-12-04, run 20261204T074031Z held 250, 251 and 252, each with a READY decision and `verdicts` reading `done`; the landing couldn't take them until the supervisor ran `factory.py stage <NNN> test` by hand for each. Fix: when autopilot holds a change whose `verdicts` reads `done`, hand it back to `stage: test` (as a supervisor's Step 3 does), so the held change is ready to land; or have the run's end do it for every held change.
-
-Severity: med
-Paths: plugins/factory/scripts/autopilot.py
-Introduced by: 216-autopilot
-Theme: factory
-
 ## [2026-12-04-56] [idea] Read a non-zero pipefail exit as telling only for the last stage in a negated citation
 
 Left undone by 263-multiline-evidence, carried forward when it landed: Under `set -o pipefail` a red pipeline is read as each stage's red (263). That is right for a plain citation (it fails either way), but a negated `! X` citation whose pipeline failed in a later stage (`set -o pipefail; X | head`, `head` failing) would pass. No reply has cited one; if one ever does, read a non-zero pipefail exit as telling only for the last stage.
