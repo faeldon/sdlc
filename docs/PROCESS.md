@@ -97,5 +97,5 @@ flowchart TD
   wtriage --> seeds
   wfreview --> seeds
   wfeval --> report["writes: a report under .sdlc/reports/"]
-  seeds --> next["the next /sdlc:intent"]
+  seeds --> next["the next /sdlc:intent, or /sdlc-factory:build with the factory on"]
 ```

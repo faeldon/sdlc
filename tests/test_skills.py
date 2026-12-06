@@ -765,7 +765,7 @@ def test_status_reads_next_up_s_two_groups() -> None:
     assert "**`Ready to build`**" in text and "**`Needs a decision`**" in text
     assert "the person's call, never yours" in text
     assert "9. The first `Ready to build` line, else the first `Needs a decision` line" in text
-    assert "(`/sdlc:intent <id> <id>`)" in text
+    assert "or more ideas the command that takes them all as one change" in text
 
 
 def test_intent_asks_what_a_change_reworks_and_writes_it() -> None:
@@ -2674,3 +2674,13 @@ def test_no_factory_hand_off_says_ready_to_ship() -> None:
         land = text.index("/sdlc-factory:land")
         assert "/sdlc:ship" in text[land:], name
         assert "/sdlc:ship" not in text[:land], name
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("name", ["status", "idea", "bug", "triage"])
+def test_no_skill_names_intent_as_the_only_way_from_a_seed(name) -> None:
+    """284: status names the command that starts a seed, build's with the factory on, so the skills
+    that hand off from one defer to it, never to `/sdlc:intent <id>` alone."""
+    text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    assert "/sdlc:intent <id>" not in text, name
+    assert "the command `status` names" in text, name

@@ -61,7 +61,7 @@ import time
 import tomllib
 import unicodedata
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
@@ -7996,6 +7996,28 @@ def _after_loops(waiting: dict[str, list[str]]) -> list[list[str]]:
     return loops
 
 
+SETUP_COMMAND = "/sdlc:setup"
+
+
+def seed_command(rows: list[dict], factory: bool, ignored: bool | None) -> str:
+    """The command that starts a change from `rows` (Next up's seed rows, each with its `id`,
+    `title` and `issues`), as one change: `/sdlc-factory:build <id…>` when the factory is enabled
+    and build's seed path takes them, else `/sdlc:intent <id…>`. A group neither path can open
+    names its fix instead: `/sdlc:setup` while `.sdlc/work/` is ignored, and the entry to fix
+    while its `Issue:` line isn't `#N`. This is a copy of `factory.py`'s `cmd_seed()` refusals
+    that hang on a seed alone, pinned by `tests/test_factory_seed.py`; where it runs from, the
+    main checkout on the base branch, is the person's to choose (284)."""
+    if ignored:
+        return SETUP_COMMAND
+    bad = [r["id"] or r["title"] for r in rows if r.get("issues") is None]
+    if bad:
+        return f"fix {', '.join(bad)}'s Issue: line (#N) first"
+    refs = " ".join(r["id"] or r["title"] for r in rows)
+    if factory and all(r["id"] and ENTRY_ID_RE.match(r["id"]) for r in rows):
+        return f"/sdlc-factory:build {refs}"
+    return f"/sdlc:intent {refs}"
+
+
 def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dict:
     """What to work on once the open changes are done, from the main checkout's ideas, nits and
     direction doc, ordered by NEXT_RULES. Read-only, and a missing file adds nothing. Also the
@@ -8039,11 +8061,21 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
         shipped = [i for c in history() for i in ideas_of(c)]
         unmet = {t for t in dangling if not any(same_ref(s, t) for s in shipped)}
 
+    # Whether build may be named, and whether nothing can open at all, read once (284).
+    factory, ignored = factory_enabled(home)[0], work_ignored(home)
+
+    def command(rows: list[dict]) -> str:
+        return seed_command(rows, factory, ignored)
+
+    def nits_command(theme: str) -> str:
+        # Free words build can't take: intent's, unless nothing can open.
+        return SETUP_COMMAND if ignored else f"/sdlc:intent pay down the [{theme}] nits"
+
     def seed(rule: str, label: str, e: dict) -> dict:
-        return {"rule": rule, "label": label, "title": e["title"], "id": e["id"],
-                "kind": entry_kind(e), "theme": entry_theme(e), "issues": entry_issues(e),
-                "age_days": _age_days({"created": e["date"]}, today),
-                "command": f"/sdlc:intent {e['id'] or e['title']}"}  # fmt: skip
+        row = {"rule": rule, "label": label, "title": e["title"], "id": e["id"],
+               "kind": entry_kind(e), "theme": entry_theme(e), "issues": entry_issues(e),
+               "age_days": _age_days({"created": e["date"]}, today)}  # fmt: skip
+        return row | {"command": command([row])}
 
     def kind_label(e: dict) -> str:
         return f"bug {e['fields'].get('Severity') or '?'}" if is_bug(e) else "idea"
@@ -8089,7 +8121,7 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
                               "title": f"[{theme}] {t['count']} open, cost S",
                               "id": None, "kind": "nit", "theme": theme,
                               "age_days": t["age_days"],
-                              "command": f"/sdlc:intent pay down the [{theme}] nits"})  # fmt: skip
+                              "command": nits_command(theme)})  # fmt: skip
         else:
             found = [seed(rule, "idea", e) for e in ready]
         for item in found:
@@ -8100,7 +8132,7 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
 
     # Waiting seeds are open too: a theme counts them, though none is a candidate yet.
     pending = [e for e in ideas if states[e["title"]] == "waiting"]
-    themes, grouped = _next_themes(items, every + pending, nits, today)
+    themes, grouped = _next_themes(items, every + pending, nits, today, command, nits_command)
 
     done = []
     if milestones:
@@ -8140,13 +8172,19 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
 
 
 def _next_themes(
-    items: list[dict], seeds: list[dict], nits: list[dict], today: date
+    items: list[dict],
+    seeds: list[dict],
+    nits: list[dict],
+    today: date,
+    command: Callable[[list[dict]], str],
+    nits_command: Callable[[str], str],
 ) -> tuple[list[dict], list[dict]]:
     """Every theme the open ideas and bugs (ready or waiting, so the counts match the no-theme
     nudge's) and the open nits (of any cost) carry, each with its
     entries counted by kind, its oldest's age and its best-ranked line in `items`, ordered by that
     rank (a theme with no line, after those with one, oldest first), and NO_THEME last. And beside
-    it, for `status --all`, each theme's entries in rank order: its ranked seeds, then its nits."""
+    it, for `status --all`, each theme's entries in rank order: its ranked seeds, then its nits,
+    with the command that takes a theme's ideas as one change, `command`'s for them (284)."""
     rank = {i["id"]: n for n, i in enumerate(items) if i["id"]}
     rank_of_nits = {i["theme"]: n for n, i in enumerate(items) if i["rule"] == "nits"}
     by: dict[str, dict] = {}
@@ -8183,13 +8221,13 @@ def _next_themes(
         rows += [{"rule": "nit", "label": f"nit {n['cost'] or '?'}", "title": n["title"],
                   "id": n["id"], "kind": "nit", "theme": name,
                   "age_days": _age_days({"created": n["raised"]}, today),
-                  "command": f"/sdlc:intent pay down the [{n['theme']}] nits"}
+                  "command": nits_command(n["theme"])}
                  for n in nits if (n["theme"] or None) == name]  # fmt: skip
         # A theme's ideas taken as one change: every id on one `idea:` line. Ideas with no theme
         # share nothing, so they are never offered together.
-        ids = [r["id"] for r in rows if r["kind"] == "idea" and r["id"]]
-        command = f"/sdlc:intent {' '.join(ids)}" if name and len(ids) > 1 else None
-        grouped.append({"theme": t["theme"], "items": rows, "command": command})
+        ideas = [r for r in rows if r["kind"] == "idea" and r["id"]]
+        group = command(ideas) if name and len(ideas) > 1 else None
+        grouped.append({"theme": t["theme"], "items": rows, "command": group})
     return themes, grouped
 
 

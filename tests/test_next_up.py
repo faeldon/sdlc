@@ -25,6 +25,13 @@ sdlc = _load()
 TODAY = date(2026, 10, 25)
 
 
+@pytest.fixture(autouse=True)
+def factory_off(monkeypatch) -> None:
+    """The factory held off, so a seed's command is intent's whatever this machine's own
+    `~/.claude/settings.json` enables (284); a test that wants it on sets it again."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+
+
 def _git(root: Path, *args: str) -> str:
     env = os.environ | {"GIT_COMMITTER_DATE": "2026-10-20T12:00:00"}
     out = subprocess.run(
@@ -788,3 +795,66 @@ def test_status_counts_and_lists_what_is_being_built(tmp_path: Path, capsys, mon
     out = capsys.readouterr().out
     assert "      2026-10-01-1 Share drafts — 009-share\n" in out
     assert "      2026-10-04-1 Rename drafts — tagged [building]\n" in out
+
+
+# ---------------------------------------------------------------- 284: the command a seed names
+
+
+def _factory_on(monkeypatch) -> None:
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, "project"))
+
+
+@pytest.mark.portable
+def test_a_seed_names_build_with_the_factory_on(tmp_path: Path, monkeypatch) -> None:
+    """284: with the factory enabled a seed's command is build's, which opens and builds it behind
+    one question; with it off, intent's, never build's."""
+    root = _repo(tmp_path)
+    _ideas(root, _entry("2026-10-01", "Keep drafts"), _entry("2026-10-02", "A bug", "bug"))
+    off = [i["command"] for i in _next(root)["items"]]
+    assert off == ["/sdlc:intent 2026-10-02-1", "/sdlc:intent 2026-10-01-1"]
+    _factory_on(monkeypatch)
+    on = [i["command"] for i in _next(root)["items"]]
+    assert on == ["/sdlc-factory:build 2026-10-02-1", "/sdlc-factory:build 2026-10-01-1"]
+
+
+@pytest.mark.portable
+def test_a_seed_neither_path_opens_names_its_fix(tmp_path: Path, monkeypatch) -> None:
+    """284: an `Issue:` line that isn't `#N` is refused by intent and build alike, so the line
+    names fixing the entry; an ignored `.sdlc/work/` names `/sdlc:setup`, nits included."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Keep drafts", "idea", "Issue: soon"),
+        _entry("2026-10-02", "Share drafts", "idea", "Issue: #12"),
+        _nit("004-1", "docs", "2026-10-04"),
+    )
+    for on in (False, True):
+        monkeypatch.setattr(sdlc, "factory_enabled", lambda home, on=on: (on, None))
+        commands = {i["title"]: i["command"] for i in _next(root)["items"]}
+        assert commands["Keep drafts"] == "fix 2026-10-01-1's Issue: line (#N) first"
+        assert commands["Share drafts"].endswith(" 2026-10-02-1")
+    monkeypatch.setattr(sdlc, "work_ignored", lambda home: True)
+    items = _next(root)["items"]
+    assert {i["command"] for i in items} == {"/sdlc:setup"}, items
+
+
+@pytest.mark.portable
+def test_status_all_names_build_for_a_theme_with_the_factory_on(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """284: a theme's ideas taken as one change are build's, through status's own printing."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-02", "Sync drafts", "idea", "Theme: drafts"),
+        _nit("004-1", "drafts", "2026-10-04"),
+    )
+    _factory_on(monkeypatch)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--all"])
+    sdlc.main()
+    out = capsys.readouterr().out
+    assert "→ /sdlc-factory:build 2026-10-01-1 2026-10-02-1  (its ideas as one change)" in out
+    assert "→ /sdlc-factory:build 2026-10-01-1\n" in out
+    assert "→ /sdlc:intent pay down the [drafts] nits" in out, "free words stay intent's"

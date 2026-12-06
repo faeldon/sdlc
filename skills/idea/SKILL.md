@@ -1,6 +1,6 @@
 ---
 name: idea
-description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), and after one approval commits the inbox alone on the base branch as "File <id>", "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes`, from the main checkout, proposes a Theme line for every idea and bug lacking one, when status says many do; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (/sdlc:intent <id> opens the change), and never for editing code.
+description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), and after one approval commits the inbox alone on the base branch as "File <id>", "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes`, from the main checkout, proposes a Theme line for every idea and bug lacking one, when status says many do; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (the command status names opens the change that builds it), and never for editing code.
 argument-hint: "[the idea, an entry's id to edit or retire, --retire <id> <reason> [why], or --themes]"
 allowed-tools:
   - AskUserQuestion
@@ -17,8 +17,8 @@ disable-model-invocation: true
 # Idea — file what's worth doing later
 
 An idea is something nobody has built yet: a change worth making, said before anyone opens it. It
-goes in `.sdlc/work/inbox.md` as a seed, tagged `[idea]`, so `/sdlc:status` can put it forward and
-`/sdlc:intent <id>` can open the change that builds it. This skill files one, edits one, or retires
+goes in `.sdlc/work/inbox.md` as a seed, tagged `[idea]`, so `/sdlc:status` can put it forward with
+the command `status` names, which opens the change that builds it. This skill files one, edits one, or retires
 one nobody will build. It never builds anything.
 
 **It writes one file, the inbox, and commits it alone.** Everything else is the script's.
@@ -188,12 +188,13 @@ stop. It never pushes.
 
 ## Step 6 — Report and stop
 
-Give the commit, the entry's id, and the next action: `/sdlc:intent <id>` when the human wants it
-built now, or nothing, and `/sdlc:status` puts it forward.
+Give the commit, the entry's id, and the next action: the command `status` names for it when the human
+wants it built now, which starts the change that builds it (`/sdlc-factory:build` with the factory
+enabled, `/sdlc:intent` otherwise), or nothing, and `/sdlc:status` puts it forward.
 
 ## Out of scope
 
-- Building the idea, or opening the change that does: that's `/sdlc:intent <id>`.
+- Building the idea, or opening the change that builds it: that's the command `status` names.
 - Bugs: `/sdlc:bug` files them. Nits: ship and the factory's landing file those; this skill
   only retires one.
 - Pushing. Only `/sdlc:publish`, and close and release when `git.push` names them, push.

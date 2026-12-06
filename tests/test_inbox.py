@@ -23,6 +23,14 @@ def _load():
 
 sdlc = _load()
 
+
+@pytest.fixture(autouse=True)
+def factory_off(monkeypatch) -> None:
+    """The factory held off, so a seed's command is intent's whatever this machine's own
+    `~/.claude/settings.json` enables (284); a test that wants it on sets it again."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+
+
 ENTRIES = (
     "# Inbox\n\n"
     '## [2026-10-01-1] [seed] Reopen drafts\n\nWhy.\n\nAfter: "Keep drafts"\n\n'

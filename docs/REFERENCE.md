@@ -647,7 +647,11 @@ intents in history name seeds by them; `check` reports an id used twice. Two opt
 register and not being built. An idea or a bug may also carry a `Theme:` line, as every nit
 does, a `Priority: high|med|low` line (`check` reports any other word, and a `Priority:` on a
 nit, whose `Cost:` and `Value:` rank it), and an `Origin: host` line when it was found using the
-plugin in another repo, never naming which; `/sdlc:intent` proposes it as the change's `origin:`. Each line's command is `/sdlc:intent <id>`. A seed
+plugin in another repo, never naming which; `/sdlc:intent` proposes it as the change's `origin:`. Each line's command is the one that starts it: `/sdlc-factory:build <id>` when the factory is
+enabled (`factory_enabled()`, the settings files alone), which opens and builds it behind one
+question, else `/sdlc:intent <id>`; a seed neither can open names its fix instead, `/sdlc:setup`
+while `.sdlc/work/` is ignored and the entry to fix while its `Issue:` line isn't `#N`, and a
+nits line stays `/sdlc:intent pay down the [<theme>] nits`. A seed
 being built is never listed: one an open change names on its `idea:` or `fixes:` line, which is
 all intent writes for it (the register is never edited on the change's branch, so an inbox commit
 on the base branch never conflicts with it), or one carrying the `[building]` tag older versions
@@ -670,7 +674,8 @@ An entry with no `Priority:` line, or `med`, ranks as it would with none. The fi
 decision**, the seeds no one has ranked, with its `Priority: low` ones counted; status prints them
 under those two headers, ready first. Ten are shown across both, each with
 its `[theme]`, then a count, and `status --all` lists every candidate, grouped by theme, with
-`/sdlc:intent <id> <id> …` under a theme holding two or more ideas: one change that takes them all
+`/sdlc:intent <id> <id> …` (or `/sdlc-factory:build <id> <id> …`, by the same rule) under a theme
+holding two or more ideas: one change that takes them all
 writes every id on its `idea:` line, `idea: [2026-10-24-4, 2026-11-12-2]`, and ship deletes each.
 Several changes open from one run as a batch, its groups separated by `;`, each `<id> … as <slug>
 tier <1|2>`, with `after <slug>` for one that waits on another group and `— <words>` for the

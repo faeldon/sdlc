@@ -120,7 +120,8 @@ The tiers:
 
 `/sdlc:status` tells you where every open change is and what to do next, from any worktree. Requests
 not ready to be a change go in `.sdlc/work/inbox.md`, where `/sdlc:idea` files them from any
-checkout and `/sdlc:intent <id>` can start from one; give one
+checkout and the command status names starts a change from one (`/sdlc-factory:build <id>` with
+the factory enabled, else `/sdlc:intent <id>`); give one
 an `After: <id>` line to make it wait for another, and status's **Next up** puts forward the ten to
 start once the open changes are done, with each theme's count (`status --all` lists every one).
 Something already broken is a bug: `/sdlc:bug` files it with a severity, and it comes first,
@@ -192,7 +193,9 @@ Each is off, or at a sensible default, until you turn it on. `docs/REFERENCE.md`
   With the factory enabled for the repo, `/sdlc:intent`'s question offers both ways as its yes:
   `yes, by hand` (plan mode for a Tier 1, `/sdlc:spec` for a Tier 2, the session moving into the
   change's worktree) or `yes, for the factory`, which creates the same change but starts no plan
-  mode and leaves the session in the main checkout, ready for `/sdlc-factory:build NNN`.
+  mode and leaves the session in the main checkout, ready for `/sdlc-factory:build NNN`. A seed in
+  the register skips that step: `/sdlc-factory:build <id>` opens and builds it behind one question,
+  and `/sdlc:status` names that command for a seed whenever the factory is enabled.
 
 ## Updating
 

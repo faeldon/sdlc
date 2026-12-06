@@ -1149,6 +1149,42 @@ def test_seed_copies_are_autopilots(tmp_path) -> None:
         assert factory.entry_text(tmp_path, seed) == ap.seed_text(tmp_path, seed), seed
 
 
+def _status_commands(root: Path, monkeypatch) -> dict[str, str]:
+    """Status's command for each seed row, by its id, with the factory enabled."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, "project"))
+    found = sdlc.next_up(root, sdlc.load_config(root)[0], [], date.today())["items"]
+    return {i["id"]: i["command"] for i in found if i["kind"] != "nit"}
+
+
+@needs_uv
+def test_status_names_build_only_where_seed_takes_it(tmp_path, capsys, monkeypatch) -> None:
+    """284: status's copy of build's refusals (`sdlc.seed_command()`) is pinned to `cmd_seed()`'s
+    own: a seed or a group status names build for is one `seed` takes, and one it names a fix for
+    is one `seed` refuses, so status never recommends a refusal."""
+    root = _host(tmp_path)
+    commands = _status_commands(root, monkeypatch)
+    assert set(commands) == {IDEA, BUG, FILED, BAD_ISSUE}, commands
+    rows = {i: {"id": i, "title": i, "issues": [] if i != BAD_ISSUE else None} for i in commands}
+    for ids in ([IDEA, FILED], [BUG, IDEA], [IDEA, BAD_ISSUE]):
+        commands[" ".join(ids)] = sdlc.seed_command([rows[i] for i in ids], True, False)
+    for ids, command in commands.items():
+        code, out = _run(capsys, factory.cmd_seed, root, ids.split())
+        if command == f"/sdlc-factory:build {ids}":
+            assert code == 0 and out["refusals"] == [], (ids, out)
+            _run(capsys, factory.cmd_seed, root, ids.split()[0], True)
+        else:
+            assert command.startswith("fix ") and BAD_ISSUE in command, (ids, command)
+            assert code == 1 and any("Issue:" in r for r in out["refusals"]), (ids, out)
+
+    # A host that ignores the folder never tracked it: `check-ignore` reads the index.
+    (root / ".gitignore").write_text(".claude/worktrees/\n.sdlc/work/\n", encoding="utf-8")
+    _git(root, "rm", "-q", "--cached", ".sdlc/work/inbox.md")
+    _git(root, "commit", "-qam", "ignore the work folder")
+    assert set(_status_commands(root, monkeypatch).values()) == {"/sdlc:setup"}
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA)
+    assert code == 1 and any("ignored" in r for r in out["refusals"]), out
+
+
 # ---------------------------------------------------------------- R14, R16: the skill and docs
 
 

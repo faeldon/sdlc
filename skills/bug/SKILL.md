@@ -1,6 +1,6 @@
 ---
 name: bug
-description: File a bug in .sdlc/work/inbox.md, or retire or retag one — interviews for what broke and how to reproduce it, takes an id and a severity from the process doc's words, offers the change that last touched the code as its `Introduced by:`, and after one approval commits the inbox alone on the base branch as "File <id>", "Retire <id>" or "Update <id>". Use from any checkout, a change's worktree included, when something already shipped is broken, when a /sdlc-factory:review report proposes bugs to file (given its path), or a bug turns out to be a feature request or a duplicate; `--retire <id> <reason> [why]` retires that entry straight away, with no retire-or-retag question, and `--retag <id> <tag>` retags it straight away, the same way; in a host, a bug in the plugin itself is filed instead as a public issue on the plugin's repo, after the same one approval. Not for something nobody has built yet (an idea, which /sdlc:idea files), not for fixing the bug (/sdlc:intent <id> opens the change that does), and never for editing code.
+description: File a bug in .sdlc/work/inbox.md, or retire or retag one — interviews for what broke and how to reproduce it, takes an id and a severity from the process doc's words, offers the change that last touched the code as its `Introduced by:`, and after one approval commits the inbox alone on the base branch as "File <id>", "Retire <id>" or "Update <id>". Use from any checkout, a change's worktree included, when something already shipped is broken, when a /sdlc-factory:review report proposes bugs to file (given its path), or a bug turns out to be a feature request or a duplicate; `--retire <id> <reason> [why]` retires that entry straight away, with no retire-or-retag question, and `--retag <id> <tag>` retags it straight away, the same way; in a host, a bug in the plugin itself is filed instead as a public issue on the plugin's repo, after the same one approval. Not for something nobody has built yet (an idea, which /sdlc:idea files), not for fixing the bug (the command status names opens the change that builds it), and never for editing code.
 argument-hint: "[what broke, an entry's id to retire or retag, --retire <id> <reason> [why], --retag <id> <tag>, or a review report's path]"
 allowed-tools:
   - AskUserQuestion
@@ -21,7 +21,7 @@ A bug is something that shipped and is broken, with a way to see it. It goes in 
 beside the seeds, tagged `[bug]` and given a severity, so `/sdlc:status` puts it first and
 `/sdlc:retro` can count it. This skill files one, retires one that turned out not to need a fix,
 or retags an entry that was filed as the wrong kind. It never fixes anything: the fix is a change,
-opened with `/sdlc:intent <id>`, which links it with `fixes:`.
+opened with the command `status` names, which links it with `fixes:`.
 
 **It writes one file, the inbox, and commits it alone.** Everything else is the script's. A bug
 in the plugin, met in a host, is the one exception: it goes to the plugin's own repo as a public
@@ -255,11 +255,13 @@ stop. It never pushes.
 For a bug in the plugin: the issue's URL, and that it is followed there; nothing is filed in the
 register.
 
-Give the commit, the entry's id and severity, and the next action: `/sdlc:intent <id>` when the
-human wants it fixed now, or nothing, and `/sdlc:status` puts it forward by severity.
+Give the commit, the entry's id and severity, and the next action: the command `status`
+names for it when the human wants it fixed now, which starts the change that builds it
+(`/sdlc-factory:build` with the factory enabled, `/sdlc:intent` otherwise), or nothing, and
+`/sdlc:status` puts it forward by severity.
 
 ## Out of scope
 
-- Fixing the bug, or opening the change that does: that's `/sdlc:intent <id>`.
+- Fixing the bug, or opening the change that builds it: that's the command `status` names.
 - Ideas: `/sdlc:idea` files them. Nits: ship writes those.
 - Pushing. Only `/sdlc:publish`, and close and release when `git.push` names them, push.

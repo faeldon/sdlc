@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Triage the GitHub issues people filed — reads the open issues no change claims, checks each against the code and the closed changes, proposes a verdict with its evidence (file it as an idea or a bug, add it to an open change's closes:, close it as already resolved, wontfix, not a bug or a duplicate, or ask its author for detail), and after one approval writes and commits the inbox, labels and relates each issue so its filer has a parent to follow. Use from the main checkout when issues have come in. Not for a bug you found yourself (/sdlc:bug files it), not for fixing anything (/sdlc:intent <id> opens the change), and not without a GitHub tracker.
+description: Triage the GitHub issues people filed — reads the open issues no change claims, checks each against the code and the closed changes, proposes a verdict with its evidence (file it as an idea or a bug, add it to an open change's closes:, close it as already resolved, wontfix, not a bug or a duplicate, or ask its author for detail), and after one approval writes and commits the inbox, labels and relates each issue so its filer has a parent to follow. Use from the main checkout when issues have come in. Not for a bug you found yourself (/sdlc:bug files it), not for fixing anything (the command status names opens the change that builds it), and not without a GitHub tracker.
 argument-hint: "[issue numbers to look at, or none for every open one]"
 allowed-tools:
   - AskUserQuestion
@@ -226,11 +226,12 @@ second file beside it.
 Give the commit, each issue's verdict, and anything `mark-triaged` or `sync` listed as failed with
 the command to rerun. Name each dangling issue that is waiting on the push, which `/sdlc:publish` or
 close will do, and, with `dangling_unread`, that no dangling issue was offered, and why. Then the
-next action: `/sdlc:intent <id>` for an entry the human wants built now, or nothing, and
-`/sdlc:status` puts the new entries forward with the rest.
+next action: the command `status` names for an entry the human wants built now, which starts
+the change that builds it (`/sdlc-factory:build` with the factory enabled, `/sdlc:intent`
+otherwise), or nothing, and `/sdlc:status` puts the new entries forward with the rest.
 
 ## Out of scope
 
-- Fixing anything, or opening the change that does: that's `/sdlc:intent <id>`.
+- Fixing anything, or opening the change that builds it: that's the command `status` names.
 - Closing an issue an entry or a change records: it closes when its change lands, after ship asks.
 - Pushing. Only `/sdlc:publish`, and close and release when `git.push` names them, push.

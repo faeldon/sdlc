@@ -1,6 +1,6 @@
 ---
 name: status
-description: Report the current state of this repo's change pipeline (.sdlc/work/ — what's open, at what stage, what's stalled) and recommend the single next action with the command to run. Use when the human asks what's in the SDLC backlog, where a change stands, what to work on next, or what's blocking something. Read-only — it never writes, and hands off to /sdlc:intent, /sdlc:spec, plan mode or /sdlc:ship. Not for the repo's drift scans; that is /sdlc:health.
+description: Report the current state of this repo's change pipeline (.sdlc/work/ — what's open, at what stage, what's stalled) and recommend the single next action with the command to run. Use when the human asks what's in the SDLC backlog, where a change stands, what to work on next, or what's blocking something. Read-only — it never writes, and hands off to the change that builds a seed (/sdlc-factory:build with the factory enabled, else /sdlc:intent), /sdlc:spec, plan mode or /sdlc:ship. Not for the repo's drift scans; that is /sdlc:health.
 argument-hint: "[change id, e.g. 003 — omit for the whole pipeline]"
 allowed-tools:
   - Read
@@ -72,9 +72,12 @@ build`**, what a person or a review already weighed (marked high, bugs, mileston
 seeds, nits), then **`Needs a decision`**, the seeds no one has ranked, its low ones counted
 (`(16 low)`): whether those are worth building at all is the person's call, never yours. Ten
 lines are shown across both, ready first, each with its reason, its
-`[theme]` when it has one, and the command that starts it, `/sdlc:intent <id>` with the entry's id;
-`status --all` lists every candidate, grouped by theme, and under a theme holding two or more ideas
-the command that takes them all as one change (`/sdlc:intent <id> <id>`). A seed already being built, or waiting on
+`[theme]` when it has one, and the command that starts it: `/sdlc-factory:build` with the entry's
+id when the factory is enabled, which opens and builds it behind one question, else `/sdlc:intent`
+with it; a seed neither can open names its fix instead (`/sdlc:setup`, or the entry's `Issue:`
+line to fix). `status --all` lists every candidate, grouped by theme, and under a theme holding two
+or more ideas the command that takes them all as one change. Recommend the command `status` names,
+as printed, never one you choose. A seed already being built, or waiting on
 an earlier seed in its series, is left out; the counts of those waiting and of those being built
 come after the list, and `status --all` lists each one being built with the change that builds it.
 `Themes:` counts the open entries of each theme by kind, best-ranked theme first and `(no theme)`
@@ -185,7 +188,7 @@ shape line.
 9. The first `Ready to build` line, else the first `Needs a decision` line — its own command.
    Runners-up come from the lines after it.
 
-With none of these, recommend `/sdlc:intent`. Don't invent work to fill the report.
+With none of these, recommend `/sdlc:intent`, which starts a change from the person's own words. Don't invent work to fill the report.
 
 **When `status` printed `■ Setup`, the report's last line is that line, as printed.** It says the
 repo's setup has something to draft since the plugin it last recorded. It is not a recommendation,
