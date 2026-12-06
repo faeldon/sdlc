@@ -14,6 +14,6 @@ The README, AGENTS.md's factory paragraph and `run_state.py`'s docstring say wha
 grep -q '(person, direction)' plugins/factory/README.md &&
 grep -q '| `direct` |' plugins/factory/README.md &&
 grep -q 'build/round-<N>.directed.md' plugins/factory/README.md &&
-grep -q 'build/round-<N>.directed.md`), and the clock only for a park' AGENTS.md &&
-grep -q 'vouched directed records (`build/round-<N>.directed.md`' plugins/factory/scripts/run_state.py
+tr '\n' ' ' < AGENTS.md | grep -q 'build/round-<N>.directed.md`), and the clock only for a park' &&
+tr '\n' ' ' < plugins/factory/scripts/run_state.py | grep -q 'vouched directed records (`build/round-<N>.directed.md`'
 ```

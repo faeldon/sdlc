@@ -1,4 +1,4 @@
-D1 is decided in decisions.md: approved @ fig-v12. Continue. D1 approved version fig-v12: build from that version, and name it in your report on a line `- VERSION: D1: <the version you built from>`.
+D1 is decided in decisions.md: approved @ fig-v12. Continue. Every other ticked line in decisions.md is settled: build on it, never raise it again. D1 approved version fig-v12: build from that version, and name it in your report on a line `- VERSION: D1: <the version you built from>`.
 
 The person approved these versions in decisions.md: D1 @ fig-v12. Build from each, and name each in your report on its own line, `- VERSION: D<n>: <the version you built from>`.
 

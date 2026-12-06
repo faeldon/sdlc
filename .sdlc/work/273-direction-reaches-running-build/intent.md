@@ -6,8 +6,8 @@ impact: minor
 stage: shipped
 created: 2026-12-04
 opened: 2026-12-04T11:00Z
-updated: 2026-12-04
-shipped: 2026-12-04
+updated: 2026-12-07
+shipped: 2026-12-07
 idea: 2026-12-04-13
 depends_on:
 serves: [O6]

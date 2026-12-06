@@ -2209,7 +2209,7 @@ def _session(root: Path, monkeypatch, reply: str = "Followed it.\n") -> list[str
     def session(argv, cwd):
         seen.append(argv[argv.index("-p") + 1])
         _touch(root, f"src/directed-{len(seen)}.py")
-        return 0, [reply + EVIDENCE], None, None
+        return 0, [reply + EVIDENCE], None, None, said_calls(reply + EVIDENCE)
 
     monkeypatch.setattr(factory, "_claude", session)
     return seen

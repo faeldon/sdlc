@@ -36,6 +36,7 @@ from factory_helpers import (
     _verdicts,
     _verified,
     factory,
+    said_calls,
     sdlc,
 )
 
@@ -1583,7 +1584,7 @@ def _prompts(monkeypatch, reply: str = "Built it.\n") -> list[str]:
 
     def session(argv, cwd):
         seen.append(argv[argv.index("-p") + 1])
-        return 0, [reply + EVIDENCE], None, None
+        return 0, [reply + EVIDENCE], None, None, said_calls(reply + EVIDENCE)
 
     monkeypatch.setattr(factory, "_claude", session)
     return seen
