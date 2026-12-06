@@ -695,20 +695,6 @@ Cost: S
 Value: med
 Raised by: 279-train-resolver-fixes (correctness)
 
-## [2026-12-05-7] [idea] Build opens several seeds as one change, and runs worktree_setup after its yes
-
-`/sdlc-factory:build` opens one seed only: `cmd_seed()` refuses a `;` batch and any argument that
-isn't one register id, so a theme's ideas (`status`'s `/sdlc:intent <id> <id>`) and "pay down the
-[theme] nits" can only start through `/sdlc:intent`. Let `seed` and `open-seed` take several ids as
-one change (every idea on one `idea:` line, bugs on `fixes:`, nits on `Nits taken in:`), as intent
-does. And `seed` refuses a repo that sets `commands.worktree_setup`, because the factory never runs
-a host command but `check` and `build`; have `open-seed` run it after build's yes, the question
-naming it, as intent runs it after its own. That widens what a factory approval runs, so AGENTS.md's
-factory paragraph and the factory README say so, and the change is Tier 2 (build's WAIT). `;`
-batches stay with intent.
-Theme: factory
-Raised 2026-12-05.
-
 ## [2026-12-05-8] [idea] With the factory on, status recommends build for a seed, not intent
 
 `sdlc.py status` hard-codes every seed's command as `/sdlc:intent <id>` (`scripts/sdlc.py`, the
