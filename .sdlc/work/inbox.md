@@ -559,27 +559,6 @@ Priority: high
 Origin: host
 Raised 2026-12-04.
 
-## [2026-12-04-20] [idea] Retire read_evidence() and the old-rules evidence fallback
-
-Left undone by 244-evidence-from-transcript, carried forward when it landed: Retire `read_evidence()`, `is_read()` and the fallback once no run in flight predates 244 (the spec's *Ask first*).
-See .sdlc/work/244-evidence-from-transcript/notes.md in its commit.
-Raised 2026-12-04.
-Theme: factory
-
-## [2026-12-04-21] [idea] Name a missing evidence record in evidence_problems() instead of falling back
-
-Left undone by 244-evidence-from-transcript, carried forward when it landed: The agent being checked can force the old-rules fallback for its own reply: a directory at its record's path, or an edit to an earlier run's section, makes the next write fail, and then a typed `exit: 0` passes again (the security review's round-1 note, not kept as a change). `land` catches an edited record but not a missing one. Record a failed write under `runs/` and have `evidence_problems()` name the missing record.
-See .sdlc/work/244-evidence-from-transcript/notes.md in its commit.
-Raised 2026-12-04.
-Theme: factory
-
-## [2026-12-04-22] [idea] Narrow the evidence redaction's over-matching on names like max_tokens
-
-Left undone by 244-evidence-from-transcript, carried forward when it landed: The credential redaction (round 1, security C1) errs wide: a line such as `max_tokens: 4096` in a call's output is redacted too. Narrow it if a record shows that costing a reader.
-See .sdlc/work/244-evidence-from-transcript/notes.md in its commit.
-Raised 2026-12-04.
-Theme: factory
-
 ## [2026-12-04-35] [nit] `test_person_steps_read_the_run_s_builder_reports` covers the restart cutoff but not the upgrade round (`read_upgrade()`), which R2 also names.
 
 Raised by the test review of 250-person-steps-at-landing, round 1: tests/test_factory_loop.py: `test_person_steps_read_the_run_s_builder_reports` covers the restart cutoff but not the upgrade round (`read_upgrade()`), which R2 also names. Add a case with `round-N.upgraded.md`
@@ -736,4 +715,16 @@ Raised 2026-12-05.
 
 Left undone by 281-land-first-wording, carried forward when it landed: The factory's agent prompts (`agents/builder.md`, `approver.md`, `arbiter.md`, the reviewers) still say a person reads their work "at `/sdlc:ship`", where for most factory changes it is `/sdlc-factory:land`'s question. Not a hand-off, so left out of 281.
 See .sdlc/work/281-land-first-wording/notes.md in its commit.
+Raised 2026-12-05.
+
+## [2026-12-05-5] [idea] Vouch the runs/unrecorded note so an agent can't delete a failed-write line
+
+Left undone by 280-evidence-cleanup, carried forward when it landed: `runs/unrecorded` is not vouched: a later agent session could delete a line naming an earlier run's failed write, after which a reply whose earlier record is vouched is judged on that record. A record whose first run failed is missing either way and stays a stop. Vouching the note (or keeping it in the git common dir) would close the gap.
+See .sdlc/work/280-evidence-cleanup/notes.md in its commit.
+Raised 2026-12-05.
+
+## [2026-12-05-6] [idea] Retire EXIT_RE and the behaviour-finding exit reader once no prompt asks for an echoed exit
+
+Left undone by 280-evidence-cleanup, carried forward when it landed: `EXIT_RE` now serves only `session_calls()`'s echoed exit and `sdlc.py`'s behaviour-finding reader; once no prompt asks for an echoed exit, both could go.
+See .sdlc/work/280-evidence-cleanup/notes.md in its commit.
 Raised 2026-12-05.
