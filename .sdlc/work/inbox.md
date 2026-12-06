@@ -650,29 +650,6 @@ Cost: S
 Value: med
 Raised by: 279-train-resolver-fixes (correctness)
 
-## [2026-12-05-9] [idea] The board shows the register: a seed count in its header, and a seeds view grouped by theme with the next recommended
-
-The board shows open changes only; the register (`.sdlc/work/inbox.md`) is seen only through
-`/sdlc:status`. Add a count of open seeds to the board's header; clicking it opens a view listing
-every seed grouped by theme as `status --all` groups them, each with its kind, severity or cost,
-priority, age, `Issue:` and `After:` lines, and the command that starts it; and the one seed
-`status` recommends next, marked. Built from the same functions `status` uses (`grouped`,
-`next_up`), never a second ranking, and read-only like the rest of the board.
-Theme: board
-Raised 2026-12-05.
-
-## [2026-12-05-10] [idea] The board shows a seed while build's seed path drafts it
-
-`/sdlc-factory:build <register id>` drafts a seed's intent and, for a Tier 2, runs the spec-writer
-in `.sdlc/reports/seeds/<id>/` before any change exists, so the board shows nothing while a paid
-agent runs: on 2026-12-05 seed 2026-12-05-7's spec draft ran with no card, and the change (285)
-appeared only after the yes, already at Building. Have the board read the seed folders and show
-each as a card in Designing (or a band of its own), labelled with the seed's id and title, its
-spec-writer running or its draft waiting for the person's yes, read-only, gone once `open-seed`
-opens the change or `seed --discard` removes the folder.
-Theme: board
-Raised 2026-12-05.
-
 ## [2026-12-05-11] [idea] Agent prompts say "at /sdlc:ship" where a factory change meets land's question
 
 Left undone by 281-land-first-wording, carried forward when it landed: The factory's agent prompts (`agents/builder.md`, `approver.md`, `arbiter.md`, the reviewers) still say a person reads their work "at `/sdlc:ship`", where for most factory changes it is `/sdlc-factory:land`'s question. Not a hand-off, so left out of 281.
