@@ -27,8 +27,23 @@ g init -q -b main
 printf '[commands]\ncheck = "test ! -e RED"\n' > .sdlc/config.toml
 printf '.claude/\n' > .gitignore
 printf '# Drafts\n\nA repo whose board shows a change in every state.\n' > README.md
+# The register the header counts (287), committed as the base branch holds it.
+if [ -f "$changes/inbox.md" ]; then
+  mkdir -p .sdlc/work
+  cp "$changes/inbox.md" .sdlc/work/inbox.md
+fi
 g add -A
 g commit -q -m "A repo of drafts"
+# A seed group being drafted before any change exists (287): its private folder, under a
+# .sdlc/reports/ that ignores itself, its spec-writer session started now, so it reads as running.
+if [ -f "$changes/seed-entry.md" ]; then
+  seed=.sdlc/reports/seeds/2026-11-20-1
+  mkdir -p "$seed/runs"
+  printf '*\n' > .sdlc/reports/.gitignore
+  cp "$changes/seed-entry.md" "$seed/entry.md"
+  cp "$changes/seed-intent.md" "$seed/intent.md"
+  printf 'fixture-spec-session\n' > "$seed/runs/spec-writer.sessions"
+fi
 
 for src in "$changes"/[0-9]*-*/; do
   name=$(basename "$src")

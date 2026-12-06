@@ -3,7 +3,9 @@
 `sdlc-factory` is optional, and the core never imports or runs `factory.py`: it reads only the
 files a run leaves (its decision, ledger, rounds, gate records, step and landing records, costs and
 sessions) and parses them with copies of `factory.py`'s own parsing. Every such copy the core holds
-lives here, and nothing else in core opens one of those files its own way or spells its name
+lives here, and so does the reader of a seed group's private folder, `.sdlc/reports/seeds/<lead>/`,
+which the board shows before any change exists; nothing else in core opens one of those files its
+own way or spells its name
 (`tests/test_modules.py`, which also pins the copies). `status`, the hand gate and `vet` read
 through it in `sdlc.py`, and the board, close's measure step and the retrospective's `autonomy`
 and `spec` through `sdlc`'s binding, as `sdlc.factory_records.<name>`.
@@ -1494,3 +1496,115 @@ def autopilot_state(text: str) -> tuple[dict | None, str | None]:
         if not isinstance(end, dict) or not _stamp_ok(end.get("at")):
             return None, "autopilot's state has an end the board can't read"
     return state, None
+
+
+# ---------------------------------------------------------------- a seed's private folder (287)
+#
+# `/sdlc-factory:build <register id>` drafts a seed group in `.sdlc/reports/seeds/<lead>/` in the
+# main checkout before any change exists: `entry.md` (the group's entries, in order), the draft
+# `intent.md`, and for a Tier 2 the spec-writer's `runs/` records. `open-seed` writes `opened` the
+# moment the change is made, then removes the folder. The board shows each folder as a card until
+# then, read here under `factory.py`'s names, pinned by `tests/test_modules.py`.
+SEEDS = REPORTS / "seeds"
+SEED_ENTRY = "entry.md"
+SEED_OPENED = "opened"
+ENTRY_RE = re.compile(r"^##\s*\[(\d{4}-\d{2}-\d{2}-\d+)\]\s*\[[^\]]+\]")
+DRAFT_TITLE_RE = re.compile(r"^# NNN — (.+?)\s*$", re.M)
+ENTRY_TITLE_RE = re.compile(r"^##\s*\[[^\]]+\]\s*\[[^\]]+\]\s*(.*?)\s*$", re.M)
+SEED_STATES = ("intent", "specifying", "waits", "undrafted")
+
+
+def seed_entries(text: str) -> list[tuple[str, str]]:
+    """A seed folder's `entry.md` as `(id, text)` pairs, in order: a copy of `factory.py`'s
+    `seed_entries()`, pinned by a test."""
+    found: list[tuple[str, list[str]]] = []
+    for line in text.splitlines():
+        if m := ENTRY_RE.match(line):
+            found.append((m.group(1), []))
+        if found:
+            found[-1][1].append(line)
+    return [(i, "\n".join(lines).strip() + "\n") for i, lines in found]
+
+
+def _draft_tier(text: str) -> str | None:
+    """The `tier:` line of a draft's frontmatter, as text, as `factory.py`'s `frontmatter()`
+    reads it; None without one."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        key, sep, value = line.partition(":")
+        if sep and key.strip() == "tier":
+            return value.strip()
+    return None
+
+
+def seed_draft(folder: Path, now: float) -> dict | None:
+    """A seed folder's card: None with no `entry.md` (as `factory.py`'s `_other_folders()` skips
+    one) or with `opened` (the change it opened has its own card). Else `seed` (the folder's lead),
+    `ids` (`entry.md`'s, in order), `title` (the draft's `# NNN — <title>`, else the lead entry's
+    heading title), `tier` (the draft's `tier:` line, as text), `state` and `since`, and
+    `problems`, one line for each file that won't read. `state` is one of SEED_STATES, by the rule
+    `specifying()` applies to a change: `intent` with no draft; `specifying` while the newest
+    spec-writer session has no `runs/costs.jsonl` row and its sessions file is younger than
+    AGENT_TIMEOUT at `now` (`since` that file's mtime); `waits` for a Tier 1's draft, or a Tier 2's
+    `runs/spec-draft.md`; else `undrafted`. A draft whose tier won't read follows a Tier 2's rule.
+    Never raises on a file's contents."""
+    if not (folder / SEED_ENTRY).is_file() or (folder / SEED_OPENED).exists():
+        return None
+    problems: list[str] = []
+
+    def read(rel: str) -> str | None:
+        path = folder / rel
+        if not path.is_file():
+            return None
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            problems.append(f"{rel} couldn't be read: {e}")
+            return None
+
+    entries = seed_entries(read(SEED_ENTRY) or "")
+    draft = read("intent.md")
+    m = DRAFT_TITLE_RE.search(draft or "")
+    lead = ENTRY_TITLE_RE.search(entries[0][1]) if entries else None
+    title = m.group(1) if m else lead.group(1) if lead else ""
+    tier = _draft_tier(draft) if draft is not None else None
+    since = None
+    if not (folder / "intent.md").exists():
+        state = "intent"
+    elif tier is not None and tier != "2":
+        state = "waits"
+    else:
+        sessions = read(SPEC_SESSIONS.as_posix())
+        ids = (sessions or "").split()
+        rows = _json_rows(read(COSTS.as_posix()) or "") if ids else []
+        try:
+            mtime = (folder / SPEC_SESSIONS).stat().st_mtime if ids else None
+        except OSError:
+            mtime = None
+        if (
+            ids
+            and mtime is not None
+            and ids[-1] not in {row.get("session") for row in rows}
+            and now - mtime < AGENT_TIMEOUT
+        ):
+            state, since = "specifying", mtime
+        elif (folder / SPEC_DRAFT).is_file():
+            state = "waits"
+        else:
+            state = "undrafted"
+    return {"seed": folder.name, "ids": [i for i, _ in entries], "title": title, "tier": tier,
+            "state": state, "since": since, "problems": problems}  # fmt: skip
+
+
+def seed_drafts(home: Path, now: float) -> list[dict]:
+    """Every seed folder under the main checkout's SEEDS that is still a draft (`seed_draft()`), in
+    name order; none when the folder isn't there or won't list."""
+    try:
+        folders = sorted(p for p in (home / SEEDS).iterdir() if p.is_dir())
+    except OSError:
+        return []
+    return [card for f in folders if (card := seed_draft(f, now)) is not None]

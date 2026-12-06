@@ -28,6 +28,11 @@ its marker's step (`sdlc.shipping_of()`), which keeps it under Landing until shi
 question. While `/sdlc-factory:autopilot` has run, `autopilot` is its band (`autopilot_band()`):
 its state and run lock in the git common dir, read through `sdlc.factory_records`'s copies,
 opened read-only, never created, and the lock tried only when the state exists.
+`register` is the register as `status` ranks it, one `sdlc.next_up()` call reshaped and never
+ranked again (`register()`), and `seed_drafts` each seed group `/sdlc-factory:build <register id>`
+is drafting before any change exists, read from its folder under `.sdlc/reports/seeds/` by
+`factory_records.seed_drafts()`: a card the page puts in Designing, never a change, and never a
+file `/file` serves.
 `/state.json` names its repo by `repo_id`, a hash of the main checkout's path, never the path, so
 a second `board` on a taken port calls the board there its own only when the ids match; another
 repo's, or one too old to say, is a refusal.
@@ -53,7 +58,7 @@ import re
 import statistics
 import threading
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -152,7 +157,26 @@ def state(root: Path) -> dict:
     return {
         "board": MARKER, "repo": home.name, "repo_id": _repo_id(home), "trunk": trunk, "at": now,
         "changes": changes, "autopilot": autopilot_band(home, now),
+        "register": register(root, home, cfg),
+        "seed_drafts": sdlc.factory_records.seed_drafts(home, now),
     }  # fmt: skip
+
+
+def register(root: Path, home: Path, cfg: dict) -> dict:
+    """The register as `status` ranks it (287): one `next_up()` call on the open changes `status`
+    passes it, reshaped and never re-ranked. `count` is its themes' counts summed (every ready or
+    waiting idea and bug no open change builds, and every open nit), `groups` its `all`, in order,
+    and `next` its first item, or None. A register that won't read is a `problem`, never a 500."""
+    try:
+        a = sdlc.analyze(root)
+        found = sdlc.next_up(home, cfg, a["open"], date.fromisoformat(a["today"]))
+    except Exception as e:
+        return {"problem": f"the register couldn't be read: {e}"}
+    return {
+        "count": sum(sum(t["counts"].values()) for t in found["themes"]),
+        "groups": found["all"],
+        "next": found["items"][0] if found["items"] else None,
+    }
 
 
 def _mark_unattended(home: Path, changes: list[dict]) -> None:

@@ -194,6 +194,22 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .d-body { flex-direction: column; }
   .files { width: auto; max-height: 30vh; border-right: 0; border-bottom: 1px solid var(--line); }
 }
+/* The register (287): its count in the header, its view in the drawer, and a seed being drafted
+   as a card of its own in Designing, which opens nothing. */
+.seeds-btn {
+  font: inherit; font-size: 13px; background: var(--chip); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 99px; padding: 1px 10px; cursor: pointer;
+}
+.seeds-btn:hover, .seeds-btn:focus-visible { border-color: var(--accent); outline: none; }
+.card.seed { cursor: default; border-style: dashed; }
+.card.seed:hover { border-color: var(--line); }
+.badge.seed { color: var(--accent); }
+.seeds-view { max-width: 72ch; overflow-wrap: anywhere; }
+.seeds-view h4 { margin: 1.2em 0 .4em; font-size: 14px; }
+.seeds-view h5 { margin: .8em 0 .3em; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.seeds-view ul { list-style: none; margin: 0; padding: 0; }
+.seed-row { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; margin: 0 0 6px; }
+.seed-row.next-up { border-left: 3px solid var(--accent); background: var(--ready-bg); }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -203,6 +219,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   <span class="status" id="status" aria-live="polite">connecting…</span>
   <span class="status" id="polled"></span>
   <span class="status" id="totals"></span>
+  <button class="seeds-btn" id="seeds" type="button" aria-haspopup="dialog" hidden></button>
 </header>
 <div id="autopilot" class="autopilot-band" hidden></div>
 <main class="board" id="board"></main>
@@ -606,6 +623,67 @@ function card(c) {
   return folds.length ? h("div", { class: "card-wrap" }, button, folds) : button;
 }
 
+// A seed being drafted by `/sdlc-factory:build <register id>` (287), before any change exists:
+// a card of its own in Designing, saying where its draft is. It opens nothing: its folder is
+// private, and `/file` serves only an open change's.
+const SEED_STATE = {
+  intent: "drafting its intent",
+  specifying: "the spec-writer is running",
+  waits: "its draft waits for your yes",
+  undrafted: "no spec draft yet",
+};
+function seedCard(d) {
+  const running = d.state === "specifying" && d.elapsed !== null && d.elapsed !== undefined;
+  return h("div", { class: "card seed", "data-seed": d.seed },
+    h("div", { class: "card-top" },
+      h("span", { class: "num" }, d.ids.join(", ") || d.seed),
+      h("span", { class: "badge seed" }, "seed"),
+      d.tier ? h("span", { class: "badge" }, `T${d.tier}`) : null),
+    h("div", { class: "title" }, d.title || d.seed),
+    h("div", { class: "state" }, SEED_STATE[d.state] || d.state, running ? ` · ${dur(d.elapsed)} so far` : null),
+    d.problems.length ? fold(`seed ${d.seed}`, plural(d.problems.length, "problem"), d.problems) : null);
+}
+
+// One seed in the register's view: what `status --all` prints of it and the lines it carries.
+// The one `status` recommends next is marked, in its text and for assistive tech.
+function seedRow(r, next) {
+  const marked = Boolean(next && r.id && r.id === next.id);
+  const facts = [
+    r.kind,
+    r.severity ? `severity ${r.severity}` : r.cost ? `cost ${r.cost}` : null,
+    r.priority ? `priority ${r.priority}` : null,
+    r.age_days !== null && r.age_days !== undefined ? `${r.age_days}d old` : null,
+    ...(r.issues || []).map((n) => `Issue: #${n}`),
+    ...(r.after || []).map((t) => `After: "${t}"`),
+  ].filter(Boolean);
+  return h("li", { class: marked ? "seed-row next-up" : "seed-row", "aria-current": marked ? "true" : null },
+    marked ? h("strong", {}, "next: ") : null,
+    h("span", { class: "num" }, r.id), " ", r.title,
+    h("div", { class: "meta" }, facts.map((f) => h("span", {}, f))),
+    r.command ? h("div", { class: "next" }, h("code", {}, r.command)) : null);
+}
+
+// The register as `status` ranks it, from `st.register` alone: what it recommends next, then each
+// theme's seeds, the command that takes its ideas as one change, and the seeds still waiting.
+function seedsView(reg) {
+  if (reg.problem) return [h("p", { class: "flag" }, reg.problem)];
+  const next = reg.next;
+  const out = [next
+    ? h("p", {}, "Next, as status ranks it: ", h("strong", {}, next.id ? `${next.id} ${next.title}` : next.title),
+      " ", h("code", {}, next.command))
+    : h("p", {}, "Nothing ready to start next.")];
+  if (!reg.groups.length) out.push(h("p", { class: "empty" }, "no open seeds"));
+  for (const g of reg.groups) {
+    out.push(h("section", { class: "seed-group" },
+      h("h4", {}, g.theme),
+      g.items.length ? h("ul", {}, g.items.map((r) => seedRow(r, next))) : null,
+      g.command ? h("div", { class: "next" }, "as one change: ", h("code", {}, g.command)) : null,
+      g.waiting.length ? h("h5", {}, "waiting") : null,
+      g.waiting.length ? h("ul", {}, g.waiting.map((r) => seedRow(r, null))) : null));
+  }
+  return out;
+}
+
 // A count of seconds as the page shows it, so the render key changes only when what a person
 // sees does: a poll that changes nothing on screen rebuilds nothing, and focus stays put.
 function shownAs(k, v) {
@@ -663,9 +741,18 @@ function render(st) {
     $("autopilot").className = band ? band.className : "autopilot-band";
     $("autopilot").hidden = !band;
   }
-  const key = JSON.stringify([NARROW.matches, st.changes], shownAs);
+  // The register's count, and its view while it is open, follow every poll.
+  const reg = st.register;
+  const count = !reg ? "" : reg.problem ? "register: can't read" : plural(reg.count, "open seed");
+  if ($("seeds").textContent !== count) $("seeds").textContent = count;
+  $("seeds").hidden = !reg;
+  // A seed card's elapsed time, from `since` and the state's `at`, as the step track's is.
+  const drafts = (st.seed_drafts || []).map((d) => ({ ...d,
+    elapsed: d.since === null || d.since === undefined ? null : Math.max(Math.round(st.at - d.since), 0) }));
+  const key = JSON.stringify([NARROW.matches, st.changes, drafts, reg], shownAs);
   if (key === last) return;
   last = key;
+  if (open && open.seeds) paintSeeds();
   // The card that has focus gets it back once the cards are new nodes.
   const held = document.activeElement && document.activeElement.dataset
     ? document.activeElement.dataset.change : null;
@@ -676,10 +763,12 @@ function render(st) {
   changes = st.changes;
   const cols = columnOrder().map((col) => {
     const cards = st.changes.filter((c) => c.column === col.key);
+    const seeds = col.key === "designing" ? drafts : [];
+    const n = cards.length + seeds.length;
     return h("section", { class: `col ${col.key}`, "aria-label": col.label },
       h("div", { class: "col-head" }, h("h2", {}, col.label), h("span", { class: "who" }, col.who),
-        h("span", { class: "count" }, cards.length || "")),
-      cards.length ? cards.map(card) : h("div", { class: "empty" }, "nothing waiting here"));
+        h("span", { class: "count" }, n || "")),
+      n ? [...seeds.map(seedCard), ...cards.map(card)] : h("div", { class: "empty" }, "nothing waiting here"));
   });
   $("board").replaceChildren(...cols);
   for (const d of $("board").querySelectorAll("details.fold")) d.open = unfolded.has(d.dataset.fold);
@@ -767,6 +856,7 @@ function openDrawer(name) {
   const c = changes.find((x) => x.change === name);
   if (!c) return;
   open = c;
+  $("d-files").hidden = false;
   $("d-title").textContent = c.title || c.change;
   $("d-links").replaceChildren(c.issue ? h("a", { href: c.issue, target: "_blank", rel: "noopener" }, "issue") : "");
   $("d-files").replaceChildren(...c.files.map((f) =>
@@ -778,17 +868,37 @@ function openDrawer(name) {
   $("d-close").focus();
 }
 
+// The register's view, in the drawer (287): no file list and no Raw toggle, only the view.
+function openSeeds() {
+  if (!shown || !shown.register) return;
+  open = { seeds: true, change: null, files: [] };
+  asking++;
+  $("d-title").textContent = "The register";
+  $("d-links").replaceChildren("");
+  $("d-files").hidden = true;
+  $("d-raw").hidden = true;
+  paintSeeds();
+  $("scrim").hidden = $("drawer").hidden = false;
+  $("d-close").focus();
+}
+
+function paintSeeds() {
+  $("d-doc").replaceChildren(h("div", { class: "seeds-view" }, seedsView(shown.register)));
+}
+
 function closeDrawer() {
   $("scrim").hidden = $("drawer").hidden = true;
-  const back = open && document.querySelector(`[data-change="${CSS.escape(open.change)}"]`);
+  const back = open && (open.seeds ? $("seeds")
+    : document.querySelector(`[data-change="${CSS.escape(open.change)}"]`));
   open = null;
   if (back) back.focus();
 }
 
 $("board").addEventListener("click", (e) => {
   const b = e.target.closest(".card");
-  if (b) openDrawer(b.dataset.change);
+  if (b && b.dataset.change) openDrawer(b.dataset.change);
 });
+$("seeds").addEventListener("click", openSeeds);
 $("d-files").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (b && open) show(open.change, b.dataset.path);

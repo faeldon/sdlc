@@ -260,3 +260,37 @@ def test_a_cards_problems_fold_under_it(board_url, chromium) -> None:
     assert unfolded[1].startswith("reviews/round-1/code.md holds no VERDICT"), unfolded
     cut = fold.locator("code[title]").first
     assert cut.inner_text().endswith("…") and len(cut.inner_text()) < 48
+
+
+@pytest.mark.browser
+def test_the_register_count_opens_the_seeds_view(board_url, chromium) -> None:
+    """287 R9: the header's count opens the register in the drawer, `status`'s next seed marked
+    and named at the top, focus kept inside and back on the count once it closes; a seed being
+    drafted is a card in Designing saying its spec-writer runs."""
+    root, url = board_url
+    page = chromium.new_page()
+    page.set_default_timeout(PATIENT)
+    page.goto(url)
+    count = page.locator("#seeds")
+    page.wait_for_function("() => /open seed/.test(document.getElementById('seeds').textContent)")
+    assert count.inner_text() == "4 open seeds"
+
+    seed = page.locator('section.designing .card.seed[data-seed="2026-11-20-1"]')
+    assert seed.locator(".state").inner_text().startswith("the spec-writer is running")
+    assert seed.locator(".title").inner_text() == "Folders for drafts"
+
+    count.click()
+    assert page.evaluate("() => document.activeElement.id") == "d-close"
+    assert page.evaluate("() => document.getElementById('d-files').hidden")
+    marked = page.locator(".seed-row.next-up")
+    assert marked.count() == 1 and marked.get_attribute("aria-current") == "true"
+    assert "2026-11-02-1" in marked.inner_text() and "severity high" in marked.inner_text()
+    assert "Drafts lose their title on save" in page.locator("#d-doc p").first.inner_text()
+    assert 'After: "Reopen saved drafts"' in page.locator("#d-doc").inner_text()
+
+    for _ in range(page.evaluate(FOCUSABLE) + 1):
+        page.keyboard.press("Tab")
+        assert page.evaluate(IN_DRAWER)
+    page.keyboard.press("Escape")
+    assert page.evaluate("() => document.getElementById('drawer').hidden")
+    assert page.evaluate("() => document.activeElement.id") == "seeds"

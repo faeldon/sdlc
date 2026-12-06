@@ -3441,3 +3441,31 @@ def test_an_entry_reads_its_origin_line() -> None:
     )
     [entry] = sdlc.parse_entries(text)
     assert entry["fields"]["Origin"] == "host"
+
+
+def test_next_up_rows_carry_their_entry_lines(tmp_path: Path, monkeypatch) -> None:
+    """287 R2: a seed row carries its `Severity:`, `Priority:`, `Issue:` and `After:` lines, and a
+    nit row its `Cost:`, for the board's register view; the printed text never shows them."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(
+        "# Ideas\n\nSeeds, not a backlog.\n\n"
+        "## [2026-10-01-1] [idea] Reopen drafts\n\nWhy.\n\n"
+        "## [2026-10-02-1] [bug] Drafts lose their title\n\nWhy.\nSeverity: high\n"
+        'Priority: high\nIssue: #12\nAfter: "Reopen drafts"\n\n'
+        "## [2026-10-03-1] [nit] A small thing in drafts\n\nTheme: drafts\n"
+        "Paths: `scripts/drafts.py`\nCost: S\nValue: low\n"
+        "Raised by: 001-reopen-drafts (correctness)\n\n",
+        encoding="utf-8",
+    )
+    # An open change builds the seed the bug comes after, so the bug is ready, not waiting.
+    building = [{"id": "009", "slug": "reopen-drafts", "ideas": ["2026-10-01-1"]}]
+    found = sdlc.next_up(root, sdlc.load_config(root)[0], building, date(2026, 10, 25))
+    bug = next(i for i in found["items"] if i["id"] == "2026-10-02-1")
+    assert bug["severity"] == "high" and bug["priority"] == "high"
+    assert bug["issues"] == [12] and bug["after"] == ["Reopen drafts"]
+    rows = [r for g in found["all"] for r in g["items"]]
+    assert next(r for r in rows if r["id"] == "2026-10-02-1") == bug
+    nit = next(r for r in rows if r["id"] == "2026-10-03-1")
+    assert nit["cost"] == "S" and nit["issues"] == [] and nit["after"] == []

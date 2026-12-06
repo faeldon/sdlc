@@ -8075,6 +8075,9 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
         row = {"rule": rule, "label": label, "title": e["title"], "id": e["id"],
                "kind": entry_kind(e), "theme": entry_theme(e), "issues": entry_issues(e),
                "age_days": _age_days({"created": e["date"]}, today)}  # fmt: skip
+        # The entry's own lines, for the board's register view (287): status prints none of them.
+        row |= {"severity": e["fields"].get("Severity") if is_bug(e) else None,
+                "priority": entry_priority(e), "after": list(e["after"])}  # fmt: skip
         return row | {"command": command([row])}
 
     def kind_label(e: dict) -> str:
@@ -8132,7 +8135,9 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
 
     # Waiting seeds are open too: a theme counts them, though none is a candidate yet.
     pending = [e for e in ideas if states[e["title"]] == "waiting"]
-    themes, grouped = _next_themes(items, every + pending, nits, today, command, nits_command)
+    themes, grouped = _next_themes(
+        items, every + pending, nits, today, command, nits_command, waiting=pending
+    )
 
     done = []
     if milestones:
@@ -8178,13 +8183,15 @@ def _next_themes(
     today: date,
     command: Callable[[list[dict]], str],
     nits_command: Callable[[str], str],
+    waiting: list[dict],
 ) -> tuple[list[dict], list[dict]]:
     """Every theme the open ideas and bugs (ready or waiting, so the counts match the no-theme
     nudge's) and the open nits (of any cost) carry, each with its
     entries counted by kind, its oldest's age and its best-ranked line in `items`, ordered by that
     rank (a theme with no line, after those with one, oldest first), and NO_THEME last. And beside
     it, for `status --all`, each theme's entries in rank order: its ranked seeds, then its nits,
-    with the command that takes a theme's ideas as one change, `command`'s for them (284)."""
+    with the command that takes a theme's ideas as one change, `command`'s for them (284), and its
+    `waiting` seeds, in register order, with no command: none can start yet (287)."""
     rank = {i["id"]: n for n, i in enumerate(items) if i["id"]}
     rank_of_nits = {i["theme"]: n for n, i in enumerate(items) if i["rule"] == "nits"}
     by: dict[str, dict] = {}
@@ -8221,13 +8228,18 @@ def _next_themes(
         rows += [{"rule": "nit", "label": f"nit {n['cost'] or '?'}", "title": n["title"],
                   "id": n["id"], "kind": "nit", "theme": name,
                   "age_days": _age_days({"created": n["raised"]}, today),
+                  "cost": n["cost"], "issues": [], "after": [],
                   "command": nits_command(n["theme"])}
                  for n in nits if (n["theme"] or None) == name]  # fmt: skip
         # A theme's ideas taken as one change: every id on one `idea:` line. Ideas with no theme
         # share nothing, so they are never offered together.
         ideas = [r for r in rows if r["kind"] == "idea" and r["id"]]
         group = command(ideas) if name and len(ideas) > 1 else None
-        grouped.append({"theme": t["theme"], "items": rows, "command": group})
+        held = [{"id": e["id"], "title": e["title"], "kind": entry_kind(e),
+                 "age_days": _age_days({"created": e["date"]}, today),
+                 "issues": entry_issues(e), "after": list(e["after"])}
+                for e in waiting if entry_theme(e) == name]  # fmt: skip
+        grouped.append({"theme": t["theme"], "items": rows, "command": group, "waiting": held})
     return themes, grouped
 
 

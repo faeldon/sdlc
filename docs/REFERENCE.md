@@ -845,7 +845,19 @@ under way, the changes it opened, built, landed and parked, and its calls waitin
 linked to the run's `escalations.md`. It is read from autopilot's state and run lock in the git
 common dir, opened read-only and never created, the lock tried only when the state exists. Once
 the run ends, the band says when and why, with a link to its `summary.md`, for a day; a run whose
-loop died says it was interrupted. A card autopilot opened carries an `autopilot` mark. A
+loop died says it was interrupted. A card autopilot opened carries an `autopilot` mark. The
+header counts the register's open seeds (every ready or waiting idea and bug no open change
+builds, and every open nit, the total of the themes `/sdlc:status` prints), and a click on the
+count opens the register in the drawer as `status --all` ranks and groups it, never ranked
+again: each theme's seeds with their kind, severity or cost, priority, age, `Issue:` and `After:`
+lines and the command that starts each, the command that takes a theme's ideas as one change, and
+the seeds still waiting on another, each under its theme; the one `status` recommends next is
+marked, and named at the top. A seed group `/sdlc-factory:build <register id>` is drafting before
+any change exists (its folder under `.sdlc/reports/seeds/`) is a card of its own in Designing, by
+its ids and title, saying whether it is drafting its intent, its spec-writer is running (and for
+how long, until the agent's 3-hour timeout), its draft waits for your yes, or a Tier 2 has no
+spec draft yet; it opens nothing, and it goes once `open-seed` opens the change, whose own card
+takes its place, or `seed --discard` removes the folder. A
 click opens
 any file in the change's folder, a markdown file rendered (its text never parsed as HTML; a link
 followed only to the web, in a new tab, or to another file of the change) with a `Raw` toggle for

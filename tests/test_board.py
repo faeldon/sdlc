@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -606,7 +606,14 @@ def test_file_never_leaves_an_open_change_s_folder(served) -> None:
     root, url, _ = served
     (root / "secret.txt").write_text("nope\n", encoding="utf-8")
     folder = root / ".sdlc" / "work" / "001-reopen-drafts"
+    # 287 R8: a seed folder is a card's, never a file `/file` serves.
+    _register(root)
+    _seed_folder(root, "2026-11-12-1", "1")
+    assert len(json.loads(_get(url + "/state.json")[1])["seed_drafts"]) == 1
     for change, path in [
+        ("2026-11-12-1", "intent.md"),
+        ("001-reopen-drafts", "../../reports/seeds/2026-11-12-1/intent.md"),
+        ("001-reopen-drafts", "../../work/inbox.md"),
         ("001-reopen-drafts", "../../../secret.txt"),
         ("001-reopen-drafts", str(root / "secret.txt")),
         ("001-reopen-drafts", "missing.md"),
@@ -630,16 +637,31 @@ def test_the_board_writes_nothing(served) -> None:
     _run_at(root, "review", 1)
     # 167 R13: a train card under way, so the board tries the run lock, which it must not create.
     _in_train(root, "stack", 1, "030-draft-land")
+    # 287 R8: a register and seed folders, one with its spec-writer running, read and left alone.
+    _register(root)
+    _write(root / ".sdlc" / "reports" / ".gitignore", "*\n")
+    running = _seed_folder(root, "2026-11-11-1", "2")
+    _write(running / "runs" / "spec-writer.sessions", "s-1\n")
+    _seed_folder(root, "2026-11-12-1", "1")
     _git(root, "add", "-A")
     common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     before = _git(root, "status", "--porcelain", "--ignored")
     listed = sorted(p.name for p in common.iterdir())
+    reports = root / ".sdlc" / "reports"
+
+    def held() -> dict[str, tuple[bytes, float]]:
+        return {p.relative_to(reports).as_posix(): (p.read_bytes(), p.stat().st_mtime)
+                for p in reports.rglob("*") if p.is_file()}  # fmt: skip
+
+    kept = held()
     for path in ("/", "/state.json", "/file?change=003-draft-export&path=decision.md"):
         _get(url + path)
     st = json.loads(_get(url + "/state.json")[1])
     assert {c["change"]: c for c in st["changes"]}["016-draft-tags"]["progress"]["step"] == "review"
+    assert st["register"]["count"] == 5 and len(st["seed_drafts"]) == 2
     _get(url + "/state.json", "POST")
     assert _git(root, "status", "--porcelain", "--ignored") == before
+    assert held() == kept, "the seed folders are as they were"
     assert sorted(p.name for p in common.iterdir()) == listed, "nothing new in the git common dir"
 
 
@@ -1205,9 +1227,9 @@ def test_needs_you_comes_first_at_phone_width_and_nowhere_else() -> None:
     assert re.search(r":\s*COLUMNS;", body), "stage order otherwise"
     assert body.index('=== "needs-you"') < body.index('!== "needs-you"'), "Needs you first"
     assert "columnOrder().map(" in script and "COLUMNS.map(" not in script
-    assert re.search(r"JSON\.stringify\(\[NARROW\.matches, st\.changes\], shownAs\)", script), (
-        "a width change is a change to render"
-    )
+    assert re.search(
+        r"JSON\.stringify\(\[NARROW\.matches, st\.changes[^\]]*\], shownAs\)", script
+    ), "a width change is a change to render"
     assert re.search(r'NARROW\.addEventListener\("change", [^\n]*render\(', script)
     assert not re.search(r"(?<![\w-])order:", css), "the DOM is the order"
 
@@ -1730,8 +1752,13 @@ def test_the_board_fixture_shows_every_card_state(tmp_path: Path, monkeypatch) -
         capture_output=True, encoding="utf-8", errors="replace",
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
-    cards = {c["change"]: c for c in board.state(repo)["changes"]}
+    st = board.state(repo)
+    cards = {c["change"]: c for c in st["changes"]}
     assert set(cards) == {p.name for p in (FIXTURE / "changes").iterdir() if p.is_dir()}
+    # 287: a register for the header's count and view, and a seed whose spec-writer runs.
+    assert st["register"]["count"] == 4 and st["register"]["next"]["id"] == "2026-11-02-1"
+    assert any(g["waiting"] for g in st["register"]["groups"]), "a waiting seed"
+    assert [(d["seed"], d["state"]) for d in st["seed_drafts"]] == [("2026-11-20-1", "specifying")]
     columns = {c["column"] for c in cards.values()}
     assert columns == {"planned", "designing", "building", "ready", "landing", "needs-you"}, columns
     factory_cards = [c for c in cards.values() if c["mode"] == "factory"]
@@ -2001,7 +2028,8 @@ def test_the_render_key_holds_what_is_shown() -> None:
     the key holds seconds as the page renders them, never raw."""
     _, script = _page_parts()
     keys = re.findall(r"JSON\.stringify\(([^)]*\]?[^)]*)\)", script)
-    assert keys == ["[NARROW.matches, st.changes], shownAs"], keys
+    # 287: the seed cards and the register are in the one key too.
+    assert keys == ["[NARROW.matches, st.changes, drafts, reg], shownAs"], keys
     shown = re.search(r"function shownAs\(k, v\) \{(.*?)\n\}", script, re.S)
     assert shown, "the replacer"
     body = shown.group(1)
@@ -4008,3 +4036,229 @@ def test_a_direct_step_sits_at_rework(repo) -> None:
     at = board.TRACK.index("rework")
     assert steps[at] == {"name": "rework", "state": "current", "label": "directed"}, steps
     assert [s["state"] for s in steps[:at]] == ["done"] * at
+
+
+# ------------------------------------------------------------ the register and seed drafts (287)
+
+# A register as `status` ranks it: a high-priority bug and a plain idea under `drafts`, an idea
+# waiting on that one under `docs`, and a nit in each theme.
+REGISTER = """\
+# Ideas
+
+Seeds, not a backlog.
+
+## [2026-11-01-1] [idea] Reopen drafts
+
+Why it's worth doing.
+Theme: drafts
+
+## [2026-11-02-1] [bug] Drafts lose their title
+
+Why it's worth fixing.
+Severity: high
+Priority: high
+Theme: drafts
+Issue: #12
+
+## [2026-11-03-1] [idea] Document reopening
+
+Why it's worth doing.
+Theme: docs
+After: "Reopen drafts"
+
+## [2026-11-04-1] [nit] A small thing in drafts
+
+Theme: drafts
+Paths: `scripts/drafts.py`
+Cost: S
+Value: low
+Raised by: 001-reopen-drafts (correctness)
+
+## [2026-11-05-1] [nit] A small thing in docs
+
+Theme: docs
+Paths: `docs/drafts.md`
+Cost: M
+Value: low
+Raised by: 001-reopen-drafts (docs)
+"""
+
+
+def _register(root: Path) -> None:
+    _write(root / ".sdlc" / "work" / "inbox.md", REGISTER)
+
+
+def _status_next(root: Path) -> dict:
+    a = sdlc.analyze(root)
+    return sdlc.next_up(root, sdlc.load_config(root)[0], a["open"], date.fromisoformat(a["today"]))
+
+
+@pytest.mark.portable
+def test_the_register_is_status_s_ranking(repo, monkeypatch) -> None:
+    """287 R1, R3: the board's register is `next_up()`'s, as `status` calls it: its count the
+    themes' counts summed, its groups `all` in order, its next the first item; a waiting seed
+    shows only under its theme's `waiting`, with what it waits on."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+    _register(repo)
+    reg = board.state(repo)["register"]
+    found = _status_next(repo)
+    assert reg["count"] == sum(sum(t["counts"].values()) for t in found["themes"]) == 5
+    assert reg["groups"] == found["all"] and [g["theme"] for g in reg["groups"]][:2] == [
+        "drafts", "docs"
+    ]  # fmt: skip
+    assert reg["next"] == found["items"][0] and reg["next"]["id"] == "2026-11-02-1"
+    rows = [r["id"] for g in reg["groups"] for r in g["items"]]
+    held = [(g["theme"], w) for g in reg["groups"] for w in g["waiting"]]
+    assert "2026-11-03-1" not in rows
+    assert [(t, w["id"], w["after"]) for t, w in held] == [
+        ("docs", "2026-11-03-1", ["Reopen drafts"])
+    ]
+    assert "command" not in held[0][1]
+    assert len(rows) + len(held) == reg["count"]
+    json.dumps(reg)
+
+
+@pytest.mark.portable
+def test_a_register_that_wont_read_is_a_problem_not_a_failure(repo, monkeypatch) -> None:
+    """287: `next_up()` raising is the register's `problem`; the rest of the state still comes."""
+
+    def broken(*_a, **_k):
+        raise ValueError("bad register")
+
+    monkeypatch.setattr(sdlc, "next_up", broken)
+    st = board.state(repo)
+    assert st["register"] == {"problem": "the register couldn't be read: bad register"}
+    assert len(st["changes"]) == 4
+
+
+SEED_DRAFT = """\
+---
+id: NNN
+slug: draft-folders
+tier: {tier}
+stage: intent
+---
+
+{heading}
+
+## Problem
+
+Written.
+"""
+
+
+def _seed_folder(
+    root: Path, lead: str, tier: str | None = None, heading: str = "# NNN — Folders for drafts",
+    more: tuple[str, ...] = (),
+) -> Path:  # fmt: skip
+    """A seed group's private folder as `factory.py seed` leaves it: `entry.md` holding the lead's
+    entry and `more`'s, and, with a `tier`, the supervisor's draft `intent.md`."""
+    folder = root / ".sdlc" / "reports" / "seeds" / lead
+    _write(folder / "entry.md", "\n".join(
+        f"## [{i}] [idea] Draft folders {n}\n\nWhy it's worth doing.\n"
+        for n, i in enumerate((lead, *more))
+    ))  # fmt: skip
+    if tier is not None:
+        _write(folder / "intent.md", SEED_DRAFT.format(tier=tier, heading=heading))
+    return folder
+
+
+def _drafts(root: Path) -> dict[str, dict]:
+    return {d["seed"]: d for d in board.state(root)["seed_drafts"]}
+
+
+@pytest.mark.portable
+def test_a_seed_folder_shows_a_card_until_it_opens(served) -> None:
+    """287 R4, R6: a seed folder with `entry.md` is a card in `/state.json`, named by its lead and
+    titled by its draft's heading, else its lead entry's; a folder without `entry.md`, or one
+    `open-seed` has opened, shows nothing, and none shows once the folder is gone."""
+    root, url, _ = served
+    folder = _seed_folder(root, "2026-11-06-1", "1", more=("2026-11-07-1",))
+    _seed_folder(root, "2026-11-08-1", "1", heading="# A draft with no NNN heading")
+    (root / ".sdlc" / "reports" / "seeds" / "2026-11-09-1").mkdir()
+
+    def cards() -> dict[str, dict]:
+        st = json.loads(_get(url + "/state.json")[1])
+        return {d["seed"]: d for d in st["seed_drafts"]}
+
+    got = cards()
+    assert sorted(got) == ["2026-11-06-1", "2026-11-08-1"]
+    assert got["2026-11-06-1"] == {
+        "seed": "2026-11-06-1", "ids": ["2026-11-06-1", "2026-11-07-1"],
+        "title": "Folders for drafts", "tier": "1", "state": "waits", "since": None,
+        "problems": [],
+    }  # fmt: skip
+    assert got["2026-11-08-1"]["title"] == "Draft folders 0", "the lead entry's title"
+    _write(folder / "opened", "042-draft-folders\n")
+    assert "2026-11-06-1" not in cards()
+    shutil.rmtree(folder)
+    assert "2026-11-06-1" not in cards() and "2026-11-08-1" in cards()
+
+
+@pytest.mark.portable
+def test_a_seed_card_says_whether_its_spec_writer_runs_or_its_draft_waits(repo) -> None:
+    """287 R5, R6: a card's state is `intent` with no draft, `specifying` while the newest
+    spec-writer session has no costs row and is younger than AGENT_TIMEOUT (`since` its sessions
+    file's mtime), `waits` for a Tier 1's draft or a Tier 2's spec draft, else `undrafted`; a file
+    that won't read is a problem line, never a failure."""
+    records = sdlc.factory_records
+    _seed_folder(repo, "2026-11-10-1")
+    running = _seed_folder(repo, "2026-11-11-1", "2")
+    _write(running / "runs" / "spec-writer.sessions", "s-1\n")
+    drafted = _seed_folder(repo, "2026-11-12-1", "2")
+    _write(drafted / "runs" / "spec-writer.sessions", "s-1\n")
+    _write(drafted / "runs" / "costs.jsonl", '{"session": "s-1", "usd": 1.0}\n')
+    _write(drafted / "runs" / "spec-draft.md", "# spec\n")
+    _seed_folder(repo, "2026-11-13-1", "2")
+    stale = _seed_folder(repo, "2026-11-14-1", "2")
+    _write(stale / "runs" / "spec-writer.sessions", "s-1\n")
+    old = time.time() - records.AGENT_TIMEOUT - 60
+    os.utime(stale / "runs" / "spec-writer.sessions", (old, old))
+    broken = _seed_folder(repo, "2026-11-15-1", "2")
+    (broken / "intent.md").write_bytes(b"---\ntier: 2\n---\n\n# NNN \xff\xfe\n")
+
+    got = _drafts(repo)
+    assert {k: v["state"] for k, v in got.items()} == {
+        "2026-11-10-1": "intent", "2026-11-11-1": "specifying", "2026-11-12-1": "waits",
+        "2026-11-13-1": "undrafted", "2026-11-14-1": "undrafted", "2026-11-15-1": "undrafted",
+    }  # fmt: skip
+    mtime = (running / "runs" / "spec-writer.sessions").stat().st_mtime
+    assert got["2026-11-11-1"]["since"] == mtime
+    assert all(got[k]["since"] is None for k in got if k != "2026-11-11-1")
+    assert got["2026-11-10-1"]["tier"] is None and got["2026-11-12-1"]["tier"] == "2"
+    assert got["2026-11-10-1"]["title"] == "Draft folders 0"
+    assert got["2026-11-15-1"]["title"] == "Draft folders 0"
+    assert len(got["2026-11-15-1"]["problems"]) == 1
+    assert got["2026-11-15-1"]["problems"][0].startswith("intent.md couldn't be read")
+    assert all(not got[k]["problems"] for k in got if k != "2026-11-15-1")
+
+
+@pytest.mark.portable
+def test_the_seeds_view_and_seed_cards_are_built_from_the_state() -> None:
+    """287 R9: the header's count is a button that opens the seeds view in the drawer; the view
+    reads the register's groups, each group's waiting seeds and its next, marking the next's row;
+    seed cards come from `seed_drafts` into Designing; every node by `h()`, none from HTML."""
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    css, script = _page_parts()
+    header = page[page.index("<header>") : page.index("</header>")]
+    assert re.search(r'<button[^>]*id="seeds"[^>]*type="button"', header), "the count's button"
+    view = re.search(r"function seedsView\(reg\) \{(.*?)\n\}", script, re.S)
+    assert view, "the view's builder"
+    body = view.group(1)
+    assert "reg.groups" in body and "g.waiting" in body and "reg.next" in body
+    assert "reg.problem" in body and "g.command" in body
+    row = re.search(r"function seedRow\(r, next\) \{(.*?)\n\}", script, re.S)
+    assert row, "a row's builder"
+    for field in ("r.kind", "r.severity", "r.cost", "r.priority", "r.age_days", "r.issues",
+                  "r.after", "r.command", "r.id === next.id"):  # fmt: skip
+        assert field in row.group(1), field
+    assert '"aria-current"' in row.group(1), "the marked row says so to assistive tech too"
+    cardfn = re.search(r"function seedCard\(d\) \{(.*?)\n\}", script, re.S)
+    assert cardfn and "d.ids" in cardfn.group(1) and "d.state" in cardfn.group(1)
+    assert "d.elapsed" in cardfn.group(1), "the time a spec-writer has run"
+    assert "st.seed_drafts" in script and 'col.key === "designing"' in script
+    assert re.search(r'\$\("seeds"\)\.addEventListener\("click", openSeeds\)', script)
+    opener = re.search(r"function openSeeds\(\) \{(.*?)\n\}", script, re.S)
+    assert opener and '$("d-files").hidden = true' in opener.group(1)
+    assert "seedsView(" in opener.group(1) or "paintSeeds()" in opener.group(1)
+    assert ".card.seed" in css

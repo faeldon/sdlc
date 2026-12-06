@@ -192,11 +192,14 @@ reasons (`needs_of()`). Its columns name the state of the work, the same for eit
 sections by the same rule without loading the board. It reads a factory run's files through
 `scripts/factory_records.py`, as `status`, the hand gate and close do, its copies of `factory.py`'s
 parsing pinned by `tests/test_modules.py`, and the page builds every node with `textContent`, never
-from a string of HTML. Its `/state.json` names its repo by `repo_id`, a hash of the main checkout's
-path, so a second `board` calls a port's board its own only when the ids match (`cmd_board()`); a
-train card says it runs unattended only while another process holds the train's run lock, which the
-board opens read-only, never creating it, and tries only while a train is under way. Its docstring;
-REFERENCE.md, *`.sdlc/work/` and worktrees* (The board).
+from a string of HTML. Its register is one `next_up()` call, as `status` makes it, reshaped and
+never ranked again (`register()`), and a seed group the factory drafts before any change exists
+is a card of its own from its folder under `.sdlc/reports/seeds/` (`seed_drafts()`), never a
+change, so it enters neither `column()` nor `needs_of()`. Its `/state.json` names its repo by
+`repo_id`, a hash of the main checkout's path, so a second `board` calls a port's board its own only
+when the ids match (`cmd_board()`); a train card says it runs unattended only while another process
+holds the train's run lock, which the board opens read-only, never creating it, and tries only while
+a train is under way. Its docstring; REFERENCE.md, *`.sdlc/work/` and worktrees* (The board).
 
 **The register: `inbox_entries()`.** `.sdlc/work/inbox.md` is the one register of change requests.
 Every entry is a seed, and its tag is its kind (`[idea]`, `[bug]` or `[nit]`), so say "seed" for any
@@ -300,8 +303,9 @@ open defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--con
 reads the train's run lock, for the board
 (`train_run_held()`), autopilot's state and run lock in the git common dir (`AUTOPILOT_STATE`,
 `AUTOPILOT_RUN_LOCK`) and its run's report folder, `.sdlc/reports/autopilot/<id>/` (its costs,
-`escalations.md` and `summary.md`), for the board's band (`autopilot_band()`), and the base
-branch's `[ui]` and the screenshot sets under
+`escalations.md` and `summary.md`), for the board's band (`autopilot_band()`), a seed group's
+private folder, `.sdlc/reports/seeds/<lead>/`, for the board's seed cards (`seed_drafts()`), and
+the base branch's `[ui]` and the screenshot sets under
 `.sdlc/reports/shots/<change>/`, for ship's UI review (`_ui_at()`, `_current_shots()`), and its
 skill folders' names and `factory.py`'s `@command` names, as text, for the retrospective's `surface`
 (`COMMAND_RE`), never running `factory.py`: each reads the other's files with copies of its parsing

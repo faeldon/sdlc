@@ -526,6 +526,9 @@ RECORD_NAMES = {
     "OPTION_RE", "WHY_RE", "sub_lines", "open_ledger", "confirmed_defaults",
     # 262: a Reconsider section, filed as a look.
     "RECONSIDER_LOOK", "reconsider_look",
+    # 287: a seed's private folder, for the board's seed cards.
+    "SEEDS", "SEED_ENTRY", "SEED_OPENED", "ENTRY_RE", "DRAFT_TITLE_RE", "ENTRY_TITLE_RE",
+    "seed_entries", "seed_draft", "seed_drafts",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -555,6 +558,9 @@ CONSUMER_NAMES = {
 # A name a script defines for something of its own that a record's copy shares: `sdlc.py`'s
 # `MOVES_RE` reads the direction doc's `**Moves O<n>:**`, never a landing's `MOVES:` line.
 UNRELATED = {("sdlc.py", "MOVES_RE")}
+# `sdlc.py`'s `ENTRY_RE` reads a register heading's parts; the module's is the factory's, splitting
+# a seed folder's `entry.md`.
+UNRELATED |= {("sdlc.py", "ENTRY_RE")}
 
 # R5: the factory's records by name. Kept here, so the module can't loosen it.
 RECORD_FILES = (
@@ -704,6 +710,94 @@ def test_no_factory_record_is_named_outside_its_reader() -> None:
         if p != RECORDS_PY and (hits := _names_a_record(p.read_text(encoding="utf-8")))
     }
     assert not found, f"a factory record named outside factory_records.py: {found}"
+
+
+# 287 R7: a seed folder's names, which only the module spells: a string naming the folder or its
+# `entry.md`, and a path joined with any of the three. A bare `"seeds"` or `"opened"` is a word
+# core uses for its own (a dict key), so only a path join with one counts.
+SEED_NAMES = ("seeds/", "entry.md")
+SEED_PARTS = ("seeds", "entry.md", "opened")
+
+
+def _names_a_seed_file(source: str) -> list[str]:
+    """R7's checker: each string literal in `source`, outside a docstring and holding no
+    whitespace, that names SEED_NAMES, and each path joined with one of SEED_PARTS."""
+    tree = ast.parse(source)
+    hits = [
+        f"line {node.lineno}: {node.value!r}"
+        for node in _strings(tree)
+        if not any(ch.isspace() for ch in node.value)
+        and any(name in node.value for name in SEED_NAMES)
+    ]
+    hits += [
+        f"line {node.lineno}: / {node.right.value!r}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Div)
+        and isinstance(node.right, ast.Constant)
+        and node.right.value in SEED_PARTS
+    ]
+    return hits
+
+
+def test_no_seed_folder_is_named_outside_its_reader() -> None:
+    """287 R7: no core script but the module spells a seed folder's names; the checker is shown
+    to catch each first."""
+    assert _names_a_seed_file('p = home / ".sdlc" / "reports" / "seeds"\n')
+    assert _names_a_seed_file('p = f"{home}/.sdlc/reports/seeds/{lead}"\n')
+    assert _names_a_seed_file('p = folder / "entry.md"\n')
+    assert _names_a_seed_file('done = (folder / "opened").exists()\n')
+    assert not _names_a_seed_file('n = state["counts"]["opened"] + by["seeds"]\n')
+    assert not _names_a_seed_file('def f():\n    """Reads `entry.md`."""\n')
+    scripts = [*(ROOT / "scripts").glob("*.py"), *(ROOT / "scripts" / "trackers").glob("*.py")]
+    found = {
+        p.name: hits
+        for p in sorted(scripts)
+        if p != RECORDS_PY and (hits := _names_a_seed_file(p.read_text(encoding="utf-8")))
+    }
+    assert not found, f"a seed folder's name outside factory_records.py: {found}"
+
+
+# Seed folders as `factory.py seed` and the supervisor leave them: a group of two with a Tier 2
+# draft, a Tier 1 draft, one with no draft yet, and a draft with no `# NNN — ` heading.
+SEED_SAMPLES = {
+    "2026-11-06-1": (
+        "## [2026-11-06-1] [idea] Draft folders\n\nWhy.\n\n## [2026-11-07-2] [bug] Lost\n\n"
+        "Severity: high\n",
+        "---\nid: NNN\nslug: draft-folders\ntier: 2\n---\n\n# NNN — Folders for drafts\n",
+    ),
+    "2026-11-08-1": (
+        "## [2026-11-08-1] [nit] A small thing\n\nTheme: drafts\n",
+        "---\ntier:   1  \nslug: small-thing\n---\n\n# NNN — A small thing, fixed\n",
+    ),
+    "2026-11-09-1": ("## [2026-11-09-1] [idea] Undrafted\n\nWhy.\n", None),
+    "2026-11-10-1": (
+        "## [2026-11-10-1] [idea] Headless\n",
+        "---\ntier: 2\nslug: headless\n---\n\n# Not the template's heading\n",
+    ),
+}
+
+
+def test_the_seed_reader_is_a_pinned_copy(tmp_path) -> None:
+    """287 R7: the module's seed reader and `factory.py`'s `seed_ids()` and `_seed_draft()` agree
+    on a folder's ids, tier and, where the draft has its heading, title; and both split
+    `entry.md` alike (`seed_entries()`)."""
+    records = _load("factory_records_seeds", RECORDS_PY)
+    factory = _load("factory_seeds_theirs", FACTORY_PY)
+    for lead, (entry, draft) in SEED_SAMPLES.items():
+        folder = tmp_path / lead
+        folder.mkdir()
+        (folder / "entry.md").write_text(entry, encoding="utf-8", newline="\n")
+        if draft is not None:
+            (folder / "intent.md").write_text(draft, encoding="utf-8", newline="\n")
+        card = records.seed_draft(folder, 0.0)
+        assert records.seed_entries(entry) == factory.seed_entries(entry), lead
+        assert card["ids"] == factory.seed_ids(folder), lead
+        _, meta, title = factory._seed_draft(folder)
+        assert card["tier"] == meta.get("tier"), lead
+        if draft is not None and factory.DRAFT_TITLE_RE.search(draft):
+            assert card["title"] == title, lead
+    assert card["title"] == "Headless", "with no heading, the lead entry's title"
 
 
 def _comparable(value) -> bool:
