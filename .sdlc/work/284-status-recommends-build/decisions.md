@@ -1,8 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, default): Show only the one command, with no "or `/sdlc:intent` by hand" beside it? Going ahead with one command unless told otherwise. OPTION: one command: matches the intent's "names the one command"; intent is still reachable and documented OPTION: build plus an intent alternative: shows both ways; a longer line, and two commands where the point was one question → decided: the assumed default, confirmed when landing
-  - WHY: the intent's open question; one command keeps status's line, and its `command` field, a single value
-- [x] D2 (builder round 1, default): Keep the nits line as `/sdlc:intent pay down the [<theme>] nits` with the factory on? Going ahead with intent unless told otherwise. OPTION: keep intent: the line is free words, which build can't take OPTION: build with the theme's nit ids: one question; but it hands build a fixed list of cost-S nits that intent would have chosen from → decided: the assumed default, confirmed when landing
-  - WHY: build takes ids, and the nits line names none
-- [x] D3 (builder round 1, default): Name build whichever checkout `status` runs from, even though build's seed path runs only from the main checkout on the base branch? Going ahead unless told otherwise. OPTION: name it anywhere: the command is the same, and the person runs it from where build says OPTION: name intent outside the main checkout: never shows a command that would be refused there; but the same seed's command would change with the directory → decided: the assumed default, confirmed when landing
-  - WHY: where the command runs is the person's choice, not a property of the seed

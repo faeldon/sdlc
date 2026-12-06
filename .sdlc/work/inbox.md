@@ -674,20 +674,6 @@ Cost: S
 Value: med
 Raised by: 279-train-resolver-fixes (correctness)
 
-## [2026-12-05-8] [idea] With the factory on, status recommends build for a seed, not intent
-
-`sdlc.py status` hard-codes every seed's command as `/sdlc:intent <id>` (`scripts/sdlc.py`, the
-`seed()` and theme `command` lines), and idea's, bug's and triage's reports, their descriptions,
-status's SKILL.md and the docs repeat it, so a repo with `sdlc-factory` enabled is still steered
-to intent and then `yes, for the factory`. When `factory_enabled()` is true, have `status` name
-`/sdlc-factory:build <id…>` for a seed build would take, and `/sdlc:intent` otherwise; the
-skills defer to the command `status` names instead of a fixed one. A seed neither path can open
-names its fix instead of a command: `/sdlc:setup` when `.sdlc/work/` is ignored, fixing the entry
-when its `Issue:` line isn't `#N`.
-After: 2026-12-05-7
-Theme: factory
-Raised 2026-12-05.
-
 ## [2026-12-05-9] [idea] The board shows the register: a seed count in its header, and a seeds view grouped by theme with the next recommended
 
 The board shows open changes only; the register (`.sdlc/work/inbox.md`) is seen only through
@@ -728,3 +714,15 @@ Raised 2026-12-05.
 Left undone by 280-evidence-cleanup, carried forward when it landed: `EXIT_RE` now serves only `session_calls()`'s echoed exit and `sdlc.py`'s behaviour-finding reader; once no prompt asks for an echoed exit, both could go.
 See .sdlc/work/280-evidence-cleanup/notes.md in its commit.
 Raised 2026-12-05.
+
+## [2026-12-06-1] [idea] status: don't name build for a seed another lead's draft folder already holds
+
+Left undone by 284-status-recommends-build, carried forward when it landed: `seed_command()` copies only the refusals of `cmd_seed()` that hang on the seed itself (a register id, a `#N` `Issue:` line, an ignored `.sdlc/work/`). A seed already held by another lead's draft folder under `.sdlc/reports/seeds/` is still named for build, which refuses it with "build it there"; reading those folders from core would be a new copy of a factory record.
+See .sdlc/work/284-status-recommends-build/notes.md in its commit.
+Raised 2026-12-06.
+
+## [2026-12-06-2] [idea] status: let a theme's group command take its bugs and nits too
+
+Left undone by 284-status-recommends-build, carried forward when it landed: A theme's group command takes its ideas only, as it did; build now takes bugs and nits in a group too, so a theme could offer them all as one change.
+See .sdlc/work/284-status-recommends-build/notes.md in its commit.
+Raised 2026-12-06.
