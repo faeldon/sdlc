@@ -272,6 +272,10 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     )
     (folder / "build").mkdir()
     (folder / "build" / "land-1.ask.md").write_text("Rename it.\n", encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "autopilot.md").write_text(
+        "# Autopilot\n\n- 2026-12-04T07:40:31Z held: touches guarded paths: src/a.py\n", "utf-8"
+    )
     pre = {"risk": {"sensitive": ["src/a.py"], "irreversible": ["db/1.sql"]},
            "closes": {"closes": "12"}, "undone": {"items": [{"text": "x"}]},
            "checks": {"checks": [{"name": "c"}]}, "cases": {"scope": ["skills/x"]},
@@ -670,7 +674,7 @@ class Steps:
         monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV,
                            str(_common(main) / factory.AUTOPILOT_RUN_LOCK))  # fmt: skip
 
-    def sdlc(self, args, cwd):
+    def sdlc(self, args, cwd, *, pinned=False):
         if args[0] == "config":
             return 0, DOCS, ""
         if args[:2] == ["status", "--json"]:
@@ -1379,6 +1383,92 @@ def test_held_change_and_its_dependents_never_land(tmp_path, capsys, monkeypatch
     assert "held: " in record and why in record
     summary = (root / out["summary"]).read_text(encoding="utf-8")
     assert f"- {first}: " in summary.split("## Held")[1]
+
+
+def _stage_of(folder: Path) -> str | None:
+    return factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+
+
+def _held_change(tmp_path, capsys, monkeypatch, readings, refuse_test: int = 0) -> tuple:
+    """One change held on a guarded path, every `stage` step run for real (the first
+    `refuse_test` moves to `test` refused), after the whole loop."""
+    toml = '[autopilot]\nenabled = true\nguards = ["src/**"]\n'
+    root, steps = _one_change(tmp_path, capsys, monkeypatch, readings, toml)
+    refused = []
+
+    def guarded(argv, cwd):
+        (cwd / "src").mkdir(exist_ok=True)
+        (cwd / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    steps.hooks["carry"] = guarded
+    real_reply = steps.reply
+
+    def reply(argv, cwd):
+        if argv[0] != "stage":
+            return real_reply(argv, cwd)
+        if argv[2] == "test" and len(refused) < refuse_test:
+            refused.append(argv)
+            return {"refusals": ["intent.md is busy"]}
+        return _quiet(factory.cmd_stage, cwd, argv[1], argv[2])[1]
+
+    steps.reply = reply
+    code, out = _loop(root, capsys)
+    return root, steps, out
+
+
+def test_a_held_ready_change_is_handed_back_at_stage_test(tmp_path, capsys, monkeypatch) -> None:
+    """265: a change held with its decision in moves to `stage: test`, as the supervisor's own
+    step 3 does, so `land-check` (through `ready()`) lists it; it is still held, never landed."""
+    root, steps, out = _held_change(tmp_path, capsys, monkeypatch, list(HAPPY))
+    name, mine, folder = _only(root)
+    assert mine["place"] == "held" and "touches guarded paths" in mine["why"]
+    assert _stage_of(folder) == "test"
+    assert [r["change"] for r in factory.ready(root)] == [name]
+    assert not steps.ran("train", "--begin") and not out["landed"]
+    # The landing sees the hold: a signal, so its WAIT never approves itself (`land.auto`).
+    code, got, _ = _quiet(factory.landing.cmd_land_check, root, [])
+    (entry,) = got["batch"]
+    held = [s for k, s in zip(entry["signal_kinds"], entry["signals"], strict=True) if k == "held"]
+    assert held and "touches guarded paths" in held[0], entry
+    assert got["clear"] is False
+
+
+def test_a_held_escalate_is_handed_back_at_stage_test(tmp_path, capsys, monkeypatch) -> None:
+    """265 D1: a held ESCALATE moves to `stage: test` too, as the supervisor's run leaves one."""
+    real = ap.finish
+
+    def escalate(main, name, mine, tree, num):
+        decision = tree / ".sdlc" / "work" / name / "decision.md"
+        decision.write_text(READY_DECISION.replace("READY", "ESCALATE"), encoding="utf-8")
+        return real(main, name, mine, tree, num)
+
+    monkeypatch.setattr(ap, "finish", escalate)
+    root, steps, out = _held_change(tmp_path, capsys, monkeypatch, list(HAPPY))
+    name, mine, folder = _only(root)
+    assert factory.read_decision(folder)[0] == "ESCALATE"
+    assert mine["place"] == "held" and _stage_of(folder) == "test"
+    assert not out["landed"]
+
+
+def test_a_held_change_whose_run_is_not_done_stays_at_build(tmp_path, capsys, monkeypatch) -> None:
+    """265: a change held before its decision is in (a `verdicts` stop) stays where it was."""
+    root, steps, _ = _held_change(tmp_path, capsys, monkeypatch, ["stop"])
+    name, mine, folder = _only(root)
+    assert mine["place"] == "held" and _stage_of(folder) == "build"
+    assert not [a for _, a in steps.ran("stage") if a[2] == "test"]
+    assert factory.ready(root) == []
+
+
+def test_the_run_s_end_hands_back_a_held_change_it_missed(tmp_path, capsys, monkeypatch) -> None:
+    """265: a held change whose `verdicts` read `done` but which the hold left at `stage: build`
+    (its move refused) is moved to `stage: test` as the run ends, and its record says so."""
+    root, steps, _ = _held_change(tmp_path, capsys, monkeypatch, list(HAPPY), refuse_test=1)
+    name, mine, folder = _only(root)
+    assert mine["place"] == "held" and "touches guarded paths" in mine["why"]
+    assert len([a for _, a in steps.ran("stage") if a[2] == "test"]) == 2
+    assert _stage_of(folder) == "test"
+    record = (folder / "runs" / "autopilot.md").read_text(encoding="utf-8")
+    assert "handed back at stage: test" in record
 
 
 def test_autopilot_runs_no_paid_or_unlisted_command(tmp_path, capsys, monkeypatch) -> None:

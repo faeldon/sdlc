@@ -695,8 +695,22 @@ UNREVIEWED_UNKNOWN = "no snapshot of its last review"
 SIGNAL_KINDS = (
     "sensitive", "irreversible", "issue", "ci", "impact", "escalated", "open", "assumed",
     "settled", "resolved", "fixed", "unreviewed", "auto_off", "undone", "checks", "person",
-    "cases", "nits", "unread",
+    "cases", "nits", "held", "unread",
 )  # fmt: skip
+
+
+# A hold autopilot wrote in the change's `runs/autopilot.md` (`autopilot.hold()`, 265): `- <stamp>
+# held: <why>`. A held change is handed back at `stage: test` for the person, so its landing asks.
+AUTOPILOT_HELD_RE = re.compile(r"^- \S+ held: (.+?)\s*$", re.M)
+
+
+def autopilot_holds(folder: Path) -> list[str]:
+    """Why autopilot held change `folder`, each hold its record holds, oldest first."""
+    try:
+        text = (folder / "runs" / "autopilot.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return AUTOPILOT_HELD_RE.findall(text)
 
 
 def land_signals(
@@ -711,7 +725,8 @@ def land_signals(
     """Why change `folder` needs the person at the batch's gate (`signals`), and why it can't land
     in a batch at all, only by hand (`excluded`): what `sdlc.py preflight` reads of its risk, its
     notes, its checks, its skills' cases and its issues, and what the run left in its folder,
-    a resolved conflict no reviewer has seen among it (`resolution_signals()`), and a red CI on
+    a resolved conflict no reviewer has seen among it (`resolution_signals()`), each hold
+    autopilot recorded on it (`autopilot_holds()`), and a red CI on
     the base branch's tip (preflight's `ci`). The exclusions
     are an irreversible path the approver proposed no way back for, and a bug it proposed that
     `bad_bugs()` refuses. A nit to file is a signal, so no agent's nit is filed without the
@@ -809,6 +824,7 @@ def land_signals(
             "nits",
             f"nits to file: {n}" + (f", {past} past the cap of {factory.NIT_CAP}" if past else ""),
         )
+    add("held", *[f"autopilot held it: {why}" for why in autopilot_holds(folder)])
     return signals, excluded
 
 

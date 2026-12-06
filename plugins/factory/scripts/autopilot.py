@@ -809,11 +809,15 @@ def answer_calls(
 
 
 def finish(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
-    """A change whose decision is in: held for any cause `hold_causes()` finds; else its open
-    defaults and looks answered as autopilot, and set at `stage: test`, ready to land."""
+    """A change whose decision is in: held for any cause `hold_causes()` finds, and handed back at
+    `stage: test` for the person's landing as the supervisor's own step 3 does (265), whatever
+    its decision; else its open defaults and looks answered as autopilot, and set at `stage:
+    test`, ready to land."""
     folder = tree / factory.work_rel(tree) / name
     causes = hold_causes(main, tree, folder, mine)
     if causes:
+        # The move's result is left out: a refused one is no cause, and `hand_back()` retries it.
+        run_all(main, commands("finish", num=num), tree)
         return {"hold": "; ".join(causes)}
     open_ids = [d["id"] for d in factory.read_ledger(folder) if d["open"]]
     out = answer_calls(main, name, tree, num, open_ids, False)
@@ -1592,10 +1596,31 @@ def end_reason(state: dict) -> str:
     return state.get("planned_out") or "nothing left to take"
 
 
+def hand_back(main: Path, state: dict) -> None:
+    """Each held change whose `verdicts` last read `done` and which is still at `stage: build`,
+    moved to `stage: test` for the person's landing (265): the hold's own move, retried. It is
+    still held: the run never lands it."""
+    for name, mine in state["changes"].items():
+        if mine["place"] != "held" or (mine.get("reading") or {}).get("next") != "done":
+            continue
+        tree = Path(mine["worktree"])
+        intent = tree / factory.work_rel(tree) / name / "intent.md"
+        if not intent.is_file():
+            continue
+        if factory.frontmatter(intent.read_text(encoding="utf-8")).get("stage") != "build":
+            continue
+        result = run_step(main, commands("finish", num=name.split("-")[0])[0], tree)
+        if why := _failed(result):
+            note(main, state, name, f"not handed back at stage: test: {why}")
+        else:
+            note(main, state, name, "handed back at stage: test, held for your landing")
+
+
 def end_run(main: Path, state: dict) -> int:
     where = factory._slot_dir(main)
     if where:
         (where / AUTOPILOT_CANCEL).unlink(missing_ok=True)
+    hand_back(main, state)
     state["ended"] = {"at": _stamp(), "reason": end_reason(state)}
     if isinstance(state.get("register"), dict):
         state["register"]["end"] = register_ids(main)

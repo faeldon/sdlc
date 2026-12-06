@@ -144,7 +144,8 @@ reviewing, and deciding whether to escalate.
   signal** (a sensitive or irreversible path, `impact: major`, an ESCALATE, an open or assumed
   decision, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
   has seen, a path no review read, a fix made while landing, acceptance checks, skills' cases in
-  scope (and any that failed, hit the sandbox or were skipped), undone notes, nits to file),
+  scope (and any that failed, hit the sandbox or were skipped), undone notes, nits to file, a
+  hold autopilot recorded in its `runs/autopilot.md`),
   recorded as `Sdlc-Landed: by=auto` on the change's commit and never as your review. Otherwise
   its one question shows what your yes approves, for each change: each acceptance check's name
   and command, run then through `factory.py accept` behind the harness's own prompt (a failure
@@ -803,7 +804,10 @@ a reviewer or the approver raised that no later builder round says it built (`- 
 outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check` excludes or the train
 stops on; one with an acceptance check the read-only list refuses, or with skills' cases in scope,
 since neither runs unattended; and a blocking call with no recommendation, or one recommending
-`upgrade to Tier 2`.
+`upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE, is still handed
+back at `stage: test`, as the supervisor's own run leaves one, so `/sdlc-factory:land` takes it
+for your landing, its hold a signal there, so the landing always asks; a move the hold couldn't
+make is retried as the run ends.
 
 **The budgets** are the script's, never a model's: review debt sums its calls' weights
 (`[autopilot.debt_weights]`), and change risk sums each landed change's signal kinds' weights
