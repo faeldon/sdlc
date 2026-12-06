@@ -123,13 +123,13 @@ input file for a bug in the plugin, `UPSTREAM_INPUT` in the git common dir, whic
 --render` turns into the exact body the WAIT shows, and which decides nothing and dirties no
 checkout. Its record, `UPSTREAM_RECORD`, is written only after the yes, and an upstream number never
 enters the host's issue records (`upstream_send()`). And the factory's seed path,
-`/sdlc-factory:build <register id>`, which drafts a seed's intent, a Tier 2's spec (the
-spec-writer's run) and the hashes of what its question shows in `.sdlc/reports/seeds/<id>/`, which
-ignores itself, and makes no branch, worktree, issue, commit or number until `open-seed` runs
-after the yes, refusing a draft that changed since it was shown (`cmd_seed()`,
-`cmd_open_seed()`). Never a stash (the stack is shared across worktrees), and never a merge of
-`main` into the branch, which close would put on `main`'s first-parent line, where
-`closed_changes()` walks. `cmd_base()`, `cmd_resolve()`.
+`/sdlc-factory:build <register id> …`, which drafts a seed group's intent, a Tier 2's spec (the
+spec-writer's run) and the hashes of what its question shows in `.sdlc/reports/seeds/<lead>/`,
+which ignores itself, and makes no branch, worktree, issue, commit or number and runs no host
+command until `open-seed` runs after the yes, refusing a draft, group or setup command that
+changed since it was shown (`cmd_seed()`, `cmd_open_seed()`). Never a stash (the stack is shared
+across worktrees), and never a merge of `main` into the branch, which close would put on `main`'s
+first-parent line, where `closed_changes()` walks. `cmd_base()`, `cmd_resolve()`.
 
 **Closing: `cmd_close()`,** in `scripts/closing.py` with `_main_lock()` and `_push()`. Every
 git step is one git refuses when something would be lost, and a rerun resumes where a failed
@@ -313,7 +313,9 @@ agent, only the files the conflict names, which `resolve --continue` checks), an
 `factory.py agent` is the one place the factory runs `claude`, and `factory.py gate` and `check`,
 through one function (`_run_check()`), the only places it runs a host's command, the base branch's
 `[commands] check`, and `[commands] build` for `gate --land --build`, once at a train's tip when a
-change calls for it (`build_due()`). Landing, in `scripts/landing.py`, is the one place it commits,
+change calls for it (`build_due()`); but for `open-seed`, which runs the base branch's
+`[commands] worktree_setup` once, after build's yes alone, the question naming it, and never under
+autopilot (`_run_setup()`). Landing, in `scripts/landing.py`, is the one place it commits,
 through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`): a batch lands as a train
 (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
 committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own

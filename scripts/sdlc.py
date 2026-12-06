@@ -2725,8 +2725,10 @@ def _risk_report(root: Path, path: Path) -> dict | None:
 
 def _nits_report(root: Path, path: Path | None, touching: list[str] | None) -> dict | None:
     """The open nits with their age, for `nits` and `preflight`: those change `path`'s diff
-    against the base branch touches, or the `touching` paths do, or all. None when the change's
-    checkout has no merge base with the base branch."""
+    against the base branch touches, or the `touching` paths do, or all. Each names the open
+    change that builds it (`building`, its `idea:` or `fixes:` line) and the one that takes it on
+    a `Nits taken in:` or held `Retire` line (`taken_by`, `_nit_claims()`), else null. None when
+    the change's checkout has no merge base with the base branch."""
     nits, problems = nit_entries(root)
     paths = list(touching or [])
     if path is not None:
@@ -2739,9 +2741,11 @@ def _nits_report(root: Path, path: Path | None, touching: list[str] | None) -> d
         nits = [n for n in nits if nit_touches(n, paths)]
     today = date.today()
     claims = _open_claims(main_root(root))
+    taken = _nit_claims(main_root(root), [n["id"] for n in nits]) if nits else {}
     for n in nits:
         n["age_days"] = _age_days({"created": n["raised"] or ""}, today)
         n["building"] = _claimed_by(n, claims)
+        n["taken_by"] = taken.get(n["id"])
     return {"path": _shown(register_path(work_dir(root)), root), "nits": nits, "problems": problems}
 
 

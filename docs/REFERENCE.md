@@ -31,7 +31,7 @@ check = "make check"                        # the gate /sdlc:ship runs on this d
 build = "make integration"                  # the slow gate, run when a changed path matches:
 build_when = "^src/"                        #   a regex over `git diff --name-only`
 scan = "make scan"                          # drift across the whole repo; /sdlc:health runs it
-worktree_setup = "make setup {worktree}"    # after /sdlc:intent makes a worktree, run from the main checkout
+worktree_setup = "make setup {worktree}"    # after /sdlc:intent or /sdlc-factory:build makes a worktree, from the main checkout
 close_list = "ls /tmp/cache-{suffix}"       # read-only: what a closed change left outside git
 close_cleanup = "! make drop {id}"          # handed to the human by /sdlc:close; never run by a skill
 close_cleanup_runs = false                  # true: close runs close_cleanup itself, last, behind its question
@@ -653,7 +653,8 @@ all intent writes for it (the register is never edited on the change's branch, s
 on the base branch never conflicts with it), or one carrying the `[building]` tag older versions
 wrote. `status` counts them, `status --all` lists each with its change (or `tagged [building]`),
 and `sdlc.py bugs` and `sdlc.py nits` give each entry a `building` key, the open change's folder
-name or null.
+name or null. `nits` also gives each a `taken_by` key, the open change that takes it on a
+`Nits taken in:` line or a held `Retire` line, else null.
 Candidates come in this order, each once, under the first rule it meets:
 
 1. ideas and bugs marked `Priority: high`, bugs most severe first, then oldest (`priority high`);

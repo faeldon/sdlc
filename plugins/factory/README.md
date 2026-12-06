@@ -27,15 +27,19 @@ starts it. It starts no run: the supervisor's own WAIT does. A batch (`/sdlc:int
 groups separated by `;`) always does the same, and its report gives each change's
 `/sdlc-factory:build NNN`.
 
-Or skip `/sdlc:intent`: `/sdlc-factory:build <register id>` opens a seed and builds it behind the
-supervisor's one question. `seed` prepares a private folder for it, `.sdlc/reports/seeds/<id>/`,
+Or skip `/sdlc:intent`: `/sdlc-factory:build <register id> …` opens one seed, or a group of them
+(ideas, bugs and a theme's nits) as one change, as `/sdlc:intent <id> <id>` does, and builds it
+behind the supervisor's one question. `seed` prepares a private folder for it, named by its first
+id, `.sdlc/reports/seeds/<id>/`,
 which ignores itself; the supervisor drafts the intent there, as `/sdlc:intent` would, the
 spec-writer drafts a Tier 2's spec there, and `start <id> --for build` asks one question showing
-the intent (its tier, `serves:` and `origin:`), the spec and the run. Nothing is created, filed or
-committed before the yes: then `open-seed` makes the change through `sdlc.py new` (its worktree,
-branch and issue), writes the intent and the spec draft as they were shown, with the number
-filled, and the run starts. A no removes the folder (`seed <id> --discard`) and leaves the seed in
-the register. A batch, or a repo that names a `commands.worktree_setup`, goes through
+the intent (its tier, `serves:` and `origin:`), the spec, the repo's `commands.worktree_setup`
+when it names one, and the run. Nothing is created, filed, run or committed before the yes: then
+`open-seed` makes the change through `sdlc.py new` (its worktree, branch and issue), runs that
+setup command once from the main checkout, as `/sdlc:intent` does (a failure reported, never a
+stop), writes the intent and the spec draft as they were shown, with the number filled and the
+group on `idea:`, `fixes:` and `closes:`, and the run starts. A no removes the folder
+(`seed <id> --discard`) and leaves the seeds in the register. A `;` batch goes through
 `/sdlc:intent`.
 
 What stays deterministic, and the person's, is manual mode's:
@@ -836,7 +840,9 @@ or cleared past its deadline (`park --clear`); a Tier 1 change upgraded to Tier 
 `upgrade`); the gate itself, the base branch's check run on each build and recorded attempt by
 attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --land --build`, into
 `build/land-<n>.build.md`), and an agent's full run of the check that records nothing (`check`),
-through one function (`_run_check()`), the only places it runs a host's command, each holding one of `gate_jobs` slots,
+through one function (`_run_check()`), the only places it runs a host's command (but for `open-seed`, which runs
+`[commands] worktree_setup` once after build's yes, the question naming it, and never under autopilot,
+`_run_setup()`), each gate holding one of `gate_jobs` slots,
 an OS lock on `sdlc-factory-gate-<k>.lock` in the git common dir that the OS frees however the gate
 ends, and that `sdlc.py gate`, the gate run by hand, takes too, through pinned copies; the change
 brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and `resolve`); a seed's private draft

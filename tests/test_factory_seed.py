@@ -10,16 +10,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
 import pytest
-from factory_helpers import ROOT, _git, _run, factory, needs_uv, sdlc
+from factory_helpers import FACTORY_PY, ROOT, _git, _run, factory, needs_uv, sdlc
 
 IDEA = "2026-12-04-34"
 BUG = "2026-12-04-35"
 FILED = "2026-12-04-36"
 BAD_ISSUE = "2026-12-04-37"
+# Two nits; `NIT` is a near id of `IDEA` (`…-3` against `…-34`), never named by it.
+NIT = "2026-12-04-3"
+NIT_2 = "2026-12-04-38"
 REGISTER = f"""\
 # Inbox
 
@@ -47,6 +52,22 @@ List them.
 Issue: soon
 
 Trim it.
+
+## [{NIT}] [nit] The drafts list logs twice
+
+Theme: drafts
+Paths: src/
+Cost: S
+Value: low
+Raised by: 007-keep-drafts (correctness)
+
+## [{NIT_2}] [nit] A draft's title isn't trimmed
+
+Theme: drafts
+Paths: src/
+Cost: S
+Value: low
+Raised by: 007-keep-drafts (correctness)
 """
 
 
@@ -127,23 +148,53 @@ def test_seed_prepares_a_private_folder_and_nothing_else(tmp_path, capsys) -> No
     assert (out["closes"], out["fixes"], out["origin"]) == ([12, 15], [], "self"), out
 
 
-def _refusal_case(root: Path, case: str) -> tuple[Path, str]:
-    """Set the host up for refusal `case`; the checkout `seed` runs from and the seed it names."""
+def _taken(root: Path, idea: str, body: str = "") -> None:
+    """An open change, 009, in a worktree of its own, with `idea: <idea>` and `body` after its
+    heading."""
+    tree = root.parent / "wt"
+    _git(root, "worktree", "add", "-q", "-b", "009-keep-drafts", str(tree))
+    folder = tree / ".sdlc" / "work" / "009-keep-drafts"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        f"---\nid: 009\nslug: keep-drafts\ntier: 1\nstage: plan\nidea: {idea}\n---\n\n"
+        f"# 009 — Keep drafts\n{body}",
+        encoding="utf-8",
+    )
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "009")
+
+
+def _folder_of(root: Path, *ids: str) -> None:
+    """A seed folder for `ids`, its lead first, as `seed` leaves it."""
+    folder = root / SEEDS / ids[0]
+    folder.mkdir(parents=True)
+    text = "\n".join(factory.entry_text(root, i) for i in ids)
+    (folder / "entry.md").write_text(text, encoding="utf-8", newline="\n")
+
+
+def _refusal_case(root: Path, case: str) -> tuple[Path, str | list[str]]:
+    """Set the host up for refusal `case`; the checkout `seed` runs from and what it names."""
     if case == "unknown":
         return root, "2026-01-01-1"
-    if case == "taken":
-        tree = root.parent / "wt"
-        _git(root, "worktree", "add", "-q", "-b", "009-keep-drafts", str(tree))
-        folder = tree / ".sdlc" / "work" / "009-keep-drafts"
-        folder.mkdir(parents=True)
-        (folder / "intent.md").write_text(
-            f"---\nid: 009\nslug: keep-drafts\ntier: 1\nstage: plan\nidea: {IDEA}\n---\n\n"
-            "# 009 — Keep drafts\n",
-            encoding="utf-8",
-        )
-        _git(tree, "add", "-A")
-        _git(tree, "commit", "-q", "-m", "009")
-        return root, IDEA
+    if case == "group-unknown":
+        return root, [IDEA, "2026-01-01-1"]
+    if case in ("taken", "group-taken"):
+        _taken(root, IDEA)
+        return root, IDEA if case == "taken" else [BUG, IDEA]
+    if case == "nit-taken":
+        _taken(root, NIT)
+        return root, [IDEA, NIT]
+    if case == "nit-claimed-by-line":
+        _taken(root, "", f"\n## Approach\n\nNits taken in: {NIT_2}\n")
+        return root, [NIT, NIT_2]
+    if case == "in-another-folder":
+        _folder_of(root, BUG)
+        return root, [IDEA, BUG]
+    if case == "lead-holds-another-group":
+        _folder_of(root, IDEA)
+        return root, [IDEA, FILED]
+    if case == "batch-in-group":
+        return root, [IDEA, f"{BUG};{FILED}"]
     if case == "issue":
         return root, BAD_ISSUE
     if case == "worktree":
@@ -168,12 +219,19 @@ def _refusal_case(root: Path, case: str) -> tuple[Path, str]:
         ("worktree", "", "main checkout"),
         ("off-base", "", "base branch"),
         ("ignored", "", "/sdlc:intent"),
-        ("setup", '[commands]\nworktree_setup = "make deps"\n', "/sdlc:intent"),
         ("batch", "", "/sdlc:intent"),
+        ("group-unknown", "", "isn't among"),
+        ("group-taken", "", "isn't among"),
+        ("nit-taken", "", "isn't an open nit"),
+        ("nit-claimed-by-line", "", "isn't an open nit"),
+        ("in-another-folder", "", f"seed {BUG} --discard"),
+        ("lead-holds-another-group", "", f"seed {IDEA} --discard"),
+        ("batch-in-group", "", "/sdlc:intent"),
     ],
 )
 def test_seed_refuses_each_case_writing_nothing(tmp_path, capsys, case, config, why) -> None:
-    """R2: each refusal exits 1, writes nothing, and names its way on."""
+    """R2 (261, 285): each refusal exits 1, writes nothing, and names its way on: a group is
+    refused whole."""
     root = _host(tmp_path, config)
     if case == "ignored":
         # A host that ignores the folder never tracked it: `check-ignore` reads the index.
@@ -185,7 +243,7 @@ def test_seed_refuses_each_case_writing_nothing(tmp_path, capsys, case, config, 
     code, out = _run(capsys, factory.cmd_seed, where, seed)
     assert code == 1 and out["refusals"], out
     assert any(why in r for r in out["refusals"]), out["refusals"]
-    if case in ("ignored", "setup", "batch"):
+    if case in ("ignored", "batch", "batch-in-group"):
         assert any("yes, for the factory" in r for r in out["refusals"]), out["refusals"]
     assert _git_state(root) == git
     assert _tree(root) == files, "nothing written, the reports folder included"
@@ -216,6 +274,87 @@ def test_discard_removes_only_the_seed_folder(tmp_path, capsys) -> None:
     assert code == 1 and "open-seed" in out["refusals"][0], out
     assert (root / SEEDS / BUG / "entry.md").is_file()
 
+    _run(capsys, factory.cmd_seed, root, BUG, True)
+    (root / SEEDS / BUG / "opened").unlink()
+    _run(capsys, factory.cmd_seed, root, BUG, True)
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED])
+    assert code == 0, out
+    files = _tree(root)
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED], True)
+    assert code == 1 and "lead" in out["refusals"][0], "285 R12: --discard takes the lead alone"
+    assert _tree(root) == files
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA, True)
+    assert code == 0 and out["discarded"] is True and list((root / SEEDS).iterdir()) == [], out
+
+
+@needs_uv
+def test_seed_takes_a_group_into_one_folder(tmp_path, capsys) -> None:
+    """285 R1: a group's entries go into its lead's folder, in the order given, a repeat once, and
+    each field is the group's, never the lead's alone; nothing else is written."""
+    root = _host(tmp_path)
+    git, files = _git_state(root), _tree(root)
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED, IDEA])
+    assert code == 0 and out["refusals"] == [], out
+    assert (out["seed"], out["ids"], out["folder"]) == (IDEA, [IDEA, FILED], f"{SEEDS}/{IDEA}")
+    assert (out["idea"], out["fixes"], out["nits"]) == ([IDEA, FILED], [], [])
+    assert (out["closes"], out["origin"], out["worktree_setup"]) == ([12, 15], "self", None)
+    assert [(e["id"], e["kind"], e["title"], e["closes"], e["origin"]) for e in out["entries"]] == [
+        (IDEA, "idea", "Keep reopened drafts", [], "self"),
+        (FILED, "idea", "Show kept drafts", [12, 15], "self"),
+    ]
+    entry = (root / SEEDS / IDEA / "entry.md").read_text(encoding="utf-8")
+    assert entry == factory.entry_text(root, IDEA) + "\n" + factory.entry_text(root, FILED)
+    assert [i for i, _ in factory.seed_entries(entry)] == [IDEA, FILED]
+    assert _git_state(root) == git and _outside(files, _tree(root), IDEA) == {}
+    _run(capsys, factory.cmd_seed, root, IDEA, True)
+
+    code, out = _run(capsys, factory.cmd_seed, root, [BUG, IDEA])
+    assert code == 0, out
+    assert (out["seed"], out["kind"], out["idea"], out["fixes"]) == (BUG, "bug", [BUG, IDEA], [BUG])
+    assert out["origin"] == "host", "any entry from a host makes the group's"
+    _run(capsys, factory.cmd_seed, root, BUG, True)
+
+    code, out = _run(capsys, factory.cmd_seed, root, [NIT, NIT_2])
+    assert code == 0, out
+    assert (out["kind"], out["title"]) == ("nit", "The drafts list logs twice")
+    assert (out["idea"], out["fixes"], out["nits"], out["closes"]) == ([], [], [NIT, NIT_2], [])
+
+
+@needs_uv
+def test_seed_runs_through_the_cli_for_one_id_or_several(tmp_path) -> None:
+    """285 R1, R12: `factory.py seed` as the skill runs it, through `main()`, takes one id or a
+    group, and `--discard` the lead: `id` is a list there, never read as one change's id, even
+    with an open change's worktree to look through."""
+    root = _host(tmp_path)
+    _taken(root, BUG)
+
+    def cli(*argv: str) -> tuple[int, dict]:
+        done = subprocess.run(
+            [sys.executable, str(FACTORY_PY), "seed", *argv], cwd=root, capture_output=True,
+            encoding="utf-8", errors="replace",
+        )  # fmt: skip
+        assert done.stdout, done.stderr
+        return done.returncode, json.loads(done.stdout)
+
+    code, out = cli(IDEA, FILED)
+    assert code == 0 and out["ids"] == [IDEA, FILED], out
+    code, out = cli(IDEA, "--discard")
+    assert code == 0 and out["discarded"] is True, out
+    code, out = cli(FILED)
+    assert code == 0 and out["ids"] == [FILED], out
+
+
+@needs_uv
+def test_seed_with_worktree_setup_runs_nothing(tmp_path, capsys) -> None:
+    """285 R4: a repo with `commands.worktree_setup` is no refusal: `seed` names it and runs
+    nothing."""
+    marker = tmp_path / "marker"
+    command = f"echo ran >> {marker.as_posix()}"
+    root = _host(tmp_path, f'[commands]\nworktree_setup = "{command}"\n')
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [], out
+    assert out["worktree_setup"] == command and not marker.exists()
+
 
 # ---------------------------------------------------------------- R3: the seed's spec-writer
 
@@ -238,9 +377,11 @@ SPEC_REPLY = (
 )
 
 
-def _seeded(tmp_path: Path, capsys, tier: int = 2, seed: str = IDEA) -> tuple[Path, Path]:
+def _seeded(
+    tmp_path: Path, capsys, tier: int = 2, seed: str = IDEA, config: str = ""
+) -> tuple[Path, Path]:
     """A host with `seed` prepared and its draft intent written; the host and the seed folder."""
-    root = _host(tmp_path)
+    root = _host(tmp_path, config)
     code, out = _run(capsys, factory.cmd_seed, root, seed)
     assert code == 0, out
     folder = root / SEEDS / seed
@@ -400,9 +541,40 @@ def test_seed_question_names_tier_serving_origin_issue_and_spend() -> None:
 @pytest.mark.portable
 @pytest.mark.parametrize("tier", [1, 2])
 def test_seed_question_offers_two_to_four_answers(tier) -> None:
-    q = factory.seed_question(_start(tier), "./check.sh", [], "serving no outcome", "self", "local")
+    """A group with a setup command, the longest form, still offers two to four answers."""
+    start = {**_start(tier), "ids": [IDEA, FILED, BUG]}
+    q = factory.seed_question(start, "./check.sh", [], "serving no outcome", "self", "local",
+                              setup="make deps")  # fmt: skip
     answers = q.rsplit(" (", 1)[1].rstrip(")").split(" / ")
     assert 2 <= len(answers) <= 4 and answers[0] == "yes", answers
+
+
+SETUP = "make setup {worktree} {main}"
+
+
+@pytest.mark.portable
+def test_seed_question_names_every_id_and_the_setup() -> None:
+    """285 R5: the question opens every id of the group, and names the setup command as
+    configured, placeholders unfilled; the preview adds its line before the run's; one seed with
+    no setup is worded as before, byte for byte."""
+    start = {**_start(2), "ids": [IDEA, FILED, BUG]}
+    q = factory.seed_question(start, None, [], None, "self", "local", setup=SETUP)
+    assert q.startswith(
+        f"Open {IDEA}, {FILED} and {BUG} as Tier 2 change NNN-keep-drafts (NNN if still free "
+        "when created), found here, in a new worktree and branch off main, set up by running "
+        f"`{SETUP}` from the main checkout, write this spec"
+    ), q
+    one = _start(1)
+    assert factory.seed_question(one, None, [], None, "self", "local") == factory.seed_question(
+        {**one, "ids": [IDEA]}, None, [], None, "self", "local", setup=None
+    )
+    assert "set up by" not in factory.seed_question(one, None, [], None, "self", "local")
+    models = {r: "opus" for r in factory.ROLES}
+    one = {**one, "models_at": {"light": models, "full": models}}
+    preview = factory.seed_preview(_draft(1), None, one, None, setup=SETUP)
+    assert f"\nWorktree setup: {SETUP}\n" in preview
+    assert preview.index("## Outcome") < preview.index("Worktree setup:") < preview.index("Gate:")
+    assert "Worktree setup" not in factory.seed_preview(_draft(1), None, one, None)
 
 
 DRAFTED_SPEC = (
@@ -432,6 +604,8 @@ def test_seed_start_writes_only_shown(tmp_path, capsys) -> None:
     assert shown == {
         "intent": sha(folder / "intent.md"),
         "spec": sha(folder / "runs" / "spec-draft.md"),
+        "ids": [IDEA],
+        "setup": None,
     }
     assert (out["seed"], out["tier"], out["slug"], out["spec"]) == (IDEA, 2, "keep-drafts", True)
     for key in ("reviewers", "rounds", "light", "models_at", "max_runs", "mode", "ui", "base"):
@@ -455,6 +629,43 @@ def test_seed_start_writes_only_shown(tmp_path, capsys) -> None:
     assert json.loads((folder / "shown").read_text(encoding="utf-8"))["spec"] is None
     code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "spec")
     assert code == 1 and out["refusals"], "a seed starts only a build"
+
+
+@needs_uv
+@pytest.mark.parametrize("tier", [1, 2])
+def test_seed_start_refuses_a_nit_not_taken_in(tmp_path, capsys, tier) -> None:
+    """285 R7: every nit of the group must be on the drafts' `Nits taken in:` line, a Tier 1's
+    Approach or a Tier 2's spec Requirements, each id whole: an id in prose alone, or a near id
+    (`…-34` for `…-3`), takes nothing, and `start` writes no `shown`."""
+    root = _host(tmp_path)
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, NIT, NIT_2])
+    assert code == 0, out
+    folder = root / SEEDS / IDEA
+    where = folder / ("intent.md" if tier == 1 else "runs/spec-draft.md")
+    heading = "## Approach" if tier == 1 else "## Requirements"
+    draft = _draft(tier).split("\n## Approach", 1)[0]
+    (folder / "runs").mkdir()
+
+    def write(section: str) -> None:
+        (folder / "intent.md").write_text(
+            draft + (f"\n{heading}\n\n{section}\n" if tier == 1 else ""), encoding="utf-8"
+        )
+        if tier == 2:
+            where.write_text(
+                DRAFTED_SPEC.replace("## Requirements\n\n", f"## Requirements\n\n{section}\n\n"),
+                encoding="utf-8",
+            )
+
+    write(f"Fixes {NIT_2} in passing.\n\nNits taken in: {IDEA}.")
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 1 and not (folder / "shown").exists(), out
+    [why] = out["refusals"]
+    assert NIT in why and NIT_2 in why and "Nits taken in:" in why, why
+    write(f"Nits taken in: {NIT}, {NIT_2}.")
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0 and out["ids"] == [IDEA, NIT, NIT_2], out
+    assert json.loads((folder / "shown").read_text(encoding="utf-8"))["ids"] == [IDEA, NIT, NIT_2]
+    assert out["question"].startswith(f"Open {IDEA}, {NIT} and {NIT_2} as Tier {tier}")
 
 
 def test_start_routes_a_seed_to_its_form(tmp_path, monkeypatch) -> None:
@@ -511,9 +722,11 @@ def test_seeded_intent_sets_lines_in_place_and_keeps_the_body() -> None:
     assert _body(text).count("# 012") == 1
 
 
-def _opened(tmp_path: Path, capsys, monkeypatch, tier: int = 1, seed: str = IDEA) -> tuple:
+def _opened(
+    tmp_path: Path, capsys, monkeypatch, tier: int = 1, seed: str = IDEA, config: str = ""
+) -> tuple:
     """A seed drafted, its spec drafted for a Tier 2 (a stand-in session), shown by `start`."""
-    root, folder = _seeded(tmp_path, capsys, tier, seed)
+    root, folder = _seeded(tmp_path, capsys, tier, seed, config)
     if tier == 2:
         monkeypatch.setattr(factory, "_claude", Session())
         code, out = _run(capsys, factory.cmd_seed_spec, root, seed, None, False)
@@ -702,6 +915,189 @@ def test_open_seed_rerun_never_runs_new_twice(tmp_path, capsys, monkeypatch) -> 
     assert (change / "runs" / "spec-draft.md").is_file() and not folder.exists()
 
 
+def _group_opened(tmp_path: Path, capsys, ids: list[str], config: str = "") -> tuple[Path, Path]:
+    """A host with the group `ids` prepared, a Tier 1 draft taking in its nits, shown by `start`."""
+    root = _host(tmp_path, config)
+    code, out = _run(capsys, factory.cmd_seed, root, ids)
+    assert code == 0, out
+    folder = root / SEEDS / ids[0]
+    nits = ", ".join(out["nits"])
+    draft = _draft(1).replace("Keep them.", f"Keep them.\n\nNits taken in: {nits or 'none'}.")
+    (folder / "intent.md").write_text(draft, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.cmd_seed_start, root, ids[0], "build")
+    assert code == 0, out
+    return root, folder
+
+
+def _line(text: str, key: str) -> str | None:
+    """Frontmatter line `key:`'s value as written, read as text, never through YAML."""
+    head = text.split("\n---\n", 1)[0].splitlines()
+    return next((ln.split(":", 1)[1].strip() for ln in head if ln.startswith(f"{key}:")), None)
+
+
+class SdlcSpy:
+    """A stand-in for `_sdlc()` that records each subcommand and runs the real one."""
+
+    def __init__(self) -> None:
+        self.ran, self.real = [], factory._sdlc
+
+    def __call__(self, args, cwd, **kw):
+        self.ran.append(args[0])
+        return self.real(args, cwd, **kw)
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "ids, idea, fixes, closes, origin",
+    [
+        ([IDEA, FILED], f"[{IDEA}, {FILED}]", None, "[12, 15]", "self"),
+        ([BUG, IDEA], f"[{BUG}, {IDEA}]", f"[{BUG}]", None, "host"),
+        ([NIT, NIT_2], "", None, None, "self"),
+    ],
+)
+def test_open_seed_writes_a_group_on_idea_fixes_and_closes(
+    tmp_path, capsys, ids, idea, fixes, closes, origin
+) -> None:
+    """285 R8: a group's ideas and bugs go on `idea:` (a list for several, as `new` left it for
+    none), its bugs on `fixes:`, its issues on `closes:`, `origin: host` from any host entry; a
+    nit goes on neither line, the Approach carrying it."""
+    root, folder = _group_opened(tmp_path, capsys, ids)
+    code, out = _run(capsys, factory.cmd_open_seed, root, ids[0])
+    assert code == 0 and out["refusals"] == [] and out["setup"] is None, out
+    _, change = _change_of(root, out["change"])
+    text = (change / "intent.md").read_text(encoding="utf-8")
+    assert (_line(text, "idea"), _line(text, "fixes")) == (idea, fixes), text
+    assert (_line(text, "closes"), _line(text, "origin")) == (closes, origin), text
+    if ids[0] == NIT:
+        assert f"Nits taken in: {NIT}, {NIT_2}." in text
+    assert not folder.exists()
+
+
+@needs_uv
+def test_open_seed_refuses_a_setup_or_group_changed_since_shown(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """285 R6: a group or a setup command that differs from what `start` showed makes no change."""
+    root, folder = _opened(tmp_path, capsys, monkeypatch, 1)
+    spy = SdlcSpy()
+    monkeypatch.setattr(factory, "_sdlc", spy)
+    entry = folder / "entry.md"
+    shown_entry = entry.read_text(encoding="utf-8")
+    entry.write_text(shown_entry + "\n" + factory.entry_text(root, FILED), encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 1 and any("group" in r for r in out["refusals"]), out
+    entry.write_text(shown_entry, encoding="utf-8")
+    (root / ".sdlc" / "config.toml").write_text(
+        '[commands]\nworktree_setup = "make deps"\n', encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "a setup command")
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 1 and any("worktree_setup" in r for r in out["refusals"]), out
+    assert "new" not in spy.ran and not (folder / "opened").exists()
+
+
+@needs_uv
+def test_open_seed_refuses_a_group_member_taken_since_shown(tmp_path, capsys, monkeypatch) -> None:
+    """285 R9: a nit of the group taken by another change after `start` refuses the whole group,
+    running no `new`, reading `nits` because the group has one, and keeping the folder."""
+    root, folder = _group_opened(tmp_path, capsys, [IDEA, NIT])
+    _taken(root, NIT)
+    spy = SdlcSpy()
+    monkeypatch.setattr(factory, "_sdlc", spy)
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 1 and any(NIT in r for r in out["refusals"]), out
+    assert spy.ran == ["status", "nits"], spy.ran
+    assert not (folder / "opened").exists() and (folder / "intent.md").is_file()
+
+
+def _setup(marker: Path, tail: str = "") -> str:
+    """A host config whose setup appends the worktree, the main checkout and its cwd to `marker`."""
+    command = f"echo {{worktree}} {{main}} $(pwd) >> {marker.as_posix()}{tail}"
+    return f'[commands]\nworktree_setup = "{command}"\n'
+
+
+@needs_uv
+def test_worktree_setup_runs_once_after_new_and_never_before_the_yes(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """285 R10: no step before the yes runs the setup; `open-seed` runs it once from the main
+    checkout, its placeholders filled, and a rerun after a stop past `new` never runs it again,
+    whether the stop came before the setup or after it."""
+    marker = tmp_path / "marker"
+    root, folder = _opened(tmp_path / "a", capsys, monkeypatch, 2, config=_setup(marker))
+    _run(capsys, factory.cmd_seed, root, BUG)
+    _run(capsys, factory.cmd_seed, root, BUG, True)
+    assert not marker.exists(), "seed, the spec, start and --discard run nothing"
+    real_seeded = factory.seeded_intent
+
+    def stop(*a, **k):
+        raise KeyboardInterrupt("stopped after the setup")
+
+    monkeypatch.setattr(factory, "seeded_intent", stop)
+    with pytest.raises(KeyboardInterrupt):
+        factory.cmd_open_seed(root, IDEA)
+    capsys.readouterr()
+    [line] = marker.read_text(encoding="utf-8").splitlines()
+    name = (folder / "opened").read_text(encoding="utf-8").split()[0]
+    tree, _ = _change_of(root, name)
+    worktree, main, cwd = line.split()
+    assert (worktree, main) == (tree.as_posix(), root.as_posix()), line
+    assert Path(cwd).resolve() == root.resolve()
+    monkeypatch.setattr(factory, "seeded_intent", real_seeded)
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0 and out["setup"]["skipped"] and out["setup_ok"] is None, out
+    assert len(marker.read_text(encoding="utf-8").splitlines()) == 1
+
+    marker.unlink()
+    root, folder = _opened(tmp_path / "b", capsys, monkeypatch, 1, config=_setup(marker))
+    real_trees = factory.worktrees
+
+    def stop_trees(*a, **k):
+        raise KeyboardInterrupt("stopped before the setup")
+
+    monkeypatch.setattr(factory, "worktrees", stop_trees)
+    with pytest.raises(KeyboardInterrupt):
+        factory.cmd_open_seed(root, IDEA)
+    capsys.readouterr()
+    assert (folder / "opened").is_file() and not marker.exists()
+    monkeypatch.setattr(factory, "worktrees", real_trees)
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0 and out["setup"]["exit"] == 0 and out["setup_ok"] is True, out
+    assert len(marker.read_text(encoding="utf-8").splitlines()) == 1
+
+
+@needs_uv
+def test_a_failed_worktree_setup_is_reported_not_a_stop(tmp_path, capsys, monkeypatch) -> None:
+    """285 R10: a setup exiting non-zero is reported with its exit and output's tail, and the
+    change is still opened, its intent written and the seed folder removed."""
+    marker = tmp_path / "marker"
+    config = _setup(marker, "; echo boom; exit 3")
+    root, folder = _opened(tmp_path, capsys, monkeypatch, 1, config=config)
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [], out
+    setup = out["setup"]
+    assert (setup["exit"], out["setup_ok"]) == (3, False) and "boom" in setup["output"], out
+    assert setup["command"] in config
+    _, change = _change_of(root, out["change"])
+    assert "# NNN" not in (change / "intent.md").read_text(encoding="utf-8")
+    assert not folder.exists()
+
+
+@needs_uv
+def test_open_seed_refuses_under_autopilot(tmp_path, capsys, monkeypatch) -> None:
+    """285 R11: under a live autopilot run `open-seed` refuses and runs nothing."""
+    root, folder = _opened(tmp_path, capsys, monkeypatch, 1)
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, str(common / factory.AUTOPILOT_RUN_LOCK))
+    spy = SdlcSpy()
+    monkeypatch.setattr(factory, "_sdlc", spy)
+    with factory.autopilot.autopilot_lock(root):
+        code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 1 and "autopilot" in out["refusals"][0], out
+    assert spy.ran == [] and not (folder / "opened").exists()
+
+
 # ---------------------------------------------------------------- R6: nothing public before the yes
 
 
@@ -794,6 +1190,25 @@ def test_build_skill_opens_a_seed_behind_its_one_wait() -> None:
 
 
 @pytest.mark.portable
+def test_build_skill_opens_a_group_and_reports_its_setup() -> None:
+    """285 R13: the build skill takes one or more register ids as one change, has the drafted
+    intent carry the group's nits on its `Nits taken in:` line, and names the repo's
+    `worktree_setup` only after its WAIT, where `open-seed` reports it."""
+    text = SKILL.read_text(encoding="utf-8")
+    head = text.split("\n---\n", 1)[0]
+    hint = head.split("argument-hint:", 1)[1].splitlines()[0]
+    assert "one or more register ids" in hint, hint
+    description = factory.re.search(r"^description: (.*)$", head, factory.re.M).group(1)
+    assert "one change" in description and "seeds" in description
+    body = text.split("\n---\n", 1)[1]
+    seed = body.split("## A seed", 1)[1].split("\n## Step 2", 1)[0]
+    assert "Nits taken in:" in seed and "fixes:" in seed and f"{RUN} seed <id> [<id> …]" in seed
+    wait = factory.re.search(r"^#+ .*WAIT.*$", text, factory.re.M).start()
+    assert "worktree_setup" in text[wait:]
+    assert "worktree_setup" not in text[:wait], "named only where open-seed reports it"
+
+
+@pytest.mark.portable
 def test_seed_commands_are_documented() -> None:
     """R16: AGENTS.md names the seed draft folder among the writes before a WAIT, and the factory
     README names both commands and the folder."""
@@ -802,3 +1217,11 @@ def test_seed_commands_are_documented() -> None:
     assert ".sdlc/reports/seeds/" in agents and "open-seed" in agents
     for word in ("`seed`", "`open-seed`", ".sdlc/reports/seeds/"):
         assert word in readme, word
+    factory_paragraph = agents.split("**The factory: `plugins/factory/`.**", 1)[1].split("\n\n")[0]
+    for word in ("worktree_setup", "open-seed"):
+        assert word in factory_paragraph, f"285 R14: {word}"
+    assert "/sdlc-factory:build <register id> …" in agents
+    assert not factory.re.search(r"worktree_setup`, goes through", readme), "285 R14"
+    reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    setup = next(ln for ln in reference.splitlines() if ln.startswith("worktree_setup ="))
+    assert "/sdlc-factory:build" in setup, setup

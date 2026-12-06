@@ -8455,16 +8455,20 @@ def _reports(root: Path) -> Path:
 
 # ---------------------------------------------------------------- a seed built in one answer (261)
 #
-# `/sdlc-factory:build <seed id>` opens and builds a register seed behind one question. Before the
-# yes, everything is a private draft in the seed's folder under `.sdlc/reports/`, which ignores
-# itself: `seed` writes `entry.md`, the supervisor its draft `intent.md` (and `decisions.md` for a
-# revision's words), `agent <id> --task spec` the scaffold `spec.md` and the spec-writer's run
-# records under `runs/`, and `start <id> --for build` the hashes of what it showed, `shown`. No
-# branch, worktree, issue, commit or number exists until `open-seed`, after the yes, runs
-# `sdlc.py new` and moves what was shown into the change it made, then removes the folder.
+# `/sdlc-factory:build <seed id> …` opens and builds one register seed, or a group of them as one
+# change (285), behind one question. Before the yes, everything is a private draft in the folder
+# of the group's first id, its lead, under `.sdlc/reports/`, which ignores itself: `seed` writes
+# `entry.md` (every entry, in order: the group's one record), the supervisor its draft `intent.md`
+# (and `decisions.md` for a revision's words), `agent <lead> --task spec` the scaffold `spec.md`
+# and the spec-writer's run records under `runs/`, and `start <lead> --for build` the hashes of
+# what it showed, `shown`. No branch, worktree, issue, commit or number exists, and no host
+# command runs, until `open-seed`, after the yes, runs `sdlc.py new` and the setup command the
+# question named, and moves what was shown into the change it made, then removes the folder.
 
 SEEDS = REPORTS / "seeds"
 SEED_ENTRY, SEED_SHOWN, SEED_OPENED = "entry.md", "shown", "opened"
+# Written by `open-seed` just before it runs the setup command, so a rerun never runs it twice.
+SEED_SETUP = "setup"
 # What `open-seed` moves from the seed folder into the change's, as they are: the spec-writer's
 # session and figures, so the change's cost counts its run, its questions, and the revisions'
 # words, so a later `--revise` id follows on.
@@ -8582,28 +8586,119 @@ def _location_refusals(root: Path, main: Path) -> list[str]:
     return []
 
 
-def cmd_seed(root: Path, ident: str, discard: bool = False) -> int:
-    """Prepare seed `ident`'s private draft folder, `.sdlc/reports/seeds/<id>/`, writing only its
-    `entry.md`, and say what the skill drafts its intent from; or, with `discard`, remove that
-    folder and nothing else, refused once `open-seed` made the change. Refused, writing nothing,
-    for a batch, an id that isn't an open seed, an `Issue:` line that isn't `#N`, a checkout that
-    isn't the main one on the base branch, and a repo whose `.sdlc/work/` is ignored or that names
-    a `commands.worktree_setup`, which only `/sdlc:intent` runs. The register is never edited."""
+def seed_entries(text: str) -> list[tuple[str, str]]:
+    """A seed folder's `entry.md` as `(id, text)` pairs, in the order `seed` wrote them: split at
+    each entry's heading (`ENTRY_RE`), each text as `entry_text()` gives it."""
+    found: list[tuple[str, list[str]]] = []
+    for line in text.splitlines():
+        if m := ENTRY_RE.match(line):
+            found.append((m.group(1), []))
+        if found:
+            found[-1][1].append(line)
+    return [(i, "\n".join(lines).strip() + "\n") for i, lines in found]
+
+
+def seed_ids(folder: Path) -> list[str] | None:
+    """The ids `folder`'s `entry.md` holds, in order; None with no `entry.md`."""
+    path = folder / SEED_ENTRY
+    if not path.is_file():
+        return None
+    return [i for i, _ in seed_entries(path.read_text(encoding="utf-8"))]
+
+
+def _base_setup(main: Path) -> str | None:
+    """`[commands] worktree_setup` as the base branch holds it (`_base_command()`): what `start`
+    names in the question and `open-seed` runs, the same for both."""
+    base = _base(main)
+    return _base_command(main, base, "worktree_setup") if base else None
+
+
+def _seed_nits(main: Path) -> tuple[list[str], str | None]:
+    """The ids of the register's nits no open change claims (`sdlc.py nits`'s `building` and
+    `taken_by` both null), or why they can't be read."""
+    code, data, said = _sdlc(["nits"], main)
+    if data is None:
+        return [], f"sdlc.py nits couldn't be read: {said.strip()[-300:] or f'exit {code}'}"
+    return [
+        n.get("id") for n in data.get("nits") or []
+        if n.get("building") is None and n.get("taken_by") is None
+    ], None  # fmt: skip
+
+
+ENTRY_TITLE_RE = re.compile(r"^##\s*\[[^\]]+\]\s*\[[^\]]+\]\s*(.*?)\s*$", re.M)
+
+
+def _group_fields(entries: list[dict]) -> dict:
+    """A group's own fields from its entries (R1): `idea` its ideas and bugs, `fixes` its bugs,
+    `nits` its nits, `closes` every `Issue:` number once, `origin` `host` when any entry is."""
+    closes: list[int] = []
+    for e in entries:
+        closes += [n for n in e["closes"] or [] if n not in closes]
+    return {
+        "idea": [e["id"] for e in entries if e["kind"] != "nit"],
+        "fixes": [e["id"] for e in entries if e["kind"] == "bug"],
+        "nits": [e["id"] for e in entries if e["kind"] == "nit"],
+        "closes": closes,
+        "origin": "host" if any(e["origin"] == "host" for e in entries) else "self",
+    }
+
+
+def _other_folders(main: Path, lead: str, ids: list[str]) -> list[str]:
+    """Why another seed folder stands in the group's way: one whose `entry.md` names one of
+    `ids`, or the lead's own holding a different group."""
+    found = []
+    seeds = main / SEEDS
+    for folder in sorted(seeds.iterdir()) if seeds.is_dir() else []:
+        held = seed_ids(folder) if folder.is_dir() else None
+        if held is None:
+            continue
+        if folder.name == lead:
+            if held != ids:
+                found.append(
+                    f"{lead}'s folder holds another group ({', '.join(held)}): run seed {lead} "
+                    "--discard first"
+                )  # fmt: skip
+        elif shared := [i for i in ids if i in held]:
+            found.append(
+                f"{', '.join(shared)} already in seed {folder.name}'s folder: build it there, or "
+                f"run seed {folder.name} --discard first"
+            )  # fmt: skip
+    return found
+
+
+def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
+    """Prepare the private draft folder of the seed group `ids` (one or more register ids, a
+    repeat once, the first its lead), `.sdlc/reports/seeds/<lead>/`, writing only its `entry.md`,
+    every entry's text in the order given, and say what the skill drafts its intent from; or, with
+    `discard` and the lead alone, remove that folder and nothing else, refused once `open-seed`
+    made the change. Refused whole, writing nothing, for a batch, an id that isn't an open seed or
+    an open, unclaimed nit, an `Issue:` line that isn't `#N`, an id another seed folder holds, a
+    lead's folder holding another group, a checkout that isn't the main one on the base branch,
+    and a repo whose `.sdlc/work/` is ignored. A `commands.worktree_setup` is named, never run.
+    The register is never edited."""
     main = main_checkout(root)
+    ids = list(dict.fromkeys([ids] if isinstance(ids, str) else ids))
+    ident = ids[0]
     out: dict = {"seed": ident, "folder": None, "refusals": []}
-    if ";" in ident:
-        out["refusals"].append(
-            f"{ident!r} is a batch: build one seed at a time, or open the batch with "
-            + SEED_INTENT.format(seed=ident)
-        )
-        return emit(out, 1)
-    if not ENTRY_ID_RE.match(ident):
-        out["refusals"].append(f"{ident!r} isn't a register id (YYYY-MM-DD-N)")
+    for word in ids:
+        if ";" in word:
+            out["refusals"].append(
+                f"{word!r} is a batch: build one change at a time, or open the batch with "
+                + SEED_INTENT.format(seed=word)
+            )
+        elif not ENTRY_ID_RE.match(word):
+            out["refusals"].append(f"{word!r} isn't a register id (YYYY-MM-DD-N)")
+    if out["refusals"]:
         return emit(out, 1)
     folder = seed_folder(main, ident)
     out["folder"] = folder.relative_to(main).as_posix()
     opened = folder / SEED_OPENED
     if discard:
+        if len(ids) > 1:
+            out["refusals"].append(
+                f"--discard takes the group's lead alone: seed {ident} --discard"
+            )
+            return emit(out, 1)
         if opened.is_file():
             name = opened.read_text(encoding="utf-8").split()[0]
             out["refusals"].append(
@@ -8623,46 +8718,64 @@ def cmd_seed(root: Path, ident: str, discard: bool = False) -> int:
         if problem:
             out["refusals"].append(problem)
     work = config.get("work") or {}
-    commands = config.get("commands") or {}
-    way = SEED_INTENT.format(seed=ident)
+    way = SEED_INTENT.format(seed=" ".join(ids))
     if work.get("ignored"):
         out["refusals"].append(f".sdlc/work/ is ignored, so new refuses: {way} says how to fix it")
-    if commands.get("worktree_setup"):
-        out["refusals"].append(
-            f"commands.worktree_setup is a host command the factory never runs: open it with {way}"
-        )
-    item = next((i for i in items if i.get("id") == ident), None)
-    if not out["refusals"] and item is None:
-        hint = f"; it was opened: finish it with open-seed {ident}" if opened.is_file() else ""
-        out["refusals"].append(
-            f"{ident} isn't among status's open seeds: unknown, or an open change takes it{hint}"
-        )
-    text = entry_text(main, ident)
-    fields = entry_fields(text)
-    if item is not None and (item.get("issues") is None or fields["closes"] is None):
-        out["refusals"].append(
-            f"{ident}'s Issue: line isn't #N, so its closes: can't be written: fix the entry first"
-        )
+    texts = {i: entry_text(main, i) for i in ids}
+    kinds = {i: (m.group(1) if (m := ENTRY_TAG_RE.match(texts[i])) else None) for i in ids}
+    nits = [i for i in ids if kinds[i] == "nit"]
+    free_nits, why_nits = _seed_nits(main) if nits and not out["refusals"] else ([], None)
+    if why_nits:
+        out["refusals"].append(why_nits)
+    entries = []
+    for i in ids:
+        fields = entry_fields(texts[i])
+        item = next((x for x in items if x.get("id") == i), None)
+        if kinds[i] == "nit":
+            if not why_nits and i not in free_nits:
+                out["refusals"].append(
+                    f"{i} isn't an open nit: unknown, or an open change takes it"
+                )  # fmt: skip
+        elif not (why or why_items) and item is None:
+            hint = ""
+            if i == ident and opened.is_file():
+                hint = f"; it was opened: finish it with open-seed {i}"
+            out["refusals"].append(
+                f"{i} isn't among status's open seeds: unknown, or an open change takes it{hint}"
+            )
+        if fields["closes"] is None or (item is not None and item.get("issues") is None):
+            out["refusals"].append(
+                f"{i}'s Issue: line isn't #N, so its closes: can't be written: fix the entry first"
+            )
+        title = ENTRY_TITLE_RE.match(texts[i])
+        entries.append({
+            "id": i, "kind": (item or {}).get("kind") or fields["kind"] or kinds[i],
+            "title": (item or {}).get("title") or (title.group(1) if title else None),
+            "closes": fields["closes"], "origin": fields["origin"],
+        })  # fmt: skip
+    if not out["refusals"]:
+        out["refusals"] += _other_folders(main, ident, ids)
     if out["refusals"]:
         return emit(out, 1)
     _reports(main)
     folder.mkdir(parents=True, exist_ok=True)
+    text = "\n".join(texts[i] for i in ids)
     (folder / SEED_ENTRY).write_text(text, encoding="utf-8", newline="\n")
-    kind = item.get("kind") or fields["kind"]
+    group = _group_fields(entries)
     out.update(
-        kind=kind, title=item.get("title"), closes=fields["closes"],
-        fixes=[ident] if kind == "bug" else [], origin=fields["origin"],
-        intent_template=_intent_template(main), outcomes=_outcome_names(config, open_ids),
+        ids=ids, entries=entries, kind=entries[0]["kind"], title=entries[0]["title"],
+        **group, intent_template=_intent_template(main), outcomes=_outcome_names(config, open_ids),
         ids_from=(config.get("archive") or {}).get("ids_from"), base=_base(main),
+        worktree_setup=_base_setup(main),
     )  # fmt: skip
     return emit(out)
 
 
 @command(
     "seed",
-    "prepare a seed's private draft folder for /sdlc-factory:build, or --discard it",
-    arg("id", help="the register id, YYYY-MM-DD-N"),
-    arg("--discard", action="store_true", help="remove the seed's draft folder, and nothing else"),
+    "prepare a seed group's private draft folder for /sdlc-factory:build, or --discard it",
+    arg("id", nargs="+", help="the register ids, YYYY-MM-DD-N, the first the group's lead"),
+    arg("--discard", action="store_true", help="remove the lead's draft folder, and nothing else"),
 )
 def cli_seed(root: Path, args) -> int:
     return cmd_seed(root, args.id, args.discard)
@@ -8785,15 +8898,18 @@ def serving_clause(serves: str, outcomes: list[dict] | None) -> str | None:
 
 def seed_question(
     start: dict, check: str | None, sensitive: list[str], serving: str | None, origin: str,
-    ids_from: str | None,
+    ids_from: str | None, *, setup: str | None = None,
 ) -> str:  # fmt: skip
-    """The build gate's question for a seed, worded here so the skill never words its own: open
-    it as a change of its tier (`NNN` until `new` claims the number), what it serves and where it
-    came from as `/sdlc:intent` asks them, the GitHub issue a yes opens, the worktree, a Tier 2's
-    spec and its spend so far, then `build_question()`'s run clauses, unchanged. A Tier 2 offers
-    `revise a requirement` and leaves `no` to a dismissed dialog; a Tier 1 offers `no`."""
-    seed, tier, base = start["seed"], start["tier"], start["base"]
-    parts = [f"Open {seed} as Tier {tier} change NNN-{start['slug']} (NNN if still free when "
+    """The build gate's question for a seed group, worded here so the skill never words its own:
+    open every id (`start`'s `ids`, else its `seed`) as a change of its tier (`NNN` until `new`
+    claims the number), what it serves and where it came from as `/sdlc:intent` asks them, the
+    GitHub issue a yes opens, the worktree and the `setup` command that runs on it, as
+    configured, a Tier 2's spec and its spend so far, then `build_question()`'s run clauses,
+    unchanged. A Tier 2 offers `revise a requirement` and leaves `no` to a dismissed dialog; a
+    Tier 1 offers `no`."""
+    tier, base = start["tier"], start["base"]
+    seeds = _listed(start.get("ids") or [start["seed"]])
+    parts = [f"Open {seeds} as Tier {tier} change NNN-{start['slug']} (NNN if still free when "
              "created)"]  # fmt: skip
     if serving:
         parts.append(serving)
@@ -8802,6 +8918,8 @@ def seed_question(
     if ids_from == "github":
         question += ", opening its GitHub issue with this title and intent"
     question += f", in a new worktree and branch off {base}"
+    if setup:
+        question += f", set up by running `{setup}` from the main checkout"
     if tier == 2:
         question += ", write this spec (the spec-writer's draft run already spent)"
     question += ", and run the factory on it: the builder plans and builds it"
@@ -8823,10 +8941,12 @@ def _frontmatter_lines(text: str) -> list[str]:
     return lines[1:end]
 
 
-def seed_preview(intent: str, spec: str | None, start: dict, check: str | None) -> str:
+def seed_preview(
+    intent: str, spec: str | None, start: dict, check: str | None, *, setup: str | None = None
+) -> str:
     """The seed gate's dialog preview: the draft intent's frontmatter, `## Problem` and
-    `## Outcome`, a Tier 2's spec draft's `## Requirements`, then `build_preview()`'s run, cut to
-    `PREVIEW_LINES`; the skill shows all of it above."""
+    `## Outcome`, a Tier 2's spec draft's `## Requirements`, the worktree's `setup` command, then
+    `build_preview()`'s run, cut to `PREVIEW_LINES`; the skill shows all of it above."""
     lines = _frontmatter_lines(intent)
     for text, heading in (
         (intent, "## Problem"),
@@ -8835,6 +8955,8 @@ def seed_preview(intent: str, spec: str | None, start: dict, check: str | None) 
     ):
         if text is not None:
             lines += ["", heading, "", _section(text, heading).strip("\n")]
+    if setup:
+        lines += ["", f"Worktree setup: {setup}"]
     lines += ["", build_preview(start, check)]
     return _preview_cut("\n".join(lines), None)
 
@@ -8843,17 +8965,38 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def missing_nits(folder: Path, tier: int) -> list[str]:
+    """The group's nits (`entry.md`'s `[nit]` entries) the seed's drafts don't take in: not on a
+    `Nits taken in:` line (`taken_lines()`) of the draft intent's `## Approach` for a Tier 1, or
+    the spec draft's `## Requirements` for a Tier 2, each id matched whole, as `named_nits()`
+    reads a change's. Never an id in prose."""
+    entry = folder / SEED_ENTRY
+    text = entry.read_text(encoding="utf-8") if entry.is_file() else ""
+    nits = [
+        i for i, e in seed_entries(text) if (m := ENTRY_TAG_RE.match(e)) and m.group(1) == "nit"
+    ]
+    path, heading = (folder / "intent.md", "## Approach") if tier == 1 else (
+        folder / SPEC_DRAFT, "## Requirements")  # fmt: skip
+    draft = path.read_text(encoding="utf-8") if path.is_file() else ""
+    named = taken_lines(_section(draft, heading))
+    return [i for i in nits if not re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", named)]
+
+
 def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     """Whether a build may start on seed `seed`'s drafts, and what it will run with, as `start`
     says for a change: the run's fields for the draft's tier, the seed's, and the question and
-    preview the script words (`seed_question()`, `seed_preview()`). Its one write is `shown`, in
-    the seed folder: the hashes of the draft intent and a Tier 2's spec draft, which `open-seed`
-    checks before it makes the change. Refused, writing nothing, for any purpose but a build, with
-    no draft, a tier that isn't 1 or 2, no slug, a Tier 2 with no spec draft, or no base."""
+    preview the script words (`seed_question()`, `seed_preview()`), for the group `entry.md` holds
+    (`ids`) and the base branch's `commands.worktree_setup`. Its one write is `shown`, in the seed
+    folder: the hashes of the draft intent and a Tier 2's spec draft, the ids and the setup
+    command, which `open-seed` checks before it makes the change. Refused, writing nothing, for
+    any purpose but a build, with no `entry.md` or no draft, a tier that isn't 1 or 2, no slug, a
+    Tier 2 with no spec draft, a nit of the group missing from the drafts' `Nits taken in:` line
+    (`missing_nits()`), or no base."""
     main = main_checkout(root)
     folder = seed_folder(main, seed)
     cfg, warnings = load_config(main)
     text, meta, _ = _seed_draft(folder)
+    ids = seed_ids(folder)
     tier = int(meta["tier"]) if meta.get("tier") in ("1", "2") else None
     out: dict = {"seed": seed, "folder": folder.relative_to(main).as_posix(), "for": purpose,
                  "tier": tier, "slug": meta.get("slug") or None, "spec": tier == 2}  # fmt: skip
@@ -8863,12 +9006,21 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     spec_draft = folder / SPEC_DRAFT
     if purpose != "build":
         refusals.append(f"a seed starts only a build, not a {purpose}: /sdlc-factory:build {seed}")
+    elif ids is None:
+        refusals.append(f"no entry.md in {out['folder']}: run seed {seed} first")
     elif text is None:
         refusals.append(f"no draft intent.md in {out['folder']}: run seed {seed}, then draft it")
     elif tier is None or not out["slug"]:
         refusals.append("the draft intent needs a slug and tier: 1 or 2")
     elif tier == 2 and not spec_draft.is_file():
         refusals.append(f"no spec draft yet: run agent {seed} --task spec first")
+    elif missing := missing_nits(folder, tier):
+        where = "the intent's ## Approach" if tier == 1 else "the spec draft's ## Requirements"
+        refusals.append(
+            f"the drafts don't take in {_listed(missing)} on a `Nits taken in:` line in {where}: "
+            f"add it, then run start {seed} again"
+        )
+    out["ids"] = ids
     if not refusals and out["base"] is None:
         refusals.append("no base branch: set [git] base in .sdlc/config.toml")
     config, why = _seed_config(main) if not refusals else ({}, None)
@@ -8885,12 +9037,15 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     check = _base_check(main, base)
     serving = serving_clause(meta.get("serves") or "", _outcome_names(config, open_ids))
     ids_from = (config.get("archive") or {}).get("ids_from")
+    setup = out["worktree_setup"] = _base_setup(main)
     out["question"] = seed_question(
-        out, check, _sensitive(main, base), serving, meta.get("origin") or "self", ids_from
-    )
+        out, check, _sensitive(main, base), serving, meta.get("origin") or "self", ids_from,
+        setup=setup,
+    )  # fmt: skip
     spec = spec_draft.read_text(encoding="utf-8") if tier == 2 else None
-    out["preview"] = seed_preview(text, spec, out, check)
-    shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if tier == 2 else None}
+    out["preview"] = seed_preview(text, spec, out, check, setup=setup)
+    shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if tier == 2 else None,
+             "ids": ids, "setup": setup}  # fmt: skip
     (folder / SEED_SHOWN).write_text(json.dumps(shown) + "\n", encoding="utf-8", newline="\n")
     return emit(out)
 
@@ -8943,13 +9098,20 @@ def seeded_spec(scaffold: str, draft: str, number: str) -> str:
     return "".join(split[0]) + _numbered(rest, number)
 
 
-def _shown_refusals(folder: Path, seed: str, tier: str | None) -> list[str]:
-    """Why the drafts aren't the ones `start` showed: never shown, or changed since."""
+def _shown_refusals(main: Path, folder: Path, seed: str, tier: str | None) -> list[str]:
+    """Why the drafts aren't the ones `start` showed: never shown, or changed since, the group
+    `entry.md` holds and the base branch's `commands.worktree_setup` included."""
     try:
         shown = json.loads((folder / SEED_SHOWN).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return [f"nothing was shown: run start {seed} --for build and ask first"]
     found = []
+    if seed_ids(folder) != shown.get("ids"):
+        found.append(f"the seed group changed since start showed it: run start {seed} again")
+    if _base_setup(main) != shown.get("setup"):
+        found.append(
+            f"commands.worktree_setup changed since start showed it: run start {seed} again"
+        )
     spec = folder / SPEC_DRAFT
     if tier == "2" and (not spec.is_file() or shown.get("spec") != _sha(spec)):
         found.append(f"the spec draft changed since start showed it: run start {seed} again")
@@ -8959,20 +9121,93 @@ def _shown_refusals(folder: Path, seed: str, tier: str | None) -> list[str]:
     return found
 
 
+# How long `open-seed` waits on a host's `commands.worktree_setup` before reporting it timed out.
+SETUP_TIMEOUT = 15 * 60
+
+
+def _run_setup(main: Path, command: str, tree: Path) -> dict:
+    """Run the base branch's `commands.worktree_setup` once, from the main checkout, `{worktree}`
+    and `{main}` filled as written (`_fill()`), as `/sdlc:intent` runs it: `open-seed`'s one host
+    command, after build's yes alone, kept apart from `_run_check()`, whose slots, CPU share and
+    timeout are the gate's. Its `command` as configured, `exit` (None when it timed out or
+    couldn't start) and `output`'s tail; never raises."""
+    filled = _fill(command, worktree=tree.as_posix(), main=main.as_posix())
+    try:
+        done = subprocess.run(
+            _sh(filled), cwd=main, capture_output=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=SETUP_TIMEOUT,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return {"command": command, "exit": None, "output": f"timed out after {SETUP_TIMEOUT}s"}
+    except OSError as e:
+        return {"command": command, "exit": None, "output": f"couldn't run: {e}"}
+    output = (done.stdout or "") + (done.stderr or "")
+    return {"command": command, "exit": done.returncode, "output": output[-300:]}
+
+
+def _group_of(folder: Path) -> list[dict]:
+    """Each entry `entry.md` holds, as `seed` gave it: `id`, `kind` (its tag), `closes` and
+    `origin` (`entry_fields()`)."""
+    path = folder / SEED_ENTRY
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return [{"id": i, **entry_fields(e)} for i, e in seed_entries(text)]
+
+
+def _group_closed(main: Path, group: list[dict]) -> list[str]:
+    """Why the group can't open now: an idea or bug no longer among `status`'s open seeds, or a
+    nit an open change took (`_seed_nits()`, read only when the group holds a nit)."""
+    items, _, why = _seed_items(main)
+    if why:
+        return [why]
+    found = [
+        f"{e['id']} is no longer an open seed: another change took it, or it left the register"
+        for e in group if e["kind"] != "nit" and not any(i.get("id") == e["id"] for i in items)
+    ]  # fmt: skip
+    nits = [e["id"] for e in group if e["kind"] == "nit"]
+    if nits:
+        free, why = _seed_nits(main)
+        found += [why] if why else [
+            f"{i} is no longer an open nit: another change took it, or it left the register"
+            for i in nits if i not in free
+        ]  # fmt: skip
+    return found
+
+
+def _shown_setup(folder: Path) -> str | None:
+    """The setup command `start` showed, from `shown`; None when it showed none."""
+    try:
+        shown = json.loads((folder / SEED_SHOWN).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return shown.get("setup") if isinstance(shown, dict) else None
+
+
+def _listed_value(ids: list[str]) -> str:
+    """A frontmatter value as intent writes it: `[a, b]`."""
+    return f"[{', '.join(ids)}]"
+
+
 def cmd_open_seed(root: Path, seed: str) -> int:
-    """After the person's yes, open seed `seed` as the change its drafts describe: refused,
-    running no `new`, while a draft differs from what `start` showed (`shown`) or the seed is no
-    longer open. Then `sdlc.py new` makes the change (its worktree, branch and, with GitHub
+    """After the person's yes, open seed group `seed` (its lead) as the change its drafts
+    describe: refused, running nothing, under a live autopilot run (`autopilot_running()`), and,
+    running no `new`, while a draft, the group or the base branch's `commands.worktree_setup`
+    differs from what `start` showed (`shown`) or one of the group is no longer open
+    (`_group_closed()`). Then `sdlc.py new` makes the change (its worktree, branch and, with GitHub
     numbering, its issue), `opened` records its name in the seed folder at once, so a rerun after
-    a stop never runs `new` twice, and the rest follows, each step safe to repeat: the approved
-    intent written (`seeded_intent()`), a Tier 2's spec draft moved into the change's `runs/`
-    (`seeded_spec()`), the spec-writer's run records and the revisions' words moved
-    (`SEED_MOVES`), the closes recorded in the ledger, `sdlc.py sync` run (a failure reported,
-    never a refusal), and the seed folder removed last."""
+    a stop never runs `new` twice, and the rest follows, each step safe to repeat: the setup
+    command shown run once (`_run_setup()`, the `setup` marker written first, so a rerun never
+    runs it again; a failure reported, never a stop), the approved intent written
+    (`seeded_intent()`, the group on `idea:`, `fixes:` and `closes:`), a Tier 2's spec draft moved
+    into the change's `runs/` (`seeded_spec()`), the spec-writer's run records and the revisions'
+    words moved (`SEED_MOVES`), the closes recorded in the ledger, `sdlc.py sync` run (a failure
+    reported, never a refusal), and the seed folder removed last."""
     main = main_checkout(root)
     folder = seed_folder(main, seed)
     out: dict = {"seed": seed, "change": None, "worktree": None, "head": None, "issue": None,
-                 "sync": None, "refusals": []}  # fmt: skip
+                 "sync": None, "setup": None, "setup_ok": None, "refusals": []}  # fmt: skip
+    if autopilot_running(main):
+        out["refusals"].append("autopilot never opens a seed through build: run it yourself")
+        return emit(out, 1)
     if not folder.is_dir():
         out["refusals"].append(f"no seed folder for {seed}: run seed {seed} first")
         return emit(out, 1)
@@ -8982,14 +9217,9 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         name, *rest = opened.read_text(encoding="utf-8").split()
         issue = rest[0] if rest else None
     else:
-        out["refusals"] = _shown_refusals(folder, seed, meta.get("tier"))
+        out["refusals"] = _shown_refusals(main, folder, seed, meta.get("tier"))
         if not out["refusals"]:
-            items, _, why = _seed_items(main)
-            if why or not any(i.get("id") == seed for i in items):
-                out["refusals"].append(
-                    why or f"{seed} is no longer an open seed: another change took it, or it left "
-                    "the register"
-                )  # fmt: skip
+            out["refusals"] += _group_closed(main, _group_of(folder))
         if out["refusals"]:
             return emit(out, 1)
         argv = ["new", meta.get("slug") or "", "--tier", meta.get("tier") or "", "--title"]
@@ -9009,16 +9239,25 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         return emit(out, 1)
     change = tree / work_rel(tree) / name
     number = name.split("-", 1)[0]
-    entry = entry_fields(
-        (folder / SEED_ENTRY).read_text(encoding="utf-8") if (folder / SEED_ENTRY).is_file() else ""
-    )
-    values = {"idea": seed, "depends_on": meta.get("depends_on", "")}
+    command = _shown_setup(folder)
+    if command and (folder / SEED_SETUP).is_file():
+        out["setup"] = {"command": command, "skipped": "ran before this rerun"}
+    elif command:
+        (folder / SEED_SETUP).write_text(command + "\n", encoding="utf-8", newline="\n")
+        out["setup"] = _run_setup(main, command, tree)
+        out["setup_ok"] = out["setup"]["exit"] == 0
+    group = _group_fields(_group_of(folder))
+    values = {"depends_on": meta.get("depends_on", "")}
+    if group["idea"]:
+        values["idea"] = (
+            group["idea"][0] if len(group["idea"]) == 1 else _listed_value(group["idea"])
+        )
     values.update({k: meta[k] for k in ("serves",) if k in meta})
-    values["origin"] = meta.get("origin") or entry["origin"]
-    if entry["closes"]:
-        values["closes"] = f"[{', '.join(str(n) for n in entry['closes'])}]"
-    if entry["kind"] == "bug":
-        values["fixes"] = f"[{seed}]"
+    values["origin"] = "host" if group["origin"] == "host" else meta.get("origin") or "self"
+    if group["closes"]:
+        values["closes"] = _listed_value([str(n) for n in group["closes"]])
+    if group["fixes"]:
+        values["fixes"] = _listed_value(group["fixes"])
     intent = change / "intent.md"
     if text is not None:
         written = seeded_intent(intent.read_text(encoding="utf-8"), text, values, number)
@@ -9684,8 +9923,10 @@ def main() -> int:
     ap = _parser("The sdlc-factory layer's mechanism.", True)
     args = ap.parse_args()
     root = repo_root()
-    if getattr(args, "id", None):
-        root = change_root(root, args.id)
+    # A command about one change runs in its checkout; `seed`'s ids (a list) name register
+    # entries, never a change, so they leave `root` as it is.
+    if isinstance(ident := getattr(args, "id", None), str) and ident:
+        root = change_root(root, ident)
     try:
         return COMMANDS[args.cmd].run(root, args)
     except UsageError as e:

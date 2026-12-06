@@ -1,7 +1,7 @@
 ---
 name: build
-description: Add one change to the factory's supervisor, this session — the spec-writer drafts a Tier 2's spec first, and after one approval the builder plans and implements it in its own session in the change's worktree, reviewers check it in parallel rounds at a depth its diff's risk sets, an arbiter weighs what they ask for, the builder reworks what it keeps, and the approver writes a READY or ESCALATE decision — every agent in the background, so the supervisor stays free for the next change, and each ends uncommitted at stage test, ready for the person to land with /sdlc-factory:land. Given a register id instead of a change, it also opens that seed as a change behind the same one question, drafting the intent (and a Tier 2's spec) privately first, so nothing is created, filed or committed before the yes. Use from the main checkout (or the change's worktree) once its intent is written, with sdlc-factory installed, as many times as there are changes to build. Not for committing or landing (/sdlc-factory:land, which the person runs, or /sdlc:ship by hand only for a change land refuses), not for drafting a spec alone (/sdlc-factory:spec), and never to merge or push.
-argument-hint: "[NNN — the change to add, or a register id (YYYY-MM-DD-N) — the seed to open and build]"
+description: Add one change to the factory's supervisor, this session — the spec-writer drafts a Tier 2's spec first, and after one approval the builder plans and implements it in its own session in the change's worktree, reviewers check it in parallel rounds at a depth its diff's risk sets, an arbiter weighs what they ask for, the builder reworks what it keeps, and the approver writes a READY or ESCALATE decision — every agent in the background, so the supervisor stays free for the next change, and each ends uncommitted at stage test, ready for the person to land with /sdlc-factory:land. Given one or more register ids instead of a change, it also opens those seeds as one change behind the same one question, as /sdlc:intent <id> <id> does (ideas, bugs and a theme's nits alike), drafting the intent (and a Tier 2's spec) privately first, so nothing is created, filed or committed before the yes. Use from the main checkout (or the change's worktree) once its intent is written, with sdlc-factory installed, as many times as there are changes to build. Not for committing or landing (/sdlc-factory:land, which the person runs, or /sdlc:ship by hand only for a change land refuses), not for drafting a spec alone (/sdlc-factory:spec), and never to merge or push.
+argument-hint: "[NNN — the change to add, or one or more register ids (YYYY-MM-DD-N …) — the seeds to open and build as one change]"
 allowed-tools:
   - Read
   - Write
@@ -75,7 +75,7 @@ start read-only `Explore` and `Plan` sub-agents of its own to read the code whil
 is the trade this layer makes, and the reviewers check the build against the plan as well as the
 spec.
 
-**Given a register id rather than a change**, skip Steps 0 and 1: *A seed — opened and built behind
+**Given register ids rather than a change**, skip Steps 0 and 1: *A seed — opened and built behind
 the one question*, after Step 1, says what runs before the question.
 
 ## Step 0 — The change and the run (mechanical, no confirmation needed)
@@ -243,11 +243,13 @@ without running it, which `/sdlc:ship` does under a prompt.
 
 ## A seed — opened and built behind the one question
 
-**The argument's shape picks the path.** A register id (`2026-12-04-34`, as `/sdlc:status` prints
-it) is a seed: follow this section instead of Steps 0 and 1, then Step 2's question, then Step 3
-from its seed paragraph. Anything else is a change, and this section doesn't apply. A seed's path drafts
-everything privately in its folder, `.sdlc/reports/seeds/<id>/`, which ignores itself, and makes no
-worktree, branch, issue, commit or number before the yes: `open-seed` does all of that after it.
+**The argument's shape picks the path.** One or more register ids (`2026-12-04-34`, as
+`/sdlc:status` prints them) are a seed group, opened as one change: follow this section instead of
+Steps 0 and 1, then Step 2's question, then Step 3 from its seed paragraph. Anything else is a
+change, and this section doesn't apply. The first id is the group's lead: its folder,
+`.sdlc/reports/seeds/<id>/`, holds the whole group's drafts, which ignores itself, and every
+command after `seed` takes the lead alone (`<id>` below). The path makes no worktree, branch,
+issue, commit or number before the yes: `open-seed` does all of that after it.
 There is no `fresh`: the spec is drafted in the main checkout, on the base branch `new` branches
 the change from.
 
@@ -255,27 +257,35 @@ the change from.
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py config && \
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py seed <id>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py seed <id> [<id> …]
 ```
 
-`seed` writes the entry's text to `<folder>/entry.md` and gives what the intent is drafted from:
-`kind`, `title`, `closes` (the entry's `Issue:` numbers), `fixes` (the id, for a `[bug]`), `origin`
-(`host` only on `Origin: host`), `intent_template`, `outcomes` (each open outcome's `id` and `name`,
-null with no product doc), `ids_from` and `base`. **If there are refusals, show them and stop.**
-It refuses from anywhere but the main checkout on the base branch, for an id that isn't an open
-seed, an `Issue:` line that isn't `#N`, a repo whose `.sdlc/work/` is ignored or that names a
-`commands.worktree_setup` (which only `/sdlc:intent` runs), and a batch: those go through
-`/sdlc:intent <id>` and its `yes, for the factory`.
+`seed` writes every entry's text, in the order given, to `<folder>/entry.md` and gives what the
+intent is drafted from: `ids` (the group), `entries` (each one's `id`, `kind`, `title`, `closes`
+and `origin`), the lead's `kind` and `title`, and the group's `idea` (its ideas and bugs), `fixes`
+(its bugs), `nits` (its nits), `closes` (every `Issue:` number), `origin` (`host` when any entry
+says `Origin: host`), with `intent_template`, `outcomes` (each open outcome's `id` and `name`, null
+with no product doc), `ids_from` and `base`. **If there are refusals, show them and stop.** It
+refuses the whole group, writing nothing, from anywhere but the main checkout on the base branch,
+for an id that isn't an open seed or an open nit no change takes, an `Issue:` line that isn't
+`#N`, an id another seed folder holds (or a lead's folder holding another group: its `--discard`
+first), a repo whose `.sdlc/work/` is ignored, and a batch: those go through `/sdlc:intent <id>`
+and its `yes, for the factory`.
 
 **S2. Draft the intent** yourself, in this turn, as `/sdlc:intent` drafts one: read `<folder>/entry.md` and
 the code it names, the process doc's tier table (`/sdlc:intent`'s Step 2: propose the tier, and say
 why in a sentence), and, with `outcomes`, the product doc, to propose `serves:` as its Step 1 does,
-`- **Moves O<n>:**` lines included. Take in no nit unasked. `Write` it to `<folder>/intent.md`, in
-the intent template's shape (`intent_template`): frontmatter with `id: NNN`, `slug:`, `tier:`,
-`stage: plan`, `depends_on:`, `serves:` (only with a product doc), `origin:` (`seed`'s), `idea: <id>`,
-and `closes:` and `fixes:` from `seed`'s fields when they have any; then `# NNN — <title>`,
-`## Problem`, `## Outcome`, and for a Tier 1 `## Approach`, every section filled. Keep `NNN` as it
-is: the number exists only once `new` claims it.
+`- **Moves O<n>:**` lines included. For a group, one Problem covers every entry, as
+`/sdlc:intent <id> <id>` drafts one. Take in no nit but the group's. `Write` it to
+`<folder>/intent.md`, in the intent template's shape (`intent_template`): frontmatter with
+`id: NNN`, `slug:`, `tier:`, `stage: plan`, `depends_on:`, `serves:` (only with a product doc),
+`origin:` (`seed`'s), `idea:` (`seed`'s `idea`, bare for one, `[<a>, <b>]` for several, left empty
+for none), and `closes:` and `fixes:` from `seed`'s fields when they have any; then
+`# NNN — <title>`, `## Problem`, `## Outcome`, and for a Tier 1 `## Approach`, every section
+filled. With `nits`, a Tier 1's Approach holds a `Nits taken in: <id>, <id>.` line naming every
+one, and a Tier 2's Problem names each nit id, so the spec-writer puts them on its Requirements'
+`Nits taken in:` line: `start` refuses drafts that drop one. Keep `NNN` as it is: the number
+exists only once `new` claims it.
 
 **S3. For a Tier 2, draft the spec**, in the background, and end the turn
 (`<id>: spec-writer started`):
@@ -295,10 +305,13 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py start <id> --
 ```
 
 `start` gives what it gives for a change (the run's reviewers, rounds, light depth, `models_at` for
-the draft's tier, `max_runs`, mode, `ui`, `base`), with `seed`, `tier`, `slug` and `spec` (true
-for a Tier 2), `question` and `preview` in the seed's form, and refusals (no draft, a Tier 2 with
-no spec draft, no base): show them and stop. Its one write is `<folder>/shown`, the hashes of the
-drafts it showed: `open-seed` refuses a draft that changed after it. Then show, naming the seed:
+the draft's tier, `max_runs`, mode, `ui`, `base`), with `seed` (the lead), `ids`, `tier`, `slug`
+and `spec` (true for a Tier 2), `question` and `preview` in the seed's form (naming every id, and
+the repo's setup command when it has one, which the yes then runs), and refusals (no draft, a
+Tier 2 with no spec draft, a nit of the group missing from the drafts' `Nits taken in:` line, no
+base): show them and stop. Its one write is `<folder>/shown`, the hashes of the drafts it showed
+with the ids and the setup command: `open-seed` refuses when any changed after it. Then show,
+naming the seeds:
 the draft intent, its `serves:` and `origin:` lines each with where it came from in a comment,
 as `/sdlc:intent`'s Step 3 shows them (`serves: [O3]  # proposed from <id>: O3 (Few stops)`,
 `origin: self  # proposed from <id>` or `# inferred`); for a Tier 2 the spec draft and its
@@ -331,11 +344,11 @@ with `serve`, `shoot` and `paths`):
 
 With a spec draft, or `upgraded`, it opens by asking to write the spec and offers `revise a
 requirement` too; with a `restart`, it sends the change back and names the archive and the round.
-For a seed it opens the change first, its tier, what it serves and where it came from, the GitHub
-issue a yes opens with `ids_from: github`, the worktree, and a Tier 2's spec, then asks the same
-run:
+For a seed group it opens the change first, every id, its tier, what it serves and where it came
+from, the GitHub issue a yes opens with `ids_from: github`, the worktree and the repo's
+`worktree_setup` command that runs on it, and a Tier 2's spec, then asks the same run:
 
-> `Open <id> as Tier <t> change NNN-<slug> (NNN if still free when created), serving <O3 (Few stops)>, found here, opening its GitHub issue with this title and intent, in a new worktree and branch off <base>, write this spec (the spec-writer's draft run already spent), and run the factory on it: the builder plans and builds it, <the run, as above> (yes / edit the intent / revise a requirement / change the tier)`
+> `Open <id>, <id> and <id> as Tier <t> change NNN-<slug> (NNN if still free when created), serving <O3 (Few stops)>, found here, opening its GitHub issue with this title and intent, in a new worktree and branch off <base>, set up by running <command> from the main checkout, write this spec (the spec-writer's draft run already spent), and run the factory on it: the builder plans and builds it, <the run, as above> (yes / edit the intent / revise a requirement / change the tier)`
 
 A Tier 1 seed's ends `(yes / edit the intent / change the tier / no)`; a Tier 2's leaves its no to
 a dismissed dialog or a typed no. Its answers are *The seed's answers*, above.
@@ -380,13 +393,18 @@ its new `question`.
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py open-seed <id>
 ```
 
-It refuses, running nothing, when a draft changed after `start` showed it, or the seed is no
-longer open: show the refusal and stop. Otherwise it runs `sdlc.py new` (the worktree, the branch
-and, with GitHub numbering, the issue), writes the approved intent as the change's `intent.md`
-with its number, moves a Tier 2's spec draft into the change's `runs/` with the scaffold's
-frontmatter, and the spec-writer's run records and `decisions.md` with it, records its `closes:`,
-syncs the issue and removes the seed folder. It gives `change`, its `worktree`, `head` and the
-`issue` it opened; a failed `sync` is reported, not a stop. A stop part way is finished by running
+It refuses, running nothing, when a draft, the group or the setup command changed after `start`
+showed it, or one of the group is no longer open: show the refusal and stop. Otherwise it runs
+`sdlc.py new` (the worktree, the branch and, with GitHub numbering, the issue), then the repo's
+`commands.worktree_setup` when the question named it, once, from the main checkout, as
+`/sdlc:intent`'s Step 5 does; writes the approved intent as the change's `intent.md` with its
+number and the group on its `idea:`, `fixes:` and `closes:` lines, moves a Tier 2's spec draft
+into the change's `runs/` with the scaffold's frontmatter, and the spec-writer's run records and
+`decisions.md` with it, records its `closes:`, syncs the issue and removes the seed folder. It
+gives `change`, its `worktree`, `head`, the `issue` it opened and `setup` (its `command`, `exit`
+and `output`'s tail, or `skipped` on a rerun after it ran) with `setup_ok`: show the setup's
+result, and a failed one with its exit and output, then carry on, as intent does; a failed `sync`
+is reported, not a stop either. A stop part way is finished by running
 it again, which never runs `new` twice. From here the change is `<NNN>`, `change`'s number: carry on
 below as for a change with a spec draft (Tier 2) or without one (Tier 1), with `open-seed`'s `head`
 as every `verdicts`'s `--head`, and with the yes's words, if any, written into the change's

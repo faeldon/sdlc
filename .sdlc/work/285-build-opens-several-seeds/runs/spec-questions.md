@@ -1,0 +1,11 @@
+
+**Open questions I settled:**
+- **What names a group's folder?** The first id given (the lead). Every command after `seed` already takes one id (`arg("id")` on `seed`, `start`, `agent`, `open-seed`), and the group is recorded in `entry.md`, whose ids `shown` hashes.
+- **Can one group mix ideas, bugs and nits?** Yes. `/sdlc:intent <id> <id>` sets `idea:`, `fixes:` and `closes:` per entry whatever the kinds (its Step 5), and build follows it.
+- **Does the board read the seed folder?** No. Nothing in `scripts/board.py`, `factory_records.py` or `sdlc.py` reads `.sdlc/reports/seeds/`, so the intent's Downstream line about the board doesn't apply.
+- **Can `sdlc.py nits` tell whether a nit is already taken?** Only partly. Its `building` sees `idea:` and `fixes:` claims alone, so a nit on another change's `Nits taken in:` line looked free. R3 adds `taken_by` from `_nit_claims()`, so "an id that isn't open refuses the whole group" holds for nits too.
+
+**Left for you:**
+- **Nits by theme as well as by id?** The spec takes nit ids only, and the question names every one. `status` already has each nit's id under `--all`, so 2026-12-05-8 can print `/sdlc-factory:build <id> <id>`. A `--nits <theme>` shorthand would let `status` keep its "pay down the [theme] nits" wording as one command. But it adds a second argument shape, and `seed` would have to decide which nits a theme means (cost S only, as `next_up` counts, or all). Say if you want it, here or as its own seed.
+- **Should autopilot run `worktree_setup`?** Today autopilot's own `open_seed()` in `autopilot.py` runs `new` without setup, and doesn't refuse a repo that sets one, so it opens worktrees missing their setup. This spec doesn't change that. It only makes `open-seed` refuse under autopilot (R11). Option 1: autopilot refuses such a repo at `--begin`. It is safe, but autopilot then can't run there. Option 2: autopilot runs setup too, with `--begin`'s yes naming the command. That widens what an unattended run executes, and it would be a contract edit of its own. Either way it's a separate change.
+- **Is it acceptable to move the "host commands only in `_run_check()`" contract?** Contracts touched names this as the one contract the change moves. Approving this spec approves that edit to AGENTS.md.

@@ -230,3 +230,27 @@ def test_nits_names_the_change_that_takes_each(tmp_path: Path, capsys) -> None:
         ("2026-10-10-1", "001-reopen-drafts"),
         ("2026-10-20-1", None),
     ]
+
+
+def test_nits_names_the_change_that_takes_each_on_its_line(tmp_path: Path, capsys) -> None:
+    """285 R3: a nit an open change takes on a `Nits taken in:` line, or holds to retire, carries
+    that change as `taken_by`; `building` stays the `idea:` line's alone."""
+    root = _repo(tmp_path, GOOD)
+    folder = root / ".sdlc" / "work" / "001-reopen-drafts"
+    folder.mkdir()
+    (folder / "intent.md").write_text(
+        INTENT + "\n## Approach\n\nNits taken in: 2026-10-04-1.\n", encoding="utf-8"
+    )
+    other = root / ".sdlc" / "work" / "002-trim-output"
+    other.mkdir()
+    (other / "intent.md").write_text(
+        INTENT.replace("001", "002").replace("reopen-drafts", "trim-output"), encoding="utf-8"
+    )
+    (other / "entries.md").write_text("# Entries\n\nRetire 2026-10-20-1: fixed\n", encoding="utf-8")
+    code, out = _nits(root, capsys)
+    assert code == 0, out
+    assert [(n["id"], n["building"], n["taken_by"]) for n in out["nits"]] == [
+        ("2026-10-04-1", None, "001-reopen-drafts"),
+        ("2026-10-10-1", None, None),
+        ("2026-10-20-1", None, "002-trim-output"),
+    ]
