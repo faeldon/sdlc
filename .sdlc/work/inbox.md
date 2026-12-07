@@ -701,38 +701,6 @@ Severity: low
 Paths: evals/
 Theme: tests
 
-## [2026-12-07-2] [idea] A change built far behind main meets today's code before its landing gate
-
-265 and 273 were built about 50 commits behind main, and a resumed run's `fresh` is `held`, so each
-first met today's main at the landing gate: 273 went red three times (a stale recorded prompt copy,
-and tests broken once 280 removed the evidence fallback) and was shipped by hand; 265 went red once
-(a test stand-in without autopilot's new `pinned=`). Each gate ejection threw away the landing
-agent's conflict resolution. Ways to weigh: `land-check` signals "N commits behind, and the base
-changed files its tests import"; a resumed run far behind offers a rebase and a re-gate behind its
-yes; an ejection on a gate fault keeps its resolution for the next try.
-Theme: landing
-Priority: high
-Raised 2026-12-07.
-
-## [2026-12-07-3] [idea] A train takes a fix for each change in it
-
-`train --begin` takes `--fix NNN=R<n>` once (`factory.py`'s `arg("--fix", …)` has no
-`action="append"`, where `--impact` beside it does), so a batch in which two changes each need a
-fix must be split into two trains, as 273 and 280 were on 2026-12-06. Let `--fix` repeat, one per
-change in the batch, each made as soon as its change sits in the stack.
-Theme: landing
-Raised 2026-12-07.
-
-## [2026-12-07-4] [idea] Acceptance checks that pin prose survive a rewrap
-
-273's acceptance check grepped one whole phrase on a single line of AGENTS.md and run_state.py;
-its landing's conflict resolution merged that paragraph with main's and rewrapped it, splitting
-the phrase across lines, so the check failed with the text all there (fixed by hand at ship with
-`tr '\n' ' ' < <file> | grep -q …`). Have the builder's brief, where it asks for checks.md, say that
-a check pinning prose greps a short token or joins lines first.
-Theme: factory
-Raised 2026-12-07.
-
 ## [2026-12-07-6] [idea] Read why this window's escapes got through the review
 
 20 escapes in 51 changes (0.39, against 0.09 over 34), 16 of them on factory changes. 216's and
@@ -837,3 +805,12 @@ by hand", though the recovery was written. Read a `- RECOVER:` line through `unw
 Severity: low
 Paths: plugins/factory/scripts/factory.py, scripts/factory_records.py
 Theme: landing
+
+## [2026-12-07-17] [nit] `_conflict_stages()` drops the mode, so `_replay()` can write through a symlink at a conflicted path
+
+Keep the mode from `ls-files -u` and don't replay a path that is a symlink (mode 120000): `write_bytes` follows one out of the worktree.
+Theme: robustness
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 289-landing-lands-first-time (contract)
