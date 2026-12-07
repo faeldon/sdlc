@@ -122,16 +122,6 @@ its queued and ready-wait shares with this window's. Raised by the retrospective
 Theme: autonomy
 Priority: low
 
-## [2026-11-20-44] [nit] the `staged_gone` comprehension still calls `_status_entries(root)` a second time, after `_stray()` has already read it.
-
-Raised by the code review of 198-landing-stages-its-own-paths, round 1: `plugins/factory/scripts/landing.py:2923`: the `staged_gone` comprehension still calls `_status_entries(root)` a second time, after `_stray()` has already read it. `_staged()` and `_stray()` also read the index separately. One shared read would be cleaner.
-
-Theme: refactor
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: low
-Raised by: 198-landing-stages-its-own-paths (correctness)
-
 ## [2026-11-20-50] [idea] The train's reading runs about 1,500 git calls for a driven train of three (723 `rev-parse`, 418 `show`), which is most of each train test's time and of a real landing's bookkeeping.
 
 Left undone by 200-tests-pruned-again, carried forward when it landed: The train's reading runs about 1,500 git calls for a driven train of three (723 `rev-parse`, 418 `show`), which is most of each train test's time and of a real landing's bookkeeping. Caching what doesn't change within one reading would speed both.
@@ -152,16 +142,6 @@ Left undone by 212-landing-gaps, carried forward when it landed: pre-existing: p
 See .sdlc/work/212-landing-gaps/notes.md in its commit.
 Raised 2026-11-21.
 Theme: permissions
-
-## [2026-11-21-26] [nit] a GNU or BSD grep refusal of `--config` or `---…` says "makes ugrep …", which may confuse a person reading it on a host without ugrep.
-
-Raised by the security review of 212-landing-gaps, round 1: plugins/factory/scripts/landing.py:925: a GNU or BSD grep refusal of `--config` or `---…` says "makes ugrep …", which may confuse a person reading it on a host without ugrep. "makes grep (ugrep) …" would be clearer
-
-Theme: docs
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: low
-Raised by: 212-landing-gaps (contract)
 
 ## [2026-11-21-33] [idea] Autopilot levels 2–4: releases, retrospectives, direction
 
@@ -275,58 +255,10 @@ See .sdlc/work/240-spec-failure-metrics/notes.md in its commit.
 Raised 2026-12-04.
 Theme: retro
 
-## [2026-12-04-7] [nit] brace expansion in `recover_subjects()` has no cap; a subject with many `{a,b}` groups grows exponentially; return None past a fixed count so the refusal quotes it
-
-Raised by the security review of 242-recover-items-as-written, round 1: plugins/factory/scripts/landing.py:384: brace expansion in `recover_subjects()` has no cap; a subject with many `{a,b}` groups grows exponentially; return None past a fixed count so the refusal quotes it
-
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 242-recover-items-as-written (contract)
-
-## [2026-12-04-36] [idea] Vouch land-fix's untracked list in the records ledger
-
-Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `build/land-<k>.untracked` sits in the change's folder, where the builder could edit it during its round, and the records ledger doesn't vouch for it. It guards against an accidental stray (a gate run's leftover), not a builder that rewrites the list. Vouching it (`RECORD_GLOBS`) would close that, if it's ever worth it.
-See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
-Theme: landing
-Raised 2026-12-04.
-
-## [2026-12-04-37] [idea] Have `_ship_args()` call `_untracked_outside()`
-
-Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `_ship_args()` builds the same "untracked outside the folder and `STATE_FILES`" list inline; it could call `_untracked_outside()`. Left alone: out of this change's scope, and 250 is editing nearby.
-See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
-Theme: landing
-Raised 2026-12-04.
-
-## [2026-12-05-2] [idea] Name the factory's resolve --continue in cmd_resolve's conflict-marker refusal for a train change
-
-Left undone by 279-train-resolver-fixes, carried forward when it landed: `cmd_resolve()`'s conflict-marker refusal names `sdlc.py resolve <n> --continue` (and `--abort`, for a ship by hand) as its way on, where its sibling refusals name `factory.py resolve <n> --continue, or eject <n>`: in a train, `sdlc.py`'s `--continue` finishes the rebase without the train's own record of the stack, so the factory's is the way on that works.
-See .sdlc/work/279-train-resolver-fixes/notes.md in its commit.
-Theme: landing
-Raised 2026-12-05.
-
-## [2026-12-05-3] [nit] the suggested `rm -- …` joins paths without shell quoting; use `shlex.join(backups)` so a path with a space or metacharacter can't break or change the command
-
-Raised by the security review of 279-train-resolver-fixes, round 1: plugins/factory/scripts/landing.py:3367: the suggested `rm -- …` joins paths without shell quoting; use `shlex.join(backups)` so a path with a space or metacharacter can't break or change the command
-
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 279-train-resolver-fixes (contract)
-
 ## [2026-12-05-11] [idea] Agent prompts say "at /sdlc:ship" where a factory change meets land's question
 
 Left undone by 281-land-first-wording, carried forward when it landed: The factory's agent prompts (`agents/builder.md`, `approver.md`, `arbiter.md`, the reviewers) still say a person reads their work "at `/sdlc:ship`", where for most factory changes it is `/sdlc-factory:land`'s question. Not a hand-off, so left out of 281.
 See .sdlc/work/281-land-first-wording/notes.md in its commit.
-Theme: factory
-Raised 2026-12-05.
-
-## [2026-12-05-5] [idea] Vouch the runs/unrecorded note so an agent can't delete a failed-write line
-
-Left undone by 280-evidence-cleanup, carried forward when it landed: `runs/unrecorded` is not vouched: a later agent session could delete a line naming an earlier run's failed write, after which a reply whose earlier record is vouched is judged on that record. A record whose first run failed is missing either way and stays a stop. Vouching the note (or keeping it in the git common dir) would close the gap.
-See .sdlc/work/280-evidence-cleanup/notes.md in its commit.
 Theme: factory
 Raised 2026-12-05.
 
@@ -385,29 +317,6 @@ whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 .sdlc/reports/harness-audit-2026-12-07.md.
 Theme: retro
 Raised 2026-12-07.
-
-## [2026-12-07-16] [bug] The landing misses a How to recover line the approver wrapped in backticks
-
-`RECOVER_RE` in plugins/factory/scripts/factory.py reads only a bare `- RECOVER: <path>: …` line in
-`decision.md`, while an `- ESCALATED:` line in one pair of backticks is read unwrapped
-(`unwrapped()`, 2026-12-04's fix). On 2026-12-07, 289's approver wrote its line for the
-irreversible `templates/checks.md` as ``- `- RECOVER: templates/checks.md: git revert …` ``, so
-`land-check` excluded 289, "decision.md proposes no How to recover for templates/checks.md: ship it
-by hand", though the recovery was written. Read a `- RECOVER:` line through `unwrapped()` as the
-`- ESCALATED:` line is (its `factory_records.py` copy too), with a test that a wrapped one counts.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py, scripts/factory_records.py
-Theme: landing
-
-## [2026-12-07-17] [nit] `_conflict_stages()` drops the mode, so `_replay()` can write through a symlink at a conflicted path
-
-Keep the mode from `ls-files -u` and don't replay a path that is a symlink (mode 120000): `write_bytes` follows one out of the worktree.
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 289-landing-lands-first-time (contract)
 
 ## [2026-12-07-26] [idea] Rewrap the remaining over-long lines in REFERENCE, the factory README and the build skill
 
@@ -505,3 +414,19 @@ Paths: .sdlc/config.toml
 Cost: S
 Value: med
 Raised by: 299-module-tidy-up (correctness)
+
+## [2026-12-08-1] [idea] AGENTS.md's list of state files `verdicts` reads leaves out runs/unrecorded
+
+Left undone by 298-landing-hardening, carried forward when it landed: pre-existing: [context] AGENTS.md:369: the list of state files `verdicts` reads ("reads no state file but …") leaves out `runs/unrecorded`. `run_state.py` already read it through `evidence_problems()` before this change.
+See .sdlc/work/298-landing-hardening/notes.md in its commit.
+Raised 2026-12-08.
+
+## [2026-12-08-2] [nit] no case tampers with a note that still holds another reply's line, so loosening `bool(old) and not lines` in `_note_unrecorded()` to `bool(old)` would pass the tests while re-vouching a note with a line deleted; add a two-line note, delete one line, record a third reply's run and assert the note stays unvouched
+
+Raised by the test review of 298-landing-hardening, round 2: tests/test_evidence_record.py:446: no case tampers with a note that still holds another reply's line, so loosening `bool(old) and not lines` in `_note_unrecorded()` to `bool(old)` would pass the tests while re-vouching a note with a line deleted; add a two-line note, delete one line, record a third reply's run and assert the note stays unvouched
+
+Theme: tests
+Paths: tests/test_evidence_record.py
+Cost: S
+Value: med
+Raised by: 298-landing-hardening (correctness)
