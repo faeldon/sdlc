@@ -86,6 +86,11 @@ DECIDED = " → decided: "
 # A line autopilot answered (216): ticked, never the person's answer, so every count keeps it
 # apart, as `autopilot`. A copy of `factory.py`'s, pinned by a test.
 DECIDED_AUTOPILOT = " → decided by autopilot: "
+# Autopilot's log of what it did in a change, committed with it, and one call's line in it (307):
+# copies of `autopilot.py`'s `note()` path and the line `record_calls()` writes through it,
+# `- <stamp> decided by autopilot: D<n> (<kind>): <answer>`, pinned by a test that renders one.
+AUTOPILOT_NOTES = Path("runs") / "autopilot.md"
+AUTOPILOT_NOTE_RE = re.compile(r"^- \S+ decided by autopilot: (D\d+) \(([^)]*)\): (.*?)\s*$")
 # The mark `factory.py decisions` ticks a default with when the approver settled it: never the
 # person's answer, so no reader counts it as one.
 SETTLED = " → settled by the approver: "
@@ -895,8 +900,9 @@ def autonomy_counts(show, listing) -> dict | None:
     `causes`, each under every cause its `MEND_CAUSES` line names (`unknown` with none, as a record
     from before has, `other` for a token no cause is), and by `roles` (`RENAMED` applied). A
     reask counts in neither. A decision file whose answer `opening()` can't read is listed in
-    `unread` and never counted. None for a change built by hand (no `decision.md`). Never
-    raises."""
+    `unread` and never counted. `autopilot_calls`, autopilot's calls by whether the person
+    overturned them (`_autopilot_calls()`, 307). None for a change built by hand (no
+    `decision.md`). Never raises."""
     decision = show(DECISION_FILE)
     if decision is None:
         return None
@@ -917,7 +923,9 @@ def autonomy_counts(show, listing) -> dict | None:
     )
     blocking = {"answered": 0, "open": 0, "autopilot": 0}
     looks = {"seen": 0, "checked": 0, "open": 0, "autopilot": 0}
+    by_id = {}
     for e in filter(None, map(LEDGER_RE.match, (show(LEDGER_FILE) or "").splitlines())):
+        by_id[e.group(2)] = e
         kind, text = e.group(4), e.group(5)
         answer = text.split(DECIDED, 1)[1].strip() if DECIDED in text else ""
         if DECIDED_AUTOPILOT in text and e.group(1) == "x":
@@ -967,7 +975,29 @@ def autonomy_counts(show, listing) -> dict | None:
     return {
         "escalations": escalations, "unread": unread, "blocking": blocking,
         "defaults": defaults, "looks": looks, "mends": mends, "causes": causes, "roles": roles,
+        "autopilot_calls": _autopilot_calls(show(AUTOPILOT_NOTES.as_posix()) or "", by_id),
     }  # fmt: skip
+
+
+def _autopilot_calls(notes: str, by_id: dict) -> dict:
+    """Each call autopilot's log records (`AUTOPILOT_NOTE_RE`, the last line for an id winning)
+    against the landed ledger's line for it (`by_id`): `stood` while that line still reads
+    `DECIDED_AUTOPILOT`, or the person's `DECIDED` with the same answer; `overturned` by the
+    person's `DECIDED` with another; `unread` for anything else (gone, open, or another mark),
+    never guessed to be either."""
+    calls = {m.group(1): m.group(3).strip() for m in map(AUTOPILOT_NOTE_RE.match,
+                                                         notes.splitlines()) if m}  # fmt: skip
+    out = {"stood": 0, "overturned": 0, "unread": 0}
+    for ident, said in calls.items():
+        e = by_id.get(ident)
+        text = e.group(5) if e and e.group(1) == "x" else ""
+        if DECIDED_AUTOPILOT in text:
+            out["stood"] += 1
+        elif DECIDED in text and SUPERSEDED not in text and SETTLED not in text:
+            out["stood" if text.split(DECIDED, 1)[1].strip() == said else "overturned"] += 1
+        else:
+            out["unread"] += 1
+    return out
 
 
 def reconsider_section(text: str) -> str | None:

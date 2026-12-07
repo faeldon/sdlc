@@ -2847,16 +2847,25 @@ SPEC = (
 PLAN = "# 001 — The thing · plan\n\n> How.\n\n## Work order\n\n1. Build it.\n"
 
 
-def _tier2_shipped(root: Path, files: dict[str, str] | None = None) -> str:
+def _tier2_shipped(
+    root: Path, files: dict[str, str] | None = None, approved: str | None = None,
+    spec_hash: str | None = None,
+) -> str:  # fmt: skip
     """A Tier 2 change, its spec and plan written, `files` beside them, shipped and committed in
-    its worktree; its name."""
+    its worktree; its name. `approved` is a spec `mark-spec` marked before `SPEC` replaced it
+    (307); `spec_hash` a `spec_hash:` line written as given."""
     folder = _open(root)
     intent = folder / "intent.md"
     text = intent.read_text().replace("impact:\n", "impact: none\n", 1)
     head = text.split("\n---\n", 1)[0]
+    if spec_hash:
+        head += f"\nspec_hash: {spec_hash}"
     body = "# 001 — The thing\n\n## Problem\n\nIt's gone.\n\n## Outcome\n\nIt's back.\n"
     text = f"{head}\n---\n\n{body}"
     intent.write_text(text.replace("tier: 1\n", "tier: 2\n", 1), encoding="utf-8")
+    if approved is not None:
+        (folder / "spec.md").write_text(approved, encoding="utf-8")
+        assert sdlc.cmd_mark_spec(sdlc.checkout_of(folder), "001") == 0
     for rel, body in {"spec.md": SPEC, "plan.md": PLAN, **(files or {})}.items():
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
         (folder / rel).write_text(body, encoding="utf-8")
@@ -2903,6 +2912,84 @@ def test_close_writes_the_spec_line(tmp_path, gh, capsys, monkeypatch) -> None:
     code, out = _close(root, capsys, "003")
     assert code == 0 and out["kind"] == "dropped", out
     assert "Sdlc-Spec" not in _git(root, "log", "-1", "--format=%B", "main"), "a dropped change"
+
+
+# A change built by hand, its review noted as ship's is.
+HAND_FILES = {
+    "findings.md": "# Findings\n\n> Nothing to fix.\n> Behaviour check: skipped, no command\n"
+}
+
+
+def _spec_line(root: Path) -> str:
+    body = _git(root, "log", "-1", "--format=%B", "main")
+    return next(ln for ln in body.splitlines() if ln.startswith("Sdlc-Spec:"))
+
+
+@pytest.mark.parametrize("same", [False, True])
+def test_a_hand_spec_with_a_recorded_hash_gets_drift(tmp_path, gh, capsys, monkeypatch, same):
+    """307 R8: a spec written by hand and marked by `mark-spec` gets `model=hand` with drift,
+    against the marked blob when the landed spec differs, and as 0 when it is the same."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    root = _repo(tmp_path)
+    approved = SPEC if same else SPEC.replace("R2. Two holds.", "R2. Two holds, and more.")
+    _tier2_shipped(root, HAND_FILES, approved=approved)
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+    want = (
+        "Sdlc-Spec: requirements=2 model=hand drift=0 drift_reqs=0" if same
+        else "Sdlc-Spec: requirements=2 model=hand drift=2 drift_reqs=1 drift_ids=R2"
+    )  # fmt: skip
+    assert _spec_line(root) == want
+
+
+def test_a_hand_spec_the_factory_built_gets_drift(tmp_path, gh, capsys, monkeypatch) -> None:
+    """307 R8, D1: a spec written by hand and marked, then built by the factory (a `decision.md`,
+    no spec-writer), gets its drift beside the run's own fields, under `model=hand`."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    root = _repo(tmp_path)
+    approved = SPEC.replace("R2. Two holds.", "R2. Two holds, and more.")
+    _tier2_shipped(root, FACTORY_FILES, approved=approved)
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+    assert _spec_line(root) == (
+        "Sdlc-Spec: requirements=2 model=hand drift=2 drift_reqs=1 drift_ids=R2 untestable=0 "
+        "escalations=0 escalations_cited=0 restarts=0 restarts_cited=0"
+    )
+
+
+def test_a_spec_writers_drift_ignores_a_hand_mark(tmp_path, gh, capsys, monkeypatch) -> None:
+    """307 R8, D1: a spec-writer's change later marked by `mark-spec` still drifts against the
+    approved `runs/spec-draft.md`, never the marked blob: the hand fallback is for no writer."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    root = _repo(tmp_path)
+    files = {
+        **FACTORY_FILES,
+        "runs/spec-draft.md": SPEC.replace("R2. Two holds.", "R2. Two holds, and more."),
+        "runs/costs.jsonl": '{"session": "s", "role": "spec-writer", "model": "model-s"}\n',
+    }
+    marked = SPEC.replace("R1. One holds.", "R1. One holds, and more.")
+    _tier2_shipped(root, files, approved=marked)
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+    assert _spec_line(root) == (
+        "Sdlc-Spec: requirements=2 model=model-s revisions=0 drift=2 drift_reqs=1 drift_ids=R2 "
+        "untestable=0 escalations=0 escalations_cited=0 restarts=0 restarts_cited=0"
+    )
+
+
+@pytest.mark.parametrize("hashed", [None, "f" * 40])
+def test_a_hand_spec_without_its_approved_text_has_no_drift(
+    tmp_path, gh, capsys, monkeypatch, hashed
+) -> None:
+    """307 R9: no `spec_hash:`, or one whose blob the object store no longer holds, writes the
+    hand line alone, never a drift of 0, and close still lands."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    root = _repo(tmp_path)
+    _tier2_shipped(root, HAND_FILES, spec_hash=hashed)
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+    assert _spec_line(root) == "Sdlc-Spec: requirements=2 model=hand"
+    assert "spec=failed" not in _git(root, "log", "-1", "--format=%B", "main")
 
 
 def test_a_spec_line_that_fails_never_stops_close(tmp_path, gh, capsys, monkeypatch) -> None:

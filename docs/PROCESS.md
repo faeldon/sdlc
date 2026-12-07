@@ -25,7 +25,7 @@ flowchart TD
   intent["/sdlc:intent<br/>calls: config, status, next, lookup, groups, nits, new, sync"]
   intent --> wintent["WAIT: /sdlc:intent"]
   wintent --> plan["stage: plan<br/>writes: intent.md, the branch and its worktree"]
-  plan -->|Tier 2| spec["/sdlc:spec<br/>calls: config, vet, lookup, nits, status, sync"]
+  plan -->|Tier 2| spec["/sdlc:spec<br/>calls: config, mark-spec, vet, lookup, nits, status, sync"]
   plan -->|Tier 2, factory| fspec["/sdlc-factory:spec<br/>calls: config, start, fresh, agent, write-spec, stage"]
   spec --> wspec["WAIT: /sdlc:spec"]
   fspec --> wfspec["WAIT: /sdlc-factory:spec"]

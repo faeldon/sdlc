@@ -15,6 +15,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py vet *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py mark-spec *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py sync *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py lookup *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py nits *)'
@@ -143,7 +144,15 @@ covers the issue update too: it is visible to everyone with access to the repo.
 `Edit` the scaffolded `.sdlc/work/NNN-slug/spec.md` with the approved content, then `Edit` `intent.md`'s
 frontmatter: `stage: design`, `updated:` to today. If the design found that this change waits on
 another open one, add its id to the frontmatter's `depends_on:` line too, and set any issue field
-Step 3 showed. Then:
+Step 3 showed. Then record the spec as approved, so close can count how far the landed spec drifted
+from it:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py mark-spec <NNN>
+```
+
+It writes `spec_hash:` into `intent.md`'s frontmatter and prints it; a refusal names why and writes
+nothing. Then:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py vet --strict

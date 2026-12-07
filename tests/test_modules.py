@@ -785,6 +785,8 @@ RECORD_NAMES = {
     "MEND_CAUSES", "MEND_CAUSE_NAMES",
     # 291: a change held until what it waits on lands.
     "HELD", "HELD_RE", "held",
+    # 307: autopilot's log of its calls in a change, for the overturned figure.
+    "AUTOPILOT_NOTES", "AUTOPILOT_NOTE_RE",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -823,6 +825,7 @@ RECORD_FILES = (
     "decision.md", "decisions.md", "stopped.md", "step.md", "verified.md", "costs.jsonl",
     "land-times.jsonl", "gate.md", "round-", ".sessions", "ejections.jsonl", "land-train.md",
     "land-accept.md", ".ask.md", "parked.md", "sdlc-factory-autopilot", "held.md",
+    "autopilot.md",
 )  # fmt: skip
 
 
@@ -1365,6 +1368,25 @@ def test_the_bands_figures_are_autopilots(tmp_path, n) -> None:
     ]
     ours = round(sum((records.cost(f) or {"usd": 0.0})["usd"] for f in folders), 4)
     assert ours == factory.autopilot.run_usd(main, run) == 3.75
+
+
+def test_autopilot_note_line_copy_matches(tmp_path) -> None:
+    """307 R15: `factory_records`' `AUTOPILOT_NOTES` and `AUTOPILOT_NOTE_RE` read the line
+    autopilot's own `record_calls()` writes, through `note()`, into a change's log."""
+    records = _load("factory_records_notes", RECORDS_PY)
+    factory = _load("factory_notes_theirs", FACTORY_PY)
+    main, tree = tmp_path / "main", tmp_path / "t" / "040-a"
+    folder = tree / ".sdlc" / "work" / "040-a"
+    folder.mkdir(parents=True)
+    main.mkdir()
+    state = {"id": "20261204T010000Z", "calls": [],
+             "changes": {"040-a": {"name": "040-a", "worktree": str(tree)}}}  # fmt: skip
+    call = {"change": "040-a", "id": "D3", "kind": "default", "text": "Page at 50?",
+            "answer": "50, one screen (a list)"}  # fmt: skip
+    factory.autopilot.record_calls(main, state, [call])
+    text = (folder / records.AUTOPILOT_NOTES).read_text(encoding="utf-8")
+    found = [m.groups() for m in map(records.AUTOPILOT_NOTE_RE.match, text.splitlines()) if m]
+    assert found == [("D3", "default", "50, one screen (a list)")], text
 
 
 def test_agents_md_names_every_state_write_and_factory_read() -> None:

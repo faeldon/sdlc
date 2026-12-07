@@ -2467,6 +2467,129 @@ def cli_upgrade(root: Path, home: Path, args) -> int:
     return cmd_upgrade(root, args.id)
 
 
+# The frontmatter key `mark-spec` writes: the blob id of `spec.md` as the person approved it, which
+# `hand_spec_counts()` reads back at close and in the retrospective.
+SPEC_HASH = "spec_hash"
+# A git object id, sha1 or sha256: what `spec_hash:` must hold before it is handed to git.
+OBJECT_ID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+def hand_spec_counts(home: Path, ref: str, folder: str) -> dict | None:
+    """What a spec written by hand left for its `Sdlc-Spec` line (307 R8, R9), at `ref` (close's
+    branch, the retrospective's change commit) in `folder`, `spec_counts()`' shape:
+    `{"draft": <the approved text>, "writer": False}`, which `metrics.spec_line()` turns into
+    `model=hand` with drift. The approved text is the landed `spec.md` when its blob id is the
+    intent's `spec_hash:`, else that blob read back (`cat-file`). None, so the line keeps
+    `requirements` and `model` alone, with no `spec_hash:`, one that isn't an object id, no
+    `spec.md`, or a blob the object store no longer holds. Close and `retro.spec_view()` reach it
+    through `with_hand_spec()`."""
+    intent = _git(home, "show", f"{ref}:{folder}/intent.md")
+    hashed = ((frontmatter_list(intent or "", SPEC_HASH) or [""])[0]).strip()
+    if not OBJECT_ID_RE.match(hashed):
+        return None
+    landed = _git(home, "rev-parse", "--verify", "-q", f"{ref}:{folder}/spec.md")
+    if not landed:
+        return None
+    if landed == hashed:
+        draft = _git(home, "show", f"{ref}:{folder}/spec.md")
+    else:
+        draft = _git(home, "cat-file", "blob", hashed)
+    return None if draft is None else {"draft": draft, "writer": False}
+
+
+def with_hand_spec(counts: dict | None, home: Path, ref: str, folder: str) -> dict | None:
+    """`factory_records.spec_counts()`' result with a hand spec's drift added (307 R8, D1):
+    whenever it has no spec-writer (None, or a run's counts with `writer` false), the
+    `hand_spec_counts()` draft is merged in, so a spec written with `/sdlc:spec` that the factory
+    then built keeps the run's escalation and restart fields and gains drift. A spec-writer's
+    counts, and a hand spec with nothing marked, come back as they were."""
+    if counts and counts.get("writer"):
+        return counts
+    hand = hand_spec_counts(home, ref, folder)
+    return counts if hand is None else {**(counts or {}), **hand}
+
+
+def cmd_mark_spec(root: Path, ident: str) -> int:
+    """Record the spec a person just approved (307 R5, R6): `spec.md`'s content written into the
+    object store by `git hash-object -w`, and the blob id git gives written as `spec_hash:` in
+    `intent.md`'s frontmatter, in place by `stamp_shipped`'s rule (an earlier line replaced, else
+    one added before the closing `---`), every other byte kept. Refused, writing nothing, on the
+    base branch, for an id this checkout's branch doesn't name, a change that isn't Tier 2, one
+    at `stage: shipped` or `dropped`, and a `spec.md` missing or still the scaffold. The blob is
+    unreferenced, as ship's deep-diff rounds' are: `git gc` may prune it, which close reads as
+    no drift known, never as none."""
+    home = main_root(root)
+    report: dict = {"change": None, "spec_hash": None, "refusals": []}
+
+    def emit(code: int) -> int:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return code
+
+    git_cfg = load_config(home)[0]["git"]
+    trunk = git_cfg["base"]
+    if why := trunk_refusal(home, trunk, git_cfg["base_source"]):
+        report["refusals"].append(why)
+        return emit(1)
+    branch = _git(root, "branch", "--show-current") or ""
+    if branch == trunk:
+        report["refusals"].append(
+            f"this checkout is on the base branch {trunk}: mark a spec from its change's worktree"
+        )
+        return emit(1)
+    if not DIR_RE.match(branch) or not names_change(branch, ident):
+        report["refusals"].append(
+            f"{ident} isn't this checkout's change: it is on {branch or '?'!r}; run mark-spec "
+            "from the change's own worktree"
+        )
+        return emit(1)
+    folder = work_dir(root) / branch
+    intent, spec = folder / "intent.md", folder / "spec.md"
+    if not intent.is_file():
+        report["refusals"].append(f"{work_rel(root)}/{branch}/intent.md doesn't exist")
+        return emit(1)
+    report["change"] = branch
+    text = intent.read_text(encoding="utf-8")
+    tier = (frontmatter_list(text, "tier") or [""])[0]
+    stage = (frontmatter_list(text, "stage") or [""])[0]
+    if tier != "2":
+        report["refusals"].append(f"{branch} is Tier {tier or '?'}: only a Tier 2 has a spec")
+    if stage in ("shipped", "dropped"):
+        report["refusals"].append(f"{branch} is at stage: {stage}; its spec is no longer marked")
+    if not spec.is_file():
+        report["refusals"].append(f"{work_rel(root)}/{branch}/spec.md doesn't exist")
+    elif is_unfilled(spec):
+        report["refusals"].append(f"{work_rel(root)}/{branch}/spec.md is still the scaffold")
+    lines = text.splitlines()
+    close = next((i for i, ln in enumerate(lines) if i and ln.strip() == "---"), None)
+    if not lines or lines[0].strip() != "---" or close is None:
+        report["refusals"].append("intent.md has no --- frontmatter block")
+    if report["refusals"]:
+        return emit(1)
+    rel = f"{work_rel(root)}/{branch}/spec.md"
+    blob = _git(root, "hash-object", "-w", "--", rel)
+    if not blob or not OBJECT_ID_RE.match(blob):
+        report["refusals"].append(f"git hash-object -w couldn't write {rel}")
+        return emit(1)
+    line = f"{SPEC_HASH}: {blob}"
+    at = next((i for i in range(1, close) if lines[i].split(":", 1)[0].strip() == SPEC_HASH), None)
+    if at is None:
+        lines.insert(close, line)
+    else:
+        lines[at] = line
+    intent.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    report["spec_hash"] = blob
+    return emit(0)
+
+
+@command(
+    "mark-spec",
+    "record the approved spec.md's blob as spec_hash: in this checkout's change's intent",
+    arg("id", help="the change, e.g. 023"),
+)
+def cli_mark_spec(root: Path, home: Path, args) -> int:
+    return cmd_mark_spec(root, args.id)
+
+
 def _report_drop(issue: str, err: str | None) -> None:
     """Say what became of an issue `new` opened and then gave up on: printed either way, since
     `opened` is the last word otherwise, and it reads as if the issue were still open."""
@@ -7865,6 +7988,14 @@ def retired_entries(home: Path, trunk: str | None, since: str | None = None) -> 
     return out
 
 
+def _shipped_refs(rec: dict) -> list[str]:
+    """Every seed a closed change shipped: its `idea:` (`ideas_of()`), the bugs its intent's
+    `fixes:` names, and the ids its `Close` commit's `Sdlc-Fixes:` trailers name, both read, so a
+    change whose intent line was lost still counts."""
+    trailed = list(((rec.get("metrics") or {}).get("fixes")) or {})
+    return [*ideas_of(rec), *(rec.get("fixes") or []), *trailed]
+
+
 def _milestone_verdicts(
     home: Path,
     items: list[dict],
@@ -7874,7 +8005,8 @@ def _milestone_verdicts(
 ) -> dict:
     """What each open milestone's grouped seeds and changes have become, from history: a change
     closed (with when), still open, or unknown; a seed still in the register, shipped by the change
-    whose `idea:` names it, dropped when gone from the register and an `inbox-commit` `Retire`
+    whose `idea:` names it or that fixed it (`_shipped_refs()`, a fix matched id to id alone),
+    dropped when gone from the register and an `inbox-commit` `Retire`
     named it (`retired_entries()`, walked only when a seed has gone), or vanished with none of
     these. `history`, every closed change, when the caller has walked it already."""
     wanted = [i for i in items if i["kind"] == "milestone" and i["status"] == "open"]
@@ -7898,9 +8030,10 @@ def _milestone_verdicts(
                 rows.append({"entry": ident, "kind": "change", "verdict": "unknown"})
         for seed in item["groups"]["seeds"]:
             # A shipped change's `idea:` and the `Groups:` line each name the seed by id or by
-            # title, compared as written: id to id, title to title.
+            # title, compared as written: id to id, title to title. A bug the change fixed is
+            # named by id alone, on its intent's `fixes:` or its `Close` commit's `Sdlc-Fixes:`.
             shipped = next(
-                (c for c in history if any(same_ref(i, seed) for i in ideas_of(c))),
+                (c for c in history if any(same_ref(i, seed) for i in _shipped_refs(c))),
                 None,
             )
             if shipped:

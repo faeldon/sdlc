@@ -1418,7 +1418,12 @@ kind of line. A skill's use is the runs on its `Sdlc-Skill` lines, a command's t
 the base branch's `.sdlc/config.toml` setting it, a default alone being no setting, and its
 readers' uses: each `sdlc.py` command that reads it by name, through every function it calls
 (`load_config()` included, so `git.base` and `git.push` are read by every command that loads the
-config), and each skill whose files name it as `section.key`. A key is `unused` when a reader a
+config), and each skill whose files name it as `section.key`. A key a command reads carries
+`read_on`: `every run` when some command reads it at a site no branch, loop, handler, later
+`and`/`or` operand, comprehension or lambda holds, before any exit, in a function the command
+reaches by calls made the same way; `branch` when its commands read it only otherwise (a function
+reached only by being mentioned, a callback or a dispatch table, included). The report's
+*Simplicity* counts each. A key is `unused` when a reader a
 record could show didn't run, or nothing reads it; `unmeasured` when every reader runs where no
 record shows it (`read only where no record shows it`), or no change recorded a reader. The
 factory's supervisor keeps a change's typed `/sdlc-factory:build` or `land` but none of its calls,
@@ -1539,12 +1544,19 @@ counted under each and a mend recorded before causes were (no line) as `unknown`
 the same mends by the role mended; each commonest first. `looks`: `seen` (answered `seen`),
 `checked` (any other answer) and `open`, with
 `seen_share`. `overturned` has no count: no record holds an approver's settled call the person
-overturned, and it is in `unmeasured`, as a factory stop that cleared with nothing changed is. The
-report's *Autonomy* section shows each, with its `n`.
+overturned, and it is in `unmeasured`, as a factory stop that cleared with nothing changed is.
+`autopilot_overturned` counts autopilot's calls, each `D<n>` its change's `runs/autopilot.md`
+records as `decided by autopilot:` (the last line for an id), by the landed ledger's line for it:
+`stood` while it still reads `→ decided by autopilot:` or the person's `→ decided:` with the same
+answer, `overturned` by the person's `→ decided:` with another, and `unread` for anything else (the
+line gone, open, or another mark); `rate` is overturned over `n`, stood and overturned, and
+`missing` names what it can't see, a later change's reversal of a landed call. The report's
+*Autonomy* section shows each, with its `n`.
 
 Its `spec` is where the window's Tier 2 specs failed: each closed Tier 2 change's `Sdlc-Spec`
 (`source: trailer`), or, for a change closed before the line, the same figures worked out from its
-own commit by close's own reading (`source: history`). A change whose commit holds no `spec.md` is
+own commit by close's own reading (`source: history`), a hand spec's `spec_hash:` drift included. A
+change whose commit holds no `spec.md` is
 counted under `missing_because`, never as a 0. `n` and `from_history` say what it rests on.
 `where` counts the changes that failed `at_yes` (revised), `in_build` (an untestable requirement,
 or an escalation or restart citing one) and `after_yes` (drifted). `by_tier`, `by_band` (by
@@ -1752,8 +1764,9 @@ Goals and milestones in the direction doc keep ids across retrospectives (`- G1.
 with a `Groups:` line naming its changes and seeds), and each one ends struck through as `Done`,
 `Dropped: <reason>` or `Revised → M5: <reason>`, never silently gone: `retro` reports what each
 milestone's seeds and changes became (`direction.milestones`: a change `closed`, `open` or
-`unknown`; a seed `shipped`, `open`, `dropped` when it left the register in an `inbox-commit`
-`Retire`, matched by id or by its title as the register held it, or `vanished` with none of
+`unknown`; a seed `shipped` (a closed change names it on `idea:`, or, by id alone, fixed it,
+on its intent's `fixes:` or its `Close` commit's `Sdlc-Fixes:`), `open`, `dropped` when it left
+the register in an `inbox-commit` `Retire`, matched by id or by its title as the register held it, or `vanished` with none of
 these), and `retro-commit` refuses a doc that drops an open id. `status` says a milestone has
 nothing left in its groups when every row is `closed`, `shipped`, `dropped` or `vanished`.
 A goal ends with the outcomes in the product doc it answers to (`- G1. … (O1, O3)`), and a
@@ -1936,9 +1949,17 @@ restarts=<n> restarts_cited=<n>`, read from the change's branch alone, so a chan
 history gets it too. `requirements` counts the `R<n>.` items of `spec.md`'s `## Requirements`
 (its top-level `<n>.` items when it has none). `model` is the spec-writer's, from its
 `runs/costs.jsonl` rows (`,`-joined when it ran on several), `unknown` for a run that recorded
-none, and `hand` for a spec written with `/sdlc:spec`, which gets `requirements` and `model` alone.
+none, and `hand` for a spec written with `/sdlc:spec`. It gets `requirements` and `model` alone,
+the run's own fields when the factory built it, and `drift`, `drift_reqs` and `drift_ids`, built
+by the factory or not, when its intent has a `spec_hash:` line. `/sdlc:spec` runs `sdlc.py mark-spec <NNN>` from the change's worktree after its yes,
+which writes `spec.md` into git's object store (`git hash-object -w`) and its blob id onto that line, replacing an earlier
+one, and refuses, writing nothing, on the base branch, for another change, a change that isn't
+Tier 2, one shipped or dropped, and a missing or unfilled `spec.md`. Close drifts the landed spec
+against that blob (0 when it is the same blob); a blob `git gc` has since pruned leaves the drift
+fields out.
 `revisions` is the person's `(person, revise)` lines before the draft's yes. `drift` is the lines
-added and removed between the approved `runs/spec-draft.md` and the landed `spec.md`, and
+added and removed between the approved `runs/spec-draft.md` (a hand spec's `spec_hash:` blob) and
+the landed `spec.md`, and
 `drift_reqs` the requirements added, removed or reworded, named in `drift_ids`. `untestable` is the
 distinct requirements the builder reports marked `UNTESTABLE`; `escalations` the run's
 `DECISION: ESCALATE`s, current and archived, and `escalations_cited` those whose reasons or

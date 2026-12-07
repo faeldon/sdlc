@@ -29,7 +29,9 @@ a Tier 2 spec failed is a line of its own, from git alone:
 drift_ids=R<a>,R<b> untestable=<n> escalations=<n> escalations_cited=<n> restarts=<n>
 restarts_cited=<n>`, read back as `spec`, from the landed `spec.md` and
 `factory_records.spec_counts()`: `model` is the spec-writer's (`unknown` with none recorded,
-`hand` for a spec written by hand, which has `requirements` and `model` alone), drift is the
+`hand` for a spec written by hand, which has `requirements` and `model` alone, the run's own
+fields when the factory built it, and drift when its intent's `spec_hash:` names the blob
+`sdlc.py mark-spec` recorded at its yes, built by the factory or not), drift is the
 approved draft against the landed spec, and a decision cites a requirement when its reasons or
 its reconsider section name one of the spec's ids as a whole word. Every field but the first two
 is left out when it can't be known, never 0. Close writes it on a Tier 2 change's `Close` commit,

@@ -74,6 +74,10 @@ SLOW_LEAST = 1.0
 
 # The autonomy figure no record holds: see `UNMEASURED`.
 OVERTURNED = "an approver's settled call the person overturned"
+# What autopilot's overturned figure (307) can't see: a call reversed after it landed.
+AUTOPILOT_OVERTURN_MISSING = (
+    "a later change's reversal of a landed call: no record names the call it reverses"
+)
 
 
 # Signals the process doc names that history doesn't record, and what would record them.
@@ -1035,6 +1039,8 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     looked = get("looks", "seen") + get("looks", "checked")
     by = Counter(((rec.get("landed") or {}).get("by") or "shipped") for rec, _ in found)
     mends = get("mends", "build") + get("mends", "landing")
+    # Autopilot's calls the person overturned (307): over the calls that stood or were.
+    called = get("autopilot_calls", "stood") + get("autopilot_calls", "overturned")
     causes, roles = Counter(), Counter()
     for _, c in found:
         causes.update(c.get("causes") or {})
@@ -1066,6 +1072,14 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
             "settled": get("defaults", "settled"),
         },
         "overturned": {"count": None, "n": 0, "unmeasured": OVERTURNED},
+        "autopilot_overturned": {
+            "overturned": get("autopilot_calls", "overturned"),
+            "stood": get("autopilot_calls", "stood"),
+            "n": called,
+            "rate": _share(get("autopilot_calls", "overturned"), called),
+            "unread": get("autopilot_calls", "unread"),
+            "missing": AUTOPILOT_OVERTURN_MISSING,
+        },
         "auto_landed": {
             "auto": by["auto"],
             "person": by["person"],
@@ -1131,7 +1145,8 @@ def _spec_group(rows: list[dict]) -> dict:
 def spec_view(home: Path, changes: list[dict]) -> dict:
     """Where the window's Tier 2 specs failed (240 R8, R9): each closed Tier 2 change's
     `Sdlc-Spec` from its `Close` commit (`source: trailer`), or, with none, worked out from its
-    own commit by close's own `spec_counts()` and `spec_line()` (`source: history`), never a 0
+    own commit by close's own `spec_counts()`, with `sdlc.with_hand_spec()`'s drift for a spec
+    written by hand (307), and `spec_line()` (`source: history`), never a 0
     for a change it can't read: one with no `spec.md` is under `missing_because`. Grouped by tier,
     requirement-count band (`SPEC_BANDS`) and model, each group `_spec_group()`; `where` counts the
     changes that failed at the yes (revised), in the build (an untestable requirement, or an
@@ -1147,9 +1162,10 @@ def spec_view(home: Path, changes: list[dict]) -> dict:
             source = "history"
             try:
                 show, listing = _records_at(home, rec)
-                line = sdlc.metrics.spec_line(
-                    show("spec.md"), sdlc.factory_records.spec_counts(show, listing), 2
-                )
+                counts = sdlc.factory_records.spec_counts(show, listing)
+                folder = f"{sdlc.work_rel(home)}/{rec['name']}"
+                counts = sdlc.with_hand_spec(counts, home, rec["sha"], folder)
+                line = sdlc.metrics.spec_line(show("spec.md"), counts, 2)
                 fields = (sdlc.metrics.parse_trailers(line) or {}).get("spec") if line else None
                 if fields is None:
                     missing["no spec.md"] += 1
@@ -2311,6 +2327,12 @@ def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
         f"- Looks: seen {looks['seen']}, checked {looks['checked']}, open {looks['open']} (seen "
         f"share {_num(looks['seen_share'])}, over {looks['n']}).",
     ]
+    # A report from before 307 has no autopilot figure, and gets no line.
+    if over := a.get("autopilot_overturned"):
+        lines.append(
+            f"- Autopilot's calls overturned: {over['overturned']} of {over['n']} (rate "
+            f"{_num(over['rate'])}); stood {over['stood']}, unread {over['unread']}."
+        )
     extra = (metrics or {}).get("extra")
     if extra:
         kinds = ", ".join(
@@ -2417,9 +2439,13 @@ def _simplicity_text(workarounds: dict | None, shown: dict | None) -> str:
     )
     if shown:
         share = shown["share"]
+        keys = [i for i in shown["items"] if i["kind"] == "key"]
+        every = sum(1 for i in keys if i.get("read_on") == "every run")
+        branch = sum(1 for i in keys if i.get("read_on") == "branch")
         parts.append(
             f"The plugin's surface used: {_num(share['overall'])} (skills {_num(share['skills'])}, "
-            f"commands {_num(share['commands'])}, keys {_num(share['keys'])})."
+            f"commands {_num(share['commands'])}, keys {_num(share['keys'])}); keys read on every "
+            f"run {every}, only on a branch {branch}."
         )
         retire = shown["retire"]
         named = ", ".join(f"{i['kind']} {i['name']}" for i in retire["items"]) or "none"
@@ -2994,14 +3020,94 @@ def _callee(call: ast.Call) -> str | None:
     return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
 
 
+# What holds a site inside a function apart from its every run (307 R16): a nested scope, and a
+# statement that can leave the block before what follows it runs.
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+_EXITS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def _exits(stmt: ast.AST) -> bool:
+    """Whether a statement holds a `return`, `raise`, `break` or `continue`, nested definitions
+    aside: a statement that is itself a definition never exits."""
+    if isinstance(stmt, _SCOPES):
+        return False
+    todo = [stmt]
+    while todo:
+        n = todo.pop()
+        if isinstance(n, _EXITS):
+            return True
+        todo += [c for c in ast.iter_child_nodes(n) if not isinstance(c, _SCOPES)]
+    return False
+
+
+def _unconditional(fn: ast.AST) -> set:
+    """The nodes of function `fn` that run on each of its runs (307 R16): none under an `if`, a
+    `?:`'s branches, a `for`'s or `while`'s body, a `match`'s cases, a `try`'s handlers, `else`
+    or `finally`, a later operand of `and`/`or`, a comprehension or a lambda, nor in a nested
+    definition; and none after a statement, in its block or an enclosing one, holding an exit
+    (`_exits()`). A test, an iterable, a subject and a `with`'s items run each time."""
+    out: set = set()
+
+    def expr(n: ast.AST) -> None:
+        out.add(n)
+        if isinstance(n, ast.IfExp):
+            expr(n.test)
+        elif isinstance(n, ast.BoolOp):
+            expr(n.values[0])
+        elif not isinstance(n, _COMPREHENSIONS + (ast.Lambda,)):
+            for c in ast.iter_child_nodes(n):
+                expr(c)
+
+    def block(stmts: list) -> None:
+        for st in stmts:
+            stmt(st)
+            if _exits(st):
+                return
+
+    def stmt(st: ast.AST) -> None:
+        out.add(st)
+        if isinstance(st, _SCOPES):
+            return
+        if isinstance(st, ast.If | ast.While):
+            expr(st.test)
+        elif isinstance(st, ast.For | ast.AsyncFor):
+            expr(st.iter)
+        elif isinstance(st, ast.Match):
+            expr(st.subject)
+        elif isinstance(st, ast.With | ast.AsyncWith):
+            for item in st.items:
+                expr(item)
+            block(st.body)
+        elif isinstance(st, ast.Try | getattr(ast, "TryStar", ast.Try)):
+            block(st.body)
+        else:
+            for c in ast.iter_child_nodes(st):
+                expr(c)
+
+    block(getattr(fn, "body", []))
+    return out
+
+
 def _code_reads(texts: tuple[str, ...], config: dict) -> dict[str, set[str]]:
+    """Each `@command("name")` in `texts` with the `section.key`s of `config` it reads by name:
+    the keys of `_code_read_kinds()`, whichever their label. Pure."""
+    return {cmd: set(kinds) for cmd, kinds in _code_read_kinds(texts, config).items()}
+
+
+def _code_read_kinds(texts: tuple[str, ...], config: dict) -> dict[str, dict[str, str]]:
     """Each `@command("name")` in `texts`, scripts sharing one namespace, with the `section.key`s
     of `config` it reads by name, it or any function it reaches by name (a method included):
     `x["section"]["key"]`, `x["section"].get("key")`, the same through a name bound to
     `x["section"]`, and through a parameter a section is handed to, followed from call to call.
     A key only written is not read; a whole section printed or iterated reads no key by name.
     Reaching a function is any mention of its name, so a key read on one branch counts: a read
-    the scan wrongly finds keeps a key off the retire list, which is the safer error. Pure."""
+    the scan wrongly finds keeps a key off the retire list, which is the safer error.
+
+    Each key is labelled (307 R16): `every run` when it is read at a site `_unconditional()` in
+    its function, and that function is the command's or reached from it by calls each at such a
+    site, followed the same way; `branch` for every other read, a function reached only by being
+    mentioned (a callback, a dispatch table) included. Pure."""
     defs: dict[str, list] = {}
     commands: dict[str, str] = {}
     for text in texts:
@@ -3030,6 +3136,7 @@ def _code_reads(texts: tuple[str, ...], config: dict) -> dict[str, set[str]]:
                 ):  # fmt: skip
                     local[n.targets[0].id] = _text_of(n.value.slice)
             info[node] = (parent, calls, refs & defs.keys(), local)
+    plain = {node: _unconditional(node) for node in info}
     bound: dict = {node: {} for node in info}  # each function's parameters handed a section
 
     def section(n, names: dict) -> str | None:
@@ -3056,20 +3163,21 @@ def _code_reads(texts: tuple[str, ...], config: dict) -> dict[str, set[str]]:
                         sec = section(arg, names)
                         if sec and bound[target].get(param) != sec:
                             bound[target][param], changed = sec, True
-    reads: dict[str, set[str]] = {}
+    reads: dict = {}  # each function node: each key it reads, and whether at a plain site
     for node, (parent, _, _, local) in info.items():
-        names, got = {**bound[node], **local}, reads.setdefault(node.name, set())
+        names, got = {**bound[node], **local}, reads.setdefault(node, {})
         for n in parent:
             sec = section(n, names)
             up = parent.get(n)
-            key = None
+            key, site = None, up
             if sec and isinstance(up, ast.Subscript) and up.value is n:
                 key = _text_of(up.slice) if isinstance(up.ctx, ast.Load) else None
             elif sec and isinstance(up, ast.Attribute) and up.attr == "get":
-                call = parent.get(up)
-                key = _text_of(call.args[0]) if isinstance(call, ast.Call) and call.args else None
+                site = parent.get(up)
+                key = _text_of(site.args[0]) if isinstance(site, ast.Call) and site.args else None
             if key in config.get(sec or "", {}):
-                got.add(f"{sec}.{key}")
+                name = f"{sec}.{key}"
+                got[name] = got.get(name, False) or site in plain[node]
     out = {}
     for name, fn in commands.items():
         seen, todo = set(), [fn]
@@ -3077,38 +3185,65 @@ def _code_reads(texts: tuple[str, ...], config: dict) -> dict[str, set[str]]:
             if (at := todo.pop()) not in seen:
                 seen.add(at)
                 todo += [ref for node in defs[at] for ref in info[node][2]]
-        out[name] = set().union(*(reads[f] for f in seen))
+        every, todo = set(), list(defs[fn])
+        while todo:
+            if (node := todo.pop()) not in every:
+                every.add(node)
+                todo += [t for call in info[node][1] if call in plain[node]
+                         for t in defs[_callee(call)]]  # fmt: skip
+        kinds: dict[str, str] = {}
+        for node in (n for f in seen for n in defs[f]):
+            for key, at_plain in reads[node].items():
+                if at_plain and node in every:
+                    kinds[key] = "every run"
+                else:
+                    kinds.setdefault(key, "branch")
+        out[name] = kinds
     return out
 
 
-# Each key's readers, by the plugin's folder, whether the factory is in play and the keys: the
-# scan reads every script once a run.
-_READERS: dict[tuple, dict[str, set[tuple[str, str]]]] = {}
+# Each key's readers and when its commands read it, by the plugin's folder, whether the factory
+# is in play and the keys: the scan reads every script once a run.
+_READERS: dict[tuple, tuple[dict[str, set[tuple[str, str]]], dict[str, str]]] = {}
 
 
 def _key_readers(factory: bool) -> dict[str, set[tuple[str, str]]]:
     """Each config key's readers, from the code as it is now: the `sdlc.py` commands that read it
-    by name (`_code_reads()`, over the core's scripts and trackers as one namespace; `factory.py`
-    reads its own settings, never these keys), and the skills, the factory's with `factory`, whose
-    files name it as `section.key`, as `(kind, name)` like the surface's items."""
+    by name (`_code_read_kinds()`, over the core's scripts and trackers as one namespace;
+    `factory.py` reads its own settings, never these keys), and the skills, the factory's with
+    `factory`, whose files name it as `section.key`, as `(kind, name)` like the surface's items."""
+    return _key_scan(factory)[0]
+
+
+def _key_read_on(factory: bool) -> dict[str, str]:
+    """Each key a command reads (307 R18): `every run` when some command reads it on every run,
+    else `branch`, by `_code_read_kinds()`' labels; a key only skills name is absent."""
+    return _key_scan(factory)[1]
+
+
+def _key_scan(factory: bool) -> tuple[dict[str, set[tuple[str, str]]], dict[str, str]]:
+    """`_key_readers()` and `_key_read_on()` from one scan, cached."""
     cache = (sdlc.PLUGIN_DIR, factory, tuple((s, tuple(k)) for s, k in sdlc.CONFIG_KEYS.items()))
     if cache in _READERS:
         return _READERS[cache]
     found: dict[str, set[tuple[str, str]]] = {}
+    read_on: dict[str, str] = {}
     paths = sorted(p for g in ("scripts/*.py", "scripts/trackers/*.py")
                    for p in sdlc.PLUGIN_DIR.glob(g))  # fmt: skip
     texts = tuple(p.read_text(encoding="utf-8") for p in paths)
-    for cmd, keys in _code_reads(texts, sdlc.CONFIG_KEYS).items():
-        for key in keys:
+    for cmd, kinds in _code_read_kinds(texts, sdlc.CONFIG_KEYS).items():
+        for key, label in kinds.items():
             found.setdefault(key, set()).add(("command", f"sdlc.py:{cmd}"))
+            if read_on.get(key) != "every run":
+                read_on[key] = label
     names = [f"{s}.{k}" for s, keys in sdlc.CONFIG_KEYS.items() for k in keys]
     named = re.compile(r"(?<![\w.])(" + "|".join(map(re.escape, names)) + r")(?![\w])")
     for skill, folder in _skill_dirs(factory):
         for path in sorted(folder.glob("*.md")):
             for key in named.findall(path.read_text(encoding="utf-8")):
                 found.setdefault(key, set()).add(("skill", skill))
-    _READERS[cache] = found
-    return found
+    _READERS[cache] = found, read_on
+    return _READERS[cache]
 
 
 def _keys_set(home: Path, ref: str | None) -> set[str] | None:
@@ -3227,7 +3362,8 @@ def _surface_why(c: dict) -> str:
 
 def surface(home: Path, cfg: dict, changes: list[dict], since: dict | None) -> dict:
     """The plugin's surface and how much of it the window used (the scorecard's Simplicity): every
-    skill, script command and config key, built from the code, with each one's use; the share
+    skill, script command and config key, built from the code, with each one's use (a key's
+    `read_on` too, `_key_read_on()`, when a command reads it); the share
     used, the unmeasured left out; the retire candidates; setup's footprint; and, in the plugin's
     own repo, the surface's growth per release. Read-only."""
     trunk = cfg["git"]["base"]
@@ -3235,6 +3371,10 @@ def surface(home: Path, cfg: dict, changes: list[dict], since: dict | None) -> d
     factory = _factory_in_play(home)
     callers, readers = _callers(factory), _key_readers(factory)
     states = _states(items, changes, _keys_set(home, trunk), callers, readers)
+    read_on = _key_read_on(factory)
+    for state in states:
+        if state["kind"] == "key" and state["name"] in read_on:
+            state["read_on"] = read_on[state["name"]]
     footprint, footprint_why = _footprint(home, trunk)
     growth, growth_why = _growth(home, cfg, since)
     why = {"footprint": footprint_why, "growth": growth_why}

@@ -3221,6 +3221,74 @@ def test_upgrade_refuses_and_writes_nothing(tmp_path, capsys, case) -> None:
     assert any(needle in r for r in out["refusals"]), out["refusals"]
 
 
+# ---------------------------------------------------------------- mark-spec (307)
+
+MARKED_SPEC = "# 012 — Reopen saved drafts · spec\n\n## Requirements\n\n1. **R1.** It holds.\n"
+
+
+def _markable(tmp_path: Path, tier: int = 2, stage: str = "design") -> tuple[Path, Path]:
+    """Change 012 on its own branch, its spec written: (root, folder)."""
+    root, folder = _upgradable(tmp_path, tier, stage)
+    (folder / "spec.md").write_text(MARKED_SPEC, encoding="utf-8", newline="\n")
+    return root, folder
+
+
+def _mark(root: Path, capsys, ident: str = "012") -> tuple[int, dict]:
+    code = sdlc.cmd_mark_spec(root, ident)
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.portable
+def test_mark_spec_records_the_blob_of_spec_md(tmp_path, capsys) -> None:
+    """307 R5: the blob id `git hash-object` gives, written into the object store and onto one
+    `spec_hash:` line before the closing `---`; a second mark replaces it; every other byte kept."""
+    root, folder = _markable(tmp_path)
+    before = (folder / "intent.md").read_text(encoding="utf-8")
+    code, out = _mark(root, capsys)
+    rel = f".sdlc/work/{UPGRADE_NAME}/spec.md"
+    blob = _git(root, "hash-object", rel)
+    assert (code, out) == (0, {"change": UPGRADE_NAME, "spec_hash": blob, "refusals": []})
+    assert _git(root, "cat-file", "blob", blob) == MARKED_SPEC.strip()
+    after = (folder / "intent.md").read_text(encoding="utf-8")
+    assert after == before.replace("depends_on: [003]\n", f"depends_on: [003]\nspec_hash: {blob}\n")
+    assert "id: 012\n" in after
+
+    (folder / "spec.md").write_text(MARKED_SPEC + "2. **R2.** So does this.\n", encoding="utf-8")
+    code, out = _mark(root, capsys)
+    again = _git(root, "hash-object", rel)
+    assert code == 0 and out["spec_hash"] == again != blob
+    text = (folder / "intent.md").read_text(encoding="utf-8")
+    assert text == before.replace("depends_on: [003]\n", f"depends_on: [003]\nspec_hash: {again}\n")
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "case", ["base-branch", "another-change", "tier-1", "shipped", "dropped", "no-spec", "scaffold"]
+)
+def test_mark_spec_refuses_and_writes_nothing(tmp_path, capsys, case) -> None:
+    """307 R6: each refusal leaves the folder as it was, and says why."""
+    tier = 1 if case == "tier-1" else 2
+    stage = case if case in ("shipped", "dropped") else "design"
+    root, folder = _markable(tmp_path, tier, stage)
+    if case == "no-spec":
+        (folder / "spec.md").unlink()
+    if case == "scaffold":
+        (folder / "spec.md").write_text("# spec\n\n<what>\n\n<why>\n", encoding="utf-8")
+    if case == "base-branch":
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "012's folder")
+        _git(root, "checkout", "-q", "main")
+        _git(root, "checkout", "-q", UPGRADE_NAME, "--", ".sdlc")
+    before = _folder_bytes(folder)
+    code, out = _mark(root, capsys, "013" if case == "another-change" else "012")
+    assert code == 1 and out["refusals"] and out["spec_hash"] is None, out
+    assert _folder_bytes(folder) == before
+    needle = {"base-branch": "main", "another-change": "013", "tier-1": "Tier 2",
+              "shipped": "stage: shipped", "dropped": "stage: dropped", "no-spec": "spec.md",
+              "scaffold": "scaffold"}[case]  # fmt: skip
+    assert any(needle in r for r in out["refusals"]), out["refusals"]
+
+
 # ---------------------------------------------------------------- escalations that clear (145)
 
 GREEN = {"verdict": "PASS", "current": True}

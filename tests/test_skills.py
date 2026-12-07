@@ -2215,6 +2215,20 @@ def test_setup_checks_and_records_what_it_offered() -> None:
     )
 
 
+def test_spec_marks_the_spec_after_its_wait() -> None:
+    """307 R7: `/sdlc:spec` records the approved spec's blob (`mark-spec <NNN>`) in Step 5 alone,
+    after its `Edit`s and before `vet --strict`, with the rule written exactly as it runs."""
+    text = (ROOT / "skills" / "spec" / "SKILL.md").read_text(encoding="utf-8")
+    call = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py mark-spec <NNN>'
+    before, step5 = text.split("## Step 5", 1)
+    step5 = step5.split("## Step 6", 1)[0]
+    assert "mark-spec" not in before.split("allowed-tools", 1)[1].split("\n---", 1)[1]
+    assert call in step5
+    assert step5.index("`Edit` `intent.md`") < step5.index(call) < step5.index("vet --strict")
+    rule = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py mark-spec *)'
+    assert rule in frontmatter.load(ROOT / "skills" / "spec" / "SKILL.md")["allowed-tools"]
+
+
 def test_uninstall_plans_before_its_gate_and_removes_after() -> None:
     text = (ROOT / "skills" / "uninstall" / "SKILL.md").read_text(encoding="utf-8")
     before, after = text.split("WAIT for explicit approval")

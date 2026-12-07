@@ -1107,6 +1107,65 @@ def test_a_seed_named_by_id_reads_shipped_open_or_vanished(tmp_path: Path) -> No
     }
 
 
+FIXES_TRAILER = "Sdlc-Fixes: {} severity=high reported=2026-10-01 introduced_by=unknown"
+
+
+def test_a_bug_a_change_fixed_reads_shipped_under_its_milestone(tmp_path: Path) -> None:
+    """307 R1: a grouped bug a closed change fixed is `shipped`, with that change and its close
+    date: named on the intent's `fixes:` and the `Close` commit's `Sdlc-Fixes:`, or on either
+    alone, so a change whose intent line was lost still counts."""
+    root = _repo(tmp_path)
+    _close(root, "011-fix-both", fixes="[2026-10-01-1]", closed="2026-10-03",
+           trailers=(FIXES_TRAILER.format("2026-10-01-1"),))  # fmt: skip
+    _close(root, "012-fix-trailer", closed="2026-10-04",
+           trailers=(FIXES_TRAILER.format("2026-10-01-2"),))  # fmt: skip
+    _close(root, "013-fix-intent", fixes="[2026-10-01-3]", closed="2026-10-05")
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "DIRECTION.md").write_text(
+        "## Milestones\n\n### M1. Bugs\n\nGroups: 2026-10-01-1, 2026-10-01-2, 2026-10-01-3, "
+        "2026-10-01-4\n",
+        encoding="utf-8",
+    )
+    rows = _retro(root)["direction"]["milestones"]["M1"]
+    assert {r["entry"]: (r["verdict"], r.get("change"), r.get("date")) for r in rows} == {
+        "2026-10-01-1": ("shipped", "011-fix-both", "2026-10-03"),
+        "2026-10-01-2": ("shipped", "012-fix-trailer", "2026-10-04"),
+        "2026-10-01-3": ("shipped", "013-fix-intent", "2026-10-05"),
+        "2026-10-01-4": ("vanished", None, None),
+    }
+
+
+def test_a_titled_group_ref_is_not_matched_by_a_fix_id(tmp_path: Path) -> None:
+    """307 R2: a fix names its bug by id; a `Groups:` reference by quoted title is never matched
+    by it, even when the title is the bug's, which the register's history holds."""
+    root = _repo(tmp_path)
+    bug = "## [2026-10-01-1] [bug] Drafts vanish\n\nWhy.\n\n"
+    _filed(root, "# Inbox\n\n" + bug)
+    _retire(root, "tidy the register", bug)
+    _close(root, "011-fix-it", fixes="[2026-10-01-1]",
+           trailers=(FIXES_TRAILER.format("2026-10-01-1"),))  # fmt: skip
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "DIRECTION.md").write_text(
+        '## Milestones\n\n### M1. Bugs\n\nGroups: "Drafts vanish"\n', encoding="utf-8"
+    )
+    rows = _retro(root)["direction"]["milestones"]["M1"]
+    assert [r["verdict"] for r in rows] == ["vanished"]
+
+
+def test_a_milestone_whose_bug_was_fixed_follows_through_as_done(tmp_path: Path) -> None:
+    """307 R3: a milestone open at the last retrospective whose only grouped seed a change fixed
+    (and retired) follows through as `done`, never `dropped`."""
+    root = _repo(tmp_path)
+    bug = "## [2026-10-09-1] [bug] Drafts vanish\n\nWhy.\n\n"
+    direction = "# Direction\n\n## Milestones\n\n### M1. No lost drafts\n\nGroups: 2026-10-09-1\n"
+    _retrospective(root, "2026-10-10", direction, "# Inbox\n\n" + bug)
+    _retire(root, "Retire 2026-10-09-1", bug)
+    _close(root, "001-keep-drafts", fixes="[2026-10-09-1]", closed="2026-10-12",
+           trailers=(FIXES_TRAILER.format("2026-10-09-1"),))  # fmt: skip
+    milestones = _retro(root)["follow_through"]["milestones"]
+    assert [(r["id"], r["verdict"]) for r in milestones["rows"]] == [("M1", "done")]
+
+
 def test_a_seed_shipped_by_an_idea_holding_its_heading_reads_shipped(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _close(root, "011-keep-one-draft", idea="[2026-10-01] [seed] Reopen drafts from the list")
@@ -3301,6 +3360,47 @@ def test_autonomy_counts_read_each_ledger_answer_by_its_mark() -> None:
     assert counts["looks"] == {"seen": 1, "checked": 1, "open": 1, "autopilot": 0}
 
 
+AUTOPILOT_NOTES = """\
+# Autopilot
+
+> What autopilot did in this change, its calls never the person's. Run 20261204T010000Z.
+
+- 2026-12-04T01:00:00Z decided by autopilot: D1 (default): 50
+- 2026-12-04T01:00:01Z decided by autopilot: D2 (blocking): 30 days
+- 2026-12-04T01:00:02Z decided by autopilot: D3 (default): by date
+- 2026-12-04T01:00:03Z decided by autopilot: D4 (look): seen
+- 2026-12-04T01:00:04Z held: touches a guard
+- 2026-12-04T01:00:05Z decided by autopilot: D5 (default): keep it
+- 2026-12-04T01:00:06Z decided by autopilot: D6 (default): first answer
+- 2026-12-04T01:00:07Z decided by autopilot: D6 (default): the later answer
+- 2026-12-04T01:00:08Z decided by autopilot: D7 (default): a
+"""
+AUTOPILOT_LEDGER = """\
+# Decisions
+
+- [x] D1 (builder round 1, default): Page at 50? → decided by autopilot: 50
+- [x] D2 (builder round 1, blocking): Keep 30 days? → decided: forever
+- [x] D3 (builder round 1, default): Sort by date? → decided: by date
+- [ ] D4 (approver round 1, look): the screenshot
+- [x] D6 (builder round 2, default): Which? → decided: the later answer
+- [x] D7 (builder round 2, default): Old? → superseded by D8
+"""
+
+
+def test_autonomy_counts_read_each_autopilot_call_by_its_ledger_line() -> None:
+    """307 R11: each `D<n>` autopilot's log records is one call, its last line winning: stood
+    while the ledger still says autopilot's word or the person's same answer, overturned by the
+    person's different one, unread when the line is gone, open, or any other shape."""
+    fr = sdlc.factory_records
+    files = {"decision.md": READY, "decisions.md": AUTOPILOT_LEDGER,
+             "runs/autopilot.md": AUTOPILOT_NOTES}  # fmt: skip
+    counts = fr.autonomy_counts(*_run(files))
+    # D1 and D3 and D6 stood; D2 overturned; D4 open, D5 gone, D7 superseded: unread.
+    assert counts["autopilot_calls"] == {"stood": 3, "overturned": 1, "unread": 3}
+    plain = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": AUTOPILOT_LEDGER}))
+    assert plain["autopilot_calls"] == {"stood": 0, "overturned": 0, "unread": 0}
+
+
 def test_autonomy_counts_tell_a_landing_mend_from_a_build_mend() -> None:
     """169 R4: `runs/mended` holds `<role> <n>` for a build's mend and `<role> land-<n>` for a
     landing's; a line of neither shape is skipped."""
@@ -3411,6 +3511,43 @@ def test_history_gives_what_close_would_have(tmp_path: Path, monkeypatch) -> Non
     assert rows == [
         {"name": "001-keep-one-draft", "source": "history", **closed},
         {"name": "002-draft-titles", "source": "trailer", **closed},
+    ]  # fmt: skip
+
+
+def test_spec_view_reads_a_hand_specs_drift_from_history(tmp_path: Path) -> None:
+    """307 R10: a hand spec closed with no `Sdlc-Spec` gets, from its own commit, the drift its
+    `spec_hash:` blob gives (`hand_spec_counts()`), 0 when it is the landed spec; one with no
+    `spec_hash:` keeps `requirements` and `model` alone; one the factory built (D1) gets its
+    drift beside the run's own fields."""
+    root = _repo(tmp_path)
+    landed = SPEC_DRAFT.replace("R1. One.", "R1. One, and more.")
+    approved = tmp_path / "approved.md"
+    approved.write_text(SPEC_DRAFT, encoding="utf-8")
+    drifted = _git(root, "hash-object", "-w", str(approved))
+    approved.write_text(landed, encoding="utf-8")
+    same = _git(root, "hash-object", "-w", str(approved))
+    marks = (("001-drifted", drifted), ("002-same", same), ("003-unmarked", None),
+             ("004-built", drifted))  # fmt: skip
+    for name, hashed in marks:
+        nid, slug = name.split("-", 1)
+        text = INTENT.format(id=nid, slug=slug, tier=2, impact="patch", created="2026-10-01",
+                             title=slug)  # fmt: skip
+        if hashed:
+            text = text.replace("idea:\n", f"idea:\nspec_hash: {hashed}\n", 1)
+        texts = {f".sdlc/work/{name}/spec.md": landed}
+        if name == "004-built":
+            texts[f".sdlc/work/{name}/decision.md"] = "DECISION: READY\n\nShip it.\n"
+        _close(root, name, tier=2, intent=text, texts=texts)
+    rows = sdlc.retro.spec_view(root, sdlc.closed_changes(root, None, "main"))["changes"]
+    assert rows == [
+        {"name": "001-drifted", "source": "history", "requirements": 2, "model": "hand",
+         "drift": 2, "drift_reqs": 1, "drift_ids": "R1"},
+        {"name": "002-same", "source": "history", "requirements": 2, "model": "hand",
+         "drift": 0, "drift_reqs": 0},
+        {"name": "003-unmarked", "source": "history", "requirements": 2, "model": "hand"},
+        {"name": "004-built", "source": "history", "requirements": 2, "model": "hand",
+         "drift": 2, "drift_reqs": 1, "drift_ids": "R1", "untestable": 0, "escalations": 0,
+         "escalations_cited": 0, "restarts": 0, "restarts_cited": 0},
     ]  # fmt: skip
 
 
@@ -3530,6 +3667,72 @@ def test_auto_landed_counts_autopilot_apart(tmp_path: Path) -> None:
                                                         "decisions.md": ledger}))  # fmt: skip
     assert counts["defaults"]["autopilot"] == 1 and counts["blocking"]["autopilot"] == 1
     assert counts["defaults"]["changed"] == 0 and counts["blocking"]["answered"] == 0
+
+
+def test_retro_autonomy_counts_autopilot_overturns(tmp_path: Path) -> None:
+    """307 R12: autopilot's calls the person overturned, summed over the window's factory
+    changes, the rate over stood and overturned, unread apart; null with none, and the record
+    no run leaves named under `missing`. The approver's `overturned` is as before (R13)."""
+    root = _repo(tmp_path)
+    notes = (
+        "# Autopilot\n\n"
+        "- 2026-12-04T01:00:00Z decided by autopilot: D1 (default): 50\n"
+        "- 2026-12-04T01:00:01Z decided by autopilot: D2 (blocking): 30 days\n"
+        "- 2026-12-04T01:00:02Z decided by autopilot: D3 (default): by date\n"
+    )
+    ledger = (
+        "# Decisions\n\n"
+        "- [x] D1 (builder round 1, default): Page at 50? → decided by autopilot: 50\n"
+        "- [x] D2 (builder round 1, blocking): Keep 30 days? → decided: forever\n"
+    )
+    _factory(root, "001-keep-one-draft", {"decision.md": READY, "decisions.md": ledger,
+             "runs/autopilot.md": notes}, own=("Sdlc-Landed: by=autopilot",))  # fmt: skip
+    _factory(root, "002-draft-titles", {"decision.md": READY})
+    out = _autonomy(root)
+    assert out["autopilot_overturned"] == {
+        "overturned": 1, "stood": 1, "n": 2, "rate": 0.5, "unread": 1,
+        "missing": sdlc.retro.AUTOPILOT_OVERTURN_MISSING,
+    }  # fmt: skip
+    assert "no record names the call it reverses" in sdlc.retro.AUTOPILOT_OVERTURN_MISSING
+    assert out["overturned"] == {"count": None, "n": 0, "unmeasured": sdlc.retro.OVERTURNED}
+
+    (tmp_path / "b").mkdir()
+    empty = _repo(tmp_path / "b")
+    _factory(empty, "001-keep-one-draft", {"decision.md": READY})
+    none = _autonomy(empty)["autopilot_overturned"]
+    assert (none["n"], none["rate"], none["overturned"]) == (0, None, 0)
+
+
+def test_autonomy_text_names_autopilot_overturns() -> None:
+    """307 R14: *Autonomy* has a line for autopilot's calls the person overturned, with its `n`,
+    and `—` for a rate with none; a report from before the figure has no line."""
+    zero = {"total": 0, "changes": 0, "per_change": None, "n": 0}
+    autonomy = {
+        "factory": 2, "by_hand": 0, "escalations": zero,
+        "asked": {"blocking": 0, "default": 0, "look": 0, "per_change": None, "n": 2},
+        "kept_default": {"kept": 0, "changed": 0, "rate": None, "n": 0, "confirmed": 0,
+                         "settled": 0},
+        "auto_landed": {"auto": 0, "person": 0, "autopilot": 2, "shipped": 0, "share": 0.0,
+                        "n": 2},
+        "spurious_stops": {"build": 0, "landing": 0, "changes": 0, "per_change": None, "n": 2},
+        "looks": {"seen": 0, "checked": 0, "open": 0, "seen_share": None, "n": 0},
+        "autopilot_overturned": {"overturned": 1, "stood": 3, "n": 4, "rate": 0.25, "unread": 2,
+                                 "missing": "x"},
+    }  # fmt: skip
+
+    def line(a: dict) -> list[str]:
+        text = sdlc.retro._autonomy_text(a, None)
+        return [x for x in text.splitlines() if x.startswith("- Autopilot's calls overturned:")]
+
+    assert line(autonomy) == [
+        "- Autopilot's calls overturned: 1 of 4 (rate 0.25); stood 3, unread 2."
+    ]
+    empty = {"overturned": 0, "stood": 0, "n": 0, "rate": None, "unread": 0, "missing": "x"}
+    assert line({**autonomy, "autopilot_overturned": empty}) == [
+        "- Autopilot's calls overturned: 0 of 0 (rate —); stood 0, unread 0."
+    ]
+    old = {k: v for k, v in autonomy.items() if k != "autopilot_overturned"}
+    assert line(old) == []
 
 
 def test_retro_autonomy_counts_auto_landed_from_the_change_commit(tmp_path: Path) -> None:

@@ -419,12 +419,15 @@ def _spec_trailer(
 ) -> str | None:
     """The `Sdlc-Spec` line of a Tier 2 change that isn't dropped (240), from its branch alone
     (`_branch_files()`), so a change measured from history gets it too; None for any other. A
-    failure drops only this line, and `Sdlc-Coverage` gains ` spec=failed`."""
+    failure drops only this line, and `Sdlc-Coverage` gains ` spec=failed`. A spec written by
+    hand gets its drift from `sdlc.with_hand_spec()` (307)."""
     if tier != 2 or sdlc.frontmatter_list(text, "stage") == ["dropped"]:
         return None
     try:
         show, listing = _branch_files(main, branch, folder)
         counts = sdlc.factory_records.spec_counts(show, listing)
+        # A spec written by hand: drift against the blob `mark-spec` recorded (307 R8, D1).
+        counts = sdlc.with_hand_spec(counts, main, branch, folder)
         return sdlc.metrics.spec_line(show("spec.md"), counts, tier)
     except Exception:
         summary["coverage"] += " spec=failed"

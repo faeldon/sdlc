@@ -240,6 +240,136 @@ def test_the_scan_follows_what_a_command_reads_by_name() -> None:
     assert reads["three"] == {"archive.command"}
 
 
+KINDS_SCANNED = """
+@command("one", "every shape")
+def one(root, home, args):
+    cfg = load_config(root)[0]
+    s = cfg["s"]
+    top = s["top"]
+    def early():
+        return 1
+    s["after_def"]
+    with open(s["with_item"]) as f:
+        f.write(s["with_body"])
+    try:
+        s["try_body"]
+    except OSError:
+        s["handler"]
+    else:
+        s["try_else"]
+    finally:
+        s["finally"]
+    if s["if_test"]:
+        s["if_body"]
+    else:
+        s["if_else"]
+    x = s["ifexp_body"] if s["ifexp_test"] else s["ifexp_else"]
+    for _ in s["for_iter"]:
+        s["for_body"]
+    while s["while_test"]:
+        s["while_body"]
+    match s["match_subject"]:
+        case 1:
+            s["match_case"]
+    y = s["and_first"] and s["and_later"]
+    z = s["or_first"] or s["or_later"]
+    w = [s["comp"] for _ in range(2)]
+    v = lambda: s["lambda"]
+    always(s)
+    if args.x:
+        sometimes(s)
+    table = {"a": mentioned}
+    def nested():
+        return s["nested"]
+    if args.y:
+        return None
+    return s["after_exit"]
+
+def always(s):
+    s["callee_top"]
+    if s:
+        s["callee_if"]
+    deeper(s)
+
+def deeper(s):
+    return s["deep"]
+
+def sometimes(s):
+    return s["sometimes"]
+
+def mentioned():
+    return load_config(None)[0]["s"]["mentioned"]
+"""
+EVERY_RUN = {
+    "top",
+    "after_def",
+    "with_item",
+    "with_body",
+    "try_body",
+    "if_test",
+    "ifexp_test",
+    "for_iter",
+    "while_test",
+    "match_subject",
+    "and_first",
+    "or_first",
+    "callee_top",
+    "deep",
+}
+BRANCH = {"handler", "try_else", "finally", "if_body", "if_else", "ifexp_body", "ifexp_else",
+          "for_body", "while_body", "match_case", "and_later", "or_later", "comp", "lambda",
+          "callee_if", "sometimes", "nested", "after_exit"}  # fmt: skip
+
+
+def test_the_scan_tells_every_run_reads_from_branch_reads() -> None:
+    """307 R16: a key read at a site no branch, loop, handler, later operand, comprehension or
+    lambda holds, before any exit, in a function reached by such call sites alone, is read on
+    every run; every other read the scan finds is a branch's, a function reached only by being
+    mentioned included. R17: `_code_reads()` is the union of the labels' keys."""
+    config = {"s": dict.fromkeys(EVERY_RUN | BRANCH | {"mentioned"})}
+    kinds = sdlc.retro._code_read_kinds((KINDS_SCANNED,), config)["one"]
+    want = {**{f"s.{k}": "every run" for k in EVERY_RUN},
+            **{f"s.{k}": "branch" for k in BRANCH | {"mentioned"}}}  # fmt: skip
+    wrong = {k: (kinds.get(k), v) for k, v in want.items() if kinds.get(k) != v}
+    assert not wrong, wrong
+    assert set(kinds) == set(want)
+    assert sdlc.retro._code_reads((KINDS_SCANNED,), config) == {"one": set(want)}
+    keys = {s: dict(k) for s, k in sdlc.CONFIG_KEYS.items()}
+    assert sdlc.retro._code_read_kinds((SCANNED,), keys)["one"] == {
+        "release.tag": "every run", "metrics.idle_minutes": "every run", "git.base": "every run"
+    }  # fmt: skip
+
+
+def test_surface_keys_say_when_they_are_read(tmp_path: Path, monkeypatch) -> None:
+    """307 R18: each key item says `read_on`: `every run` when some command reads it on every
+    run, `branch` when its commands read it only on a branch, and nothing when only skills (or
+    nothing) name it; the Simplicity report counts the two."""
+    monkeypatch.setitem(sdlc.CONFIG_KEYS, "made", {"up": None})
+    root = _repo(tmp_path)
+    s = _surface(root)
+    paths = sorted(p for g in ("scripts/*.py", "scripts/trackers/*.py")
+                   for p in sdlc.PLUGIN_DIR.glob(g))  # fmt: skip
+    texts = tuple(p.read_text(encoding="utf-8") for p in paths)
+    labels: dict[str, set[str]] = {}
+    for kinds in sdlc.retro._code_read_kinds(texts, sdlc.CONFIG_KEYS).values():
+        for key, label in kinds.items():
+            labels.setdefault(key, set()).add(label)
+    keys = [i for i in s["items"] if i["kind"] == "key"]
+    for item in keys:
+        got = labels.get(item["name"], set())
+        want = "every run" if "every run" in got else "branch" if got else None
+        assert item.get("read_on") == want, item
+    on = {item.get("read_on") for item in keys}
+    assert {"every run", "branch", None} <= on, "the plugin's keys hold each kind"
+    assert "read_on" not in _item(s, "key", "made.up")
+    assert not [i for i in s["items"] if i["kind"] != "key" and "read_on" in i]
+    every = sum(i.get("read_on") == "every run" for i in keys)
+    branch = sum(i.get("read_on") == "branch" for i in keys)
+    out = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 24))
+    text = sdlc.retro._simplicity_text(out["simplicity"]["workarounds"], s)
+    assert f"keys read on every run {every}, only on a branch {branch}" in text, text
+
+
 def test_git_base_and_push_are_read_by_the_commands_that_load_the_config() -> None:
     """Seed 2026-11-20-39: every command that loads the config reads `git.base` and `git.push`,
     which `load_config()` resolves; a skill reads each key its files name."""
