@@ -316,16 +316,6 @@ Cost: S
 Value: med
 Raised by: 242-recover-items-as-written (contract)
 
-## [2026-12-04-35] [nit] `test_person_steps_read_the_run_s_builder_reports` covers the restart cutoff but not the upgrade round (`read_upgrade()`), which R2 also names.
-
-Raised by the test review of 250-person-steps-at-landing, round 1: tests/test_factory_loop.py: `test_person_steps_read_the_run_s_builder_reports` covers the restart cutoff but not the upgrade round (`read_upgrade()`), which R2 also names. Add a case with `round-N.upgraded.md`
-
-Theme: tests
-Paths: tests/test_factory_loop.py
-Cost: S
-Value: med
-Raised by: 250-person-steps-at-landing (correctness)
-
 ## [2026-12-04-36] [idea] Vouch land-fix's untracked list in the records ledger
 
 Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `build/land-<k>.untracked` sits in the change's folder, where the builder could edit it during its round, and the records ledger doesn't vouch for it. It guards against an accidental stray (a gate run's leftover), not a builder that rewrites the list. Vouching it (`RECORD_GLOBS`) would close that, if it's ever worth it.
@@ -347,16 +337,6 @@ See .sdlc/work/263-multiline-evidence/notes.md in its commit.
 Theme: factory
 Raised 2026-12-04.
 
-## [2026-12-04-58] [nit] `_met_lock` excludes a gate's or accept's output, and no test pins that.
-
-Raised by the test review of 268-train-retries-index-lock, round 1: tests/test_train.py:1: `_met_lock` excludes a gate's or accept's output, and no test pins that. A red gate whose output mentions `index.lock` should stay a single try. Its `problem` branch is also untested; only `refusals` and `said` are exercised.
-
-Theme: tests
-Paths: tests/test_train.py
-Cost: S
-Value: med
-Raised by: 268-train-retries-index-lock (correctness)
-
 ## [2026-12-04-61] [idea] Raise the cases sandbox's missing git with the plugin eval harness
 
 Left undone by 267-ship-cases-environment, carried forward when it landed: The cases' sandbox still has no working `/usr/bin/git` (xcrun's stub is refused the Command Line Tools): a case's scaffold can set neither the session's `PATH` nor the sandbox's read list, so every run depends on the session finding a git itself. Worth raising with the `plugin eval` harness, or worth a case-side remedy if it ever honours a workspace's settings `env`.
@@ -364,26 +344,6 @@ See .sdlc/work/267-ship-cases-environment/notes.md in its commit.
 Seen again 2026-12-07 (cases-2026-12-07-1): `/usr/bin/git` and the uv/mise Pythons were blocked in ship-behaviour's runs 2 and 3, and the `environment` flag marked run 2 but not run 3.
 Theme: tests
 Raised 2026-12-04.
-
-## [2026-12-04-62] [nit] `_task_prompt()`'s review branch picks reviewers from `(state.get("answered") or state)["reviewers"]`.
-
-Raised by the test review of 274-decision-records-version, round 1: tests/test_prompts.py: `_task_prompt()`'s review branch picks reviewers from `(state.get("answered") or state)["reviewers"]`. The "answered" state path is never exercised in a test, so a reviewer could be told twice or not at all in that state without a test failing
-
-Theme: tests
-Paths: tests/test_prompts.py
-Cost: S
-Value: med
-Raised by: 274-decision-records-version (correctness)
-
-## [2026-12-04-63] [nit] `test_a_handback_step_fills_the_track` also writes `decision.md`, which makes every step done on its own, so it can't fail if the `board.py` change is reverted.
-
-Raised by the test review of 272-handback-step-verdicts-names, round 1: tests/test_board.py:885: `test_a_handback_step_fills_the_track` also writes `decision.md`, which makes every step done on its own, so it can't fail if the `board.py` change is reverted. Drop the decision file so only the step record drives the result.
-
-Theme: tests
-Paths: tests/test_board.py
-Cost: S
-Value: med
-Raised by: 272-handback-step-verdicts-names (correctness)
 
 ## [2026-12-05-2] [idea] Name the factory's resolve --continue in cmd_resolve's conflict-marker refusal for a train change
 
@@ -401,16 +361,6 @@ Paths: plugins/factory/scripts/landing.py
 Cost: S
 Value: med
 Raised by: 279-train-resolver-fixes (contract)
-
-## [2026-12-05-4] [nit] the intent's constraint "an ejection the person chose is never undone by a later success" has no test.
-
-Raised by the test review of 279-train-resolver-fixes, round 1: tests/test_train.py: the intent's constraint "an ejection the person chose is never undone by a later success" has no test. `train_names()` returns None for a non-live change, so the code holds, but a test that ejects, then runs `resolve --continue`, and asserts the change stays ejected would pin it.
-
-Theme: tests
-Paths: tests/test_train.py
-Cost: S
-Value: med
-Raised by: 279-train-resolver-fixes (correctness)
 
 ## [2026-12-05-11] [idea] Agent prompts say "at /sdlc:ship" where a factory change meets land's question
 
