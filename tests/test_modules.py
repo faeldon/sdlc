@@ -24,6 +24,7 @@ LANDING_PY = ROOT / "plugins" / "factory" / "scripts" / "landing.py"
 RUN_STATE_PY = ROOT / "plugins" / "factory" / "scripts" / "run_state.py"
 AUTOPILOT_PY = ROOT / "plugins" / "factory" / "scripts" / "autopilot.py"
 EVIDENCE_PY = ROOT / "plugins" / "factory" / "scripts" / "evidence.py"
+PARKING_PY = ROOT / "plugins" / "factory" / "scripts" / "parking.py"
 
 # R1's named entries: the lock family, close and its own helpers, and the push.
 CLOSING_NAMES = {
@@ -171,6 +172,13 @@ EVIDENCE_NAMES = {
     "EXIT_CODE_RE", "ECHO_EXIT_RE", "_result_text", "session_calls", "_read_result",
 }  # fmt: skip
 
+# 293 R1: the park (the host's busy answer, the record and its two moves) and readiness.
+PARKING_NAMES = {
+    "_park", "busy_of", "busy_line", "park_fields", "park_text", "read_park", "capped_park",
+    "park_now", "_gate_busy", "cmd_park",
+    "cmd_ready", "ready",
+}  # fmt: skip
+
 # 171 R7: `verdicts` and the records it writes, which the board's copies follow, stay.
 VERDICTS_NAMES = {
     "cmd_verdicts",
@@ -201,7 +209,7 @@ PAIRS = [
         "landing",
         "factory",
         LANDING_NAMES,
-        [RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY],
+        [RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY],
         id="landing",
     ),
     pytest.param(
@@ -210,7 +218,7 @@ PAIRS = [
         "run_state",
         "factory",
         RUN_STATE_NAMES,
-        [LANDING_PY, EVIDENCE_PY],
+        [LANDING_PY, EVIDENCE_PY, PARKING_PY],
         id="run_state",
     ),
     pytest.param(
@@ -219,7 +227,7 @@ PAIRS = [
         "autopilot",
         "factory",
         AUTOPILOT_NAMES,
-        [LANDING_PY, RUN_STATE_PY, EVIDENCE_PY],
+        [LANDING_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY],
         id="autopilot",
     ),
     pytest.param(
@@ -228,8 +236,17 @@ PAIRS = [
         "evidence",
         "factory",
         EVIDENCE_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY],
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, PARKING_PY],
         id="evidence",
+    ),
+    pytest.param(
+        FACTORY_PY,
+        PARKING_PY,
+        "parking",
+        "factory",
+        PARKING_NAMES,
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY],
+        id="parking",
     ),
 ]
 
@@ -295,6 +312,7 @@ def _load(name: str, path: Path):
         pytest.param(FACTORY_PY, RUN_STATE_PY, RUN_STATE_NAMES, id="run_state"),
         pytest.param(FACTORY_PY, AUTOPILOT_PY, AUTOPILOT_NAMES, id="autopilot"),
         pytest.param(FACTORY_PY, EVIDENCE_PY, EVIDENCE_NAMES, id="evidence"),
+        pytest.param(FACTORY_PY, PARKING_PY, PARKING_NAMES, id="parking"),
     ],
 )
 def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: set[str]) -> None:
@@ -395,6 +413,64 @@ def test_the_docs_point_to_the_evidence_module() -> None:
         assert not named, f"{path.name} names {named}: leave them to evidence.py's docstring"
 
 
+def test_the_park_and_readiness_live_in_parking() -> None:
+    """293 R1, by its own name: every park and readiness name is `parking.py`'s, and `factory.py`
+    keeps none of them."""
+    test_the_named_code_lives_in_its_module(FACTORY_PY, PARKING_PY, PARKING_NAMES)
+
+
+def test_parking_defines_no_constant() -> None:
+    """293 R4: every constant, regex and path the park reads stays in `factory.py`, where
+    `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
+    one top-level assignment is its binding."""
+    assigned = [
+        ast.unparse(node)
+        for node in _tree(PARKING_PY).body
+        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign)
+    ]
+    assert assigned == ["factory = None"], assigned
+
+
+def test_park_and_ready_stay_factory_commands() -> None:
+    """293 R5: `park` and `ready` stay in `factory.py`'s registry, each adapter defined there with
+    its arguments and help line, so the retrospective's `surface` still reads both."""
+    assert {"cli_park", "cli_ready"} <= _defined(_tree(FACTORY_PY))
+    factory = _load("factory_park_commands", FACTORY_PY)
+    park, ready = factory.COMMANDS["park"], factory.COMMANDS["ready"]
+    assert (park.run, ready.run) == (factory.cli_park, factory.cli_ready)
+    assert park.about == "wait out a parked change's retry, or clear a park past its deadline"
+    assert ready.about == "the changes ready to land, in the order to land them"
+    assert ready.specs == ()
+    (kind, names, _), (group, required, options) = park.specs
+    assert (kind, names, group, required) == ("arg", ("id",), "group", True)
+    assert [o[1] for o in options] == [("--wait",), ("--clear",)]
+    assert [o[2]["help"] for o in options] == [
+        "until its retry or deadline; writes nothing",
+        "remove an expired runs/parked.md",
+    ]
+
+
+def test_the_parking_docstring_holds_the_rules() -> None:
+    """293 R11: the module's docstring is the park's and `ready`'s contract."""
+    doc = " ".join((ast.get_docstring(_tree(PARKING_PY)) or "").split())
+    rules = ("[park] exit", "SDLC-BUSY-RESOURCE", "SDLC-BUSY-UNTIL", "runs/parked.md", "deadline",
+             "retry", "park --wait", "park --clear", "stage: test", "depends_on:")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc]
+    assert not missing, f"parking.py's docstring lacks {missing}"
+
+
+def test_the_docs_point_to_the_parking_module() -> None:
+    """293 R12: the factory README and AGENTS.md name `parking.py` and `child_env()`, and leave
+    the park's rules to the module's docstring: neither names a function it defines."""
+    functions = set(_functions(_tree(PARKING_PY)))
+    for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "parking.py" in text, f"{path.name} doesn't name parking.py"
+        assert "child_env()" in text, f"{path.name} doesn't name child_env()"
+        named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
+        assert not named, f"{path.name} names {named}: leave them to parking.py's docstring"
+
+
 def test_run_state_defines_no_constant() -> None:
     """171 R4: every constant, regex and path the run's reading uses stays in `factory.py`, where
     `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
@@ -483,6 +559,7 @@ def test_the_modules_are_bound_live() -> None:
     assert factory.run_state.factory.__dict__ is vars(factory)
     assert factory.autopilot.factory.__dict__ is vars(factory)
     assert factory.evidence.factory.__dict__ is vars(factory)
+    assert factory.parking.factory.__dict__ is vars(factory)
 
 
 def _at_load(tree: ast.Module):
@@ -508,6 +585,7 @@ def _at_load(tree: ast.Module):
         pytest.param(RUN_STATE_PY, "factory", id="run_state"),
         pytest.param(AUTOPILOT_PY, "factory", id="autopilot"),
         pytest.param(EVIDENCE_PY, "factory", id="evidence"),
+        pytest.param(PARKING_PY, "factory", id="parking"),
     ],
 )
 def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> None:
@@ -530,7 +608,9 @@ def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> N
 
 
 @pytest.mark.parametrize(
-    "path", [FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY], ids=lambda p: p.name
+    "path",
+    [FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY],
+    ids=lambda p: p.name,
 )
 def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
     """R9, 171 R8: `factory.py`, `landing.py` and `run_state.py` never import `sdlc.py` nor load
@@ -556,6 +636,96 @@ def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
         )
     ]
     assert not loads, f"{path.name} loads sdlc.py at {loads}"
+
+
+# 293 R9: the factory's scripts, and the functions in them that start a child of their own kind:
+# a fixed tool, the plugin's own `sdlc.py`, or a loop's own `factory.py` child, which carries a
+# marker on purpose. Every other child is git's, or is given `child_env()`.
+FACTORY_SCRIPTS = [FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY]
+OWN_ENV = {"memory_pressure", "_stop", "_sdlc", "run_step", "_run_one", "_run_group"}
+# The host's commands and `claude`, each of which must take `child_env()`: the check, the build
+# and `claude` with the share of `gate_jobs` (one argument), the setup and the UI commands with no
+# share of the script's (none), as REFERENCE.md's *The machine's share* promises.
+SHARED_CHILDREN = {"_run_check", "_claude"}
+UNSHARED_CHILDREN = {"_run_setup", "_serve", "shots"}
+HOST_CHILDREN = SHARED_CHILDREN | UNSHARED_CHILDREN
+
+
+def _children(path: Path):
+    """Each `subprocess.run` or `subprocess.Popen` call in `path`, with the top-level function
+    it is in."""
+    for top in _tree(path).body:
+        for node in ast.walk(top):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("run", "Popen")
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "subprocess"
+            ):
+                yield getattr(top, "name", "<module>"), node
+
+
+def _given_child_env(call: ast.Call) -> ast.Call | None:
+    """The `child_env()` call `call` passes as `env=`, bare or as `factory.child_env()`; None
+    when its `env=` is built otherwise, or it passes none."""
+    for keyword in call.keywords:
+        if keyword.arg == "env" and isinstance(keyword.value, ast.Call):
+            func = keyword.value.func
+            if isinstance(func, ast.Name) and func.id == "child_env":
+                return keyword.value
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "child_env"
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "factory"
+            ):
+                return keyword.value
+    return None
+
+
+def _git_call(call: ast.Call) -> bool:
+    """Whether `call`'s argv is a list literal starting `"git"`."""
+    first = call.args[0] if call.args else None
+    return (
+        isinstance(first, ast.List)
+        and bool(first.elts)
+        and isinstance(first.elts[0], ast.Constant)
+        and first.elts[0].value == "git"
+    )
+
+
+def test_every_host_command_gets_child_env() -> None:
+    """293 R9, R10: every child the factory starts is git's, one of `OWN_ENV`'s, or given
+    `child_env()`; and each host command and `claude` takes `child_env()`, so a fifth host
+    command added without it fails here. The check, the build and `claude` pass it the share of
+    `gate_jobs`, one argument; the setup and the UI commands pass none, so they are never given an
+    `SDLC_CPUS` of the script's."""
+    wrong, given, shares = [], set(), {}
+    for path in FACTORY_SCRIPTS:
+        for function, call in _children(path):
+            env = _given_child_env(call)
+            if env is not None:
+                given.add(function)
+                shares.setdefault(function, []).append(len(env.args) + len(env.keywords))
+            elif not _git_call(call) and function not in OWN_ENV:
+                wrong.append(f"{path.name}:{call.lineno} in {function}")
+    assert not wrong, f"these start a child without child_env(): {wrong}"
+    assert given >= HOST_CHILDREN, f"no child_env() in {sorted(HOST_CHILDREN - given)}"
+    shared = sorted(f for f in SHARED_CHILDREN if set(shares[f]) != {1})
+    unshared = sorted(f for f in UNSHARED_CHILDREN if set(shares[f]) != {0})
+    assert not shared, f"child_env() is given no jobs in {shared}: they take the share"
+    assert not unshared, f"child_env() is given jobs in {unshared}: they take no SDLC_CPUS"
+
+
+def test_one_env_builder() -> None:
+    """293 R8: `child_env()` is the one builder of a host command's or agent's environment:
+    `factory.py` defines it, and neither it nor a bound module defines `share_env` or
+    `agent_env`."""
+    assert "child_env" in _defined(_tree(FACTORY_PY))
+    for path in FACTORY_SCRIPTS:
+        old = {"share_env", "agent_env"} & _defined(_tree(path))
+        assert not old, f"{path.name} still defines {sorted(old)}"
 
 
 # 163: the factory's records, read in core through one pure module.
@@ -925,6 +1095,21 @@ def test_every_shared_name_is_the_factorys() -> None:
     assert not drift, f"these differ from factory.py's: {drift}"
 
 
+def test_the_park_records_names_stay_pinned() -> None:
+    """293 R4: the park record's names stay among those `test_every_shared_name_is_the_factorys`
+    compares, so none of `factory_records.py`'s copies drops out of the pin."""
+    records = _load("factory_records_park_pins", RECORDS_PY)
+    factory = _load("factory_park_pins_theirs", FACTORY_PY)
+    shared = {
+        name
+        for name in set(vars(records)) & set(vars(factory))
+        if not name.startswith("__") and _comparable(getattr(records, name))
+    }
+    park = {"PARKED", "PARKED_RE", "RESOURCE_RE", "HOLDER_RE", "RETRY_RE", "DEADLINE_RE",
+            "ATTEMPTS_RE", "NOTE_RE"}  # fmt: skip
+    assert park <= shared, f"no longer pinned: {sorted(park - shared)}"
+
+
 # Decisions as an approver writes them: one with the section, one without, and one where the
 # section is followed by another `## ` heading.
 DECISIONS = [
@@ -992,10 +1177,10 @@ PARK_RECORDS = [
 
 @pytest.mark.parametrize("text", PARK_RECORDS)
 def test_both_park_readers_read_a_record_alike(text) -> None:
-    """222 R16: core's `read_park()` is a copy of `factory.py`'s, reading every record alike."""
+    """222 R16: core's `read_park()` is a copy of `parking.py`'s, reading every record alike."""
     records = _load("factory_records_park", RECORDS_PY)
     factory = _load("factory_park_theirs", FACTORY_PY)
-    assert records.read_park(text) == factory.read_park(text)
+    assert records.read_park(text) == factory.parking.read_park(text)
 
 
 def test_park_records_read_back_what_the_factory_writes() -> None:
@@ -1005,12 +1190,12 @@ def test_park_records_read_back_what_the_factory_writes() -> None:
     fields = {"step": "gate", "round": 3, "resource": "db", "holder": "h",
               "since": "2026-11-21T15:00:00Z", "retry": "2026-11-21T15:05:00Z",
               "deadline": "2026-11-21T16:00:00Z", "attempts": 4}  # fmt: skip
-    assert records.read_park(factory.park_text(fields, ["n"])) == {**fields, "notes": ["n"]}
+    assert records.read_park(factory.parking.park_text(fields, ["n"])) == {**fields, "notes": ["n"]}
 
 
 @pytest.mark.parametrize("minutes", [1, 30, 60, 1440])
 def test_both_park_caps_cut_a_record_alike(minutes) -> None:
-    """229: core's `capped_park()` cuts a park's deadline and retry as `factory.py`'s does, given
+    """229: core's `capped_park()` cuts a park's deadline and retry as `parking.py`'s does, given
     the base branch's `[park] deadline`."""
     records = _load("factory_records_cap", RECORDS_PY)
     factory = _load("factory_cap_theirs", FACTORY_PY)
@@ -1021,7 +1206,8 @@ def test_both_park_caps_cut_a_record_alike(minutes) -> None:
         for deadline in ("2026-11-21T15:10:00Z", "2026-11-21T16:00:00Z", "2999-01-01T00:00:00Z"):
             given = {**park, "deadline": deadline}
             ours = records.capped_park(given, minutes)
-            assert ours == factory.capped_park(given, {"park": {"deadline": minutes}}), given
+            theirs = factory.parking.capped_park(given, {"park": {"deadline": minutes}})
+            assert ours == theirs, given
 
 
 @pytest.mark.parametrize("text", GATE_RECORDS)

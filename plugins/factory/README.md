@@ -256,16 +256,15 @@ spec.
   at a time may use (a shared deployment, a database object) can say so: set `[park] exit` on the
   base branch, and have the check exit with that code, printing any of `SDLC-BUSY-RESOURCE:`,
   `SDLC-BUSY-HOLDER:` and `SDLC-BUSY-UNTIL:` (a UTC time, `YYYY-MM-DDTHH:MM:SSZ`, or whole
-  minutes). The gate then records no attempt and **parks** the change in `runs/parked.md`: what is
-  held, by whom, since when, the next retry (the host's `UNTIL`, else `[park] retry` minutes on)
-  and the deadline, `[park] deadline` minutes after the first busy answer, which no later answer
-  moves. `verdicts` names `parked` until the retry, `gate` from it, and a `stop` whose way is
-  `parked` from the deadline, naming the holder; the supervisor waits with `factory.py park NNN
-  --wait` in the background, and autopilot waits in the loop, the change keeping its place. A run
-  that isn't busy ends the park, and a busy answer from a check that changed the tree is a red
-  attempt (`Tree: changed`), never a park. A busy landing gate writes nothing and stops the train
-  with the holder named, never ejecting. Which resources exist and how they are locked stay the host's:
-  the plugin learns only "busy, until". A host that never sets `[park] exit` sees no change.
+  minutes). The gate then records no attempt and **parks** the change in `runs/parked.md` until
+  a retry, with a deadline `[park] deadline` minutes after the first busy answer. `verdicts` names
+  `parked` until the retry, `gate` from it, and a `stop` whose way is `parked` from the deadline,
+  naming the holder; the supervisor waits with `factory.py park NNN --wait` in the background, and
+  autopilot waits in the loop, the change keeping its place. A busy answer from a check that
+  changed the tree is a red attempt (`Tree: changed`), never a park. Which resources exist and how
+  they are locked stay the host's: the plugin learns only "busy, until". A host that never sets
+  `[park] exit` sees no change. The retry, the deadline, what ends a park and a busy landing gate
+  are `scripts/parking.py`'s docstring.
 - **Agents leave the whole suite to the gate.** The builder runs each slice's tests by name, and
   the reviewers read the gate's record rather than run the suite again. A full run an agent still
   wants goes through `factory.py check NNN`, which its prompt names: the base branch's `[commands]
@@ -900,6 +899,15 @@ The evidence check (the session's calls read from its stream, the record `agent`
 redaction, a reply's citations, the refusals' words and `evidence_problems()`, the one judge)
 lives in `scripts/evidence.py`, loaded and bound the same way. Its docstring is the evidence
 rules: change a rule there, not here.
+
+The park (the host's busy answer, `runs/parked.md`, `park --wait` and `park --clear`) and `ready`'s
+list live in `scripts/parking.py`, loaded and bound the same way. Its docstring is the park's
+rules and what `ready` lists: change a rule there, not here.
+
+Every host command and agent session the factory starts (the check and the build, the worktree
+setup, the UI server, the screenshot command, and `claude`) gets its environment from one helper,
+`child_env()`: this one without the loops' markers, and with `SDLC_CPUS` for the check, the build
+and `claude` alone.
 
 The landing's own code (`land`, `land-check`, `train`, `resolve` and `land-verdicts`, the one place
 the factory commits) lives in `scripts/landing.py` beside it, which `factory.py` loads by path and

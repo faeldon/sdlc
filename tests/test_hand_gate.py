@@ -635,7 +635,7 @@ def test_the_park_deadline_is_read_as_the_factory_does(repo) -> None:
         _on_main(repo, text)
         _write(repo / ".sdlc" / "factory.toml", "[park]\ndeadline = 900\n")
         ours = sdlc._park_deadline_at(repo, "main")
-        assert ours == factory._park(repo)[0]["deadline"], text
+        assert ours == factory.parking._park(repo)[0]["deadline"], text
         seen.append(ours)
     assert seen == [60, 10, 60, 60, 60, 60, 60, 60, 60]
 

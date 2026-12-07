@@ -90,9 +90,9 @@ def test_a_busy_code_in_the_checkouts_own_factory_toml_is_not_read(tmp_path, cap
 
 def test_busy_of_is_none_unless_the_exit_is_the_configured_one() -> None:
     cfg = {"park": {"exit": 75, "deadline": 60, "retry": 5}}
-    assert factory.busy_of(1, "SDLC-BUSY-RESOURCE: x\n", cfg) is None
-    assert factory.busy_of(75, "", {"park": {"exit": None}}) is None
-    assert factory.busy_of(75, "", cfg) == {"resource": "unknown", "holder": "unknown",
+    assert factory.parking.busy_of(1, "SDLC-BUSY-RESOURCE: x\n", cfg) is None
+    assert factory.parking.busy_of(75, "", {"park": {"exit": None}}) is None
+    assert factory.parking.busy_of(75, "", cfg) == {"resource": "unknown", "holder": "unknown",
                                            "until": None}  # fmt: skip
 
 
@@ -111,7 +111,7 @@ def test_busy_payload_is_read_defused_and_cut(tmp_path) -> None:
         "SDLC-BUSY-UNTIL: 10\n"
     )
     cfg = {"park": {"exit": 75, "deadline": 60, "retry": 5}}
-    busy = factory.busy_of(75, output, cfg, root)
+    busy = factory.parking.busy_of(75, output, cfg, root)
     assert busy["resource"] == "db at <home>/stuff for <term>", busy
     assert busy["holder"] == "h" * 200
     assert busy["until"] == "10"
@@ -144,7 +144,7 @@ def test_busy_payload_drops_control_characters() -> None:
     output = (
         "SDLC-BUSY-RESOURCE: \x1b[31mstaging\x1b[0m db\x07\nSDLC-BUSY-HOLDER: a\x7fb\x9bc\x00d\tz\n"
     )
-    busy = factory.busy_of(75, output, cfg)
+    busy = factory.parking.busy_of(75, output, cfg)
     assert busy["resource"] == "[31mstaging[0m db", busy
     assert busy["holder"] == "abcd z", busy
 
@@ -167,7 +167,7 @@ def test_a_busy_gate_parks_and_records_no_attempt(tmp_path, capsys, monkeypatch)
         assert key in text.splitlines(), (key, text)
     folder = root / ".sdlc" / "work" / NAME
     assert factory.vouched(root, folder, _parked(root))
-    assert factory.read_park(text)["attempts"] == 1
+    assert factory.parking.read_park(text)["attempts"] == 1
 
 
 def test_a_busy_answer_that_changed_the_tree_is_a_failed_attempt(tmp_path, capsys, monkeypatch):
@@ -191,14 +191,14 @@ def test_a_repark_keeps_its_deadline(tmp_path, capsys, monkeypatch) -> None:
     root = _busy_change(tmp_path, BUSY.replace("; exit", f"; echo SDLC-BUSY-UNTIL: {late}; exit"))
     _at(monkeypatch, T0)
     _gate(root, capsys)
-    first = factory.read_park(_parked(root).read_text(encoding="utf-8"))
+    first = factory.parking.read_park(_parked(root).read_text(encoding="utf-8"))
     assert first["retry"] == first["deadline"] == _stamp(T0 + timedelta(minutes=60))
     _at(monkeypatch, T0 + timedelta(minutes=20))
     _gate(root, capsys)
-    second = factory.read_park(_parked(root).read_text(encoding="utf-8"))
+    second = factory.parking.read_park(_parked(root).read_text(encoding="utf-8"))
     assert (second["since"], second["deadline"]) == (first["since"], first["deadline"])
     assert second["attempts"] == 2 and second["retry"] == second["deadline"]
-    fields, _ = factory.park_fields(
+    fields, _ = factory.parking.park_fields(
         second, {"resource": "x", "holder": "y", "until": _stamp(T0)},
         {"park": {"exit": 75, "deadline": 60, "retry": 5}}, T0 + timedelta(minutes=30), "gate", 1,
     )  # fmt: skip
@@ -211,10 +211,10 @@ def test_an_until_that_wont_parse_is_noted(tmp_path, capsys, monkeypatch) -> Non
     root = _busy_change(tmp_path, BUSY.replace("; exit", "; echo SDLC-BUSY-UNTIL: soon; exit"))
     _at(monkeypatch, T0)
     _gate(root, capsys)
-    park = factory.read_park(_parked(root).read_text(encoding="utf-8"))
+    park = factory.parking.read_park(_parked(root).read_text(encoding="utf-8"))
     assert park["retry"] == _stamp(T0 + timedelta(minutes=5))
     assert any("soon" in n for n in park["notes"]), park
-    fields, notes = factory.park_fields(
+    fields, notes = factory.parking.park_fields(
         None, {"resource": "x", "holder": "y", "until": "12"},
         {"park": {"exit": 75, "deadline": 60, "retry": 5}}, T0, "gate", 1,
     )  # fmt: skip
@@ -455,16 +455,16 @@ def test_park_wait_returns_by_its_bound(tmp_path, capsys, monkeypatch) -> None:
     _gate(root, capsys)
     clock = Clock(T0 + timedelta(minutes=1))
     monkeypatch.setattr(factory, "_clock", clock)
-    monkeypatch.setattr(factory, "_pause", clock.pause)
+    monkeypatch.setattr(factory.parking, "_pause", clock.pause)
     before = _parked(root).read_bytes()
-    code, out = _run(capsys, factory.cmd_park, root, "008", True, False)
+    code, out = _run(capsys, factory.parking.cmd_park, root, "008", True, False)
     assert code == 0 and out["next"] == "gate", out
     assert clock.when == T0 + timedelta(minutes=5), "until RETRY, no later"
     assert max(clock.pauses) <= factory.PARK_POLL and len(clock.pauses) >= 4 * 60 / 5
     assert _parked(root).read_bytes() == before
     _parked(root).unlink()
     clock.pauses.clear()
-    code, out = _run(capsys, factory.cmd_park, root, "008", True, False)
+    code, out = _run(capsys, factory.parking.cmd_park, root, "008", True, False)
     assert code == 0 and not clock.pauses and out["next"] == "gate"
 
 
@@ -474,12 +474,12 @@ def test_park_clear_refuses_a_live_park(tmp_path, capsys, monkeypatch) -> None:
     _at(monkeypatch, T0)
     _gate(root, capsys)
     _at(monkeypatch, T0 + timedelta(minutes=59))
-    code, out = _run(capsys, factory.cmd_park, root, "008", False, True)
+    code, out = _run(capsys, factory.parking.cmd_park, root, "008", False, True)
     assert code == 1 and out["refusals"] and _parked(root).exists(), out
     _at(monkeypatch, T0 + timedelta(minutes=60))
-    code, out = _run(capsys, factory.cmd_park, root, "008", False, True)
+    code, out = _run(capsys, factory.parking.cmd_park, root, "008", False, True)
     assert code == 0 and out["cleared"] and not _parked(root).exists(), out
-    code, out = _run(capsys, factory.cmd_park, root, "008", False, True)
+    code, out = _run(capsys, factory.parking.cmd_park, root, "008", False, True)
     assert code == 0 and not out["cleared"], out
 
 
@@ -493,7 +493,7 @@ def test_park_clear_removes_an_unvouched_record(tmp_path, capsys, monkeypatch) -
     path.write_text(path.read_text(encoding="utf-8").replace("ATTEMPTS: 1", "ATTEMPTS: 9"),
                     encoding="utf-8")  # fmt: skip
     _at(monkeypatch, T0 + timedelta(minutes=1))
-    code, out = _run(capsys, factory.cmd_park, root, "008", False, True)
+    code, out = _run(capsys, factory.parking.cmd_park, root, "008", False, True)
     assert code == 0 and out["cleared"] and not path.exists(), out
     assert out["parked"]["vouched"] is False
 

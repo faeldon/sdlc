@@ -31,6 +31,7 @@ SCRIPTS = [
     REPO / "plugins" / "factory" / "scripts" / "factory.py",
     REPO / "plugins" / "factory" / "scripts" / "landing.py",
     REPO / "plugins" / "factory" / "scripts" / "evidence.py",
+    REPO / "plugins" / "factory" / "scripts" / "parking.py",
     # This repo's own retro indicator, which the retrospective runs on Windows as anywhere.
     REPO / ".sdlc" / "function-heat.py",
     REPO / ".sdlc" / "comment-health.py",
@@ -330,6 +331,11 @@ def test_an_unencoded_read_in_a_portable_test_is_caught() -> None:
     assert _unencoded("pytestmark = pytest.mark.portable\ndef test_c(p):\n    p.read_text()\n") == [
         3
     ]
+
+
+def test_every_factory_module_is_a_windows_script() -> None:
+    """293 R13: the park's module is held to the Windows rules with the rest of the factory."""
+    assert REPO / "plugins" / "factory" / "scripts" / "parking.py" in SCRIPTS
 
 
 def test_no_script_imports_a_one_platform_module_at_the_top() -> None:

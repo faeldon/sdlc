@@ -6,10 +6,11 @@ what earlier rounds settled (`settled()`), the untouched changes (`_untouched()`
 rework is handed (`cheap_nits()`), whether the approver's reply disagrees with itself
 (`decision_preamble()`), the open defaults a READY may not carry to the landing (`uncarried()`),
 an ESCALATE with no reason the script reads (`unreasoned()`), and the gate as it stands
-(`_gate_state()`, `read_gate()`) and the park in front of it (`_park_state()`). What a round
-changed (`reworked()`) and a round only answers wrote (`answer_round()`) are `factory.py`'s, since
-it reads them too. It decides from the rounds alone, reading no state file but `runs/mended`, the
-vouched `runs/parked.md`, the vouched `runs/edited.md` (an agent's edit of `decisions.md` or
+(`_gate_state()`, `read_gate()`) and the park in front of it (`_park_state()`), read with
+`parking.py`'s reader. What a round changed (`reworked()`) and a round only answers wrote
+(`answer_round()`) are `factory.py`'s, since it reads them too. It decides from the rounds alone,
+reading no state file but `runs/mended`, the vouched `runs/parked.md`, the vouched
+`runs/edited.md` (an agent's edit of `decisions.md` or
 `spec.md`, a stop), the vouched answered records (`build/round-<N>.answered.md`) and the vouched
 directed records (`build/round-<N>.directed.md`, each direction of the person's and each answer a
 builder asked again, as sent), and the clock only for a park, as `now`, which its caller may give
@@ -420,20 +421,21 @@ def _park_state(
     record is `(None, None, False)`; one that won't read, or that the records ledger doesn't vouch
     for, a problem and never a wait; one for another round, or with no gate still to run on this
     build (`waiting`), stale, passed over; else the park, its deadline cut to the base branch's
-    (`factory.capped_park()`) and `expired` once `now` reaches it, when it is a problem too."""
+    (`factory.parking.capped_park()`) and `expired` once `now` reaches it, when it is a problem
+    too."""
     path = folder / factory.PARKED
     if not path.is_file():
         return None, None, False
     rel = factory.PARKED.as_posix()
     try:
-        park = factory.read_park(path.read_text(encoding="utf-8"))
+        park = factory.parking.read_park(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         park = None
     if park is None or not factory.vouched(root, folder, path):
         return None, f"{rel} isn't a park record the script wrote: remove it, then rerun", False
     if park["round"] != built or not waiting:
         return None, None, True
-    park = factory.capped_park(park, cfg)
+    park = factory.parking.capped_park(park, cfg)
     park["expired"] = now >= factory._stamp_time(park["deadline"])
     return park, park_problem(park) if park["expired"] else None, False
 

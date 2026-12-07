@@ -444,7 +444,7 @@ def test_the_question_says_the_batch_is_stacked_and_gated_once() -> None:
 
 def _begin(root: Path, capsys, by: str = "auto", *idents: str) -> dict:
     """Begin a train over `idents`, or over every ready change."""
-    names = list(idents) or [r["change"] for r in factory.ready(root)]
+    names = list(idents) or [r["change"] for r in factory.parking.ready(root)]
     code, out = _run(capsys, factory.landing.cmd_train, root, begin=names, by=by)
     assert code == 0 and out["state"] == "begun", out
     return out

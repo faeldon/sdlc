@@ -494,7 +494,7 @@ def test_ready_lists_what_can_ship_in_the_order_to_ship_it(tmp_path, capsys) -> 
         (folder / "intent.md").write_text(text, encoding="utf-8")
         (folder / "decision.md").write_text("DECISION: READY\n", encoding="utf-8")
         (tree / "README.md").write_text(f"{name} edits this\n", encoding="utf-8")
-    code, out = _run(capsys, factory.cmd_ready, root)
+    code, out = _run(capsys, factory.parking.cmd_ready, root)
     assert code == 0
     assert [r["change"] for r in out["ready"]] == ["008-first", "009-second"], "010 isn't ready"
     first, second = out["ready"]
@@ -520,7 +520,7 @@ def test_ready_leaves_a_stopped_run_out(tmp_path, capsys) -> None:
     (folder / factory.STOPPED).write_text(
         factory.stop_text(NAME, "rerun", ["a problem"]), encoding="utf-8"
     )
-    code, out = _run(capsys, factory.cmd_ready, root)
+    code, out = _run(capsys, factory.parking.cmd_ready, root)
     assert code == 0 and out["ready"] == []
 
 
@@ -1050,6 +1050,17 @@ def test_the_gate_gives_its_check_the_share(tmp_path, capfd, monkeypatch, how) -
         code = factory.cmd_gate(root, "008", True, build=True)
     assert code == 0, capfd.readouterr()
     assert seen.read_text(encoding="utf-8") == "9"
+
+
+def test_check_sees_no_marker(tmp_path, monkeypatch) -> None:
+    """293 R10: the check runs with no loop's marker, even one set in this process's environment,
+    and with the share of `gate_jobs` in `SDLC_CPUS`."""
+    monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, "held")
+    monkeypatch.delenv("SDLC_CPUS", raising=False)
+    _cores(monkeypatch, 18)
+    name = factory.AUTOPILOT_RUN_ENV
+    done = factory._run_check(tmp_path, f'printf "%s %s" "${{{name}-unset}}" "$SDLC_CPUS"', True, 2)
+    assert (done.returncode, done.stdout) == (0, "unset 9"), done
 
 
 @pytest.mark.portable

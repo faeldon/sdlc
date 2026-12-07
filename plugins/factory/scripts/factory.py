@@ -124,7 +124,7 @@ import tomllib
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from string import Template
 from typing import BinaryIO
@@ -132,9 +132,9 @@ from urllib.parse import urlparse
 
 
 class _Names:
-    """This module's own names, read when evidence.py, landing.py, run_state.py or autopilot.py
-    uses them, so a test's stand-in reaches it. The factory's own, as `sdlc.py`'s is its: the
-    factory never imports `sdlc.py`."""
+    """This module's own names, read when evidence.py, landing.py, run_state.py, autopilot.py or
+    parking.py uses them, so a test's stand-in reaches it. The factory's own, as `sdlc.py`'s is
+    its: the factory never imports `sdlc.py`."""
 
     def __init__(self, names: dict) -> None:
         self.__dict__ = names
@@ -269,9 +269,9 @@ DEFAULTS: dict = {
     # The most `factory.py gate` runs at once across every worktree of the repo: one by default,
     # so parallel runs' gates never fight each other for every core.
     "gate_jobs": 1,
-    # A host resource the check waits on (222), the base branch's alone (`_park()`): the exit code
-    # meaning "busy", opt-in with no default; how many minutes a park may last; and how many
-    # minutes to wait before asking again when the host names no `SDLC-BUSY-UNTIL`.
+    # A host resource the check waits on (222), the base branch's alone (`parking._park()`): the
+    # exit code meaning "busy", opt-in with no default; how many minutes a park may last; and how
+    # many minutes to wait before asking again when the host names no `SDLC-BUSY-UNTIL`.
     "park": {"exit": None, "deadline": 60, "retry": 5},
 }  # fmt: skip
 MAX_ROUNDS = 5
@@ -649,7 +649,7 @@ def load_config(root: Path) -> tuple[dict, list[str]]:
     warnings += ui_warnings
     cfg["gate_jobs"], jobs_warnings = _gate_jobs(root)
     warnings += jobs_warnings
-    cfg["park"], park_warnings = _park(root)
+    cfg["park"], park_warnings = parking._park(root)
     warnings += park_warnings
     base_models = _base_factory(root).get("models", {})
     cfg["models"], models_warnings = _models(base_models)
@@ -776,38 +776,6 @@ def _gate_jobs(root: Path) -> tuple[int, list[str]]:
 
 # The minutes `[park] deadline` and `retry` may be: at least one, and at most a day.
 PARK_MINUTES = (1, 1440)
-
-
-def _park(root: Path) -> tuple[dict, list[str]]:
-    """`[park]` as the base branch holds it (222 R1, R4): a change can neither turn busy on for
-    itself nor give its own park a longer deadline. `exit` is a code from 2 to 255, unset by
-    default: 0 is a pass and 1 every ordinary red check, which would make each one a wait (229);
-    `deadline` and `retry` whole minutes in `PARK_MINUTES`, each bad value a warning
-    that leaves its default."""
-    table = _base_factory(root).get("park", {})
-    out, warnings = dict(DEFAULTS["park"]), []
-    if not isinstance(table, dict):
-        return out, ["park must be a table of exit, deadline and retry"]
-    low, high = PARK_MINUTES
-    for key, value in table.items():
-        whole = isinstance(value, int) and not isinstance(value, bool)
-        if key == "exit" and whole and 2 <= value <= 255:
-            out["exit"] = value
-        elif key in ("deadline", "retry") and whole and low <= value <= high:
-            out[key] = value
-        elif key == "exit":
-            warnings.append(
-                "park.exit must be a whole number from 2 to 255 (75, EX_TEMPFAIL, is the one to "
-                "use; 0 is a pass and 1 any red check), so nothing parks"
-            )
-        elif key in ("deadline", "retry"):
-            warnings.append(
-                f"park.{key} must be whole minutes from {low} to {high}, so "
-                f"{DEFAULTS['park'][key]} runs"
-            )
-        else:
-            warnings.append(f"unknown key park.{key}")
-    return out, warnings
 
 
 def _ui(root: Path) -> tuple[dict, list[str]]:
@@ -1913,7 +1881,7 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
     }
     # A park the run left (222 R11): reported, with whether it is past its deadline, so the skill
     # clears an expired one after the yes; written by nothing here.
-    out["parked"] = park_now(root, folder, cfg, _clock()) if purpose == "build" else None
+    out["parked"] = parking.park_now(root, folder, cfg, _clock()) if purpose == "build" else None
     if purpose == "build" and stage == "test" and tier in (1, 2):
         # An escalated change, sent back: reported here, written only by `restart`, after the yes.
         restart, why = restart_state(folder)
@@ -4654,12 +4622,12 @@ def gate_slot(root: Path, jobs: int, change: str) -> Iterator[tuple[int | None, 
             os.close(fd)
 
 
-# The machine's share each host command and agent session is given (237): `SDLC_CPUS`, the usable
-# cores divided by the base branch's `gate_jobs`, so `gate_jobs` checks at once, each running one
-# worker per core it is given, fill the machine once rather than `gate_jobs` times. A host's check
-# may read it (`pytest -n "${SDLC_CPUS:-auto}"`) or ignore it. Set by the script over any value
-# already in the environment. `sdlc.py`'s hand gate keeps copies, pinned by
-# `tests/test_hand_gate.py`.
+# The machine's share the check, the build and each agent session are given (237), by
+# `child_env()`: `SDLC_CPUS`, the usable cores divided by the base branch's `gate_jobs`, so
+# `gate_jobs` checks at once, each running one worker per core it is given, fill the machine once
+# rather than `gate_jobs` times. A host's check may read it (`pytest -n "${SDLC_CPUS:-auto}"`) or
+# ignore it. Set by the script over any value already in the environment. `sdlc.py`'s hand gate
+# keeps copies, pinned by `tests/test_hand_gate.py`.
 SDLC_CPUS = "SDLC_CPUS"
 
 
@@ -4764,9 +4732,19 @@ def memory_pressure() -> bool | None:
     return None
 
 
-def share_env(jobs: int) -> dict[str, str]:
-    """This environment with `SDLC_CPUS` set to the share of `jobs`."""
-    return {**os.environ, SDLC_CPUS: str(cpu_share(jobs))}
+def child_env(jobs: int | None = None) -> dict[str, str]:
+    """The environment for every host command and agent session the factory starts (293): the
+    check and the build, the worktree setup, the UI server, the screenshot command and `claude`.
+    This one without the loops' markers (`AUTOPILOT_RUN_ENV`, `landing.TRAIN_RUN_ENV`), even when
+    they are set here, so no host command or agent, nor anything it runs, is ever one of a loop's
+    own children (216 R2); with `jobs`, `SDLC_CPUS` set to its share over any value already set
+    (237 R3), and without, `SDLC_CPUS` as this process has it. `take_markers()` still guards what
+    this doesn't reach: git and its hooks, and `sdlc.py`."""
+    markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV)
+    env = {k: v for k, v in os.environ.items() if k not in markers}
+    if jobs is not None:
+        env[SDLC_CPUS] = str(cpu_share(jobs))
+    return env
 
 
 def _run_check(root: Path, command: str, capture: bool, jobs: int) -> subprocess.CompletedProcess:
@@ -4774,23 +4752,24 @@ def _run_check(root: Path, command: str, capture: bool, jobs: int) -> subprocess
     `jobs` in `SDLC_CPUS`: the one place this script runs a host's command, for `gate` (`capture`,
     its output into the record) and `check` (its output straight through to the caller); and
     `[commands] build` the same way for `gate --land --build`, once at a landing train's tip.
-    Raises what `subprocess.run` raises."""
-    env = share_env(jobs)
+    Its environment is `child_env(jobs)`. Raises what `subprocess.run` raises."""
     if capture:
         return subprocess.run(
             _sh(command), cwd=root, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT, env=env,
+            stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT, env=child_env(jobs),
         )  # fmt: skip
     return subprocess.run(
-        _sh(command), cwd=root, stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT, env=env
-    )
+        _sh(command), cwd=root, stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
+        env=child_env(jobs),
+    )  # fmt: skip
 
 
 # A change parked on a host resource (222): `runs/parked.md`, written only by `gate` (vouched
 # first, as a gate record is), on a build round's busy answer or a slot wait past `SLOT_WAIT`, and
 # removed by the next attempt that isn't busy, by `verdicts --record` once it is stale, and by
 # `park --clear` once past its deadline. Key lines, then `- NOTE:` lines, as `runs/stopped.md`;
-# `sdlc`'s `factory_records.py` keeps copies of these and of `read_park()`, pinned by tests.
+# `sdlc`'s `factory_records.py` keeps copies of these and of `parking.read_park()`, pinned by tests.
+# The park's rules are `parking.py`'s docstring.
 PARKED = Path("runs") / "parked.md"
 PARKED_RE = re.compile(r"^PARKED: (gate)\s*$")
 RESOURCE_RE = re.compile(r"^RESOURCE: (.+?)\s*$")
@@ -4819,142 +4798,12 @@ def _clock() -> datetime:
     return datetime.now(UTC).replace(microsecond=0)
 
 
-def _pause(seconds: float) -> None:
-    """Sleep `seconds`: `park --wait`'s one pause, which the tests stand in for."""
-    time.sleep(max(0.0, seconds))
-
-
 def _stamp_time(stamp: str) -> datetime:
     return datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=UTC)
 
 
 def _stamp_of(when: datetime) -> str:
     return when.strftime(STAMP_FORMAT)
-
-
-def busy_of(code: int | None, output: str, cfg: dict, root: Path | None = None) -> dict | None:
-    """The host's busy answer (R1, R3): None unless the base branch's `[park] exit` is set and
-    the command exited with exactly it; else its `resource`, `holder` (each `unknown` when not
-    given) and `until` (None when not given), each the last line of its kind, made to one line
-    with every C0 and C1 control character dropped (it reaches a terminal, 229), marked
-    (`_placeholders()` given `root`, which ends in `_defused()`; else `_defused()`) and cut to
-    `BUSY_CUT` characters: marked first, so a cut never leaves half a path unmarked."""
-    want = (cfg.get("park") or {}).get("exit")
-    if want is None or code != want:
-        return None
-    found = {m.group(1).lower(): m.group(2) for m in BUSY_RE.finditer(output or "")}
-
-    def clean(value: str) -> str:
-        value = CONTROL_RE.sub("", " ".join(value.split()))
-        return (_placeholders(value, root) if root else _defused(value))[:BUSY_CUT]
-
-    out = {key: clean(found.get(key, "")) for key in ("resource", "holder", "until")}
-    out["resource"] = out["resource"] or "unknown"
-    out["holder"] = out["holder"] or "unknown"
-    out["until"] = out["until"] or None
-    return out
-
-
-def _until(text: str | None, now: datetime) -> datetime | None:
-    """A host's `UNTIL` as a time: a UTC stamp, or whole minutes from `now`; None for anything
-    else."""
-    if not text:
-        return None
-    if UNTIL_RE.match(text):
-        return _stamp_time(text)
-    if text.isdigit() and len(text) <= 6:
-        return now + timedelta(minutes=int(text))
-    return None
-
-
-def park_fields(
-    old: dict | None, busy: dict, cfg: dict, now: datetime, step: str, rnd: int
-) -> tuple[dict, list[str]]:
-    """The park a busy answer leaves (R4), and its notes: the first for a (step, round) starts
-    now and ends `[park] deadline` minutes on; a later one (`old`, the same step and round) keeps
-    both, its deadline cut to the base branch's, and counts the attempt. `RETRY` is the host's
-    `UNTIL`, or `[park] retry` minutes on, never under a minute from now nor past the deadline."""
-    park = cfg["park"]
-    same = bool(old) and old["step"] == step and old["round"] == rnd
-    since = _stamp_time(old["since"]) if same else now
-    cap = since + timedelta(minutes=park["deadline"])
-    deadline = min(_stamp_time(old["deadline"]), cap) if same else cap
-    notes = []
-    until = _until(busy.get("until"), now)
-    if busy.get("until") and until is None:
-        notes.append(
-            f"SDLC-BUSY-UNTIL {busy['until']!r} didn't read as a UTC time or whole minutes, so "
-            f"the retry is [park] retry's {park['retry']} minutes"
-        )
-    retry = until or now + timedelta(minutes=park["retry"])
-    retry = min(max(retry, now + timedelta(minutes=1)), deadline)
-    fields = {
-        "step": step, "round": rnd, "resource": busy["resource"], "holder": busy["holder"],
-        "since": _stamp_of(since), "retry": _stamp_of(retry), "deadline": _stamp_of(deadline),
-        "attempts": old["attempts"] + 1 if same else 1,
-    }  # fmt: skip
-    return fields, notes
-
-
-def park_text(fields: dict, notes: list[str]) -> str:
-    """`runs/parked.md`'s text: its key lines in order, then a `- NOTE:` line each."""
-    lines = [
-        f"PARKED: {fields['step']}", f"ROUND: {fields['round']}",
-        f"RESOURCE: {fields['resource']}", f"HOLDER: {fields['holder']}",
-        f"SINCE: {fields['since']}", f"RETRY: {fields['retry']}",
-        f"DEADLINE: {fields['deadline']}", f"ATTEMPTS: {fields['attempts']}",
-    ]  # fmt: skip
-    lines += [""] + [f"- NOTE: {' '.join(n.split())}" for n in notes] if notes else []
-    return "\n".join(lines) + "\n"
-
-
-def read_park(text: str) -> dict | None:
-    """`runs/parked.md`'s fields, or None when it doesn't open with `PARKED:` or lacks any key
-    line: `step`, `round`, `resource`, `holder`, `since`, `retry`, `deadline` (stamps, as text),
-    `attempts` and its `notes`."""
-    lines = text.splitlines()
-    step = PARKED_RE.match(lines[0]) if lines else None
-    if not step:
-        return None
-
-    def field(regex: re.Pattern) -> str | None:
-        found = [m.group(1) for m in map(regex.match, lines) if m]
-        return found[0] if found else None
-
-    keys = {"round": ROUND_RE, "resource": RESOURCE_RE, "holder": HOLDER_RE, "since": SINCE_RE,
-            "retry": RETRY_RE, "deadline": DEADLINE_RE, "attempts": ATTEMPTS_RE}  # fmt: skip
-    out = {key: field(regex) for key, regex in keys.items()}
-    if not all(out.values()):
-        return None
-    out.update(step=step.group(1), round=int(out["round"]), attempts=int(out["attempts"]))
-    out["notes"] = [m.group(1) for m in map(NOTE_RE.match, lines) if m]
-    return out
-
-
-def capped_park(park: dict, cfg: dict) -> dict:
-    """`park` with its deadline cut to `SINCE` plus the base branch's `[park] deadline`, whatever
-    the file says (R8), and its retry to that deadline."""
-    cap = _stamp_time(park["since"]) + timedelta(minutes=cfg["park"]["deadline"])
-    deadline = min(_stamp_time(park["deadline"]), cap)
-    retry = min(_stamp_time(park["retry"]), deadline)
-    return {**park, "deadline": _stamp_of(deadline), "retry": _stamp_of(retry)}
-
-
-def park_now(root: Path, folder: Path, cfg: dict, now: datetime) -> dict | None:
-    """The change's park as it stands, for `start` and `park`: its fields with the deadline cut
-    to the base branch's (`capped_park()`), whether it is `expired` at `now`, and whether the
-    records ledger `vouched` for it; None without a record or for one that won't read."""
-    path = folder / PARKED
-    try:
-        park = read_park(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
-        return None
-    if park is None:
-        return None
-    park = capped_park(park, cfg)
-    park["expired"] = now >= _stamp_time(park["deadline"])
-    park["vouched"] = vouched(root, folder, path)
-    return park
 
 
 def cmd_check(root: Path, ident: str) -> int:
@@ -4996,9 +4845,11 @@ def cmd_check(root: Path, ident: str) -> int:
         sys.stdout.write(done.stdout or "")
         sys.stdout.flush()
         sys.stderr.write(done.stderr or "")
-        busy = busy_of(done.returncode, (done.stdout or "") + (done.stderr or ""), cfg, root)
+        busy = parking.busy_of(
+            done.returncode, (done.stdout or "") + (done.stderr or ""), cfg, root
+        )
         if busy:
-            print(f"{folder.name}: {busy_line(busy)}", file=sys.stderr, flush=True)
+            print(f"{folder.name}: {parking.busy_line(busy)}", file=sys.stderr, flush=True)
     return done.returncode
 
 
@@ -5009,40 +4860,6 @@ def cmd_check(root: Path, ident: str) -> int:
 )
 def cli_check(root: Path, args) -> int:
     return cmd_check(root, args.id)
-
-
-def busy_line(busy: dict) -> str:
-    """One line for a busy answer: what is held, by whom, and until when the host said."""
-    return f"busy: {busy['resource']} held by {busy['holder']} until {busy['until'] or 'unknown'}"
-
-
-def _gate_busy(root: Path, folder: Path, n: int, busy: dict, cfg: dict, land: bool) -> int:
-    """A gate the host answered busy with the tree as it found it, or that waited past
-    `SLOT_WAIT` for a slot: no attempt is written. A landing's gate gives a `problem` naming what
-    is held, which stops a train rather than ejecting (R13); a build round's parks the change in
-    `runs/parked.md`, vouched before it is written, keeping the deadline of a park already on
-    this round (R2, R4). Exit 1 always."""
-    out = {"change": folder.name, "round": n, "verdict": "BUSY", "busy": busy}
-    if land:
-        out["problem"] = f"the landing's gate was answered {busy_line(busy)}: run it again then"
-        return emit(out, 1)
-    path = folder / PARKED
-    old = None
-    if path.is_file() and vouched(root, folder, path):
-        old = read_park(path.read_text(encoding="utf-8"))
-    fields, notes = park_fields(old, busy, cfg, _clock(), "gate", n)
-    text = park_text(fields, notes)
-    try:
-        _vouch(root, folder, path, text)
-    except OSError as e:
-        why = f"couldn't vouch for {PARKED.as_posix()}, so wrote nothing: {e}"
-        return emit({**out, "refusals": [why]}, 1)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
-    print(f"{folder.name}: {busy_line(busy)}: parked until {fields['retry']}, deadline "
-          f"{fields['deadline']}", file=sys.stderr, flush=True)  # fmt: skip
-    out.update(parked=fields | {"notes": notes}, to=path.relative_to(root).as_posix())
-    return emit(out, 1)
 
 
 def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) -> int:
@@ -5113,12 +4930,12 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
         before = after = {}
         busy = dict(MEMORY_BUSY if isinstance(e, MemoryWaitExpired) else SLOT_BUSY)
     else:
-        busy = busy_of(code, output, cfg, root)
+        busy = parking.busy_of(code, output, cfg, root)
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
     # Busy only with the tree as the check found it: a check that edited the change and answered
     # busy is a failed attempt, or the next attempt's snapshot would take the edit in unseen.
     if busy and not changed:
-        return _gate_busy(root, folder, n, busy, cfg, land)
+        return parking._gate_busy(root, folder, n, busy, cfg, land)
     verdict = "PASS" if code == 0 and not changed else "FAIL"
     # Checked again after the slot wait and the run, before the earlier record is read: one
     # rewritten by hand meanwhile would be vouched along with this attempt.
@@ -5174,48 +4991,6 @@ def cli_gate(root: Path, args) -> int:
 PARK_POLL = 5
 
 
-def cmd_park(root: Path, ident: str, wait: bool = False, clear: bool = False) -> int:
-    """A parked change's two moves (222 R10). `--wait` reads `runs/parked.md` every `PARK_POLL`
-    seconds until its `RETRY`, its deadline (cut to the base branch's, and to that many minutes
-    from now, so a record can't hold it longer) or the record is gone, whichever comes first;
-    writes nothing, and prints the reading `verdicts` gives then. `--clear` removes a park past
-    its deadline, after a rerun's yes, and refuses one that isn't: a park clears itself at its
-    next attempt. A record the ledger never vouched for is no park, so it goes whatever it says."""
-    folder, refusal = find_change(root, ident)
-    if refusal:
-        return emit({"refusals": [refusal]}, 1)
-    cfg = load_config(root)[0]
-    path = folder / PARKED
-    if clear:
-        out = {"change": folder.name, "cleared": False}
-        if not path.is_file():
-            return emit(out)
-        park = park_now(root, folder, cfg, _clock())
-        if park is None:
-            why = f"{PARKED.as_posix()} won't read: remove it by hand, then rerun"
-            return emit({**out, "refusals": [why]}, 1)
-        if park["vouched"] and not park["expired"]:
-            why = (f"parked on {park['resource']} until {park['deadline']}: it clears itself at "
-                   "its next attempt, or once past its deadline")  # fmt: skip
-            return emit({**out, "parked": park, "refusals": [why]}, 1)
-        path.unlink()
-        return emit({**out, "cleared": True, "parked": park})
-    bound = _clock() + timedelta(minutes=cfg["park"]["deadline"])
-    while True:
-        now = _clock()
-        park = park_now(root, folder, cfg, now)
-        if park is None or not park["vouched"]:
-            break
-        until = min(_stamp_time(park["retry"]), _stamp_time(park["deadline"]), bound)
-        if now >= until:
-            break
-        _pause(min(PARK_POLL, (until - now).total_seconds()))
-    out, refusal = run_state.loop_state(root, ident, None, _clock())
-    if refusal:
-        return emit({"refusals": [refusal]}, 1)
-    return emit(out)
-
-
 @command(
     "park",
     "wait out a parked change's retry, or clear a park past its deadline",
@@ -5227,7 +5002,7 @@ def cmd_park(root: Path, ident: str, wait: bool = False, clear: bool = False) ->
     ),
 )
 def cli_park(root: Path, args) -> int:
-    return cmd_park(root, args.id, args.wait, args.clear)
+    return parking.cmd_park(root, args.id, args.wait, args.clear)
 
 
 def set_stage(text: str, stage: str, today: str) -> tuple[str, list[str]]:
@@ -6134,17 +5909,6 @@ def _stream(stdout: str) -> tuple[list[str], list[dict]]:
     return replies, results
 
 
-def agent_env(root: Path) -> dict[str, str]:
-    """The environment an agent session in `root` runs in: this one without the loops' markers
-    (`AUTOPILOT_RUN_ENV`, `landing.TRAIN_RUN_ENV`), so no agent, and nothing it runs, is ever one
-    of a loop's own children: `--by autopilot` and a train's in-loop steps stay the loops' alone
-    (216 R2), whatever a session runs with its `Bash`; and with `SDLC_CPUS`, the share of the base
-    branch's `gate_jobs` (237 R3), so a builder's own runs leave room for the gates beside it."""
-    markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV)
-    env = share_env(load_config(root)[0]["gate_jobs"])
-    return {k: v for k, v in env.items() if k not in markers}
-
-
 def _claude(
     argv: list[str], cwd: Path
 ) -> tuple[int, list[str], str | None, dict | None, list[dict] | None]:
@@ -6152,11 +5916,15 @@ def _claude(
     what went wrong, its figures (`_figures()`), a failed session's included, and the Bash calls
     it ran (`session_calls()`, None with no stream). A session fails on a non-zero exit, no
     `result` event, an error on the last one, or no reply with any text, and then returns no
-    reply. Text mode in UTF-8 whatever the locale, no shell, nothing read from stdin."""
+    reply. Text mode in UTF-8 whatever the locale, no shell, nothing read from stdin. Its
+    environment is `child_env()` with the share of the base branch's `gate_jobs`, so a builder's
+    own runs leave room for the gates beside it, and `--by autopilot` and a train's in-loop steps
+    stay the loops' alone, whatever a session runs with its `Bash`."""
     try:
         done = subprocess.run(
             argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=AGENT_TIMEOUT, env=agent_env(cwd),
+            stdin=subprocess.DEVNULL, timeout=AGENT_TIMEOUT,
+            env=child_env(load_config(cwd)[0]["gate_jobs"]),
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return 124, [], f"the agent ran past {AGENT_TIMEOUT // 60} minutes", None, None
@@ -7295,58 +7063,12 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
     return emit(out)
 
 
-def _waits(change: dict, names: list[str]) -> bool:
-    """Whether a ready change depends on another of `names` that hasn't shipped yet."""
-    others = [n for n in names if n != change["change"]]
-    return any(names_change(n, d) for d in change["depends_on"] for n in others)
-
-
-def cmd_ready(root: Path) -> int:
-    """The changes ready to land: each open worktree's change at `stage: test` with a decision,
-    its `depends_on:`, what its agent runs cost (`run_cost()`), and the other ready changes its
-    diff shares a path with, ordered so a change comes after what it depends on. Read-only:
-    `/sdlc-factory:land` lands them as a batch, in this order, and the person ships by hand, from
-    its own worktree, only a change land refuses."""
-    return emit({"ready": [{k: v for k, v in r.items() if k != "paths"} for r in ready(root)]})
-
-
 @command(
     "ready",
     "the changes ready to land, in the order to land them",
 )
 def cli_ready(root: Path, args) -> int:
-    return cmd_ready(root)
-
-
-def ready(root: Path) -> list[dict]:
-    """`cmd_ready`'s list, each change with its changed `paths` too."""
-    base = _base(root)
-    ready = []
-    for path, branch in worktrees(root):
-        folder = path / work_rel(path) / branch
-        if not DIR_RE.match(branch) or not (folder / "intent.md").is_file():
-            continue
-        meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
-        decision, _ = read_decision(folder)
-        # `shipped` with its worktree still open: a landing stopped after its commit, to finish.
-        if meta.get("stage") not in ("test", "shipped") or decision is None:
-            continue
-        ready.append({
-            "change": branch, "worktree": str(path), "decision": decision,
-            "depends_on": re.findall(r"\d{3,}", meta.get("depends_on", "")),
-            "cost": run_cost(folder),
-            "paths": set(_changed_paths(path, base)) if base else set(),
-        })  # fmt: skip
-    for r in ready:
-        r["overlaps"] = sorted(o["change"] for o in ready if o is not r and r["paths"] & o["paths"])
-    order, left = [], sorted(ready, key=lambda r: r["change"])
-    while left:
-        names = [o["change"] for o in left]
-        free = [r for r in left if not _waits(r, names)]
-        pick = free[0] if free else left[0]  # a cycle: by id, and the overlaps say why
-        order.append(pick)
-        left.remove(pick)
-    return order
+    return parking.cmd_ready(root)
 
 
 # ---------------------------------------------------------------- landing, through sdlc's own code
@@ -8851,7 +8573,7 @@ def _run_setup(main: Path, command: str, tree: Path) -> dict:
     try:
         done = subprocess.run(
             _sh(filled), cwd=main, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=SETUP_TIMEOUT,
+            stdin=subprocess.DEVNULL, timeout=SETUP_TIMEOUT, env=child_env(),
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return {"command": command, "exit": None, "output": f"timed out after {SETUP_TIMEOUT}s"}
@@ -9212,7 +8934,7 @@ def _serve(
         try:
             proc = subprocess.Popen(
                 _sh(record["serve"]), cwd=root, stdin=subprocess.DEVNULL, stdout=sink,
-                stderr=subprocess.STDOUT, **group,
+                stderr=subprocess.STDOUT, env=child_env(), **group,
             )  # fmt: skip
         except OSError as e:
             record["problem"] = f"the dev server couldn't be started: {e}"
@@ -9266,6 +8988,7 @@ def shots(root: Path, folder: Path, label: str, ui: dict, role: str) -> tuple[li
                     done = subprocess.run(
                         _sh(command), cwd=root, capture_output=True, encoding="utf-8",
                         errors="replace", stdin=subprocess.DEVNULL, timeout=SHOT_TIMEOUT,
+                        env=child_env(),
                     )  # fmt: skip
                     code, tail = done.returncode, (done.stderr or done.stdout or "").strip()[-500:]
                 except subprocess.TimeoutExpired:
@@ -9489,6 +9212,23 @@ def _load_run_state():
 
 
 run_state = _load_run_state()
+
+
+def _load_parking():
+    """`parking.py`, beside this file: the park (the host's busy answer, `runs/parked.md`, `park`)
+    and the readiness list (`ready`), its docstring their rules, kept apart so a change to them
+    needn't reopen this whole file. Loaded by path, never imported, and bound to a live view of
+    this module's globals as `factory`."""
+    spec = importlib.util.spec_from_file_location(
+        "factory_parking", Path(__file__).resolve().parent / "parking.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.factory = _Names(globals())
+    return mod
+
+
+parking = _load_parking()
 
 
 def _load_autopilot():

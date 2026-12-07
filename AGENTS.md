@@ -375,7 +375,10 @@ session changed `decisions.md` or `spec.md`, a stop (`session_edits()`), and the
 and directed round records (`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the
 clock only for a park (`now`, which its caller may give): a host's check exiting the base branch's
 `[park] exit` parks the change on the resource it names until a retry,
-with a deadline from the base branch alone, past which it stops; `STEPS` and the factory README's
+with a deadline from the base branch alone, past which it stops, by the rules
+`plugins/factory/scripts/parking.py`'s docstring states, loaded and bound as `landing.py` is, with
+`ready`'s list; every host command and agent session the factory starts gets its environment
+from `child_env()`, which leaves out the loops' markers; `STEPS` and the factory README's
 table bound every step. A builder report and a behaviour check end with `## Evidence`, citing
 the commands their claims rest on, which `evidence_problems()` alone judges against the record
 `agent` writes from the session's own stream (`build/*.evidence.md`, vouched), never the reply's

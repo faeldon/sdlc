@@ -1160,14 +1160,16 @@ def test_a_restarted_change_is_not_ready(tmp_path, capsys) -> None:
     """R11: only the current decision.md makes a change ready; an archive never does."""
     root = _change(tmp_path, 2, "test")
     folder = _escalated(root)
-    assert [r["change"] for r in _run(capsys, factory.cmd_ready, root)[1]["ready"]] == [NAME]
+    assert [r["change"] for r in _run(capsys, factory.parking.cmd_ready, root)[1]["ready"]] == [
+        NAME
+    ]
     _restart(root, capsys)
-    assert _run(capsys, factory.cmd_ready, root)[1]["ready"] == []
+    assert _run(capsys, factory.parking.cmd_ready, root)[1]["ready"] == []
     assert factory.read_decision(folder) == (None, None)
     _round(root, 4)
     (folder / "decision.md").write_text("DECISION: READY\n\nDone now.\n", encoding="utf-8")
     _run(capsys, factory.cmd_stage, root, "008", "test")
-    ready = _run(capsys, factory.cmd_ready, root)[1]["ready"]
+    ready = _run(capsys, factory.parking.cmd_ready, root)[1]["ready"]
     assert [(r["change"], r["decision"]) for r in ready] == [(NAME, "READY")]
 
 

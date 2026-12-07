@@ -304,7 +304,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     # `land-check` prints each change's kinds beside its signals.
     monkeypatch.setattr(L, "_preflight", lambda folder, tree: (pre, ""))
     monkeypatch.setattr(
-        factory,
+        factory.parking,
         "ready",
         lambda root: [{"change": NAME, "worktree": str(root), "decision": "READY", "overlaps": []}],
     )
@@ -1430,7 +1430,7 @@ def test_a_held_ready_change_is_handed_back_at_stage_test(tmp_path, capsys, monk
     name, mine, folder = _only(root)
     assert mine["place"] == "held" and "touches guarded paths" in mine["why"]
     assert _stage_of(folder) == "test"
-    assert [r["change"] for r in factory.ready(root)] == [name]
+    assert [r["change"] for r in factory.parking.ready(root)] == [name]
     assert not steps.ran("train", "--begin") and not out["landed"]
     # The landing sees the hold: a signal, so its WAIT never approves itself (`land.auto`).
     code, got, _ = _quiet(factory.landing.cmd_land_check, root, [])
@@ -1463,7 +1463,7 @@ def test_a_held_change_whose_run_is_not_done_stays_at_build(tmp_path, capsys, mo
     name, mine, folder = _only(root)
     assert mine["place"] == "held" and _stage_of(folder) == "build"
     assert not [a for _, a in steps.ran("stage") if a[2] == "test"]
-    assert factory.ready(root) == []
+    assert factory.parking.ready(root) == []
 
 
 def test_the_run_s_end_hands_back_a_held_change_it_missed(tmp_path, capsys, monkeypatch) -> None:
@@ -1602,10 +1602,10 @@ MARKERS = (factory.AUTOPILOT_RUN_ENV, factory.landing.TRAIN_RUN_ENV)
 
 @pytest.mark.portable
 @pytest.mark.parametrize("given", [True, False], ids=["both-set", "neither-set"])
-def test_take_markers_moves_both_markers_out_of_the_env(tmp_path, monkeypatch, given) -> None:
+def test_take_markers_moves_both_markers_out_of_the_env(monkeypatch, given) -> None:
     """228 R3: `take_markers()`, `main()`'s first step, moves each loop's marker out of
     `os.environ` into `LOOP_MARKERS`, where `loop_marker()` and `loop_env()` still find it and
-    `agent_env()` never does; with neither set it changes nothing."""
+    `child_env()` never does; with neither set it changes nothing."""
     monkeypatch.setattr(factory, "LOOP_MARKERS", {})
     for name in MARKERS:
         if given:
@@ -1622,7 +1622,27 @@ def test_take_markers_moves_both_markers_out_of_the_env(tmp_path, monkeypatch, g
     for name in MARKERS:
         assert factory.loop_marker(name) == f"{name}-value"
         assert factory.loop_env()[name] == f"{name}-value"
-        assert name not in factory.agent_env(tmp_path)
+        assert name not in factory.child_env() and name not in factory.child_env(2)
+
+
+@pytest.mark.portable
+def test_child_env_drops_the_markers_and_sets_the_share(monkeypatch) -> None:
+    """293 R8: `child_env()` starts from `os.environ`, drops both loops' markers even while they
+    are set there, sets `SDLC_CPUS` to the share of `jobs` over any value already set, and with no
+    `jobs` leaves `SDLC_CPUS` as this process has it."""
+    for name in MARKERS:
+        monkeypatch.setenv(name, f"{name}-value")
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    monkeypatch.setenv("SDLC_SOMETHING_ELSE", "kept")
+    monkeypatch.setattr(factory.os, "process_cpu_count", lambda: 18, raising=False)
+    shared, plain = factory.child_env(2), factory.child_env()
+    for env in (shared, plain):
+        assert not [n for n in MARKERS if n in env], env
+        assert env["SDLC_SOMETHING_ELSE"] == "kept"
+    assert (shared["SDLC_CPUS"], plain["SDLC_CPUS"]) == ("9", "77")
+    assert all(n in factory.os.environ for n in MARKERS), "it never edits this environment"
+    monkeypatch.delenv("SDLC_CPUS")
+    assert "SDLC_CPUS" not in factory.child_env()
 
 
 @pytest.mark.portable
@@ -1634,7 +1654,7 @@ def test_an_agent_session_gets_the_share(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(factory.os, "process_cpu_count", lambda: 18, raising=False)
     monkeypatch.setenv("SDLC_CPUS", "77")
     monkeypatch.setenv(factory.landing.TRAIN_RUN_ENV, "held")
-    env = factory.agent_env(root)
+    env = factory.child_env(factory.load_config(root)[0]["gate_jobs"])
     assert env["SDLC_CPUS"] == "9" and factory.landing.TRAIN_RUN_ENV not in env
     real, seen = factory.subprocess.run, []
 

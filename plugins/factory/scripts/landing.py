@@ -947,7 +947,7 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
     cfg, warnings = factory.load_config(root)
     picked = [
         r
-        for r in factory.ready(root)
+        for r in factory.parking.ready(root)
         if not idents or any(factory.names_change(r["change"], i) for i in idents)
     ]
     batch, left_out, over = [], [], []
@@ -2450,7 +2450,9 @@ def _train_begin(
             {"refusals": ["no base branch: set [git] base in .sdlc/config.toml"]}, 1
         )
     picked = [
-        r for r in factory.ready(main) if any(factory.names_change(r["change"], i) for i in idents)
+        r
+        for r in factory.parking.ready(main)
+        if any(factory.names_change(r["change"], i) for i in idents)
     ]
     unmatched = [i for i in idents if not any(factory.names_change(r["change"], i) for r in picked)]
     if unmatched:

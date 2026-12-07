@@ -3528,7 +3528,7 @@ def _parked_at(root: Path, deadline: str, since: str = PARK_SINCE) -> Path:
     fields = {"step": "gate", "round": 1, "resource": "staging db", "holder": "219-other",
               "since": since, "retry": "2998-12-31T23:35:00Z",
               "deadline": deadline, "attempts": 2}  # fmt: skip
-    _write(folder / factory.PARKED, factory.park_text(fields, []))
+    _write(folder / factory.PARKED, factory.parking.park_text(fields, []))
     return folder
 
 
@@ -3553,7 +3553,7 @@ def test_a_parked_card_sits_at_the_gate_and_moves_to_needs_you_past_its_deadline
     assert re.search(r'\bparked: "[^"]+"', words), words
     past = "2020-01-01T01:00:00Z"
     _write(repo / ".sdlc" / "work" / "016-draft-tags" / factory.PARKED,
-           factory.park_text({**card["parked"], "deadline": past}, []))  # fmt: skip
+           factory.parking.park_text({**card["parked"], "deadline": past}, []))  # fmt: skip
     card = _cards(repo)["016-draft-tags"]
     assert card["column"] == "needs-you"
     assert "parked past its deadline: free staging db" in card["needs"], card["needs"]
@@ -3584,8 +3584,8 @@ def test_status_shows_a_parked_change_under_building(repo, monkeypatch, capsys) 
     assert "016" in building and f"⏸ {held};\n" in building and f"  {when}\n" in building, building
     folder = repo / ".sdlc" / "work" / "016-draft-tags"
     park = sdlc.factory_records.park(folder, 60)
-    _write(folder / factory.PARKED, factory.park_text({**park, "deadline": "2020-01-01T01:00:00Z"},
-                                                      []))  # fmt: skip
+    _write(folder / factory.PARKED,
+           factory.parking.park_text({**park, "deadline": "2020-01-01T01:00:00Z"}, []))  # fmt: skip
     out, _ = _status(repo, monkeypatch, capsys)
     assert "016" in "\n".join(_sections(out)["Needs you"])
     assert "016" not in "\n".join(_sections(out)["Building"])

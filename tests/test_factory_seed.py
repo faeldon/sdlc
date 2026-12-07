@@ -1084,6 +1084,17 @@ def test_a_failed_worktree_setup_is_reported_not_a_stop(tmp_path, capsys, monkey
     assert not folder.exists()
 
 
+def test_setup_sees_no_marker_and_no_share(tmp_path, monkeypatch) -> None:
+    """293 R10: the worktree setup runs with no loop's marker, even one set in this process's
+    environment, and with no `SDLC_CPUS` of the script's."""
+    monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, "held")
+    monkeypatch.delenv("SDLC_CPUS", raising=False)
+    name = factory.AUTOPILOT_RUN_ENV
+    command = f'printf "%s %s" "${{{name}-unset}}" "${{SDLC_CPUS-unset}}"'
+    out = factory._run_setup(tmp_path, command, tmp_path)
+    assert (out["exit"], out["output"]) == (0, "unset unset"), out
+
+
 @needs_uv
 def test_open_seed_refuses_under_autopilot(tmp_path, capsys, monkeypatch) -> None:
     """285 R11: under a live autopilot run `open-seed` refuses and runs nothing."""
