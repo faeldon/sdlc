@@ -528,3 +528,20 @@ pre-existing: plugins/factory/scripts/factory.py:4298: `_placeholders()`, given 
 
 Severity: low
 Paths: plugins/factory/scripts/factory.py
+
+## [2026-12-07-30] [idea] Offer a hold only when an open change's overlap is more than a shared file
+
+`start`'s `waits_on` proposes a hold (`edits <paths>`) whenever an open change's diff touches any file
+the intent or spec names: one shared file is enough, whatever the open change does there and however
+the file is named. On 2026-12-07 most holds came from it, and several overlaps were trivial: 299 was
+proposed for a hold on 300 because its intent names `evidence.py` as an entry for the heat
+indicator's file list, and again on 301 for a different part of `run_state.py`; 300 on 295 for one
+agent file 295 only rewrapped. A landing train already absorbs a small overlap (the resolver, then
+every reviewer at the run's depth reads the result), so a hold costs more wall-clock than it saves.
+Weigh the overlap before offering a hold: whether the open change's diff touches the functions or
+sections the spec or intent names (not just the file), whether the file is only mentioned (a list
+entry, a doc reference), how many paths are shared and whether they are sensitive. Offer `yes`
+first with the overlap noted when it is small, and `yes, hold until …` first only when the same
+code is in play; a `depends_on:` wait stays a hold as today.
+Theme: factory
+Raised by the person, 2026-12-07.
