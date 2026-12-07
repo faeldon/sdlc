@@ -129,13 +129,6 @@ See .sdlc/work/200-tests-pruned-again/notes.md in its commit.
 Raised 2026-11-20.
 Theme: landing
 
-## [2026-11-20-56] [idea] Surface key scan follows calls only, to separate always-read keys from branch-read keys
-
-Left undone by 204-scorecard-reads-true, carried forward when it landed: The scan's reach could follow only calls, not every mention of a name, if the surface's key share should separate keys a command reads on every run from keys it reads on one branch.
-See .sdlc/work/204-scorecard-reads-true/notes.md in its commit.
-Raised 2026-11-20.
-Theme: retro
-
 ## [2026-11-21-24] [idea] Let ugrep's `-O EXT` pass the read-only grep check while BSD's `-O` stays refused
 
 Left undone by 212-landing-gaps, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:816: `GREP_FOLLOWS` refuses `-O` (BSD's follow-links flag) for every grep, so ugrep's harmless `-O EXT` (search by file extension) is refused too. This is overly strict, not a hole.
@@ -168,13 +161,6 @@ See .sdlc/work/216-autopilot/notes.md in its commit.
 Raised 2026-11-21.
 Theme: autonomy
 
-## [2026-11-21-49] [idea] Retro overturn rate for autopilot's calls
-
-Left undone by 216-autopilot, carried forward when it landed: The retrospective's overturn rate for autopilot's calls (the spec's question 6) is left for a later seed, as the intent's resolution says.
-See .sdlc/work/216-autopilot/notes.md in its commit.
-Raised 2026-11-21.
-Theme: autonomy
-
 ## [2026-11-22-26] [idea] Gate slots go by priority, landings first, then by who waited longest
 
 Gate slots go by priority, then by who waited longest: a waiting gate leaves a ticket (change,
@@ -197,12 +183,6 @@ Raised 2026-11-22.
 A change the landing review kept is pointed back to the factory, not to ship by hand: its ejection reason (landing.py:3220) and the land skill's resume and report steps say "rerun /sdlc-factory:land NNN and answer yes, with a fix", offering the kept CHANGE lines from verified.md as the fix's words; "ship it by hand" stays only for what the factory can't land (excluded, a second conflict, an unvouched record). Seen on 233: a two-sentence docs gap was sent to ship by hand.
 Theme: factory
 Raised 2026-11-22.
-
-## [2026-11-22-41] [idea] Retro reads a bug a change fixed as shipped, not vanished
-
-A milestone's `Groups:` line can name a `[bug]`, and the change that fixes it removes it from the register with an `Sdlc-Fixes:` trailer on its `Close` commit. `retro`'s `direction.milestones` still reads that entry as `vanished`. 2026-11-20-27 under M20 is the case: 198 fixed it (`Sdlc-Fixes: 2026-11-20-27` on 74436ab). The Value insight then recommended filing it again. A seed in `Groups:` should be `shipped` when a `Close` commit's `Sdlc-Fixes:` names it, as it is when an `idea:` line does.
-Theme: retro
-Raised by the retrospective of 2026-11-22.
 
 ## [2026-11-22-43] [idea] A READY change doesn't wait on its acceptance checks
 
@@ -247,13 +227,6 @@ Look at each again in one change, whose review decides.
 Theme: tests
 Priority: high
 Raised by the retrospective of 2026-11-22.
-
-## [2026-12-04-4] [idea] Record a hash of spec.md at the end of /sdlc:spec so hand-written specs get drift figures
-
-Left undone by 240-spec-failure-metrics, carried forward when it landed: A spec written with `/sdlc:spec` still has no drift: recording a hash of `spec.md` when design ends would give it one (the intent's resolved question names it as a possible follow-up).
-See .sdlc/work/240-spec-failure-metrics/notes.md in its commit.
-Raised 2026-12-04.
-Theme: retro
 
 ## [2026-12-07-6] [idea] Read why this window's escapes got through the review
 

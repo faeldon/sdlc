@@ -1,6 +1,0 @@
-# Decisions
-
-- [x] D1 (code round 1, default): Should a spec written with `/sdlc:spec` and then built by the factory get drift from its `spec_hash:`? Assuming no for this change: it ships as the Design says, and the gap stays an open item in `notes.md`. → decided: fall back whenever `spec_counts()` has no writer
-  - OPTION: as built — it follows the Design ("only when `spec_counts()` returns None, so a factory run is untouched"). A hand spec built by the factory has a `decision.md`, so its marked hash is never read.
-  - OPTION: fall back whenever `spec_counts()` has no writer — in `closing._spec_trailer()` and `retro.spec_view()`, merge `hand_spec_counts()`'s `draft` into the counts. This is a small edit that meets the intent's "a hand-written spec gets the same drift figure", and keeps the run's escalation and restart fields. It departs from the Design's sentence and needs one more test.
-  - WHY: the spec disagrees with itself. R8 opens with "no spec-writer draft … and a `spec_hash:` line", which covers this case. Its parenthetical and the Design narrow that to `spec_counts()` returning None, and the builder followed the narrower rule. If you choose the second option, the `hand` sentences in `docs/REFERENCE.md` and `metrics.py` become true as written; today they overstate what a factory-built hand spec gets.
