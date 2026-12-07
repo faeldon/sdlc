@@ -52,8 +52,9 @@ remains; one never run still fails.
 
 No record, no judgement (280). A reply with no record the script can trust (none there, one it
 didn't write, or one whose latest run couldn't be written, which `agent` notes in
-`runs/unrecorded`, `UNRECORDED`) is never judged on its own lines: its evidence is one problem
-naming the record.
+`runs/unrecorded`, `UNRECORDED`, vouched in the records ledger, and a note it doesn't vouch for a
+stop for every reply, 298) is never judged on its own lines: its evidence is one problem naming
+the record.
 
 The refusals' words (`EVIDENCE_NO_SECTION`, `CITED_NEVER_RAN` and their kin) live here once;
 `factory.py`'s `mend_causes()` reads them back as each mend's cause (290).
@@ -66,6 +67,7 @@ one implementation there. The mend, its prompts and its causes stay in `factory.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
@@ -96,7 +98,9 @@ RUNS_THE_CHANGE = ("behaviour",)
 EVIDENCE_ROLES = ("builder", "resolver", *RUNS_THE_CHANGE)
 # Each reply whose session's run the record couldn't be given, with why, one `<reply>: <why>` line
 # from the change's folder, the latest run's outcome alone: a run written drops its reply's line
-# (`_note_unrecorded()`). Its run's calls are in no record, so the reply is a stop (280).
+# (`_note_unrecorded()`). Its run's calls are in no record, so the reply is a stop (280). Each
+# version is vouched in the records ledger, and a note it doesn't vouch for is a stop of its own
+# (`unrecorded()`); `factory.py` watches it through each builder and resolver session (298 R4, R6).
 UNRECORDED = Path("runs") / "unrecorded"
 EVIDENCE_TAIL = 20
 EVIDENCE_WIDTH = 240
@@ -192,31 +196,56 @@ def _record_evidence(
 def _note_unrecorded(root: Path, folder: Path, target: Path, why: str | None) -> None:
     """`UNRECORDED` with the reply at `target`'s line dropped, and, when `why` is given, its line
     for this run added, through `_own_folder()` and `_placeholders()`: an OSError's why names a
-    path. A note that can't be written is left: a reply with no record is a stop without it."""
+    path. Each version is vouched in the records ledger before it is written, and written
+    unvouched when the ledger can't take it, since an unvouched note is a stop and silence isn't
+    (298 R4). A note there that the ledger doesn't vouch for stays unvouched when rewritten, so
+    the stop it is survives another reply's run, but for one whose every line was this reply's
+    own (its vouch failed): this run's outcome replaces all of it. A note that can't be written
+    is left: a reply with no record is a stop without it."""
     path = folder / UNRECORDED
     rel = target.relative_to(folder).as_posix()
     try:
-        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-        lines = [line for line in lines if not line.startswith(f"{rel}: ")]
+        old = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        lines = [line for line in old if not line.startswith(f"{rel}: ")]
+        trusted = (
+            not path.exists() or factory.vouched(root, folder, path) or (bool(old) and not lines)
+        )
         if why is not None:
             said = factory._own_folder(f"{rel}: {' '.join(why.split())}", folder.name)
             lines.append(factory._placeholders(said, root))
         if lines or path.is_file():
+            text = "".join(f"{line}\n" for line in lines)
+            if trusted:
+                with contextlib.suppress(OSError):
+                    factory._vouch(root, folder, path, text)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
+            path.write_text(text, encoding="utf-8", newline="\n")
     except (OSError, UnicodeDecodeError):
         pass
 
 
-def unrecorded(folder: Path, reply: Path) -> str | None:
-    """Why the latest run of the reply at `reply` has no record (`UNRECORDED`), or None."""
+# Why a reply stops when `UNRECORDED` is there and the records ledger doesn't vouch for it.
+UNRECORDED_FORGED = (
+    f"{UNRECORDED.as_posix()} isn't a record the script wrote: remove it, then rerun"
+)
+
+
+def unrecorded(root: Path, folder: Path, reply: Path) -> str | None:
+    """Why the latest run of the reply at `reply` has no record (`UNRECORDED`), or None. A note
+    the records ledger doesn't vouch for is a stop for every reply: the reply's own line when it
+    has one, else `UNRECORDED_FORGED`, so a line deleted by hand never reads as no failed write
+    (298 R4). A vouched note reads as it is."""
     path, rel = folder / UNRECORDED, reply.relative_to(folder).as_posix()
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-    except (OSError, UnicodeDecodeError):
+    if not path.exists():
         return None
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        lines = []
     found = [line.removeprefix(f"{rel}: ") for line in lines if line.startswith(f"{rel}: ")]
-    return found[-1] if found else None
+    if found:
+        return found[-1]
+    return None if factory.vouched(root, folder, path) else UNRECORDED_FORGED
 
 
 def evidence_record(folder: Path, target: Path) -> Path | None:
@@ -606,7 +635,7 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     text = reply.read_text(encoding="utf-8")
     record = evidence_record(folder, reply)
     unchecked = "no command it cites can be checked"
-    if (why := unrecorded(folder, reply)) is not None:
+    if (why := unrecorded(root, folder, reply)) is not None:
         return [f"{where}: its session's {EVIDENCE_NO_RECORD} wasn't written ({why}): {unchecked}"]
     named = f", {record.relative_to(folder).as_posix()}" if record else ""
     if record is None or not record.is_file():

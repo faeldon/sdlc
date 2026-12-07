@@ -4259,13 +4259,14 @@ def read_gate_file(path: Path) -> dict | None:
 
 
 # The records ledger: one JSON line for each version of a gate, build or accept record the script
-# wrote (`_vouch()`), in the git common dir beside the train's state and the gate slots, outside
-# every worktree, so an agent editing the change's folder can't vouch for a record it wrote
-# itself. A record is read as a verdict only while `vouched()`. Lines are never rewritten: a
-# `train --eject`'s `reset --keep` back to an older version still reads. `sdlc.py gate` appends
-# the hand gate's line through core's copies (`factory_records.ledger_line()`), pinned to these by
-# `tests/test_records_ledger.py`. It guards against a write in a worktree, never one into the git
-# common dir itself.
+# wrote, and of the lists a landing reads as one, `build/land-<k>.untracked` and
+# `runs/unrecorded` (`_vouch()`, 298 R3, R4), in the git common dir beside the train's state and
+# the gate slots, outside every worktree, so an agent editing the change's folder can't vouch for
+# a record it wrote itself. A record is read as a verdict only while `vouched()`. Lines are never
+# rewritten: a `train --eject`'s `reset --keep` back to an older version still reads. `sdlc.py
+# gate` appends the hand gate's line through core's copies (`factory_records.ledger_line()`),
+# pinned to these by `tests/test_records_ledger.py`. It guards against a write in a worktree,
+# never one into the git common dir itself.
 RECORDS_LEDGER = "sdlc-factory-records.jsonl"
 RECORDS_LOCK = "sdlc-factory-records.lock"
 RECORDS_LOCK_WAIT = 30.0
@@ -4281,6 +4282,8 @@ RECORD_GLOBS = (
     "build/round-*.directed.md",
     "runs/parked.md",
     "runs/edited.md",
+    "build/land-*.untracked",
+    "runs/unrecorded",
 )
 
 
@@ -4360,9 +4363,11 @@ def vouched_text(root: Path, folder: Path, record: str, text: str) -> bool:
 EDITS_ROLES = ("builder", "resolver")
 # The record of an agent's edit to a file that is the person's or the script's alone (276).
 EDITED = Path("runs") / "edited.md"
-# The files no agent may change in its own session: the person's answers, the approved spec, and
-# the record of an edit to either, so a later session can't clear a stop by removing it.
-WATCHED = ("decisions.md", "spec.md", EDITED.as_posix())
+# The files no agent may change in its own session: the person's answers, the approved spec, the
+# record of an edit to either, so a later session can't clear a stop by removing it, and the note
+# of a reply whose evidence record couldn't be written, so a session can't put back a version the
+# ledger vouched before its latest line (`evidence.UNRECORDED`, 298 R6).
+WATCHED = ("decisions.md", "spec.md", EDITED.as_posix(), "runs/unrecorded")
 
 
 def watched_texts(folder: Path) -> dict[str, bytes | None]:

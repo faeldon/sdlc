@@ -138,6 +138,29 @@ def test_a_session_cannot_clear_the_stop(tmp_path, capsys, monkeypatch):
 
 
 @pytest.mark.portable
+def test_a_builder_that_deletes_an_unrecorded_line_is_stopped(tmp_path, capsys, monkeypatch):
+    """298 R6: `runs/unrecorded` is watched: a builder session that deletes the line the script
+    wrote there (here a stand-in with no stream, whose run the script notes) stops the run, and
+    the note as it was is kept beside it to restore from."""
+    root = _change(tmp_path)
+    folder = _folder(root)
+    note = folder / factory.evidence.UNRECORDED
+    _session(monkeypatch)
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 0
+    was = note.read_text(encoding="utf-8")
+    assert was.startswith("build/round-1.md: "), was
+    (folder / "build" / "round-1.md").unlink()
+    edit = lambda: note.write_text("", encoding="utf-8")  # noqa: E731
+    _session(monkeypatch, edit)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 1 and "runs/unrecorded" in out["problem"], out
+    assert factory.evidence.UNRECORDED.as_posix() in factory.WATCHED
+    [copy] = (folder / "runs").glob("unrecorded.*.before")
+    assert copy.read_text(encoding="utf-8") == was
+    assert "EDITED: runs/unrecorded" in (folder / factory.EDITED).read_text(encoding="utf-8")
+
+
+@pytest.mark.portable
 def test_a_landing_stops_on_an_agent_s_edit(tmp_path, capsys):
     """`land-verdicts` reads the record too: a landing round with an edit stops."""
     root = _change(tmp_path)

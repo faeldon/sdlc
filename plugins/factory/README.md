@@ -550,9 +550,17 @@ round.
                                 record is, removed by the next attempt that isn't busy
   runs/held.md                  HELD: the changes a hold waits on, then SINCE: when; written
                                 by hold, read by status and the board at plan or design
-  runs/edited.md                EDITED: decisions.md or spec.md, then BY: the role, task and
-                                session, WAS: its hash before and COPY: the copy of it as it was,
-                                runs/<name>.<session>.before, offered only while it still holds
+  build/land-<n>.untracked      the untracked paths outside the folder as a fix at landing
+                                opened round land-<n>, so the fix's own new files are told from
+                                strays; read only while the records ledger vouches for it
+  runs/unrecorded               <reply>: <why> for each reply whose session's evidence record
+                                couldn't be written, its stop; read only while the records
+                                ledger vouches for it, and one it doesn't is a stop for every
+                                reply
+  runs/edited.md                EDITED: decisions.md, spec.md or runs/unrecorded, then BY: the
+                                role, task and session, WAS: its hash before and COPY: the copy
+                                of it as it was, runs/<name>.<session>.before, offered only while
+                                it still holds
                                 WAS: a builder or resolver session changed a file that is yours
                                 or the script's alone, and the run stops until you restore it and
                                 remove the record; vouched as a gate record is. The files are

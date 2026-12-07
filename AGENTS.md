@@ -372,7 +372,8 @@ and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `
 `new`, `status --json` and `config` beside `fresh`, `upgrade` and the landing.
 `verdicts` decides from the rounds alone and reads no state file but `runs/mended`, the vouched
 `runs/parked.md`, the vouched `runs/edited.md`, which `agent` writes when a builder or resolver
-session changed `decisions.md` or `spec.md`, a stop (`session_edits()`), and the vouched answered
+session changed `decisions.md`, `spec.md` or `runs/unrecorded`, a stop (`session_edits()`), and the
+vouched answered
 and directed round records (`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the
 clock only for a park (`now`, which its caller may give): a host's check exiting the base branch's
 `[park] exit` parks the change on the resource it names until a retry,

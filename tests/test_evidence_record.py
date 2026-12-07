@@ -421,6 +421,73 @@ def test_a_failed_record_files_the_reply_and_is_named(tmp_path, capsys, monkeypa
     assert len(found) == 1 and "wasn't written (the session gave no stream" in found[0], found
 
 
+def test_an_unrecorded_note_with_a_line_deleted_is_a_stop(tmp_path, capsys, monkeypatch) -> None:
+    """298 R4 (2026-12-05-5): `runs/unrecorded` is vouched in the records ledger; a note the
+    ledger doesn't vouch for, here run 2's line deleted by hand, is a stop for the reply, never
+    read as "no failed write", so the reply is never judged on run 1's record."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    reply = folder / "build" / "round-1.md"
+    note = folder / factory.evidence.UNRECORDED
+    _session(monkeypatch, CITES, _stream(("./check.sh", "ok", False)))
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 0
+    assert factory.evidence.evidence_problems(root, folder, reply, "builder") == []
+    reply.unlink()
+    _session(monkeypatch, CITES, None)
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 0
+    assert factory.vouched(root, folder, note), "the script's note is vouched"
+    note.write_text("", encoding="utf-8", newline="\n")  # run 2's line deleted by hand
+    found = factory.evidence.evidence_problems(root, folder, reply, "builder")
+    assert len(found) == 1 and "runs/unrecorded isn't a record the script wrote" in found[0], found
+    assert "runs/unrecorded" in factory.RECORD_GLOBS
+    assert "runs/unrecorded" in factory.landing.forged_records(root, folder)
+
+
+def test_a_tampered_note_stays_a_stop_after_another_replys_run(tmp_path) -> None:
+    """298 R4 (round 1's review): a note the ledger doesn't vouch for is never vouched again by
+    the script's next rewrite of it for another reply, so the stop it is survives that run; a
+    note whose only lines were the recorded reply's own is vouched again, as before."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    note = folder / factory.evidence.UNRECORDED
+    first, second = folder / "build" / "round-1.md", folder / "build" / "round-2.md"
+    for reply in (first, second):
+        reply.parent.mkdir(parents=True, exist_ok=True)
+        reply.write_text(CITES, encoding="utf-8")
+    calls = [{"command": "./check.sh", "exit": 0, "why": None, "output": "ok"}]
+    factory.evidence._record_evidence(root, folder, first, "s-1", "build", None)
+    assert factory.vouched(root, folder, note)
+    note.write_text("", encoding="utf-8", newline="\n")  # round-1's line deleted by hand
+    factory.evidence._record_evidence(root, folder, second, "s-2", "build", calls)
+    assert not factory.vouched(root, folder, note), "a tampered note is never vouched again"
+    assert factory.evidence.unrecorded(root, folder, first) == factory.evidence.UNRECORDED_FORGED
+    found = factory.evidence.evidence_problems(root, folder, first, "builder")
+    assert len(found) == 1 and "isn't a record the script wrote" in found[0], found
+    # Only the reply's own line, unvouched (a failed vouch): its next recorded run clears it.
+    note.write_text("build/round-2.md: no evidence record: locked\n", encoding="utf-8")
+    factory.evidence._record_evidence(root, folder, second, "s-3", "build", calls)
+    assert note.read_text(encoding="utf-8") == "" and factory.vouched(root, folder, note)
+
+
+def test_a_note_the_script_rewrote_is_still_read(tmp_path, capsys, monkeypatch) -> None:
+    """298 R5: a note the script wrote, then rewrote when a later run's record was written, stays
+    vouched and reads as it does today: no line, judged on the record; a line, its stop."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    reply = folder / "build" / "round-1.md"
+    note = folder / factory.evidence.UNRECORDED
+    _session(monkeypatch, CITES, None)
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 0
+    found = factory.evidence.evidence_problems(root, folder, reply, "builder")
+    assert len(found) == 1 and "wasn't written (the session gave no stream" in found[0], found
+    reply.unlink()
+    _session(monkeypatch, CITES, _stream(("./check.sh", "ok", False)))
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 0
+    assert note.read_text(encoding="utf-8") == "" and factory.vouched(root, folder, note)
+    assert factory.evidence.evidence_problems(root, folder, reply, "builder") == []
+    assert factory.landing.forged_records(root, folder) == []
+
+
 @pytest.mark.portable
 def test_a_reply_that_owes_no_evidence_has_no_record() -> None:
     """R4: only the builder, the resolver and a role that runs the change get a record."""

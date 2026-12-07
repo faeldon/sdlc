@@ -2486,6 +2486,66 @@ def test_a_recover_item_the_script_cant_read_is_quoted(tmp_path, capsys) -> None
     assert said == "decision.md proposes no How to recover for deploy/f.sh: ship it by hand", said
 
 
+@needs_uv
+def test_a_recover_line_in_backticks_counts_as_written(tmp_path, capsys) -> None:
+    """298 R1 (2026-12-07-16): a `- RECOVER:` line in one pair of backticks, either shape
+    `WRAPPED_RE` takes, reads as the bare line; `land-check` keeps the change, and the commit's
+    `How to recover:` holds the item without the wrapping backticks."""
+    root = _repo(tmp_path)
+    _config(root, '[review]\nirreversible = ["deploy/"]\n')
+    tree = _ready(root, "deployed", "deployed's one")
+    folder = _folder(tree)
+    (tree / "deploy").mkdir()
+    (tree / "deploy" / "run.sh").write_text("echo hi\n", encoding="utf-8")
+    decision = (folder / "decision.md").read_text(encoding="utf-8")
+    bare = "- RECOVER: deploy/: fix forward: run the old script"
+    for line in (f"`{bare}`", "- `RECOVER: deploy/: fix forward: run the old script`"):
+        (folder / "decision.md").write_text(f"{decision}{line}\n", encoding="utf-8")
+        assert factory.landing.read_recover(folder) == (
+            [("deploy/", "fix forward: run the old script")],
+            [],
+        ), line
+        code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+        assert [c["change"] for c in batch["batch"]] == [tree.name], batch
+        assert batch["batch"][0]["recover"] == ["deploy/: fix forward: run the old script"]
+        message = factory.landing.land_message(tree, folder, "person", False)
+        assert "How to recover:\n- deploy/: fix forward: run the old script\n" in message
+
+
+def test_a_wrapped_recover_line_ends_the_item_above_and_is_quoted_as_written(tmp_path) -> None:
+    """298 R2: a wrapped `- RECOVER:` line under an item ends it, as a bare one does, and one that
+    still doesn't read is quoted as the approver wrote it, backticks included."""
+    folder = tmp_path / "001-wrapped"
+    folder.mkdir()
+    (folder / "decision.md").write_text(
+        "DECISION: READY\n\n"
+        "- RECOVER: deploy/: as the admin:\n"
+        "  1. Open the console.\n"
+        "  `- RECOVER: db/: fix forward: drop it`\n"
+        "`- RECOVER: secrets/`\n",
+        encoding="utf-8",
+    )
+    items, unread = factory.landing.read_recover(folder)
+    assert items == [
+        ("deploy/", "as the admin:\n  1. Open the console."),
+        ("db/", "fix forward: drop it"),
+    ], items
+    assert unread == ["`- RECOVER: secrets/`"], unread
+
+
+@pytest.mark.portable
+def test_a_recover_subject_with_too_many_brace_paths_is_none() -> None:
+    """298 R9 (2026-12-04-7): a subject's brace lists are expanded only up to
+    `RECOVER_PATHS_MAX` paths; past it the subject is None, never a million-path list."""
+    L = factory.landing
+    assert L.RECOVER_PATHS_MAX == 256
+    assert len(L.recover_subjects("a" + "{x,y}" * 8) or []) == 256
+    assert L.recover_subjects("a" + "{x,y}" * 9) is None
+    assert L.recover_subjects("a" + "{x,y}" * 20) is None
+    # Counted across the subject's pieces: 128 and 256 paths are 384.
+    assert L.recover_subjects("a" + "{x,y}" * 7 + ", b" + "{x,y}" * 8) is None
+
+
 PRE = "pre-existing: README.md:2: the second line says two, and nothing reads it"
 BUG = f"- UNDONE: {PRE} → bug: med: README.md, docs/a.md: The second line is never read\n"
 
@@ -3821,6 +3881,97 @@ def test_a_fix_amends_the_builders_new_files_and_refuses_a_stray(
     assert _git(tree, "show", "HEAD:new.txt") == "the builder's own"
     assert _git(tree, "status", "--porcelain") == ""
     assert _git(tree, "rev-list", "--count", "main..HEAD") == "1", "one commit"
+
+
+@needs_uv
+def test_a_fix_reads_an_untracked_list_it_didnt_write_as_none(tmp_path, capsys) -> None:
+    """298 R3 (2026-12-04-36): `--ask` vouches its untracked list before writing it, and
+    `--commit` reads a list the ledger doesn't vouch for as none: with `stray.txt` dropped from
+    it, every untracked file outside the folder is a stray, named, and nothing is amended."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "listed", "listed's one")
+    folder = _folder(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    (tree / "stray.txt").write_text("a gate run's leftover\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
+    assert (code, out["round"]) == (0, 1), out
+    listed = folder / "build" / "land-1.untracked"
+    assert factory.vouched(tree, folder, listed), "vouched before it is written"
+    (tree / "README.md").write_text("listed's one\nTWO\nthree\n", encoding="utf-8")
+    (tree / "new.txt").write_text("the builder's own\n", encoding="utf-8")
+    listed.write_text("", encoding="utf-8", newline="\n")  # stray.txt dropped from the list
+    head = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
+    assert code == 1, out
+    said = " ".join(out["refusals"])
+    assert "stray.txt" in said and "new.txt" in said, out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+    assert "build/land-*.untracked" in factory.RECORD_GLOBS
+
+
+@needs_uv
+def test_a_fix_list_that_cant_be_vouched_is_never_written(tmp_path, capsys, monkeypatch) -> None:
+    """298 R3: when the records ledger can't take `--ask`'s untracked list, the ask still opens
+    its round and writes no list, and `--commit` refuses every untracked file outside the folder
+    as a stray."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "unlisted", "unlisted's one")
+    folder = _folder(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    (tree / "stray.txt").write_text("a gate run's leftover\n", encoding="utf-8")
+
+    def refuse(*args, **kwargs):
+        raise OSError("the ledger is locked")
+
+    monkeypatch.setattr(factory, "_vouch", refuse)
+    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
+    assert (code, out["round"]) == (0, 1), out
+    assert not (folder / "build" / "land-1.untracked").exists(), "never written unvouched"
+    monkeypatch.undo()
+    (tree / "README.md").write_text("unlisted's one\nTWO\nthree\n", encoding="utf-8")
+    head = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
+    assert code == 1 and "stray.txt" in " ".join(out["refusals"]), out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+
+
+@needs_uv
+def test_conflict_markers_outside_a_train_keep_their_words(tmp_path, capsys) -> None:
+    """298 R8: outside a train, `resolve --continue`'s conflict-marker refusal still names
+    `sdlc.py resolve <n> --continue` and `--abort`, never the train's eject."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "alone", "alone's one")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    (root / "README.md").write_text("main's one\ntwo\nthree\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "main edits the first line")
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "001", False, onto="main")
+    assert out["state"] == "conflict" and "README.md" in out["conflicted"], out
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "001", True)
+    assert code == 1 and "conflict markers left" in out["refusals"][0], out
+    step = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text(encoding="utf-8"))
+    plain = step["problems"][0]
+    assert "sdlc.py resolve 001 --continue" in plain and "--abort" in plain, plain
+    assert "eject" not in plain and "factory.py resolve" not in plain, plain
+
+
+def test_ship_args_and_the_fix_share_one_untracked_list(tmp_path) -> None:
+    """298 R7 (2026-12-04-37): `_ship_args()` takes its untracked list from
+    `_untracked_outside()`, which names the change's folder by its resolved path, so a worktree
+    reached through a symlink still leaves the folder's own files out."""
+    import inspect
+
+    source = inspect.getsource(factory.landing._ship_args)
+    assert "_untracked_outside(" in source and '"??"' not in source, source
+    real = tmp_path / "real"
+    (real / ".sdlc" / "work" / "001-x").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    entries = [("??", ".sdlc/work/001-x/notes.md"), ("??", "new.txt"), (" M", "README.md")]
+    found = factory.landing._untracked_outside(entries, link / ".sdlc" / "work" / "001-x", real)
+    assert found == ["new.txt"], found
 
 
 @needs_uv

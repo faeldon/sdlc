@@ -339,13 +339,16 @@ def read_recover(folder: Path) -> tuple[list[tuple[str, str]], list[str]]:
     another `- RECOVER:` or `- UNDONE:` line never one of them): those lines follow the first
     line's way back, each on its own line, dedented and indented two spaces, so a numbered list of
     steps is shown and committed whole. An item with no way back on its line or under it doesn't
-    read. Read by the landing's `recover`, its preview and the commit's `How to recover:`."""
+    read. A line in one pair of backticks reads as the bare one, as an `- ESCALATED:` line does
+    (`factory.unwrapped()`), and is quoted as written when it doesn't read (298 R1, R2). Read by
+    the landing's `recover`, its preview and the commit's `How to recover:`."""
     path = folder / "decision.md"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     items, unread, i = [], [], 0
     while i < len(lines):
         line, i = lines[i], i + 1
-        if not RECOVER_START.match(line):
+        bare = factory.unwrapped(line)
+        if not RECOVER_START.match(bare):
             continue
         indent, under, j = len(line) - len(line.lstrip()), [], i
         while j < len(lines):
@@ -353,13 +356,15 @@ def read_recover(folder: Path) -> tuple[list[tuple[str, str]], list[str]]:
             if not nxt.strip():
                 j += 1
                 continue
-            if len(nxt) - len(nxt.lstrip()) <= indent or RECOVER_START.match(nxt):
+            if len(nxt) - len(nxt.lstrip()) <= indent or RECOVER_START.match(
+                factory.unwrapped(nxt)
+            ):
                 break
             if factory.UNDONE_RE.match(nxt):
                 break
             under.append(nxt.rstrip())
             i = j = j + 1
-        m = factory.RECOVER_RE.match(line)
+        m = factory.RECOVER_RE.match(bare)
         first = (m.group(2) or "") if m else ""
         if not m or not (first or under):
             unread.append(line.strip())
@@ -409,11 +414,17 @@ def severity_words(worktree: Path) -> tuple[list[str] | None, str]:
     return (words, "") if isinstance(words, list) else (None, said)
 
 
+# The most paths one `- RECOVER:` subject's brace lists may name (298 R9, nit 2026-12-04-7):
+# past it the subject covers nothing, before a long chain of `{a,b}` is expanded.
+RECOVER_PATHS_MAX = 256
+
+
 def recover_subjects(subject: str) -> list[str] | None:
     """The paths and patterns a `- RECOVER:` item's subject names: split on the commas outside
     `{…}` and `(…)`, each piece's trailing `(…)` note dropped and its backticks stripped, and a
-    `{a,b}` brace list expanded to each path it names. None when a bracket doesn't balance, so
-    the subject covers nothing and the refusal quotes it (`covering_none()`)."""
+    `{a,b}` brace list expanded to each path it names. None when a bracket doesn't balance, or
+    the brace lists would name more than `RECOVER_PATHS_MAX` paths, so the subject covers nothing
+    and the refusal quotes it (`covering_none()`)."""
     pieces, depth, start = [], 0, 0
     for i, ch in enumerate(subject):
         depth += 1 if ch in "{(" else -1 if ch in "})" else 0
@@ -441,6 +452,8 @@ def recover_subjects(subject: str) -> list[str] | None:
                 out.append(p)
             else:
                 todo += [p[: m.start()] + alt + p[m.end() :] for alt in m.group(1).split(",")]
+            if len(out) + len(todo) > RECOVER_PATHS_MAX:
+                return None
     return out
 
 
@@ -1185,7 +1198,10 @@ def read_only_command(text: str, checkout: Path) -> str | None:
             ):
                 return f"`{word}` makes grep follow symlinks, which can lead out of the checkout"
             if program == "grep" and (name in GREP_REFUSED_LONG or word.startswith("---")):
-                return f"`{word}` makes ugrep run a program, write a file or read options from one"
+                return (
+                    f"`{word}` makes grep (ugrep) run a program, write a file or read options "
+                    f"from one"
+                )
             values = [word]
             if word.startswith("-"):
                 values = [word.partition("=")[2]] if "=" in word else []
@@ -1652,9 +1668,7 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
     entries = _status_entries(root)
     if entries is None:
         return [], "git status failed in the change's worktree", STATUS_FAILED
-    own = (f"{folder.resolve().relative_to(root.resolve()).as_posix()}/",)
-    state = {f".sdlc/{name}" for name in STATE_FILES}
-    found = [p for xy, p in entries if xy == "??" and not p.startswith(own) and p not in state]
+    found = _untracked_outside(entries, folder, root)
     if not found:
         return [], None, None
     snap = factory.read_snapshot(folder, factory.build_round(folder))
@@ -1749,15 +1763,13 @@ def _dirty(root: Path) -> list[str] | None:
 UNMERGED = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
 
 
-def _stray(root: Path, records: list[str]) -> list[str] | None:
+def _stray(records: list[str], entries: list[tuple[str, str]]) -> list[str]:
     """The paths a resolution changed in its worktree outside its conflicted files and the
-    change's landing `records` (root-relative POSIX paths), from one `_status_entries()` listing:
+    change's landing `records` (root-relative POSIX paths), from `entries`, the one
+    `_status_entries()` listing `--continue` reads (298 R12):
     an entry that isn't unmerged whose worktree column isn't blank, or an untracked one (`??`). A
     staged path (worktree column blank) is never judged here: `--continue` holds each to
-    `REBASE_HEAD`'s own paths (`_replayed()`, `_staged()`). None when git fails."""
-    entries = _status_entries(root)
-    if entries is None:
-        return None
+    `REBASE_HEAD`'s own paths (`_replayed()`, `_staged()`)."""
     allowed = {*records, *(path for xy, path in entries if xy in UNMERGED)}
     return [
         path for xy, path in entries
@@ -1802,10 +1814,11 @@ def _staged(root: Path) -> list[str] | None:
 SED_BACKUPS = ("-E", "-e", ".bak")
 
 
-def _sed_backups(root: Path, stray: list[str], files: list[str]) -> list[str]:
-    """The `stray` paths that are an in-place sed's backup of one of `files`: untracked, named as
-    the file with a `SED_BACKUPS` suffix."""
-    untracked = {p for xy, p in _status_entries(root) or [] if xy == "??"}
+def _sed_backups(stray: list[str], files: list[str], entries: list[tuple[str, str]]) -> list[str]:
+    """The `stray` paths that are an in-place sed's backup of one of `files`: untracked in
+    `entries` (`_status_entries()`, read once by `--continue`), named as the file with a
+    `SED_BACKUPS` suffix."""
+    untracked = {p for xy, p in entries if xy == "??"}
     named = {f"{f}{suffix}" for f in files for suffix in SED_BACKUPS}
     return [p for p in stray if p in untracked and p in named]
 
@@ -2024,9 +2037,10 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     land-fix`) and then every reviewer at the run's depth. `commit`: amend what the builder
     changed outside the folder (`fixed`) into the change's commit through `_amend_record()`, so
     the new `HEAD` is gated again before its review: every tracked path, and each untracked one
-    `--ask` didn't list in `build/land-<round>.untracked` (`_untracked_outside()`, written once).
-    An untracked path it listed, or any with no list, is a stray, not the builder's: refused,
-    named, nothing amended (252). With nothing changed, it goes on only when the
+    `--ask` didn't list in `build/land-<round>.untracked` (`_untracked_outside()`, written once,
+    vouched first, read only while the records ledger vouches for it, 298 R3). An untracked path
+    it listed, or any with no vouched list, is a stray, not the builder's: refused, named, nothing
+    amended (252). With nothing changed, it goes on only when the
     builder's report answers `FIX: ALREADY MADE` with its evidence (`_not_already_made()`), and
     amends nothing (`already_made`): the ask file stays, so the fix is still a signal (181)."""
     folder, refusal = factory.find_change(root, ident)
@@ -2046,7 +2060,12 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
         fixed = [p for xy, p in entries if xy != "??" and not p.startswith(rel)]
         new = _untracked_outside(entries, folder, root)
         before = _fix_untracked_path(folder, n)
-        listed = set(before.read_text(encoding="utf-8").splitlines()) if before.is_file() else None
+        # A list the ledger doesn't vouch for is none: every untracked file is a stray (298 R3).
+        listed = (
+            set(before.read_text(encoding="utf-8").splitlines())
+            if before.is_file() and factory.vouched(root, folder, before)
+            else None
+        )
         if strays := [p for p in new if listed is None or p in listed]:
             why = "untracked outside the change's folder, not written by the fix: " + ", ".join(
                 strays
@@ -2087,10 +2106,16 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(words + "\n", encoding="utf-8", newline="\n")
     # What was untracked before the builder ran, so `--commit` tells its new files from strays;
-    # never rewritten, so a rerun after the builder ran doesn't count its files as strays.
+    # never rewritten, so a rerun after the builder ran doesn't count its files as strays. Its
+    # ledger line goes first: a list the ledger can't vouch for is never written (298 R3).
     if not (listed := _fix_untracked_path(folder, k)).is_file():
         found = "".join(f"{p}\n" for p in _untracked_outside(entries, folder, root))
-        listed.write_text(found, encoding="utf-8", newline="\n")
+        try:
+            factory._vouch(root, folder, listed, found)
+        except OSError:
+            pass  # no list: `--commit` reads every untracked file outside as a stray
+        else:
+            listed.write_text(found, encoding="utf-8", newline="\n")
     _train_fix(root, folder, opened=k)
     return factory.emit({**out, "round": k, "ask": path.relative_to(root).as_posix()})
 
@@ -2104,8 +2129,9 @@ def _fix_untracked_path(folder: Path, n: int) -> Path:
 def _untracked_outside(entries: list[tuple[str, str]], folder: Path, root: Path) -> list[str]:
     """The untracked paths in `_status_entries()`'s `entries` for worktree `root` outside change
     `folder` and `STATE_FILES`: the files a fix at landing must tell apart, the builder's own new
-    ones from strays (252)."""
-    own = folder.relative_to(root).as_posix() + "/"
+    ones from strays (252), and what `_ship_args()` weighs at the landing (298 R7). The folder is
+    named by its resolved path, so a worktree reached through a symlink still leaves it out."""
+    own = folder.resolve().relative_to(root.resolve()).as_posix() + "/"
     state = {f".sdlc/{name}" for name in STATE_FILES}
     return [p for xy, p in entries if xy == "??" and not p.startswith(own) and p not in state]
 
@@ -3400,15 +3426,21 @@ LAND_RESOLUTION = Path("runs") / "land-resolution"
 REPLAYED = "replayed"
 
 
+# A symlink's mode in git's index: a replay never writes over a path that is one (298 R11).
+SYMLINK_MODE = "120000"
+
+
 def _conflict_stages(root: Path) -> dict[str, list[str]]:
-    """Each conflicted path's stage-2 and stage-3 blob ids (`-` for a side that isn't there),
-    from `git ls-files -u -z`, read once as the rebase stops."""
+    """Each conflicted path's `[ours, theirs, ours_mode, theirs_mode]`: its stage-2 and stage-3
+    blob ids, then their modes (`-` for a side that isn't there), from `git ls-files -u -z`, read
+    once as the rebase stops (298 R11)."""
     found: dict[str, list[str]] = {}
     for row in (factory._git(root, "ls-files", "-u", "-z") or "").split("\0"):
         meta, tab, path = row.partition("\t")
         parts = meta.split()
         if tab and len(parts) == 3 and parts[2] in ("2", "3"):
-            found.setdefault(path, ["-", "-"])[int(parts[2]) - 2] = parts[1]
+            entry = found.setdefault(path, ["-", "-", "-", "-"])
+            entry[int(parts[2]) - 2], entry[int(parts[2])] = parts[1], parts[0]
     return found
 
 
@@ -3417,7 +3449,8 @@ def _write_resolution(root: Path, folder: Path, n: int, kept: dict[str, list[str
     written into the object store (`hash-object -w`) so a later stack can replay it. Its ledger
     line goes first; a record the ledger can't vouch for is never written."""
     lines = [f"land-{n}"]
-    for path, (ours, theirs) in kept.items():
+    for path, ids in kept.items():
+        ours, theirs = ids[:2]
         there = (root / path).is_file()
         blob = factory._git(root, "hash-object", "-w", "--", path) if there else None
         lines.append(f"{ours} {theirs} {blob or '-'} {path}")
@@ -3437,7 +3470,9 @@ def _replay(root: Path, folder: Path, mine: dict) -> bool:
     the rebase just stopped on, as bytes, nothing staged, only when every condition holds: the
     record is vouched, names exactly the paths `mine["conflict"]` holds with the same stage-2 and
     stage-3 ids, every path has both sides (no modify/delete), and every result blob is still in
-    the object store. Else nothing is written: True when it was replayed (289 R6)."""
+    the object store; and no path is a symlink, on either side (`SYMLINK_MODE`) or in the
+    worktree, nor kept with no modes, as a train state from before 298 is (R11). Else nothing is
+    written: True when it was replayed (289 R6)."""
     kept, pre = mine.get("conflict") or {}, mine.get("pre")
     if not kept or not pre:
         return False
@@ -3452,11 +3487,14 @@ def _replay(root: Path, folder: Path, mine: dict) -> bool:
     results: dict[str, str] = {}
     for line in text.splitlines()[1:]:
         parts = line.split(" ", 3)
-        if len(parts) != 4 or kept.get(parts[3]) != parts[:2] or "-" in parts[:3]:
+        if len(parts) != 4 or (kept.get(parts[3]) or [])[:2] != parts[:2] or "-" in parts[:3]:
             return False
         results[parts[3]] = parts[2]
     if set(results) != set(kept):
         return False
+    for path, ids in kept.items():
+        if len(ids) != 4 or SYMLINK_MODE in ids[2:] or (root / path).is_symlink():
+            return False
     blobs = {}
     for path, sha in results.items():
         got = subprocess.run(["git", "-C", str(root), "cat-file", "blob", sha], capture_output=True)
@@ -3486,12 +3524,12 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     deletion is already staged from the commits), that nothing in the worktree changed outside
     them, the files a modify/delete's deleting commit added or changed (`carried` when their text
     is neither side's, staged or not) and the change's landing records (`_stray()`), and that
-    every staged path is one of those or `REBASE_HEAD`'s own (`_replayed()`, `_staged()`, each
-    read once, before anything is staged), then, in a train that kept the stages, writes the
-    vouched `LAND_RESOLUTION` (`_write_resolution()`), then `runs/land-resolved`, stages the
-    files, the marker, the agent's reply and the other records (`RESOLVE_RECORDS`), and
-    continues, so the rebased commit holds them and the worktree is clean; on a second conflict it
-    aborts, which takes the staged marker with it.
+    every staged path is one of those or `REBASE_HEAD`'s own (`_replayed()`, `_staged()` and the
+    worktree's `_status_entries()`, each read once, before anything is staged), then, in a train
+    that kept the stages, writes the vouched `LAND_RESOLUTION` (`_write_resolution()`), then
+    `runs/land-resolved`, stages the files, the marker, the agent's reply and the other records
+    (`RESOLVE_RECORDS`), and continues, so the rebased commit holds them and the worktree is
+    clean; on a second conflict it aborts, which takes the staged marker with it.
     Every git step is this script's: the resolver, or the builder, only edits the files it is
     given. A conflicted register loses, before it is staged, every entry the landing deleted from
     it, whatever the agent kept: the change's `idea:` and `fixes:` entries and the nits it retired,
@@ -3601,13 +3639,18 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     if replayed is None or staged is None:
         why = "git couldn't read the index or REBASE_HEAD in the change's worktree"
         return _land_refused(root, folder, {}, why)
+    # The worktree's status, read once, before anything is staged: the deletions, the strays and
+    # the sed backups below all read this one listing (298 R12, nit 2026-11-20-44).
+    entries = _status_entries(root)
+    if entries is None:
+        return _land_refused(root, folder, {}, "git status failed in the change's worktree")
     # Only one side of a modify/delete may go (nit 2026-11-20-20): a conflicted file that is gone,
     # or a deletion staged of a file the replayed commit keeps, is the resolution's, so it must be
     # one `deleted_sides()` names, never a file both sides changed. A staged deletion of a path the
     # replayed commit doesn't own is the fence's, below.
     deletable = {d["path"] for d in sides}
     staged_gone = [
-        p for xy, p in _status_entries(root) or []
+        p for xy, p in entries
         if xy == "D " and replayed.get(p, "D") != "D"
     ]  # fmt: skip
     gone = [
@@ -3630,10 +3673,13 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
             (root / f).read_text(encoding="utf-8", errors="replace"))
     ]  # fmt: skip
     if marked:
-        plain = (
-            f"the resolution left conflict markers in {', '.join(marked)}: remove them in its "
-            f"worktree, then sdlc.py resolve {num} --continue finishes the rebase (or --abort "
-            f"undoes it, for /sdlc:ship {num} by hand)"
+        plain = f"the resolution left conflict markers in {', '.join(marked)}: remove them in its "
+        # In a train, the way on is the factory's own, as its sibling refusals say (298 R8).
+        plain += (
+            f"worktree, then factory.py resolve {num} --continue, or eject {num} from the train"
+            if named is not None
+            else f"worktree, then sdlc.py resolve {num} --continue finishes the rebase (or "
+            f"--abort undoes it, for /sdlc:ship {num} by hand)"
         )
         why = f"conflict markers left in: {', '.join(marked)}"
         return _land_refused(root, folder, {}, why, plain)
@@ -3649,15 +3695,13 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), report, record,
            factory.evidence.UNRECORDED, LAND_RESOLUTION)  # fmt: skip
     records = [(folder / r).relative_to(root).as_posix() for r in own]
-    stray = _stray(root, [*records, *moved])
-    if stray is None:
-        return _land_refused(root, folder, {}, "git status failed in the change's worktree")
+    stray = _stray([*records, *moved], entries)
     allowed = {*replayed, *files, *moved, *records}
     stray = list(dict.fromkeys([*stray, *(p for p in staged if p not in allowed)]))
     # A moved file the resolution changed, staged or not: its text is neither side's.
     carried = [p for p in moved if _neither_side(root, p)]
     if stray:
-        backups = _sed_backups(root, stray, [*files, *moved])
+        backups = _sed_backups(stray, [*files, *moved], entries)
         edited = [p for p in stray if p not in backups]
         whys, plains = [], []
         if edited:
@@ -3673,7 +3717,7 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
             whys.append(f"left a sed backup of its conflicted files: {listed}")
             plains.append(
                 f"the resolution left {listed}, the backup an in-place sed writes beside the "
-                f"file it edits: delete it in its worktree (rm -- {' '.join(backups)})"
+                f"file it edits: delete it in its worktree (rm -- {shlex.join(backups)})"
             )
         why = "; ".join(whys)
         plain = "; ".join(plains) + (

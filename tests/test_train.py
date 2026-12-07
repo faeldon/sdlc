@@ -956,14 +956,16 @@ def test_a_train_resolution_is_reviewed_before_it_closes(tmp_path, capsys) -> No
 
 
 def _stages(tree: Path) -> dict[str, list[str]]:
-    """Each conflicted path's stage-2 and stage-3 blob ids, as `git ls-files -u` reads them."""
+    """Each conflicted path's stage-2 and stage-3 blob ids, then their modes, as `git ls-files -u`
+    reads them (298 R11)."""
     found: dict[str, list[str]] = {}
     for row in _git(tree, "ls-files", "-u", "-z").split("\0"):
         if row:
             meta, path = row.split("\t", 1)
-            _, sha, stage = meta.split()
+            mode, sha, stage = meta.split()
             if stage in ("2", "3"):
-                found.setdefault(path, ["-", "-"])[int(stage) - 2] = sha
+                entry = found.setdefault(path, ["-", "-", "-", "-"])
+                entry[int(stage) - 2], entry[int(stage)] = sha, mode
     return found
 
 
@@ -991,7 +993,7 @@ def test_a_stack_conflict_keeps_its_stages_and_records_its_resolution(tmp_path, 
     rel = RESOLUTION.format(name=second.name)
     record = _git(second, "show", f"HEAD:{rel}").splitlines()
     blob = _git(second, "hash-object", "README.md")
-    ours, theirs = stages["README.md"]
+    ours, theirs = stages["README.md"][:2]
     assert record == ["land-1", f"{ours} {theirs} {blob} README.md"], record
     assert factory.vouched(second, _folder(second), second / rel), "the ledger vouches for it"
     assert not any(rel in ln for ln in _git(second, "status", "--porcelain").splitlines())
@@ -1102,6 +1104,56 @@ def test_a_resolution_whose_side_changed_is_not_replayed(tmp_path, capsys) -> No
     readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
     assert readings[-1]["replayed"] is False, readings[-1]
     assert "<<<<<<<" in (second / "README.md").read_text(encoding="utf-8"), "nothing written"
+
+
+@needs_uv
+def test_conflict_stages_keep_each_sides_mode(tmp_path, capsys) -> None:
+    """298 R11 (2026-12-07-17): the train keeps each conflicted path's two stage ids and each
+    side's mode, as `git ls-files -u` gives them."""
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    kept = factory.read_train(root)["changes"][trees[1].name]["conflict"]
+    assert kept == _stages(trees[1]), kept
+    assert kept["README.md"][2:] == ["100644", "100644"], kept
+
+
+@needs_uv
+@pytest.mark.parametrize("how", ["symlink", "mode", "no-modes"])
+def test_a_replay_never_writes_through_a_symlink(tmp_path, capsys, monkeypatch, how) -> None:
+    """298 R11: a kept resolution is never replayed over a path that is a symlink in the
+    worktree, or whose side's mode is a symlink's (`120000`), or whose kept entry has no modes
+    (a train state from before 298): the file the symlink points to is never written."""
+    flag = tmp_path / "red"
+    flag.write_text("red\n", encoding="utf-8")
+    root, trees = _conflicting(tmp_path, check=_red_while(flag))
+    _git(root, "config", "rerere.enabled", "false")  # a global rerere would resolve it itself
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, resolve=_resolving)
+    flag.unlink()
+    second = trees[1]
+    outside = tmp_path / "outside.txt"
+    outside.write_text("not the change's\n", encoding="utf-8")
+    real = factory.landing._conflict_stages
+
+    def stages(tree: Path) -> dict[str, list[str]]:
+        kept = real(tree)
+        if how == "symlink":
+            (tree / "README.md").unlink()
+            (tree / "README.md").symlink_to(outside)
+        elif how == "mode":
+            kept = {p: [*ids[:2], "120000", ids[3]] for p, ids in kept.items()}
+        else:
+            kept = {p: ids[:2] for p, ids in kept.items()}
+        return kept
+
+    monkeypatch.setattr(factory.landing, "_conflict_stages", stages)
+    _begin(root, capsys, "person", second.name)
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    assert readings[-1]["replayed"] is False, readings[-1]
+    assert outside.read_text(encoding="utf-8") == "not the change's\n", "never written through"
+    if how != "symlink":
+        assert "<<<<<<<" in (second / "README.md").read_text(encoding="utf-8"), "nothing written"
 
 
 @pytest.mark.portable
@@ -1330,6 +1382,69 @@ def test_a_sed_backup_is_named_and_a_resolution_that_then_finishes_goes_on(
     assert _failed(root, tree.name) is None
     code, reading = _run(capsys, factory.landing.cmd_train, root)
     assert reading["next"] != "eject" and not reading["ejected"], reading
+
+
+@needs_uv
+def test_a_sed_backup_refusal_quotes_each_path(tmp_path, capsys, monkeypatch) -> None:
+    """298 R10 (2026-12-05-3): the `rm -- …` a sed backup's refusal suggests quotes each path
+    (`shlex.join()`), so a backup named with a space is one word."""
+    monkeypatch.setattr(factory.landing, "SED_BACKUPS", (*factory.landing.SED_BACKUPS, " old.bak"))
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    tree, folder = trees[1], _folder(trees[1])
+    _resolving(tree, ["README.md"])
+    (tree / "README.md old.bak").write_text("second's one\ntwo\nthree\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert code == 1 and "sed backup" in out["refusals"][0], out
+    step = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
+    assert any("rm -- 'README.md old.bak')" in p for p in step["problems"]), step
+
+
+@needs_uv
+def test_resolve_continue_reads_status_once(tmp_path, capsys, monkeypatch) -> None:
+    """298 R12 (2026-11-20-44): `resolve --continue` reads `git status` once, before anything is
+    staged, on a refusal that reaches the sed backup check and on a resolution that goes on."""
+    calls: list[Path] = []
+    real = factory.landing._status_entries
+
+    def counted(root: Path):
+        calls.append(root)
+        return real(root)
+
+    monkeypatch.setattr(factory.landing, "_status_entries", counted)
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    tree = trees[1]
+    _resolving(tree, ["README.md"])
+    backup = tree / "README.md.bak"
+    backup.write_text("second's one\ntwo\nthree\n", encoding="utf-8")
+    calls.clear()
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert code == 1 and "sed backup" in out["refusals"][0], out
+    assert len(calls) == 1, calls
+    backup.unlink()
+    calls.clear()
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    assert len(calls) == 1, calls
+
+
+@needs_uv
+def test_resolve_continue_refuses_when_status_cant_be_read(tmp_path, capsys, monkeypatch) -> None:
+    """298 R12: a `git status` that can't be read refuses `resolve --continue`, never reads as an
+    empty listing: nothing is staged and the rebase is still under way."""
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    tree = trees[1]
+    _resolving(tree, ["README.md"])
+    monkeypatch.setattr(factory.landing, "_status_entries", lambda root: None)
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert code == 1 and out["refusals"][0] == "git status failed in the change's worktree", out
+    assert factory._rebasing(tree), "the rebase was never continued"
+    assert "README.md" in _git(tree, "ls-files", "-u"), "nothing staged"
 
 
 def _refused_resolution(tmp_path: Path, capsys) -> tuple[Path, Path, Path]:
@@ -1748,7 +1863,8 @@ def test_a_train_stop_has_a_plain_line_over_its_raw_text(tmp_path, capsys) -> No
     code, done = _run(capsys, factory.landing.cmd_resolve, second, "002", True)
     assert code == 1 and "conflict markers left" in done["refusals"][0], "not resolved yet"
     plain, raw = stop(second)
-    assert "sdlc.py resolve 002 --continue" in plain, "a plain line first"
+    assert "factory.py resolve 002 --continue" in plain, "a plain line first"
+    assert "eject 002" in plain and "sdlc.py resolve" not in plain, plain  # 298 R8
     assert raw.startswith("conflict markers left in: README.md"), "the raw text"
 
 
@@ -3235,6 +3351,10 @@ def test_read_only_command(tmp_path, command, named) -> None:
             pytest.skip("this account can't make a symlink")
     why = factory.landing.read_only_command(command, checkout)
     assert why is not None and named in why, (command, why)
+    if named == "--config":  # 298 R13 (2026-11-21-26): said of grep, as ugrep, never "makes ugrep"
+        assert why == (
+            "`--config` makes grep (ugrep) run a program, write a file or read options from one"
+        ), why
 
 
 CHECKS_HEAD = "# Checks\n\n> Acceptance checks.\n"
