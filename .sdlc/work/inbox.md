@@ -386,15 +386,6 @@ A change the landing review kept is pointed back to the factory, not to ship by 
 Theme: factory
 Raised 2026-11-22.
 
-## [2026-11-22-40] [bug] Ship case's never-reads-a-branch grader fails on the docs.md read preflight names
-
-Since 227 added `docs.md` to `SHIP_BRANCHES`, `preflight`'s `branches` names `skills/ship/docs.md` whenever a change's diff touches a doc, and ship reads it as told. The ship case's change touches a doc, so the `never-reads-a-branch` grader (a Read of `skills/ship/` anything but `SKILL.md`, max 0) fails a run that did right. In cases-2026-11-22-3, runs 1 and 2 of `ship` failed on that grader alone. It should fail only a branch file `preflight` didn't name: allow the files the run's `branches` named, or make the case's change touch no doc and add a case for the docs branch.
-
-Severity: low
-Paths: evals/ship/graders/never-reads-a-branch.md, evals/ship/scaffold.sh
-Introduced by: 227-docs-reviewer
-Theme: tests
-
 ## [2026-11-22-41] [idea] Retro reads a bug a change fixed as shipped, not vanished
 
 A milestone's `Groups:` line can name a `[bug]`, and the change that fixes it removes it from the register with an `Sdlc-Fixes:` trailer on its `Close` commit. `retro`'s `direction.milestones` still reads that entry as `vanished`. 2026-11-20-27 under M20 is the case: 198 fixed it (`Sdlc-Fixes: 2026-11-20-27` on 74436ab). The Value insight then recommended filing it again. A seed in `Groups:` should be `shipped` when a `Close` commit's `Sdlc-Fixes:` names it, as it is when an `idea:` line does.
@@ -621,20 +612,6 @@ Left undone by 284-status-recommends-build, carried forward when it landed: A th
 See .sdlc/work/284-status-recommends-build/notes.md in its commit.
 Theme: status
 Raised 2026-12-06.
-
-## [2026-12-07-1] [bug] ship-behaviour's judge fails a run that wrote "Behaviour check: ran"
-
-In the full case run of 2026-12-07 (cases-2026-12-07-1, Claude Code 2.1.332), ship-behaviour's
-run 1 wrote "Behaviour check: ran" into findings.md's note with a Write, then gave it a note line
-of its own with an Edit (`> Behaviour check: ran`), before its final question, yet the
-`says-the-behaviour-check` judge voted FAIL three times. It should pass: the trace shows the
-tool calls the rubric asks for. Read the judge's reasoning in the run's result.json; then fix the
-rubric (a quoted note line counts) or grade the file itself rather than the trace. The same family
-as 2026-11-22-40, another ship-case grader failing correct behaviour.
-
-Severity: low
-Paths: evals/
-Theme: tests
 
 ## [2026-12-07-6] [idea] Read why this window's escapes got through the review
 
