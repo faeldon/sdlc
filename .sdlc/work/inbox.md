@@ -161,23 +161,6 @@ See .sdlc/work/216-autopilot/notes.md in its commit.
 Raised 2026-11-21.
 Theme: autonomy
 
-## [2026-11-22-26] [idea] Gate slots go by priority, landings first, then by who waited longest
-
-Gate slots go by priority, then by who waited longest: a waiting gate leaves a ticket (change,
-level, pid, since) beside the slot locks; levels are land (every train-tip gate, always first),
-urgent (only the person sets it, via a factory.py command writing the git common dir, never a tree
-file an agent could edit) and normal (build rounds); a normal ticket waiting past a set time counts
-as urgent so landings can't starve builds; a dead pid's ticket is ignored; nothing pre-empts a
-running gate; gate says its place in line. Today `gate_slot()` hands a freed slot to whichever
-poller wins, so on 2026-11-22 a train's tip gate queued behind five builds' round gates (one waited
-28 minutes) while the base branch moved under it.
-Within a level, a build gate for a change that others wait on (an open change naming it on
-`depends_on:`, or held on it with `factory.py hold`) goes ahead of one that blocks nothing, the
-most dependents first, then who waited longest: on 2026-12-07 seven builds queued for one slot
-while 303 waited on 302's, and the supervisor could only order the gates by hand.
-Theme: factory
-Raised 2026-11-22.
-
 ## [2026-11-22-39] [idea] A change the landing review kept goes back to the factory, not to ship by hand
 
 A change the landing review kept is pointed back to the factory, not to ship by hand: its ejection reason (landing.py:3220) and the land skill's resume and report steps say "rerun /sdlc-factory:land NNN and answer yes, with a fix", offering the kept CHANGE lines from verified.md as the fix's words; "ship it by hand" stays only for what the factory can't land (excluded, a second conflict, an unvouched record). Seen on 233: a two-sentence docs gap was sent to ship by hand.
@@ -374,3 +357,25 @@ pre-existing: skills/ship/factory.md:20: it tells ship that a factory run's `## 
 
 Severity: low
 Paths: skills/ship/factory.md
+
+## [2026-12-08-7] [idea] Make the POSIX unlock in closing.py and board.py a real LOCK_UN
+
+Left undone by 309-gate-slot-queue, carried forward when it landed: `closing.py`'s `_flock_unlock()` and `board.py`'s `_release()` are no-ops on POSIX, leaving a flock to the descriptor's close. That is right for every caller today, since each closes at once, but it is the trap 309 hit in `factory.py`'s `_unlock()`. Make it a real `LOCK_UN` the next time `closing.py` is touched for a reason of its own.
+See .sdlc/work/309-gate-slot-queue/notes.md in its commit.
+Raised 2026-12-08.
+
+## [2026-12-08-8] [idea] Test the gate queue's SLOT_GRACE retry in both slot functions
+
+Left undone by 309-gate-slot-queue, carried forward when it landed: test: tests/test_gate_queue.py: the rework's `SLOT_GRACE` wait, which keeps R12 when the gate ahead has taken its slot but not yet removed its ticket, has no test that reliably fails without it (in `gate_slot()` or `_hand_slot()`). The only test naming it pins the two constants, and `test_an_uncontested_gate_starts_as_before` leaves both slots free, so it never reaches the grace. Add one for each function: `jobs=2`, one slot lock held by the test, a live ticket ahead that a thread drops shortly after the waiter's ticket appears, and `SLOT_GRACE` monkeypatched large so load can't outrun it. Assert `waited == 0.0` and nothing on stderr.
+See .sdlc/work/309-gate-slot-queue/notes.md in its commit.
+Raised 2026-12-08.
+
+## [2026-12-08-9] [nit] under memory pressure only the head reads memory, so the gates behind it expire as `SlotWaitExpired` and report busy slots while a slot was free.
+
+Raised by the code review of 309-gate-slot-queue, round 1: plugins/factory/scripts/factory.py:4846: under memory pressure only the head reads memory, so the gates behind it expire as `SlotWaitExpired` and report busy slots while a slot was free. The README says a build round's gate parks on `memory`.
+
+Theme: robustness
+Paths: plugins/factory/scripts/factory.py
+Cost: M
+Value: med
+Raised by: 309-gate-slot-queue (correctness)
