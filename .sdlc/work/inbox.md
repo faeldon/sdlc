@@ -561,3 +561,18 @@ plain "hold, ask me again" for a person who wants to decide later. Builds on 291
 302's degree-of-overlap rule.
 Theme: factory
 Raised by the person, 2026-12-07.
+
+## [2026-12-07-32] [bug] The evidence check refuses a cited cd into the session's own checkout that the session didn't need to run
+
+A behaviour reviewer cites its commands as `cd <path-to-clone>/.claude/worktrees/<change> && <command>`,
+though its session already ran from that worktree and so ran `<command>` alone. The evidence check
+reads the whole chain as one cited command the session never ran, and the mend repeats the same
+citation, so the reply needs a paid reask. Seen on 2026-12-07 in 301's landing review, after 300 made
+a `<path-to-clone>` inside a command match its own checkout's run: 300 matches the placeholder within
+a command, not a leading `cd` the session never needed. Treat a cited leading `cd <dir> && `, with
+`<dir>` the session's own checkout (written as a path or through `<path-to-clone>`), as satisfied
+when the session's commands ran from that directory, and judge the rest of the chain as cited; or
+have the behaviour brief cite commands as run, without a `cd` the session didn't run.
+Theme: factory
+Severity: low
+Paths: plugins/factory/scripts/evidence.py, plugins/factory/agents/reviewer-behaviour.md
