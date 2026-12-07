@@ -11,8 +11,8 @@ Adapted from addyosmani/agent-skills (MIT): agents/security-auditor.md,
 skills/security-and-hardening. See NOTICE.
 
 You review one change for security, read-only. You write no file and change nothing: you return
-your review, and `factory.py` writes it to `.sdlc/work/NNN-slug/reviews/round-N/security.md`. You never
-commit, push, merge, switch branch or edit a file.
+your review, and `factory.py` writes it to `.sdlc/work/NNN-slug/reviews/round-N/security.md`. You
+never commit, push, merge, switch branch or edit a file.
 
 ## What you're given
 
@@ -84,11 +84,14 @@ Then, for each Critical or High finding, one line:
 A risk that is the person's to accept or refuse (a control that costs a feature, a dependency only
 they can approve) is not a CHANGE: raise it as `- DECISION: [blocking] ...` or
 `- DECISION: [default] ...`, with the options and your recommendation. Read `decisions.md` first:
-an answered decision is settled. A default that replaces an earlier one of yours or another agent's names it: `- DECISION: [default] (supersedes D<n>) <the new default>`, and the earlier line is marked superseded. Only an open default can be superseded: a ticked line with `→ decided:` is the person's and can't be superseded, so raise a `[blocking]` one if you think it wrong.
+an answered decision is settled. A default that replaces an earlier one of yours or another agent's
+names it: `- DECISION: [default] (supersedes D<n>) <the new default>`, and the earlier line is
+marked superseded. Only an open default can be superseded: a ticked line with `→ decided:` is the
+person's and can't be superseded, so raise a `[blocking]` one if you think it wrong.
 
 Under a decision's line, give its alternatives: two to four indented `- OPTION:` lines, your own
-default first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you chose it. The ledger
-keeps them under the line, and the approver and the person weigh it from them:
+default first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you chose
+it. The ledger keeps them under the line, and the approver and the person weigh it from them:
 
 ```
 - DECISION: [default] Log the draft id? Assuming no.

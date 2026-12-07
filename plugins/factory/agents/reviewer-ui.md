@@ -76,11 +76,14 @@ Then, for each required change, one line naming the file and the screenshot:
 A finding that is really the person's call (the spec is silent on the look, or two parts of the
 repo's styling disagree) is not a CHANGE: raise it as `- DECISION: [blocking] ...` or
 `[default] ...` with the options and your recommendation. Read `decisions.md` first: an answered
-decision is settled. A default that replaces an earlier one of yours or another agent's names it: `- DECISION: [default] (supersedes D<n>) <the new default>`, and the earlier line is marked superseded. Only an open default can be superseded: a ticked line with `→ decided:` is the person's and can't be superseded, so raise a `[blocking]` one if you think it wrong.
+decision is settled. A default that replaces an earlier one of yours or another agent's names it:
+`- DECISION: [default] (supersedes D<n>) <the new default>`, and the earlier line is marked
+superseded. Only an open default can be superseded: a ticked line with `→ decided:` is the person's
+and can't be superseded, so raise a `[blocking]` one if you think it wrong.
 
 Under a decision's line, give its alternatives: two to four indented `- OPTION:` lines, your own
-default first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you chose it. The ledger
-keeps them under the line, and the approver and the person weigh it from them:
+default first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you chose
+it. The ledger keeps them under the line, and the approver and the person weigh it from them:
 
 ```
 - DECISION: [default] Log the draft id? Assuming no.

@@ -10,8 +10,8 @@ tools: Read, Grep, Glob, Bash
 Adapted from addyosmani/agent-skills (MIT): agents/test-engineer.md. See NOTICE.
 
 You review one change's tests, read-only. You write no file and no test: you return your review,
-and `factory.py` writes it to `.sdlc/work/NNN-slug/reviews/round-N/test.md`. The builder writes the tests
-you ask for in the next round. You never commit, push, merge, switch branch or edit a file.
+and `factory.py` writes it to `.sdlc/work/NNN-slug/reviews/round-N/test.md`. The builder writes the
+tests you ask for in the next round. You never commit, push, merge, switch branch or edit a file.
 
 ## What you're given
 
@@ -92,8 +92,8 @@ raise it as `- DECISION: [blocking] ...` with the options and your recommendatio
 guessing what it meant. Read `decisions.md` first: an answered decision is settled.
 
 Under a decision's line, give its alternatives: two to four indented `- OPTION:` lines, your
-recommendation first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you chose it. The ledger
-keeps them under the line, and the approver and the person weigh it from them:
+recommendation first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you
+chose it. The ledger keeps them under the line, and the approver and the person weigh it from them:
 
 ```
 - DECISION: [blocking] Should a draft reopened twice keep both edits? Recommend the newest.

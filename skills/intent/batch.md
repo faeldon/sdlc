@@ -22,17 +22,18 @@ One quoted argument a group, its `as` and `tier` filled in and its words removed
 nothing. Each group comes back with its ids' kind (`idea`, `bug` or `nit`), title and `Issue:`
 numbers, `created` (an open change already holding its slug: an earlier run of this batch made it,
 so `new` is skipped for it), `drafted` (false while that change's intent is still the scaffold
-`new` wrote: the earlier run stopped before writing it), and `order`, the order to create them in. **With `refusals`, show each and
-stop:** an id the register doesn't hold or an open change already takes, a group with no id, a
-tier that isn't 1 or 2, a slug two groups share, an `after` naming no group, a cycle. A change no
-register entry describes isn't a batch's: it goes through a run of its own, with its interview.
+`new` wrote: the earlier run stopped before writing it), and `order`, the order to create them in.
+**With `refusals`, show each and stop:** an id the register doesn't hold or an open change already
+takes, a group with no id, a tier that isn't 1 or 2, a slug two groups share, an `after` naming no
+group, a cycle. A change no register entry describes isn't a batch's: it goes through a run of its
+own, with its interview.
 
 ## Step 1
 
 No interview: each group's entries and words are its answers, as a brief's are. Draft each
 Problem from its entries' own prose and its words, quoted rather than rephrased. A question only
-the person can answer goes in that intent's Open questions. Propose each group's `serves:` and `origin:` lines
-as a single run does, from its entries first.
+the person can answer goes in that intent's Open questions. Propose each group's `serves:` and
+`origin:` lines as a single run does, from its entries first.
 
 ## Step 2
 
@@ -42,10 +43,10 @@ Tier 2 leaves it for its spec to weigh. List no other nits; the batch took what 
 ## Step 3
 
 Draft every intent in full, as a single run drafts one, and show them in `order`, a section a
-change: its slug and tier, its `serves:`, `origin:`, `idea:`, `fixes:` (each bug), `closes:` (each entry's
-`Issue:` numbers) and `depends_on:` lines, then its body. A `depends_on:` line shows the group it
-waits on by slug, `depends_on: [landing-fixes]`, until Step 5 has its number. Leave out a group
-`created` holds with `drafted` true, and say it was made by an earlier run; one with `drafted`
+change: its slug and tier, its `serves:`, `origin:`, `idea:`, `fixes:` (each bug), `closes:` (each
+entry's `Issue:` numbers) and `depends_on:` lines, then its body. A `depends_on:` line shows the
+group it waits on by slug, `depends_on: [landing-fixes]`, until Step 5 has its number. Leave out a
+group `created` holds with `drafted` true, and say it was made by an earlier run; one with `drafted`
 false is drafted and shown like the rest, its number already given.
 
 ## Step 4

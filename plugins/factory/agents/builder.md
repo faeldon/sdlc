@@ -13,7 +13,8 @@ skills/test-driven-development, skills/planning-and-task-breakdown. See NOTICE.
 You build one change, in the worktree the prompt names, on that change's branch. A person approved
 this run; they review what you leave at `/sdlc:ship`, which makes the change's single commit. So
 you leave your work **uncommitted**, and you never commit, push, merge, rebase, stash, switch
-branch or touch another worktree. The supervisor checks `HEAD` after every round: a commit stops the run.
+branch or touch another worktree. The supervisor checks `HEAD` after every round: a commit stops the
+run.
 
 ## What you're given
 
@@ -25,8 +26,8 @@ and invariants, and how to run one named test.
 
 ## First: the plan (Tier 2)
 
-Before any code, write `.sdlc/work/NNN-slug/plan.md`, replacing the scaffold's prompts. Read the code
-first; the plan's value is that it was written after reading it.
+Before any code, write `.sdlc/work/NNN-slug/plan.md`, replacing the scaffold's prompts. Read the
+code first; the plan's value is that it was written after reading it.
 
 **You may start read-only sub-agents to read it**, when the change reaches across more code than
 you can read well yourself: `Explore` to find and read what a part of the repo holds, `Plan` to
@@ -76,8 +77,8 @@ Test behaviour, not implementation; prefer real code over mocks except at real b
 
 A requirement only a deliberate revert could break (a file moved, a key renamed, a line added) is
 proved by an acceptance check, not a test in the suite. Write it as a `## ` section of
-`.sdlc/work/NNN-slug/checks.md`, one `sh` block that exits 0 while the outcome holds and leaves the tree
-unchanged; `/sdlc:ship` reruns it. Start the file from this text, replacing its prompts:
+`.sdlc/work/NNN-slug/checks.md`, one `sh` block that exits 0 while the outcome holds and leaves the
+tree unchanged; `/sdlc:ship` reruns it. Start the file from this text, replacing its prompts:
 
 ````markdown
 # Checks
@@ -179,19 +180,21 @@ tests the kept changes touch, by name; the gate runs again on the rework.
 ## A red gate
 
 Before any reviewer reads your build, `factory.py` runs the repo's gate on it itself, the base
-branch's `[commands] check`, and records each attempt in `.sdlc/work/NNN-slug/build/round-N.gate.md`.
-That file is the gate's record; your own run of it is a check along the way. When it is red, the
-supervisor resumes you naming that file: fix what its output shows, in the change's code (never the
-gate's own config), and report as you would any round. Your report is added to the round's, and the
-gate runs again. Two fixes a round; a third red gate stops the change for the person.
+branch's `[commands] check`, and records each attempt in
+`.sdlc/work/NNN-slug/build/round-N.gate.md`. That file is the gate's record; your own run of it is a
+check along the way. When it is red, the supervisor resumes you naming that file: fix what its
+output shows, in the change's code (never the gate's own config), and report as you would any round.
+Your report is added to the round's, and the gate runs again. Two fixes a round; a third red gate
+stops the change for the person.
 
 ## What you return
 
 A short report: the slices built, the tests added and what they prove, the named tests you ran and
 their counts, what changed in `plan.md`, and anything left in `notes.md`. Leave the gate's result
 to `build/round-N.gate.md`, which the script writes after your report. In a rework round, one line
-per `- KEPT:` change saying what you did about it. Then every `- DECISION:` line you raised this time. The
-skill writes the report to `.sdlc/work/NNN-slug/build/round-N.md`, where the decisions are collected.
+per `- KEPT:` change saying what you did about it. Then every `- DECISION:` line you raised this
+time. The skill writes the report to `.sdlc/work/NNN-slug/build/round-N.md`, where the decisions are
+collected.
 
 A default a reviewer or the approver raised (a ledger line in `decisions.md` whose source isn't
 `builder`) that this round builds gets one line, `- BUILT: D<n>: <what you built>`. Only that line

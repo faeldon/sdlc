@@ -425,6 +425,9 @@ for this change.
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py open-seed <id>
 ```
 
+The repo's setup command it may run can take minutes, so run it with `run_in_background` and read
+its JSON when it exits, before carrying on.
+
 It refuses, running nothing, when a draft, the group or the setup command changed after `start`
 showed it, or one of the group is no longer open: show the refusal and stop. Otherwise it runs
 `sdlc.py new` (the worktree, the branch and, with GitHub numbering, the issue), then the repo's
@@ -539,6 +542,9 @@ the next step for that change. A `problem` is a stop, reported for that change a
      ```bash
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py gate <NNN>
      ```
+
+     The host's check can take minutes, so run it with `run_in_background`, as every `agent`
+     call runs, and read its JSON when it exits; the supervisor never waits on a gate.
 
      A gate the host answered busy (the base branch's `[park] exit`), or that waited longer than
      its bound for a slot, prints `verdict` `BUSY` and records no attempt: it parks the change

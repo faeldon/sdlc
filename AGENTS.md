@@ -236,12 +236,11 @@ only when the record is older than the plugin, and shows only while `drift_pendi
 `complete` shares, so a release that changed nothing leaves no nudge and no record to write.
 `breaking` is only what the plugin would now misread: rename or drop a config key, or make the
 script read a new template heading, and `RETIRED_KEYS` or `TEMPLATE_READS` gets the entry in the
-same change. `git.attribution` has no default on
-purpose: unset is a question setup asks. `readiness`'s `complete` lets a rerun read setup's
-`SKILL.md` alone, and errs towards false: a wrong true skips a host's setup without a word. The
-`setup` case's fixture must stay complete (`test_the_set_up_fixture_is_complete`). A nudge in
-`status` is never a problem: `vet --strict` refuses. REFERENCE.md, *After an update*;
-`cmd_record()`, `cmd_readiness()`.
+same change. `git.attribution` has no default on purpose: unset is a question setup asks.
+`readiness`'s `complete` lets a rerun read setup's `SKILL.md` alone, and errs towards false: a wrong
+true skips a host's setup without a word. The `setup` case's fixture must stay complete
+(`test_the_set_up_fixture_is_complete`). A nudge in `status` is never a problem: `vet --strict`
+refuses. REFERENCE.md, *After an update*; `cmd_record()`, `cmd_readiness()`.
 
 **Updates: `cmd_update()` and the one hook.** The plugin's only hook, `hooks/hooks.json`, runs
 `sdlc.py update --hook` at a session's `startup` (`test_sdlc_loads_nothing_from_plugins` pins it

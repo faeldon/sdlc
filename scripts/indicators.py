@@ -463,11 +463,12 @@ def _is_data(path: str) -> bool:
 
 
 def _names(text: str, path: str) -> bool:
-    """Whether `text` names `path`'s file as a test loads one by path: in a string
-    (`"sdlc.py"`) or as a path (`src/drafts.py`, `../src/drafts.py`) that `path` ends with, its
-    `.` and `..` parts aside, never in backticks, as
-    prose names one, nor as a longer name (`my_drafts.py`, `sdlc.pyc`). A name with no suffix is
-    a word, and names nothing."""
+    """Whether `text` names `path`'s file as a test loads one by path.
+
+    It does in a string (`"sdlc.py"`) or as a path (`src/drafts.py`, `../src/drafts.py`) that
+    `path` ends with, its `.` and `..` parts aside. It doesn't in backticks, as prose names one,
+    nor as a longer name (`my_drafts.py`, `sdlc.pyc`). A name with no suffix is a word, and names
+    nothing."""
     name = PurePosixPath(path).name
     if "." not in name.strip("."):
         return False

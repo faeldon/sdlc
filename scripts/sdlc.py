@@ -8606,6 +8606,9 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
         by = _claimed_by(e, claims)
         if kind == "nit" and k in nit_claims:
             refusals.append(f"{k} is taken in by {nit_claims[k]}: its change retires it at ship")
+        # A nit's claim check is kept apart from `_claimed_by` on purpose: a nit is taken in by a
+        # `Nits taken in:` line or a held `Retire` line (`_nit_claims()`, above), never by the
+        # `idea:` and `fixes:` lines `_claimed_by` reads.
         elif kind != "nit" and (by or is_building(e)):
             refusals.append(
                 f"{k} is being built{f' by {by}' if by else ''}: its change removes it at ship, "
@@ -10739,6 +10742,8 @@ def update_line(running: str | None, data: dict) -> str | None:
     top = most_specific(installs, "sdlc")
     if top is None or top["local_source"]:
         return None
+    # This form also fires when the install is already updated and only the restart is missing:
+    # /sdlc:update handles that through `update`'s `restart_first`.
     if _older(running, latest):
         return f"sdlc {latest} is out (this session runs {running}): /sdlc:update"
     stale = _stale(installs, latest)

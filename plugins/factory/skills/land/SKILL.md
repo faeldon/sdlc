@@ -104,8 +104,10 @@ capped (at most $<cap_usd>), then run it, named here and in no rule, so the harn
 `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases <NNN>`. It writes the
 `Skill evals:` line ship reads, the cases that failed included: a failed case (one that failed
 its rerun too), one the sandbox spoiled, or a skipped run is no stop here but a signal the question
-shows. When the person declines that prompt, record the decline in these words, never theirs,
-behind its own prompt: `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases
+shows. A run takes minutes, so run it with the Bash tool's `run_in_background` and read its JSON
+when it exits, before the next step. When the person declines that prompt, record the decline in
+these words, never theirs, behind its own prompt:
+`uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases
 <NNN> --skip "declined at landing"`. A change already `noted` is shown as it stands: the cases never
 run twice, each run being paid. Then run `land-check <NNN…>` again over the batch, so its signals,
 `shown` and question carry each result: under a change's cases, each that failed with its graders
@@ -173,11 +175,12 @@ holds, so the harness asks before each run, for each change in the batch in orde
   `Skill evals:` line ship reads (a skipped run says why, and is no stop):
   `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases <NNN>`
 
-The loop runs neither before a commit. After it, as stacked, the loop runs a change's acceptance
-checks itself while its `checks.md` is the file this yes covered (`train --begin` records its
-hash and each check); a `checks.md` changed since runs unattended only when every added or edited
-command passes the script's read-only list and the approver judges it harmless, and otherwise
-stops at `accept` for you.
+Each can take minutes: run it with the Bash tool's `run_in_background`, and read its JSON when it
+exits before the next. The loop runs neither before a commit. After it, as stacked, the loop runs a
+change's acceptance checks itself while its `checks.md` is the file this yes covered
+(`train --begin` records its hash and each check); a `checks.md` changed since runs unattended only
+when every added or edited command passes the script's read-only list and the approver judges it
+harmless, and otherwise stops at `accept` for you.
 
 **Each fix the person asked for** (`yes, with a change`), one for each change they named: write
 their words at the end of that change's `decisions.md`, in its folder in its worktree (`Write` it

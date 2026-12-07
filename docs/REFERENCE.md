@@ -280,15 +280,15 @@ SDLC-BUSY-UNTIL: 2026-11-21T15:30:00Z     (a UTC time, or whole minutes from now
 
 Each value is made one line with its control characters dropped, written with this machine's
 paths and your scan's shapes as placeholders, and cut to 200 characters; a missing resource or
-holder is `unknown`, and an `UNTIL` that won't read is noted and ignored. The factory then parks the change: its gate records no
-attempt, the next try is at `UNTIL` (never past the deadline, which `UNTIL` never moves), and past
-the deadline the run stops for you, naming the resource and its holder. A landing gate answered
-busy stops the train, never ejecting a change. `factory.py check` returns the code unchanged with a
-`busy:` line on stderr. The plugin keeps no model of your resources: which exist, how they are
-locked and what conflicts with what stay your check's to know, and the plugin learns only "busy,
-until". With `exit` unset, a check that exits 75 is a red gate like any other, and so is a busy
-answer from a check that changed the change's files: a gate parks only a tree the check left as
-it found it.
+holder is `unknown`, and an `UNTIL` that won't read is noted and ignored. The factory then parks the
+change: its gate records no attempt, the next try is at `UNTIL` (never past the deadline, which
+`UNTIL` never moves), and past the deadline the run stops for you, naming the resource and its
+holder. A landing gate answered busy stops the train, never ejecting a change. `factory.py check`
+returns the code unchanged with a `busy:` line on stderr. The plugin keeps no model of your
+resources: which exist, how they are locked and what conflicts with what stay your check's to know,
+and the plugin learns only "busy, until". With `exit` unset, a check that exits 75 is a red gate
+like any other, and so is a busy answer from a check that changed the change's files: a gate parks
+only a tree the check left as it found it.
 
 ## The docs
 
@@ -647,18 +647,18 @@ intents in history name seeds by them; `check` reports an id used twice. Two opt
 register and not being built. An idea or a bug may also carry a `Theme:` line, as every nit
 does, a `Priority: high|med|low` line (`check` reports any other word, and a `Priority:` on a
 nit, whose `Cost:` and `Value:` rank it), and an `Origin: host` line when it was found using the
-plugin in another repo, never naming which; `/sdlc:intent` proposes it as the change's `origin:`. Each line's command is the one that starts it: `/sdlc-factory:build <id>` when the factory is
+plugin in another repo, never naming which; `/sdlc:intent` proposes it as the change's `origin:`.
+Each line's command is the one that starts it: `/sdlc-factory:build <id>` when the factory is
 enabled (`factory_enabled()`, the settings files alone), which opens and builds it behind one
 question, else `/sdlc:intent <id>`; a seed neither can open names its fix instead, `/sdlc:setup`
-while `.sdlc/work/` is ignored and the entry to fix while its `Issue:` line isn't `#N`, and a
-nits line stays `/sdlc:intent pay down the [<theme>] nits`. A seed
-being built is never listed: one an open change names on its `idea:` or `fixes:` line, which is
-all intent writes for it (the register is never edited on the change's branch, so an inbox commit
-on the base branch never conflicts with it), or one carrying the `[building]` tag older versions
-wrote. `status` counts them, `status --all` lists each with its change (or `tagged [building]`),
-and `sdlc.py bugs` and `sdlc.py nits` give each entry a `building` key, the open change's folder
-name or null. `nits` also gives each a `taken_by` key, the open change that takes it on a
-`Nits taken in:` line or a held `Retire` line, else null.
+while `.sdlc/work/` is ignored and the entry to fix while its `Issue:` line isn't `#N`, and a nits
+line stays `/sdlc:intent pay down the [<theme>] nits`. A seed being built is never listed: one an
+open change names on its `idea:` or `fixes:` line, which is all intent writes for it (the register
+is never edited on the change's branch, so an inbox commit on the base branch never conflicts with
+it), or one carrying the `[building]` tag older versions wrote. `status` counts them, `status --all`
+lists each with its change (or `tagged [building]`), and `sdlc.py bugs` and `sdlc.py nits` give each
+entry a `building` key, the open change's folder name or null. `nits` also gives each a `taken_by`
+key, the open change that takes it on a `Nits taken in:` line or a held `Retire` line, else null.
 Candidates come in this order, each once, under the first rule it meets:
 
 1. ideas and bugs marked `Priority: high`, bugs most severe first, then oldest (`priority high`);
@@ -748,18 +748,18 @@ that change is under its stage's state in `status`.
 the same open changes as a live page on `127.0.0.1` until it is stopped, in columns that name the
 state of the work, the same for a change built by hand or by the factory: **Planned** (an intent,
 nothing built), **Designing** (a Tier 2's spec, a factory change at `stage: plan` included while
-its spec-writer runs or its draft waits for the yes, its `stage:` untouched), **Building** (code being written, by hand or in
-the factory's rounds), **Ready** (built and checked, nothing committed: a factory change the
-approver called READY or whose escalation is answered, or a change built by hand whose review is
-written or whose gate is green), **Landing** (being shipped by hand, or committed and on its way to
-the base branch: shipped or dropped and waiting on close, or a factory landing or train in
-flight), and **Needs you** for
-one with a file that won't read, at any stage, or whatever else it needs from the person, each
-card naming it on a `needs you:` line (the texts `/sdlc:status`'s `■ Needs you` gives, above):
-a run that stopped or a blocking decision at `build`, an ESCALATE at `test` while its ledger holds
-an unticked line, a look is unacknowledged (its reconsider note's among them), a gate reason
-isn't green, or it holds no decision at all, a landing that stopped, before its commit or after, and
-a written spec waiting on its approval. Each card's `next:` line names its own tool's command.
+its spec-writer runs or its draft waits for the yes, its `stage:` untouched), **Building** (code
+being written, by hand or in the factory's rounds), **Ready** (built and checked, nothing committed:
+a factory change the approver called READY or whose escalation is answered, or a change built by
+hand whose review is written or whose gate is green), **Landing** (being shipped by hand, or
+committed and on its way to the base branch: shipped or dropped and waiting on close, or a factory
+landing or train in flight), and **Needs you** for one with a file that won't read, at any stage, or
+whatever else it needs from the person, each card naming it on a `needs you:` line (the texts
+`/sdlc:status`'s `■ Needs you` gives, above): a run that stopped or a blocking decision at `build`,
+an ESCALATE at `test` while its ledger holds an unticked line, a look is unacknowledged (its
+reconsider note's among them), a gate reason isn't green, or it holds no decision at all, a landing
+that stopped, before its commit or after, and a written spec waiting on its approval. Each card's
+`next:` line names its own tool's command.
 An escalation whose every reason is cleared (each ledger line ticked, each look acknowledged in
 `/sdlc-factory:decide`, each gate reason by a current green hand gate) moves to Ready, badged
 `escalated: answered`, its `decision.md` never rewritten: the landing still asks, and shows how
@@ -1649,14 +1649,15 @@ counted `missing_because` reason (`none in the window` without one) as its note,
 person's response by `process.response`, a question answered per factory change `built by hand`,
 the escape rate and lead time by way `no <way> change in the window`, the commits outside the
 loop and records edited by hand `no commit on the base branch in the window`, and the entries
-restored `no register entry added in the window`. A greyed block's note says `a hint: under half the changes`.
-Minutes are written to one decimal place, so a short median response isn't flattened to a whole
-minute; the first retrospective after 189 compares against its predecessor's whole-minute values,
-so a response row's trend there can move by rounding alone. `last` is the same row's value in the last
-retrospective's committed report, read back from its table as the indicators are (the escape rate
-keeps `process.escapes`' own `previous` and `trend`), and `trend` is `up`, `down` or `flat`
-against it, the value compared as the table writes it, `unknown` with no `last` or when either side rests on fewer than five changes. The
-report and the JSON come from one function, so they never disagree.
+restored `no register entry added in the window`. A greyed block's note says
+`a hint: under half the changes`. Minutes are written to one decimal place, so a short median
+response isn't flattened to a whole minute; the first retrospective after 189 compares against its
+predecessor's whole-minute values, so a response row's trend there can move by rounding alone.
+`last` is the same row's value in the last retrospective's committed report, read back from its
+table as the indicators are (the escape rate keeps `process.escapes`' own `previous` and `trend`),
+and `trend` is `up`, `down` or `flat` against it, the value compared as the table writes it,
+`unknown` with no `last` or when either side rests on fewer than five changes. The report and the
+JSON come from one function, so they never disagree.
 
 **Insights.** `## Insights` answers the synthesis questions: one per pillar from the plugin's
 `guide/insights.md`, Value, Speed, Quality, Autonomy, Cost, Simplicity and Tradeoffs, and any your

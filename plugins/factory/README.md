@@ -801,13 +801,13 @@ be built by breaking a contract (`- CONTRACT:`) or would be far simpler with one
 (`- RELAX:`), which the spec-writer, builder and approver are asked for only under autopilot; an
 approver's ESCALATE that asks to reconsider the approach or gives a `gate` reason; an open default
 a reviewer or the approver raised that no later builder round says it built (`- BUILT: D<n>`,
-outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check` excludes or the train
-stops on; one with an acceptance check the read-only list refuses, or with skills' cases in scope,
-since neither runs unattended; and a blocking call with no recommendation, or one recommending
-`upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE, is still handed
-back at `stage: test`, as the supervisor's own run leaves one, so `/sdlc-factory:land` takes it
-for your landing, its hold a signal there, so the landing always asks; a move the hold couldn't
-make is retried as the run ends.
+outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check`
+excludes or the train stops on; one with an acceptance check the read-only list refuses, or with
+skills' cases in scope, since neither runs unattended; and a blocking call with no recommendation,
+or one recommending `upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE,
+is still handed back at `stage: test`, as the supervisor's own run leaves one, so
+`/sdlc-factory:land` takes it for your landing, its hold a signal there, so the landing always asks;
+a move the hold couldn't make is retried as the run ends.
 
 **The budgets** are the script's, never a model's: review debt sums its calls' weights
 (`[autopilot.debt_weights]`), and change risk sums each landed change's signal kinds' weights

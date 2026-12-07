@@ -432,11 +432,13 @@ def test_the_question_says_the_batch_is_stacked_and_gated_once() -> None:
     one = factory.landing.land_question(
         [_entry("001-a", checks=[{"name": "x", "command": "true"}])], "t"
     )
-    assert one.startswith("Land 1 change in this order, 001-a, each shipped with its approver's "
-                          "impact as shown, or the one you give, its acceptance checks run "
-                          "as shown, and again as stacked, "
-                          "committed, stacked in this "
-                          "order on t, gated once at the tip")  # fmt: skip
+    assert one.startswith(
+        "Land 1 change in this order, 001-a, each shipped with its approver's "
+        "impact as shown, or the one you give, its acceptance checks run "
+        "as shown, and again as stacked, "
+        "committed, stacked in this "
+        "order on t, gated once at the tip"
+    )
 
 
 # ---------------------------------------------------------------- driving a train as the skill does
@@ -574,8 +576,14 @@ def test_train_begin_stores_the_persons_impact(tmp_path, capsys) -> None:
     approver's is no change, and nothing is stored for it."""
     root, trees = _three(tmp_path)
     names = [t.name for t in trees]
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=names, by="person",
-                     impacts=["001=major", "2=minor"])  # fmt: skip
+    code, out = _run(
+        capsys,
+        factory.landing.cmd_train,
+        root,
+        begin=names,
+        by="person",
+        impacts=["001=major", "2=minor"],
+    )
     assert (code, out["state"]) == (0, "begun"), out
     changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
     assert changes[names[0]]["impact"] == "major"
@@ -590,8 +598,9 @@ def test_train_begin_refuses_an_impact_not_by_person(tmp_path, capsys, monkeypat
     no state is written."""
     root, trees = _three(tmp_path)
     monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[trees[0].name], by=by,
-                     impacts=["001=patch"])  # fmt: skip
+    code, out = _run(
+        capsys, factory.landing.cmd_train, root, begin=[trees[0].name], by=by, impacts=["001=patch"]
+    )
     assert code == 1 and "--by person" in out["refusals"][0], out
     assert not _state_file(root).exists()
 
@@ -612,12 +621,24 @@ def test_train_begin_refuses_an_impact_outside_the_batch_or_the_values(
     """275 R3: a change not in the batch, a value not among the four, or one change named with two
     values: refused before any state is written."""
     root, trees = _three(tmp_path)
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[t.name for t in trees[:2]],
-                     by="person", impacts=impacts)  # fmt: skip
+    code, out = _run(
+        capsys,
+        factory.landing.cmd_train,
+        root,
+        begin=[t.name for t in trees[:2]],
+        by="person",
+        impacts=impacts,
+    )
     assert code == 1 and said in out["refusals"][0], out
     assert not _state_file(root).exists()
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[trees[0].name], by="person",
-                     impacts=["001=major", "001=major"])  # fmt: skip
+    code, out = _run(
+        capsys,
+        factory.landing.cmd_train,
+        root,
+        begin=[trees[0].name],
+        by="person",
+        impacts=["001=major", "001=major"],
+    )
     assert code == 0, "the same value twice is one value"
 
 
@@ -683,8 +704,9 @@ def _closes(root: Path) -> dict[str, str]:
     log = _git(root, "log", "--first-parent", "--format=%H %s", "main").splitlines()
     return {
         line.split(" ", 1)[1][len("Close ") :]: _git(root, "rev-parse", f"{line.split()[0]}^")
-        for line in log if line.split(" ", 1)[1].startswith("Close ")
-    }  # fmt: skip
+        for line in log
+        if line.split(" ", 1)[1].startswith("Close ")
+    }
 
 
 @needs_uv
@@ -895,8 +917,12 @@ def _conflicting(
     more the second writes, which merges without a conflict."""
     root = _repo(tmp_path, check)
     first = _ready(root, "first", {"README.md": "first's one\ntwo\nthree\n"})
-    second = _ready(root, "second", {"README.md": "second's one\ntwo\nthree\n", **(extra or {})},
-                    tier=2 if tier2 else 1)  # fmt: skip
+    second = _ready(
+        root,
+        "second",
+        {"README.md": "second's one\ntwo\nthree\n", **(extra or {})},
+        tier=2 if tier2 else 1,
+    )
     return root, [first, second]
 
 
@@ -1001,8 +1027,9 @@ def test_a_gate_ejection_keeps_its_resolution_and_a_review_one_drops_it(tmp_path
     root, trees = _conflicting(other)
     _begin(root, capsys)
     review, arbitrate = _keeping(trees[1].name)
-    last = drive_train(factory, root, capsys, resolve=_resolving, review=review,
-                       arbitrate=arbitrate)[-1]  # fmt: skip
+    last = drive_train(
+        factory, root, capsys, resolve=_resolving, review=review, arbitrate=arbitrate
+    )[-1]
     assert [(e["change"], e["cause"]) for e in last["ejected"]] == [(trees[1].name, "review")]
     rel = RESOLUTION.format(name=trees[1].name)
     listed = _git(trees[1], "ls-tree", "-r", "--name-only", "HEAD", f".sdlc/work/{trees[1].name}")
@@ -1036,8 +1063,9 @@ def test_a_gate_ejected_resolution_is_replayed_on_the_next_stack(tmp_path, capsy
     flag.unlink()
     second = trees[1]
     _begin(root, capsys, "person", second.name)
-    readings = drive_train(factory, root, capsys, resolve=_no_resolver,
-                           until=lambda o: o.get("next") == "review")  # fmt: skip
+    readings = drive_train(
+        factory, root, capsys, resolve=_no_resolver, until=lambda o: o.get("next") == "review"
+    )
     resolving = [r for r in readings if r["next"] == "resolve"]
     assert len(resolving) == 1 and resolving[0]["replayed"] is True, resolving
     folder = _folder(second)
@@ -1079,8 +1107,13 @@ def test_a_resolution_whose_side_changed_is_not_replayed(tmp_path, capsys) -> No
 @pytest.mark.portable
 def test_train_run_skips_the_resolver_on_a_replay(tmp_path) -> None:
     """289 R6: on a replayed resolution the loop runs `resolve --continue` alone, no agent."""
-    reading = {"next": "resolve", "change": "002-b", "worktree": str(tmp_path),
-               "files": ["README.md"], "replayed": True}  # fmt: skip
+    reading = {
+        "next": "resolve",
+        "change": "002-b",
+        "worktree": str(tmp_path),
+        "files": ["README.md"],
+        "replayed": True,
+    }
     groups, stop = factory.landing._run_plan(tmp_path, reading)
     assert stop is None and [[argv for argv, _ in g] for g in groups] == [
         [["resolve", "002-b", "--continue"]]
@@ -1592,8 +1625,9 @@ def test_resolve_continue_reads_rebase_head_once(tmp_path, capsys, monkeypatch) 
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "old.txt and spare.txt")
     _ready(root, "first", {"old.txt": "edited one\ntwo\n"})
-    second = _ready(root, "second", {"new.txt": "one\nthree\nfour\nfive\n"},
-                    gone=("old.txt", "spare.txt"))  # fmt: skip
+    second = _ready(
+        root, "second", {"new.txt": "one\nthree\nfour\nfive\n"}, gone=("old.txt", "spare.txt")
+    )
     _begin(root, capsys)
     drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
     _carrying(second, ["old.txt"])
@@ -1699,8 +1733,12 @@ def test_a_move_mid_train_re_stacks_the_rest_and_counts_once(tmp_path, capsys) -
     assert [c for step, c in steps if step == "stack"].count(names[1]) == 2, "B re-stacked"
     assert [c for step, c in steps if step == "review"].count(names[1]) == 2, "B reviewed again"
     subjects = _first_parent(root)
-    assert subjects[:4] == [f"Close {names[1]}", _title(root, names[1]), "main moves on, 1",
-                            "File 2026-10-02-1"], subjects  # fmt: skip
+    assert subjects[:4] == [
+        f"Close {names[1]}",
+        _title(root, names[1]),
+        "main moves on, 1",
+        "File 2026-10-02-1",
+    ], subjects
     assert "Late 1" in (root / INBOX).read_text(encoding="utf-8")
     text = _git(root, "show", f"{_closes(root)[names[1]]}:.sdlc/work/{names[1]}/runs/land-train.md")
     assert "STACKED ON: " + names[0] in text and "TIP GATE: PASS" in text
@@ -1792,16 +1830,22 @@ def test_a_register_only_move_lands_with_no_new_gate(tmp_path, capsys) -> None:
     assert [c for step, c in steps if step == "stack"].count(names[1]) == 1, "B stacked once"
     assert [c for step, c in steps if step == "review"].count(names[1]) == 1, "B reviewed once"
     own = _closes(root)
-    landing = _git(root, "ls-tree", "-d", "--name-only", own[names[1]],
-                   f".sdlc/work/{names[1]}/reviews/")  # fmt: skip
+    landing = _git(
+        root, "ls-tree", "-d", "--name-only", own[names[1]], f".sdlc/work/{names[1]}/reviews/"
+    )
     assert f".sdlc/work/{names[1]}/reviews/land-2" not in landing.splitlines(), landing
     attempts = [a for name, sha in own.items() for a in _gate_attempts(root, sha, name)]
     assert [a["verdict"] for a in attempts] == ["PASS"], attempts
     assert _first_parent(root)[:8] == [
-        f"Close {names[2]}", _title(root, names[2]), "File 2026-10-02-2",
-        f"Close {names[1]}", _title(root, names[1]), "File 2026-10-02-1",
-        f"Close {names[0]}", _title(root, names[0]),
-    ]  # fmt: skip
+        f"Close {names[2]}",
+        _title(root, names[2]),
+        "File 2026-10-02-2",
+        f"Close {names[1]}",
+        _title(root, names[1]),
+        "File 2026-10-02-1",
+        f"Close {names[0]}",
+        _title(root, names[0]),
+    ]
     register = (root / INBOX).read_text(encoding="utf-8")
     assert "Late 1" in register and "Late 2" in register
 
@@ -1970,8 +2014,9 @@ def _committed_step(root: Path, name: str) -> dict:
 
 
 @needs_uv
-@pytest.mark.parametrize("record, n", [("gate", 2), ("build", 2), ("gate", 1)],
-                         ids=["gate", "build", "gate-of-one"])  # fmt: skip
+@pytest.mark.parametrize(
+    "record, n", [("gate", 2), ("build", 2), ("gate", 1)], ids=["gate", "build", "gate-of-one"]
+)
 def test_train_run_stops_on_a_hand_written_record(tmp_path, capsys, monkeypatch, record, n) -> None:
     """199 R5: a green `build/land-1.gate.md` (or `.build.md`) written by hand on the tip's stacked
     commit is never copied into the train's state: `train --run` stops, naming it, and closes
@@ -2021,15 +2066,24 @@ def test_train_run_records_each_step(tmp_path, capsys, monkeypatch) -> None:
     code, out, err = _loop(root, capsys)
     assert code == 0, out
     lines = err.splitlines()
-    for step, tree in (("commit", trees[0]), ("commit", trees[1]), ("stack", trees[1]),
-                       ("gate", trees[1]), ("review", trees[1]), ("close", trees[0]),
-                       ("close", trees[1])):  # fmt: skip
+    for step, tree in (
+        ("commit", trees[0]),
+        ("commit", trees[1]),
+        ("stack", trees[1]),
+        ("gate", trees[1]),
+        ("review", trees[1]),
+        ("close", trees[0]),
+        ("close", trees[1]),
+    ):
         assert any(ln.startswith(f"train: {step} {tree.name}") for ln in lines), (step, err)
     for k, tree in enumerate(trees, 1):
         step = _committed_step(root, tree.name)
         assert step["step"] == "close" and step["train"] == {"k": k, "n": 2}, step
-    review = _git(root, "show", f"{_closes(root)[trees[1].name]}:.sdlc/work/{trees[1].name}/"
-                  "reviews/land-1/behaviour.md")  # fmt: skip
+    review = _git(
+        root,
+        "show",
+        f"{_closes(root)[trees[1].name]}:.sdlc/work/{trees[1].name}/reviews/land-1/behaviour.md",
+    )
     assert review.startswith("VERDICT: PASS"), review
 
 
@@ -2040,14 +2094,23 @@ def test_the_loop_runs_only_its_named_commands() -> None:
     cleared (`_run_plan()`), the approver's `land-checks`, and `gate --land --build`."""
     commands = {" ".join(argv) for argvs in factory.landing.RUN_STEPS.values() for argv in argvs}
     assert commands == {
-        "land {change} --by {by}", "resolve {change} --onto {onto}",
-        "agent {change} --task train-resolve", "resolve {change} --continue",
-        "gate {change} --land", "train --eject {change}",
-        "agent {change} --task land-review --role {role}", "agent {change} --task land-arbitrate",
-        "agent {change} --task land-mend --role {role}", "land-fix {change} --ask {ask}",
-        "agent {change} --task land-fix", "land-fix {change} --commit", "land {change} --close",
-        "accept {change}", "agent {change} --task land-checks", "gate {change} --land --build",
-    }, commands  # fmt: skip
+        "land {change} --by {by}",
+        "resolve {change} --onto {onto}",
+        "agent {change} --task train-resolve",
+        "resolve {change} --continue",
+        "gate {change} --land",
+        "train --eject {change}",
+        "agent {change} --task land-review --role {role}",
+        "agent {change} --task land-arbitrate",
+        "agent {change} --task land-mend --role {role}",
+        "land-fix {change} --ask {ask}",
+        "agent {change} --task land-fix",
+        "land-fix {change} --commit",
+        "land {change} --close",
+        "accept {change}",
+        "agent {change} --task land-checks",
+        "gate {change} --land --build",
+    }, commands
     assert factory.landing.RUN_EJECTS == ("gate",)
     # 264 R9: a landing `reask` is a paid session, the person's: a stop, never a run step.
     assert set(factory.landing.RUN_STOPS) == {"accept", "stop", "reask"}
@@ -2239,10 +2302,14 @@ def test_train_run_stops_at_a_kept_change_and_resumes(tmp_path, capsys, monkeypa
     resumes."""
     root, trees = _three(tmp_path, check="true")
     two = trees[1].name
-    fake_claude(tmp_path, monkeypatch, {
-        f"{two}:reviewer-behaviour": {"reply": KEEPS},
-        f"{two}:arbiter": {"reply": "- KEPT: behaviour: bb.txt:1: say more\n"},
-    })  # fmt: skip
+    fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{two}:reviewer-behaviour": {"reply": KEEPS},
+            f"{two}:arbiter": {"reply": "- KEPT: behaviour: bb.txt:1: say more\n"},
+        },
+    )
     _begin(root, capsys)
     code, out, _ = _loop(root, capsys)
     assert code == 1, out
@@ -2379,8 +2446,12 @@ def test_a_second_train_run_refuses_while_one_runs(tmp_path, capsys, monkeypatch
     monkeypatch.delenv(factory.landing.TRAIN_RUN_ENV, raising=False)
     with factory.landing.run_lock(root) as held:
         assert held
-        for kwargs in ({"run": True}, {"begin": ["1"], "by": "auto"}, {"eject": "2"},
-                       {"stop": True}):  # fmt: skip
+        for kwargs in (
+            {"run": True},
+            {"begin": ["1"], "by": "auto"},
+            {"eject": "2"},
+            {"stop": True},
+        ):
             code, out = _run(capsys, factory.landing.cmd_train, root, **kwargs)
             assert code == 1 and "train --run is under way" in out["refusals"][0], (kwargs, out)
         code, out = _run(capsys, factory.landing.cmd_train, root)
@@ -2408,9 +2479,13 @@ def test_train_run_cancels_between_steps(tmp_path, capsys, monkeypatch) -> None:
     code, out = _run(capsys, factory.landing.cmd_train, root, cancel=True)
     assert code == 1 and "no train --run is under way" in out["refusals"][0], out
     cancel = [sys.executable, str(SCRIPT), "train", "--cancel"]
-    calls = fake_claude(tmp_path, monkeypatch, {
-        f"{trees[1].name}:reviewer-behaviour": {"run": cancel},
-    })  # fmt: skip
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{trees[1].name}:reviewer-behaviour": {"run": cancel},
+        },
+    )
     _begin(root, capsys)
     code, out, _ = _loop(root, capsys)
     assert code == 1 and out["stopped"]["next"] == "cancel", out
@@ -2436,9 +2511,13 @@ def test_train_run_makes_the_stored_fix_once(tmp_path, capsys, monkeypatch) -> N
     )
     (_folder(trees[0]) / "runs").mkdir()  # the builder's session, as its build left it
     (_folder(trees[0]) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    calls = fake_claude(tmp_path, monkeypatch, {
-        f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
-    })  # fmt: skip
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
+        },
+    )
     code, out = _run(
         capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="auto", fix=["1=R1"]
     )
@@ -2493,9 +2572,13 @@ def test_a_train_fix_already_made_goes_on_to_the_gate(tmp_path, capsys, monkeypa
     goes on to the tip's gate and then the landing review at the run's full depth, with no stop,
     through `train --run`."""
     root, trees = _fix_stored(tmp_path, capsys)
-    calls = fake_claude(tmp_path, monkeypatch, {
-        f"{trees[0].name}:builder": {"reply": ALREADY_MADE_REPLY},
-    })  # fmt: skip
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{trees[0].name}:builder": {"reply": ALREADY_MADE_REPLY},
+        },
+    )
     code, out, err = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), (out, err)
     assert len(out["landed"]) == 2 and out["ejected"] == [], out
@@ -2522,9 +2605,13 @@ def test_a_fix_the_gate_needs_is_made_before_the_gate(tmp_path, capsys, monkeypa
     )
     (_folder(trees[0]) / "runs").mkdir()
     (_folder(trees[0]) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    fake_claude(tmp_path, monkeypatch, {
-        f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
-    })  # fmt: skip
+    fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
+        },
+    )
     code, out = _run(
         capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"]
     )
@@ -2533,11 +2620,18 @@ def test_a_fix_the_gate_needs_is_made_before_the_gate(tmp_path, capsys, monkeypa
     while (out := _run(capsys, factory.landing.cmd_train, root)[1])["next"] in ("commit", "stack"):
         steps.append((out["next"], out["change"]))
         if out["next"] == "commit":
-            code, said = _run(capsys, factory.landing.cmd_land, Path(out["worktree"]),
-                              out["change"][:3], "person")  # fmt: skip
+            code, said = _run(
+                capsys, factory.landing.cmd_land, Path(out["worktree"]), out["change"][:3], "person"
+            )
         else:
-            code, said = _run(capsys, factory.landing.cmd_resolve, Path(out["worktree"]),
-                              out["change"][:3], False, onto=out["onto"])  # fmt: skip
+            code, said = _run(
+                capsys,
+                factory.landing.cmd_resolve,
+                Path(out["worktree"]),
+                out["change"][:3],
+                False,
+                onto=out["onto"],
+            )
         assert code == 0, said
     assert (out["next"], out["change"]) == ("fix", trees[0].name), (steps, out)
     assert not factory.read_train(root)["gates"], "no gate before the fix"
@@ -2568,12 +2662,17 @@ def test_a_train_makes_a_fix_for_each_change_before_the_gate(tmp_path, capsys, m
     """289 R8: `--begin` takes one `--fix` for each change; each is made as soon as its change
     sits in the stack, both before the tip's one gate, which is green only with both made."""
     root, trees = _two_asked(tmp_path, check="grep -qx AA aa.txt && grep -qx BB bb.txt")
-    calls = fake_claude(tmp_path, monkeypatch, {
-        f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
-        f"{trees[1].name}:builder": {"write": {"bb.txt": "BB\n"}},
-    })  # fmt: skip
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person",
-                     fix=["1=R1", "2=R1"])  # fmt: skip
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
+            f"{trees[1].name}:builder": {"write": {"bb.txt": "BB\n"}},
+        },
+    )
+    code, out = _run(
+        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1", "2=R1"]
+    )
     assert code == 0, out
     assert out["fixes"] == [{"change": t.name, "ask": "R1"} for t in trees], out
     code, out, err = _loop(root, capsys)
@@ -2614,9 +2713,13 @@ def test_a_train_state_with_one_top_level_fix_still_makes_it(tmp_path, capsys, m
     """289 R10: a state written before fixes were kept per change, its one `fix` at the top, still
     resumes: the fix is made, once."""
     root, trees = _two_asked(tmp_path)
-    calls = fake_claude(tmp_path, monkeypatch, {
-        f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
-    })  # fmt: skip
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
+        },
+    )
     _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"])
     path = _state_file(root)
     state = json.loads(path.read_text(encoding="utf-8"))
@@ -2665,14 +2768,21 @@ def test_a_killed_train_run_resumes(tmp_path, capsys, monkeypatch) -> None:
     `Close` commits on the base branch's first-parent line, in order, gated once."""
     root, trees = _three(tmp_path, check="true")
     flag = tmp_path / "blocked"
-    calls = fake_claude(tmp_path, monkeypatch, {
-        f"{trees[1].name}:reviewer-behaviour": {"block": str(flag)},
-    })  # fmt: skip
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{trees[1].name}:reviewer-behaviour": {"block": str(flag)},
+        },
+    )
     _begin(root, capsys)
     loop = subprocess.Popen(
-        [sys.executable, str(SCRIPT), "train", "--run"], cwd=root, start_new_session=True,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )  # fmt: skip
+        [sys.executable, str(SCRIPT), "train", "--run"],
+        cwd=root,
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     started = Path(str(flag) + ".started")
     deadline = time.monotonic() + STARTED_WITHIN
     while not started.exists() and loop.poll() is None and time.monotonic() < deadline:
@@ -2690,8 +2800,9 @@ def test_a_killed_train_run_resumes(tmp_path, capsys, monkeypatch) -> None:
     assert not _state_file(root).exists()
     for name, own in _closes(root).items():
         touched = _git(root, "show", "--format=", "--name-only", own).splitlines()
-        assert all(not p.startswith(".sdlc/work/") or p.startswith(f".sdlc/work/{name}/")
-                   for p in touched), (name, touched)  # fmt: skip
+        assert all(
+            not p.startswith(".sdlc/work/") or p.startswith(f".sdlc/work/{name}/") for p in touched
+        ), (name, touched)
 
 
 # A host's `[commands] check` that blocks for good on its first call, writing `<flag>.started`,
@@ -2717,9 +2828,12 @@ def _killed_at_its_gate(tmp_path: Path, capsys, popen: dict, kill) -> None:
     root, trees = _three(tmp_path, check=f'"{py}" "{script.as_posix()}" "{flag.as_posix()}"')
     _begin(root, capsys)
     loop = subprocess.Popen(
-        [sys.executable, str(SCRIPT), "train", "--run"], cwd=root,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **popen,
-    )  # fmt: skip
+        [sys.executable, str(SCRIPT), "train", "--run"],
+        cwd=root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        **popen,
+    )
     started = Path(str(flag) + ".started")
     try:
         deadline = time.monotonic() + STARTED_WITHIN
@@ -2742,8 +2856,9 @@ def _killed_at_its_gate(tmp_path: Path, capsys, popen: dict, kill) -> None:
     assert closes == [f"Close {n}" for n in reversed(names)], closes
     for name, own in _closes(root).items():
         touched = _git(root, "show", "--format=", "--name-only", own).splitlines()
-        assert all(not p.startswith(".sdlc/work/") or p.startswith(f".sdlc/work/{name}/")
-                   for p in touched), (name, touched)  # fmt: skip
+        assert all(
+            not p.startswith(".sdlc/work/") or p.startswith(f".sdlc/work/{name}/") for p in touched
+        ), (name, touched)
 
 
 @needs_uv
@@ -2752,9 +2867,11 @@ def test_a_train_run_killed_at_its_gate_resumes(tmp_path, capsys) -> None:
     """171 R17's body on POSIX, so the Windows test's path through the gate is shown here too: a
     loop killed with its process group while the host's check blocks resumes."""
     _killed_at_its_gate(
-        tmp_path, capsys, {"start_new_session": True},
+        tmp_path,
+        capsys,
+        {"start_new_session": True},
         lambda proc: os.killpg(proc.pid, signal.SIGKILL),
-    )  # fmt: skip
+    )
 
 
 @needs_uv
@@ -2769,8 +2886,10 @@ def test_a_killed_train_run_resumes_on_windows(tmp_path, capsys) -> None:
     def kill(proc: subprocess.Popen) -> None:
         subprocess.run(
             ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-            capture_output=True, encoding="utf-8", errors="replace",
-        )  # fmt: skip
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
 
     _killed_at_its_gate(
         tmp_path, capsys, {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}, kill
@@ -2814,8 +2933,9 @@ def test_an_ejection_is_recorded_and_amended_in(tmp_path, capsys) -> None:
         rel = f".sdlc/work/{tree.name}"
         found = subprocess.run(
             ["git", "-C", str(tree), "show", f"HEAD:{rel}/runs/ejections.jsonl"],
-            capture_output=True, encoding="utf-8",
-        ).stdout  # fmt: skip
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout
         if tree.name not in moved:
             assert not found, "a change the train never moved has nothing to record"
             continue
@@ -2901,8 +3021,9 @@ def test_a_stop_that_cant_be_recorded_still_stops(tmp_path, capsys) -> None:
     code, out = _run(capsys, factory.landing.cmd_train, root, stop=True)
     assert code == 0 and out["state"] == "stopped", out
     assert tree.name in [p["change"] for p in out["put_back"]], out
-    assert [p for p in out["problems"] if p.startswith(f"{tree.name}: ")
-            and "runs/ejections.jsonl" in p], out  # fmt: skip
+    assert [
+        p for p in out["problems"] if p.startswith(f"{tree.name}: ") and "runs/ejections.jsonl" in p
+    ], out
     assert factory.read_train(root) is None or factory.read_train(root)["state"] == "stopped"
 
 
@@ -3073,8 +3194,10 @@ def test_begin_records_each_changes_approved_checks(tmp_path, capsys) -> None:
     state = json.loads(_state_file(root).read_text(encoding="utf-8"))
     mine, other = state["changes"][checked.name], state["changes"][plain.name]
     assert mine["checks_sha"] == _sha(path), mine
-    assert mine["checks"] == [{"name": "Its file", "command": "test -f checked.txt"},
-                              {"name": "Says it", "command": "grep -q c checked.txt"}]  # fmt: skip
+    assert mine["checks"] == [
+        {"name": "Its file", "command": "test -f checked.txt"},
+        {"name": "Says it", "command": "grep -q c checked.txt"},
+    ]
     assert other["checks_sha"] is None and other["checks"] == [], other
 
 
@@ -3125,7 +3248,10 @@ def test_checks_failing_as_stacked_pause_as_a_review_ejection(tmp_path, capsys, 
     assert code == 1, out
     stopped = out["stopped"]
     assert (stopped["next"], stopped["change"], stopped["cause"]) == (
-        "eject", trees[1].name, "review"), stopped  # fmt: skip
+        "eject",
+        trees[1].name,
+        "review",
+    ), stopped
     assert "acceptance checks failed" in stopped["reason"], stopped
     assert not stopped["way_on"].startswith("fix what it says"), stopped
     assert out["ejected"] == [] and out["undos"] == [], "the loop ejected nothing"
@@ -3165,8 +3291,9 @@ def _judging(tmp_path: Path, monkeypatch, current: list[dict]) -> tuple[Path, Pa
     (folder / "reviews" / "land-1").mkdir(parents=True)
     (tree / "bb.txt").write_text("bb\n", encoding="utf-8")
     _checks(tree, *((c["name"], c["command"]) for c in current))
-    monkeypatch.setattr(factory.landing, "_preflight",
-                        lambda folder, tree: ({"checks": {"checks": current}}, ""))  # fmt: skip
+    monkeypatch.setattr(
+        factory.landing, "_preflight", lambda folder, tree: ({"checks": {"checks": current}}, "")
+    )
     return tree, folder, {"checks_sha": "0" * 64, "checks": APPROVED}
 
 
@@ -3236,8 +3363,9 @@ def test_the_loop_rechecks_before_it_runs_accept(tmp_path, capsys) -> None:
     tree = _ready(root, "bb", {"bb.txt": "bb\n"})
     _checks(tree, ("Its file", "test -f bb.txt"))
     _move(root, 1)
-    readings = drive_train(factory, root, capsys, [tree], "person",
-                           until=lambda o: o.get("next") == "accept")  # fmt: skip
+    readings = drive_train(
+        factory, root, capsys, [tree], "person", until=lambda o: o.get("next") == "accept"
+    )
     reading = readings[-1]
     assert reading["checks"] == {"clear": True, "why": "as approved"}, reading
     groups, stopped = factory.landing._run_plan(root, reading)
@@ -3265,9 +3393,13 @@ def test_changed_read_only_checks_go_to_the_approver(tmp_path, capsys, monkeypat
     root = _repo(tmp_path, check="true")
     trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
     _checks(trees[1], ("Its file", "test -f bb.txt"))
-    calls = fake_claude(tmp_path, monkeypatch, {
-        "approver": {"reply": "CHECKS: HARMLESS\n\nThe new check only greps bb.txt.\n"},
-    })  # fmt: skip
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            "approver": {"reply": "CHECKS: HARMLESS\n\nThe new check only greps bb.txt.\n"},
+        },
+    )
     _to_the_stack(root, capsys, trees)
     path = _checks(trees[1], ("Its file", "test -f bb.txt"), ("Says it", "grep -q bb bb.txt"))
     judged = _sha(path)[:16]
@@ -3314,8 +3446,13 @@ def test_land_checks_refuses_outside_a_changed_train_change(tmp_path, capsys, mo
 # ------------------------------------------------------------- commands.build (185 R10–R16)
 
 
-def _build_repo(tmp_path: Path, build: str | None = "true", when: str | None = None,
-                sensitive: list[str] | None = None, check: str = "true") -> Path:  # fmt: skip
+def _build_repo(
+    tmp_path: Path,
+    build: str | None = "true",
+    when: str | None = None,
+    sensitive: list[str] | None = None,
+    check: str = "true",
+) -> Path:
     """A scratch host whose base branch names `check`, and `build` and `build_when` when given,
     and `[review] sensitive` when given."""
     root = _repo(tmp_path, check=check)
@@ -3339,8 +3476,10 @@ def test_gate_build_runs_the_bases_build_and_records_it(tmp_path, capsys) -> Non
     root = _build_repo(tmp_path, build="echo base-built")
     tree = _ready(root, "bb", {"bb.txt": "bb\n"})
     config = tree / ".sdlc" / "config.toml"
-    config.write_text(config.read_text(encoding="utf-8").replace(
-        "echo base-built", "touch checkout-ran"), encoding="utf-8")  # fmt: skip
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("echo base-built", "touch checkout-ran"),
+        encoding="utf-8",
+    )
     (_folder(tree) / "reviews" / "land-1").mkdir(parents=True)
     code, out = _run(capsys, factory.cmd_gate, tree, "001", True, build=True)
     assert (code, out["verdict"]) == (0, "PASS"), out
@@ -3425,8 +3564,9 @@ def test_a_red_build_stops_the_train(tmp_path, capsys, monkeypatch) -> None:
 
 
 @needs_uv
-@pytest.mark.parametrize("build, when", [(None, None), ("true", "^nothing/")],
-                         ids=["no-build", "none-calls"])  # fmt: skip
+@pytest.mark.parametrize(
+    "build, when", [(None, None), ("true", "^nothing/")], ids=["no-build", "none-calls"]
+)
 def test_no_build_runs_unless_a_change_calls_for_it(tmp_path, capsys, monkeypatch, build, when):
     """185 R15: with no `commands.build`, or none of the train's changes calling for it, no build
     is planned and no `.build.md` is written."""
@@ -3513,8 +3653,9 @@ def test_a_train_of_one_whose_commit_fails_the_check_is_ejected(
     assert "Sdlc-Landed: by=auto" in _git(tree, "log", "-1", "--format=%B")
     rel = f".sdlc/work/{tree.name}"
     assert _git(tree, "show", f"HEAD:{rel}/build/land-1.gate.md").startswith("GATE: FAIL")
-    rows = [json.loads(x) for x in _git(tree, "show", f"HEAD:{rel}/runs/ejections.jsonl")
-            .splitlines()]  # fmt: skip
+    rows = [
+        json.loads(x) for x in _git(tree, "show", f"HEAD:{rel}/runs/ejections.jsonl").splitlines()
+    ]
     assert [r["cause"] for r in rows] == ["gate"], rows
 
 

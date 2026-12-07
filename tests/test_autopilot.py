@@ -276,11 +276,14 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     (folder / "runs" / "autopilot.md").write_text(
         "# Autopilot\n\n- 2026-12-04T07:40:31Z held: touches guarded paths: src/a.py\n", "utf-8"
     )
-    pre = {"risk": {"sensitive": ["src/a.py"], "irreversible": ["db/1.sql"]},
-           "closes": {"closes": "12"}, "undone": {"items": [{"text": "x"}]},
-           "checks": {"checks": [{"name": "c"}]}, "cases": {"scope": ["skills/x"]},
-           "ci": {"state": "red", "branch": "main", "sha": "abcdef1234567890",
-                  "url": "https://ci/1"}}  # fmt: skip
+    pre = {
+        "risk": {"sensitive": ["src/a.py"], "irreversible": ["db/1.sql"]},
+        "closes": {"closes": "12"},
+        "undone": {"items": [{"text": "x"}]},
+        "checks": {"checks": [{"name": "c"}]},
+        "cases": {"scope": ["skills/x"]},
+        "ci": {"state": "red", "branch": "main", "sha": "abcdef1234567890", "url": "https://ci/1"},
+    }
     kinds: list[str] = []
     signals, _ = L.land_signals(
         folder,
@@ -326,10 +329,13 @@ def test_autopilot_holds_a_change_with_a_person_step(tmp_path, monkeypatch) -> N
     state = {"changes": {n: {"worktree": str(tmp_path)} for n in (stepped, plain)}}
     monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
     batch = [
-        {"change": stepped, "signal_kinds": ["person"],
-         "signals": ["person's steps to run or confirm: 1"]},
+        {
+            "change": stepped,
+            "signal_kinds": ["person"],
+            "signals": ["person's steps to run or confirm: 1"],
+        },
         {"change": plain, "signal_kinds": [], "signals": []},
-    ]  # fmt: skip
+    ]
     outs = {"land-check": {"batch": batch}, "train": {"landed": [plain]}}
     calls: list[list[str]] = []
 
@@ -350,20 +356,32 @@ def test_autopilot_holds_a_change_with_a_person_step(tmp_path, monkeypatch) -> N
 def test_change_risk_weighs_pushed_and_stacked() -> None:
     """R26: each landed change's kinds at their weights, each kind once, `impact` at 3 only for a
     major, times `pushed` when pushed and `stacked` when stacked; a change not landed adds none."""
-    signals = [["sensitive", "touches sensitive paths: a"], ["cases", "c1"], ["cases", "c2"],
-               ["impact", "decision.md proposes no `- IMPACT:`"]]  # fmt: skip
+    signals = [
+        ["sensitive", "touches sensitive paths: a"],
+        ["cases", "c1"],
+        ["cases", "c2"],
+        ["impact", "decision.md proposes no `- IMPACT:`"],
+    ]
     changes = {
         "008-a": {"place": "landed", "signals": signals},
         "009-b": {"place": "landed", "signals": signals, "pushed": True},
         "010-c": {"place": "landed", "signals": signals, "stacked": True},
-        "011-d": {"place": "landed", "signals": [["impact", "impact: major"]], "pushed": True,
-                  "stacked": True},
+        "011-d": {
+            "place": "landed",
+            "signals": [["impact", "impact: major"]],
+            "pushed": True,
+            "stacked": True,
+        },
         "012-e": {"place": "ready", "signals": signals},
-    }  # fmt: skip
+    }
     risk = ap.change_risk({"config": _config(), "changes": changes})
     one = 3 + 1 + 1  # sensitive, cases once, impact not major
-    assert risk["by_change"] == {"008-a": one, "009-b": one * 2, "010-c": one * 1.5,
-                                 "011-d": 3 * 2 * 1.5}  # fmt: skip
+    assert risk["by_change"] == {
+        "008-a": one,
+        "009-b": one * 2,
+        "010-c": one * 1.5,
+        "011-d": 3 * 2 * 1.5,
+    }
     assert risk["spent"] == one + one * 2 + one * 1.5 + 9 and risk["limit"] == 30
 
 
@@ -416,8 +434,12 @@ def _tree_state(root: Path) -> dict:
     for base in (root, _common(root)):
         for p in sorted(base.rglob("*")):
             # A lock's file is made by trying it (`O_CREAT`), as the train's are: never state.
-            if (p.is_file() and ".git/objects" not in p.as_posix() and p.name != "index"
-                    and p.suffix != ".lock"):  # fmt: skip
+            if (
+                p.is_file()
+                and ".git/objects" not in p.as_posix()
+                and p.name != "index"
+                and p.suffix != ".lock"
+            ):
                 found[p.as_posix()] = p.read_bytes()
     return found
 
@@ -464,8 +486,16 @@ def test_autopilot_preview_writes_nothing(tmp_path, capsys, fake_sdlc, no_env) -
     assert out["question"].endswith("(yes / no)") and "$20.0" in out["question"]
     assert "review debt reaches 12" in out["question"]
     shown = out["shown"]
-    for said in ("themes: drafts", "$20.0", "hours: 6.0", "Tier 1 at most", "parallel: 3",
-                 "review debt limit 12", "2026-11-21-1", "never as yours"):  # fmt: skip
+    for said in (
+        "themes: drafts",
+        "$20.0",
+        "hours: 6.0",
+        "Tier 1 at most",
+        "parallel: 3",
+        "review debt limit 12",
+        "2026-11-21-1",
+        "never as yours",
+    ):
         assert said in shown, said
     assert "2026-11-21-2" not in shown, "outside the themes"
     assert out["config"]["guards"] == [".sdlc/SDLC.md", ".sdlc/REVIEW.md"]
@@ -475,8 +505,9 @@ def test_autopilot_preview_writes_nothing(tmp_path, capsys, fake_sdlc, no_env) -
         'Run autopilot toward theme:drafts "the drafts theme" (register) until $20.0'
     ), out["question"]
     assert shown.startswith("Goal:\n") and "theme:drafts" in shown.split("Bounds:")[0]
-    code, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, None, 20.0, 6.0, 1,
-                     "Make drafts fast")  # fmt: skip
+    code, out = _run(
+        capsys, ap.cmd_autopilot, root, "preview", None, None, 20.0, 6.0, 1, "Make drafts fast"
+    )
     assert code == 0 and out["goal"]["source"] == "stated", out
     assert 'toward Make drafts fast "Make drafts fast" (stated)' in out["question"]
     assert "theme:drafts" in out["shown"].split("Bounds:")[0], "an alternative"
@@ -501,8 +532,11 @@ def test_autopilot_preview_writes_nothing(tmp_path, capsys, fake_sdlc, no_env) -
 def test_autopilot_begin_refusals(tmp_path, capsys, fake_sdlc, no_env, case, why) -> None:
     """R9: each refusal writes nothing; with none, the state is written in the git common dir."""
     root = _change(tmp_path)
-    toml = {"no table": "", "off": "[autopilot]\nenabled = false\n",
-            "land.auto off": ENABLED + "\n[land]\nauto = false\n"}.get(case, ENABLED)  # fmt: skip
+    toml = {
+        "no table": "",
+        "off": "[autopilot]\nenabled = false\n",
+        "land.auto off": ENABLED + "\n[land]\nauto = false\n",
+    }.get(case, ENABLED)
     if toml:
         _on_main(root, toml)
     usd = None if case == "no dollars" else 10.0
@@ -532,17 +566,27 @@ def test_autopilot_begin_writes_the_state_once(tmp_path, capsys, fake_sdlc, no_e
         f"## [{S1}] [idea] Keep drafts\n\nKeep them.\n\n### [2026-11-21-8] not an entry\n",
         encoding="utf-8",
     )
-    code, out = _run(capsys, ap.cmd_autopilot, root, "begin", None, ["drafts"], 10.0, 2.0, None,
-                     "theme:drafts")  # fmt: skip
+    code, out = _run(
+        capsys, ap.cmd_autopilot, root, "begin", None, ["drafts"], 10.0, 2.0, None, "theme:drafts"
+    )
     assert code == 0 and out["state"] == "begun", out
     state = ap.read_state(root)
     # 231 R6, R11: the goal the preview named, resolved again, and the register's ids at the start.
-    assert state["goal"] == {"source": "register", "arg": "theme:drafts",
-                             "title": "the drafts theme", "serves": [],
-                             "scope": ["2026-11-21-1"]}, state["goal"]  # fmt: skip
+    assert state["goal"] == {
+        "source": "register",
+        "arg": "theme:drafts",
+        "title": "the drafts theme",
+        "serves": [],
+        "scope": ["2026-11-21-1"],
+    }, state["goal"]
     assert state["register"] == {"start": [S1]}, "a fenced example is no entry"
-    assert state["bounds"] == {"seeds": [], "themes": ["drafts"], "usd": 10.0, "hours": 2.0,
-                               "level": 2}  # fmt: skip
+    assert state["bounds"] == {
+        "seeds": [],
+        "themes": ["drafts"],
+        "usd": 10.0,
+        "hours": 2.0,
+        "level": 2,
+    }
     assert state["config"]["debt"] == 12 and state["config"]["enabled"] is True
     assert state["config"]["land_batch"] == 5, "land.batch fixed at --begin"
     assert not list(root.glob(".sdlc/reports/**/*")), "nothing in a tree"
@@ -577,8 +621,11 @@ def test_default_guards_hold_the_sensitive_paths(tmp_path, fake_sdlc, no_env) ->
     the run is held whatever `guards` says (248), never by this list."""
     root = _change(tmp_path)
     _on_main(root, ENABLED)
-    _on_main(root, '[review]\nsensitive = ["scripts/closing.py"]\nirreversible = ["db/*.sql"]\n',
-             "config.toml")  # fmt: skip
+    _on_main(
+        root,
+        '[review]\nsensitive = ["scripts/closing.py"]\nirreversible = ["db/*.sql"]\n',
+        "config.toml",
+    )
     (root / ".sdlc" / "config.toml").write_text('[review]\nsensitive = ["mine/**"]\n', "utf-8")
     cfg, _ = ap.autopilot_config(root)
     assert cfg["guards"] == [".sdlc/SDLC.md", ".sdlc/REVIEW.md", "db/*.sql", "scripts/closing.py"]
@@ -632,9 +679,11 @@ OUT_LOCK = threading.Lock()
 
 
 def _draft(slug: str, tier: int = 1, depends: str = "") -> str:
-    return (f"---\nslug: {slug}\ntier: {tier}\ndepends_on: {depends}\n---\n\n# {slug}\n\n"
-            "## Problem\n\nIt's missing.\n\n## Outcome\n\n- It's there.\n\n"
-            "## Approach\n\nAdd it.\n")  # fmt: skip
+    return (
+        f"---\nslug: {slug}\ntier: {tier}\ndepends_on: {depends}\n---\n\n# {slug}\n\n"
+        "## Problem\n\nIt's missing.\n\n## Outcome\n\n- It's there.\n\n"
+        "## Approach\n\nAdd it.\n"
+    )
 
 
 def _quiet(fn, *args, **kwargs) -> tuple[int, dict | None, str]:
@@ -666,8 +715,14 @@ def _repo(tmp_path: Path, toml: str = ENABLED) -> Path:
 class Steps:
     """The stand-in for `run_step` and `_sdlc`, and the log of every argv the loop ran."""
 
-    def __init__(self, main: Path, monkeypatch, drafts: dict, wave: list[str] | str,
-                 readings: dict | None = None) -> None:  # fmt: skip
+    def __init__(
+        self,
+        main: Path,
+        monkeypatch,
+        drafts: dict,
+        wave: list[str] | str,
+        readings: dict | None = None,
+    ) -> None:
         self.main, self.drafts, self.wave = main, drafts, wave
         self.readings = {k: list(v) for k, v in (readings or {}).items()}
         self.log: list[tuple[str, list[str]]] = []
@@ -678,8 +733,9 @@ class Steps:
         monkeypatch.setattr(ap, "run_step", self)
         monkeypatch.setattr(factory, "_sdlc", self.sdlc)
         monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
-        monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV,
-                           str(_common(main) / factory.AUTOPILOT_RUN_LOCK))  # fmt: skip
+        monkeypatch.setenv(
+            factory.AUTOPILOT_RUN_ENV, str(_common(main) / factory.AUTOPILOT_RUN_LOCK)
+        )
 
     def sdlc(self, args, cwd, *, pinned=False):
         if args[0] == "config":
@@ -689,8 +745,9 @@ class Steps:
         if args[0] == "preflight":
             return 0, {"checks": {"checks": []}}, ""
         if args[0] == "new":
-            code, _, text = _quiet(sdlc.cmd_new, self.main, args[1], int(args[3]), None,
-                                   worktree=True)  # fmt: skip
+            code, _, text = _quiet(
+                sdlc.cmd_new, self.main, args[1], int(args[3]), None, worktree=True
+            )
             return code, None, text
         raise AssertionError(args)
 
@@ -733,8 +790,10 @@ class Steps:
             return _quiet(factory.cmd_answer, cwd, num, argv[2], "autopilot")[1]
         if argv[0] == "land-check":
             names = [n for n in self.names() if n.split("-")[0] in argv[1:]]
-            return {"batch": [{"change": n, "signals": [], "signal_kinds": []} for n in names],
-                    "excluded": []}  # fmt: skip
+            return {
+                "batch": [{"change": n, "signals": [], "signal_kinds": []} for n in names],
+                "excluded": [],
+            }
         if argv[:2] == ["train", "--begin"]:
             self.batch = [n for n in self.names() if n.split("-")[0] in argv[2:-2]]
             return {"state": "begun"}
@@ -766,15 +825,28 @@ def _plan_reply(brief: str, wave: list[str], leave: dict | None = None) -> str:
     leave = leave or {}
     lines = ["## Drafts get lost", ""]
     lines += [f"- WAVE: {s} — tier 1 — it shares no file with the rest" for s in wave]
-    lines += [f"- WAITS: {s} — after the wave before it" for s in found
-              if s not in wave and s not in leave]  # fmt: skip
+    lines += [
+        f"- WAITS: {s} — after the wave before it"
+        for s in found
+        if s not in wave and s not in leave
+    ]
     lines += [f"- LEAVE: {s} — {why}" for s, why in leave.items()]
     return "\n".join(lines) + "\n"
 
 
 def _begin(root: Path, capsys, usd: float = 50.0, **kw) -> dict:
-    code, out = _run(capsys, ap.cmd_autopilot, root, "begin", kw.get("seeds"), None, usd, 4.0,
-                     kw.get("level"), kw.get("goal", "Keep drafts working"))  # fmt: skip
+    code, out = _run(
+        capsys,
+        ap.cmd_autopilot,
+        root,
+        "begin",
+        kw.get("seeds"),
+        None,
+        usd,
+        4.0,
+        kw.get("level"),
+        kw.get("goal", "Keep drafts working"),
+    )
     assert code == 0, out
     return out
 
@@ -788,9 +860,12 @@ def test_autopilot_end_to_end(tmp_path, capsys, monkeypatch) -> None:
     built only after the first's `Close` commit (R13); both landed by=autopilot; a summary naming
     both and every call."""
     root = _repo(tmp_path)
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts"),
-                                      S2: _draft("show-drafts", depends=f"[{S1}]")},
-                  [[S1, S2], []])  # fmt: skip
+    steps = Steps(
+        root,
+        monkeypatch,
+        {S1: _draft("keep-drafts"), S2: _draft("show-drafts", depends=f"[{S1}]")},
+        [[S1, S2], []],
+    )
     steps.items = SEEDS[:2]
     (root / ".sdlc" / "DIRECTION.md").write_text(DIRECTION, encoding="utf-8")
     _git(root, "add", "-A")
@@ -823,10 +898,13 @@ def test_a_change_waits_for_what_it_depends_on(tmp_path, capsys, monkeypatch) ->
     """R13: a change waits at `stage: plan` while what it depends on has no `Close` commit, and
     the summary says on what: here its dependency is held, so it never builds."""
     root = _repo(tmp_path)
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts"),
-                                      S2: _draft("show-drafts", depends=f"[{S1}]")},
-                  [[S1, S2], []],
-                  {"keep-drafts": ["stop"]})  # fmt: skip
+    steps = Steps(
+        root,
+        monkeypatch,
+        {S1: _draft("keep-drafts"), S2: _draft("show-drafts", depends=f"[{S1}]")},
+        [[S1, S2], []],
+        {"keep-drafts": ["stop"]},
+    )
     steps.items = SEEDS[:2]
     _begin(root, capsys)
     code, out = _loop(root, capsys)
@@ -846,10 +924,15 @@ def test_planner_reply_is_checked_by_the_script(tmp_path, capsys, monkeypatch) -
     root = _repo(tmp_path, ENABLED + "parallel = 1\n")
     group = "## Drafts get lost\n\n"
     rest = f"- WAITS: {S3} — later\n"
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")},
-                  [group + "- WAVE: 2026-01-01-9 — tier 1 — first\n",
-                   group + f"- WAVE: {S1} — tier 1 — first\n- WAVE: {S2} — tier 1 — next\n"
-                   + rest])  # fmt: skip
+    steps = Steps(
+        root,
+        monkeypatch,
+        {S1: _draft("keep-drafts")},
+        [
+            group + "- WAVE: 2026-01-01-9 — tier 1 — first\n",
+            group + f"- WAVE: {S1} — tier 1 — first\n- WAVE: {S2} — tier 1 — next\n" + rest,
+        ],
+    )
     _begin(root, capsys)
     code, out = _loop(root, capsys)
     assert len(steps.ran("agent", "--task", "wave")) == 2
@@ -869,8 +952,7 @@ def test_opened_intent_says_autopilot_opened_it(tmp_path, capsys, monkeypatch) -
     `opened_by: autopilot` by line, and holds the draft's body; `vet` reads the key; the change's
     `runs/autopilot.md` records the call."""
     root = _repo(tmp_path)
-    Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []],
-          {"keep-drafts": ["stop"]})  # fmt: skip
+    Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []], {"keep-drafts": ["stop"]})
     _begin(root, capsys)
     _loop(root, capsys)
     (name,) = ap.read_state(root)["changes"]
@@ -910,8 +992,7 @@ def test_opened_intent_stamps_serves_origin_and_number() -> None:
         "---\nslug: keep-drafts\ntier: 1\nserves: [O9]\n---\n\n# NNN — Keep drafts\n\n"
         "## Problem\n\nNo NNN here is touched.\n\n# NNN — a later heading\n"
     )
-    text = ap.opened_intent(SCAFFOLD, draft, S1, [], number="007", serves="[O1, O3]",
-                            origin="host")  # fmt: skip
+    text = ap.opened_intent(SCAFFOLD, draft, S1, [], number="007", serves="[O1, O3]", origin="host")
     head, body = text.split("---")[1], text.split("---", 2)[2]
     assert re.search(r"^id: 007$", head, re.M), head
     assert re.search(r"^serves: \[O1, O3\]$", head, re.M), head
@@ -984,9 +1065,13 @@ def test_a_seed_with_an_issue_is_opened_with_closes(tmp_path, capsys, monkeypatc
     line `/sdlc:intent` writes, so the landing's `issue` signal and the issue's close still work;
     one whose line can't be read is held, never opened without it."""
     root = _repo(tmp_path)
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts"), S2: _draft("show-drafts")},
-                  [[S1, S2], []],
-                  {"keep-drafts": ["stop"]})  # fmt: skip
+    steps = Steps(
+        root,
+        monkeypatch,
+        {S1: _draft("keep-drafts"), S2: _draft("show-drafts")},
+        [[S1, S2], []],
+        {"keep-drafts": ["stop"]},
+    )
     steps.items = [{**SEEDS[0], "issues": [12, 15]}, {**SEEDS[1], "issues": None}]
     _begin(root, capsys, seeds=[S1, S2])
     _loop(root, capsys)
@@ -1021,12 +1106,20 @@ def test_build_step_runs_only_the_named_commands(tmp_path, capsys, monkeypatch) 
     """R14: every step `verdicts` can name is taken by the commands `AUTOPILOT_STEPS` holds, and
     none other; reviewers and mends are started together, one a role."""
     root = _repo(tmp_path)
-    readings = {"keep-drafts": [
-        "build", "gate", "fix", {"next": "review", "missing": ["code", "test"]}, "arbitrate",
-        "rework", {"next": "stop", "way": "mend", "mend": ["builder"]}, "approve", "done",
-    ]}  # fmt: skip
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []],
-                  readings)  # fmt: skip
+    readings = {
+        "keep-drafts": [
+            "build",
+            "gate",
+            "fix",
+            {"next": "review", "missing": ["code", "test"]},
+            "arbitrate",
+            "rework",
+            {"next": "stop", "way": "mend", "mend": ["builder"]},
+            "approve",
+            "done",
+        ]
+    }
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []], readings)
     _begin(root, capsys)
     _loop(root, capsys)
     assert all(_named(a) for _, a in steps.log), [a for _, a in steps.log if not _named(a)]
@@ -1044,8 +1137,15 @@ def test_a_handback_is_finished_as_done_is(tmp_path, capsys, monkeypatch) -> Non
     """272: `handback`, a decision in at `stage: build`, is taken as `done` is: `finish()` holds or
     answers, then sets `stage: test`, and the change lands."""
     root = _repo(tmp_path)
-    readings = {"keep-drafts": ["build", "gate", {"next": "review", "missing": ["code"]},
-                                "approve", "handback"]}  # fmt: skip
+    readings = {
+        "keep-drafts": [
+            "build",
+            "gate",
+            {"next": "review", "missing": ["code"]},
+            "approve",
+            "handback",
+        ]
+    }
     steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []], readings)
     _begin(root, capsys)
     _loop(root, capsys)
@@ -1058,8 +1158,11 @@ def _landing_state(near_for: float | None, ready: int = 1, wait: int = 30) -> di
     changes = {f"00{i}-r": {"place": "ready"} for i in range(1, ready + 1)}
     if near_for is not None:
         since = ap._stamp(ap._now() - __import__("datetime").timedelta(seconds=near_for))
-        changes["009-b"] = {"place": "building", "reading": {"next": "approve"},
-                            "near_since": since}  # fmt: skip
+        changes["009-b"] = {
+            "place": "building",
+            "reading": {"next": "approve"},
+            "near_since": since,
+        }
     return {"changes": changes, "config": {**ap.CONFIG, "wait": wait}}
 
 
@@ -1070,8 +1173,10 @@ def test_landing_waits_for_a_nearly_ready_change() -> None:
     assert ap.landing_due(_landing_state(None), 5) == ["001-r"]
     assert ap.landing_due(_landing_state(60, ready=2), 2) == ["001-r", "002-r"], "a full batch"
     far = _landing_state(None)
-    far["changes"]["009-b"] = {"place": "building", "reading": {"next": "build", "round": 1,
-                                                                "limit": 3}}  # fmt: skip
+    far["changes"]["009-b"] = {
+        "place": "building",
+        "reading": {"next": "build", "round": 1, "limit": 3},
+    }
     assert ap.landing_due(far, 5) == ["001-r"], "a change far from ready isn't waited for"
 
 
@@ -1107,8 +1212,13 @@ def test_cancel_stops_between_steps_and_a_rerun_resumes(tmp_path, capsys, monkey
 
 def _one_change(tmp_path, capsys, monkeypatch, readings, toml: str = ENABLED, draft=None) -> tuple:
     root = _repo(tmp_path, toml)
-    steps = Steps(root, monkeypatch, {S1: draft or _draft("keep-drafts")},
-                  [[S1], []], {"keep-drafts": readings})  # fmt: skip
+    steps = Steps(
+        root,
+        monkeypatch,
+        {S1: draft or _draft("keep-drafts")},
+        [[S1], []],
+        {"keep-drafts": readings},
+    )
     steps.items = SEEDS[:1]
     _begin(root, capsys)
     return root, steps
@@ -1158,8 +1268,10 @@ def test_escalations_are_answered_as_defaults_and_recorded(tmp_path, capsys, mon
     name, mine, folder = _only(root)
     assert mine["place"] == "landed", mine
     ledger = (folder / "decisions.md").read_text(encoding="utf-8")
-    assert "D2 (builder round 1, blocking): Keep drafts 30 days or forever? → decided by " \
-           "autopilot: 30 days" in ledger  # fmt: skip
+    assert (
+        "D2 (builder round 1, blocking): Keep drafts 30 days or forever? → decided by "
+        "autopilot: 30 days" in ledger
+    )
     assert f"→ decided by autopilot: {factory.KEPT_ANSWER}" in ledger
     assert " → decided: " not in ledger
     decided = [a for _, a in steps.ran("agent") if "decided" in a]
@@ -1208,12 +1320,23 @@ def test_no_ledger_writer_runs_beside_another_step_of_its_change(
     root = _repo(tmp_path)
     roles = {"next": "review", "missing": ["code", "test", "security"]}
     readings = {
-        "keep-drafts": ["build", {"next": "decide", "pending": ["D2"]}, "gate", roles,
-                        "approve", "done"],
+        "keep-drafts": [
+            "build",
+            {"next": "decide", "pending": ["D2"]},
+            "gate",
+            roles,
+            "approve",
+            "done",
+        ],
         "trim-logs": ["build", "gate", roles, "approve", "done"],
-    }  # fmt: skip
-    steps = InFlight(root, monkeypatch, {S1: _draft("keep-drafts"), S3: _draft("trim-logs")},
-                     [[S1, S3], []], readings)  # fmt: skip
+    }
+    steps = InFlight(
+        root,
+        monkeypatch,
+        {S1: _draft("keep-drafts"), S3: _draft("trim-logs")},
+        [[S1, S3], []],
+        readings,
+    )
     steps.hooks["decisions"] = _writes_ledger(LEDGER_BLOCKING + LEDGER_DEFAULT)
     _begin(root, capsys)
     code, out = _loop(root, capsys)
@@ -1241,9 +1364,11 @@ def test_a_reviewer_s_default_a_later_build_made_lands(tmp_path, capsys, monkeyp
     _loop(root, capsys)
     _, mine, folder = _only(root)
     assert mine["place"] == "landed", mine
-    assert f"D1 (security reviewer round 1, default): Guard `[review] sensitive`? Assuming " \
-           f"yes. → decided by autopilot: {factory.KEPT_ANSWER}" in \
-           (folder / "decisions.md").read_text(encoding="utf-8")  # fmt: skip
+    assert (
+        f"D1 (security reviewer round 1, default): Guard `[review] sensitive`? Assuming "
+        f"yes. → decided by autopilot: {factory.KEPT_ANSWER}"
+        in (folder / "decisions.md").read_text(encoding="utf-8")
+    )
 
 
 def test_a_fenced_built_line_still_holds_autopilot(tmp_path) -> None:
@@ -1268,8 +1393,9 @@ def test_autopilot_never_upgrades(tmp_path, capsys, monkeypatch) -> None:
         "- [ ] D1 (builder round 1, blocking): Upgrade to Tier 2?\n"
         "  - OPTION: upgrade to Tier 2 — needs a spec\n  - OPTION: stay Tier 1 — narrow\n"
     )
-    root, steps = _one_change(tmp_path, capsys, monkeypatch,
-                              ["build", {"next": "decide", "pending": ["D1"]}])  # fmt: skip
+    root, steps = _one_change(
+        tmp_path, capsys, monkeypatch, ["build", {"next": "decide", "pending": ["D1"]}]
+    )
     steps.hooks["decisions"] = _writes_ledger(upgrade)
     _loop(root, capsys)
     _, mine, folder = _only(root)
@@ -1290,8 +1416,9 @@ def test_autopilot_never_moves_a_requirement(tmp_path, capsys, monkeypatch) -> N
         "  - OPTION: move R3 to Verification — the person checks it\n"
         "  - OPTION: keep R3 — ends ESCALATE\n"
     )
-    root, steps = _one_change(tmp_path, capsys, monkeypatch,
-                              ["build", {"next": "decide", "pending": ["D1"]}])  # fmt: skip
+    root, steps = _one_change(
+        tmp_path, capsys, monkeypatch, ["build", {"next": "decide", "pending": ["D1"]}]
+    )
     steps.hooks["decisions"] = _writes_ledger(move)
     _loop(root, capsys)
     _, mine, folder = _only(root)
@@ -1326,9 +1453,13 @@ def test_held_change_and_its_dependents_never_land(tmp_path, capsys, monkeypatch
     toml, why = HOLDS[cause]
     root = _repo(tmp_path, toml)
     readings = {"keep-drafts": ["stop"] if cause == "stop" else list(HAPPY)}
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts"),
-                                      S2: _draft("show-drafts", depends=f"[{S1}]")},
-                  [[S1, S2], []], readings)  # fmt: skip
+    steps = Steps(
+        root,
+        monkeypatch,
+        {S1: _draft("keep-drafts"), S2: _draft("show-drafts", depends=f"[{S1}]")},
+        [[S1, S2], []],
+        readings,
+    )
     steps.items = SEEDS[:2]
     decision = READY_DECISION
 
@@ -1357,8 +1488,11 @@ def test_held_change_and_its_dependents_never_land(tmp_path, capsys, monkeypatch
         out = real_reply(argv, cwd)
         folder = cwd / ".sdlc" / "work" / cwd.name
         if argv[0] == "agent" and "approve" in argv and cause in ("reconsider", "gate reason"):
-            tail = ("\n## Reconsider the approach\n\nSplit it.\n" if cause == "reconsider"
-                    else "\n- ESCALATED: gate: the suite fails on main\n")  # fmt: skip
+            tail = (
+                "\n## Reconsider the approach\n\nSplit it.\n"
+                if cause == "reconsider"
+                else "\n- ESCALATED: gate: the suite fails on main\n"
+            )
             (folder / "decision.md").write_text(
                 decision.replace("READY", "ESCALATE") + tail, encoding="utf-8"
             )
@@ -1514,10 +1648,21 @@ def test_summary_names_every_call_and_no_machine(tmp_path, capsys, monkeypatch) 
     code, out = _loop(root, capsys)
     summary = (root / out["summary"]).read_text(encoding="utf-8")
     name, _, _ = _only(root)
-    for said in ("## The run", "cost $", "## Landed", f"- {name}:", "## Calls autopilot made",
-                 f"{name} D2 (blocking)", f"{name} D1 (default)", f"{name} {S1} (intent)",
-                 "## Budgets", "Review debt: 5 of 12", "Change risk:", "## Risks to weigh",
-                 "fixed forward"):  # fmt: skip
+    for said in (
+        "## The run",
+        "cost $",
+        "## Landed",
+        f"- {name}:",
+        "## Calls autopilot made",
+        f"{name} D2 (blocking)",
+        f"{name} D1 (default)",
+        f"{name} {S1} (intent)",
+        "## Budgets",
+        "Review debt: 5 of 12",
+        "Change risk:",
+        "## Risks to weigh",
+        "fixed forward",
+    ):
         assert said in summary, (said, summary)
     assert home not in summary and str(root) not in summary and "<home>" in summary
     escalations = (root / out["summary"]).with_name("escalations.md").read_text("utf-8")
@@ -1531,8 +1676,9 @@ def test_a_spent_budget_starts_nothing_and_lands_nothing_more(
     seed is opened, taken on to `stage: test`, and left there unlanded; no other wave, intent or
     train starts."""
     root = _repo(tmp_path, "[autopilot]\nenabled = true\ndebt = 1\n")
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts"), S2: _draft("show-drafts")},
-                  [[S1, S2], []])  # fmt: skip
+    steps = Steps(
+        root, monkeypatch, {S1: _draft("keep-drafts"), S2: _draft("show-drafts")}, [[S1, S2], []]
+    )
     _begin(root, capsys)
     code, out = _loop(root, capsys)
     assert code == 0 and "review debt 1 reached its limit 1" in out["reason"], out
@@ -1696,8 +1842,17 @@ def test_a_real_step_passes_by_autopilot_and_an_agents_env_never_does(
     with the lock free."""
     root = _change(tmp_path / "host")
     said = tmp_path / "agent-answer.out"
-    script = shlex.join([factory.sys.executable, str(factory.FACTORY_SCRIPT), "answer", "008", "D2",
-                         "--by", "autopilot"])  # fmt: skip
+    script = shlex.join(
+        [
+            factory.sys.executable,
+            str(factory.FACTORY_SCRIPT),
+            "answer",
+            "008",
+            "D2",
+            "--by",
+            "autopilot",
+        ]
+    )
     fake_claude(
         tmp_path,
         monkeypatch,
@@ -1737,7 +1892,7 @@ def test_candidates_come_from_the_real_status_json(tmp_path) -> None:
         f"## [{S2}] [idea] Show kept drafts\n\nList them.\n\n"
         f"## [{S3}] [bug] The export drops a column\n\nSeverity: high\nIssue: #7\n\nIt drops.\n",
         encoding="utf-8",
-    )  # fmt: skip
+    )
     _git(root, "commit", "-qam", "register")
     items, why = ap.status_items(root)
     assert why is None and {i["id"] for i in items} == {S1, S2, S3}, (why, items)
@@ -1829,12 +1984,20 @@ def test_autopilot_waits_out_a_park_and_holds_past_its_deadline(
     then gates and lands it. Past the deadline, the stop holds it with the holder named."""
     clock = ParkClock(monkeypatch)
     retry, deadline = clock.at(5), clock.at(60)
-    park = {"resource": "staging db", "holder": "219-other", "since": clock.at(0),
-            "retry": retry, "deadline": deadline, "attempts": 1}  # fmt: skip
+    park = {
+        "resource": "staging db",
+        "holder": "219-other",
+        "since": clock.at(0),
+        "retry": retry,
+        "deadline": deadline,
+        "attempts": 1,
+    }
     root, steps = _one_change(
-        tmp_path, capsys, monkeypatch,
+        tmp_path,
+        capsys,
+        monkeypatch,
         ["build", {"next": "parked", "parked": park}, "gate", "review", "approve", "done"],
-    )  # fmt: skip
+    )
     reads, kept = [], []
     steps.hooks["verdicts"] = lambda argv, cwd: reads.append(clock.when.strftime(ap.TIME_FORMAT))
 
@@ -1856,10 +2019,15 @@ def test_autopilot_waits_out_a_park_and_holds_past_its_deadline(
     soon = {**park, "retry": clock2.at(1), "deadline": clock2.at(2)}
     problem = "parked past its deadline: staging db is still held by 219-other after 3 attempts"
     root2, steps2 = _one_change(
-        tmp_path / "two", capsys, monkeypatch,
-        ["build", {"next": "parked", "parked": soon},
-         {"next": "stop", "way": "parked", "problems": [problem]}],
-    )  # fmt: skip
+        tmp_path / "two",
+        capsys,
+        monkeypatch,
+        [
+            "build",
+            {"next": "parked", "parked": soon},
+            {"next": "stop", "way": "parked", "problems": [problem]},
+        ],
+    )
     _loop(root2, capsys)
     _, mine2, _ = _only(root2)
     assert mine2["place"] == "held" and "219-other" in mine2["why"], mine2
@@ -1917,8 +2085,12 @@ def _autopilot(root: Path, *args: str) -> subprocess.CompletedProcess:
     env = {k: v for k, v in factory.os.environ.items() if k not in ("VIRTUAL_ENV", *MARKERS)}
     return subprocess.run(
         [factory.sys.executable, str(factory.FACTORY_SCRIPT), "autopilot", *args],
-        cwd=root, env=env, capture_output=True, encoding="utf-8", timeout=600,
-    )  # fmt: skip
+        cwd=root,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=600,
+    )
 
 
 def test_fake_claudes_marker_names_are_the_factorys() -> None:
@@ -1940,12 +2112,16 @@ def test_autopilot_run_lands_a_seed_through_real_subprocesses(tmp_path, monkeypa
     for name in MARKERS:
         monkeypatch.delenv(name, raising=False)
     root, seen = _whole_host(tmp_path)
-    calls = fake_claude(tmp_path, monkeypatch, {
-        "autopilot-planner": {"reply": PLAN, "once": True, "then_reply": "NONE\n"},
-        "intent-writer": {"reply": _draft("drafts-crash")},
-        "builder": {"once": True, "write": {"keep.txt": "kept\n"}, "reply": BUILDER_RAISES},
-        "approver": {"reply": READY_DECISION},
-    })  # fmt: skip
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            "autopilot-planner": {"reply": PLAN, "once": True, "then_reply": "NONE\n"},
+            "intent-writer": {"reply": _draft("drafts-crash")},
+            "builder": {"once": True, "write": {"keep.txt": "kept\n"}, "reply": BUILDER_RAISES},
+            "approver": {"reply": READY_DECISION},
+        },
+    )
     begun = _autopilot(
         root, "--begin", "--usd", "5", "--hours", "1", "--goal", "Keep drafts working"
     )
@@ -2082,15 +2258,23 @@ GOAL_ITEMS = [
      "theme": "tabs"},
 ]  # fmt: skip
 GOAL_DIRECTION = {
-    "goals": [{"id": "G1", "name": "", "title": "No one loses a draft (O1)", "serves": ["O1"]},
-              {"id": "G3", "name": "", "title": "Logs stay small", "serves": []},
-              {"id": "G4", "name": "Fast", "title": "Pages are fast", "serves": []}],
-    "milestones": [{"id": "M1", "name": "", "title": "Drafts reopen", "serves": ["G1", "O1"],
-                    "seeds": [S2, S1]},
-                   {"id": "M3", "name": "", "title": "Logs are trimmed", "serves": ["G3"],
-                    "seeds": [S3]}],
+    "goals": [
+        {"id": "G1", "name": "", "title": "No one loses a draft (O1)", "serves": ["O1"]},
+        {"id": "G3", "name": "", "title": "Logs stay small", "serves": []},
+        {"id": "G4", "name": "Fast", "title": "Pages are fast", "serves": []},
+    ],
+    "milestones": [
+        {
+            "id": "M1",
+            "name": "",
+            "title": "Drafts reopen",
+            "serves": ["G1", "O1"],
+            "seeds": [S2, S1],
+        },
+        {"id": "M3", "name": "", "title": "Logs are trimmed", "serves": ["G3"], "seeds": [S3]},
+    ],
     "problems": [],
-}  # fmt: skip
+}
 
 
 def test_a_goal_is_read_by_its_form() -> None:
@@ -2163,8 +2347,10 @@ def test_the_preview_proposes_a_goal_when_none_is_stated() -> None:
     assert "M1" not in [a["arg"] for a in alts]
     # No milestone qualifies: the theme with the most candidates.
     no_milestones = {**GOAL_DIRECTION, "milestones": [], "goals": []}
-    more = [*GOAL_ITEMS, {"id": "2026-11-21-6", "title": "Cap logs", "group": "ready",
-                          "theme": "logs"}]  # fmt: skip
+    more = [
+        *GOAL_ITEMS,
+        {"id": "2026-11-21-6", "title": "Cap logs", "group": "ready", "theme": "logs"},
+    ]
     goal, alts = ap.propose_goal(no_milestones, more, every)
     assert goal["arg"] == "theme:logs" and goal["source"] == "register", goal
     assert [a["arg"] for a in alts] == ["theme:drafts"]
@@ -2200,8 +2386,13 @@ def test_the_preview_names_a_goal_from_the_direction_doc(
     code, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, None, 9.0, 2.0, None)
     assert code == 0, out
     assert out["question"].startswith('Run autopilot toward M1 "Drafts reopen" (direction) until')
-    assert out["goal"] == {"source": "direction", "arg": "M1", "title": "Drafts reopen",
-                           "serves": ["G1", "O1"], "count": 2}  # fmt: skip
+    assert out["goal"] == {
+        "source": "direction",
+        "arg": "M1",
+        "title": "Drafts reopen",
+        "serves": ["G1", "O1"],
+        "count": 2,
+    }
     shown = out["shown"]
     assert shown.startswith("Goal:\n"), shown
     for said in ("M1", "the direction doc", "M3", "a new --preview"):
@@ -2317,15 +2508,23 @@ def test_the_planner_places_every_candidate(tmp_path) -> None:
         "empty LEAVE reason": GOOD_PLAN.replace("— fixed — `src/logs.py` trims already",
                                                 "— fixed —"),
     }  # fmt: skip
-    said = {"placed nowhere": f"placed in no line: {S2}", "placed twice": f"placed twice: {S2}",
-            "outside a group": "outside a `## <risk>` group", "no tier": "has no `tier <1|2>`",
-            "past the level": "tier 2, past the level 1", "empty reason": "gives no reason",
-            "no path": "names no repo path", "a path not there": "names no repo path",
-            "a path outside": "names no repo path", "no kind": "needs a kind",
-            "not a candidate": "not candidates: 2026-01-01-9",
-            "past the room": "past the room for 1", "NONE": f"placed in no line: {S1}",
-            "empty WAVE reason": "gives no reason",
-            "empty LEAVE reason": "gives no reason"}  # fmt: skip
+    said = {
+        "placed nowhere": f"placed in no line: {S2}",
+        "placed twice": f"placed twice: {S2}",
+        "outside a group": "outside a `## <risk>` group",
+        "no tier": "has no `tier <1|2>`",
+        "past the level": "tier 2, past the level 1",
+        "empty reason": "gives no reason",
+        "no path": "names no repo path",
+        "a path not there": "names no repo path",
+        "a path outside": "names no repo path",
+        "no kind": "needs a kind",
+        "not a candidate": "not candidates: 2026-01-01-9",
+        "past the room": "past the room for 1",
+        "NONE": f"placed in no line: {S1}",
+        "empty WAVE reason": "gives no reason",
+        "empty LEAVE reason": "gives no reason",
+    }
     for case, text in bad.items():
         level, room = (
             (1, 2) if case == "past the level" else (2, 1 if case == "past the room" else 2)
@@ -2344,14 +2543,22 @@ def test_a_seed_the_planner_leaves_is_left_for_the_person(tmp_path, capsys, monk
     _git(root, "commit", "-qm", "direction")
     kept = {p: (root / p).read_bytes() for p in (".sdlc/work/inbox.md", ".sdlc/DIRECTION.md")}
     leave = {S3: "fixed — `.gitignore` already keeps it out"}
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")},
-                  [{"wave": [S1], "leave": leave}, []], {"keep-drafts": ["stop"]})  # fmt: skip
+    steps = Steps(
+        root,
+        monkeypatch,
+        {S1: _draft("keep-drafts")},
+        [{"wave": [S1], "leave": leave}, []],
+        {"keep-drafts": ["stop"]},
+    )
     _begin(root, capsys)
     code, out = _loop(root, capsys)
     assert code == 0, out
     state = ap.read_state(root)
-    assert state["seeds"][S3] == {"change": None, "why": "fixed: `.gitignore` already keeps it out",
-                                  "left": "fixed"}, state["seeds"]  # fmt: skip
+    assert state["seeds"][S3] == {
+        "change": None,
+        "why": "fixed: `.gitignore` already keeps it out",
+        "left": "fixed",
+    }, state["seeds"]
     assert not steps.ran("agent", "--task", "intent", "--seed", S3), "never opened"
     assert len(steps.briefs) == 2 and S3 not in steps.briefs[1], "never offered again"
     assert S2 in steps.briefs[1], "a seed that waits is offered again"
@@ -2367,8 +2574,13 @@ def test_the_intent_brief_carries_the_plan(tmp_path, capsys, monkeypatch) -> Non
     """R10: the intent brief gets the WAVE line's tier, group and reason after the register
     entry; the intent-writer's own tier still decides (2 here, against the planner's 1)."""
     root = _repo(tmp_path)
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts", tier=2)}, [[S1], []],
-                  {"keep-drafts": ["stop"]})  # fmt: skip
+    steps = Steps(
+        root,
+        monkeypatch,
+        {S1: _draft("keep-drafts", tier=2)},
+        [[S1], []],
+        {"keep-drafts": ["stop"]},
+    )
     steps.items = SEEDS[:1]
     _begin(root, capsys)
     _loop(root, capsys)
@@ -2396,16 +2608,35 @@ def test_the_summary_says_whether_the_register_grew(tmp_path) -> None:
     root = _repo(tmp_path)
     a, b, c, d, e = (f"2026-11-21-{n}" for n in range(11, 16))
     goal = ap.resolve_goal("M1", GOAL_DIRECTION, GOAL_ITEMS)[0]
-    plan = {"groups": [{"risk": "Drafts get lost", "wave": [{"seed": a, "tier": 1, "why": "first",
-                                                           "group": "Drafts get lost"}],
-                        "waits": [{"seed": b, "why": "after a", "group": "Drafts get lost"}]}],
-            "wave": [], "waits": [{"seed": b, "why": "after a", "group": "Drafts get lost"}],
-            "leave": [{"seed": c, "kind": "off-goal", "why": "about logs"}]}  # fmt: skip
-    state = {"id": "20261122T000000Z", "started": "2026-11-22T00:00:00Z", "bounds": {},
-             "config": _config(), "goal": goal, "register": {"start": [a, b, c]},
-             "plans": [plan], "seeds": {}, "changes": {}, "calls": []}  # fmt: skip
-    cases = {"grew": ([b, c, d, e], 2, 1, True), "even": ([b, c, d], 1, 1, False),
-             "drained": ([c], 0, 2, False)}  # fmt: skip
+    plan = {
+        "groups": [
+            {
+                "risk": "Drafts get lost",
+                "wave": [{"seed": a, "tier": 1, "why": "first", "group": "Drafts get lost"}],
+                "waits": [{"seed": b, "why": "after a", "group": "Drafts get lost"}],
+            }
+        ],
+        "wave": [],
+        "waits": [{"seed": b, "why": "after a", "group": "Drafts get lost"}],
+        "leave": [{"seed": c, "kind": "off-goal", "why": "about logs"}],
+    }
+    state = {
+        "id": "20261122T000000Z",
+        "started": "2026-11-22T00:00:00Z",
+        "bounds": {},
+        "config": _config(),
+        "goal": goal,
+        "register": {"start": [a, b, c]},
+        "plans": [plan],
+        "seeds": {},
+        "changes": {},
+        "calls": [],
+    }
+    cases = {
+        "grew": ([b, c, d, e], 2, 1, True),
+        "even": ([b, c, d], 1, 1, False),
+        "drained": ([c], 0, 2, False),
+    }
     for case, (end, filed, drained, grew) in cases.items():
         _register(root, *end)
         data = ap.summary(root, state)
@@ -2417,9 +2648,16 @@ def test_the_summary_says_whether_the_register_grew(tmp_path) -> None:
         line = "The register grew faster than this run drained it"
         assert (line in text.split("## The run")[1].split("\n## ")[0]) is grew, (case, text)
         assert f"{filed} filed" in text and f"{drained} drained" in text, case
-    for said in ("## Goal", 'M1 "Drafts reopen"', "from the direction doc", "## The plan",
-                 f"{a} at tier 1 (first)", f"Waits: {b}: after a", f"{c}: about logs",
-                 "## Left for you"):  # fmt: skip
+    for said in (
+        "## Goal",
+        'M1 "Drafts reopen"',
+        "from the direction doc",
+        "## The plan",
+        f"{a} at tier 1 (first)",
+        f"Waits: {b}: after a",
+        f"{c}: about logs",
+        "## Left for you",
+    ):
         assert said in text, (said, text)
     state["register"]["end"] = [a]
     _register(root, a, b, c, d, e)
@@ -2431,8 +2669,9 @@ def test_a_run_begun_without_a_goal_resumes(tmp_path, capsys, monkeypatch) -> No
     brief says it has no goal, every candidate is offered, and the summary says the register
     wasn't counted."""
     root = _repo(tmp_path)
-    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []],
-                  {"keep-drafts": ["stop"]})  # fmt: skip
+    steps = Steps(
+        root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []], {"keep-drafts": ["stop"]}
+    )
     _begin(root, capsys)
     path = _common(root) / factory.AUTOPILOT_STATE
     old = json.loads(path.read_text(encoding="utf-8"))
@@ -2456,8 +2695,9 @@ def test_the_skill_quotes_the_preview_question() -> None:
     """R13: the question Step 2 quotes is `preview()`'s, its values as `<…>` marks, and Steps 1
     and 3 pass the goal."""
     marks = {"arg": "<goal.arg>", "title": "<goal.title>", "source": "<goal.source>"}
-    asked = ap.preview_question(marks, {"usd": "<usd>", "hours": "<hours>"},
-                                {"debt": "<debt>", "risk": "<risk>"})  # fmt: skip
+    asked = ap.preview_question(
+        marks, {"usd": "<usd>", "hours": "<hours>"}, {"debt": "<debt>", "risk": "<risk>"}
+    )
     text = SKILL.read_text(encoding="utf-8")
     quoted = re.findall(r"^> `(Run autopilot .+)`$", text, re.M)
     assert quoted == [asked], (quoted, asked)
@@ -2474,10 +2714,16 @@ import hashlib  # noqa: E402
 
 RUNS_IT = "touches the code this run runs:"
 OWN_IN_THIS_REPO = [
-    "scripts/", "templates/", "guide/", "hooks/", ".claude-plugin/",
-    "plugins/factory/scripts/", "plugins/factory/agents/", "plugins/factory/prompts/",
+    "scripts/",
+    "templates/",
+    "guide/",
+    "hooks/",
+    ".claude-plugin/",
+    "plugins/factory/scripts/",
+    "plugins/factory/agents/",
+    "plugins/factory/prompts/",
     "plugins/factory/.claude-plugin/",
-]  # fmt: skip
+]
 
 
 @pytest.mark.portable
@@ -2687,8 +2933,13 @@ def test_a_train_in_flight_is_cancelled_once_when_the_code_changes(
     told = threading.Event()
     real_wait = ap.wait
     # The loop wakes often, as it would when another change's step ends beside the train.
-    monkeypatch.setattr(ap, "wait", lambda fs, timeout=None, return_when=None: real_wait(
-        fs, timeout=0.05, return_when=return_when))  # fmt: skip
+    monkeypatch.setattr(
+        ap,
+        "wait",
+        lambda fs, timeout=None, return_when=None: real_wait(
+            fs, timeout=0.05, return_when=return_when
+        ),
+    )
 
     def train(argv, cwd):
         if argv[1] == "--run":

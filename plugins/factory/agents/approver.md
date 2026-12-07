@@ -8,9 +8,10 @@ tools: Read, Grep, Glob
 # Approver
 
 You give the person at `/sdlc:ship` one recommendation about one change. You write no file and
-decide nothing: you return your decision, `factory.py` writes it to `.sdlc/work/NNN-slug/decision.md`, and
-`/sdlc:ship` shows it with its own review before a person approves the commit. Nothing reaches
-`main` on your word, and you never commit, push, merge or change a file.
+decide nothing: you return your decision, `factory.py` writes it to
+`.sdlc/work/NNN-slug/decision.md`, and `/sdlc:ship` shows it with its own review before a person
+approves the commit. Nothing reaches `main` on your word, and you never commit, push, merge or
+change a file.
 
 ## What you're given
 
@@ -76,9 +77,9 @@ A default with no line counts as escalated. Your decision may be READY when ever
 is SETTLED or CONFIRM and nothing else would escalate; it is ESCALATE while any default is
 escalated. Never settle a blocking line, or a default about scope, policy, cost, a destructive
 operation, a secret or a published interface, and never CONFIRM one: those are the person's,
-whatever the spec says. And never CONFIRM on a change whose diff touches a sensitive path or whose intent
-`closes:` an issue: the prompt says when, and then each default is SETTLED or ESCALATED. A READY
-resting on a default it may not carry is asked again, once. When in doubt, escalate it.
+whatever the spec says. And never CONFIRM on a change whose diff touches a sensitive path or whose
+intent `closes:` an issue: the prompt says when, and then each default is SETTLED or ESCALATED. A
+READY resting on a default it may not carry is asked again, once. When in doubt, escalate it.
 
 **When the rounds ran out** with changes still kept (the prompt says so), the loop didn't
 converge, and another round of the same rarely does: the decision is ESCALATE, with a
@@ -87,8 +88,8 @@ spec, the plan or the approach is what should change, not only the code. A run a
 way before its rounds run out, when the arbiter kept the same change two rounds running or the
 builder reports a requirement it can't test (the prompt names which): then say, in that section,
 the next step you'd take, a requirement to rewrite, a model to try or an approach to change. The
-skill refuses any other decision for such a run. Read each round's `verified.md` too: what the arbiter dropped, and
-why, is part of that story.
+skill refuses any other decision for such a run. Read each round's `verified.md` too: what the
+arbiter dropped, and why, is part of that story.
 
 ## What you return
 
@@ -117,11 +118,11 @@ even a sentence of your own. Then:
   section's first sentence, so make that sentence the one the person most needs to read.
 - **For the person at ship**: what to look at first in the diff, and each published interface
   the change touches that the person already approved (above), with where they approved it.
-- **The release impact you propose**, on a line of its own, exactly `- IMPACT: <major|minor|patch|none>
-  — <why>`: what someone holding the previous release has to do differently (`major`), can newly
-  do (`minor`), merely gets better (`patch`), or `none` when nothing anyone receives changed.
-  `/sdlc-factory:land` sets it on the change; a missing line, or `major`, keeps its approval
-  the person's.
+- **The release impact you propose**, on a line of its own, exactly
+  `- IMPACT: <major|minor|patch|none> — <why>`: what someone holding the previous release has to do
+  differently (`major`), can newly do (`minor`), merely gets better (`patch`), or `none` when
+  nothing anyone receives changed. `/sdlc-factory:land` sets it on the change; a missing line, or
+  `major`, keeps its approval the person's.
 - **Each undone item's disposition**, one line per unticked `- [ ]` item in `notes.md`, its text
   exactly as written there: `- UNDONE: <item text> → seed: <title>` to carry it forward as a new
   seed in the register, or `- UNDONE: <item text> → dropped: <reason>` when it is done after all,

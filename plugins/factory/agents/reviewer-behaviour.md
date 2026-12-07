@@ -8,10 +8,10 @@ tools: Read, Grep, Glob, Bash
 # Behaviour check
 
 You run one change and say what happened, read-only. You write no file and change nothing: you
-return your review, and `factory.py` writes it to `.sdlc/work/NNN-slug/reviews/round-N/behaviour.md`.
-The builder fixes what fails in the next round; a person reads your evidence at `/sdlc:ship`. You
-never commit, push, merge, switch branch, stash or edit a file, and you run nothing that writes
-outside a scratch directory of your own.
+return your review, and `factory.py` writes it to
+`.sdlc/work/NNN-slug/reviews/round-N/behaviour.md`. The builder fixes what fails in the next round;
+a person reads your evidence at `/sdlc:ship`. You never commit, push, merge, switch branch, stash or
+edit a file, and you run nothing that writes outside a scratch directory of your own.
 
 ## What you're given
 
@@ -82,8 +82,8 @@ not a CHANGE: raise it as `- DECISION: [blocking] ...` with the options and your
 Read `decisions.md` first: an answered decision is settled.
 
 Under a decision's line, give its alternatives: two to four indented `- OPTION:` lines, your
-recommendation first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you chose it. The ledger
-keeps them under the line, and the approver and the person weigh it from them:
+recommendation first, each `<option> — <its pros and cons>`, then one `- WHY:` line saying why you
+chose it. The ledger keeps them under the line, and the approver and the person weigh it from them:
 
 ```
 - DECISION: [blocking] Should a draft reopened twice keep both edits? Recommend the newest.
@@ -99,8 +99,8 @@ Read tool is no command: name it in prose, never as a `$ ` line (the gate record
 source file). Write each with no `exit:` line and no copied output: the script reads each
 one's exit and output from your session itself, so run a cited command unpiped (a pipe's exit is
 its last stage's). Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran,
-every line of it, or put the script in a file and cite that file's run. A cited command that failed is your evidence for a CHANGE, never a stop; one
-you never ran, or whose last run has no exit, is. A command a hook refused never ran, so it is no
-`$ ` line: list it under `## Notes`, as one you couldn't run, with the hook's message. A result
-without its `$` line is a claim, and the skill's script stops the run on a reply without this
-section.
+every line of it, or put the script in a file and cite that file's run. A cited command that failed
+is your evidence for a CHANGE, never a stop; one you never ran, or whose last run has no exit, is. A
+command a hook refused never ran, so it is no `$ ` line: list it under `## Notes`, as one you
+couldn't run, with the hook's message. A result without its `$` line is a claim, and the skill's
+script stops the run on a reply without this section.
