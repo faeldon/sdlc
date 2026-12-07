@@ -507,18 +507,18 @@ def nit_findings(root: Path, folder: Path, cfg: dict) -> list[dict]:
 
 def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | None = None) -> dict:
     """What the batch's yes approves for change `folder`, each part empty when it has none: its
-    acceptance checks, its person's steps (`factory.person_steps()`, never a check), its skills'
-    cases with the cap, its undone notes, each with its whole text
-    (`note_items()`) and the disposition the approver proposed for its first line or its whole
-    text (a seed titled by the note's first sentence when none was; a bug with what the question
-    shows of it), its assumed decisions (the open defaults, each with what the build assumed, its
-    first `- OPTION:`, and the approver's `- CONFIRM:` reason, each None when it has none), the
-    defaults the approver settled,
-    each with its reason, never among those to confirm, the `How to recover:` lines its commit
-    will carry, and,
-    read from its worktree `root` with `cfg`, the agents' nits to file as `[nit]` entries
-    (`nit_findings()`'s `file`, with the line the question shows of each); and for an ESCALATE,
-    how each of its reasons was cleared (`escalation_lines()`)."""
+    acceptance checks, each `passed` when its accept record is a vouched, current `PASS`
+    (`_accept_state()`, 308 R11; after a refused commit too, 308 D3), its person's steps
+    (`factory.person_steps()`, never a check), its skills' cases with the cap, its undone notes,
+    each with its whole text (`note_items()`) and the disposition the approver proposed for its
+    first line or its whole text (a seed titled by the note's first sentence when none was; a bug
+    with what the question shows of it), its assumed decisions (the open defaults, each with what
+    the build assumed, its first `- OPTION:`, and the approver's `- CONFIRM:` reason, each None
+    when it has none), the defaults the approver settled, each with its reason, never among those
+    to confirm, the `How to recover:` lines its commit will carry, and, read from its worktree
+    `root` with `cfg`, the agents' nits to file as `[nit]` entries (`nit_findings()`'s `file`,
+    with the line the question shows of each); and for an ESCALATE, how each of its reasons was
+    cleared (`escalation_lines()`)."""
     proposed, recover = read_proposals(folder)
     notes = note_items(folder)
     undone = []
@@ -546,9 +546,20 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     ]  # fmt: skip
     ledger = factory.read_ledger(folder)
     confirms = factory.approver_weighing(folder)[2]
+    checks = (pre.get("checks") or {}).get("checks") or []
+    # Passed when its accept record is a vouched, current `PASS` (308 R11): `precheck`'s during
+    # the build, or `accept`'s since, on the build and `checks.md` as they stand: one verdict for
+    # the change's checks together, never each its own. A change shipped whose commit failed is
+    # matched on the same digest (`factory.accept_build()`, 308 D3, R12).
+    where = root or folder.parents[2]
+    passed = (
+        bool(checks)
+        and factory.vouched(where, folder, factory.accept_path(folder))
+        and _accept_state(where, folder) == "PASS"
+    )
     return {
-        "checks": [{"name": c["name"], "command": c["command"]}
-                   for c in (pre.get("checks") or {}).get("checks") or []],
+        "checks": [{"name": c["name"], "command": c["command"], "passed": passed}
+                   for c in checks],
         "person": factory.person_steps(folder),
         "cases": _cases_part(root or folder.parents[2], folder, scope) if scope else {},
         "undone": undone,
@@ -617,9 +628,9 @@ def land_shown(batch: list[dict]) -> str:
     """What the batch's question calls `as shown`, for the dialog to show beside its yes: each
     change by its name and intent's title, its approver's impact (or none proposed) right under
     it (275 R1), then each part `land_parts()` gives it, only those it
-    has: its checks, its person's steps, its cases and their cap, each undone note with its
-    disposition, each assumed decision with what the build assumed and the approver's reason
-    (`_assumed_shown()`), each
+    has: its checks (each passed one saying so), its person's steps, its cases and their cap,
+    each undone note with its disposition, each assumed decision with what the build assumed and
+    the approver's reason (`_assumed_shown()`), each
     default the approver settled with its reason, its `How to recover:` lines, the agents' nits
     to file, by their `shown` line, and for an escalation how each of its reasons was cleared."""
 
@@ -634,7 +645,11 @@ def land_shown(batch: list[dict]) -> str:
         lines.append(
             f"  Impact: {impact} (its approver's)" if impact else "  Impact: none proposed"
         )
-        lines += listed("Acceptance checks", [f"{k['name']}: {k['command']}" for k in c["checks"]])
+        lines += listed("Acceptance checks", [
+            f"{k['name']}: {k['command']}"
+            + (" (passed on the build as it stands)" if k.get("passed") else "")
+            for k in c["checks"]
+        ])  # fmt: skip
         lines += listed("Person's steps", c.get("person") or [])
         if c["cases"]:
             scope = ", ".join(c["cases"]["scope"])
@@ -739,8 +754,9 @@ def land_signals(
     """Why change `folder` needs the person at the batch's gate (`signals`), and why it can't land
     in a batch at all, only by hand (`excluded`): what `sdlc.py preflight` reads of its risk, its
     notes, its checks, its skills' cases and its issues, and what the run left in its folder,
-    a resolved conflict no reviewer has seen among it (`resolution_signals()`), each hold
-    autopilot recorded on it (`autopilot_holds()`), and a red CI on
+    a resolved conflict no reviewer has seen among it (`resolution_signals()`), its acceptance
+    checks only when they haven't passed on the build as it stands (`land_parts()`, 308 D3),
+    each hold autopilot recorded on it (`autopilot_holds()`), and a red CI on
     the base branch's tip (preflight's `ci`). The exclusions
     are an irreversible path the approver proposed no way back for, and a bug it proposed that
     `bad_bugs()` refuses. A nit to file is a signal, so no agent's nit is filed without the
@@ -834,7 +850,9 @@ def land_signals(
         add("auto_off", "land.auto is off on the base branch")
     if n := len((pre.get("undone") or {}).get("items") or []):
         add("undone", f"undone notes to dispose of: {n}")
-    if n := len((pre.get("checks") or {}).get("checks") or []):
+    # Checks that passed on the build as it stands are no signal (308 D3): the train still runs
+    # them again as stacked.
+    if n := sum(not c["passed"] for c in parts["checks"]):
         add("checks", f"acceptance checks to run: {n}")
     if n := len(parts["person"]):
         add("person", f"person's steps to run or confirm: {n}")
@@ -871,8 +889,9 @@ def land_question(
 ) -> str:
     """The batch's question, worded here so the skill never words its own: each change shipped
     with its approver's impact or the one the person gives; a clause for the checks
-    (run as shown, and again as stacked), the person's steps (run or confirmed by the person),
-    the cases, the base branch's build at the tip (a change
+    (passed as shown, and run again as stacked, when every change with checks has them `passed`,
+    308 R11; else run as shown, and again as stacked), the person's steps (run or confirmed by
+    the person), the cases, the base branch's build at the tip (a change
     whose `build` is true, `build_due()`), for failed or skipped cases approved as shown, for the
     dispositions and confirmations, for the agents' nits to file, and for `How to recover:`, each
     only when some change in the batch has one, and the cases' total ceiling, the cap per change
@@ -889,7 +908,11 @@ def land_question(
     names = ", ".join(c["change"] for c in batch)
     parts = ["each shipped with its approver's impact as shown, or the one you give"]
     with_cases = sum(1 for c in batch if c["cases"])
-    if any(c["checks"] for c in batch):
+    checked = [c for c in batch if c["checks"]]
+    if checked and all(k.get("passed") for c in checked for k in c["checks"]):
+        # Passed before the landing (308 R11), and run again as stacked by the loop itself.
+        parts.append("its acceptance checks passed as shown, and run again as stacked")
+    elif checked:
         # Again as stacked, by the loop itself while `checks.md` is the file this yes covers.
         parts.append("its acceptance checks run as shown, and again as stacked")
     if any(c.get("person") for c in batch):
@@ -1318,6 +1341,62 @@ def _accept_state(root: Path, folder: Path, settled: bool = False) -> str | None
     return last["verdict"] if ran_on else None
 
 
+def cmd_precheck(root: Path, ident: str) -> int:
+    """Clear change `ident`'s acceptance checks before it reaches `stage: test` (308 R7): at
+    `stage: build`, its decision in, with a `checks.md` and its accept record vouched. When every
+    check passes `read_only_command()`, run them through `sdlc.py accept`, as `factory.py
+    accept` does (`factory._accept_attempt()`), and record the `PASS` or `FAIL` attempt on
+    `factory.accept_build()`, adding the run's `since` and `until` to `runs/ready-waits.jsonl`
+    (`factory.READY_WAITS`, the `checks` cause close splits `ready_wait` by). Otherwise run
+    nothing, and record a held attempt on the build as it stands, with why. The landing's checks
+    cleared early, so it lives here, beside `_accept_state()`, which reads what it records. Never
+    a landing step: no `runs/land-step.md`, no landing time. Exit 0 for any attempt recorded, 1
+    for a refusal, nothing written."""
+    folder, refusal = factory.find_change(root, ident)
+    if refusal:
+        return factory.emit({"refusals": [refusal]}, 1)
+    out: dict = {"change": folder.name}
+    meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    path = factory.accept_path(folder)
+    if meta.get("stage") != "build":
+        why = f"{folder.name} is at stage: {meta.get('stage')}: precheck runs only at stage: build"
+    elif factory.read_decision(folder)[0] is None:
+        why = f"{folder.name} has no decision the script reads yet"
+    elif not (folder / "checks.md").is_file():
+        why = f"{folder.name} has no checks.md: nothing to run"
+    else:
+        why = factory._unvouched_refusal(root, folder, path)
+    if why:
+        return factory.emit({**out, "refusals": [why]}, 1)
+    checks, unread = _checks_now(folder, root)
+    held = unread
+    for check in checks if not held else []:
+        if off := read_only_command(check["command"], root):
+            held = f"{check['name']}: `{check['command']}` isn't read-only: {off}"
+            break
+    build = factory.accept_build(root, folder)
+    if held:
+        held = factory._placeholders(" ".join(held.split()), root)
+        lines = [f"- held: {held}\n"]
+        attempt, why = factory._write_accept(
+            root, folder, "HELD", f"Held: {held}", build, lines, factory.PRECHECK_BY
+        )
+        if why:
+            return factory.emit({**out, "refusals": [why]}, 1)
+        to = path.relative_to(root).as_posix()
+        return factory.emit({**out, "ran": False, "verdict": None, "held": held, "attempt": attempt,
+                     "to": to})  # fmt: skip
+    since = factory._utc_now()
+    found, why = factory._accept_attempt(root, folder, build, factory.PRECHECK_BY)
+    if why:
+        return factory.emit({**out, "refusals": [why]}, 1)
+    row = {"cause": "checks", "since": since, "until": factory._utc_now()}
+    (folder / factory.READY_WAITS).parent.mkdir(parents=True, exist_ok=True)
+    with (folder / factory.READY_WAITS).open("a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(row) + "\n")
+    return factory.emit({**found, **out, "ran": True, "held": None})
+
+
 def _note_says(folder: Path, line_re: re.Pattern) -> bool:
     """Whether `findings.md`'s note, before its first finding, holds a line `line_re` reads."""
     path = folder / "findings.md"
@@ -1335,7 +1414,7 @@ def _unreviewed_at_test(root: Path, folder: Path, cfg: dict) -> list[str] | None
     made, no rebase has moved anything either, so a rerun reads what the first attempt read.
     Nothing for one already landed, its commit made."""
     stage = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
-    if stage == "test" or (stage == "shipped" and _commit_failed(root, folder)):
+    if stage == "test" or (stage == "shipped" and factory._commit_failed(root, folder)):
         return land_unreviewed(root, folder, cfg)
     return []
 
@@ -1526,7 +1605,7 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
         return {**out, "refusal": f"{folder.name} isn't ready: stage test with a decision"}
     if (
         meta.get("stage") == "shipped"
-        and not _commit_failed(root, folder)
+        and not factory._commit_failed(root, folder)
         and (
             f"\n{factory.LANDED}: "
             not in "\n" + (factory._git(root, "log", "-1", "--format=%B") or "")
@@ -1581,7 +1660,7 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
     whose = {"persons": ready_["persons"], "proposed": ready_["proposed"]}
     # Before anything is committed, every gate, build and accept record in the folder is one the
     # script wrote (199); the train then gates the commit made here, a train of one included.
-    landing_ = meta.get("stage") == "test" or _commit_failed(root, folder)
+    landing_ = meta.get("stage") == "test" or factory._commit_failed(root, folder)
     if landing_ and (forged := forged_records(root, folder)):
         why = (f"{', '.join(forged)} isn't a record the script wrote: remove it and run its gate "
                "or checks again")  # fmt: skip
@@ -1628,7 +1707,7 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
         if why := _land_commit(root, folder, by, nits, unreviewed, **whose):
             plain = "its commit failed: the landing's output gives git's words; rerun it once fixed"
             return _land_refused(root, folder, out, why, plain)
-    elif _commit_failed(root, folder):
+    elif factory._commit_failed(root, folder):
         # Shipped, but its commit never made: ship again (a rerun is harmless) and commit what
         # the first run would have. Its disposals, checks and impact ran before ship stamped it.
         flags, why, plain = _ship_args(root, folder)
@@ -1713,19 +1792,6 @@ def _land_commit(
     except OSError as e:
         return f"the commit failed: {e}"
     return None
-
-
-def _commit_failed(root: Path, folder: Path) -> bool:
-    """Whether a landing stopped after `sdlc.py ship` and before its commit: `HEAD`'s message has
-    no `Sdlc-Landed:` line and `HEAD`'s `intent.md` isn't shipped. One a person shipped and
-    committed by hand says `stage: shipped` in `HEAD`, and is never committed again."""
-    if f"\n{factory.LANDED}: " in "\n" + (factory._git(root, "log", "-1", "--format=%B") or ""):
-        return False
-    rel = (folder / "intent.md").relative_to(root).as_posix()
-    return (
-        factory.frontmatter(factory._git(root, "show", f"HEAD:{rel}") or "").get("stage")
-        != "shipped"
-    )
 
 
 def _status_entries(root: Path) -> list[tuple[str, str]] | None:
@@ -2241,13 +2307,34 @@ def train_path(root: Path) -> Path | None:
     return where / TRAIN_STATE if where else None
 
 
+def _log_train(root: Path, row: dict) -> None:
+    """Append `row` to the train log (`factory.TRAIN_LOG`, 308 R4) in the git common dir: a
+    train's `began`, then its `began` and `ended`. A row it can't write is lost, never a refusal:
+    the log only measures."""
+    where = factory._slot_dir(root)
+    if where is None:
+        return
+    try:
+        with (where / factory.TRAIN_LOG).open("a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
 def write_train(root: Path, state: dict | None) -> None:
-    """Write the train's state, or remove it (None): the train is over."""
+    """Write the train's state, or remove it (None): the train is over, and its end is logged
+    (`_log_train()`) with the `began` of the state it removes."""
     path = train_path(root)
     if path is None:
         return
     if state is None:
+        try:
+            began = json.loads(path.read_text(encoding="utf-8")).get("began")
+        except (OSError, ValueError, AttributeError):
+            began = None
         path.unlink(missing_ok=True)
+        if began:
+            _log_train(root, {"began": began, "ended": factory._utc_now()})
         return
     path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8", newline="\n")
 
@@ -2556,6 +2643,7 @@ def _train_begin(
         "began": factory._utc_now(),
     }  # fmt: skip
     write_train(main, state)
+    _log_train(main, {"began": state["began"]})
     out = {"state": "begun", "order": state["order"], "by": by, "base": base, "tip": tip}
     if stored:
         out["fixes"] = [{"change": n, "ask": stored[n]["ask"]} for n in state["order"]

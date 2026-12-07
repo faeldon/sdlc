@@ -260,7 +260,8 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     folder = root / ".sdlc" / "work" / NAME
     L = factory.landing
     cases = {"failed": [{"case": "c1", "graders": []}], "skipped": "over budget"}
-    parts = {"undone": [], "nits": ["2026-11-01-1"], "cases": cases, "person": ["R4: run it, me"]}
+    parts = {"undone": [], "nits": ["2026-11-01-1"], "cases": cases, "person": ["R4: run it, me"],
+             "checks": [{"name": "c", "command": "x", "passed": False}]}  # fmt: skip
     monkeypatch.setattr(L, "land_parts", lambda folder, pre, root=None, cfg=None: parts)
     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: ["one", "two"])
     monkeypatch.setattr(L, "nit_findings", lambda root, folder, cfg: [])
@@ -351,6 +352,57 @@ def test_autopilot_holds_a_change_with_a_person_step(tmp_path, monkeypatch) -> N
     begun = next(c for c in calls if c[:2] == ["train", "--begin"])
     assert "008" not in begun and "009" in begun, begun
     assert got["landed"] == [plain]
+
+
+def test_land_batch_skips_a_current_pass(tmp_path, monkeypatch) -> None:
+    """308 R10: a change whose accept record is a current `PASS` (`precheck`'s, during its build)
+    lands with no `accept` run first; one without runs it, as before."""
+    passed, plain = "008-passed", "009-plain"
+    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (passed, plain)}}
+    check = [{"name": "It runs", "command": "true"}]
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: (check, None))
+    monkeypatch.setattr(
+        factory.landing,
+        "_accept_state",
+        lambda root, folder, settled=False: "PASS" if folder.name == passed else None,
+    )
+    batch = [{"change": n, "signal_kinds": [], "signals": []} for n in (passed, plain)]
+    outs = {"land-check": {"batch": batch}, "train": {"landed": [passed, plain]},
+            "accept": {"verdict": "PASS"}}  # fmt: skip
+    calls: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        calls.append(list(argv))
+        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, [passed, plain])
+    assert [c for c in calls if c[0] == "accept"] == [["accept", "009"]], calls
+    assert got["held"] == {} and got["landed"] == [passed, plain]
+
+
+def test_autopilot_takes_precheck(tmp_path, capsys, monkeypatch) -> None:
+    """308 R10: `precheck`, which `verdicts` names before `handback`, is a step autopilot takes
+    with its one command, never a hold; the change then hands back and lands."""
+    assert ap.AUTOPILOT_STEPS["precheck"] == (("precheck", "{num}"),)
+    root = _repo(tmp_path)
+    readings = {
+        "keep-drafts": [
+            "build",
+            "gate",
+            {"next": "review", "missing": ["code"]},
+            "approve",
+            "precheck",
+            "handback",
+        ]
+    }
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []], readings)
+    _begin(root, capsys)
+    _loop(root, capsys)
+    assert [a for _, a in steps.ran("precheck")], steps.log
+    assert all(_named(a) for _, a in steps.log), [a for _, a in steps.log if not _named(a)]
+    state = ap.read_state(root)
+    assert [c["place"] for c in state["changes"].values()] == ["landed"], state["changes"]
 
 
 def test_change_risk_weighs_pushed_and_stacked() -> None:

@@ -1478,6 +1478,13 @@ LEAD_NAMES = {
 }  # fmt: skip
 
 
+# What a ready change waited on (`metrics.READY_CAUSES`, 308), as the report names each.
+READY_NAMES = {
+    "checks": "its checks", "asked": "the person asked", "train": "a train",
+    "slot": "a gate slot", "rest": "the rest",
+}  # fmt: skip
+
+
 def _p85(ordered: list):
     """The nearest-rank 85th percentile of `ordered`, already sorted; None when it is empty."""
     return ordered[math.ceil(0.85 * len(ordered)) - 1] if ordered else None
@@ -1487,8 +1494,10 @@ def lead_view(changes: list[dict]) -> dict:
     """Lead time from each change's `Sdlc-Lead`: per tier and way of building (`Sdlc-Mode`)
     the count, median and nearest-rank 85th percentile of `lead`, and the same per way over every
     tier (`ways`, each of WAYS, n 0 and null with none); each part's share, its sum
-    over the changes that recorded it against their leads' sum, with how many those are; and
-    how many changes have the line and how many don't, which move no figure."""
+    over the changes that recorded it against their leads' sum, with how many those are;
+    `ready_causes`, each of `metrics.READY_CAUSES`' share of `ready_wait` over the changes whose
+    line carries all five `wait_*` fields (308), {} with none; and how many changes have the line
+    and how many don't, which move no figure."""
     led = []
     for c in changes:
         lead = (c.get("metrics") or {}).get("lead")
@@ -1516,10 +1525,21 @@ def lead_view(changes: list[dict]) -> dict:
         if had and total:
             share = round(sum(lead[part] for lead in had) / total, 2)
             shares[part] = {"share": share, "changes": len(had)}
+    # 308 R5: `ready_wait` by cause, over the changes whose line carries all five fields.
+    keys = [f"wait_{c}" for c in sdlc.metrics.READY_CAUSES]
+    split = [lead for _, lead in led
+             if isinstance(lead.get("ready_wait"), int)
+             and all(isinstance(lead.get(k), int) for k in keys)]  # fmt: skip
+    waited = sum(lead["ready_wait"] for lead in split)
+    causes = {
+        c: {"share": round(sum(lead[f"wait_{c}"] for lead in split) / waited, 2),
+            "changes": len(split)}
+        for c in sdlc.metrics.READY_CAUSES
+    } if waited else {}  # fmt: skip
     measured = {id(c) for c, _ in led}
     return {
         "measured": len(led), "unmeasured": len(changes) - len(led), "groups": rows,
-        "ways": ways, "shares": shares,
+        "ways": ways, "shares": shares, "ready_causes": causes,
         **_coverage(changes, lambda c: id(c) in measured, _lead_why),
     }  # fmt: skip
 
@@ -1535,6 +1555,11 @@ def _lead_text(lead: dict) -> str:
         for k, v in lead["shares"].items()
     ]
     text = f"\n\nLead time's shares: {', '.join(said)}." if said else ""
+    causes = lead.get("ready_causes") or {}
+    if causes:
+        n = next(iter(causes.values()))["changes"]
+        by = ", ".join(f"{READY_NAMES[k]} {round(v['share'] * 100)}%" for k, v in causes.items())
+        text += f" Ready and waiting by cause (of {n}): {by}."
     n = lead["unmeasured"]
     if n:
         text += f" {n} change{' has' if n == 1 else 's have'} no lead time recorded."

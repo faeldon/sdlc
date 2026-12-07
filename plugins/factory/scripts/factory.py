@@ -223,7 +223,7 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 HELP_ORDER = (
     "config", "start", "seed", "open-seed", "fresh", "verdicts", "decisions", "ask", "carry",
     "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "hold",
-    "urgent", "restart", "upgrade", "move",
+    "urgent", "restart", "upgrade", "move", "precheck",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
     "cases", "land-fix", "ready", "escapes", "report-dir", "score", "slice", "answer", "autopilot",
 )  # fmt: skip
@@ -1590,9 +1590,11 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
         )
     again = " again" if restart else ""
     runs = f"at most {start['max_runs']}{' more' if upgraded else ''} agent runs"
+    # 308 R9: `precheck`, the step the run takes once the decision is in.
     tail = (
-        f", an arbiter weighs each round's findings, the approver decides{again}, {runs}, agents "
-        f"in {start['mode']}, all left uncommitted at stage: test?"
+        f", an arbiter weighs each round's findings, the approver decides{again}, its acceptance "
+        "checks run before stage: test when every command is on the read-only list, "
+        f"{runs}, agents in {start['mode']}, all left uncommitted at stage: test?"
     )
     return f"{gate}{review}{tail}"
 
@@ -6366,6 +6368,16 @@ WAITS_RE = re.compile(r"^WAITS: (.+?)\s*$")
 # Each landing step's time, a row as the next step replaces it (`_record_land()`), amended into the
 # change's commit with the rest of its records: what the board's typical landing times read.
 LAND_TIMES = Path("runs") / "land-times.jsonl"
+# What a change waited on before it was ready that close splits its `ready_wait` by (308): a row
+# `{"cause": "checks", "since", "until"}` for each run of its acceptance checks by `precheck`,
+# committed with the change. And every train's span, in the git common dir beside `TRAIN_STATE`:
+# `{"began"}` as `train --begin` starts one, `{"began", "ended"}` as it ends (`done` or `--stop`).
+# `sdlc`'s `factory_records.py` keeps copies of both names, pinned.
+READY_WAITS = Path("runs") / "ready-waits.jsonl"
+TRAIN_LOG = "sdlc-factory-trains.jsonl"
+# The line a `precheck` attempt carries in `build/land-accept.md` under its `Build:`, so the
+# retrospective's count of the landing's accept stops leaves it out: it stopped nobody.
+PRECHECK_BY = "By: precheck"
 # The steps a landing records: `checks` and `cases` (its acceptance checks and skills' cases,
 # before its commit; after a rebase the checks run inside the gate's step), `ship` (its commit),
 # `rebase` (a landing again), `stack` (the train stacking it), `wait` (a train's change waiting its
@@ -6434,7 +6446,7 @@ WAYS_WHY = {
 # `run_state.py` gives `out["next"]` and holds it to this list and the table.
 STEPS = (
     "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "move",
-    "upgrade", "spec", "parked", "direct", "handback", "done", "stop",
+    "upgrade", "spec", "parked", "direct", "precheck", "handback", "done", "stop",
 )  # fmt: skip
 # The run's own token counts, as `runs/costs.jsonl` names them, from the result's `usage`.
 USAGE_FIELDS = {
@@ -8367,12 +8379,27 @@ def accept_path(folder: Path) -> Path:
     return folder / LAND_ACCEPT
 
 
+def _commit_failed(root: Path, folder: Path) -> bool:
+    """Whether a landing stopped after `sdlc.py ship` and before its commit: `HEAD`'s message has
+    no `Sdlc-Landed:` line and `HEAD`'s `intent.md` isn't shipped. One a person shipped and
+    committed by hand says `stage: shipped` in `HEAD`, and is never committed again."""
+    if f"\n{LANDED}: " in "\n" + (_git(root, "log", "-1", "--format=%B") or ""):
+        return False
+    rel = (folder / "intent.md").relative_to(root).as_posix()
+    return frontmatter(_git(root, "show", f"HEAD:{rel}") or "").get("stage") != "shipped"
+
+
 def accept_build(root: Path, folder: Path) -> str:
-    """The build an accept attempt ran on: before the landing commits the change (`stage: test`),
-    a digest of every path it touches outside its folder and of its `checks.md`, so the record,
-    in the folder, never changes the identity it records; after, its commit (`landed_build()`)."""
+    """The build an accept attempt ran on: before the landing commits the change (`stage: build`,
+    where `precheck` runs, and `stage: test`, the same digest at both, 308 R6), a digest of every
+    path it touches outside its folder and of its `checks.md`, so the record, in the folder, never
+    changes the identity it records; after, its commit (`landed_build()`). A change ship stamped
+    whose commit failed (`_commit_failed()`) keeps the digest: ship writes only in its
+    folder, so a rerun matches the `PASS` it shipped on, and an edit since doesn't (308 R12)."""
     meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
-    if meta.get("stage") != "test":
+    stage = meta.get("stage")
+    uncommitted = stage == "shipped" and _commit_failed(root, folder)
+    if stage not in ("build", "test") and not uncommitted:
         return landed_build(root)
     base = _base(root)
     digest = hashlib.sha256()
@@ -8400,41 +8427,10 @@ def cmd_accept(root: Path, ident: str) -> int:
         return emit({"change": folder.name, "refusals": [why]}, 1)
     build = accept_build(root, folder)
     _record_land(root, folder, "checks" if _before_commit(folder) else "recheck")
-    code, found, said = _sdlc(["accept", folder.name], root)
-    if found is None:
-        why = f"sdlc.py accept: {said.strip()[-500:]}"
+    out, why = _accept_attempt(root, folder, build)
+    if why:
         return emit({"change": folder.name, "refusals": [why]}, 1)
-    verdict = "PASS" if code == 0 and found.get("passed") else "FAIL"
-    # Checked again after the checks ran, before the earlier record is read, as `cmd_gate()` does:
-    # one rewritten meanwhile would be vouched along with this attempt.
-    if why := _unvouched_refusal(root, folder, path):
-        why = why.replace("nothing was run", "this attempt was not recorded")
-        return emit({"change": folder.name, "refusals": [why]}, 1)
-    attempt = len((read_gate_file(path) or {"attempts": []})["attempts"]) + 1
-    lines = []
-    for check in found.get("checks") or []:
-        mark = "passed" if check.get("passed") else "failed"
-        left = f", left {', '.join(check['left'])}" if check.get("left") else ""
-        lines.append(f"- {check.get('name')}: exit {check.get('exit')}, {mark}{left}\n")
-        output = _placeholders(str(check.get("output") or ""), root).rstrip().splitlines()
-        lines += [f"    {line}\n" for line in output[-GATE_TAIL:]] or ["    (no output)\n"]
-    lines += [f"- problem: {_placeholders(str(w), root)}\n" for w in found.get("problems") or []]
-    section = f"## Attempt {attempt}\n\nVerdict: {verdict}\nBuild: {build}\n\n" + (
-        "".join(lines) or "- no checks\n"
-    )
-    # The first line is the latest verdict; the attempts before it stay as they were.
-    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
-    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = f"ACCEPT: {verdict}\n{earlier}\n{section}"
-    try:
-        _vouch(root, folder, path, text)
-    except OSError as e:
-        why = f"couldn't vouch for {path.relative_to(folder).as_posix()}, so wrote nothing: {e}"
-        return emit({"change": folder.name, "refusals": [why]}, 1)
-    path.write_text(text, encoding="utf-8", newline="\n")
-    out = {**found, "verdict": verdict, "attempt": attempt, "to": path.relative_to(root).as_posix()}
-    return emit(out, 0 if verdict == "PASS" else 1)
+    return emit(out, 0 if out["verdict"] == "PASS" else 1)
 
 
 @command(
@@ -8444,6 +8440,77 @@ def cmd_accept(root: Path, ident: str) -> int:
 )
 def cli_accept(root: Path, args) -> int:
     return cmd_accept(root, args.id)
+
+
+def _accept_attempt(
+    root: Path, folder: Path, build: str, by: str | None = None
+) -> tuple[dict, str | None]:
+    """Run change `folder`'s acceptance checks through `sdlc.py accept` and add the attempt on
+    `build` to `build/land-accept.md`, vouched: what `cmd_accept()` and `cmd_precheck()` both run.
+    `sdlc.py accept`'s JSON with the `verdict`, `attempt` and `to`; or why nothing was recorded."""
+    path = accept_path(folder)
+    code, found, said = _sdlc(["accept", folder.name], root)
+    if found is None:
+        return {}, f"sdlc.py accept: {said.strip()[-500:]}"
+    verdict = "PASS" if code == 0 and found.get("passed") else "FAIL"
+    # Checked again after the checks ran, before the earlier record is read, as `cmd_gate()` does:
+    # one rewritten meanwhile would be vouched along with this attempt.
+    if why := _unvouched_refusal(root, folder, path):
+        return {}, why.replace("nothing was run", "this attempt was not recorded")
+    lines = []
+    for check in found.get("checks") or []:
+        mark = "passed" if check.get("passed") else "failed"
+        left = f", left {', '.join(check['left'])}" if check.get("left") else ""
+        lines.append(f"- {check.get('name')}: exit {check.get('exit')}, {mark}{left}\n")
+        output = _placeholders(str(check.get("output") or ""), root).rstrip().splitlines()
+        lines += [f"    {line}\n" for line in output[-GATE_TAIL:]] or ["    (no output)\n"]
+    lines += [f"- problem: {_placeholders(str(w), root)}\n" for w in found.get("problems") or []]
+    attempt, why = _write_accept(root, folder, verdict, f"Verdict: {verdict}", build, lines, by)
+    if why:
+        return {}, why
+    return {**found, "verdict": verdict, "attempt": attempt,
+            "to": path.relative_to(root).as_posix()}, None  # fmt: skip
+
+
+def _write_accept(
+    root: Path,
+    folder: Path,
+    head: str,
+    mark: str,
+    build: str,
+    lines: list[str],
+    by: str | None = None,
+) -> tuple[int, str | None]:
+    """Add an attempt to `build/land-accept.md`, vouched before it is written: `ACCEPT: <head>`
+    first, the latest, the attempts before it as they were, then `## Attempt <n>` with its `mark`
+    line (`Verdict: PASS`, `Verdict: FAIL`, or a held attempt's `Held: <why>`, which no reader
+    takes for a verdict), its `Build:`, `by` (`PRECHECK_BY` for `precheck`'s) when given, and
+    `lines`. The attempt's number, or why nothing was written."""
+    path = accept_path(folder)
+    attempt = len((read_gate_file(path) or {"attempts": []})["attempts"]) + 1
+    by_line = f"{by}\n" if by else ""
+    section = f"## Attempt {attempt}\n\n{mark}\nBuild: {build}\n{by_line}\n" + (
+        "".join(lines) or "- no checks\n"
+    )
+    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
+    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = f"ACCEPT: {head}\n{earlier}\n{section}"
+    try:
+        _vouch(root, folder, path, text)
+    except OSError as e:
+        return 0, f"couldn't vouch for {path.relative_to(folder).as_posix()}, so wrote nothing: {e}"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return attempt, None
+
+
+@command(
+    "precheck",
+    "run a change's read-only acceptance checks before stage test, or hold them; at stage build",
+    arg("id"),
+)
+def cli_precheck(root: Path, args) -> int:
+    return landing.cmd_precheck(root, args.id)
 
 
 def _before_commit(folder: Path) -> bool:

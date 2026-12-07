@@ -122,6 +122,8 @@ LANDING_NAMES = {
     # land-checks` asks before it runs and hashes the file it files a judgement of.
     "checks_clearance",
     "checks_sha",
+    # 308 R7: the landing's acceptance checks cleared before ready, beside `_accept_state()`.
+    "cmd_precheck",
 }
 
 # 171 R1: the build loop's one reading, and every function only it calls.
@@ -789,6 +791,8 @@ RECORD_NAMES = {
     "AUTOPILOT_NOTES", "AUTOPILOT_NOTE_RE",
     # 303: what an approving hold approves, until it is released.
     "APPROVES_RE", "RELEASED_RE", "held_approves",
+    # 308: what a ready change waited on, for close's split of `ready_wait`.
+    "READY_WAITS", "TRAIN_LOG", "ready_waits", "train_spans", "PRECHECK_BY", "landing_accepts",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -827,7 +831,7 @@ RECORD_FILES = (
     "decision.md", "decisions.md", "stopped.md", "step.md", "verified.md", "costs.jsonl",
     "land-times.jsonl", "gate.md", "round-", ".sessions", "ejections.jsonl", "land-train.md",
     "land-accept.md", ".ask.md", "parked.md", "sdlc-factory-autopilot", "held.md",
-    "autopilot.md",
+    "autopilot.md", "ready-waits.jsonl", "sdlc-factory-trains",
 )  # fmt: skip
 
 
@@ -1115,6 +1119,16 @@ def test_the_park_records_names_stay_pinned() -> None:
     park = {"PARKED", "PARKED_RE", "RESOURCE_RE", "HOLDER_RE", "RETRY_RE", "DEADLINE_RE",
             "ATTEMPTS_RE", "NOTE_RE", "CONTROL_RE"}  # fmt: skip
     assert park <= shared, f"no longer pinned: {sorted(park - shared)}"
+
+
+def test_the_ready_wait_records_names_stay_pinned() -> None:
+    """308 R4: the train log's and `precheck`'s rows' names are among those
+    `test_every_shared_name_is_the_factorys` compares, so core reads them under the factory's
+    names and values."""
+    records = _load("factory_records_wait_pins", RECORDS_PY)
+    factory = _load("factory_wait_pins_theirs", FACTORY_PY)
+    for name in ("TRAIN_LOG", "READY_WAITS", "PRECHECK_BY"):
+        assert _shape(getattr(records, name)) == _shape(getattr(factory, name)), name
 
 
 # Decisions as an approver writes them: one with the section, one without, and one where the

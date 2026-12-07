@@ -126,7 +126,8 @@ were counted: unrecorded, never a skill unused.
 Lead time, from the change's `opened:` to its close, and where it went, on a line of its own:
 
     lead_time(opened, closed, first, ready, landing, intervals) -> dict   seconds by part
-    lead_trailer(lead, source)                    -> line      `Sdlc-Lead`
+    ready_split(ready, end, timed, slot)          -> dict      `ready_wait`'s seconds by cause
+    lead_trailer(lead, source, split=None)        -> line      `Sdlc-Lead`
 
 `Sdlc-Lead: lead=<m> queued=<m> agents=<m> idle=<m> ready_wait=<m> landing=<m> source=<word>`, in
 whole minutes, read back as `lead`: `queued` from opened to the first agent or edit, `agents` the
@@ -136,6 +137,14 @@ the landing to the close. A part that can't be known is left out, never 0; `sour
 (the factory's run files), `transcripts` or `git`. A change with no `opened:` has no line, and
 `Sdlc-Coverage` says so (` lead=none`, ` lead=bad-opened`, ` lead=failed`): a `Close` commit
 without it is unmeasured, never a lead of 0.
+
+A factory change with a ready mark and events also splits `ready_wait` by cause (308,
+`READY_CAUSES`), as five fields right after it: `wait_checks` (its acceptance checks run before
+ready, `factory.py precheck`), `wait_asked` (a dialog naming the change), `wait_train` (a train
+under way), `wait_slot` (the hand gate's slot wait) and `wait_rest`, the minutes the other four
+leave, so the five add up to `ready_wait`. Close writes all five or none: a `Close` commit without
+them is unsplit, never a wait of 0, and `LEAD_PARTS` never holds them, so the shares count
+`ready_wait` once.
 
 What a change ran on, on a line of its own:
 
@@ -1749,9 +1758,68 @@ def lead_time(
     return out
 
 
-def lead_trailer(lead: dict, source: str) -> str:
-    """`lead_time()`'s parts as the `Sdlc-Lead` line: whole minutes and a source word only."""
+# What a ready change waits on (308), in the order an instant two of the timed ones hold is given:
+# its acceptance checks run before ready, the person asked, a train under way, a gate slot (untimed)
+# and the rest.
+READY_CAUSES = ("checks", "asked", "train", "slot", "rest")
+
+
+def ready_split(
+    ready: datetime,
+    end: datetime,
+    timed: dict[str, list[tuple[datetime, datetime]]],
+    slot: float,
+) -> dict[str, float]:
+    """`ready_wait`, `ready` to `end`, in seconds by cause (`READY_CAUSES`): each of `timed`'s
+    `checks`, `asked` and `train` intervals clipped to the window, an instant counted once, for
+    the first cause that holds it; `slot`, untimed seconds, capped at what is left; and `rest`,
+    the remainder, so the five add up to `end - ready` exactly."""
+
+    def union(spans) -> list[list[datetime]]:
+        merged: list[list[datetime]] = []
+        for s, e in sorted(spans):
+            if merged and s <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], e)
+            elif s < e:
+                merged.append([s, e])
+        return merged
+
+    def length(spans) -> float:
+        return sum((e - s).total_seconds() for s, e in spans)
+
+    out = dict.fromkeys(READY_CAUSES, 0.0)
+    taken: list[list[datetime]] = []
+    for cause in READY_CAUSES[:3]:
+        mine = union(
+            (max(s, ready), min(e, end)) for s, e in timed.get(cause) or [] if s < end and e > ready
+        )
+        both = union([*taken, *mine])
+        out[cause] = length(both) - length(taken)
+        taken = both
+    window = max(0.0, (end - ready).total_seconds())
+    left = window - sum(out[c] for c in READY_CAUSES[:3])
+    out["slot"] = min(max(0.0, float(slot)), left)
+    out["rest"] = left - out["slot"]
+    return out
+
+
+def lead_trailer(lead: dict, source: str, split: dict | None = None) -> str:
+    """`lead_time()`'s parts as the `Sdlc-Lead` line: whole minutes and a source word only. With
+    `ready_split()`'s `split` and a `ready_wait`, its five `wait_<cause>` fields follow
+    `ready_wait=`, `wait_rest` the minutes the other four leave, so they add up to it."""
     fields = {k: _minutes(lead[k]) for k in ("lead", *LEAD_PARTS) if k in lead}
+    if split is not None and "ready_wait" in fields:
+        # Rounded cumulatively, each field the minutes its running total adds, so rounding each
+        # on its own can never make the five overrun `ready_wait`.
+        waits, total, before = {}, 0.0, 0
+        for c in READY_CAUSES[:-1]:
+            total += split.get(c) or 0
+            waits[f"wait_{c}"] = _minutes(total) - before
+            before = _minutes(total)
+        waits["wait_rest"] = max(0, fields["ready_wait"] - before)
+        keys = list(fields)
+        at = keys.index("ready_wait") + 1
+        fields = {k: fields[k] for k in keys[:at]} | waits | {k: fields[k] for k in keys[at:]}
     return f"Sdlc-Lead: {_pairs(fields)} source={_word(source)}"
 
 

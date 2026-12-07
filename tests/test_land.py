@@ -550,7 +550,7 @@ def test_land_check_shows_each_changes_checks_cases_notes_decisions_and_recovery
     _with_cases(monkeypatch, ["ship-basic"])
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     by = {c["change"]: c for c in batch["batch"]}
-    assert by[full.name]["checks"] == [{"name": "It runs", "command": "true"}]
+    assert by[full.name]["checks"] == [{"name": "It runs", "command": "true", "passed": False}]
     assert by[full.name]["cases"] == {"scope": ["ship-basic"], "cap_usd": 5, "noted": False,
                                       "failed": [], "environment": [], "skipped": None,
                                       "run": None}  # fmt: skip
@@ -1918,6 +1918,347 @@ def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
     assert factory.landing._accept_state(tree, folder) == "FAIL"
     (tree / "README.md").write_text("changed again\n", encoding="utf-8")
     assert factory.landing._accept_state(tree, folder) is None, "a new build needs a new run"
+
+
+# ------------------------------------------ checks cleared before ready (308 R6, R7, R11, R12)
+
+
+def _staged(folder: Path, stage: str) -> None:
+    """The change moved to `stage`, as `factory.py stage` leaves its intent."""
+    intent = folder / "intent.md"
+    text = intent.read_text(encoding="utf-8")
+    now = next(ln for ln in text.splitlines() if ln.startswith("stage: "))
+    intent.write_text(text.replace(now, f"stage: {stage}", 1), encoding="utf-8")
+
+
+def _at_build(root: Path, slug: str, checks: str | None = CHECKS) -> tuple[Path, Path]:
+    """A change whose decision is in, still at `stage: build`, with `checks` as its `checks.md`."""
+    tree = _ready(root, slug, f"{slug}'s one")
+    folder = _folder(tree)
+    _staged(folder, "build")
+    if checks is not None:
+        (folder / "checks.md").write_text(checks, encoding="utf-8")
+    return tree, folder
+
+
+@needs_uv
+def test_a_pass_recorded_at_build_is_current_at_test(tmp_path, capsys) -> None:
+    """308 R6: the build's digest is the same at `stage: build` and `stage: test`, so an attempt
+    recorded during the build reads `PASS` once the change is handed back, and once ship stamped
+    it with its commit not made (round 6); after the commit it is the commit, as before."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "early")
+    at_build = factory.accept_build(tree, folder)
+    assert at_build != factory.landed_build(tree), "the uncommitted build, never HEAD"
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert (code, out["verdict"]) == (0, "PASS"), out
+    _staged(folder, "test")
+    assert factory.accept_build(tree, folder) == at_build
+    assert factory.landing._accept_state(tree, folder) == "PASS"
+    _staged(folder, "shipped")
+    assert factory.accept_build(tree, folder) == at_build, "stamped, not yet committed"
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-qm", "landed")
+    assert factory.accept_build(tree, folder) == factory.landed_build(tree)
+
+
+@needs_uv
+def test_precheck_runs_read_only_checks_and_marks_no_landing(tmp_path, capsys) -> None:
+    """308 R7: every check on the read-only list: run through `sdlc.py accept`, the attempt
+    recorded and vouched on the build as it stands; no landing step or landing time written,
+    and one `checks` row in `runs/ready-waits.jsonl`. A failing run is a `FAIL`, exit 0."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "prechecked", CHECKS.replace("true", "grep -q four README.md"))
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert (code, out["verdict"], out["ran"]) == (0, "FAIL", True), "README has no four"
+    (folder / "checks.md").write_text(CHECKS.replace("true", "grep -q three README.md"), "utf-8")
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert (code, out["verdict"]) == (0, "PASS"), out
+    record = folder / "build" / "land-accept.md"
+    attempts = factory.read_gate_file(record)["attempts"]
+    assert [a["verdict"] for a in attempts] == ["FAIL", "PASS"]
+    assert attempts[-1]["build"] == factory.accept_build(tree, folder)
+    assert factory.vouched(tree, folder, record)
+    assert not (folder / factory.LAND_STEP).exists() and not (folder / factory.LAND_TIMES).exists()
+    rows = [json.loads(line) for line in (folder / factory.READY_WAITS).read_text().splitlines()]
+    assert len(rows) == 2 and {r["cause"] for r in rows} == {"checks"}
+    assert all(r["since"] <= r["until"] for r in rows)
+
+
+@needs_uv
+def test_precheck_holds_a_check_off_the_list(tmp_path, capsys) -> None:
+    """308 R7: a check off the read-only list runs nothing; a held attempt, vouched, on the build
+    as it stands, with why, which no reader takes for a verdict; exit 0, and no wait row."""
+    root = _repo(tmp_path)
+    marker = tmp_path / "ran"
+    tree, folder = _at_build(root, "offlist", CHECKS.replace("true", f"touch {marker}"))
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert code == 0 and out["verdict"] is None and "touch" in out["held"], out
+    assert not marker.exists(), "nothing ran"
+    record = folder / "build" / "land-accept.md"
+    text = record.read_text(encoding="utf-8")
+    assert "touch" in text and factory.vouched(tree, folder, record)
+    [attempt] = factory.read_gate_file(record)["attempts"]
+    assert attempt["verdict"] is None and attempt["build"] == factory.accept_build(tree, folder)
+    [core] = sdlc.factory_records.gate_attempts(record)
+    assert core["verdict"] is None
+    assert factory.landing._accept_state(tree, folder) is None
+    assert not (folder / factory.READY_WAITS).exists()
+    assert not (folder / factory.LAND_STEP).exists()
+
+
+@needs_uv
+def test_precheck_holds_every_check_not_just_the_first(tmp_path, capsys) -> None:
+    """308 R7: every check is judged: a read-only one first and an off-list one second is held,
+    naming the second, and neither runs."""
+    root = _repo(tmp_path)
+    marker = tmp_path / "ran"
+    two = CHECKS + f"\n## It writes\n\n```sh\ntouch {marker}\n```\n"
+    tree, folder = _at_build(root, "twochecks", two)
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert code == 0 and out["verdict"] is None, out
+    assert out["held"].startswith("It writes:") and "touch" in out["held"], out
+    assert not marker.exists(), "nothing ran"
+    assert not (folder / factory.READY_WAITS).exists()
+
+
+@needs_uv
+def test_precheck_holds_checks_it_cant_read(tmp_path, capsys) -> None:
+    """308 R7: checks preflight can't read (a section with no command block) run nothing: a held
+    attempt with the problem, exit 0, no wait row."""
+    root = _repo(tmp_path)
+    broken = CHECKS + "\n## No command\n\nJust words.\n"
+    tree, folder = _at_build(root, "unread", broken)
+    pre, _ = factory.landing._preflight(folder, tree)
+    problems = (pre.get("checks") or {}).get("problems")
+    assert problems, pre.get("checks")
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert code == 0 and out["verdict"] is None and out["held"], out
+    assert " ".join(problems[0].split())[:30] in out["held"], (problems, out["held"])
+    [attempt] = factory.read_gate_file(folder / "build" / "land-accept.md")["attempts"]
+    assert attempt["verdict"] is None
+    assert not (folder / factory.READY_WAITS).exists()
+
+
+@needs_uv
+def test_precheck_refuses_outside_stage_build(tmp_path, capsys) -> None:
+    """308 R7: at a stage other than `build`, with no decision, with no `checks.md`, or beside a
+    record the script didn't write: exit 1, nothing written."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "refused")
+    record = folder / "build" / "land-accept.md"
+    _staged(folder, "test")
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert code == 1 and "stage: build" in out["refusals"][0], out
+    assert not record.exists()
+    _staged(folder, "build")
+    (folder / "decision.md").rename(folder / "held-decision.md")
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert code == 1 and "decision" in out["refusals"][0], out
+    assert not record.exists()
+    (folder / "held-decision.md").rename(folder / "decision.md")
+    (folder / "checks.md").unlink()
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert code == 1 and "checks.md" in out["refusals"][0], out
+    assert not record.exists()
+    (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
+    record.parent.mkdir(exist_ok=True)
+    forged = "ACCEPT: PASS\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\n"
+    record.write_text(forged, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert code == 1 and "isn't a record the script wrote" in out["refusals"][0], out
+    assert record.read_text(encoding="utf-8") == forged, "never appended to"
+    assert not (folder / factory.READY_WAITS).exists()
+
+
+@needs_uv
+@pytest.mark.parametrize("checks", [CHECKS, CHECKS.replace("true", "touch x")])
+def test_a_precheck_attempt_is_no_accept_stop(tmp_path, capsys, checks) -> None:
+    """308: `precheck`'s attempts, run or held, carry `By: precheck`, so the retrospective's
+    accept stops (`pipeline_counts()`'s `accepts`) count only the landing's: one precheck attempt
+    and one landing attempt is one stop."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "stopless", checks)
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    record = folder / "build" / "land-accept.md"
+
+    def show(rel: str) -> str | None:
+        path = folder / rel
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    def listing(rel: str) -> str:
+        return "\n".join(
+            p.relative_to(folder).as_posix() for p in (folder / rel).rglob("*") if p.is_file()
+        )
+
+    assert factory.PRECHECK_BY in record.read_text(encoding="utf-8").splitlines()
+    assert sdlc.factory_records.pipeline_counts(show, listing)["accepts"] == 0
+    _staged(folder, "test")
+    (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
+    assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 0
+    assert len(factory.read_gate_file(record)["attempts"]) == 2
+    assert sdlc.factory_records.pipeline_counts(show, listing)["accepts"] == 1
+
+
+def test_the_land_skill_runs_accept_only_for_checks_not_passed() -> None:
+    """308 R11: the land skill's Step 3 runs `accept` only for a change whose checks aren't
+    `passed`: the train runs a passed change's checks again as stacked."""
+    text = LAND_SKILL.read_text(encoding="utf-8")
+    step3 = " ".join(text.split("## Step 3", 1)[1].split("\n## ", 1)[0].split())
+    first = step3.split("factory.py accept <NNN>", 1)[0]
+    assert "for a change with `checks` not `passed`" in first, first[-400:]
+
+
+@needs_uv
+def test_land_question_says_checks_passed(tmp_path, capsys) -> None:
+    """308 R11: a change whose checks passed on the build as it stands has each check `passed`,
+    shown so under them; with every checked change passed the question says they passed and run
+    again as stacked, and `land` needs no `accept` first."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "passed")
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    _staged(folder, "test")
+    pre, _ = factory.landing._preflight(folder, tree)
+    parts = factory.landing.land_parts(folder, pre, tree)
+    assert parts["checks"] == [{"name": "It runs", "command": "true", "passed": True}]
+    shown = factory.landing.land_shown([{"change": folder.name, **parts}])
+    assert "  - It runs: true (passed on the build as it stands)" in shown, shown
+    asked = factory.landing.land_question([{"change": folder.name, **parts}], "main")
+    assert "its acceptance checks passed as shown, and run again as stacked" in asked
+    assert "run as shown, and again as stacked" not in asked
+    mixed = factory.landing.land_question(
+        [{"change": folder.name, **parts},
+         _entry("002-b", checks=[{"name": "x", "command": "true", "passed": False}])],
+        "main",
+    )  # fmt: skip
+    assert "its acceptance checks run as shown, and again as stacked" in mixed
+    assert "accept" not in factory.landing._land_readiness(tree, folder, "person")["before"]
+
+
+@needs_uv
+@pytest.mark.parametrize("how", ["passed", "failed"])
+def test_checks_passed_on_the_build_as_it_stands_are_no_signal(tmp_path, capsys, how) -> None:
+    """308 D3: a change whose acceptance checks passed on the build as it stands carries no
+    `acceptance checks to run` signal, so its batch may approve itself; checks not passed still
+    signal, and the batch stays the person's."""
+    root = _repo(tmp_path)
+    checks = CHECKS if how == "passed" else CHECKS.replace("true", "false")
+    tree, folder = _at_build(root, how, checks)
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    _staged(folder, "test")
+    _, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = batch["batch"][0]
+    said = " | ".join(entry["signals"])
+    if how == "passed":
+        assert "acceptance checks to run" not in said and batch["clear"] is True, batch
+        assert entry["checks"][0]["passed"] is True
+    else:
+        assert "acceptance checks to run: 1" in said and batch["clear"] is False, batch
+
+
+@needs_uv
+def test_an_auto_landing_with_passed_checks_commits_on_rerun(tmp_path, capsys) -> None:
+    """308 D3, round 3: an `auto` landing whose checks passed on the build, its commit refused
+    after ship stamped it, commits on its rerun as `by=auto`: the checks it passed before ship
+    are no signal once the build's digest gives way to `HEAD`."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "retried")
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    _staged(folder, "test")
+    before = _git(tree, "rev-parse", "HEAD")
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
+    message = _git(tree, "log", "-1", "--format=%B")
+    assert message.splitlines()[-1] == "Sdlc-Landed: by=auto", message
+
+
+@needs_uv
+def test_a_fail_after_a_refused_commit_leaves_the_checks_unpassed(tmp_path, capsys) -> None:
+    """308 R12, round 5: shipped with its commit refused, then `accept` run on a `checks.md` that
+    now fails: the latest attempt is `FAIL`, so the checks show unpassed and `auto` is refused."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "refailed")
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    _staged(folder, "test")
+    _hook(root, "hook says no")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "auto")[0] == 1
+    _hook(root, None)
+    (folder / "checks.md").write_text(CHECKS.replace("true", "false"), encoding="utf-8")
+    assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 1
+    pre, _ = factory.landing._preflight(folder, tree)
+    parts = factory.landing.land_parts(folder, pre, tree)
+    assert parts["checks"] and not any(c["passed"] for c in parts["checks"]), parts["checks"]
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "acceptance checks to run: 1" in out["refusals"][0], out
+
+
+@needs_uv
+def test_an_edit_after_a_refused_commit_leaves_the_checks_unpassed(tmp_path, capsys) -> None:
+    """308 R12, round 6: shipped with its commit refused, then `checks.md` edited and no `accept`
+    run: the `PASS` ran on the build before the edit, so the checks show unpassed, the batch isn't
+    `clear`, and `auto` is refused."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "reedited")
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    _staged(folder, "test")
+    _hook(root, "hook says no")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "auto")[0] == 1
+    _hook(root, None)
+    (folder / "checks.md").write_text(CHECKS.replace("true", "false"), encoding="utf-8")
+    pre, _ = factory.landing._preflight(folder, tree)
+    parts = factory.landing.land_parts(folder, pre, tree)
+    assert parts["checks"] and not any(c["passed"] for c in parts["checks"]), parts["checks"]
+    _, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert batch["clear"] is False, batch
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "acceptance checks to run: 1" in out["refusals"][0], out
+    assert "Sdlc-Landed" not in _git(tree, "log", "-1", "--format=%B")
+
+
+@needs_uv
+def test_an_unvouched_pass_is_not_passed(tmp_path, capsys) -> None:
+    """308 D3, round 3: a `PASS` in a `build/land-accept.md` the script didn't write marks no
+    check `passed`, so the batch keeps its checks signal and isn't `clear`."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "forged")
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    _staged(folder, "test")
+    path = factory.accept_path(folder)
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    _, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = batch["batch"][0]
+    assert entry["checks"][0]["passed"] is False, entry["checks"]
+    assert "acceptance checks to run: 1" in " | ".join(entry["signals"]) and not batch["clear"]
+
+
+@needs_uv
+@pytest.mark.parametrize("how", ["failed", "held", "stale", "edited"])
+def test_a_failed_held_or_stale_precheck_lands_as_today(tmp_path, capsys, how) -> None:
+    """308 R12: a `FAIL`, a held attempt, or a record on a build or a `checks.md` that changed
+    since: the checks show unpassed, the question asks today's clause, and `land` must run
+    `accept` first."""
+    root = _repo(tmp_path)
+    checks = {"failed": CHECKS.replace("true", "false"),
+              "held": CHECKS.replace("true", "touch x")}.get(how, CHECKS)  # fmt: skip
+    tree, folder = _at_build(root, how, checks)
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    if how == "stale":
+        (tree / "README.md").write_text("changed since\n", encoding="utf-8")
+    elif how == "edited":
+        (folder / "checks.md").write_text(CHECKS.replace("true", "true && true"), "utf-8")
+    _staged(folder, "test")
+    pre, _ = factory.landing._preflight(folder, tree)
+    parts = factory.landing.land_parts(folder, pre, tree)
+    assert parts["checks"] and not any(c["passed"] for c in parts["checks"])
+    assert "passed on the build" not in factory.landing.land_shown([{"change": "x", **parts}])
+    asked = factory.landing.land_question([{"change": folder.name, **parts}], "main")
+    assert "its acceptance checks run as shown, and again as stacked" in asked
+    assert "accept" in factory.landing._land_readiness(tree, folder, "person")["before"]
 
 
 def _ledger_rows(tree: Path) -> list[dict]:

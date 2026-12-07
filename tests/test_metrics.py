@@ -1958,6 +1958,61 @@ def test_the_lead_line_round_trips_with_minutes_and_a_source_word() -> None:
     assert "Sdlc-Lead" in metrics.__doc__ and "lead_time(" in metrics.__doc__
 
 
+@pytest.mark.portable
+def test_ready_split_parts_sum_to_ready_wait() -> None:
+    """308 R1: ready 0, end 100. Checks 10 to 30 and the person asked 20 to 40 overlap: 20 to 30
+    is the checks', counted once. A train from -50 to 15 is clipped to 0 to 15, of which 10 to
+    15 is the checks'; one from 90 to 200 to 90 to 100. Of the 50 minutes left, a slot wait of
+    80 counts 50, and nothing is left for the rest."""
+    timed = {
+        "checks": [(_t(10), _t(30))],
+        "asked": [(_t(20), _t(40))],
+        "train": [(_t(-50), _t(15)), (_t(90), _t(200))],
+    }
+    got = metrics.ready_split(_t(0), _t(100), timed, 80 * 60)
+    assert metrics.READY_CAUSES == ("checks", "asked", "train", "slot", "rest")
+    assert got == {"checks": 1200, "asked": 600, "train": 1200, "slot": 3000, "rest": 0}
+    assert sum(got.values()) == 6000
+    small = metrics.ready_split(_t(0), _t(100), {"asked": [(_t(10), _t(20))]}, 300)
+    assert small == {"checks": 0, "asked": 600, "train": 0, "slot": 300, "rest": 5100}
+    # A train over both: 0 to 50 less the 30 minutes the checks and the person already hold.
+    timed = {"checks": [(_t(10), _t(30))], "asked": [(_t(20), _t(40))], "train": [(_t(0), _t(50))]}
+    got = metrics.ready_split(_t(0), _t(100), timed, 0)
+    assert got == {"checks": 1200, "asked": 600, "train": 1200, "slot": 0, "rest": 3000}
+    assert metrics.ready_split(_t(0), _t(0), {}, 60) == dict.fromkeys(metrics.READY_CAUSES, 0)
+
+
+@pytest.mark.portable
+def test_lead_trailer_writes_the_split_after_ready_wait() -> None:
+    """308 R2: the five `wait_*` fields right after `ready_wait=`, whole minutes, `wait_rest`
+    the minutes left so the five add up to `ready_wait`; read back under `lead`. Without a split
+    the line is as it was, and `LEAD_PARTS` is unchanged."""
+    parts = {"lead": 9000, "queued": 600, "agents": 3600, "idle": 1800,
+             "ready_wait": 1800, "landing": 1200}  # fmt: skip
+    split = {"checks": 290, "asked": 310, "train": 600, "slot": 0, "rest": 600}
+    line = metrics.lead_trailer(parts, "runs", split)
+    assert line == (
+        "Sdlc-Lead: lead=150 queued=10 agents=60 idle=30 ready_wait=30 wait_checks=5 "
+        "wait_asked=5 wait_train=10 wait_slot=0 wait_rest=10 landing=20 source=runs"
+    )
+    read = metrics.parse_trailers(line)["lead"]
+    assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"]
+    assert metrics.lead_trailer(parts, "runs") == metrics.lead_trailer(parts, "runs", None)
+    assert "wait_" not in metrics.lead_trailer(parts, "runs")
+    # Rounded cumulatively: 40s three times in a 2-minute wait is 1, 0 and 1 minutes, never 3.
+    short = metrics.lead_trailer(
+        {"lead": 600, "ready_wait": 120},
+        "runs",
+        {"checks": 40, "asked": 40, "train": 40, "slot": 0, "rest": 0},
+    )
+    read = metrics.parse_trailers(short)["lead"]
+    assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"] == 2, short
+    assert (read["wait_checks"], read["wait_asked"], read["wait_train"]) == (1, 0, 1), short
+    no_wait = metrics.lead_trailer({"lead": 600}, "runs", split)
+    assert "wait_" not in no_wait, "no ready_wait, no split"
+    assert metrics.LEAD_PARTS == ("queued", "agents", "idle", "ready_wait", "landing")
+
+
 # ---------------------------------------------------------------- what ran underneath (170)
 
 

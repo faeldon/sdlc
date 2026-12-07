@@ -1615,7 +1615,8 @@ def test_the_build_verifies_before_rework_and_states_its_depths() -> None:
         "<light rounds>, plus one docs-only round when the last keeps only doc changes, when the "
         "diff touches no sensitive path), and, on a diff touching "
         "<ui paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each "
-        "round's findings, the approver decides, at most <max_runs> agent runs" in question
+        "round's findings, the approver decides, its acceptance checks run before stage: test "
+        "when every command is on the read-only list, at most <max_runs> agent runs" in question
     )
     assert "Ask `start`'s `question` literally, as printed; never word your own." in question
     builder = (FACTORY / "agents" / "builder.md").read_text(encoding="utf-8")

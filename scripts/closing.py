@@ -366,6 +366,42 @@ def _lead_marks(
     return first, ready, None, intervals, "transcripts"
 
 
+def _ready_split(
+    main: Path,
+    branch: str,
+    folder: str,
+    events: list[dict],
+    ready: datetime,
+    end: datetime,
+    closed: datetime,
+) -> dict:
+    """A factory change's `ready_wait`, `ready` to `end`, by cause (`metrics.ready_split()`, 308
+    R3), each from its record: `checks`, `precheck`'s rows on the branch
+    (`factory_records.ready_waits()`); `asked`, each dialog naming the change, its `answer`
+    event's wait; `train`, every train's span in the train log in the git common dir, one still
+    under way open until `closed`; and `slot`, the hand gate's `Waited:` seconds on the branch."""
+    records = sdlc.factory_records
+
+    def show(rel) -> str:
+        return sdlc._git(main, "show", f"{branch}:{folder}/{rel.as_posix()}") or ""
+
+    asked = [
+        (e["ts"] - timedelta(seconds=e.get("waited") or 0), e["ts"])
+        for e in events
+        if e.get("kind") == "answer" and e.get("ts") is not None
+    ]
+    where = sdlc._ledger_dir(main)
+    log = where / records.TRAIN_LOG if where else None
+    trains = log.read_text(encoding="utf-8", errors="replace") if log and log.is_file() else ""
+    timed = {
+        "checks": records.ready_waits(show(records.READY_WAITS)).get("checks", []),
+        "asked": asked,
+        "train": records.train_spans(trains, closed),
+    }
+    slot = sum(a["waited"] or 0 for a in records.read_gate_attempts(show(records.HAND_GATE)))
+    return sdlc.metrics.ready_split(ready, end, timed, slot)
+
+
 def _lead_line(
     main: Path,
     branch: str,
@@ -390,10 +426,14 @@ def _lead_line(
         first, ready, landing, intervals, source = _lead_marks(
             main, branch, folder, factory, events
         )
-        parts = sdlc.metrics.lead_time(opened, datetime.now(UTC), first, ready, landing, intervals)
+        closed = datetime.now(UTC)
+        parts = sdlc.metrics.lead_time(opened, closed, first, ready, landing, intervals)
         if not parts:
             return None, "lead=bad-opened"
-        return sdlc.metrics.lead_trailer(parts, source), None
+        split = None
+        if factory and events and ready is not None and "ready_wait" in parts:
+            split = _ready_split(main, branch, folder, events, ready, landing or closed, closed)
+        return sdlc.metrics.lead_trailer(parts, source, split), None
     except Exception as e:
         if errors is not None:
             errors.append(f"lead: {type(e).__name__}: {str(e)[:200]}")

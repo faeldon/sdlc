@@ -366,9 +366,21 @@ def test_the_factorys_reading_of_case_failures_matches_sdlcs() -> None:
 
 
 TAIL = (
-    "an arbiter weighs each round's findings, the approver decides, at most 29 agent runs, agents "
-    "in auto, all left uncommitted at stage: test?"
+    "an arbiter weighs each round's findings, the approver decides, its acceptance checks run "
+    "before stage: test when every command is on the read-only list, at most 29 agent runs, "
+    "agents in auto, all left uncommitted at stage: test?"
 )
+
+
+def test_build_question_names_the_precheck(tmp_path, capsys) -> None:
+    """308 R9: the build's yes names the `precheck` step its run takes, in the run clauses
+    `build_question()` and `seed_question()` share."""
+    said = (
+        "its acceptance checks run before stage: test when every command is on the read-only list"
+    )
+    assert said in _question(_change(tmp_path, 2, "design"), capsys)
+    start = {"reviewers": ["code"], "rounds": 3, "ui": {}, "max_runs": 9, "mode": "auto"}
+    assert said in factory.run_clauses(start, None, [])
 
 
 def _question(root: Path, capsys) -> str | None:
@@ -439,8 +451,9 @@ def test_the_build_question_sends_an_escalated_change_back(tmp_path, capsys) -> 
         f"Send {NAME} back to the factory: decision.md kept as decision-1.md, the builder rebuilds "
         "from round 4 with the approver's reasons, with no gate configured, code, security, test "
         "and behaviour review it in up to 3 more rounds, an arbiter weighs each round's findings, "
-        "the approver decides again, at most 29 agent runs, agents in auto, all left uncommitted "
-        "at stage: test? (yes / change the reviewers or rounds / no)"
+        "the approver decides again, its acceptance checks run before stage: test when every "
+        "command is on the read-only list, at most 29 agent runs, agents in auto, all left "
+        "uncommitted at stage: test? (yes / change the reviewers or rounds / no)"
     )
 
 
@@ -453,8 +466,9 @@ def test_the_build_question_carries_on_an_upgraded_run(tmp_path, capsys) -> None
         "test and behaviour review it in up to 3 more rounds (or code, test and behaviour in up "
         "to 2 rounds, plus one docs-only round when the last keeps only doc changes, when the "
         "diff touches no sensitive path), an arbiter weighs each round's "
-        "findings, the approver decides, at most 29 more agent runs, agents in auto, all left "
-        "uncommitted at stage: test? (yes / revise a requirement / change the reviewers or "
+        "findings, the approver decides, its acceptance checks run before stage: test when "
+        "every command is on the read-only list, at most 29 more agent runs, agents in auto, all "
+        "left uncommitted at stage: test? (yes / revise a requirement / change the reviewers or "
         "rounds / no)"
     )
 

@@ -792,8 +792,9 @@ its gate run by hand is green on the build as it stands (below), never while tha
 and red, with a `gate green` or `gate red` badge while it is current, and beside it what the gate
 ran and how it ended, from the record: its command, the last line of its output holding a test
 runner's count (on red with none, its last line), and its exit, as `./check.sh: 3309 passed, exit
-0`. A card with acceptance checks says how many (`acceptance: 2`), and once a factory landing has
-run them, how its last run went (`acceptance: 2, passed`).
+0`. A card with acceptance checks says how many (`acceptance: 2`), and once the factory has run them
+(its build's `precheck` or its landing), how its last run went (`acceptance: 2, passed`); a held
+`precheck`, which ran nothing, has no verdict, so the card shows the count alone.
 A change `/sdlc:ship` is working on sits under Landing, its card saying `shipping: <step>`
 (`rebase`, `gate` or `review`), and moves to Needs you only while ship's question is open
 (`asking`, its need `answer ship's question`); `/sdlc:status` places it and names the step alike.
@@ -951,8 +952,12 @@ check holding one `sh` block, which passes when it exits 0 within 300 seconds an
 working tree as it found it. `sdlc.py checks NNN` lists them and runs nothing; `sdlc.py accept NNN`
 runs each from the change's checkout root. `/sdlc:ship` lists them after the gate, shows each
 command, then runs `accept`, which no skill and no setup allow rule ever pre-approves: an agent may
-have written them, so a person sees them and answers the prompt. A failing check stops ship like a
-failing gate. The file reaches history and the change's issue with the folder; a check that can't
+have written them, so a person sees them and answers the prompt. A factory build differs: its
+`precheck` runs a change's acceptance checks under the build's yes, only when every command is on the
+read-only list, and holds them for the landing otherwise (`plugins/factory/README.md`). Checks
+that passed there, on the build as it stands, are no risk signal at the landing, so they alone
+never keep a batch from approving itself; the train still runs them again as stacked. A failing
+check stops ship like a failing gate. The file reaches history and the change's issue with the folder; a check that can't
 run (looking at a rendered page) is written in `notes.md` instead.
 
 Ship's review writes what it found to `.sdlc/work/NNN-slug/findings.md`, after every run, one
@@ -1611,8 +1616,10 @@ cause (`gate`, `review`, `refusal`, `stop`), with a `total` and the changes with
 the distinct red gates over a prefix of more than one change, which a train must bisect, counted
 once though every change in the prefix names it, with `per_change`; `base_moves`, each change's last
 `MOVES:` (a train change's is its train's: the moves seen while landing, not a train total), with
-`per_change` and the changes with any; `accept_stops`, the attempts in `build/land-accept.md`, each
-a stop for the person, with `per_change` and the changes with any; and
+`per_change` and the changes with any; `accept_stops`, the landing's attempts in
+`build/land-accept.md`, each a stop for the person, with `per_change` and the changes with any (an
+attempt the build's `precheck` ran or held, marked `By: precheck`, asked no one and isn't counted);
+and
 `conflicts`, the landing's resolved conflicts (`landing`) and the files ship's `conflicts.md`
 names (`ship`). `depth`: the runs whose last `runs/step.md` says `DEPTH: full` or `light`, with
 `share`, full over both; a run never lightens, so its last reading is its deepest, and a run from
@@ -1937,6 +1944,18 @@ where with no approver run nothing says when it was ready (`source=git`). A part
 known is left out, never 0. A change with no `opened:` (one opened before it was written) gets
 no line, and `Sdlc-Coverage` says ` lead=none` (` lead=bad-opened` for a value that doesn't fit,
 ` lead=failed` when timing it failed); a dropped change has none.
+
+A factory change whose close has its ready mark and its transcripts' events also splits
+`ready_wait` by what it waited on, as five fields right after it: `wait_checks` (its acceptance
+checks, run by the build's `precheck` before it was handed back, from its `runs/ready-waits.jsonl`),
+`wait_asked` (a question naming the change, the landing's included, while it waited for your
+answer), `wait_train` (any landing train under way, from the train log in the git common dir,
+`sdlc-factory-trains.jsonl`), `wait_slot` (the hand gate's wait for a slot, its `Waited:` lines) and
+`wait_rest`, the minutes the other four leave, so the five add up to `ready_wait`. A moment two of
+the timed ones share counts once, for the first in that order. A change built by hand, or one
+with no events, gets none of them, since its rest would hide your time; a `Close` commit without
+them is unsplit, never a wait of 0. The retrospective gives each cause's share of `ready_wait`
+over the changes whose line carries all five (`process.lead.ready_causes`).
 
 What the change ran on goes on the line after it, on every `Close` and `Drop` commit:
 `Sdlc-Runtime: claude=<v>[,<v>…] models=<m>[,<m>…] plugin=<v>`. `claude` is each Claude Code

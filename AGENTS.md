@@ -306,8 +306,10 @@ person's urgent marks, for the hand gate, `status` and the board (`gate_queue()`
 yes alone, ticks a run's
 open defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and
 reads the train's run lock, for the board
-(`train_run_held()`), autopilot's state and run lock in the git common dir (`AUTOPILOT_STATE`,
-`AUTOPILOT_RUN_LOCK`) and its run's report folder, `.sdlc/reports/autopilot/<id>/` (its costs,
+(`train_run_held()`), the train log in the git common dir (`TRAIN_LOG`), for close's split of
+`ready_wait` by cause (`_ready_split()`, 308), autopilot's state and run lock in the git common
+dir (`AUTOPILOT_STATE`, `AUTOPILOT_RUN_LOCK`) and its run's report folder,
+`.sdlc/reports/autopilot/<id>/` (its costs,
 `escalations.md` and `summary.md`), for the board's band (`autopilot_band()`), a seed group's
 private folder, `.sdlc/reports/seeds/<lead>/`, for the board's seed cards (`seed_drafts()`), and
 the base branch's `[ui]` and the screenshot sets under
@@ -380,10 +382,11 @@ and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `
 `new`, `status --json` and `config` beside `fresh`, `upgrade` and the landing.
 `verdicts` decides from the rounds alone and reads no state file but `runs/mended`, the vouched
 `runs/parked.md`, the vouched `runs/edited.md`, which `agent` writes when a builder or resolver
-session changed `decisions.md`, `spec.md` or `runs/unrecorded`, a stop (`session_edits()`), and the
-vouched answered
-and directed round records (`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the
-clock only for a park (`now`, which its caller may give): a host's check exiting the base branch's
+session changed `decisions.md`, `spec.md` or `runs/unrecorded`, a stop (`session_edits()`), the
+vouched `build/land-accept.md` and whether `checks.md` exists (`prechecked()`, so it names
+`precheck` before `handback`), and the vouched answered and directed round records
+(`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the clock only for a park
+(`now`, which its caller may give): a host's check exiting the base branch's
 `[park] exit` parks the change on the resource it names until a retry,
 with a deadline from the base branch alone, past which it stops, by the rules
 `plugins/factory/scripts/parking.py`'s docstring states, loaded and bound as `landing.py` is, with
@@ -405,8 +408,13 @@ landing round counting as its own (`agent --task mend` or
 stop, one fresh session of that role a round, the landing's counted apart, run only behind the
 person's yes (`--task reask` or `--task land-reask`, recorded there too, `reasked()`), and after it
 `hand`, shipped by hand. No agent but the builder runs `checks.md`
-(`test_no_agent_but_the_builder_runs_checks`). Only the current `decision.md` is ever a run's
-decision: an ESCALATE sent back for another build (`restart_state()`, `cmd_restart()`) is kept as
+(`test_no_agent_but_the_builder_runs_checks`); the build's own `precheck` step runs them under the
+build's yes, before `stage: test`, only when every command passes the read-only list (autopilot's
+bar), else records a held attempt, and never a landing step (`cmd_precheck()`, in `landing.py`), so
+the landing's question shows them passed and `land-check` gives no risk signal for them (D3);
+`accept` stays never pre-approved. Only the current
+`decision.md` is ever a run's decision: an ESCALATE sent back for another build (`restart_state()`,
+`cmd_restart()`) is kept as
 `decision-<n>.md`, never written over, and its new run counts its rounds from the round its
 `build/round-<R>.restart.md` names. The eval and the review write only under `.sdlc/reports/`, and
 never the register.

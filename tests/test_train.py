@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -674,6 +675,44 @@ def test_a_stopped_train_puts_every_unlanded_change_back(tmp_path, capsys) -> No
             assert step["step"] == "stop" and step["problems"], step
     for tree in trees[1:]:
         assert undone[tree.name].startswith("git reset --keep "), undone
+
+
+@needs_uv
+def test_train_begin_and_end_are_logged(tmp_path, capsys) -> None:
+    """308 R4: `train --begin` appends its `began` to the train log in the git common dir, and
+    the train's end, `--stop` or `done` (each removes the state through `write_train(.., None)`),
+    appends `began` and `ended`; core reads the log with `factory_records.train_spans()`, a begin
+    with no end open until the close."""
+    root, trees = _three(tmp_path)
+    log = _state_file(root).parent / factory.TRAIN_LOG
+    _begin(root, capsys, "auto", trees[0].name)
+    [begun] = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert set(begun) == {"began"}, begun
+    code, out = _run(capsys, factory.landing.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert rows[1]["began"] == begun["began"] and set(rows[1]) == {"began", "ended"}, rows
+    _begin(root, capsys, "auto", trees[1].name)
+    factory.landing.write_train(root, None)  # as `done` ends a train
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 4 and set(rows[3]) == {"began", "ended"}, rows
+    factory.landing.write_train(root, None)  # no train: nothing more logged
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 4
+    text = log.read_text(encoding="utf-8")
+    closed = datetime.now(UTC)
+    spans = sdlc.factory_records.train_spans(text + '{"began": "2026-10-01T10:00:00Z"}\n', closed)
+    assert len(spans) == 3 and spans[-1][1] == closed, "an open begin runs to the close"
+    assert all(s <= e for s, e in spans)
+    # A begin whose end was lost is ended by the next train's begin: only one is ever under way.
+    lost = (
+        '{"began": "2026-10-01T09:00:00Z"}\n'
+        '{"began": "2026-10-01T10:00:00Z"}\n'
+        '{"began": "2026-10-01T10:00:00Z", "ended": "2026-10-01T10:30:00Z"}\n'
+    )
+    spans = sdlc.factory_records.train_spans(lost, closed)
+    assert [(s.hour, s.minute, e.hour, e.minute) for s, e in spans] == [
+        (9, 0, 10, 0), (10, 0, 10, 30),
+    ]  # fmt: skip
 
 
 # -------------------------------------------------- the gate, once; a red tip bisected (R5–R8, R17)

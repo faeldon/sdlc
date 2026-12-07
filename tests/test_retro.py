@@ -2885,11 +2885,43 @@ def test_without_a_lead_line_every_other_figure_is_as_it_was() -> None:
     for key in ("window", "cycle", "time", "wip", "capacity"):
         assert a[key] == b[key], key
     assert a["lead"] == {
-        "measured": 0, "unmeasured": 2, "groups": [], "shares": {},
+        "measured": 0, "unmeasured": 2, "groups": [], "shares": {}, "ready_causes": {},
         "ways": {w: {"n": 0, "median": None, "p85": None} for w in WAYS},
         "coverage": {"measured": 0, "of": 2, "greyed": True},
         "missing_because": {"closed before lead time was recorded": 2},
     }  # fmt: skip
+
+
+def test_ready_causes_share_only_changes_with_the_split() -> None:
+    """308 R5: each cause's share of "ready and waiting" is its `wait_<cause>` sum over the
+    changes whose line carries all five, against those changes' `ready_wait` sum, with how many;
+    a change without them moves none of it, and the lead shares are as they were. The report
+    names each cause's share in one sentence."""
+    split = {"wait_checks": 10, "wait_asked": 20, "wait_train": 0, "wait_slot": 5,
+             "wait_rest": 25}  # fmt: skip
+    changes = [
+        _led("001-a", 2, "factory", {"lead": 100, "ready_wait": 60, **split}),
+        _led("002-b", 2, "factory", {"lead": 100, "ready_wait": 40, **dict.fromkeys(split, 8)}),
+        _led("003-c", 2, "factory", {"lead": 100, "ready_wait": 100}),
+        _led("004-d", 2, "factory", {"lead": 100, "ready_wait": 50, "wait_checks": 50}),
+    ]
+    lead = _views(changes)["lead"]
+    assert lead["ready_causes"] == {
+        "checks": {"share": 0.18, "changes": 2}, "asked": {"share": 0.28, "changes": 2},
+        "train": {"share": 0.08, "changes": 2}, "slot": {"share": 0.13, "changes": 2},
+        "rest": {"share": 0.33, "changes": 2},
+    }  # fmt: skip
+    plain = [dict(c, metrics={**c["metrics"], "lead": {k: v for k, v in c["metrics"]["lead"].items()
+                                                       if not k.startswith("wait_")}})
+             for c in changes]  # fmt: skip
+    assert _views(plain)["lead"]["shares"] == lead["shares"]
+    assert _views(plain)["lead"]["ready_causes"] == {}
+    template = (ROOT / "templates" / "retro.md").read_text(encoding="utf-8")
+    text = sdlc.retro.render_report(template, {"process": _views(changes)})
+    assert (
+        "Ready and waiting by cause (of 2): its checks 18%, the person asked 28%, a train 8%, "
+        "a gate slot 13%, the rest 33%." in text
+    ), text
 
 
 def test_the_report_shows_lead_time_under_cycle_time() -> None:

@@ -102,6 +102,7 @@ AUTOPILOT_STEPS = {
     "answer": (("answer", "{num}", "{decision}", "--by", "autopilot"),),
     "decided": (("agent", "{num}", "--task", "decided", "--decision", "{decision}"),),
     "finish": (("stage", "{num}", "test"),),
+    "precheck": (("precheck", "{num}"),),
     "accept": (("accept", "{num}"),),
     "wave": (("agent", "--task", "wave"),),
     "intent": (("agent", "--task", "intent", "--seed", "{seed}"),),
@@ -1253,7 +1254,8 @@ def landing_due(state: dict, batch: int) -> list[str]:
 
 
 def land_batch(main: Path, state: dict, names: list[str]) -> dict:
-    """Land `names` as a train by autopilot: each one's read-only checks run first (`accept`), then
+    """Land `names` as a train by autopilot: each one's read-only checks run first (`accept`),
+    unless its accept record is already a current `PASS` (`precheck`'s, 308), then
     `land-check` (a change it excludes, or one with skills' cases in scope or a person's step,
     held), then `train --begin --by autopilot` and `train --run`; a train stop the loop can't
     take is ended with `train --stop`, which puts every change not landed back, and those are
@@ -1263,7 +1265,12 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
         mine = state["changes"][name]
         tree = Path(mine["worktree"])
         folder = tree / factory.work_rel(tree) / name
-        if factory.landing._checks_now(folder, tree)[0]:
+        # A current `PASS`, `precheck`'s during the build (308 R10), needs no run before the
+        # train, which runs the checks again as stacked.
+        if (
+            factory.landing._checks_now(folder, tree)[0]
+            and factory.landing._accept_state(tree, folder) != "PASS"
+        ):
             result = run_step(main, commands("accept", num=name.split("-")[0])[0], tree)
             results.append(result)
             if _failed(result) or (result["out"] or {}).get("verdict") not in (None, "PASS"):

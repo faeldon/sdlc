@@ -163,7 +163,8 @@ reviewing, and deciding whether to escalate.
   times, but past a move that touches only the register it rebases each change as it closes, with
   no new gate or review and nothing counted against `[land] moves`. A rerun resumes a train under
   way, and the board shows each change's place in it. After
-  your yes the skill runs each change's acceptance checks and cases behind their own prompts, then
+  your yes the skill runs the acceptance checks not already passed on the build as it stands (the
+  build's `precheck`), and any cases still unnoted, behind their own prompts, then
   starts `factory.py train --run` in the background and ends its turn: the loop takes every
   step itself and starts the landing's agents, ejects a change the gate found at fault as your
   yes approved, runs each change's acceptance checks again as stacked while its `checks.md` is the
@@ -189,15 +190,17 @@ reviewing, and deciding whether to escalate.
   One approval covers the batch, and it **passes itself when no change in it carries a risk
   signal** (a sensitive or irreversible path, `impact: major`, an ESCALATE, an open or assumed
   decision, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
-  has seen, a path no review read, a fix made while landing, acceptance checks, skills' cases in
+  has seen, a path no review read, a fix made while landing, acceptance checks not already
+  passed on the build as it stands, skills' cases in
   scope (and any that failed, hit the sandbox or were skipped), undone notes, nits to file, a
   hold autopilot recorded in its `runs/autopilot.md`),
   recorded as `Sdlc-Landed: by=auto` on the change's commit and never as your review. Otherwise
   its one question shows what your yes approves, for each change: each acceptance check's name
-  and command, run then through `factory.py accept` behind the harness's own prompt (a failure
-  stops that change and those after it, and a rebased change runs its acceptance checks again, by
-  the loop itself: unattended only for the commands your yes showed, or, for one changed since, when
-  every added or edited command passes the read-only list and the approver judges it harmless, its
+  and command, each one not already passed (shown as passed otherwise) run then through
+  `factory.py accept` behind the harness's own prompt (a failure stops that change and those after
+  it, and a rebased change runs its acceptance checks again, by the loop itself: unattended only
+  for the commands your yes showed, or, for one changed since, when every added or edited command
+  passes the read-only list and the approver judges it harmless, its
   judgement filed in `build/land-<n>.checks.md`; the approver's word alone never runs one), and the
   skills' cases with their cost cap, run before the question through `factory.py cases`, behind
   the same prompt, so it shows each case that failed (with its failing graders and its traces),
@@ -458,6 +461,7 @@ in `/sdlc:status`.
 | `spec` | `plan` or `design` | your yes to the upgraded change's spec | you |
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
 | `direct` | `build` | the builder's report on your direction, or on an answer it asked again, filed where a `decided` one goes and gated again | `AGENT_TIMEOUT` |
+| `precheck` | `build` | `factory.py precheck <NNN>`, which the supervisor or autopilot runs once the decision is in, for a change with a `checks.md`: its acceptance checks run when every command is on the read-only list, else held, an attempt recorded either way on the build as it stands | each check's own run; the loop names it until an attempt is recorded |
 | `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in | the next step taken: the loop names it until it runs |
 | `done` | `test` | nothing: the run has handed the change back | terminal |
 | `stop` | `build` | its way: `ship` after an agent's commit, read it and ship it by hand; `mend`, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies; `reask` once that mend is used, your rerun, whose yes asks that agent once more in a fresh session (a paid run); `hand` once the reask is used too, ship it by hand; `parked` past a park's deadline, free what it waits on and rerun; `rerun` otherwise, fix the cause and rerun, or ship it by hand | you; a mend or a reask, `AGENT_TIMEOUT`; one mend and one reask a role a round |
@@ -930,9 +934,9 @@ so the next change to these defaults can be decided from a window of runs.
 stage allows the step, where `HEAD` was, what verdict each review holds, the arbiter's
 answers, the ledger, the depth the diff calls for, and which step the loop takes next (`build`,
 `gate`, `fix`, `review`, `arbitrate`, `rework`, `decide`, `upgrade`, `spec`, `approve`, `parked`,
-`handback`, `done` or `stop`, each a row of *The loop's states*); a busy host's park, waited out
-(`park --wait`) or cleared past its deadline (`park --clear`); a Tier 1 change upgraded to Tier 2 on
-your answer (`upgrade`, through `sdlc`'s own
+`precheck`, `handback`, `done` or `stop`, each a row of *The loop's states*); a busy host's park,
+waited out (`park --wait`) or cleared past its deadline (`park --clear`); a Tier 1 change upgraded
+to Tier 2 on your answer (`upgrade`, through `sdlc`'s own
 `upgrade`); the gate itself, the base branch's check run on each build and recorded attempt by
 attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --land --build`, into
 `build/land-<n>.build.md`), and an agent's full run of the check that records nothing (`check`),
@@ -955,8 +959,12 @@ under the run lock, and `--cancel`), each change's landing (`land`, `resolve --o
 landing track (`land-verdicts --record` adds a stop and why, a plain line over the tool's words),
 its acceptance checks and skills' cases (`accept`, `cases` and `cases --skip`, never pre-approved,
 each recording its step before the commit; the loop runs `accept` itself only as stacked and
-cleared, and the approver's judgement of changed checks, `agent --task land-checks`); for the eval
-and the review, which bugs escaped and through which diff
+cleared, and the approver's judgement of changed checks, `agent --task land-checks`), and the same
+checks cleared before a change leaves its build (`precheck`, run only when every command is on the
+read-only list, else held, an attempt recorded either way and never a landing step, so the
+landing's question shows them passed, carries no risk signal for them, and runs them only again as
+stacked); for the eval and the
+review, which bugs escaped and through which diff
 (`escapes`), the slice of code to look at (`slice`), a report folder (`report-dir`) and the eval's
 scores (`score`). It never imports `sdlc.py`: installed from the marketplace, each plugin is cached
 on its own, so it reads the register and the `Close` commits' trailers with copies of `sdlc.py`'s

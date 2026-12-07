@@ -189,6 +189,12 @@ MOVES_RE = re.compile(r"^MOVES: ?(\d*)\s*$")
 TRAIN_RE = re.compile(r"^TRAIN: (\d+) of (\d+)\s*$")
 WAITS_RE = re.compile(r"^WAITS: (.+?)\s*$")
 LAND_TIMES = Path("runs") / "land-times.jsonl"
+# What a ready change waited on, for close's split of `ready_wait` (308): `precheck`'s rows in the
+# change's folder, and every train's span in the git common dir.
+READY_WAITS = Path("runs") / "ready-waits.jsonl"
+TRAIN_LOG = "sdlc-factory-trains.jsonl"
+# A `precheck` attempt's line in `LAND_ACCEPT`: run during the build, a stop for nobody.
+PRECHECK_BY = "By: precheck"
 COSTS = Path("runs") / "costs.jsonl"
 # What each row of `COSTS` was for, the parts that bought nothing, and the record of a train's
 # ejection or stop: `factory.py`'s, read by `spend_rows()`.
@@ -1120,10 +1126,11 @@ def pipeline_counts(show, listing) -> dict | None:
     landing's, never the hand gate's) as its `kind`, `seconds`, `waited` and `verdict`; `builds`,
     each round gate file with attempts, whether any failed; `landed`, whether `LAND_STEP` exists,
     and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause; `train_gates`, each
-    `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`; `accepts`, the attempts in
-    `LAND_ACCEPT`; `resolves`, the `resolve` rows of `LAND_TIMES`; `conflicts`, the files
-    `CONFLICTS` names; and `depth`, `STEP`'s `DEPTH:`. A figure no record holds is None or empty,
-    never a zero made up. None for a change built by hand (no `decision.md`). Never raises."""
+    `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`; `accepts`, the landing's
+    attempts in `LAND_ACCEPT` (`landing_accepts()`, never `precheck`'s); `resolves`, the
+    `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and `depth`,
+    `STEP`'s `DEPTH:`. A figure no record holds is None or empty, never a zero made up. None for
+    a change built by hand (no `decision.md`). Never raises."""
     if show(DECISION_FILE) is None:
         return None
     gates, builds = [], []
@@ -1154,7 +1161,7 @@ def pipeline_counts(show, listing) -> dict | None:
     return {
         "gates": gates, "builds": builds, "landed": step_text is not None,
         "moves": land["moves"] if land else None, "ejections": ejections, "train_gates": train,
-        "accepts": len(read_gate_attempts(show(LAND_ACCEPT.as_posix()) or "")),
+        "accepts": landing_accepts(show(LAND_ACCEPT.as_posix()) or ""),
         "resolves": sum(
             1 for r in read_land_times(show(LAND_TIMES.as_posix()) or "") if r["step"] == "resolve"
         ),
@@ -1303,6 +1310,53 @@ def spend_rows(show, dropped: bool = False) -> dict:
 def land_sinces(text: str) -> list[datetime]:
     """When each landing step in `runs/land-times.jsonl` began (`_record_land()`'s `since`)."""
     return [t for t in (_run_time(r.get("since")) for r in _json_rows(text)) if t]
+
+
+def landing_accepts(text: str) -> int:
+    """How many attempts in `LAND_ACCEPT`'s `text` the landing ran, each a stop for the person:
+    every `## Attempt` section but those carrying `PRECHECK_BY` (308), which the build's `precheck`
+    ran, or held, with no one asked. The output under an attempt is indented, so a line of it never
+    reads as the marker."""
+    sections = re.split(r"(?m)^## Attempt ", text)[1:]
+    return sum(1 for s in sections if PRECHECK_BY not in s.splitlines())
+
+
+def ready_waits(text: str) -> dict[str, list[tuple[datetime, datetime]]]:
+    """`runs/ready-waits.jsonl`'s rows (`READY_WAITS`, `precheck`'s) as `since` to `until` by
+    `cause`; a row without both times, or out of order, is passed over."""
+    out: dict[str, list[tuple[datetime, datetime]]] = {}
+    for row in _json_rows(text):
+        since, until = _run_time(row.get("since")), _run_time(row.get("until"))
+        if since and until and since <= until and isinstance(row.get("cause"), str):
+            out.setdefault(row["cause"], []).append((since, until))
+    return out
+
+
+def train_spans(text: str, closed: datetime) -> list[tuple[datetime, datetime]]:
+    """Every train's span in the train log (`TRAIN_LOG`): each `began` to the `ended` logged with
+    it, or to `closed` while none is, a train still under way; a begin whose end was lost is
+    ended by the next train's begin, since only one is ever under way."""
+    spans: list[list] = []
+    for row in _json_rows(text):
+        began = _run_time(row.get("began"))
+        if began is None:
+            continue
+        ended = _run_time(row.get("ended"))
+        if ended is None:
+            # Only one train is ever under way: a begin whose end was lost ends at the next.
+            for s in spans:
+                if s[1] is None and s[0] != began:
+                    s[1] = max(s[0], began)
+            spans.append([began, None])
+            continue
+        # An end closes the latest open begin with its `began`, else stands alone.
+        at = next((s for s in reversed(spans) if s[0] == began and s[1] is None), None)
+        if at is not None:
+            at[1] = ended
+        else:
+            spans.append([began, ended])
+    found = [(s, e if e is not None else closed) for s, e in spans]
+    return [(s, e) for s, e in found if s <= e]
 
 
 # ---------------------------------------------------------------- the gate record

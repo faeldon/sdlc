@@ -11,7 +11,9 @@ an ESCALATE with no reason the script reads (`unreasoned()`), and the gate as it
 (`answer_round()`) are `factory.py`'s, since it reads them too. It decides from the rounds alone,
 reading no state file but `runs/mended`, the vouched `runs/parked.md`, the vouched
 `runs/edited.md` (an agent's edit of `decisions.md` or
-`spec.md`, a stop), the vouched answered records (`build/round-<N>.answered.md`) and the vouched
+`spec.md`, a stop), the vouched `build/land-accept.md` and whether `checks.md` exists (whether
+`precheck` has recorded an attempt on the build as it stands, `prechecked()`, 308), the vouched
+answered records (`build/round-<N>.answered.md`) and the vouched
 directed records (`build/round-<N>.directed.md`, each direction of the person's and each answer a
 builder asked again, as sent), and the clock only for a park, as `now`, which its caller may give
 (222 R7); it writes nothing, and runs no process but the `git` calls `factory._git` makes for it:
@@ -122,6 +124,21 @@ def unreasoned(folder: Path, ledger: list[dict], decision: str | None) -> list[s
         return []
     lines = (folder / "decision.md").read_text(encoding="utf-8").splitlines()
     return [] if factory.RECONSIDER in [line.strip() for line in lines] else [factory.NO_REASON]
+
+
+def prechecked(root: Path, folder: Path) -> bool:
+    """Whether change `folder` needs no `precheck` (308 R8): it has no `checks.md`, or its
+    vouched `build/land-accept.md` holds an attempt (a pass, a failure or a held one) on the build
+    as it stands (`factory.accept_build()`). Read from files and git alone, running nothing."""
+    if not (folder / "checks.md").is_file():
+        return True
+    path = factory.accept_path(folder)
+    if not path.is_file() or not factory.vouched(root, folder, path):
+        return False
+    build = factory.accept_build(root, folder)
+    return any(
+        a["build"] == build for a in (factory.read_gate_file(path) or {"attempts": []})["attempts"]
+    )
 
 
 def loop_state(
@@ -297,6 +314,10 @@ def loop_state(
         out["next"], out["round"] = "spec", upgrade["round"]
         spec = folder / "spec.md"
         out["written"] = spec.is_file() and not factory._scaffold(spec.read_text(encoding="utf-8"))
+    elif decision and stage == "build" and not prechecked(root, folder):
+        # Its acceptance checks cleared before ready (308 R8): `precheck` runs them, or holds
+        # them, and records an attempt on the build as it stands, after which this reads on.
+        out["next"] = "precheck"
     elif decision and stage == "build":
         # The move to `stage: test` is a step the loop names (272), never one to remember; only
         # `stage` writes it, so a change still at `build` reads `handback` until it has run.

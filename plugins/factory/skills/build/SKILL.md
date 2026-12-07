@@ -21,6 +21,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py park *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py write-spec *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py stage *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py precheck *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py restart *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py upgrade *)'
@@ -412,7 +413,8 @@ with `serve`, `shoot` and `paths`):
 > <rounds> rounds (or <light reviewers> in up to <light rounds>, plus one docs-only round when the
 > last keeps only doc changes, when the diff touches no sensitive path), and, on a diff touching <ui
 > paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each round's findings, the
-> approver decides, at most <max_runs> agent runs, agents in <mode>, all left uncommitted at stage:
+> approver decides, its acceptance checks run before stage: test when every command is on the
+> read-only list, at most <max_runs> agent runs, agents in <mode>, all left uncommitted at stage:
 > test? (yes / change the reviewers or rounds / no)`
 
 With a spec draft, or `upgraded`, it opens by asking to write the spec and offers `revise a
@@ -789,6 +791,21 @@ the next step for that change. A `problem` is a stop, reported for that change a
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task approve
      ```
 
+   - **`precheck`**: the decision is in, the change is still at `stage: build`, and it has a
+     `checks.md` with no attempt recorded on the build as it stands. Clear its acceptance checks
+     before it reaches ready, as the yes said, then ask the script again (step 2):
+
+     ```bash
+     uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py precheck <NNN>
+     ```
+
+     Its acceptance checks can take minutes, so run it with `run_in_background`, and read its
+     JSON when it exits. It runs them through `sdlc.py accept` only when every command is on the script's
+     read-only list, recording `verdict` `PASS` or `FAIL` in `build/land-accept.md`; otherwise it
+     runs nothing and records a held attempt with why (`held`). Either way it exits 0, and the
+     landing runs any check not passed, as it always has. A refusal (exit 1, `refusals`) is a stop
+     for the change, reported; it stays at `stage: build`. Never run `factory.py accept` here: it
+     is the landing's, and no rule of this skill grants it.
    - **`handback`**: the decision is in and readable, and the change is still at `stage: build`.
      Hand it back, then ask the script again (step 2), which names `done` once the move is made:
 
@@ -856,7 +873,8 @@ restart's `yes, <words>`.
 Say `NNN-slug is ready to land (READY|ESCALATE)`, leading with ESCALATE when that is the decision,
 and report: the depth it ran at and why, the rounds it took, each round's gate attempts and their
 verdicts (or that no gate is configured), each round's verdicts by reviewer and
-how many changes the arbiter kept and dropped, the decision and its first reason, the decisions
+how many changes the arbiter kept and dropped, the decision and its first reason, its acceptance
+checks as `precheck` left them (passed, failed, or held and why, or that it has none), the decisions
 the person made during the run and those still assumed (by id, with the default the build rests
 on; a line marked `→ superseded by D<m>` is no assumption, shown as one line beside D<m>, the
 default that replaced it, never counted as open), the defaults the approver settled, apart from

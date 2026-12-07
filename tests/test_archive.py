@@ -2482,6 +2482,65 @@ def test_a_factory_change_with_no_landing_row_lands_at_its_tip(tmp_path, gh, mon
     assert (lead["ready_wait"], lead["landing"], lead["source"]) == (20, 60, "runs")
 
 
+# 308: what the change waited on from ready (11:40) to its landing (12:00): its checks 11:40 to
+# 11:45, the person asked from 11:50 to 11:52, a train from 11:51 to 11:55 (its first minute the
+# person's), and 4 minutes in a gate slot.
+READY_WAITS = (
+    '{"cause": "checks", "since": "2026-10-01T11:40:00Z", "until": "2026-10-01T11:45:00Z"}\n'
+)
+HAND_GATE = "# Gate\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\nWaited: 240\n"
+TRAINS = (
+    '{"began": "2026-10-01T11:51:00Z"}\n'
+    '{"began": "2026-10-01T11:51:00Z", "ended": "2026-10-01T11:55:00Z"}\n'
+    '{"began": "2026-10-01T09:00:00Z", "ended": "2026-10-01T09:30:00Z"}\n'
+)
+ASKED = {"ts": datetime(2026, 10, 1, 11, 52, tzinfo=UTC), "kind": "answer", "reply": "approve",
+         "waited": 120.0}  # fmt: skip
+
+
+def _split_shipped(root: Path, monkeypatch) -> tuple[str, str, str]:
+    """A factory change with every record its split reads, and the train log beside the state."""
+    files = {**FACTORY_FILES, "runs/costs.jsonl": COSTS, "runs/land-times.jsonl": LAND_TIMES,
+             "runs/ready-waits.jsonl": READY_WAITS, "build/gate.md": HAND_GATE}  # fmt: skip
+    name = _lead_shipped(root, monkeypatch, "2026-10-01T09:00Z", files)
+    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    (Path(common) / sdlc.factory_records.TRAIN_LOG).write_text(TRAINS, encoding="utf-8")
+    folder = f".sdlc/work/{name}"
+    return name, folder, _git(root, "show", f"{name}:{folder}/intent.md")
+
+
+def test_close_splits_a_factory_changes_ready_wait(tmp_path, gh, monkeypatch) -> None:
+    """308 R3: a factory change with a ready mark and events gets the five `wait_*` fields, each
+    cause from its record, adding up to `ready_wait`; every other field as it was."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    name, folder, text = _split_shipped(root, monkeypatch)
+    line, missing = sdlc.closing._lead_line(root, name, folder, text, True, [ASKED])
+    assert missing is None
+    lead = _lead([line])
+    assert {k: v for k, v in lead.items() if k.startswith("wait_")} == {
+        "wait_checks": 5, "wait_asked": 2, "wait_train": 3, "wait_slot": 4, "wait_rest": 6,
+    }  # fmt: skip
+    assert {k: v for k, v in lead.items() if not k.startswith("wait_")} == {
+        "lead": 240, "queued": 60, "agents": 85, "idle": 15, "ready_wait": 20, "landing": 60,
+        "source": "runs",
+    }  # fmt: skip
+
+
+def test_no_split_without_events_or_by_hand(tmp_path, gh, monkeypatch) -> None:
+    """308 R3: no events, or a change built by hand, writes no `wait_*` field: its rest would
+    hide the person's time."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    name, folder, text = _split_shipped(root, monkeypatch)
+    line, _ = sdlc.closing._lead_line(root, name, folder, text, True, [])
+    assert "wait_" not in line and _lead([line])["ready_wait"] == 20
+    line, _ = sdlc.closing._lead_line(root, name, folder, text, False, [ASKED])
+    assert "wait_" not in line and "ready_wait=" in line
+
+
 def test_a_hand_built_change_without_transcripts_records_lead_and_its_wait(
     tmp_path, gh, monkeypatch
 ) -> None:
@@ -2523,9 +2582,14 @@ def test_a_factory_change_from_before_the_times_reads_its_sessions(tmp_path, gh,
         entries = [{"type": "user", "timestamp": f"2026-10-01T{t}:00Z", "gitBranch": name,
                     "message": {"content": "Go."}} for t in (start, end)]  # fmt: skip
         (folder / f"{session}.jsonl").write_text("\n".join(map(json.dumps, entries)) + "\n")
-    assert _lead(_measure(root, name)[1]) == {
+    lead = _lead(_measure(root, name)[1])
+    assert {k: v for k, v in lead.items() if not k.startswith("wait_")} == {
         "lead": 250, "queued": 10, "agents": 6, "idle": 9, "ready_wait": 165, "landing": 60,
         "source": "transcripts",
+    }  # fmt: skip
+    # 308 R3: with events and a ready mark, the wait is split too, all of it the rest here.
+    assert {k: v for k, v in lead.items() if k.startswith("wait_")} == {
+        "wait_checks": 0, "wait_asked": 0, "wait_train": 0, "wait_slot": 0, "wait_rest": 165,
     }  # fmt: skip
 
 

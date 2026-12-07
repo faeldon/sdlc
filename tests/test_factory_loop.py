@@ -254,6 +254,33 @@ def test_a_decision_at_stage_build_is_handed_back_before_done(tmp_path, capsys) 
     assert _verdicts(root, capsys)["next"] == "done"
 
 
+def test_verdicts_names_precheck_before_handback(tmp_path, capsys) -> None:
+    """308 R8: the decision in at `stage: build`, a change with a `checks.md` and no vouched
+    accept attempt on the build as it stands reads `precheck`; once one is recorded (a held one
+    too), `handback`; a build changed since, or a record the script didn't write, `precheck`
+    again. Without a `checks.md`, `handback`, as before."""
+    root = _change(tmp_path, stage="build")
+    _round(root, 1)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decision.md").write_text("DECISION: READY\n\nAll pass.\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["next"] == "handback", "no checks.md"
+    (folder / "checks.md").write_text("# Checks\n\n## It runs\n\n```sh\ntrue\n```\n", "utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["decision"], out["round"]) == ("precheck", "READY", None), out
+    assert "precheck" in factory.STEPS
+    build = factory.accept_build(root, folder)
+    assert factory._write_accept(root, folder, "HELD", "Held: x", build, [])[1] is None
+    assert _verdicts(root, capsys)["next"] == "handback"
+    (root / "README.md").write_text("a repo, changed\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["next"] == "precheck", "a build changed since"
+    record = factory.accept_path(folder)
+    text = record.read_text(encoding="utf-8")
+    record.write_text(
+        text.replace("Build: " + build, "Build: " + factory.accept_build(root, folder))
+    )
+    assert _verdicts(root, capsys)["next"] == "precheck", "a record the script didn't write"
+
+
 def test_a_reply_without_a_verdict_stops_the_run(tmp_path, capsys) -> None:
     root = _change(tmp_path)
     _round(root, 1)
