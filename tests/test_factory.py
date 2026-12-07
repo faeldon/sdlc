@@ -81,6 +81,11 @@ def _close(root: Path, name: str) -> None:
 # ---------------------------------------------------------------- R1, R9: depends_on
 
 
+def _said(waits: list[dict]) -> list[dict]:
+    """Each wait's `change` and `why`, as 291 gave them (302 R10)."""
+    return [{"change": w["change"], "why": w["why"]} for w in waits]
+
+
 def _waits(capsys, tree: Path, ident: str = "008") -> dict:
     code, out = _run(capsys, factory.cmd_start, tree, ident, "build")
     assert code == 0, out
@@ -100,7 +105,7 @@ def test_start_reports_what_a_change_waits_on(tmp_path, capsys) -> None:
     _open(root, "291-dropped-one", stage="dropped")
     tree = _open(root, "008-reopen-drafts", "design", 2, depends="[288, 289, 290, 291, 777]")
     out = _waits(capsys, tree)
-    assert out["waits_on"] == [
+    assert _said(out["waits_on"]) == [
         {"change": "288-open-one", "why": "depends_on"},
         {"change": "289-shipped-one", "why": "depends_on"},
     ], out["waits_on"]
@@ -112,7 +117,9 @@ def test_start_reports_what_a_change_waits_on(tmp_path, capsys) -> None:
     intent = tree / ".sdlc" / "work" / "008-reopen-drafts" / "intent.md"
     intent.write_text(intent.read_text(encoding="utf-8").replace(
         "[288, 289, 290, 291, 777]", "[28]"), encoding="utf-8", newline="\n")  # fmt: skip
-    assert _waits(capsys, tree)["waits_on"] == [{"change": "028-near-id", "why": "depends_on"}]
+    assert _said(_waits(capsys, tree)["waits_on"]) == [
+        {"change": "028-near-id", "why": "depends_on"}
+    ]
 
 
 def test_start_offers_the_build_once_what_it_waits_on_closed(tmp_path, capsys) -> None:
@@ -144,7 +151,7 @@ def test_start_proposes_an_open_change_whose_diff_touches_a_named_path(tmp_path,
                  problem="`factory.py` reads it, and docs/guide.md says so.",
                  edits=(SCRIPT,))  # fmt: skip
     out = _waits(capsys, tree)
-    assert out["waits_on"] == [
+    assert _said(out["waits_on"]) == [
         {"change": "288-edits-script", "why": f"edits {SCRIPT}"},
         {"change": "289-edits-guide", "why": "edits docs/guide.md"},
     ], out["waits_on"]
@@ -153,7 +160,7 @@ def test_start_proposes_an_open_change_whose_diff_touches_a_named_path(tmp_path,
         "depends_on: \n", "depends_on: [288]\n").replace("docs/guide.md", "`docs/`"),
         encoding="utf-8", newline="\n")  # fmt: skip
     out = _waits(capsys, tree)
-    assert out["waits_on"] == [
+    assert _said(out["waits_on"]) == [
         {"change": "288-edits-script", "why": f"depends_on; edits {SCRIPT}"},
         {"change": "289-edits-guide", "why": "edits docs/guide.md"},
     ], out["waits_on"]
@@ -217,7 +224,8 @@ def test_a_held_question_puts_the_hold_first_in_four_answers_at_most(tmp_path, c
     tree = _open(root, "008-reopen-drafts", "plan", 1, depends="[288]")
     out = _waits(capsys, tree)
     hold = out["hold"]
-    assert hold == {"on": ["288"], "answer": "yes, hold until 288 land", "typed": []}, hold
+    assert hold == {"on": ["288"], "answer": "yes, hold until 288 land", "typed": [],
+                    "first": True}, hold  # fmt: skip
     assert out["question"].startswith(
         "008-reopen-drafts waits on 288-open-one (depends_on), not yet closed: the hold sets 288 "
         "on its depends_on: and starts no agent. Or run the factory on 008-reopen-drafts: the "
@@ -261,7 +269,7 @@ def test_a_held_question_puts_the_hold_first_in_four_answers_at_most(tmp_path, c
             last,
         ]
         assert hold == {"on": ["288", "290"], "answer": "yes, hold until 288 and 290 land",
-                        "typed": [typed]}  # fmt: skip
+                        "typed": [typed], "first": True}  # fmt: skip
 
 
 def test_nothing_waiting_leaves_the_question_as_it_was(tmp_path, capsys, monkeypatch) -> None:
@@ -400,3 +408,389 @@ def test_hold_refuses(tmp_path, capsys, monkeypatch, case) -> None:
     assert _files(folder) == files, "a refusal writes nothing"
     if case in ("closed", "dropped", "unknown"):
         assert "run start 008 again" in out["refusals"][0], out
+
+
+# ---------------------------------------------------------------- 302: a hold by overlap's degree
+
+
+@pytest.mark.portable
+def test_named_symbols_reads_spans_and_never_a_path() -> None:
+    """302 R2: identifiers and dotted names in backticks (their last part, `()` dropped), `#`
+    spans without their `#`s, and single-asterisk italics as section names; never a tracked
+    path, nor bold."""
+    tracked = [SCRIPT, "docs/guide.md"]
+    text = (
+        "`waits_on()` reads `factory.held`, and `## Requirements` says so; see *Writing a "
+        "tracker* in `factory.py` and `docs/guide.md`, never **Bold** or `a b`, nor `*` or `*`."
+    )
+    found = factory.named_symbols([text], tracked)
+    assert found == {"waits_on", "held", "Requirements", "Writing a tracker"}, found
+    # An italic wrapped across one line, and one holding a code span, its backticks dropped; a
+    # `*` inside code opens nothing, and a blank line ends an italic.
+    wrapped = (
+        "It edits *Writing a\nguide* and *`.sdlc/work/` and worktrees*, and *The `held` "
+        "record*, with `a*b` and `c*d`.\n\n*Not\n\nan italic*"
+    )
+    found = factory.named_symbols([wrapped], tracked)
+    assert found == {"Writing a guide", ".sdlc/work/ and worktrees", "The held record",
+                     "held"}, found  # fmt: skip
+
+
+PY = """\
+import os
+
+FILES = [
+    "a.py",
+    "b.py",
+]
+LIMIT: int = 3
+
+
+def outer():
+    # a comment
+    def inner():
+        return 1
+
+    return inner
+
+
+@decorated
+def named_fn(x):
+    return x + 1
+
+
+class Kept:
+    def method(self):
+        TEXT = \"\"\"
+not code
+\"\"\"
+        return TEXT
+"""
+
+MD = """\
+# Guide
+
+Intro.
+
+## Writing a tracker
+
+It writes.
+
+### A detail
+
+More.
+
+## Next section
+
+```sh
+# not a heading
+```
+"""
+
+
+@pytest.mark.portable
+def test_symbol_spans_cover_defs_assignments_and_sections() -> None:
+    """302 R3: a def, class or function runs to the line before the next line no deeper; a
+    top-level assignment covers its multi-line literal; a `##` section covers the `###` under it
+    and ends before the next `##`; a fenced `#` is no heading."""
+    spans = {name: (a, b) for name, a, b in factory.symbol_spans("src/x.py", PY)}
+    assert spans["FILES"] == (3, 6), spans
+    assert spans["LIMIT"] == (7, 9), spans
+    assert spans["outer"] == (10, 17), spans
+    assert spans["inner"] == (12, 14), spans
+    assert spans["named_fn"] == (18, 22), spans
+    assert spans["Kept"] == (23, 28), spans
+    assert spans["method"] == (24, 28), spans
+    assert "os" not in spans and "TEXT" not in spans, spans
+    md = {name: (a, b) for name, a, b in factory.symbol_spans("docs/guide.md", MD)}
+    assert md == {"Guide": (1, 17), "Writing a tracker": (5, 12), "A detail": (9, 12),
+                  "Next section": (13, 17)}, md  # fmt: skip
+    assert factory.symbol_spans("x.toml", "name = 1\n") == [], "a data file has no spans"
+    js = "export function heat() {\n  return 1;\n}\n\nfunction cool() {}\n"
+    assert factory.symbol_spans("x.js", js) == [("heat", 1, 4), ("cool", 5, 5)]
+    quoted = "QUOTE = r\"'''\"\n\n\ndef after():  # a ''' here\n    return 1\n"
+    assert [s[0] for s in factory.symbol_spans("q.py", quoted)] == ["QUOTE", "after"], (
+        "a triple quote inside a one-line string or a comment opens nothing"
+    )
+
+
+@pytest.mark.portable
+def test_a_heading_matches_a_section_or_a_whole_word() -> None:
+    """302 R3: a heading matches a named section with case aside and `` ` `` and `*` dropped, or
+    holds a named symbol as a whole word, never as part of one; code matches by name alone."""
+    names = factory._names_span
+    assert names({"writing a tracker"}, "Writing A `Tracker`", "docs/guide.md")
+    assert names({"Writing a tracker"}, "*Writing* a tracker", "docs/guide.md")
+    assert names({"waits_on"}, "How `waits_on()` decides", "docs/guide.md")
+    assert not names({"waits_on"}, "How waits_onward decides", "docs/guide.md")
+    assert not names({"waits_on"}, "How waits_on decides", "src/x.py"), "code: by name alone"
+    assert names({"waits_on"}, "waits_on", "src/x.py")
+
+
+@pytest.mark.portable
+def test_a_hunk_is_read_at_its_old_lines() -> None:
+    """302 R4: a hunk's old side, an insertion (`-a,0`) at old line `a`, a bare `-a` one line."""
+    diff = "@@ -5,0 +6,2 @@ def f\n+x\n@@ -3 +3 @@\n-a\n+b\n@@ -12,3 +12 @@\n"
+    assert factory._hunks(diff) == [(5, 5), (3, 3), (12, 14)]
+
+
+RUN_STATE = "def named_fn(x):\n    return x + 1\n\n\ndef other_fn(y):\n    return y * 2\n"
+EVIDENCE = 'FILES = [\n    "a.md",\n]\n\n\ndef heat():\n    return 1\n'
+GUIDE = (
+    "# Guide\n\n## Writing a tracker\n\nIt writes and it reads\nwhat it was given.\n\n"
+    "## Next section\n\nMore.\n"
+)
+
+
+def _code_host(tmp_path: Path, sensitive: str = "", extra: dict[str, bytes] | None = None) -> Path:
+    """`_host()` with two code files and a guide of sections on `main`, `extra` files (path to
+    bytes) beside them, and `sensitive` as its `[review] sensitive` when given."""
+    root = _host(tmp_path)
+    _write(root / "src" / "run_state.py", RUN_STATE)
+    _write(root / "src" / "evidence.py", EVIDENCE)
+    _write(root / "docs" / "guide.md", GUIDE)
+    for rel, data in (extra or {}).items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+    if sensitive:
+        _write(root / ".sdlc" / "config.toml", f'[review]\nsensitive = ["{sensitive}"]\n')
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "code")
+    return root
+
+
+def _wait(
+    tmp_path: Path, capsys, problem: str, edits: dict[str, str | bytes | None],
+    depends: str = "", sensitive: str = "", extra: dict[str, bytes] | None = None,
+    config: tuple[tuple[str, str], ...] = (), commit: bool = False,
+) -> list[dict]:  # fmt: skip
+    """The waits `start` gives 008, whose intent says `problem`, while 288 has `edits` (path to
+    new text, or bytes, or None to delete it) in its worktree, uncommitted unless `commit`, with
+    each of `config` set in the repo's git config."""
+    root = _code_host(tmp_path, sensitive, extra)
+    for key, value in config:
+        _git(root, "config", key, value)
+    other = _open(root, "288-open-one")
+    for rel, text in edits.items():
+        if text is None:
+            (other / rel).unlink()
+        elif isinstance(text, bytes):
+            (other / rel).write_bytes(text)
+        else:
+            _write(other / rel, text)
+    if commit:
+        _git(other, "commit", "-q", "-am", "edit")
+    tree = _open(root, "008-reopen-drafts", "design", 2, depends=depends, problem=problem)
+    return _waits(capsys, tree)["waits_on"]
+
+
+SAME = "It changes `src/run_state.py`'s `named_fn()`."
+EDIT_NAMED = {"src/run_state.py": RUN_STATE.replace("x + 1", "x + 2")}
+EDIT_OTHER = {"src/run_state.py": RUN_STATE.replace("y * 2", "y * 3")}
+REWRAP = {"docs/guide.md": GUIDE.replace("and it reads\nwhat", "and\nit reads what")}
+NAMES_SECTION = "It rewrites *Writing a tracker* in `docs/guide.md`."
+
+
+def test_an_edits_wait_carries_its_overlap(tmp_path, capsys) -> None:
+    """302 R1: an `edits` wait keeps `change` and `why` as 291 gave them, and gains `hold` and
+    one `overlap` entry per shared path, each field there."""
+    [wait] = _wait(tmp_path, capsys, SAME, EDIT_NAMED)
+    assert (wait["change"], wait["why"]) == ("288-open-one", "edits src/run_state.py"), wait
+    assert wait["hold"] is True, wait
+    assert wait["overlap"] == [{
+        "path": "src/run_state.py", "added": 1, "removed": 1, "lines": 6,
+        "layout_only": False, "named": ["named_fn"], "touched": ["named_fn"],
+        "sensitive": False, "unread": False,
+    }], wait["overlap"]  # fmt: skip
+
+
+def test_a_named_function_the_open_change_edits_is_touched(tmp_path, capsys) -> None:
+    """302 R4: an edit inside the named function touches it; one inside another function of the
+    same file touches nothing named."""
+    [wait] = _wait(tmp_path / "a", capsys, SAME, EDIT_NAMED)
+    assert wait["overlap"][0]["touched"] == ["named_fn"], wait
+    [wait] = _wait(tmp_path / "b", capsys, SAME, EDIT_OTHER)
+    assert wait["overlap"][0]["named"] == ["named_fn"], wait
+    assert wait["overlap"][0]["touched"] == [], wait
+
+
+def test_a_rewrap_is_layout_only(tmp_path, capsys) -> None:
+    """302 R5: the texts name a section the open change only rewraps: layout only, no hold."""
+    [wait] = _wait(tmp_path, capsys, NAMES_SECTION, REWRAP)
+    [measure] = wait["overlap"]
+    assert measure["layout_only"] is True and measure["touched"] == [], measure
+    assert measure["named"] == ["Writing a tracker"], measure
+    assert wait["hold"] is False, wait
+
+
+def test_a_hold_is_offered_only_for_the_same_code(tmp_path, capsys) -> None:
+    """302 R6: a file named only as a list entry (2026-12-07's `evidence.py`), a named file whose
+    named function the open change leaves alone (`run_state.py`) and a rewrap don't hold; the
+    named function edited does, and so does `depends_on:` with no shared path."""
+    heat = {"src/evidence.py": EVIDENCE.replace("return 1", "return 2")}
+    [wait] = _wait(tmp_path / "list", capsys, "Heat files: `src/evidence.py`, `a.md`.", heat)
+    assert wait["overlap"][0]["named"] == [] and wait["hold"] is False, wait
+    [wait] = _wait(tmp_path / "other", capsys, SAME, EDIT_OTHER)
+    assert wait["hold"] is False, wait
+    [wait] = _wait(tmp_path / "rewrap", capsys, NAMES_SECTION, REWRAP)
+    assert wait["hold"] is False, wait
+    [wait] = _wait(tmp_path / "same", capsys, SAME, EDIT_NAMED)
+    assert wait["hold"] is True, wait
+    [wait] = _wait(tmp_path / "dep", capsys, "Nothing named.", {}, depends="[288]")
+    assert wait == {"change": "288-open-one", "why": "depends_on", "hold": True}, wait
+    edited = {"docs/guide.md": GUIDE.replace("It writes", "It now writes")}
+    [wait] = _wait(tmp_path / "section", capsys, NAMES_SECTION, edited)
+    assert wait["overlap"][0]["touched"] == ["Writing a tracker"] and wait["hold"] is True, wait
+
+
+def _touched(wait: dict) -> tuple[list[str], bool]:
+    return wait["overlap"][0]["touched"], wait["hold"]
+
+
+SHIFT = "import os\nimport sys\n\n\n"
+
+
+def test_the_diff_is_read_against_the_fork_in_its_old_lines(tmp_path, capsys) -> None:
+    """302 R4: an edit committed on the open change's branch counts, as an uncommitted one does;
+    the spans are read from the file at the fork, so lines inserted above `named_fn` move
+    nothing; a pure insertion inside `named_fn` touches it."""
+    [wait] = _wait(tmp_path / "committed", capsys, SAME, EDIT_NAMED, commit=True)
+    assert _touched(wait) == (["named_fn"], True), wait
+    body = SHIFT + RUN_STATE.replace("x + 1", "x + 2")
+    [wait] = _wait(tmp_path / "shift-named", capsys, SAME, {"src/run_state.py": body})
+    assert _touched(wait) == (["named_fn"], True), wait
+    other = SHIFT + RUN_STATE.replace("y * 2", "y * 3")
+    [wait] = _wait(tmp_path / "shift-other", capsys, SAME, {"src/run_state.py": other})
+    assert _touched(wait) == ([], False), wait
+    inserted = RUN_STATE.replace("    return x + 1\n", "    y = x\n    return x + 1\n")
+    [wait] = _wait(tmp_path / "insert", capsys, SAME, {"src/run_state.py": inserted})
+    assert _touched(wait) == (["named_fn"], True), wait
+
+
+def test_a_users_diff_config_changes_no_hunk(tmp_path, capsys) -> None:
+    """302 R4: an external diff and `color.ui=always` in the repo's config still give the hunks,
+    so the named function edited is touched and holds."""
+    config = (("diff.external", "true"), ("color.ui", "always"))
+    [wait] = _wait(tmp_path, capsys, SAME, EDIT_NAMED, config=config)
+    assert _touched(wait) == (["named_fn"], True), wait
+
+
+def test_a_deleted_or_unread_path_holds(tmp_path, capsys) -> None:
+    """302's edge cases: a shared path the open change deleted touches every named span it had;
+    one git can't read (not UTF-8 at the fork) is `unread` and holds; with no fork, `unread`."""
+    [wait] = _wait(tmp_path / "deleted", capsys, SAME, {"src/run_state.py": None})
+    assert _touched(wait) == (["named_fn"], True), wait
+    latin = {"src/latin.py": b"def caf\xe9():\n    return 1\n"}
+    [wait] = _wait(tmp_path / "unread", capsys, "It edits `src/latin.py`.",
+                   {"src/latin.py": b"def caf\xe9():\n    return 2\n"}, extra=latin)  # fmt: skip
+    assert wait["overlap"][0]["unread"] is True and wait["hold"] is True, wait
+    measure = factory.overlap_of(tmp_path, None, "src/run_state.py", {"named_fn"}, [])
+    assert measure["unread"] is True, measure
+
+
+def _measure(path: str = "src/run_state.py", **fields) -> dict:
+    base = {"path": path, "added": 1, "removed": 1, "lines": 6, "layout_only": False,
+            "named": [], "touched": [], "sensitive": False, "unread": False}  # fmt: skip
+    return {**base, **fields}
+
+
+def test_each_wait_is_shown_with_its_measure(tmp_path, capsys) -> None:
+    """302 R7: `why`, then each shared path's size and kind, `; sensitive` where the base
+    branch's `[review] sensitive` names it; a wait with no overlap is its `why` alone."""
+    why = "edits src/run_state.py"
+    cases = [
+        (_measure(named=["named_fn"], touched=["named_fn"]), "same code: named_fn"),
+        (_measure(layout_only=True, named=["named_fn"]), "layout only"),
+        (_measure(), "mentioned only"),
+        (_measure(named=["named_fn", "other_fn"]), "names named_fn and other_fn, untouched"),
+    ]
+    for measure, kind in cases:
+        text = factory.wait_text({"change": "288-x", "why": why, "overlap": [measure]})
+        assert text == f"{why}: src/run_state.py +1 -1 of 6 lines, {kind}", text
+    overlap = [_measure("a.py", sensitive=True), _measure("b.py", unread=True)]
+    two = {"change": "288-x", "why": "depends_on; edits a.py, b.py", "overlap": overlap}
+    assert factory.wait_text(two) == (
+        "depends_on; edits a.py, b.py: a.py +1 -1 of 6 lines, mentioned only; sensitive | "
+        "b.py unread"
+    )
+    assert factory.wait_text({"change": "288-x", "why": "depends_on"}) == "depends_on"
+    [wait] = _wait(tmp_path, capsys, SAME, EDIT_OTHER, sensitive="src/*")
+    assert wait["overlap"][0]["sensitive"] is True and wait["hold"] is False, "never decides"
+    assert factory.wait_lines([wait]) == [
+        f"Waits on: 288-open-one ({why}: src/run_state.py +1 -1 of 6 lines, names named_fn, "
+        "untouched; sensitive)"
+    ]
+
+
+def test_a_mixed_wait_holds_only_on_the_same_code(tmp_path, capsys) -> None:
+    """302 R8: with one wait in the same code and one not, the hold is first, on the holding
+    wait's number alone, `yes` second, and the other is named after the clause with its
+    measure, as an overlap the landing train absorbs."""
+    root = _code_host(tmp_path)
+    _write(_open(root, "288-open-one") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    heat = EVIDENCE.replace("return 1", "return 2")
+    _write(_open(root, "289-open-two") / "src" / "evidence.py", heat)
+    tree = _open(root, "008-reopen-drafts", "design", 2,
+                 problem=SAME + " Heat files: `src/evidence.py`.")  # fmt: skip
+    out = _waits(capsys, tree)
+    assert [w["hold"] for w in out["waits_on"]] == [True, False], out["waits_on"]
+    hold = out["hold"]
+    assert hold["on"] == ["288"] and hold["first"] is True, hold
+    assert _answers(out["question"])[:2] == ["yes, hold until 288 land", "yes"], out["question"]
+    clause = out["question"].partition(" Or ")[0]
+    assert clause.startswith(
+        "008-reopen-drafts waits on 288-open-one (edits src/run_state.py: "
+        "src/run_state.py +1 -1 of 6 lines, same code: named_fn)"
+    ), clause
+    assert (
+        "It also overlaps 289-open-two (edits src/evidence.py: src/evidence.py +1 -1 of 7 lines, "
+        "mentioned only), not in the same code: the landing train absorbs that."
+    ) in clause, clause
+
+
+def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsys) -> None:
+    """302 R9: with waits and none in the same code, `hold` is still given, `first` false: the
+    question names each overlap with its measure, says the train absorbs it and that typing
+    `hold.answer` holds instead, then asks the plain question with its answers as they were,
+    `yes` first; the preview opens with a `Waits on:` line, for a change and for a seed."""
+    [wait] = _wait(tmp_path, capsys, SAME, EDIT_OTHER)
+    tree = tmp_path / "host" / ".claude" / "worktrees" / "008-reopen-drafts"
+    out = _waits(capsys, tree)
+    hold = out["hold"]
+    assert hold == {"on": ["288"], "answer": "yes, hold until 288 land",
+                    "typed": ["yes, hold until 288 land"], "first": False}, hold  # fmt: skip
+    plain = factory.build_question(out, None, [])
+    assert _answers(out["question"]) == _answers(plain) and _answers(plain)[0] == "yes"
+    assert out["question"].endswith(plain), out["question"]
+    measure = factory.wait_text(wait)
+    assert out["question"].startswith(
+        f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, but not in the "
+        "same code: the landing train absorbs that. Typed, `yes, hold until 288 land` holds it "
+        "instead: the hold sets 288 on its depends_on: and starts no agent. "
+    ), out["question"]
+    assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
+
+    seed_plain = factory.seed_question(_seed_start(1), None, [], None, "self", "local")
+    question, hold = factory.held_question(seed_plain, [wait], "NNN-keep-drafts", seed=True)
+    assert _answers(question) == _answers(seed_plain) and _answers(question)[0] == "yes"
+    assert hold["typed"] == [hold["answer"]] and hold["first"] is False, hold
+    assert "the hold still opens the change" in question, question
+    draft = INTENT.format(id="NNN", slug="keep-drafts", tier=1, stage="plan", depends="",
+                          problem="Keep them.")  # fmt: skip
+    preview = factory.seed_preview(draft, None, _seed_start(1), None, waits=[wait])
+    assert preview.startswith(f"Waits on: 288-open-one ({measure})\n"), preview
+
+
+@pytest.mark.portable
+def test_the_hold_rule_is_stated_where_it_is_read() -> None:
+    """302 R11: `waits_on()`'s docstring, the build skill and the factory README say a hold is
+    first only for the same code, and the skill says what `hold.first` false asks."""
+    root = Path(__file__).resolve().parents[1] / "plugins" / "factory"
+    skill = (root / "skills" / "build" / "SKILL.md").read_text(encoding="utf-8")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    doc = " ".join(factory.waits_on.__doc__.split())
+    for name in ("named_symbols()", "symbol_spans()", "layout_only", "same code"):
+        assert name in doc, name
+    flat = " ".join(skill.split())
+    assert "same code" in flat and "hold.first" in flat, "the build skill"
+    assert "same code" in " ".join(readme.split()), "the factory README"

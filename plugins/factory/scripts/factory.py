@@ -110,6 +110,7 @@ import getpass
 import hashlib
 import importlib.util
 import json
+import keyword
 import os
 import re
 import shlex
@@ -1561,30 +1562,68 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
     return f"{gate}{review}{tail}"
 
 
+def _measure_text(o: dict) -> str:
+    """One shared path's measure, as `wait_text()` words it."""
+    if o["unread"]:
+        return f"{o['path']} unread"
+    if o["layout_only"]:
+        kind = "layout only"
+    elif o["touched"]:
+        kind = f"same code: {_listed(o['touched'])}"
+    elif o["named"]:
+        kind = f"names {_listed(o['named'])}, untouched"
+    else:
+        kind = "mentioned only"
+    sensitive = "; sensitive" if o["sensitive"] else ""
+    return f"{o['path']} +{o['added']} -{o['removed']} of {o['lines']} lines, {kind}{sensitive}"
+
+
+def wait_text(w: dict) -> str:
+    """A wait as the question and preview show it (302 R7): its `why`, then each shared path's
+    measure, `+<added> -<removed> of <lines> lines` and whether it is the same code, layout only,
+    mentioned only or names symbols the open change leaves untouched, `; sensitive` where the base
+    branch's `[review] sensitive` names it; `why` alone with no `overlap`."""
+    if not w.get("overlap"):
+        return w["why"]
+    return f"{w['why']}: " + " | ".join(_measure_text(o) for o in w["overlap"])
+
+
 def wait_lines(waits: list[dict] | None) -> list[str]:
     """A held question's preview opens with one `Waits on:` line for each change it waits on."""
-    return [f"Waits on: {w['change']} ({w['why']})" for w in waits or []]
+    return [f"Waits on: {w['change']} ({wait_text(w)})" for w in waits or []]
 
 
 def held_question(
     question: str, waits: list[dict], who: str, seed: bool, spec_on_release: bool = False
 ) -> tuple[str, dict]:
-    """`question` with the hold put first (291 R3), and the `hold` its yes runs: `on`, the numbers
-    it waits on, in order; `answer`, `yes, hold until <on> land`; and `typed`, each answer the cut
-    to four leaves out, still taken when typed. The question opens by naming each wait and its
-    `why`, saying the hold sets `depends_on:` and starts no agent (and, for a seed, still opens the
-    change), then asks `question` as it was, its answers after the hold's and `yes` first. With
-    `spec_on_release` (a Tier 2 seed with no spec draft, 294 R9) the hold opens the change with no
-    spec, and its answers are the hold's, `draft the spec now`, `edit the intent` and `change the
-    tier`, with no plain `yes`."""
+    """`question` with the hold, and the `hold` its yes runs: `on`, the numbers it waits on, in
+    order; `answer`, `yes, hold until <on> land`; `typed`, each answer the dialog leaves out,
+    still taken when typed; and `first`, whether the hold is the first answer.
+
+    With any wait that holds (302 R6, `depends_on` or the same code), the hold is first (291 R3),
+    on the holding waits alone: the question opens by naming each, worded by `wait_text()`, saying
+    the hold sets `depends_on:` and starts no agent (and, for a seed, still opens the change),
+    names any other wait as an overlap the landing train absorbs, then asks `question` as it was,
+    its answers after the hold's and `yes` first, cut to four. With `spec_on_release` (a Tier 2
+    seed with no spec draft, 294 R9) the hold opens the change with no spec, and its answers are
+    the hold's, `draft the spec now`, `edit the intent` and `change the tier`, with no plain
+    `yes`. With none that holds (302 R9), `first` is false: the question names each overlap, says
+    the train absorbs it and that `answer`, typed, holds instead, then asks `question` with its
+    answers as they were, `yes` first, and `answer` only on `typed`."""
     body, _, answers = question.rpartition(" (")
-    on = [DIR_RE.match(w["change"]).group(1) for w in waits]
+    holding = [w for w in waits if w.get("hold", True)] or (waits if spec_on_release else [])
+    first = bool(holding)
+    held_on = holding or waits
+    on = [DIR_RE.match(w["change"]).group(1) for w in held_on]
     answer = f"yes, hold until {_listed(on)} land"
+    plain = answers.rstrip(")").split(" / ")
     if spec_on_release:
         shown = [answer, "draft the spec now", "edit the intent", "change the tier"]
+    elif first:
+        shown = [answer, "yes", *(a for a in plain if a != "yes")]
     else:
-        shown = [answer, "yes", *(a for a in answers.rstrip(")").split(" / ") if a != "yes")]
-    items = _listed([f"{w['change']} ({w['why']})" for w in waits])
+        shown = plain
+    items = _listed([f"{w['change']} ({wait_text(w)})" for w in held_on])
     if spec_on_release:
         opens = (
             "still opens the change (its number, worktree, issue and setup) with no spec, held "
@@ -1596,11 +1635,21 @@ def held_question(
         )
     else:
         opens = ""
-    clause = (
-        f"{who} waits on {items}, not yet closed: the hold {opens}sets {_listed(on)} on its "
-        "depends_on: and starts no agent."
-    )
-    hold = {"on": on, "answer": answer, "typed": shown[4:]}
+    sets = f"the hold {opens}sets {_listed(on)} on its depends_on: and starts no agent."
+    if not first:
+        clause = (
+            f"{who} overlaps {items}, not yet closed, but not in the same code: the landing train "
+            f"absorbs that. Typed, `{answer}` holds it instead: {sets}"
+        )
+        hold = {"on": on, "answer": answer, "typed": [*shown[4:], answer], "first": False}
+        return f"{clause} {body} ({' / '.join(shown[:4])})", hold
+    clause = f"{who} waits on {items}, not yet closed: {sets}"
+    if rest := [w for w in waits if w not in holding]:
+        others = _listed([f"{w['change']} ({wait_text(w)})" for w in rest])
+        clause += (
+            f" It also overlaps {others}, not in the same code: the landing train absorbs that."
+        )
+    hold = {"on": on, "answer": answer, "typed": shown[4:], "first": True}
     return f"{clause} Or {body[:1].lower()}{body[1:]} ({' / '.join(shown[:4])})", hold
 
 
@@ -1693,8 +1742,10 @@ def spec_question(root: Path, change: str) -> str:
 # ---------------------------------------------------------------- what a build waits on (291)
 #
 # `start` reads a change's (or a seed draft's) `depends_on:` against the open changes and the
-# base branch's `Close` commits, and proposes the open changes whose diffs touch a path it names;
-# with any, its question puts the hold first, and `hold`, after the yes, records it.
+# base branch's `Close` commits, and proposes the open changes whose diffs touch a path it names,
+# each with its overlap's measure (302); its question puts the hold first only when a wait's
+# `hold` is true (`depends_on`, the same code, or an unread path), offers it typed otherwise, and
+# `hold`, after the yes, records it.
 
 # The hold's record: the ids the change waits on, and when it was held. `factory_records.py`
 # holds a copy, pinned.
@@ -1815,6 +1866,212 @@ def named_paths(tracked: list[str], texts: list[str]) -> tuple[set[str], set[str
     return files, dirs
 
 
+SYMBOL_SPAN_RE = re.compile(r"^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)(?:\(\))?$")
+# A single-asterisk italic, which may cross one newline but never a blank line.
+ITALIC_RE = re.compile(r"(?<![*\w])\*(?![\s*])((?:[^*\n]|\n(?![ \t]*\n))+?)(?<!\s)\*(?![*\w])")
+# Stands for a `*` inside a code span while the italics are read, so it opens or closes none.
+CODE_STAR = "\0"
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+DEF_RE = re.compile(
+    r"^(\s*)(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:def|class|function)\s+([A-Za-z_$][\w$]*)"
+)
+TOP_NAME_RE = re.compile(r"^([A-Za-z_]\w*)\s*(?::(?!:)|=(?!=))")
+DATA_SUFFIXES = (".toml", ".yaml", ".yml", ".json")
+
+
+def named_symbols(texts: list[str], tracked: list[str]) -> set[str]:
+    """The functions, symbols and section names `texts` name (302 R2): each backticked span that
+    is an identifier or a dotted name, maybe ending `()`, as its last dotted part; each backticked
+    span starting `#`, its `#`s dropped; each single-asterisk italic, as a section name, which
+    may wrap across one line (its whitespace read as one space) and keeps a code span's text, its
+    backticks dropped, a `*` inside code opening or closing none. A span `named_paths()` takes as
+    a tracked path is never a symbol."""
+    found: set[str] = set()
+    for text in texts:
+        for span in NAMED_SPAN_RE.findall(text):
+            span = span.strip()
+            if any(named_paths(tracked, [f"`{span}`"])):
+                continue
+            if span.startswith("#"):
+                if name := span.lstrip("#").strip():
+                    found.add(name)
+            elif m := SYMBOL_SPAN_RE.match(span):
+                found.add(m.group(1))
+        prose = NAMED_SPAN_RE.sub(lambda m: m.group(1).replace("*", CODE_STAR), text)
+        found.update(" ".join(m.split()).replace(CODE_STAR, "*") for m in ITALIC_RE.findall(prose))
+    return found
+
+
+def _md_spans(lines: list[str]) -> list[tuple[str, int, int]]:
+    heads = []
+    fenced = False
+    for i, line in enumerate(lines, 1):
+        if FENCE_RE.match(line):
+            fenced = not fenced
+        elif not fenced and (m := HEADING_RE.match(line)):
+            heads.append((len(m.group(1)), m.group(2), i))
+    spans = []
+    for k, (level, name, at) in enumerate(heads):
+        end = next((h[2] - 1 for h in heads[k + 1 :] if h[0] <= level), len(lines))
+        spans.append((name, at, end))
+    return spans
+
+
+def _string_after(line: str, open_quote: str | None) -> str | None:
+    """The triple quote still open after `line`, given the one open before it: a one-line string
+    and a `#` comment are skipped, so a `'''` inside either opens nothing."""
+    i = 0
+    while i < len(line):
+        if open_quote:
+            end = line.find(open_quote, i)
+            if end < 0:
+                return open_quote
+            i, open_quote = end + 3, None
+        elif line[i] == "#":
+            return None
+        elif line[i : i + 3] in ('"""', "'''"):
+            open_quote, i = line[i : i + 3], i + 3
+        elif line[i] in "\"'":
+            quote, i = line[i], i + 1
+            while i < len(line) and line[i] != quote:
+                i += 2 if line[i] == "\\" else 1
+            i += 1
+        else:
+            i += 1
+    return open_quote
+
+
+def _code_spans(lines: list[str]) -> list[tuple[str, int, int]]:
+    # Each line's indent, or None for a line that ends no span: blank, a comment, a closing
+    # bracket, or inside a triple-quoted string.
+    indents: list[int | None] = []
+    in_string = None
+    for line in lines:
+        body = line.strip()
+        starts = in_string is None
+        in_string = _string_after(line, in_string)
+        ends_none = not body or body.startswith(("#", "//", ")", "]", "}"))
+        indents.append(None if not starts or ends_none else len(line) - len(line.lstrip()))
+    found = []
+    for i, line in enumerate(lines):
+        if indents[i] is None:
+            continue
+        if m := DEF_RE.match(line):
+            name, indent = m.group(2), len(m.group(1))
+        elif (m := TOP_NAME_RE.match(line)) and not keyword.iskeyword(m.group(1)):
+            name, indent = m.group(1), 0
+        else:
+            continue
+        start = i
+        while start and lines[start - 1].strip().startswith("@") and indents[start - 1] == indent:
+            start -= 1
+        end = next(
+            (
+                j
+                for j in range(i + 1, len(lines))
+                if indents[j] is not None and indents[j] <= indent
+            ),
+            len(lines),
+        )
+        found.append((name, start + 1, end))
+    return found
+
+
+def symbol_spans(path: str, text: str) -> list[tuple[str, int, int]]:
+    """Each definition in a file's `text`, as `(name, first, last)`, lines counted from 1 (302
+    R3). In a `.md` file, each heading outside a fence, to the line before the next heading of the
+    same or a higher level. In any other file, each `def`, `class` or `function` line at any
+    indentation (from the decorators just above it), and each top-level `NAME =` or `NAME:` line,
+    each to the line before the next non-blank, non-comment line indented no deeper; a line
+    closing a bracket, or inside a triple-quoted string, ends nothing, so a multi-line literal is
+    one span. A data file (`DATA_SUFFIXES`: TOML, YAML, JSON) has none: its keys are no code."""
+    lines = text.splitlines()
+    if path.endswith(".md"):
+        return _md_spans(lines)
+    return [] if path.endswith(DATA_SUFFIXES) else _code_spans(lines)
+
+
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)
+
+
+def _hunks(diff: str) -> list[tuple[int, int]]:
+    """The old side of each hunk in a `git diff -U0`'s output, as `(first, last)`: an insertion
+    (`-a,0`) lies at old line `a`. Only the `@@` headers are read, never a path."""
+    found = []
+    for m in HUNK_RE.finditer(diff):
+        first, count = int(m.group(1)), int(m.group(2) or 1)
+        found.append((first, first + max(count, 1) - 1))
+    return found
+
+
+def overlap_of(
+    tree: Path, fork: str | None, path: str, symbols: set[str], sensitive: list[str]
+) -> dict:
+    """One shared path's measure (302 R1): `added` and `removed`, the open change's lines against
+    its `fork`; `lines`, the file's length there; `layout_only`, the two texts equal once every
+    run of whitespace is one space; `named`, the `symbols` the file defines (`symbol_spans()` at
+    the fork); `touched`, those a hunk's old side reaches, every one when the file is new or
+    deleted, none when the edit is layout only; `sensitive`, `risk_paths()` over the base
+    branch's `[review] sensitive`; `unread`, when git couldn't say."""
+    out = {"path": path, "added": 0, "removed": 0, "lines": 0, "layout_only": False,
+           "named": [], "touched": [], "sensitive": bool(risk_paths([path], sensitive)),
+           "unread": False}  # fmt: skip
+    try:
+        at_fork = _git_z(tree, "ls-tree", "-z", "--name-only", fork, "--", path) if fork else None
+        # One field, unstripped: a file's text holds no NUL, and `_git()`'s strip would shift
+        # its first lines.
+        old = _git_z(tree, "show", f"{fork}:{path}") if at_fork else None
+        # Git's own diff whatever the user's config: no external tool, textconv or colour, any of
+        # which leaves no `@@` line to read.
+        plain = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
+        diff = _git(tree, "diff", "-U0", *plain, fork, "--", path) if fork else None
+        numstat = (
+            _git_z(tree, "diff", "--numstat", "-z", *plain, fork, "--", path) if fork else None
+        )
+    except UnicodeDecodeError:
+        at_fork = old = diff = numstat = None
+    if at_fork is None or diff is None or numstat is None or (at_fork and old is None):
+        return {**out, "unread": True}
+    old_text = "".join(old) if at_fork else None
+    try:
+        new_text = (tree / path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        new_text = None
+    counts = numstat[0].split("\t") if numstat else []
+    if len(counts) >= 2 and counts[0].isdigit() and counts[1].isdigit():
+        out["added"], out["removed"] = int(counts[0]), int(counts[1])
+    elif old_text is None and new_text is not None:
+        out["added"] = len(new_text.splitlines())
+    out["lines"] = len(old_text.splitlines()) if old_text is not None else 0
+    spans = symbol_spans(path, old_text if old_text is not None else new_text or "")
+    named = sorted({name for name, _, _ in spans if _names_span(symbols, name, path)})
+    out["named"] = named
+    if old_text is not None and new_text is not None:
+        out["layout_only"] = " ".join(old_text.split()) == " ".join(new_text.split())
+        hunks = [] if out["layout_only"] else _hunks(diff)
+        out["touched"] = sorted({
+            name for name, first, last in spans
+            if name in named and any(a <= last and b >= first for a, b in hunks)
+        })  # fmt: skip
+    else:
+        out["touched"] = named
+    return out
+
+
+def _names_span(symbols: set[str], span: str, path: str) -> bool:
+    """Whether a named symbol matches a definition's name: by name in code; in a `.md` file, a
+    heading whose text, `` ` `` and `*` dropped, is a named section (case aside) or holds a named
+    symbol as a whole word."""
+    if not path.endswith(".md"):
+        return span in symbols
+    text = span.replace("`", "").replace("*", "")
+    return any(
+        s.lower() == text.lower() or re.search(rf"(?<!\w){re.escape(s)}(?!\w)", text)
+        for s in symbols
+    )
+
+
 def _tracked(root: Path, base: str) -> list[str]:
     return _git_z(root, "ls-tree", "-r", "-z", "--name-only", base) or []
 
@@ -1833,11 +2090,20 @@ def change_texts(folder: Path) -> list[str]:
 def waits_on(
     root: Path, base: str, deps: list[str], me: str | None, texts: list[str]
 ) -> tuple[list[dict], list[str]]:
-    """What a build of change `me` (None for a seed) waits on, as `{change, why}` by number, and
-    the warnings: each id on `deps` that `dep_states()` says `waits` (`why` `depends_on`), then
+    """What a build of change `me` (None for a seed) waits on, as `{change, why, hold}` by number,
+    and the warnings: each id on `deps` that `dep_states()` says `waits` (`why` `depends_on`), then
     each other open change whose diff (`_changed_paths()`) touches a path `texts` name
-    (`edits <paths>`), never one that is closed, dropped, or waits on `me` itself (a cycle)."""
+    (`edits <paths>`), never one that is closed, dropped, or waits on `me` itself (a cycle). An
+    `edits` wait also carries `overlap`, each shared path's measure (`overlap_of()`).
+
+    The rule (302 R6): a wait's `hold` is true for `depends_on`, or when the overlap is in the same
+    code: a shared path that is not `layout_only` (a rewrap) and has a symbol on `touched`, one
+    `named_symbols()` reads in `texts` whose span in the file (`symbol_spans()`, at the open
+    change's fork) the open change's diff reaches; or a path git couldn't read (`unread`), which
+    errs towards asking. A file the texts only mention, a named function the open change leaves
+    alone, its size and `sensitive` are shown and never decide: the landing train absorbs them."""
     found: dict[str, list[str]] = {}
+    overlaps: dict[str, list[dict]] = {}
     warnings = []
     for ident, state, name in dep_states(root, base, deps, me):
         if state == "waits":
@@ -1848,8 +2114,11 @@ def waits_on(
             warnings.append(f"depends_on: {ident} names this change itself")
         elif state == "unknown":
             warnings.append(f"depends_on: {ident} names no open or closed change")
-    files, dirs = named_paths(_tracked(root, base), texts)
+    tracked = _tracked(root, base)
+    files, dirs = named_paths(tracked, texts)
     if files or dirs:
+        symbols = named_symbols(texts, tracked)
+        sensitive = _sensitive(root, base)
         closed = closes(root, base)[0]
         for name, t in _change_trees(root).items():
             if name == me or name in closed or t["stage"] == "dropped":
@@ -1862,8 +2131,21 @@ def waits_on(
             ]  # fmt: skip
             if touched:
                 found.setdefault(name, []).append("edits " + ", ".join(touched))
+                fork = _git(t["tree"], "merge-base", base, "HEAD")
+                overlaps[name] = [
+                    overlap_of(t["tree"], fork, p, symbols, sensitive) for p in touched
+                ]
     order = sorted(found, key=lambda n: int(DIR_RE.match(n).group(1)))
-    return [{"change": n, "why": "; ".join(found[n])} for n in order], warnings
+    waits = []
+    for n in order:
+        wait = {"change": n, "why": "; ".join(found[n])}
+        if n in overlaps:
+            wait["overlap"] = overlaps[n]
+        wait["hold"] = "depends_on" in found[n] or any(
+            o["unread"] or (o["touched"] and not o["layout_only"]) for o in overlaps.get(n, [])
+        )
+        waits.append(wait)
+    return waits, warnings
 
 
 def cmd_start(root: Path, ident: str, purpose: str) -> int:

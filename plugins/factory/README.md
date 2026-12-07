@@ -45,8 +45,13 @@ group on `idea:`, `fixes:` and `closes:`, and the run starts. A no removes the f
 A change that should land after others can be opened now and built later. `start` reads its
 `depends_on:` and gives `waits_on`: each change it names that has no `Close` commit on the base
 branch yet. It also proposes each other open change whose diff touches a path the intent or spec
-(or a seed's drafts) names, for the person to confirm. With any, on a change no builder has
-started, the question's first answer is `yes, hold until <numbers> land`. That answer opens the
+(or a seed's drafts) names, for the person to confirm, with a measure of each shared file: the
+lines it changes, and whether it is the same code (a function, symbol or section the intent or
+spec names, whose lines the open change edits), layout only, or only mentioned. On a change no
+builder has started, the question's first answer is `yes, hold until <numbers> land` for a
+`depends_on:` wait or one in the same code (the rule is `waits_on()`'s docstring). A smaller
+overlap is still shown, with its measure, but `yes` comes first: the landing train absorbs it,
+and the hold is taken only when typed. That answer opens the
 change, for a seed through `open-seed` and for a Tier 2 through `write-spec` and `stage design`.
 It then runs `hold <NNN> --on <numbers>`, which sets `depends_on:` in place, writes `runs/held.md`
 and starts no agent. `/sdlc:status` and the board show what the change waits on, and name

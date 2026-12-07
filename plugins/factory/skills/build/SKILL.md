@@ -155,12 +155,18 @@ this run takes (a spec draft, none, a `restart` or `upgraded`), with the base br
 **What the change waits on.** `start` also gives `waits_on`: each open change this one should land
 after, as `change` and `why`. `why` is `depends_on` for a change its `depends_on:` names that has
 no `Close` commit yet, and `edits <paths>` for an open change whose diff touches a path its intent
-or spec names. The second kind is the script's proposal, for the person to confirm. A
-`depends_on:` id that names a dropped change, or no change at all, is a `warnings` line, never a
-wait. A change no builder has started (Tier 1 at `plan`, Tier 2 at `plan` or `design`, with no
-`restart`, `upgraded` or `reask`) that waits on anything also gets `hold`: `on`, the numbers it
-waits on; `answer`, the hold's answer; and `typed`, each answer the four-answer dialog leaves out.
-Its `question` and `preview` then put the hold first. Show each wait with its why.
+or spec names. The second kind is the script's proposal, for the person to confirm, and carries
+`overlap`: each shared path's measure (its lines changed, and whether the overlap is the same
+code, layout only, mentioned only, or names symbols the open change leaves untouched). Each wait
+also has `hold`, the script's rule from `waits_on()`'s docstring: true for `depends_on`, or for an
+`edits` wait in the same code (a symbol the intent or spec names whose lines the open change
+edits). A `depends_on:` id that names a dropped change, or no change at all, is a `warnings`
+line, never a wait. A change no builder has started (Tier 1 at `plan`, Tier 2 at `plan` or
+`design`, with no `restart`, `upgraded` or `reask`) that waits on anything also gets `hold`: `on`,
+the numbers it waits on; `answer`, the hold's answer; `typed`, each answer the four-answer dialog
+leaves out; and `first`. With `hold.first` true its `question` and `preview` put the hold first;
+with `hold.first` false (no wait in the same code) the landing train absorbs the overlap, and the
+hold is offered typed only. Show each wait with its measure, as the question and preview word it.
 
 With no refusals, bring the change up to date before any agent reads it:
 
@@ -387,11 +393,14 @@ sound; the person comes back to it with `/sdlc-factory:build`, `/sdlc-factory:sp
 
 A typed `yes, <words>` to it is a yes with the person's direction for the builder.
 
-**With a `hold`**, the question opens by naming what the change waits on, and its first answer is
-`hold.answer` (`yes, hold until 288 and 290 land`), with `yes` second. That answer, chosen or
-typed, is the hold, never a `yes, <words>` direction: run Step 3's hold, and nothing after it. An
-answer in `hold.typed` is left out of the dialog, and is still taken when typed in Other.
-`hold.answer` is a yes option and carries the same preview as `yes`. A seed's `hold_only` question
+**With a `hold`**, the question opens by naming what the change waits on. With `hold.first` true
+(a `depends_on:` wait, or one in the same code), its first answer is `hold.answer` (`yes, hold
+until 288 and 290 land`), with `yes` second. With `hold.first` false, its answers are the
+question's as printed, `yes` first: `hold.answer` is no option, and sits on `hold.typed`. That
+answer, chosen or typed, is the hold, never a `yes, <words>` direction: run Step 3's hold, and
+nothing after it. An answer in `hold.typed` is left out of the dialog, and is still taken when
+typed in Other. `hold.answer`, when offered, is a yes option and carries the same preview as
+`yes`. A seed's `hold_only` question
 has no plain `yes`: its answers are `hold.answer`, `draft the spec now`, `edit the intent` and
 `change the tier`, and `hold.answer`, its one yes, carries `start`'s `preview`.
 

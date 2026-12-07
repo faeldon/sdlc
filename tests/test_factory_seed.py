@@ -1136,7 +1136,9 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     assert code == 0, out
     code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
     assert code == 0 and out["hold"]["on"] == ["007"], out
-    assert out["waits_on"] == [{"change": "007-other-drafts", "why": "depends_on"}]
+    assert [(w["change"], w["why"]) for w in out["waits_on"]] == [
+        ("007-other-drafts", "depends_on")
+    ], out["waits_on"]
     assert out["question"].startswith("NNN-keep-drafts waits on 007-other-drafts (depends_on)")
     assert out["preview"].startswith("Waits on: 007-other-drafts (depends_on)\n")
 
@@ -1512,7 +1514,9 @@ def test_seed_start_offers_the_hold_alone_to_a_tier_2_with_no_spec(tmp_path, cap
                                       encoding="utf-8", newline="\n")  # fmt: skip
     text = (folder / "intent.md").read_text(encoding="utf-8")
     waits, _ = factory.waits_on(root, "main", factory.depends_ids(text), None, [text])
-    assert waits == [{"change": "009-keep-drafts", "why": "edits src/drafts.py"}], waits
+    assert [(w["change"], w["why"]) for w in waits] == [
+        ("009-keep-drafts", "edits src/drafts.py")
+    ], waits
     code, out = _run(capsys, factory.cmd_seed_start, root, FILED, "build")
     assert code == 1 and "--task spec" in out["refusals"][0], out
 
