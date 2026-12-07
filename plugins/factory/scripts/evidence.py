@@ -27,14 +27,21 @@ is copied output, not a citation. For a role in `RUNS_THE_CHANGE` the behaviour 
 command is its finding, never a stop. A file read never run (one `cat`, `head`, `tail` or
 `sed -n`) is refused in words saying a file read with the Read tool is no command (278).
 
+Paths (300). A reply is read through `_placeholders()`, as the record was written, so a path
+cited raw or as `<path-to-clone>` names the same run. One way only (`_cloned()`): a bare
+`<path-to-clone>` in a citation may stand for the main checkout or this change's own worktree under
+`.claude/worktrees/`, while a citation that spells out a worktree names only that worktree's runs,
+so it never borrows a run in the main checkout or another change's worktree.
+
 Parts of a call (249, 263). A citation no call ran whole counts as run when it is one stage of a
 `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that ran (`command_parts()`,
 quotes respected; a substitution, subshell, heredoc or background `&` never split), but for the
 builder and the resolver only where that call's exit is the part's own: the last stage of the last
 command, or of any command in a trailing `&&` run when the call exited 0, so `pytest … | tail`
 never passes a failed pytest, and its refusal says to run it unpiped or after `set -o pipefail`,
-under which every stage is read as the last. A citation is judged by its latest run, whole or as a
-part whose exit the call tells, so a green `fix && X` clears an earlier red `X`.
+under which every stage is read as the last, but for a `! ` citation's earlier stage a non-zero
+exit, which a later stage may have given (300). A citation is judged by its latest run, whole or
+as a part whose exit the call tells, so a green `fix && X` clears an earlier red `X`.
 
 Multi-line citations (263). A citation whose quote or heredoc is still open at a line's end, or
 whose line ends in `\\`, reads on through the lines after it, as the shell would.
@@ -288,6 +295,21 @@ def _command_key(command: str) -> str:
     return " ".join(ECHO_EXIT_RE.sub("", _redacted(command)).split())
 
 
+# The main checkout's root as `factory._placeholders()` writes it, where no worktree's place under
+# it follows: the one mark a citation may write for this change's own worktree too (300).
+BARE_CLONE_RE = re.compile(r"<path-to-clone>(?!/\.claude/worktrees/)")
+
+
+def _cloned(key: str, name: str | None) -> list[str]:
+    """The keys citation `key` names a run by (300): itself, and, when it writes a bare
+    `<path-to-clone>` (`BARE_CLONE_RE`), the same with each written as change `name`'s own
+    worktree, `<path-to-clone>/.claude/worktrees/<name>`. One way only: a citation that spells
+    out a worktree names only that worktree's runs, and another change's worktree is never its."""
+    if not name or not BARE_CLONE_RE.search(key):
+        return [key]
+    return [key, BARE_CLONE_RE.sub(f"<path-to-clone>/.claude/worktrees/{name}", key)]
+
+
 HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
 
 
@@ -434,17 +456,22 @@ def _piped(parts: list[tuple[str, str]], i: int) -> bool:
     return not _pipefail(parts, i)
 
 
-def _part_exit(parts: list[tuple[str, str]], i: int, exit: int) -> int | None:
+def _part_exit(
+    parts: list[tuple[str, str]], i: int, exit: int, negated: bool = False
+) -> int | None:
     """Part `i`'s own exit, when a call of `parts` that exited `exit` tells it (249): the last
     stage of the last command, that command after a `;` or first, has the call's exit; the last
     stage of any command in the `&&` run after the last `;` or `||` exited 0 when the call did.
-    Under `set -o pipefail` (`_pipefail()`, 263), every stage of a pipeline is read as its last.
-    None for any other part: a pipeline's earlier stage, or a command whose exit was masked."""
+    Under `set -o pipefail` (`_pipefail()`, 263), every stage of a pipeline is read as its last,
+    but for a `negated` citation's earlier stage a non-zero exit, which a later stage may have
+    given (300). None for any other part: a pipeline's earlier stage, or a command whose exit was
+    masked."""
     seps = [sep for sep, _ in parts]
     first = i
     while first and seps[first] == "|":
         first -= 1
-    if _piped(parts, i):
+    earlier = i + 1 < len(parts) and seps[i + 1] == "|"
+    if _piped(parts, i) or (negated and earlier and exit):
         return None
     while i + 1 < len(parts) and seps[i + 1] == "|":
         i += 1
@@ -456,10 +483,13 @@ def _part_exit(parts: list[tuple[str, str]], i: int, exit: int) -> int | None:
     return None
 
 
-def _part_run(calls: list[dict], key: str) -> tuple[dict, int | None, bool] | None:
+def _part_run(
+    calls: list[dict], key: str, negated: bool = False
+) -> tuple[dict, int | None, bool] | None:
     """The last call one of whose parts (`command_parts()`, an echoed exit dropped first) has
     `key`, with or without a `2>&1` that only merges its output, and whose exit tells that part's
-    (`_part_exit()`), else the last such call at all (263): `(call, known, piped)`, `known` the
+    (`_part_exit()`, `negated` for a `! ` citation's bare command, 300), else the last such call at
+    all (263): `(call, known, piped)`, `known` the
     part's own exit as the call tells it, None when it doesn't or the call has none, `piped` when
     the part is a pipeline's earlier stage with no pipefail (`_piped()`). None when no call has
     such a part."""
@@ -471,7 +501,8 @@ def _part_run(calls: list[dict], key: str) -> tuple[dict, int | None, bool] | No
         for i in reversed(range(len(parts))):
             words = _command_key(parts[i][1]).split()
             if key in (" ".join(words), " ".join(w for w in words if w != "2>&1")):
-                known = None if call["exit"] is None else _part_exit(parts, i, call["exit"])
+                exit = call["exit"]
+                known = None if exit is None else _part_exit(parts, i, exit, negated)
                 piped = _piped(parts, i)
                 if known is not None:
                     return call, known, piped
@@ -483,16 +514,18 @@ NEGATED = "! "
 
 
 def _expected_run(
-    calls: list[dict], key: str
+    calls: list[dict], key: str, name: str | None = None
 ) -> tuple[dict | None, tuple[dict, int | None, bool] | None, bool]:
     """The record's latest run of citation `key` (255, 263): `(call, part, flip)`, `call` the last
     call run whole as `key` and `part` None, or `call` None and `part` the last call with `key` as
     a part, as `_part_run()` gives it, whichever ran later; a part whose exit the call doesn't
     tell never outranks a whole run, and is found only when no whole run is. A citation led by
     `NEGATED` expects the command after it to exit non-zero, so it matches a run of that command
-    too, `flip` True when the run found is one."""
+    too, `flip` True when the run found is one. A bare `<path-to-clone>` in it may stand for
+    change `name`'s own worktree too (`_cloned()`, 300)."""
     bare = key.removeprefix(NEGATED).strip() if key.startswith(NEGATED) else None
-    keys = {key: False, **({bare: True} if bare else {})}
+    keys = {k: False for k in _cloned(key, name)}
+    keys.update({k: True for k in (_cloned(bare, name) if bare else [])})
     order = {id(call): i for i, call in enumerate(calls)}
     whole = None
     for call in reversed(calls):
@@ -500,7 +533,7 @@ def _expected_run(
         if flip is not None:
             whole = (call, flip)
             break
-    found = [(run, keys[k]) for k in keys if (run := _part_run(calls, k)) is not None]
+    found = [(run, keys[k]) for k in keys if (run := _part_run(calls, k, keys[k])) is not None]
     telling = [(run, flip) for run, flip in found if run[1] is not None]
     if telling:
         part, flip = max(telling, key=lambda x: order[id(x[0][0])])
@@ -583,7 +616,7 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: {unchecked}"
         ]
     calls = read_evidence_record(record.read_text(encoding="utf-8"))
-    cited = cited_commands(text)
+    cited = cited_commands(factory._placeholders(text, root))
     if cited is None:
         return [f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
                 "`$ <command>`"]  # fmt: skip
@@ -592,7 +625,7 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     problems, citing = [], 0
     for command in cited:
         key = _command_key(command)
-        call, part, flip = _expected_run(calls, key)
+        call, part, flip = _expected_run(calls, key, folder.name)
         if call is None and part is None and _command_key(f"$ {command}") in printed:
             continue
         citing += 1
@@ -609,9 +642,10 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
                                 "exit is its pipe's last stage's: run it unpiped, or after "
                                 "`set -o pipefail`")  # fmt: skip
             elif known is None:
+                # `&&` tells a part's exit only when it is 0, which `!` refuses (300).
+                join = "" if key.startswith(NEGATED) else ", or join it with `&&`"
                 problems.append(f"{where}: `{shown}`: {CITED_PART_RUN} `{whole}`, whose "
-                                "exit doesn't tell for it: run it on its own, or join it with "
-                                "`&&`")  # fmt: skip
+                                f"exit doesn't tell for it: run it on its own{join}")  # fmt: skip
             elif wrong := _flipped(known, flip):
                 problems.append(f"{where}: `{shown}`: {wrong}")
             continue

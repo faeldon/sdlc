@@ -94,7 +94,9 @@ chose it. The ledger keeps them under the line, and the approver and the person 
 
 Then `## Notes`: each check in `checks.md` and what you expect of it, and anything you couldn't
 run and why. **End with `## Evidence`:** every command your verdict rests on, as `$ <command>`;
-cite only a command you ran in a shell, written exactly as you ran it. A file you read with the
+cite only a command you ran in a shell, written exactly as you ran it. A path in it may say
+`<path-to-clone>` for the main checkout's path or your worktree's, and nothing else; cite a
+variable as you ran it (`$S`, `"$PWD"`), never the value it held. A file you read with the
 Read tool is no command: name it in prose, never as a `$ ` line (the gate record, a review, a
 source file). Write each with no `exit:` line and no copied output: the script reads each
 one's exit and output from your session itself, so run a cited command unpiped (a pipe's exit is

@@ -938,6 +938,87 @@ def test_a_piped_part_says_how_to_cite_it(tmp_path) -> None:
     assert found[0].endswith("run it on its own, or join it with `&&`"), "no pipe, 259's words"
 
 
+# ---------------------------------------------------------------- 300: the path placeholder
+
+
+def test_a_placeholder_citation_matches_its_checkouts_run(tmp_path) -> None:
+    """300: a citation that writes `<path-to-clone>` for the main checkout's path, or for a
+    worktree under `.claude/worktrees/`, matches the run of the command by that path, whole or as
+    a part, and is judged on it; a raw path cited matches as the record writes it; a
+    `<path-to-clone>` that stands for any other path still never ran."""
+    root = _change(tmp_path)
+    tree = root / ".claude" / "worktrees" / NAME
+    script = "uv run --quiet --script {}/scripts/sdlc.py config"
+    by_tree = _call(script.format(tree), 0)
+    for cited in (script.format("<path-to-clone>"),
+                  script.format(f"<path-to-clone>/.claude/worktrees/{NAME}"),
+                  script.format(tree)):  # fmt: skip
+        assert _parted(tmp_path, cited, [by_tree], "behaviour") == [], cited
+        assert _parted(tmp_path, cited, [by_tree]) == [], cited
+    by_main = _call(script.format(root), 0)
+    for cited in (script.format("<path-to-clone>"), script.format(root)):
+        assert _parted(tmp_path, cited, [by_main]) == [], cited
+    red = _parted(tmp_path, script.format("<path-to-clone>"), [{**by_tree, "exit": 1}])
+    assert red == [
+        f"build/round-1.md: `{script.format('<path-to-clone>')}`: its last run exited 1"
+    ], "judged on that run"
+    chained = _call(f"cd {tree} && uv run --group dev pytest -q tests/test_a.py", 0)
+    cited = "cd <path-to-clone> && uv run --group dev pytest -q tests/test_a.py"
+    assert _parted(tmp_path, cited, [chained]) == []
+    listed = _call(f"ls {tree}/build && ls", 0)
+    assert _parted(tmp_path, "ls <path-to-clone>/build", [listed]) == []
+    for elsewhere in (Path("/opt/elsewhere"), Path.home() / "elsewhere", root.parent / "other"):
+        found = _parted(tmp_path, script.format("<path-to-clone>"),
+                        [_call(script.format(elsewhere), 0)], "behaviour")  # fmt: skip
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], elsewhere
+
+
+def test_a_worktree_citation_borrows_no_other_checkouts_run(tmp_path) -> None:
+    """300, round 1: the match is one way. A citation that spells out a worktree's path matches
+    only that worktree's runs, so a red run there followed by a green run in the main checkout
+    still reads red; only a bare `<path-to-clone>` may also stand for this change's own worktree,
+    never another change's."""
+    root = _change(tmp_path)
+    tree, other = (root / ".claude" / "worktrees" / name for name in (NAME, "999-other"))
+    script = "uv run --quiet --script {}/scripts/sdlc.py config"
+    spelled = script.format(f"<path-to-clone>/.claude/worktrees/{NAME}")
+    red, green = _call(script.format(tree), 1), _call(script.format(root), 0)
+    for cited in (spelled, script.format(tree)):
+        assert _parted(tmp_path, cited, [red, green]) == [
+            f"build/round-1.md: `{spelled}`: its last run exited 1"
+        ], cited
+    check = "cd {} && ./check.sh"
+    gate = check.format(f"<path-to-clone>/.claude/worktrees/{NAME}")
+    runs = [_call(check.format(tree), 1), _call(check.format(root), 0)]
+    assert _parted(tmp_path, gate, runs) == [f"build/round-1.md: `{gate}`: its last run exited 1"]
+    assert _parted(tmp_path, "./check.sh", runs) == [], "a part's own run, as before"
+    for cited in (spelled, script.format("<path-to-clone>")):
+        found = _parted(tmp_path, cited, [_call(script.format(other), 0)], "behaviour")
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], cited
+    found = _parted(tmp_path, spelled, [green], "behaviour")
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], "main's isn't its"
+    theirs = script.format("<path-to-clone>/.claude/worktrees/999-other")
+    assert _parted(tmp_path, theirs, [_call(script.format(other), 0)]) == [], "as it ran"
+
+
+def test_a_negated_pipefail_red_tells_only_the_last_stage(tmp_path) -> None:
+    """300: under `set -o pipefail`, a non-zero exit of a pipeline whose earlier stage a `! `
+    citation names doesn't tell that stage's: a later stage may have failed. Its exit 0 still
+    tells, and a plain citation's red is still the stage's red."""
+    cited, piped = f"! {ABSENT}", f"set -o pipefail; {ABSENT} | head -3"
+    found = _parted(tmp_path, cited, [_call(piped, 1)])
+    assert len(found) == 1 and "doesn't tell" in found[0], found
+    assert found[0].endswith("run it on its own") and "&&" not in found[0], "`&&` can't tell a `!`"
+    assert _parted(tmp_path, cited, [_call(piped, 0)]) == [
+        f"build/round-1.md: `{cited}`: its last run exited 0, where `!` expects a non-zero exit"
+    ]
+    last = f"set -o pipefail; git status | {ABSENT}"
+    assert _parted(tmp_path, cited, [_call(last, 1)]) == [], "the last stage's exit is its own"
+    assert _parted(tmp_path, ABSENT, [_call(piped, 1)]) == [
+        f"build/round-1.md: `{ABSENT}`: its last run exited 1"
+    ]
+
+
 # ---------------------------------------------------------------- 278: a file read, cited as run
 
 READ_WITH_READ = (
@@ -981,6 +1062,19 @@ def test_the_behaviour_brief_cites_only_what_ran_in_a_shell() -> None:
     assert text.count("Read tool is no command") == 2, "said at the gate record and at Evidence"
     assert text.index("Read tool is no command") < text.index("## What to run"), gate
     assert text.rindex("Read tool is no command") > evidence
+
+
+@pytest.mark.portable
+def test_the_behaviour_brief_names_the_placeholder_form() -> None:
+    """300: where the behaviour check's brief asks for `## Evidence`, it allows `<path-to-clone>`
+    for the checkout's path or the worktree's, in the one form the check reads, and says to cite
+    a variable as it ran, never the value it held."""
+    text = " ".join((AGENTS / "reviewer-behaviour.md").read_text(encoding="utf-8").split())
+    evidence = text[text.index("End with `## Evidence`") :]
+    placeholder = "`<path-to-clone>` for the main checkout's path or your worktree's"
+    variable = 'cite a variable as you ran it (`$S`, `"$PWD"`), never the value it held'
+    for said in (placeholder, variable):
+        assert said in evidence, said
 
 
 def test_the_mend_markers_are_the_evidence_wordings() -> None:

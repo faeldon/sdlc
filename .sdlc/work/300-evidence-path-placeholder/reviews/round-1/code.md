@@ -1,0 +1,11 @@
+VERDICT: CHANGES
+
+- CHANGE: [correctness] plugins/factory/scripts/evidence.py:307: `_cloned()` rewrites every worktree path to the bare `<path-to-clone>` on both sides, so runs in the main checkout, this change's worktree and any other worktree all share one key. A citation can then borrow another command's run, which the intent's second outcome forbids. I confirmed it with `_expected_run()`: `cd <path-to-clone>/.claude/worktrees/300-a && pytest …` ran red, then `cd <path-to-clone> && pytest …` ran green (a builder checking the base). A citation naming the worktree is judged on the green main-checkout run, so the red is hidden. A run under `worktrees/999-b` also matches a citation naming `300-a`. Fix: make the match one-way. A citation that names a worktree path matches only a run in that same worktree. Only a citation's bare `<path-to-clone>` may also match a recorded `<path-to-clone>/.claude/worktrees/<this change's folder.name>`, never another worktree's. Apply the same rule to whole runs and parts. Add tests for both cases: the red worktree run followed by a green main run, cited by the worktree path, still reports exit 1; and another worktree's run reads "never ran".
+
+## Notes
+- NIT: plugins/factory/scripts/evidence.py:640: a `! X` citation that is now untelling under pipefail is told to "run it on its own, or join it with `&&`". Joining with `&&` can't help a negated citation, because the call's exit tells that part only when it is 0, which `!` rejects. Say "run it on its own" for a negated citation. {robustness S med}
+- Done well: the negated-pipefail rule is a small, conservative condition in `_part_exit()`. Its test covers the red earlier stage, the green pipeline, the last stage and the plain citation.
+- Done well: the build report says plainly that path matching would not have saved 288's or 293's mends, and records the choice as D1.
+- D1 (cite a variable as it ran, with no variable expansion in the check): I agree with the default.
+- Gate: I read `build/round-1.gate.md` (PASS, exit 0) and did not rerun it. The last 80 lines it keeps show no test count.
+- Commands run: `git status` and `git diff`; an in-memory `python3 -B -c` check of `_expected_run()` and `_command_key()`; and `uv run --group dev pytest -q -p no:cacheprovider tests/test_evidence_record.py -k "placeholder or negated_pipefail"` (3 passed).

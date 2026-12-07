@@ -164,7 +164,8 @@ EVIDENCE_NAMES = {
     "_redacted", "redacted_calls", "_record_evidence", "_note_unrecorded", "unrecorded",
     "evidence_record", "_indented", "evidence_run_text", "read_evidence_record",
     "write_evidence_record",
-    "_command_key", "HEREDOC_RE", "_still_open", "cited_commands", "command_parts",
+    "_command_key", "BARE_CLONE_RE", "_cloned", "HEREDOC_RE", "_still_open", "cited_commands",
+    "command_parts",
     "_pipefail", "_piped", "_part_exit", "_part_run", "NEGATED", "_expected_run", "_flipped",
     "EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
     "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN", "CITED_RED_RUN",
@@ -397,7 +398,7 @@ def test_the_evidence_docstring_holds_the_rules() -> None:
     written, and who runs the change."""
     doc = " ".join((ast.get_docstring(_tree(EVIDENCE_PY)) or "").split())
     rules = ("## Evidence", "$ <command>", "<redacted>", "pipefail", "`! `", "runs/unrecorded",
-             "RUNS_THE_CHANGE")  # fmt: skip
+             "RUNS_THE_CHANGE", "<path-to-clone>")  # fmt: skip
     missing = [rule for rule in rules if rule not in doc]
     assert not missing, f"evidence.py's docstring lacks {missing}"
 

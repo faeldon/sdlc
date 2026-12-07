@@ -1,0 +1,10 @@
+- KEPT: code: C1: plugins/factory/scripts/evidence.py:307: `_cloned()` folds the main checkout and every worktree into one match key, so a citation naming one worktree can be judged on a green run in the main checkout or another worktree, hiding its own red run. Match one way only: a spelled-out worktree matches only itself, and a bare `<path-to-clone>` may also match this change's worktree. Test both cases.
+- KEPT: behaviour: C2: plugins/factory/scripts/evidence.py:307: the same defect for a script run or `cd <worktree> && ./check.sh`: red in the worktree, then green in the main checkout, now passes when the citation names the worktree. The fix and red-then-green test are C1's, so rework them once.
+
+## Notes
+
+- **How I checked:** I read `git status`, `git diff`, `intent.md`, `plan.md`, `decisions.md`, `factory._placeholders()`, `_expected_run()` and the round 1 gate record (PASS). I ran no tests; the code settles both claims.
+- **Why it holds:** `_command_key()` applies `_cloned()` to the cited command, the whole recorded command and each recorded part. `_placeholders()` records a worktree run as `<path-to-clone>/.claude/worktrees/<name>/…`, so removing that suffix on both sides loses which checkout ran.
+- **The intent's Approach:** it says to normalise on both sides, and the builder followed it. That conflicts with the Outcome that a citation can't borrow another command's run, and with "every other refusal reads as it does today". The one-way match meets the Outcomes, so follow them over that Approach line.
+- **Which worktrees a bare `<path-to-clone>` covers:** use C1's narrower rule, the main checkout or this change's own worktree (`folder.name`), never another change's. C2's wording allows this.
+- **What stays ambiguous:** a bare `<path-to-clone>` citation can still match either the main checkout or this worktree, judged on the later run. The intent's first Outcome allows the placeholder to stand for either, so I wouldn't ask for more here. A person at ship may want to know that a red worktree run followed by a green main run still passes when cited bare.
