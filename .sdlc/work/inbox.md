@@ -545,3 +545,19 @@ first with the overlap noted when it is small, and `yes, hold until …` first o
 code is in play; a `depends_on:` wait stays a hold as today.
 Theme: factory
 Raised by the person, 2026-12-07.
+
+## [2026-12-07-31] [idea] A held build starts on its own once what it waits on lands
+
+Today a hold's answer approves only opening and holding the change ("the hold … starts no agent"),
+so a released hold needs a second run question that nobody would refuse: a stop that costs the
+person and buys nothing. Let the hold's answer approve the run itself: word it "yes, build once
+<n> land", naming the run it approves (gate, reviewers, rounds, max runs) as the plain `yes`
+does, and when the last change it waits on closes, have the landing's close (or the supervisor
+after it) start each build it released under that yes: `fresh` onto the new base, then the
+builder, or the spec-writer for a held Tier 2 with no spec. Still stop and ask when `fresh` can't
+rebase, when the base branch's factory config or gate changed since the yes (so the run approved
+isn't the one that would run), or when a waited-on change was dropped rather than landed. Keep a
+plain "hold, ask me again" for a person who wants to decide later. Builds on 291's hold and on
+302's degree-of-overlap rule.
+Theme: factory
+Raised by the person, 2026-12-07.
