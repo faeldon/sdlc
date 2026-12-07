@@ -842,3 +842,17 @@ last dependency closes; and `start` proposing the dependencies itself, from the 
 names against the open changes' diffs (the `overlaps` reading `ready` already has).
 Theme: factory
 Raised 2026-12-07.
+
+## [2026-12-07-16] [bug] The landing misses a How to recover line the approver wrapped in backticks
+
+`RECOVER_RE` in plugins/factory/scripts/factory.py reads only a bare `- RECOVER: <path>: …` line in
+`decision.md`, while an `- ESCALATED:` line in one pair of backticks is read unwrapped
+(`unwrapped()`, 2026-12-04's fix). On 2026-12-07, 289's approver wrote its line for the
+irreversible `templates/checks.md` as ``- `- RECOVER: templates/checks.md: git revert …` ``, so
+`land-check` excluded 289, "decision.md proposes no How to recover for templates/checks.md: ship it
+by hand", though the recovery was written. Read a `- RECOVER:` line through `unwrapped()` as the
+`- ESCALATED:` line is (its `factory_records.py` copy too), with a test that a wrapped one counts.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py, scripts/factory_records.py
+Theme: landing
