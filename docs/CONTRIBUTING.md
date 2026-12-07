@@ -139,7 +139,9 @@ and `graders/`; its scaffold passes `--sandbox` so `evals/scaffold.sh` readies u
 home, where the sandbox has no network. Graders check outcomes, never which tool reached them: a
 grader that requires a call names only `Bash`, for a command only a shell runs (the plugin's
 script, or git), since a file is read or written the same by `cat` as by Read
-(`test_no_grader_insists_on_a_tool`); what a run wrote is judged by an `llm` grader on its trace.
+(`test_no_grader_insists_on_a_tool`). A file a run left is graded on the file itself, a `regex`
+grader with `target: {source: file, path: <path in the workspace>}`, matching what the script's
+own reader counts. A judge's trace is cut short, and can miss the call that wrote the file.
 An `llm` grader that judges what a reply showed before its question sets `focus: trace`: the
 default, `last_message`, is only the question when the skill asks it in a message of its own.
 

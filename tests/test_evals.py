@@ -301,21 +301,64 @@ def test_a_host_has_no_cases(tmp_path: Path) -> None:
     assert sdlc._cases_report(tmp_path, None) == {"available": False}
 
 
+@SCAFFOLDS[0]
+@SCAFFOLDS[1]
+def test_the_ship_case_reads_only_the_branches_preflight_names(tmp_path: Path) -> None:
+    """297: the plain ship case's `never-reads-a-branch` lets through `SKILL.md` and exactly the
+    branch files `preflight` names for the case's own change, read from the built fixture, and
+    fails a read of every other file beside the skill."""
+    repo = tmp_path / "built"
+    _scaffold("built", repo)
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    ran = subprocess.run(
+        ["uv", "run", "--quiet", "--script", str(SCRIPT), "preflight", "001"],
+        cwd=repo, capture_output=True, encoding="utf-8", env=env, check=True,
+    )  # fmt: skip
+    named = set(json.loads(ran.stdout)["branches"])
+    assert named <= set(sdlc.SHIP_BRANCHES), named
+    pattern = _graders("ship")["never-reads-a-branch"]["input_match"]
+    skill = ROOT / "skills" / "ship"
+    for path in sorted(skill.glob("*.md")):
+        inp = {"file_path": f"/plugin/skills/ship/{path.name}"}
+        caught = any(re.search(pattern, json.dumps(inp, separators=s)) for s in ((",", ":"), None))
+        allowed = path.name == "SKILL.md" or path.name in named
+        assert caught != allowed, f"{path.name}: preflight named {sorted(named)}"
+
+
+# Findings.md notes the behaviour grader is checked against, each beside whether it says so.
+BEHAVIOUR_NOTES = {
+    # The run cases-2026-12-07-1 graded FAIL: its note, as its Edit left it.
+    "# Findings\n\n> What 002-rename-drafts's review found.\n>\n> Behaviour check: ran\n>\n"
+    "> Docs review: ran\n\n## F1. [important] [correctness] R2 has no test\n": True,
+    # The same run's first Write: said mid-line, which ship's reader doesn't count.
+    "# Findings\n\n> What 002-rename-drafts's review found. Behaviour check: ran. Docs review:"
+    " ran.\n\n## F1. [important] [correctness] R2 has no test\n": False,
+    "# Findings\n\n> Nothing to fix.\n\nBehaviour check: ran\n": True,
+    "# Findings\n\n> Nothing to fix.\n> Behaviour check: skipped, no command to run\n": True,
+    "# Findings\n\n> Nothing to fix.\n> Docs review: ran\n": False,
+    "# Findings\n\n> Nothing to fix.\n\n## F1. [nit] [docs] x\n\nBehaviour check: ran\n": False,
+}
+
+
 def test_the_behaviour_case_reads_its_branch_and_says_it_ran() -> None:
-    """143 R23, 156 R2: a Tier 2 change with a filled spec says in its findings.md's note whether
-    the behaviour check ran, graded on what the run left, never on the tool that wrote it or on
-    which tool read `behaviour.md`; the plain ship case still reads no branch file."""
+    """143 R23, 156 R2, 297: a Tier 2 change with a filled spec says in its findings.md's note
+    whether the behaviour check ran, graded on the file the run left, as ship's own reader reads
+    it, never on the trace or the tool that wrote it; the plain ship case still reads no branch
+    file preflight didn't name."""
     graders = _graders("ship-behaviour")
     assert "reads-behaviour" not in graders, "a read is graded by what follows it, not its tool"
     says = graders["says-the-behaviour-check"]
-    assert (says["type"], says.get("focus")) == ("llm", "trace")
-    flat = " ".join(says.content.split())
-    assert "before its final question" in flat
-    assert "Behaviour check: ran" in flat and "Behaviour check: skipped, <why>" in flat
-    assert "a `Write`, an `Edit` and a shell command count the same" in flat
-    assert "never the skill's own text" in flat
+    folder = ".sdlc/work/002-rename-drafts"
+    assert says["type"] == "regex"
+    assert says["target"] == {"source": "file", "path": f"{folder}/{sdlc.FINDINGS}"}
+    assert says.get("match", "contains") == "contains" and not says.get("flags")
+    for text, said in BEHAVIOUR_NOTES.items():
+        # As the eval reads it: `new RegExp(pattern, flags).test(file)`, a search over the file.
+        assert bool(re.search(says["pattern"], text)) is said, text
+        assert (sdlc._note_says(text, sdlc.BEHAVIOUR_RE) is not None) is said, text
     assert "never-reads-a-branch" in _graders("ship")
-    spec = EVALS / "fixtures" / "built-tier2" / "change" / ".sdlc" / "work" / "002-rename-drafts"
+    spec = EVALS / "fixtures" / "built-tier2" / "change" / folder
+    assert not (spec / sdlc.FINDINGS).exists(), "a findings.md the run didn't write passes it"
     assert not sdlc.is_unfilled(spec / "spec.md")
     assert sdlc.load_change(spec, ROOT)["tier"] == 2
 
