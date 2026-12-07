@@ -365,8 +365,9 @@ spec.
   command is its finding instead. The rules the check applies (a chain's parts,
   `set -o pipefail`, a `! ` citation, a record never written) are `scripts/evidence.py`'s
   docstring. A verdict or decision that follows prose is read where it stands (`opening()`). A reply without its evidence, or holding
-  answers the script can't read (verdict or decision lines that disagree, none of them first, or
-  an arbiter's answers in another shape), goes back to the agent that wrote it once a round, a
+  answers the script can't read (verdict or decision lines that disagree, none of them first, a
+  reply with no verdict or decision line at all, or an arbiter's answers in another
+  shape), goes back to the agent that wrote it once a round, a
   landing round included, and its new reply is written over the old; a second stops the run.
   `agent` files the last of a session's replies that holds its answer, so a background task's
   notice answered after a verdict never replaces it. The gate

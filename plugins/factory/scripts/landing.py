@@ -3745,11 +3745,12 @@ def cmd_land_verdicts(root: Path, ident: str, record: bool = False) -> int:
     the run's depth after a resolved conflict or a fix the person asked for, `fixed`), `arbitrate`
     when one asks for changes, `pass` when none is kept, `mend` when every problem is one the
     agent that wrote it can answer again (a behaviour check's missing `## Evidence` or `exit:`,
-    verdict lines that disagree, the arbiter's unread answers), with the roles in `mend`, each
-    once a landing round (`land_mended()`), `reask` once a role's mend is used, with the roles to
-    ask afresh in `reask`, each once a landing round (`land_reasked()`, 264), or `stop`, with why:
-    a red gate or check, a kept change, a reply without a verdict, a mendable problem beside one of
-    those, or one still there after its mend and its reask, which names `/sdlc:ship`.
+    a reply with no verdict read, its lines disagreeing or none at all (301), the arbiter's
+    unread answers), with the roles in `mend`, each once a landing round (`land_mended()`),
+    `reask` once a role's mend is used, with the roles to ask afresh in `reask`, each once a
+    landing round (`land_reasked()`, 264), or `stop`, with why: a red gate or check, a kept
+    change, a mendable problem beside one of those, or one still there after its mend and its
+    reask, which names `/sdlc:ship`.
     It writes nothing but with `record`, which the land skill passes: then a `stop` is written to
     `runs/land-step.md` with its problems, for the board."""
     cfg, _ = factory.load_config(root)
@@ -3776,7 +3777,8 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     wanted = list(run["reviewers"]) if resolved or fixed else ["behaviour"]
     reviews, problems = {}, []
     # Kept apart as they're added, by the role that mends each, as `loop_state()` keeps them: a
-    # missing `## Evidence`, verdict lines that disagree, the arbiter's unread answers.
+    # missing `## Evidence`, no verdict read (lines that disagree, or none at all, 301), the
+    # arbiter's unread answers.
     mendable: dict[str, list[str]] = {}
     for role in wanted:
         file = path / f"{role}.md"
@@ -3787,7 +3789,7 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
         if not found:
             problem = factory._no_verdict(n, role, "land")
             problems.append(problem)
-            if factory.preamble(file):
+            if factory.verdict_unread(file):
                 mendable.setdefault(role, []).append(problem)
             continue
         at, m = found

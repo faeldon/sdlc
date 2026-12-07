@@ -434,10 +434,13 @@ def test_record_without_a_head_is_refused(tmp_path, capsys) -> None:
 
 @pytest.mark.portable
 def test_a_stop_names_its_way(tmp_path, capsys) -> None:
-    """R4: HEAD moved is ship, a missing evidence alone is mend, anything else is rerun."""
+    """R4: HEAD moved is ship, a missing evidence alone is mend, anything else is rerun. A reply
+    with no verdict is a mend too (301); a CHANGES that lists no change is no reply to mend."""
     root = _change(tmp_path / "verdict")
     _round(root, 1)
     _review(root, 1, "code", "Looks fine to me!")
+    assert _verdicts(root, capsys)["way"] == "mend"
+    _review(root, 1, "code", "VERDICT: CHANGES")
     assert _verdicts(root, capsys)["way"] == "rerun"
 
     root = _change(tmp_path / "evidence")
@@ -449,7 +452,7 @@ def test_a_stop_names_its_way(tmp_path, capsys) -> None:
     behaviour.write_text("VERDICT: PASS\n\n## Notes\n\nIt ran fine.\n", encoding="utf-8")
     out = _verdicts(root, capsys)
     assert (out["way"], len(out["problems"])) == ("mend", 2)
-    _review(root, 1, "code", "Looks fine to me!")
+    _review(root, 1, "code", "VERDICT: CHANGES")
     assert _verdicts(root, capsys)["way"] == "rerun", "a missing evidence and another problem"
 
     root = _change(tmp_path / "moved")

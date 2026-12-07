@@ -384,11 +384,12 @@ the commands their claims rest on, which `evidence_problems()` alone judges agai
 own `exit:` lines, by the rules `plugins/factory/scripts/evidence.py`'s docstring states, loaded
 and bound as `landing.py` is; a reply whose evidence fails,
 holding verdict or decision lines that disagree, none of them first (`opening()`, `preamble()`,
-`decision_preamble()`), a READY decision that leaves an open default it may not carry to the landing
-(`uncarried()`), an ESCALATE with no reason the script reads (`NO_REASON`, `unreasoned()`; a `-
-ESCALATED:` line in one pair of backticks is read unwrapped, `unwrapped()`, copied in
-`factory_records.py` and pinned), or a `verified.md` the script can't read, is the one stop a run
-mends, once a round for each role, a landing round counting as its own (`agent --task mend` or
+`decision_preamble()`), or none at all (`unanswered()`), a READY decision
+that leaves an open default it may not carry to the landing (`uncarried()`), an ESCALATE with no
+reason the script reads (`NO_REASON`, `unreasoned()`; a `- ESCALATED:` line in one pair of
+backticks is read unwrapped, `unwrapped()`, copied in `factory_records.py` and pinned), or a
+`verified.md` the script can't read, is the one stop a run mends, once a round for each role, a
+landing round counting as its own (`agent --task mend` or
 `--task land-mend`, recorded in `runs/mended`); a reply still unread after its mend is a `reask`
 stop, one fresh session of that role a round, the landing's counted apart, run only behind the
 person's yes (`--task reask` or `--task land-reask`, recorded there too, `reasked()`), and after it

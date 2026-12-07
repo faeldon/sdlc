@@ -284,6 +284,19 @@ def _mend(c: Case, role: str) -> str:
     return c.task(state, "mend", role)
 
 
+def _mend_unanswered(c: Case, role: str) -> str:
+    """301: a reply holding no answer line at all, the reviewer's verdict or the approver's
+    decision run on after prose, is asked again for one, told which the script found."""
+    if role == "approver":
+        c.write("decision.md", "Every round passed. DECISION: READY\n")
+        problems = [factory.NO_DECISION]
+    else:
+        c.write(f"reviews/round-1/{role}.md", "I'll start by reading the diff.\n")
+        problems = [factory._no_verdict(1, role)]
+    state = _reviewed(1, next="stop", problems=problems, mend=[role])
+    return c.task(state, "mend", role)
+
+
 def _reask(c: Case, role: str) -> str:
     """264 R5: a role whose reply still won't read after its mend, asked afresh: its own task's
     prompt for the round, then what the script found, as its mend words it."""
@@ -458,6 +471,8 @@ CASES: dict[str, Callable[[Case], str]] = {
     "mend-reason": _mend_reason,
     "mend-arbiter": lambda c: _mend(c, "arbiter"),
     "mend-verdict": lambda c: _mend(c, "code"),
+    "mend-no-verdict": lambda c: _mend_unanswered(c, "code"),
+    "mend-no-decision": lambda c: _mend_unanswered(c, "approver"),
     "mend-builder": lambda c: _mend(c, "builder"),
     "mend-behaviour": lambda c: _mend(c, "behaviour"),
     "reask-builder": lambda c: _reask(c, "builder"),

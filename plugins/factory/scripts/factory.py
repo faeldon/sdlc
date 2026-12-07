@@ -2052,6 +2052,26 @@ def _disagrees(path: Path, regex: re.Pattern) -> bool:
     return any(map(regex.match, lines)) and opening(lines, regex) is None
 
 
+def unanswered(path: Path, regex: re.Pattern) -> bool:
+    """Whether a reply holds no line `regex` reads at all (301): a session that ended before its
+    answer, or an answer run onto a line of prose. Beside `_disagrees()`, never part of it; a
+    missing reply is neither, its role still to run."""
+    if not path.is_file():
+        return False
+    return not any(map(regex.match, path.read_text(encoding="utf-8").splitlines()))
+
+
+def verdict_unread(path: Path) -> bool:
+    """Whether a reviewer's reply has no verdict `opening()` reads and a mend may ask for one:
+    verdict lines that disagree (`preamble()`) or none at all (`unanswered()`)."""
+    return preamble(path) or unanswered(path, VERDICT_RE)
+
+
+def verdict_told(path: Path) -> str:
+    """The mend's words for a reply `verdict_unread()` names, saying which the script found."""
+    return prompt_part("mend", "verdict" if preamble(path) else "no-verdict")
+
+
 def asked_changes(reviews: dict) -> list[tuple[str, str, str]]:
     """The changes a round's `CHANGES` verdicts ask for, as `(id, role, text)`: each `(role,
     text)` once, numbered `C1`… in `REVIEWERS` order (any other role after, by name), then each
@@ -3541,9 +3561,10 @@ def cmd_verdicts(
     an answer the person gave, so no build reaches the approver unreviewed.
 
     A stop names its `way` on (`WAYS`): `ship` when `HEAD` moved, `mend` when every problem is a
-    missing `## Evidence`, verdict lines that disagree in the last round (`preamble()`), the
-    arbiter's unread answers in the last round, or decision lines that disagree
-    (`decision_preamble()`), with the roles that have a mend left in `mend`; when every such reply
+    missing `## Evidence`, a last-round reply with no verdict read, its lines disagreeing
+    (`preamble()`) or none at all (`unanswered()`, 301), the arbiter's unread answers in the last
+    round, or a decision with none read, its lines disagreeing (`decision_preamble()`) or none at
+    all, with the roles that have a mend left in `mend`; when every such reply
     problem's role has used its mend, `reask` with the roles to ask afresh in `reask` (264), and
     once those are used too, `hand`; `parked` when the one problem is a park past its deadline,
     `rerun` otherwise. A role is mended once a round and asked afresh once a round, each counted
@@ -5456,7 +5477,8 @@ WAYS_WHY = {
     "ship": "An agent committed, which no agent may: read the commit, then ship it by hand with"
     " /sdlc:ship {id}.",
     "mend": (
-        "A reply lacked its ## Evidence, or held answers that disagree. Rerunning"
+        "A reply lacked its ## Evidence, held answers that disagree, or no answer line the script"
+        " reads. Rerunning"
         " /sdlc-factory:build {id} asks an agent again, once, for the reply in its shape; if that"
         " reply still lacks it, a rerun can ask it once more in a fresh session, or ship it by hand"
         " with /sdlc:ship {id}."
@@ -5583,8 +5605,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "directed": "directions"},
         "decided": {"main": "decided answer", "version": "decided version",
                     "reviews": "round rel", "again": "decided answer"},
-        "mend": {"evidence": "problems", "verdict": "", "decision": "", "confirm": "problems",
-                 "reason": "", "arbitrate": "problems"},
+        "mend": {"evidence": "problems", "verdict": "", "no-verdict": "", "decision": "",
+                 "no-decision": "", "confirm": "problems", "reason": "", "arbitrate": "problems"},
         "reask": {"builder": "rel round"},
         "resolve": {"main": "files", "gone": "gone inbox"},
         "train-resolve": {"main": "count base change files",
@@ -5847,13 +5869,13 @@ def reasked(folder: Path) -> set[tuple[str, int]]:
 
 def verdict_mend(folder: Path, state: dict, role: str | None) -> bool:
     """Whether `mend` for `role` resumes that agent's own session to answer in its shape: a
-    reviewer whose reply in the last round holds verdict lines that disagree, the approver, or
-    the arbiter. A behaviour check owing evidence runs afresh instead."""
+    reviewer whose reply in the last round holds no verdict the script reads (`verdict_unread()`),
+    the approver, or the arbiter. A behaviour check owing evidence runs afresh instead."""
     if role in ("approver", "arbiter"):
         return True
     rnd = state["rounds"][-1]["round"] if state.get("rounds") else 0
     reply = folder / "reviews" / f"round-{rnd}" / f"{role}.md"
-    return bool(rnd) and role in REVIEWERS and preamble(reply)
+    return bool(rnd) and role in REVIEWERS and verdict_unread(reply)
 
 
 def agent_name(role: str) -> str:
@@ -6384,7 +6406,12 @@ def _task_prompt(
             return told, folder / "decision.md", False
         if NO_REASON in state["problems"]:
             return prompt_part("mend", "reason"), folder / "decision.md", False
-        return prompt_part("mend", "decision"), folder / "decision.md", False
+        late = unanswered(folder / "decision.md", DECISION_RE)
+        return (
+            prompt_part("mend", "no-decision" if late else "decision"),
+            folder / "decision.md",
+            False,
+        )
     if role == "arbiter":
         where = f"reviews/round-{reviewed}/{VERIFIED}"
         found = [p for p in state["problems"] if p.startswith(where)]
@@ -6394,11 +6421,8 @@ def _task_prompt(
             False,
         )
     if verdict_mend(folder, state, role):
-        return (
-            prompt_part("mend", "verdict"),
-            folder / "reviews" / f"round-{reviewed}" / f"{role}.md",
-            False,
-        )
+        reply = folder / "reviews" / f"round-{reviewed}" / f"{role}.md"
+        return verdict_told(reply), reply, False
     if role == "builder":
         where = f"build/round-{state['built']}.md"
         return evidence_mend(state["problems"], where), folder / where, False
@@ -6442,11 +6466,7 @@ def _reask_prompt(
         return f"{own[0]}\n\n{mend[0]}", mend[1], False
     where = f"reviews/round-{reviewed}/{role}.md"
     reply = folder / where
-    told = (
-        prompt_part("mend", "verdict")
-        if preamble(reply)
-        else evidence_mend(state["problems"], where)
-    )
+    told = verdict_told(reply) if verdict_unread(reply) else evidence_mend(state["problems"], where)
     return f"{head}{prompt_part('review', 'main', round=reviewed)} {told}", reply, False
 
 
@@ -6614,8 +6634,8 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
             gone = [p for p in state["problems"] if p.startswith(f"reviews/land-{n}/{VERIFIED}")]
             told = prompt_part("mend", "arbitrate", problems="; ".join(gone))
             return told, where / VERIFIED, False
-        if preamble(where / f"{role}.md"):
-            return prompt_part("mend", "verdict"), where / f"{role}.md", False
+        if verdict_unread(where / f"{role}.md"):
+            return verdict_told(where / f"{role}.md"), where / f"{role}.md", False
         planned = _land_task(root, folder, "land-review", role)
         if isinstance(planned, str):
             return planned
@@ -6636,8 +6656,8 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
         if role == "arbiter":
             gone = [p for p in state["problems"] if p.startswith(f"reviews/land-{n}/{VERIFIED}")]
             told = prompt_part("mend", "arbitrate", problems="; ".join(gone))
-        elif preamble(where / f"{role}.md"):
-            told = prompt_part("mend", "verdict")
+        elif verdict_unread(where / f"{role}.md"):
+            told = verdict_told(where / f"{role}.md")
         else:
             told = evidence_mend(state["problems"], f"reviews/land-{n}/{role}.md")
         return f"{own[0]} {told}", own[1], False
@@ -6844,7 +6864,7 @@ def cmd_agent(
     upgrade = state.get("upgraded")
     at_p = bool(upgrade) and state["next"] == "build" and state["round"] == upgrade["round"]
     resumed = resumed or (task == "build" and at_p)
-    resumed = resumed or bool(task == "land-mend" and (role == "arbiter" or preamble(target)))
+    resumed = resumed or bool(task == "land-mend" and (role == "arbiter" or verdict_unread(target)))
     if resumed:
         # A run in flight across the rename holds its arbiter's session under the old name.
         old = [k for k, v in RENAMED.items() if v == agent_name(role)]

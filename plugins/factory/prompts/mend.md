@@ -13,9 +13,17 @@ The script can't accept your evidence: ${problems}. Run each command named again
 
 Your reply holds VERDICT: lines that disagree, so the script can't read your verdict. Reply again, the whole reply, with one VERDICT: line as the first line and nothing before it.
 
+## no-verdict
+
+Your reply holds no VERDICT: line, so the script can't read your verdict: it reads only a line that starts with VERDICT: PASS or VERDICT: CHANGES, never one inside a sentence. Finish your review, then reply again, the whole reply, with one VERDICT: line as the first line and nothing before it.
+
 ## decision
 
 Your reply holds DECISION: lines that disagree, so the script can't read your decision. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it.
+
+## no-decision
+
+Your reply holds no DECISION: line, so the script can't read your decision: it reads only a line that starts with DECISION: READY or DECISION: ESCALATE, never one run on after a sentence. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it.
 
 ## confirm
 

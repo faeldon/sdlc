@@ -376,7 +376,7 @@ def test_a_second_reply_never_replaces_the_verdict(tmp_path, capsys, claude, mon
         .startswith("VERDICT: CHANGES")
     )
 
-    # No reply holds a verdict: the last is filed, and it stops the run as it would have.
+    # No reply holds a verdict: the last is filed, and a stop the reviewer is mended for (301).
     monkeypatch.setenv("FAKE_CLAUDE_REPLIES", json.dumps(["Reading the diff.", "I ran out."]))
     (folder / "reviews" / "round-1" / "code.md").unlink()
     code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
@@ -384,7 +384,7 @@ def test_a_second_reply_never_replaces_the_verdict(tmp_path, capsys, claude, mon
     filed = (folder / "reviews" / "round-1" / "code.md").read_text(encoding="utf-8")
     assert filed == "I ran out.\n"
     out = _verdicts(root, capsys)
-    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["code"]), out
 
 
 @pytest.mark.portable
@@ -438,7 +438,7 @@ def test_opening_reads_the_answer_line(case) -> None:
 
 def test_a_verdict_after_prose_is_read(tmp_path, capsys) -> None:
     """140 R6: `preamble()`'s cases as they stood, each read as its answer where it stands, the
-    prose kept in the file, with no mend; a reply with no verdict is still a stop."""
+    prose kept in the file, with no mend; a reply with no verdict is still a stop, mended (301)."""
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     _round(root, 1)
@@ -461,7 +461,7 @@ def test_a_verdict_after_prose_is_read(tmp_path, capsys) -> None:
     decision.unlink()
     reply.write_text("I couldn't review it.\n", encoding="utf-8")
     out = _verdicts(root, capsys)
-    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    assert (out["next"], out["way"]) == ("stop", "mend"), out
 
 
 def test_a_cost_line_written_mid_rebase_goes_into_the_resolved_commit(tmp_path, capsys) -> None:
@@ -603,10 +603,71 @@ def test_an_approver_s_disagreeing_decisions_are_mended_by_the_approver(
     decision.write_text("Again.\n\nDECISION: READY\nDECISION: ESCALATE\n", encoding="utf-8")
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"]) == ("stop", "reask"), "once a round, then afresh (264)"
-    # No DECISION: line at all is nothing to mend: there is no answer to put first.
+    # No DECISION: line at all is mended too (301): the approver is asked for one, first.
     decision.write_text("I couldn't decide.\n", encoding="utf-8")
     (folder / "runs" / "mended").unlink()
-    assert _verdicts(root, capsys)["way"] == "rerun"
+    assert _verdicts(root, capsys)["way"] == "mend"
+
+
+def _ladder(root: Path, capsys, claude, monkeypatch, role: str, reply: Path, again: str) -> None:
+    """The ladder a reply with no answer line climbs (301): `mend` for `role`, resuming its own
+    session, told what the script found and recorded as its cause; still unread, `reask` in a
+    fresh session; still unread after that, `hand`."""
+    folder = root / ".sdlc" / "work" / NAME
+    names = {"code": ("reviewer-code", "VERDICT:", "verdict-lines"),
+             "approver": ("approver", "DECISION:", "decision-lines")}  # fmt: skip
+    agent, line, cause = names[role]
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / f"{agent}.sessions").write_text("s-1\n", encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLAUDE_REPLY", again)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", role, None)
+    assert code == 0 and out["to"] == f".sdlc/work/{NAME}/{reply.relative_to(folder).as_posix()}"
+    argv = claude()[-1]["argv"]
+    assert argv[-2:] == ["--resume", "s-1"] and f"sdlc-factory:{agent}" in argv
+    assert f"holds no {line} line" in argv[1] and "first line" in argv[1], argv[1]
+    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == f"{role} 1 {cause}\n"
+    assert reply.read_text(encoding="utf-8") == again + "\n", "written over"
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["reask"]) == ("stop", "reask", [role]), out
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", role, None)
+    assert code == 0, out
+    argv = claude()[-1]["argv"]
+    assert "--session-id" in argv and "--resume" not in argv
+    assert f"holds no {line} line" in argv[argv.index("-p") + 1]
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"], out["reask"]) == ("stop", "hand", [], []), out
+
+
+def test_a_reviewer_s_missing_verdict_is_mended_then_reasked_then_handed(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """301: a reviewer reply holding no VERDICT: line at all (a session that ended after one
+    sentence) is a `mend` for that reviewer, never a `rerun` that reads the same file again."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    reply = folder / "reviews" / "round-1" / "code.md"
+    reply.write_text("I'll start by reading the diff.\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["code"]), out
+    assert out["problems"] == [factory._no_verdict(1, "code")]
+    _ladder(root, capsys, claude, monkeypatch, "code", reply, "Reading the tests now.")
+
+
+def test_an_approver_s_late_decision_is_mended_then_reasked_then_handed(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """301: an approver reply whose DECISION: runs on after a sentence of prose, so no line opens
+    with it, is a `mend` for the approver, never a `rerun` that reads the same file again."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    decision = folder / "decision.md"
+    decision.write_text("Every round passed. DECISION: READY\n\nFine.\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
+    assert out["problems"] == [factory.NO_DECISION]
+    _ladder(root, capsys, claude, monkeypatch, "approver", decision, "All good. DECISION: READY")
 
 
 def test_a_verifier_s_unread_answers_are_mended_once(tmp_path, capsys, claude, monkeypatch):

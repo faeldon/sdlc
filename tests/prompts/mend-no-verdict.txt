@@ -1,0 +1,1 @@
+Your reply holds no VERDICT: line, so the script can't read your verdict: it reads only a line that starts with VERDICT: PASS or VERDICT: CHANGES, never one inside a sentence. Finish your review, then reply again, the whole reply, with one VERDICT: line as the first line and nothing before it.

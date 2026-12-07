@@ -3057,8 +3057,9 @@ def test_a_landing_review_missing_an_exit_is_mended_not_stopped(tmp_path, capsys
 
 @needs_uv
 def test_a_landing_verdict_that_disagrees_is_mended(tmp_path, capsys) -> None:
-    """109 R2, 140 R6–R7: a landing reply whose verdict follows prose is read where it stands;
-    one whose verdict lines disagree, none of them first, is a mend for its role."""
+    """109 R2, 140 R6–R7, 301: a landing reply whose verdict follows prose is read where it
+    stands; one whose verdict lines disagree, none of them first, or that holds none, is a mend
+    for its role."""
     root, tree = _landing(tmp_path, capsys)
     reviews = _folder(tree) / "reviews" / "land-1"
     (reviews / "behaviour.md").write_text("I ran it.\n\n" + PASSED, encoding="utf-8")
@@ -3072,7 +3073,42 @@ def test_a_landing_verdict_that_disagrees_is_mended(tmp_path, capsys) -> None:
     (reviews / "behaviour.md").write_text("I couldn't run it.\n", encoding="utf-8")
     _recorded(reviews / "behaviour.md")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
-    assert out["next"] == "stop", "no verdict anywhere: nothing to put first"
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), "no verdict: asked for one"
+
+
+@needs_uv
+def test_a_landing_reply_with_no_verdict_is_mended_then_reasked_then_stopped(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """301: a landing reviewer whose reply holds no VERDICT: line is resumed by `land-mend`, told
+    the script found none, then asked afresh by `land-reask`, told the same, then the round stops
+    naming `/sdlc:ship`."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    reply = folder / "reviews" / "land-1" / "behaviour.md"
+    unread = "I started on it.\n"
+    reply.write_text(unread, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "reviewer-behaviour.sessions").write_text("s-b\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
+    told = factory.prompt_part("mend", "no-verdict")
+    calls = _replies(monkeypatch, unread)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0, out
+    assert calls[0][-2:] == ["--resume", "s-b"], "the reviewer resumed to give its verdict"
+    assert calls[0][calls[0].index("-p") + 1] == told
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["reask"]) == ("reask", ["behaviour"]), out
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 0, out
+    argv = calls[1]
+    assert "--session-id" in argv and "--resume" not in argv
+    prompt = argv[argv.index("-p") + 1]
+    assert "Review landing round 1" in prompt and prompt.endswith(told), prompt
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"], out["reask"]) == ("stop", [], []), out
+    assert "/sdlc:ship 001" in out["problems"][-1], out["problems"]
 
 
 @needs_uv

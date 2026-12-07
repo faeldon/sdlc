@@ -222,17 +222,18 @@ def loop_state(
                 found = factory.evidence.evidence_problems(root, folder, reply, role)
                 mendable.setdefault(role, []).extend(found)
     problems += [p for found in mendable.values() for p in found]
+    # A last-round reply with no verdict read, its lines disagreeing or none at all (301).
     for role in factory.REVIEWERS if last else ():
-        if factory.preamble(folder / "reviews" / f"round-{last['round']}" / f"{role}.md"):
+        if factory.verdict_unread(folder / "reviews" / f"round-{last['round']}" / f"{role}.md"):
             mendable.setdefault(role, []).append(factory._no_verdict(last["round"], role))
     # The arbiter's answers in the last round the script couldn't read, and the approver's
-    # decision lines that disagree: each its own agent's to give again.
+    # decision lines that disagree, or none at all (301): each its own agent's to give again.
     if last:
         path = folder / "reviews" / f"round-{last['round']}" / factory.VERIFIED
         _, wrong = factory.read_verified(path, last["round"], last["reviews"])
         if wrong:
             mendable["arbiter"] = wrong
-    if decision_preamble(folder):
+    if decision_preamble(folder) or factory.unanswered(folder / "decision.md", factory.DECISION_RE):
         mendable["approver"] = [factory.NO_DECISION]
     # A READY resting on an open default it may not carry to the landing: the approver's to give
     # again, a line it may give for each, or ESCALATE.

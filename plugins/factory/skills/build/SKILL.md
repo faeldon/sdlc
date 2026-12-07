@@ -723,9 +723,9 @@ the next step for that change. A `problem` is a stop, reported for that change a
      names: a missing `## Evidence`, or a cited command the session never ran, ran with no exit
      or, the builder's, ran red (the builder resumed, or a new behaviour check for that round,
      told each command and asked to run what its claims rest on again), a reviewer's verdict lines that
-     disagree, none of them first (that reviewer resumed, asked to reply again with one
-     `VERDICT:` line first), the approver's decision lines that disagree (`approver`, resumed for
-     one `DECISION:` line first),
+     disagree, none of them first, or no verdict line at all (that reviewer resumed, asked to reply
+     again with one `VERDICT:` line first), the approver's decision lines that disagree, or none
+     the script reads (`approver`, resumed for one `DECISION:` line first),
      or answers in `verified.md` the script couldn't read (`arbiter`, resumed with what the
      script found). Each reply is written over the old one.
 
