@@ -417,3 +417,19 @@ Raised by: 298-landing-hardening (correctness)
 Left undone by 304-docs-followups, carried forward when it landed: `plugins/factory/agents/builder.md` still quotes `templates/checks.md`'s note, which says `/sdlc:ship` reruns the checks; a factory change's checks are rerun by `/sdlc-factory:land`'s `factory.py accept`. The note is the template's own text, so a rewording belongs in the template (and the builder's copy beside it), not here.
 See .sdlc/work/304-docs-followups/notes.md in its commit.
 Raised 2026-12-08.
+
+## [2026-12-08-6] [idea] A host declares its own skills' cases for ship and the landing
+
+Today the skills' cases exist only in the plugin's own repo. A host with skills of its own
+can't have `run-cases`, ship or the factory's landing run them. A host can declare them in a
+`[cases]` table in `.sdlc/config.toml`:
+- `scope`: a command, offline and free, `{base}` filled in, printing JSON
+  `{skills, cases: [{name, suite, allowance}], cap_usd}`.
+- `run`: a command, `{base}` and `{out}` filled in, writing into run-cases' own folder. Its
+  last printed line, `Skill evals: ran, X of N; failed: …; environment: …`, is the note
+  findings.md takes. It exits 1 on a failed or inconclusive case, and 2 on a reused `--out`.
+`_cases_report()` reads the table, `run-cases` calls `run`, and `sdlc.py config` stops warning
+about an unknown `[cases]` section. The key names are the host's proposal, waiting on sdlc.
+Theme: tests
+Origin: host
+Raised 2026-12-08.
