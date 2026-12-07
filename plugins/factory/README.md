@@ -42,6 +42,16 @@ group on `idea:`, `fixes:` and `closes:`, and the run starts. A no removes the f
 (`seed <id> --discard`) and leaves the seeds in the register. A `;` batch goes through
 `/sdlc:intent`.
 
+A change that should land after others can be opened now and built later. `start` reads its
+`depends_on:` and gives `waits_on`: each change it names that has no `Close` commit on the base
+branch yet. It also proposes each other open change whose diff touches a path the intent or spec
+(or a seed's drafts) names, for the person to confirm. With any, on a change no builder has
+started, the question's first answer is `yes, hold until <numbers> land`. That answer opens the
+change, for a seed through `open-seed` and for a Tier 2 through `write-spec` and `stage design`.
+It then runs `hold <NNN> --on <numbers>`, which sets `depends_on:` in place, writes `runs/held.md`
+and starts no agent. `/sdlc:status` and the board show what the change waits on, and name
+`/sdlc-factory:build NNN` once the last of those has closed.
+
 What stays deterministic, and the person's, is manual mode's:
 
 - **The stages.** `factory.py` refuses a step the change's tier and `stage:` don't allow, and
@@ -541,6 +551,8 @@ round.
   runs/parked.md                PARKED: gate, then what is held, by whom, since, the retry, the
                                 deadline and the attempts: a busy host's park, vouched as a gate
                                 record is, removed by the next attempt that isn't busy
+  runs/held.md                  HELD: the changes a hold waits on, then SINCE: when; written
+                                by hold, read by status and the board at plan or design
   runs/edited.md                EDITED: decisions.md or spec.md, then BY: the role, task and
                                 session, WAS: its hash before and COPY: the copy of it as it was,
                                 runs/<name>.<session>.before, offered only while it still holds

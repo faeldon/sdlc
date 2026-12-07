@@ -21,6 +21,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py park *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py write-spec *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py stage *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py restart *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py upgrade *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move *)'
@@ -150,6 +151,16 @@ its commits the change lacks, and `question`, Step 2's question, and `preview`, 
 spec), each worded by the script in the form
 this run takes (a spec draft, none, a `restart` or `upgraded`), with the base branch's gate, its
 `[review] sensitive` list and its `[ui]` already read into it.
+
+**What the change waits on.** `start` also gives `waits_on`: each open change this one should land
+after, as `change` and `why`. `why` is `depends_on` for a change its `depends_on:` names that has
+no `Close` commit yet, and `edits <paths>` for an open change whose diff touches a path its intent
+or spec names. The second kind is the script's proposal, for the person to confirm. A
+`depends_on:` id that names a dropped change, or no change at all, is a `warnings` line, never a
+wait. A change no builder has started (Tier 1 at `plan`, Tier 2 at `plan` or `design`, with no
+`restart`, `upgraded` or `reask`) that waits on anything also gets `hold`: `on`, the numbers it
+waits on; `answer`, the hold's answer; and `typed`, each answer the four-answer dialog leaves out.
+Its `question` and `preview` then put the hold first. Show each wait with its why.
 
 With no refusals, bring the change up to date before any agent reads it:
 
@@ -359,6 +370,12 @@ sound; the person comes back to it with `/sdlc-factory:build`, `/sdlc-factory:sp
 
 A typed `yes, <words>` to it is a yes with the person's direction for the builder.
 
+**With a `hold`**, the question opens by naming what the change waits on, and its first answer is
+`hold.answer` (`yes, hold until 288 and 290 land`), with `yes` second. That answer, chosen or
+typed, is the hold, never a `yes, <words>` direction: run Step 3's hold, and nothing after it. An
+answer in `hold.typed` is left out of the dialog, and is still taken when typed in Other.
+`hold.answer` is a yes option and carries the same preview as `yes`.
+
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and `agent`'s `preview`
 then `start`'s `preview` with a spec draft, or `start`'s `preview` alone without one or for a seed
@@ -386,6 +403,21 @@ Changing the reviewers or rounds is an edit to `.sdlc/factory.toml`, and `start`
 its new `question`.
 
 ## Step 3 — Run it
+
+**On the hold's answer** (`hold.answer`, chosen or typed), open and hold the change, and start no
+agent. For a seed, run `open-seed` first, as below. With a spec draft, run `write-spec` and
+`stage <NNN> design`, as below, and never `stage <NNN> build`. Then:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold <NNN> --on <hold.on>
+```
+
+`--on` takes `hold.on`'s numbers joined by commas. `hold` adds them to the change's
+`depends_on:`, writes `runs/held.md` and starts nothing. It refuses, writing nothing, for an id
+that no longer waits (a change closed since `start` asked): show the refusal, and run `start`
+again for the question as it now stands. Then report `NNN-slug: held until <numbers> land`, and
+that `/sdlc:status` and the board name `/sdlc-factory:build NNN` once they have. That ends the run
+for this change.
 
 **For a seed, first open the change** the yes approved:
 

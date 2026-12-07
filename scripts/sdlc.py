@@ -5909,6 +5909,32 @@ def needs_of(rec: dict) -> list[str]:
     return needs
 
 
+def waiting_on(rec: dict, open_changes: list[str]) -> list[str]:
+    """The numbers on a change's `depends_on` (`rec["depends_on"]`, as ints or text) that name a
+    change in `open_changes` (the names of `status`'s open and ready-to-close changes, the dropped
+    left out), in order, matched by `names_change()`: what it waits on to land (291). The factory's
+    `dep_states()` reads the same, pinned by a shared fixture. It reads nothing itself."""
+    me = f"{rec.get('id')}-{rec.get('slug')}"
+    found: list[str] = []
+    for dep in rec.get("depends_on") or []:
+        name = next((n for n in open_changes if names_change(n, str(dep)) and n != me), None)
+        number = DIR_RE.match(name).group(1) if name else None
+        if number and number not in found:
+            found.append(number)
+    return found
+
+
+def held_step(rec: dict) -> str | None:
+    """A held change's next step (291), at `plan` or `design`, from `held` and `waits_on`:
+    `waits on <ids> to land, then /sdlc-factory:build NNN` while anything does, else the build;
+    None for a change not held. `status` and the board both name it."""
+    if not rec.get("held") or rec.get("stage") not in ("plan", "design"):
+        return None
+    build = f"/sdlc-factory:build {rec['id']}"
+    waits = rec.get("waits_on")
+    return f"waits on {', '.join(waits)} to land, then {build}" if waits else build
+
+
 def decide_step(rec: dict) -> str | None:
     """Where the person answers what an escalation at `test` still needs, from its `needs`: the
     factory's `/sdlc-factory:decide NNN`, while they hold a decision to make, defaults to confirm
@@ -11856,6 +11882,8 @@ def _change_lines(rec: dict, a: dict) -> list[str]:
     if rec.get("opened_by"):
         # Opened with no person's yes (216): autopilot's, and said so wherever it is listed.
         undone += f"  · opened by {rec['opened_by']}"
+    if rec.get("waits_on"):
+        undone += f"  · waits on {', '.join(rec['waits_on'])}"
     lines = [f"    {rec['id']}  T{tier} {stage:<8} {age:>4}  {rec['slug']:<28} {have}{undone}"]
     indent = " " * 30
     if rec["title"]:
@@ -11872,6 +11900,9 @@ def _change_lines(rec: dict, a: dict) -> list[str]:
         held, _, when = park_line(rec["parked"]).partition("; ")
         lines.append(f"{indent}⏸ {_cut(held + ';', STATUS_WIDTH - len(indent) - 2)}")
         lines.append(f"{indent}  {when}")
+    elif step := held_step(rec):
+        # A change held until what it waits on lands (291): the wait, then the build.
+        lines.append(f"{indent}→ {step}")
     return lines
 
 
@@ -12135,6 +12166,18 @@ def cli_status(root: Path, home: Path, args) -> int:
         }
         rec["needs"] = needs_of(reading)
         rec["column"] = column(reading | {"needs": rec["needs"], "mode": None})
+    # What each open change waits on to land (291), by the one rule the board reads too, and
+    # whether a hold recorded it.
+    alive = [f"{r['id']}-{r['slug']}" for r in a["open"]] + [
+        r["branch"] for r in a["ready"] if r["kind"] != "dropped"
+    ]
+    for rec in a["open"]:
+        rec["waits_on"] = waiting_on(rec, alive)
+        rec["held"] = (
+            factory_records.held(Path(root, rec["dir"]))
+            if rec["stage"] in ("plan", "design")
+            else None
+        )
     a["all"] = getattr(args, "all", False)
     open_ids = [f"{r['id']}-{r['slug']}" for r in a["open"]]
     a["release"] = unreleased(home, cfg, open_ids, read=bool(cfg["release"]["version_files"]))

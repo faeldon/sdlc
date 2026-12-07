@@ -3469,3 +3469,59 @@ def test_next_up_rows_carry_their_entry_lines(tmp_path: Path, monkeypatch) -> No
     assert next(r for r in rows if r["id"] == "2026-10-02-1") == bug
     nit = next(r for r in rows if r["id"] == "2026-10-03-1")
     assert nit["cost"] == "S" and nit["issues"] == [] and nit["after"] == []
+
+
+# ---------------------------------------------------------------- 291: a held change's wait
+
+
+def _waiting_change(root: Path, name: str, stage: str, depends: str = "", held: bool = False):
+    tree = root / ".claude" / "worktrees" / name
+    _git(root, "worktree", "add", "-q", "-b", name, str(tree), "main")
+    ident, slug = name.split("-", 1)
+    folder = tree / ".sdlc" / "work" / name
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        f"---\nid: {ident}\nslug: {slug}\ntier: 1\nstage: {stage}\ncreated: 2026-12-07\n"
+        f"updated: 2026-12-07\ndepends_on: {depends}\n---\n\n# {ident} — {slug}\n\n"
+        "## Problem\n\nReal prose.\n\n## Outcome\n\nIt holds.\n\n## Approach\n\nHold it.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    if held:
+        (folder / "runs").mkdir()
+        (folder / "runs" / "held.md").write_text(f"HELD: {depends.strip('[]')}\n", "utf-8")
+    return tree
+
+
+def _status_text(root: Path, capsys, monkeypatch) -> str:
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["sdlc.py", "status"])
+    capsys.readouterr()
+    sdlc.main()
+    return capsys.readouterr().out
+
+
+def test_status_names_what_a_held_change_waits_on(tmp_path: Path, capsys, monkeypatch) -> None:
+    """291 R12: an open change waiting on another gets `· waits on`; a held one at `plan` also
+    the `→` line naming the wait, then the build, and, once nothing waits, the build alone; it
+    stays in Planned, never Needs you."""
+    root = _repo(tmp_path)
+    _waiting_change(root, "288-open-one", "build")
+    _waiting_change(root, "008-reopen-drafts", "plan", "[288]", held=True)
+    _waiting_change(root, "009-other-drafts", "build", "[288]")
+    out = _status_text(root, capsys, monkeypatch)
+    planned = out.split("■ Planned", 1)[1].split("■ Designing", 1)[0]
+    assert "008  T1 plan" in planned and "· waits on 288" in planned, out
+    assert "→ waits on 288 to land, then /sdlc-factory:build 008" in planned, out
+    building = out.split("■ Building", 1)[1].split("■ Ready", 1)[0]
+    line = next(ln for ln in building.splitlines() if "009  T1" in ln)
+    assert "· waits on 288" in line and "/sdlc-factory:build 009" not in building, out
+    assert "needs you" not in planned
+
+    _git(
+        root, "worktree", "remove", "--force", str(root / ".claude" / "worktrees" / "288-open-one")
+    )
+    _git(root, "commit", "-q", "--allow-empty", "-m", "Close 288-open-one")
+    out = _status_text(root, capsys, monkeypatch)
+    planned = out.split("■ Planned", 1)[1].split("■ Designing", 1)[0]
+    assert "→ /sdlc-factory:build 008" in planned and "waits on" not in planned, out

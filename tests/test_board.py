@@ -1407,6 +1407,9 @@ PRECEDENCE = [
      "the factory is building it: wait for its decision"),
     ("red gate", {"gate": {"current": True, "verdict": "FAIL"}},
      "the gate is red: read build/gate.md, fix it, then sdlc.py gate 016"),
+    # 291 R13: a change held until what it waits on lands.
+    ("held", {"held": ["288"], "waits_on": ["288"]},
+     "waits on 288 to land, then /sdlc-factory:build 016"),
     ("its stage's step", {}, "plan mode, then build it"),
 ]  # fmt: skip
 
@@ -1983,8 +1986,9 @@ def test_status_records_only_gain_keys(repo, monkeypatch, capsys) -> None:
     _needs_folders(repo)
     before = {r["dir"]: set(r) for r in sdlc.analyze(repo)["open"]}
     _, a = _status(repo, monkeypatch, capsys)
+    # 291 R12: what each waits on to land, and its hold.
     dispatch = {"behind", "touched_ago", "quiet", "stopped", "mending", "parked", "gate",
-                "shipping"}  # fmt: skip
+                "shipping", "waits_on", "held"}  # fmt: skip
     for rec in a["open"]:
         gained = {"needs", "answered", "column", "mend_running"}
         assert set(rec) == before[rec["dir"]] | dispatch | gained, rec["dir"]
@@ -4262,3 +4266,33 @@ def test_the_seeds_view_and_seed_cards_are_built_from_the_state() -> None:
     assert opener and '$("d-files").hidden = true' in opener.group(1)
     assert "seedsView(" in opener.group(1) or "paintSeeds()" in opener.group(1)
     assert ".card.seed" in css
+
+
+# ---------------------------------------------------------------- 291 R13: a held card
+
+
+@pytest.mark.portable
+def test_a_held_card_names_its_wait_then_the_build(repo) -> None:
+    """291 R13: a held card carries `waits_on` and `held`, names its wait then the build while
+    the change it waits on is open, the build alone once it has closed, and keeps its column."""
+    _worktree(repo, "288-open-one", 1, "build")
+    for name, tier, stage in (("008-held-drafts", 1, "plan"), ("009-held-specs", 2, "design")):
+        tree = _worktree(repo, name, tier, stage).parents[2]
+        folder = _change(tree, name, tier, stage, name.split("-", 1)[1], "[288]")
+        _write(folder / "runs" / "held.md", "HELD: 288\nSINCE: 2026-12-07T05:00:00Z\n")
+    _change(repo, "010-not-held", 1, "plan", "Not held", "[288]")
+    cards = _cards(repo)
+    held, design, plain = cards["008-held-drafts"], cards["009-held-specs"], cards["010-not-held"]
+    assert (held["waits_on"], held["held"], held["column"]) == (["288"], ["288"], "planned")
+    assert held["next"] == "waits on 288 to land, then /sdlc-factory:build 008"
+    assert design["column"] == "designing", design["column"]
+    assert design["next"] == "waits on 288 to land, then /sdlc-factory:build 009"
+    assert plain["waits_on"] == ["288"] and plain["next"] == "plan mode, then build it"
+
+    _git(
+        repo, "worktree", "remove", "--force", str(repo / ".claude" / "worktrees" / "288-open-one")
+    )
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "Close 288-open-one")
+    held = _cards(repo)["008-held-drafts"]
+    assert held["waits_on"] == [] and held["next"] == "/sdlc-factory:build 008"
+    assert held["column"] == "planned"

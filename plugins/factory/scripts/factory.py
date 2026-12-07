@@ -194,8 +194,8 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 
 HELP_ORDER = (
     "config", "start", "seed", "open-seed", "fresh", "verdicts", "decisions", "ask", "carry",
-    "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "restart",
-    "upgrade", "move",
+    "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "hold",
+    "restart", "upgrade", "move",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
     "cases", "land-fix", "ready", "escapes", "report-dir", "score", "slice", "answer", "autopilot",
 )  # fmt: skip
@@ -1577,15 +1577,46 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
     return f"{gate}{review}{tail}"
 
 
+def wait_lines(waits: list[dict] | None) -> list[str]:
+    """A held question's preview opens with one `Waits on:` line for each change it waits on."""
+    return [f"Waits on: {w['change']} ({w['why']})" for w in waits or []]
+
+
+def held_question(question: str, waits: list[dict], who: str, seed: bool) -> tuple[str, dict]:
+    """`question` with the hold put first (291 R3), and the `hold` its yes runs: `on`, the numbers
+    it waits on, in order; `answer`, `yes, hold until <on> land`; and `typed`, each answer the cut
+    to four leaves out, still taken when typed. The question opens by naming each wait and its
+    `why`, saying the hold sets `depends_on:` and starts no agent (and, for a seed, still opens the
+    change), then asks `question` as it was, its answers after the hold's and `yes` first."""
+    body, _, answers = question.rpartition(" (")
+    on = [DIR_RE.match(w["change"]).group(1) for w in waits]
+    answer = f"yes, hold until {_listed(on)} land"
+    shown = [answer, "yes", *(a for a in answers.rstrip(")").split(" / ") if a != "yes")]
+    items = _listed([f"{w['change']} ({w['why']})" for w in waits])
+    opens = (
+        "still opens the change (its number, worktree, issue and setup, and a Tier 2's spec), "
+        if seed
+        else ""
+    )
+    clause = (
+        f"{who} waits on {items}, not yet closed: the hold {opens}sets {_listed(on)} on its "
+        "depends_on: and starts no agent."
+    )
+    hold = {"on": on, "answer": answer, "typed": shown[4:]}
+    return f"{clause} Or {body[:1].lower()}{body[1:]} ({' / '.join(shown[:4])})", hold
+
+
 def build_preview(
-    start: dict, check: str | None, spec: str | None = None, sensitive: list[str] = ()
-) -> str:
+    start: dict, check: str | None, spec: str | None = None, sensitive: list[str] = (),
+    waits: list[dict] | None = None,
+) -> str:  # fmt: skip
     """The build gate's dialog preview (210), from the same `start` output and base-branch check
     `build_question()` words the question from, so the two never disagree: the gate, each depth's
     rounds and reviewers, `max_runs`, every role's model at each depth, and, with a `restart`, the
     archive and the round, or, with `upgraded`, its record and `spec`, the spec.md it wrote. The
     docs round is named where the question names it (`_docs_round_can()`), with a `sensitive`
-    list. Cut to `PREVIEW_LINES`: the skill shows all of it above."""
+    list; with a hold, a `Waits on:` line first for each of `waits`. Cut to `PREVIEW_LINES`: the
+    skill shows all of it above."""
     gate = (
         f"Gate: {check}, on each build before any reviewer (up to 2 fixes a round)"
         if check
@@ -1598,7 +1629,7 @@ def build_preview(
         f"{DOCS_ROUND_CLAUSE if sensitive and _docs_round_can(start) else ''}; at most "
         f"{start['max_runs']} agent runs"
     )
-    lines = [gate, rounds]
+    lines = [*wait_lines(waits), gate, rounds]
     for level in ("full", "light"):
         models = start["models_at"][level]
         lines.append(f"Models, {level}: " + ", ".join(f"{r} {m}" for r, m in models.items()))
@@ -1661,6 +1692,182 @@ def spec_question(root: Path, change: str) -> str:
     )
 
 
+# ---------------------------------------------------------------- what a build waits on (291)
+#
+# `start` reads a change's (or a seed draft's) `depends_on:` against the open changes and the
+# base branch's `Close` commits, and proposes the open changes whose diffs touch a path it names;
+# with any, its question puts the hold first, and `hold`, after the yes, records it.
+
+# The hold's record: the ids the change waits on, and when it was held. `factory_records.py`
+# holds a copy, pinned.
+HELD = Path("runs") / "held.md"
+HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
+# Where a hold may start: a change no builder has started.
+HOLDS = {(1, "plan"), (2, "plan"), (2, "design")}
+DEP_ID_RE = re.compile(r"[^\s\[\],'\"]+")
+DEP_ITEM_RE = re.compile(r"^\s+-\s*(\S.*?)\s*$")
+NAMED_SPAN_RE = re.compile(r"`([^`\n]+)`")
+NAMED_TOKEN_RE = re.compile(r"[\w./-]+")
+NAMED_EXT_RE = re.compile(r"\w\.[A-Za-z0-9]+$")
+
+
+def held(folder: Path) -> list[str] | None:
+    """The ids `runs/held.md` says the change was held on, or None without a readable record."""
+    try:
+        text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if m := HELD_RE.match(line):
+            return [i.strip() for i in m.group(1).split(",") if i.strip()]
+    return None
+
+
+def depends_ids(text: str) -> list[str]:
+    """The ids an intent's `depends_on:` names, as text, in order: `[288, 290]`, `288`, or a block
+    list. Never through YAML, which reads `012` as octal."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []
+    for i, line in enumerate(lines[1:], 1):
+        if line.strip() == "---":
+            break
+        key, sep, value = line.partition(":")
+        if not sep or key.strip() != "depends_on":
+            continue
+        if value.strip():
+            return DEP_ID_RE.findall(value)
+        items = []
+        for item in lines[i + 1 :]:
+            if not (m := DEP_ITEM_RE.match(item)):
+                break
+            items += DEP_ID_RE.findall(m.group(1))
+        return items
+    return []
+
+
+def _change_trees(root: Path) -> dict[str, dict]:
+    """Each change with a worktree of its own, by name: its `tree`, `stage` and `depends_on`."""
+    found: dict[str, dict] = {}
+    for path, branch in worktrees(root):
+        intent = path / work_rel(path) / branch / "intent.md"
+        if not DIR_RE.match(branch) or not intent.is_file():
+            continue
+        text = intent.read_text(encoding="utf-8")
+        found[branch] = {"tree": path, "stage": frontmatter(text).get("stage"),
+                         "depends_on": depends_ids(text)}  # fmt: skip
+    return found
+
+
+def dep_states(
+    root: Path, base: str, ids: list[str], me: str | None = None
+) -> list[tuple[str, str, str | None]]:
+    """Each id as `(id, state, change)`: `waits` on an open change (a worktree's, not dropped)
+    with no `Close` commit on the base branch's first-parent line; `closed` once it has one;
+    `dropped`; `self`; `unknown`, naming no open or closed change. Matched by `names_change()`."""
+    trees = _change_trees(root)
+    closed = list(closes(root, base)[0])
+    out = []
+    for ident in ids:
+        if me and names_change(me, ident):
+            out.append((ident, "self", me))
+        elif name := next((n for n in closed if names_change(n, ident)), None):
+            out.append((ident, "closed", name))
+        elif live := [n for n, t in trees.items() if names_change(n, ident)
+                      and t["stage"] != "dropped"]:  # fmt: skip
+            out.append((ident, "waits", live[0]))
+        elif gone := [n for n in trees if names_change(n, ident)]:
+            out.append((ident, "dropped", gone[0]))
+        else:
+            out.append((ident, "unknown", None))
+    return out
+
+
+def named_paths(tracked: list[str], texts: list[str]) -> tuple[set[str], set[str]]:
+    """The tracked files and directories `texts` name: each backticked span, and each bare token
+    holding a `/` or a file extension, kept when a tracked path is it, or sits under it (a
+    directory), or, for a name with no `/`, is the one tracked path with that basename. The change
+    folders are never named."""
+    work = work_rel(Path()) + "/"
+    paths = [p for p in tracked if not p.startswith(work)]
+    have = set(paths)
+    by_name: dict[str, list[str]] = {}
+    for p in paths:
+        by_name.setdefault(p.rsplit("/", 1)[-1], []).append(p)
+    files: set[str] = set()
+    dirs: set[str] = set()
+    for text in texts:
+        tokens = NAMED_SPAN_RE.findall(text) + [
+            t for t in NAMED_TOKEN_RE.findall(text)
+            if "/" in t or NAMED_EXT_RE.search(t.rstrip("."))
+        ]  # fmt: skip
+        for raw in tokens:
+            t = raw.strip().rstrip(".,;:)").lstrip("(").removeprefix("./")
+            slash, t = "/" in t, t.rstrip("/")
+            if not t or (t + "/").startswith(work):
+                continue
+            if not slash:
+                # A bare name: only the one tracked path with that basename.
+                if len(by_name.get(t, [])) == 1:
+                    files.add(by_name[t][0])
+            elif t in have:
+                files.add(t)
+            elif any(p.startswith(t + "/") for p in paths):
+                dirs.add(t)
+    return files, dirs
+
+
+def _tracked(root: Path, base: str) -> list[str]:
+    return _git_z(root, "ls-tree", "-r", "-z", "--name-only", base) or []
+
+
+def change_texts(folder: Path) -> list[str]:
+    """What a change says it touches: its `intent.md`, and its `spec.md`, or the spec-writer's
+    draft while `spec.md` is the scaffold."""
+    texts = [(folder / "intent.md").read_text(encoding="utf-8")]
+    spec = folder / "spec.md"
+    text = spec.read_text(encoding="utf-8") if spec.is_file() else ""
+    if (not text or _scaffold(text)) and (folder / SPEC_DRAFT).is_file():
+        text = (folder / SPEC_DRAFT).read_text(encoding="utf-8")
+    return [*texts, text] if text else texts
+
+
+def waits_on(
+    root: Path, base: str, deps: list[str], me: str | None, texts: list[str]
+) -> tuple[list[dict], list[str]]:
+    """What a build of change `me` (None for a seed) waits on, as `{change, why}` by number, and
+    the warnings: each id on `deps` that `dep_states()` says `waits` (`why` `depends_on`), then
+    each other open change whose diff (`_changed_paths()`) touches a path `texts` name
+    (`edits <paths>`), never one that is closed, dropped, or waits on `me` itself (a cycle)."""
+    found: dict[str, list[str]] = {}
+    warnings = []
+    for ident, state, name in dep_states(root, base, deps, me):
+        if state == "waits":
+            found.setdefault(name, []).append("depends_on")
+        elif state == "dropped":
+            warnings.append(f"depends_on: {ident} names {name}, a dropped change: nothing waits")
+        elif state == "self":
+            warnings.append(f"depends_on: {ident} names this change itself")
+        elif state == "unknown":
+            warnings.append(f"depends_on: {ident} names no open or closed change")
+    files, dirs = named_paths(_tracked(root, base), texts)
+    if files or dirs:
+        closed = closes(root, base)[0]
+        for name, t in _change_trees(root).items():
+            if name == me or name in closed or t["stage"] == "dropped":
+                continue
+            if me and any(names_change(me, d) for d in t["depends_on"]):
+                continue
+            touched = [
+                p for p in _changed_paths(t["tree"], base)
+                if p in files or any(p.startswith(d + "/") for d in dirs)
+            ]  # fmt: skip
+            if touched:
+                found.setdefault(name, []).append("edits " + ", ".join(touched))
+    order = sorted(found, key=lambda n: int(DIR_RE.match(n).group(1)))
+    return [{"change": n, "why": "; ".join(found[n])} for n in order], warnings
+
+
 def cmd_start(root: Path, ident: str, purpose: str) -> int:
     """Whether a factory step may start on this change now, and what it will run with."""
     cfg, warnings = load_config(root)
@@ -1715,12 +1922,22 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
     building = purpose == "build" and stage == "build" and not out["refusals"]
     if building and (reask := start_reask(root, ident)):
         out[REASK] = reask
+    out["waits_on"], out["hold"] = [], None
     if purpose == "build" and not out["refusals"]:
         base = out["base"]
         check = _base_check(root, base)
+        deps = depends_ids((folder / "intent.md").read_text(encoding="utf-8"))
+        out["waits_on"], warned = waits_on(root, base, deps, folder.name, change_texts(folder))
+        out["warnings"] += warned
+        fresh = (tier, stage) in HOLDS and not (out.get("restart") or out["upgraded"])
         out["question"] = build_question(out, check, _sensitive(root, base))
+        if out["waits_on"] and fresh and not out.get(REASK):
+            out["question"], out["hold"] = held_question(
+                out["question"], out["waits_on"], folder.name, seed=False
+            )
+        waits = out["waits_on"] if out["hold"] else None
         spec = _upgraded_spec(root, folder) if out["upgraded"] else None
-        out["preview"] = build_preview(out, check, spec, _sensitive(root, base))
+        out["preview"] = build_preview(out, check, spec, _sensitive(root, base), waits=waits)
     if not out["refusals"]:
         # What the change closes, fixed before any agent can edit its intent (219).
         try:
@@ -5621,6 +5838,103 @@ def cli_stage(root: Path, args) -> int:
     return cmd_stage(root, args.id, args.stage)
 
 
+def _id_key(ident: str) -> int:
+    m = re.match(r"\d+", ident)
+    return int(m.group()) if m else 0
+
+
+def set_depends(text: str, ids: list[str]) -> str:
+    """`text` with its `depends_on:` line set to `[<ids>]`, in place (a block list's items
+    folded into it), or one added before the frontmatter's closing `---`; every other byte as it
+    was, never through YAML."""
+    lines = text.splitlines(keepends=True)
+    end = next(i for i, ln in enumerate(lines) if i and ln.strip() == "---")
+    value = f"depends_on: [{', '.join(ids)}]"
+    for i, line in enumerate(lines[1:end], 1):
+        key, sep, rest = line.partition(":")
+        if sep and key.strip() == "depends_on":
+            stop = i + 1
+            while not rest.strip() and stop < end and DEP_ITEM_RE.match(lines[stop]):
+                stop += 1
+            eol = line[len(line.rstrip("\r\n")) :] or "\n"
+            return "".join([*lines[:i], value + eol, *lines[stop:]])
+    eol = lines[end - 1][len(lines[end - 1].rstrip("\r\n")) :] or "\n"
+    return "".join([*lines[:end], value + eol, *lines[end:]])
+
+
+def cmd_hold(root: Path, ident: str, on: str) -> int:
+    """Hold change `ident` until the changes `on` names land (291 R6), after the person's yes:
+    its `depends_on:` set to the union of its ids and `on`'s, ascending, by `set_depends()`, and
+    `runs/held.md` written with them and a UTC stamp, unless it already says them. No agent, no
+    host command, no git write, no stage moved. Refused, writing nothing (R7), under a live
+    autopilot run, for no such change, outside a fresh start (`HOLDS`), for no id, an id naming
+    the change itself, or one `start` wouldn't wait on now (`dep_states()`)."""
+    if autopilot_running(root):
+        return emit({"refusals": ["a hold is the person's answer: never under autopilot"]}, 1)
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    intent = folder / "intent.md"
+    text = intent.read_text(encoding="utf-8")
+    meta = frontmatter(text)
+    tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
+    out: dict = {"change": folder.name, "refusals": []}
+    if (tier, meta.get("stage")) not in HOLDS:
+        allowed = " or ".join(f"tier {t} at stage: {s}" for t, s in sorted(HOLDS))
+        out["refusals"].append(
+            f"a hold is for {allowed}, before any builder; {folder.name} is tier {tier} at "
+            f"stage: {meta.get('stage')}"
+        )
+    ids = DEP_ID_RE.findall(on or "")
+    base = _base(root)
+    if not ids:
+        out["refusals"].append("--on names no change to wait on")
+    elif base is None:
+        out["refusals"].append("no base branch: set [git] base in .sdlc/config.toml")
+    if out["refusals"]:
+        return emit(out, 1)
+    waited = []
+    for each, state, name in dep_states(root, base, ids, folder.name):
+        if state == "waits":
+            waited.append(DIR_RE.match(name).group(1))
+        elif state == "self":
+            out["refusals"].append(f"{each} names {folder.name} itself")
+        else:
+            what = {"closed": f"{name} has closed", "dropped": f"{name} was dropped"}.get(
+                state, "no open change"
+            )
+            out["refusals"].append(
+                f"{each} names {what}: nothing to wait on; run start {ident} again"
+            )
+    if out["refusals"]:
+        return emit(out, 1)
+    merged: dict[int, str] = {}
+    for each in [*depends_ids(text), *waited]:
+        merged.setdefault(_id_key(each), each)
+    ids = [merged[k] for k in sorted(merged)]
+    held_text = set_depends(text, ids)
+    if held_text != text:
+        intent.write_text(held_text, encoding="utf-8", newline="\n")
+    record = folder / HELD
+    if held(folder) != ids:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        stamp = _stamp_of(_clock())
+        record.write_text(f"HELD: {', '.join(ids)}\nSINCE: {stamp}\n", encoding="utf-8",
+                          newline="\n")  # fmt: skip
+    out.update(depends_on=ids, held=record.relative_to(root).as_posix())
+    return emit(out)
+
+
+@command(
+    "hold",
+    "hold a change until what it waits on lands: its depends_on:, and no agent",
+    arg("id"),
+    arg("--on", required=True, help="the changes it waits on, by number: 288,290"),
+)
+def cli_hold(root: Path, args) -> int:
+    return cmd_hold(root, args.id, args.on)
+
+
 # `sdlc.py`'s scaffold rule, copied (never imported) and pinned by `tests/test_factory_agent.py`:
 # a file with this many lines opening a `<…>` prompt is still the template it was scaffolded from.
 PROMPT_RE = re.compile(r"^<[^>]", re.M)
@@ -8981,12 +9295,14 @@ def _frontmatter_lines(text: str) -> list[str]:
 
 
 def seed_preview(
-    intent: str, spec: str | None, start: dict, check: str | None, *, setup: str | None = None
-) -> str:
-    """The seed gate's dialog preview: the draft intent's frontmatter, `## Problem` and
-    `## Outcome`, a Tier 2's spec draft's `## Requirements`, the worktree's `setup` command, then
-    `build_preview()`'s run, cut to `PREVIEW_LINES`; the skill shows all of it above."""
-    lines = _frontmatter_lines(intent)
+    intent: str, spec: str | None, start: dict, check: str | None, *, setup: str | None = None,
+    waits: list[dict] | None = None,
+) -> str:  # fmt: skip
+    """The seed gate's dialog preview: with a hold, a `Waits on:` line for each of `waits`; the
+    draft intent's frontmatter, `## Problem` and `## Outcome`, a Tier 2's spec draft's
+    `## Requirements`, the worktree's `setup` command, then `build_preview()`'s run, cut to
+    `PREVIEW_LINES`; the skill shows all of it above."""
+    lines = [*wait_lines(waits), *_frontmatter_lines(intent)]
     for text, heading in (
         (intent, "## Problem"),
         (intent, "## Outcome"),
@@ -9040,7 +9356,7 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     out: dict = {"seed": seed, "folder": folder.relative_to(main).as_posix(), "for": purpose,
                  "tier": tier, "slug": meta.get("slug") or None, "spec": tier == 2}  # fmt: skip
     out.update(**cfg, max_runs=max_runs(cfg), base=_base(main), warnings=warnings)
-    out.update(refusals=[], question=None, preview=None)
+    out.update(refusals=[], question=None, preview=None, waits_on=[], hold=None)
     refusals = out["refusals"]
     spec_draft = folder / SPEC_DRAFT
     if purpose != "build":
@@ -9082,7 +9398,17 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
         setup=setup,
     )  # fmt: skip
     spec = spec_draft.read_text(encoding="utf-8") if tier == 2 else None
-    out["preview"] = seed_preview(text, spec, out, check, setup=setup)
+    # What the change would wait on (291): the draft's `depends_on:`, and the open changes whose
+    # diffs touch a path the drafts name. A seed is no change yet, so nothing waits on it.
+    texts = [text, spec] if spec is not None else [text]
+    out["waits_on"], warned = waits_on(main, base, depends_ids(text), None, texts)
+    out["warnings"] += warned
+    if out["waits_on"]:
+        out["question"], out["hold"] = held_question(
+            out["question"], out["waits_on"], f"NNN-{out['slug']}", seed=True
+        )
+    waits = out["waits_on"] or None
+    out["preview"] = seed_preview(text, spec, out, check, setup=setup, waits=waits)
     shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if tier == 2 else None,
              "ids": ids, "setup": setup}  # fmt: skip
     (folder / SEED_SHOWN).write_text(json.dumps(shown) + "\n", encoding="utf-8", newline="\n")

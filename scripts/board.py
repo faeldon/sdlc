@@ -154,12 +154,23 @@ def state(root: Path) -> dict:
         for f in _on_board(root, rebasing)
     ]
     _mark_unattended(home, changes)
+    _mark_waits(changes)
     return {
         "board": MARKER, "repo": home.name, "repo_id": _repo_id(home), "trunk": trunk, "at": now,
         "changes": changes, "autopilot": autopilot_band(home, now),
         "register": register(root, home, cfg),
         "seed_drafts": sdlc.factory_records.seed_drafts(home, now),
     }  # fmt: skip
+
+
+def _mark_waits(changes: list[dict]) -> None:
+    """Set `waits_on` on each card (291): what its `depends_on` names among the cards still open
+    (`sdlc.waiting_on()`, the rule `status` reads), and a held card's next step from it."""
+    alive = [c["change"] for c in changes if c["stage"] != "dropped"]
+    for card in changes:
+        card["waits_on"] = sdlc.waiting_on(card, alive)
+        if card.get("held"):
+            card["next"] = next_action(card)
 
 
 def register(root: Path, home: Path, cfg: dict) -> dict:
@@ -471,6 +482,13 @@ def _entry(
         if landing.get("kind") == "land" and landing.get("stopped")
         else None
     )
+    # A hold (291) at `plan` or `design`: what it waits on is set once every card is read.
+    entry["held"] = (
+        read(sdlc.factory_records.HELD.as_posix(),
+             lambda: sdlc.factory_records.held(folder), None)
+        if rec["stage"] in ("plan", "design")
+        else None
+    )  # fmt: skip
     entry["problems"] = problems
     entry["spec_filled"] = "spec.md" in entry["artifacts"] and "spec.md" not in entry["unfilled"]
     # What it needs from the person, by the rules `status` reads too, and whether an escalation
@@ -935,6 +953,9 @@ def next_action(entry: dict) -> str:
     gate = entry.get("gate")
     if gate and gate["current"] and gate["verdict"] == "FAIL":
         return f"the gate is red: read build/gate.md, fix it, then sdlc.py gate {entry['id']}"
+    if step := sdlc.held_step(entry):
+        # A change held until what it waits on lands (291): the wait, then the factory's build.
+        return step
     if stage == "plan":
         return "/sdlc:spec" if tier == 2 else "plan mode, then build it"
     if stage == "design":

@@ -531,6 +531,8 @@ RECORD_NAMES = {
     "seed_entries", "seed_draft", "seed_drafts",
     # 290: each mend's cause, for the retrospective.
     "MEND_CAUSES", "MEND_CAUSE_NAMES",
+    # 291: a change held until what it waits on lands.
+    "HELD", "HELD_RE", "held",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -554,7 +556,7 @@ CONSUMER_NAMES = {
     "needs_of", "column", "seen_stage", "answered", "decide_step", "touched_paths", "BY_STAGE",
     "FACTORY_STOP_NEEDS", "hand_gate", "hand_build", "cmd_gate", "GATE_TIMEOUT", "GATE_TAIL",
     "SLOT_NAME", "_try_lock", "_gate_jobs_at", "FACTORY_CONFIG", "_ui_at", "_current_shots",
-    "UI_DEFAULTS", "_park_deadline_at", "mend_running",
+    "UI_DEFAULTS", "_park_deadline_at", "mend_running", "waiting_on", "held_step",
 }  # fmt: skip
 
 # A name a script defines for something of its own that a record's copy shares: `sdlc.py`'s
@@ -568,7 +570,7 @@ UNRELATED |= {("sdlc.py", "ENTRY_RE")}
 RECORD_FILES = (
     "decision.md", "decisions.md", "stopped.md", "step.md", "verified.md", "costs.jsonl",
     "land-times.jsonl", "gate.md", "round-", ".sessions", "ejections.jsonl", "land-train.md",
-    "land-accept.md", ".ask.md", "parked.md", "sdlc-factory-autopilot",
+    "land-accept.md", ".ask.md", "parked.md", "sdlc-factory-autopilot", "held.md",
 )  # fmt: skip
 
 
@@ -1112,3 +1114,77 @@ def test_agents_md_names_every_state_write_and_factory_read() -> None:
     reads = agents[agents.index("**The factory:") :]
     reads = reads[: reads.index("\n\n")]
     assert "AUTOPILOT_STATE" in reads and "AUTOPILOT_RUN_LOCK" in reads
+
+
+# ---------------------------------------------------------------- 291: what a held change waits on
+
+
+HELD_TEXTS = ["HELD: 288, 290\nSINCE: 2026-12-07T05:00:00Z\n", "HELD: 7\n", "SINCE: x\n", "",
+              "HELD:  \n", "prose\nHELD: 012,  13 \n"]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("text", HELD_TEXTS)
+def test_the_held_record_is_one_name(tmp_path, text) -> None:
+    """291 R11: core's `HELD` is the factory's path, and both `held()` readers read a record
+    alike, a missing one included."""
+    records = _load("factory_records_held", RECORDS_PY)
+    factory = _load("factory_held", FACTORY_PY)
+    assert records.HELD == factory.HELD and records.HELD.as_posix() == "runs/held.md"
+    assert records.held(tmp_path) is None and factory.held(tmp_path) is None
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "held.md").write_text(text, encoding="utf-8", newline="\n")
+    assert records.held(tmp_path) == factory.held(tmp_path)
+
+
+def _wait_repo(tmp_path: Path):
+    """A host whose change 008 depends on an open change (288), one shipped but not closed
+    (289), a closed one (290), a dropped one (291) and an unknown id (777)."""
+    import subprocess
+
+    def git(where: Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@t",
+                        *args], capture_output=True, check=True)  # fmt: skip
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "init")
+    git(root, "commit", "-q", "--allow-empty", "-m", "Close 290-closed-one")
+    for name, stage, depends in (
+        ("288-open-one", "build", ""),
+        ("289-shipped-one", "shipped", ""),
+        ("291-dropped-one", "dropped", ""),
+        ("008-reopen-drafts", "plan", "[288, 289, 290, 291, 777]"),
+    ):
+        tree = root / ".claude" / "worktrees" / name
+        git(root, "worktree", "add", "-q", "-b", name, str(tree), "main")
+        ident, slug = name.split("-", 1)
+        folder = tree / ".sdlc" / "work" / name
+        folder.mkdir(parents=True)
+        (folder / "intent.md").write_text(
+            f"---\nid: {ident}\nslug: {slug}\ntier: 1\nstage: {stage}\ncreated: 2026-12-07\n"
+            f"updated: 2026-12-07\ndepends_on: {depends}\n---\n\n# {ident} — {slug}\n",
+            encoding="utf-8", newline="\n",
+        )  # fmt: skip
+    return root
+
+
+def test_core_and_factory_agree_on_what_waits(tmp_path) -> None:
+    """291 R10: core's `waiting_on()`, over `status`'s open and ready-to-close lists, reads the
+    fixture set as the factory's `dep_states()` does: the open and the shipped-not-closed wait;
+    the closed, the dropped and the unknown don't."""
+    from factory_helpers import factory, sdlc
+
+    root = _wait_repo(tmp_path)
+    ids = ["288", "289", "290", "291", "777"]
+    theirs = [i for i, state, _ in factory.dep_states(root, "main", ids, "008-reopen-drafts")
+              if state == "waits"]  # fmt: skip
+    a = sdlc.analyze(root)
+    open_names = [f"{r['id']}-{r['slug']}" for r in a["open"]] + [
+        r["branch"] for r in sdlc.ready_to_close(root) if r["kind"] != "dropped"
+    ]
+    rec = next(r for r in a["open"] if r["id"] == "008")
+    assert sdlc.waiting_on(rec, open_names) == theirs == ["288", "289"]

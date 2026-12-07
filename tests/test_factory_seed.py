@@ -1098,6 +1098,54 @@ def test_open_seed_refuses_under_autopilot(tmp_path, capsys, monkeypatch) -> Non
     assert spy.ran == [] and not (folder / "opened").exists()
 
 
+# ---------------------------------------------------------------- 291 R8: a held seed
+
+
+@needs_uv
+def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """291 R8: a seed whose draft waits on an open change is asked with the hold first; the
+    hold's steps (`open-seed`, `write-spec`, `stage design`, `hold`) open the change at
+    `stage: design` with `depends_on:` naming the hold, `runs/held.md` written and no builder."""
+    root, folder = _seeded(tmp_path, capsys)
+    other = root / ".claude" / "worktrees" / "007-other-drafts"
+    _git(root, "worktree", "add", "-q", "-b", "007-other-drafts", str(other), "main")
+    (other / ".sdlc" / "work" / "007-other-drafts").mkdir(parents=True)
+    (other / ".sdlc" / "work" / "007-other-drafts" / "intent.md").write_text(
+        "---\nid: 007\nslug: other-drafts\ntier: 1\nstage: build\n---\n\n# 007 — Other\n",
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    draft = (folder / "intent.md").read_text(encoding="utf-8")
+    (folder / "intent.md").write_text(draft.replace("depends_on:\n", "depends_on: [007]\n"),
+                                      encoding="utf-8", newline="\n")  # fmt: skip
+    monkeypatch.setattr(factory, "_claude", Session())
+    code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, False)
+    assert code == 0, out
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0 and out["hold"]["on"] == ["007"], out
+    assert out["waits_on"] == [{"change": "007-other-drafts", "why": "depends_on"}]
+    assert out["question"].startswith("NNN-keep-drafts waits on 007-other-drafts (depends_on)")
+    assert out["preview"].startswith("Waits on: 007-other-drafts (depends_on)\n")
+
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0, out
+    name = out["change"]
+    number = name.split("-")[0]
+    tree, change = _change_of(root, name)
+    for step in (
+        (factory.cmd_write_spec, tree, number),
+        (factory.cmd_stage, tree, number, "design"),
+        (factory.cmd_hold, tree, number, "007"),
+    ):
+        code, out = _run(capsys, *step)
+        assert code == 0, out
+    meta = factory.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
+    assert (meta["stage"], meta["depends_on"]) == ("design", "[007]"), meta
+    assert factory.held(change) == ["007"]
+    assert not (change / "runs" / "builder.sessions").exists()
+
+
 # ---------------------------------------------------------------- R6: nothing public before the yes
 
 

@@ -153,6 +153,10 @@ RETRY_RE = re.compile(r"^RETRY: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
 DEADLINE_RE = re.compile(r"^DEADLINE: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
 ATTEMPTS_RE = re.compile(r"^ATTEMPTS: (\d+)\s*$")
 NOTE_RE = re.compile(r"^- NOTE: (.+?)\s*$")
+# A change held until what it waits on lands (291): `runs/held.md`, which only `factory.py hold`
+# writes, its ids on a `HELD:` line. Copies of `factory.py`'s, pinned (`tests/test_modules.py`).
+HELD = Path("runs") / "held.md"
+HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at.
 PAUSES = ("decide", "move", "upgrade", "spec")
 # A run upgraded to Tier 2 part way: `build/round-<P>.upgraded.md`, round P the upgraded run's
@@ -288,6 +292,19 @@ def park(folder: Path, minutes: int) -> dict | None:
         return None
     found = read_park(text)
     return capped_park(found, minutes) if found else None
+
+
+def held(folder: Path) -> list[str] | None:
+    """The ids `runs/held.md` says the change was held on, or None without a readable record. A
+    copy of `factory.py`'s, pinned. Never raises."""
+    try:
+        text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if m := HELD_RE.match(line):
+            return [i.strip() for i in m.group(1).split(",") if i.strip()]
+    return None
 
 
 def mending(folder: Path) -> dict | None:

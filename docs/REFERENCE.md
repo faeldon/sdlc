@@ -857,7 +857,12 @@ any change exists (its folder under `.sdlc/reports/seeds/`) is a card of its own
 its ids and title, saying whether it is drafting its intent, its spec-writer is running (and for
 how long, until the agent's 3-hour timeout), its draft waits for your yes, or a Tier 2 has no
 spec draft yet; it opens nothing, and it goes once `open-seed` opens the change, whose own card
-takes its place, or `seed --discard` removes the folder. A
+takes its place, or `seed --discard` removes the folder. A change whose `depends_on:` names an
+open change (one in `/sdlc:status`'s open or Landing lists, not dropped) carries `waits on 288,
+290` on its `/sdlc:status` line and its card. A change `/sdlc-factory:build` held until those land
+(its `runs/held.md`, at `plan` or `design`) stays in Planned or Designing, never Needs you. Its
+next step, on the card and as `/sdlc:status`'s `→` line, is `waits on 288, 290 to land, then
+/sdlc-factory:build NNN` while any is open, and `/sdlc-factory:build NNN` once none is. A
 click opens
 any file in the change's folder, a markdown file rendered (its text never parsed as HTML; a link
 followed only to the web, in a new tab, or to another file of the change) with a `Raw` toggle for
