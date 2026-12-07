@@ -232,6 +232,10 @@ as urgent so landings can't starve builds; a dead pid's ticket is ignored; nothi
 running gate; gate says its place in line. Today `gate_slot()` hands a freed slot to whichever
 poller wins, so on 2026-11-22 a train's tip gate queued behind five builds' round gates (one waited
 28 minutes) while the base branch moved under it.
+Within a level, a build gate for a change that others wait on (an open change naming it on
+`depends_on:`, or held on it with `factory.py hold`) goes ahead of one that blocks nothing, the
+most dependents first, then who waited longest: on 2026-12-07 seven builds queued for one slot
+while 303 waited on 302's, and the supervisor could only order the gates by hand.
 Theme: factory
 Raised 2026-11-22.
 
