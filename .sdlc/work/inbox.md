@@ -775,23 +775,6 @@ Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/reviewer-behaviour.md
 Theme: factory
 
-## [2026-12-07-15] [idea] Build can open a seed or change and hold it until what it depends on lands
-
-A seed taken with `/sdlc-factory:build` either opens and builds at once or is discarded: there is
-no answer that opens it and waits. On 2026-12-07, 2026-12-07-8 (the evidence module) was drafted
-to a spec, then held by hand until 288, 289 and 290, all editing `factory.py`, land; the only
-record of the hold was the supervisor's word. `depends_on:` orders landings (`ready`,
-`land-check`) and autopilot builds a change only once its dependencies landed, but a supervised
-`start` never reads it, and nothing compares a new seed with the changes still building. Three
-parts: a `yes, open it and hold until <NNN, …> land` answer on build's question, which runs
-`open-seed` (number, worktree, issue, a Tier 2's spec) and stops at `stage: plan` or `design`
-with `depends_on:` set and no builder; `start` treating an unlanded `depends_on` as `waits_on`,
-its hold the first answer, and `status` and the board naming `/sdlc-factory:build NNN` once the
-last dependency closes; and `start` proposing the dependencies itself, from the files the draft
-names against the open changes' diffs (the `overlaps` reading `ready` already has).
-Theme: factory
-Raised 2026-12-07.
-
 ## [2026-12-07-16] [bug] The landing misses a How to recover line the approver wrapped in backticks
 
 `RECOVER_RE` in plugins/factory/scripts/factory.py reads only a bare `- RECOVER: <path>: …` line in
