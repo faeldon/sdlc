@@ -105,39 +105,12 @@ See .sdlc/work/156-cases-that-tell/notes.md in its commit.
 Raised 2026-11-18.
 Theme: tests
 
-## [2026-11-19-27] [idea] Rewrap the remaining factory agents' prose lines past 100 columns
-
-Left undone by 173-style-paydown, carried forward when it landed: The other factory agents (`approver.md`, `builder.md`, `resolver.md`, `reviewer-behaviour.md`, `reviewer-security.md`, `reviewer-test.md`, `reviewer-ui.md`, `spec-writer.md`, `verifier.md`) keep prose lines past 100 columns; no entry named them, so they stayed out of this change.
-See .sdlc/work/173-style-paydown/notes.md in its commit.
-Raised 2026-11-19.
-Theme: style
-
-## [2026-11-19-28] [nit] the round-file sentence ("and `factory.py` writes it to `.sdlc/work/NNN-slug/reviews/round-N/test.md`…") is 105 columns, the same shape -81 fixed in `reviewer-code.md` and `reviewer-ux.md`; its "Under a decision's line" paragraph is probably the same; the change names only the first two files, so this is out of scope here
-
-Raised by the test review of 173-style-paydown, round 1: plugins/factory/agents/reviewer-test.md:13: the round-file sentence ("and `factory.py` writes it to `.sdlc/work/NNN-slug/reviews/round-N/test.md`…") is 105 columns, the same shape -81 fixed in `reviewer-code.md` and `reviewer-ux.md`; its "Under a decision's line" paragraph is probably the same; the change names only the first two files, so this is out of scope here
-
-Theme: docs
-Paths: plugins/factory/agents/reviewer-test.md
-Cost: S
-Value: low
-Raised by: 173-style-paydown (correctness)
-
 ## [2026-11-20-11] [idea] Show a spec step and its elapsed time on a Designing card
 
 Left undone by 195-designing-while-specified, carried forward when it landed: The board's step track (`_progress()`) shows nothing for a first spec draft, which records no `runs/step.md`; a card under Designing could show a `spec` step with its elapsed time.
 See .sdlc/work/195-designing-while-specified/notes.md in its commit.
 Raised 2026-11-20.
 Theme: board
-
-## [2026-11-20-12] [nit] the edited line is now about 110 characters, while its neighbours wrap near 100.
-
-Raised by the code review of 195-designing-while-specified, round 1: docs/REFERENCE.md:575: the edited line is now about 110 characters, while its neighbours wrap near 100. Rewrap the paragraph.
-
-Theme: style
-Paths: docs/REFERENCE.md
-Cost: S
-Value: low
-Raised by: 195-designing-while-specified (correctness)
 
 ## [2026-11-20-13] [nit] `specifying()` has a lot of branching and repeats the read-text-if-file pattern three times.
 
@@ -176,52 +149,12 @@ See .sdlc/work/200-tests-pruned-again/notes.md in its commit.
 Raised 2026-11-20.
 Theme: landing
 
-## [2026-11-20-52] [nit] `_names()` is the one place a string-to-path match is decided, and its docstring wraps mid-sentence and is hard to read.
-
-Raised by the code review of 200-tests-pruned-again, round 1: scripts/indicators.py:478: `_names()` is the one place a string-to-path match is decided, and its docstring wraps mid-sentence and is hard to read. Splitting it into two sentences would help.
-
-Theme: docs
-Paths: scripts/indicators.py
-Cost: S
-Value: low
-Raised by: 200-tests-pruned-again (correctness)
-
 ## [2026-11-20-56] [idea] Surface key scan follows calls only, to separate always-read keys from branch-read keys
 
 Left undone by 204-scorecard-reads-true, carried forward when it landed: The scan's reach could follow only calls, not every mention of a name, if the surface's key share should separate keys a command reads on every run from keys it reads on one branch.
 See .sdlc/work/204-scorecard-reads-true/notes.md in its commit.
 Raised 2026-11-20.
 Theme: retro
-
-## [2026-11-20-57] [nit] the line `restored \`no register entry added in the window\`.
-
-Raised by the code review of 204-scorecard-reads-true, round 1: docs/REFERENCE.md:1344: the line `restored \`no register entry added in the window\`. A greyed block's note…` is now over-long after the reflow; rewrap it
-
-Theme: docs
-Paths: docs/REFERENCE.md
-Cost: S
-Value: low
-Raised by: 204-scorecard-reads-true (correctness)
-
-## [2026-11-21-3] [nit] the register paragraph now has a line well over 100 characters, because "Each line's command is `/sdlc:intent <id>`." was glued onto the end of the new clause.
-
-Raised by the code review of 207-change-origin, round 1: docs/REFERENCE.md:508: the register paragraph now has a line well over 100 characters, because "Each line's command is `/sdlc:intent <id>`." was glued onto the end of the new clause. Rewrap it
-
-Theme: style
-Paths: docs/REFERENCE.md
-Cost: S
-Value: low
-Raised by: 207-change-origin (correctness)
-
-## [2026-11-21-4] [nit] the two lines edited for `origin:` run past the file's wrapping width.
-
-Raised by the code review of 207-change-origin, round 1: skills/intent/batch.md:34: the two lines edited for `origin:` run past the file's wrapping width. Rewrap them
-
-Theme: style
-Paths: skills/intent/batch.md
-Cost: S
-Value: low
-Raised by: 207-change-origin (correctness)
 
 ## [2026-11-21-7] [idea] Manually verify the update hook and /sdlc:update in a scratch repo
 
@@ -230,26 +163,6 @@ The hook first shipped in 1.12.0, so the "older version" must be 1.12.0 or later
 See .sdlc/work/206-update-skill/notes.md in its commit.
 Raised 2026-11-21.
 Theme: setup
-
-## [2026-11-21-9] [nit] `update_line`'s first form ("this session runs X") also fires when the install is already updated and only the restart is missing.
-
-Raised by the code review of 206-update-skill, round 1: scripts/sdlc.py:9546: `update_line`'s first form ("this session runs X") also fires when the install is already updated and only the restart is missing. `/sdlc:update` then handles it through `restart_first`, so this is fine. A short comment would say so
-
-Theme: docs
-Paths: scripts/sdlc.py
-Cost: S
-Value: low
-Raised by: 206-update-skill (correctness)
-
-## [2026-11-21-16] [nit] the reflowed *Setup* paragraph leaves a short line, "same change.
-
-Raised by the code review of 213-setup-nudge, round 1: AGENTS.md:218: the reflowed *Setup* paragraph leaves a short line, "same change. `git.attribution` has no default on", that could be rewrapped.
-
-Theme: style
-Paths: AGENTS.md
-Cost: S
-Value: low
-Raised by: 213-setup-nudge (correctness)
 
 ## [2026-11-21-24] [idea] Let ugrep's `-O EXT` pass the read-only grep check while BSD's `-O` stays refused
 
@@ -286,16 +199,6 @@ See .sdlc/work/214-ci-green/notes.md in its commit.
 Raised 2026-11-21.
 Theme: tests
 
-## [2026-11-21-44] [nit] the `# fmt: skip` on the parametrize decorator exists only to keep the table on one line; a plain `ids=` list would format normally
-
-Raised by the test review of 217-train-gates-every-tip, round 1: tests/test_train.py:1546: the `# fmt: skip` on the parametrize decorator exists only to keep the table on one line; a plain `ids=` list would format normally
-
-Theme: style
-Paths: tests/test_train.py
-Cost: S
-Value: low
-Raised by: 217-train-gates-every-tip (correctness)
-
 ## [2026-11-21-47] [idea] Let autopilot take `next_up`'s cheap-nits lines
 
 Left undone by 216-autopilot, carried forward when it landed: `next_up`'s cheap-nits lines (`rule: nits`) carry no seed id, so autopilot never takes them, though `READY_RULES` lists them.
@@ -309,16 +212,6 @@ Left undone by 216-autopilot, carried forward when it landed: The retrospective'
 See .sdlc/work/216-autopilot/notes.md in its commit.
 Raised 2026-11-21.
 Theme: autonomy
-
-## [2026-11-21-52] [nit] many `# fmt: skip` pragmas keep dense literals unformatted
-
-Raised by the test review of 216-autopilot, round 1: tests/test_autopilot.py:263: many `# fmt: skip` pragmas keep dense literals unformatted
-
-Theme: style
-Paths: tests/test_autopilot.py
-Cost: S
-Value: low
-Raised by: 216-autopilot (correctness)
 
 ## [2026-11-22-3] [nit] `_write_ci_cache` formats `checked` by hand with `+00:00`.
 
@@ -337,16 +230,6 @@ See .sdlc/work/229-park-hardening/notes.md in its commit.
 Raised 2026-11-22.
 Theme: robustness
 
-## [2026-11-22-22] [nit] the line "holder is `unknown`, and an `UNTIL` that won't read is noted and ignored.
-
-Raised by the code review of 229-park-hardening, round 1: docs/REFERENCE.md:249: the line "holder is `unknown`, and an `UNTIL` that won't read is noted and ignored. The factory then parks the change: its gate records no" is now well past the wrap used in the rest of the paragraph. Rewrap it.
-
-Theme: docs
-Paths: docs/REFERENCE.md
-Cost: S
-Value: low
-Raised by: 229-park-hardening (correctness)
-
 ## [2026-11-22-26] [idea] Gate slots go by priority, landings first, then by who waited longest
 
 Gate slots go by priority, then by who waited longest: a waiting gate leaves a ticket (change,
@@ -359,26 +242,6 @@ poller wins, so on 2026-11-22 a train's tip gate queued behind five builds' roun
 28 minutes) while the base branch moved under it.
 Theme: factory
 Raised 2026-11-22.
-
-## [2026-11-22-27] [nit] the reflowed sentence leaves one line well past the 100-column wrap the rest of the paragraph keeps ("outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check` excludes or the train").
-
-Raised by the code review of 228-autopilot-readiness, round 1: plugins/factory/README.md:606: the reflowed sentence leaves one line well past the 100-column wrap the rest of the paragraph keeps ("outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check` excludes or the train"). Re-wrap it.
-
-Theme: docs
-Paths: plugins/factory/README.md
-Cost: S
-Value: low
-Raised by: 228-autopilot-readiness (correctness)
-
-## [2026-11-22-30] [nit] the `kind != "nit" and (by or is_building(e))` branch is correct.
-
-Raised by the code review of 230-nit-flow, round 1: scripts/sdlc.py:7776: the `kind != "nit" and (by or is_building(e))` branch is correct. A short comment would help, saying that a nit's claim check is deliberately separate from `_claimed_by`.
-
-Theme: docs
-Paths: scripts/sdlc.py
-Cost: S
-Value: low
-Raised by: 230-nit-flow (correctness)
 
 ## [2026-11-22-39] [idea] A change the landing review kept goes back to the factory, not to ship by hand
 
@@ -433,19 +296,6 @@ The suite takes 2,899 seconds serially (median test 0.2 s), and the gate's round
 
 Look at each again in one change, whose review decides.
 Theme: tests
-Priority: high
-Raised by the retrospective of 2026-11-22.
-
-## [2026-11-22-49] [idea] Pay down the docs nits
-
-14 `docs` nits are open, past the process doc's threshold of 5, the oldest from 2026-11-19. Pay them down in one change: check each against the code first, and retire as stale any the code has moved past.
-Theme: docs
-Raised by the retrospective of 2026-11-22.
-
-## [2026-11-22-51] [idea] Pay down the style and refactor nits
-
-8 `style` nits and 6 `refactor` nits are open, both past the threshold of 5, the oldest from 2026-11-19. Pay them down in one change: check each against the code first, and retire as stale any the code has moved past.
-Theme: style
 Priority: high
 Raised by the retrospective of 2026-11-22.
 
@@ -534,16 +384,6 @@ Paths: tests/test_board.py
 Cost: S
 Value: med
 Raised by: 272-handback-step-verdicts-names (correctness)
-
-## [2026-12-05-1] [nit] the pin also closes a hole: before it, a change could edit its own `preflight`/`ship` and so ease its own landing's signals.
-
-Raised by the security review of 269-landing-ship-args-agree, round 1: docs/CONTRIBUTING.md:68: the pin also closes a hole: before it, a change could edit its own `preflight`/`ship` and so ease its own landing's signals. Saying so would stop a later change from undoing the pin as only a convenience
-
-Theme: docs
-Paths: docs/CONTRIBUTING.md
-Cost: S
-Value: med
-Raised by: 269-landing-ship-args-agree (contract)
 
 ## [2026-12-05-2] [idea] Name the factory's resolve --continue in cmd_resolve's conflict-marker refusal for a train change
 
@@ -728,21 +568,6 @@ waits on its `After:` seeds and name them.
 Theme: factory
 Raised by the person, 2026-12-07.
 
-## [2026-12-07-22] [bug] The build skill's gate step doesn't say to run it in the background
-
-Reported by a host's supervisor session: following `plugins/factory/skills/build/SKILL.md`
-literally, it ran `factory.py gate <NNN>` in the foreground, and the host's check (about 217
-seconds) blocked the person's session for three and a half minutes. The skill says the supervisor
-never waits on an agent, and names `run_in_background` for every `factory.py agent` call and for
-`park --wait`, but its `gate` step gives the bare command, and nothing makes it run in the
-background. Fix: say `run_in_background` on the `gate` step and on any other multi-minute script
-step (`cases`, `accept`), then read the JSON when it exits, as `agent` does; or make the gate a
-step that can't be run blocking by a literal reading.
-Origin: host
-Theme: factory
-Severity: low
-Paths: plugins/factory/skills/build/SKILL.md
-
 ## [2026-12-07-23] [idea] Point core's park-copy docstrings and comment at parking.py
 
 Left undone by 293-park-module-and-child-env, carried forward when it landed: Core's prose still names `factory.py` as the home of the park's code: `factory_records.py`'s `read_park()` and `capped_park()` docstrings ("a copy of `factory.py`'s"), and the comment above `sdlc.py`'s `_park_deadline_at()`. The pins compare against `parking.py`'s code now. The spec forbids editing `factory_records.py`'s copies, so the wording is left for a change of its own.
@@ -753,4 +578,16 @@ Raised 2026-12-07.
 
 Left undone by 293-park-module-and-child-env, carried forward when it landed: pre-existing: [context] AGENTS.md:317: it says `gate` and `check` (through `_run_check()`) are the only places the factory runs a host's command, apart from `open-seed`'s setup. `shots` also runs the host's `[ui] serve` and `[ui] shoot` (`_serve()`, `shots()`). This was true before this diff. The diff's new `plugins/factory/README.md` paragraph lists both correctly.
 See .sdlc/work/293-park-module-and-child-env/notes.md in its commit.
+Raised 2026-12-07.
+
+## [2026-12-07-26] [idea] Rewrap the remaining over-long lines in REFERENCE, the factory README and the build skill
+
+Left undone by 295-docs-and-style-paydown, carried forward when it landed: Rewrap the remaining prose lines past 100 columns in `docs/REFERENCE.md`, `plugins/factory/README.md` and `plugins/factory/skills/build/SKILL.md` (none named by a nit).
+See .sdlc/work/295-docs-and-style-paydown/notes.md in its commit.
+Raised 2026-12-07.
+
+## [2026-12-07-27] [idea] CONTRIBUTING's list of own-script commands omits resolve, run-cases and gate
+
+Left undone by 295-docs-and-style-paydown, carried forward when it landed: pre-existing: [context] docs/CONTRIBUTING.md:65: it lists `ship`, `drop`, `base`, `sync`, `preflight` and `findings` as the commands that hand themselves to the change's own script. `OWN_SCRIPT_CMDS` in `scripts/sdlc.py` also holds `resolve`, `run-cases` and `gate`.
+See .sdlc/work/295-docs-and-style-paydown/notes.md in its commit.
 Raised 2026-12-07.
