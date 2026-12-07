@@ -1,6 +1,6 @@
 ---
 name: publish
-description: Publish the release /sdlc:release made — push main and its tag to the configured remote, never forced, then run the host's own publish command if it names one — or, once that tag is on the remote, push what has landed on main since, after one approval. Use from the main checkout once a release is tagged and looked at, or when status says Unpushed. Not for making the release (that's /sdlc:release), not with changes closed onto main after an unpushed release (release again), and never to force a remote that has moved.
+description: Publish the release /sdlc:release made — push main and its tag to the configured remote, never forced, then run the host's own publish command if it names one — or, once that tag is on the remote or in a repo that never versions, push what has landed on main since, after one approval. Use from the main checkout once a release is tagged and looked at, or when status says Unpushed. Not for making the release (that's /sdlc:release), not with changes closed onto main after an unpushed release (release again), and never to force a remote that has moved.
 argument-hint: ""
 allowed-tools:
   - AskUserQuestion
@@ -44,7 +44,9 @@ skill says `main`, it means that branch.
 issues a push closes), and every refusal: not the main checkout, not on `main` or uncommitted
 changes, no tag for the current version (`/sdlc:release` first), `main` moved past a tag the
 remote doesn't have yet (changes were closed after the release; release again so they are in it),
-or no such remote. Once the tag is on the remote, `main` past it is landed work, pushed alone.
+or no such remote. Once the tag is on the remote, `main` past it is landed work, pushed alone. With no
+`release.version_files` there is no version, tag or command (each null): `will_run` is at most
+`push <git.base>`, and the question is the push-only one below.
 `will_run` names the steps a yes would run, and `already` those the remote or the notes show done:
 `push <git.base>`, `push tag`, `publish command`, and `push notes` with the command. With
 `will_run` empty there is nothing to publish: say so and stop, with no question.

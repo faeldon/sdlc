@@ -402,7 +402,7 @@ DOC_TEMPLATES = (
     "changelog.md",
 )
 # The [docs] keys that hold a list of paths.
-DOC_LISTS = ("read_before_design", "context")
+DOC_LISTS = ("read_before_design", "context", "reviewed")
 # Every key, in any section, that holds a list of paths, or of commands, rather than a string.
 COMMAND_LISTS = ("evidence", "indicators", "test_times")
 REVIEW_LISTS = ("sensitive", "irreversible")
@@ -686,6 +686,8 @@ def cmd_config(root: Path) -> int:
     ]
     # Not warned about: the defaults name two places a CLAUDE.md can be, and a repo has one.
     docs["context"] = [doc_path(root, "context", rel) for rel in cfg["docs"]["context"]]
+    # Folders and globs, given as written: none is a file to say is missing.
+    docs["reviewed"] = list(cfg["docs"]["reviewed"])
     # Not the direction doc, which the first retrospective writes, nor the project, product,
     # health and insights docs, which are off while they don't exist.
     optional = ("direction", "project", "product", "health", "insights")
@@ -7332,7 +7334,8 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
     Never forced, so a remote that has moved is refused. A rerun skips what the remote already has
     and a publish command that already succeeded. Once the tag is on the remote, the base branch
     may have moved past it: what landed since is pushed alone, the retry for a push close or
-    release couldn't make. While the tag isn't, a base branch past it is refused. With a command,
+    release couldn't make. While the tag isn't, a base branch past it is refused. With no
+    `release.version_files` there is no tag: the base branch is pushed alone. With a command,
     the remote's `published` notes are read first and this repo's pushed after, so a second clone
     skips an upload; a refused notes push is reported, never a failed publish."""
     home = main_root(root)
@@ -7355,33 +7358,36 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return code
 
-    if not rel["version_files"]:
-        refusals.append("set release.version_files in .sdlc/config.toml, then /sdlc:release")
-        return emit(1)
-    version, problems = read_versions(home, cfg)
-    refusals += problems
-    if version is None:
-        return emit(1)
-    tag, problem = _release_tag(rel, version)
-    report.update(version=version, tag=tag)
-    if problem:
-        refusals.append(problem)
-        return emit(1)
-    # What release's `release.prepare` built for this tag, for the approval to show.
-    report["prepared"] = _git(home, "notes", "--ref", PREPARED_REF, "show", tag)
-    tagged = _git(home, "rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}")
-    tag_ref = f"refs/tags/{tag}"
-    if tagged is None:
-        refusals.append(f"no tag {tag}: run /sdlc:release first")
-    elif trunk and tagged != _git(home, "rev-parse", trunk) and not _pushed(home, remote, tag_ref):
-        # Once the tag is on the remote, what follows it is landed work, pushed alone.
-        refusals.append(
-            f"{trunk} has moved past {tag}: publish a release before closing more changes onto "
-            "it, or release again"
-        )
+    # A repo that never versions has no tag or command to publish: the push of the base branch
+    # is all there is, the push a release's tag being out leaves alone.
+    versioned = bool(rel["version_files"])
+    tag = tag_ref = None
+    if versioned:
+        version, problems = read_versions(home, cfg)
+        refusals += problems
+        if version is None:
+            return emit(1)
+        tag, problem = _release_tag(rel, version)
+        report.update(version=version, tag=tag)
+        if problem:
+            refusals.append(problem)
+            return emit(1)
+        # What release's `release.prepare` built for this tag, for the approval to show.
+        report["prepared"] = _git(home, "notes", "--ref", PREPARED_REF, "show", tag)
+        tagged = _git(home, "rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}")
+        tag_ref = f"refs/tags/{tag}"
+        if tagged is None:
+            refusals.append(f"no tag {tag}: run /sdlc:release first")
+        elif (trunk and tagged != _git(home, "rev-parse", trunk)
+              and not _pushed(home, remote, tag_ref)):  # fmt: skip
+            # Once the tag is on the remote, what follows it is landed work, pushed alone.
+            refusals.append(
+                f"{trunk} has moved past {tag}: publish a release before closing more changes "
+                "onto it, or release again"
+            )
     if _git(home, "remote", "get-url", remote) is None:
         refusals.append(f"no remote {remote!r}: set release.remote")
-    if rel["publish"]:
+    if versioned and rel["publish"]:
         report["command"], problem = _host_command(rel, "publish", version, tag)
         if problem:
             refusals.append(problem)
@@ -7414,11 +7420,12 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
 
     trunk_ref = f"refs/heads/{trunk}"
     report["unpushed"] = _unpushed(home, cfg)
-    steps = [
-        (f"push {trunk}", lambda: _pushed(home, remote, trunk_ref), push(trunk_ref)),
-        ("push tag", lambda: _pushed(home, remote, tag_ref), push(tag_ref)),
-        ("publish command", lambda: not report["command"] or published(), run_command),
-    ]
+    steps = [(f"push {trunk}", lambda: _pushed(home, remote, trunk_ref), push(trunk_ref))]
+    if versioned:
+        steps += [
+            ("push tag", lambda: _pushed(home, remote, tag_ref), push(tag_ref)),
+            ("publish command", lambda: not report["command"] or published(), run_command),
+        ]
     if check_only:
         # What the remote already has, so the skill asks about what would run: everything, main
         # alone once the tag is out, or nothing at all.

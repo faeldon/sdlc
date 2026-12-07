@@ -369,8 +369,8 @@ def test_two_fixture_hosts_give_known_counts(tmp_path: Path) -> None:
             "unknown": {"n": 0, "stops": None, "elapsed": None},
         },
     }
-    assert h["versions"]["hosts"] == {"1.4.0": 1, sdlc.plugin_version(): 1}
-    assert h["versions"]["behind"] == 1
+    # 288: the version setup last recorded, never the one a host runs, so no host is behind on it.
+    assert h["versions"] == {"setup_recorded": {"1.4.0": 1, sdlc.plugin_version(): 1}}
     s = h["surface"]
     assert s["skills"] == {"sdlc:ship": {"hosts": 1, "runs": 2}}
     assert s["commands"] == {"sdlc.py:ship": 4}
@@ -547,6 +547,7 @@ def test_the_report_has_a_hosts_section(tmp_path: Path) -> None:
     assert "| By hand |" in section and "| Factory |" in section
     assert "Factory-built changes, all time: 1." in section
     assert "| 1.4.0 | 1 |" in section
+    assert sdlc.retro.SETUP_RECORDED_NOTE in section and "behind" not in section
     host = _repo(tmp_path / "a-host")
     text = sdlc.retro.retro_report(host, sdlc.load_config(host)[0], TODAY)
     assert text.split("## Hosts\n", 1)[1].strip() == sdlc.retro.HOSTS_ELSEWHERE

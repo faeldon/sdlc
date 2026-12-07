@@ -249,6 +249,22 @@ def test_an_unknown_key_or_wrong_type_is_a_warning(tmp_path: Path, capsys):
     assert out["commands"]["build"] is None and out["commands"]["scan"] is None
 
 
+def test_docs_reviewed_is_a_list_of_paths(tmp_path: Path, capsys):
+    """288: `docs.reviewed` holds a list of paths, as REFERENCE.md documents it: no warning, and
+    `config` and `load_config()` give the list back rather than the empty default."""
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[docs]\nreviewed = ["docs/", "README.md"]\n', encoding="utf-8"
+    )
+    code, out = _config(tmp_path, capsys)
+    assert code == 0
+    assert not [w for w in out["warnings"] if "reviewed" in w], out["warnings"]
+    assert out["docs"]["reviewed"] == ["docs/", "README.md"]
+    cfg, warnings, _ = sdlc.load_config(tmp_path)
+    assert cfg["docs"]["reviewed"] == ["docs/", "README.md"]
+    assert not [w for w in warnings if "reviewed" in w]
+
+
 def test_the_release_section_resolves_with_its_defaults(tmp_path: Path, capsys):
     code, out = _config(tmp_path, capsys)
     assert code == 0

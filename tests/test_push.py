@@ -290,6 +290,37 @@ def test_publish_pushes_main_alone_once_the_tag_is_out(tmp_path, capsys) -> None
     assert _git(tmp_path / "remote.git", "rev-parse", "main") == _git(root, "rev-parse", "main")
 
 
+def test_publish_without_version_files_pushes_the_base_alone(tmp_path, capsys) -> None:
+    """288: a repo that never versions publishes the push of its base branch alone, never
+    forced, so the command status's Unpushed line names works in every host."""
+    root = _repo(tmp_path)
+    code, out = _run(capsys, sdlc.cmd_publish, root, True)
+    assert code == 0 and out["refusals"] == [] and out["will_run"] == [], "nothing to publish"
+    _landed(root, "001-reopen-drafts")
+    _landed(root, "002-keep-drafts")
+    code, out = _run(capsys, sdlc.cmd_publish, root, True)
+    assert code == 0 and out["refusals"] == [], out
+    assert out["will_run"] == ["push main"] and out["unpushed"]["changes"] == 2
+    assert (out["version"], out["tag"], out["command"]) == (None, None, None)
+    assert _git(tmp_path / "remote.git", "rev-parse", "main") != _git(root, "rev-parse", "main")
+    code, out = _run(capsys, sdlc.cmd_publish, root)
+    assert code == 0 and out["done"] == ["push main"], out
+    assert _git(tmp_path / "remote.git", "rev-parse", "main") == _git(root, "rev-parse", "main")
+
+
+def test_publish_with_version_files_still_refuses_without_a_tag(tmp_path, capsys) -> None:
+    """288: the push-only path is for a repo with no version files alone; one that versions and
+    has no tag for its version is still sent to /sdlc:release, and nothing is pushed."""
+    root = _repo(tmp_path, RELEASE)
+    (root / "pkg.json").write_text(PKG, encoding="utf-8")
+    _git(root, "add", "pkg.json")
+    _git(root, "commit", "-q", "-m", "pkg")
+    _landed(root, "001-reopen-drafts")
+    code, out = _run(capsys, sdlc.cmd_publish, root)
+    assert code == 1 and "no tag v0.4.2: run /sdlc:release first" in out["refusals"], out
+    assert _git(tmp_path / "remote.git", "rev-parse", "main") != _git(root, "rev-parse", "main")
+
+
 # ---------------------------------------------------------------- status
 
 

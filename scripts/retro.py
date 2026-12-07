@@ -4353,6 +4353,11 @@ HOST_NOTE = (
     "The host repos on one machine: a sample of one person's, never pooled with this repo's "
     "figures."
 )
+# What `versions` counts (288): a host reading this plugin in place, or updated since, runs a
+# newer one than its record says, so no host is ever called behind on it.
+SETUP_RECORDED_NOTE = (
+    "The version each host's setup last recorded, in its .sdlc/setup.json: not the version it runs."
+)
 # Why a listed host couldn't be read, each a fixed word (R5).
 UNREADABLE = ("missing", "not-a-repo", "no-base", "failed")
 # What a host holds that no figure here reads, and what would measure it.
@@ -4690,12 +4695,6 @@ def hosts_figures(home: Path, since: dict | None) -> dict:
     window = _pool([c for c in closed if after(c["close_at"])],
                    [d for d in dropped if after(d["drop_at"])], len(hosts))  # fmt: skip
     busiest = max(hosts, key=lambda h: len(h["closed"]), default=None)
-    current = sdlc.plugin_version() or ""
-
-    def behind(v: str) -> bool:
-        return bool(sdlc.SEMVER_RE.match(v) and sdlc.SEMVER_RE.match(current)
-                    and sdlc._semver(v)[:2] < sdlc._semver(current)[:2])  # fmt: skip
-
     figures = {
         "state": "read",
         "read": {
@@ -4719,9 +4718,9 @@ def hosts_figures(home: Path, since: dict | None) -> dict:
             "closed": len(busiest["closed"]),
             "by_way": _by_way_medians(busiest["closed"]),
         },  # fmt: skip
+        # What setup last recorded (`SETUP_RECORDED_NOTE`), never compared with this plugin's.
         "versions": {
-            "hosts": dict(sorted(Counter(h["version"] for h in hosts).items())),
-            "behind": sum(1 for h in hosts if behind(h["version"])),
+            "setup_recorded": dict(sorted(Counter(h["version"] for h in hosts).items())),
         },
         "surface": _host_surface(hosts),
     }
@@ -4761,8 +4760,9 @@ def _hosts_text(hosts: dict | None) -> str:
             ["Tier and way", "Changes", "Median stops", "Median elapsed"], rows))  # fmt: skip
     parts.append(f"Factory-built changes, all time: {a['by_way']['factory']}.")
     v = hosts["versions"]
-    parts.append(_table(["Version", "Hosts"], [[k, n] for k, n in v["hosts"].items()])
-                 + f"\n\n{v['behind']} behind this plugin's minor version.")  # fmt: skip
+    parts.append(_table(["Setup last recorded at", "Hosts"],
+                        [[k, n] for k, n in v["setup_recorded"].items()])
+                 + f"\n\n{SETUP_RECORDED_NOTE}")  # fmt: skip
     return "\n\n".join(parts)
 
 

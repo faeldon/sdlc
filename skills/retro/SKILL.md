@@ -67,8 +67,9 @@ What `retro` gives:
   everywhere else and with no list. `read` (hosts `listed`, `read`, `unreadable` by reason,
   `unlisted`, the installed repos the list doesn't name, and the `note`), `window` and `all`
   (closed and dropped, `by_way`, `tiers`, `dropped_at`, `escapes`, `prompts`, `metrics`), `busiest`
-  (the host with most closes, its medians by way), `versions` (and how many are `behind`) and
-  `surface` (the plugin's names the hosts use). Never a host's name or path.
+  (the host with most closes, its medians by way), `versions` (`setup_recorded`: hosts by the
+  version their setup last recorded, never the version they run, so never read as a host
+  behind or due an update) and `surface` (the plugin's names the hosts use). Never a host's name or path.
 - `process`: the report's figures, aggregates only. `window` (closed by tier, dropped, and how
   many were `measured`), `cycle` (per tier, median and longest `elapsed`, median `agent` and days
   open), `throughput` (closed per week by tier, by way of building in `ways` and by work class in

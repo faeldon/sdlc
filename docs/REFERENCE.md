@@ -1194,7 +1194,8 @@ and its output captured: one that asks a question fails at once, so give it its 
 flag, or build in `prepare` and keep `publish` to the upload. Once the tag is on the remote,
 publish pushes what landed on `main` since, alone. A repo without a tag for its current version
 is told the `git tag -a` command that makes one; a repo with no `version_files` gets the listing
-and nothing else. Dropped changes are never released.
+and nothing else, and its `/sdlc:publish` pushes `main` alone, never forced, with no tag or
+`release.publish` to run. Dropped changes are never released.
 
 **Version files.** Each holds exactly one version line, the key opening the line: JSON's
 `"version": "1.2.0"`, TOML's `version = "1.2.0"`, or Python's `__version__ = "1.2.0"`. Release
@@ -1623,7 +1624,9 @@ without `{{hosts}}` renders as before.
 `sdlc.py retro`'s `hosts` is `{"state": "unmeasured", "why": "read only in the plugin's own repo"}`
 in every repo but the plugin's own, which reads no other repo. There, with a host list (below),
 it holds the counts from the listed repos' history, apart from every other figure; with no list it
-is `unmeasured`, `why` `no host list`.
+is `unmeasured`, `why` `no host list`. Its `versions.setup_recorded` counts the hosts by the
+version their `.sdlc/setup.json` last recorded, which is not the version a host runs (one reading
+the plugin in place runs the clone's), so no host is called behind on it.
 
 `sdlc.py retro`'s `scorecard` is that table: `rows`, each with its `pillar` (Speed, Quality,
 Autonomy, Cost, Simplicity), `role` (`headline` or `guardrail`), `figure`, `unit`, `value`, `n`,
