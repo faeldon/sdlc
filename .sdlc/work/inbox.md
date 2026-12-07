@@ -815,3 +815,19 @@ Severity: med
 Paths: scripts/sdlc.py
 Theme: release
 Origin: host
+
+## [2026-12-07-11] [bug] config warns that docs.reviewed must be a string, though it is a list of paths
+
+`DOC_LISTS` in scripts/sdlc.py (`("read_before_design", "context")`) leaves out "reviewed", so
+`docs.reviewed`, documented as a list (REFERENCE.md: `reviewed = ["site/"]`) and defaulting to `[]`,
+goes to `_apply_config`'s string branch: `sdlc.py config` and `readiness` warn "docs.reviewed must be
+a string" and `load_config` falls back to `[]`. The docs review itself still reads it, since
+`_docs_list_at()` and factory.py's `_docs_at()` parse the base branch's TOML directly, so the harm is
+the false warning, which keeps `readiness` from ever reading `complete`. Seen 2026-12-07 running
+/sdlc:setup in a host on 1.13.0. Fix: add "reviewed" to `DOC_LISTS`, with a test that a list of
+paths gives no warning and `config` returns it.
+
+Severity: low
+Paths: scripts/sdlc.py
+Theme: setup
+Origin: host
