@@ -255,13 +255,6 @@ See .sdlc/work/240-spec-failure-metrics/notes.md in its commit.
 Raised 2026-12-04.
 Theme: retro
 
-## [2026-12-05-11] [idea] Agent prompts say "at /sdlc:ship" where a factory change meets land's question
-
-Left undone by 281-land-first-wording, carried forward when it landed: The factory's agent prompts (`agents/builder.md`, `approver.md`, `arbiter.md`, the reviewers) still say a person reads their work "at `/sdlc:ship`", where for most factory changes it is `/sdlc-factory:land`'s question. Not a hand-off, so left out of 281.
-See .sdlc/work/281-land-first-wording/notes.md in its commit.
-Theme: factory
-Raised 2026-12-05.
-
 ## [2026-12-05-6] [idea] Retire EXIT_RE and the behaviour-finding exit reader once no prompt asks for an echoed exit
 
 Left undone by 280-evidence-cleanup, carried forward when it landed: `EXIT_RE` now serves only `session_calls()`'s echoed exit and `sdlc.py`'s behaviour-finding reader; once no prompt asks for an echoed exit, both could go.
@@ -316,18 +309,6 @@ settle: when a built-in covers a feature, sdlc wraps it with its own as the fall
 whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 .sdlc/reports/harness-audit-2026-12-07.md.
 Theme: retro
-Raised 2026-12-07.
-
-## [2026-12-07-26] [idea] Rewrap the remaining over-long lines in REFERENCE, the factory README and the build skill
-
-Left undone by 295-docs-and-style-paydown, carried forward when it landed: Rewrap the remaining prose lines past 100 columns in `docs/REFERENCE.md`, `plugins/factory/README.md` and `plugins/factory/skills/build/SKILL.md` (none named by a nit).
-See .sdlc/work/295-docs-and-style-paydown/notes.md in its commit.
-Raised 2026-12-07.
-
-## [2026-12-07-27] [idea] CONTRIBUTING's list of own-script commands omits resolve, run-cases and gate
-
-Left undone by 295-docs-and-style-paydown, carried forward when it landed: pre-existing: [context] docs/CONTRIBUTING.md:65: it lists `ship`, `drop`, `base`, `sync`, `preflight` and `findings` as the commands that hand themselves to the change's own script. `OWN_SCRIPT_CMDS` in `scripts/sdlc.py` also holds `resolve`, `run-cases` and `gate`.
-See .sdlc/work/295-docs-and-style-paydown/notes.md in its commit.
 Raised 2026-12-07.
 
 ## [2026-12-07-29] [bug] _placeholders() misses a main checkout path that goes through a symlink
@@ -430,3 +411,9 @@ Paths: tests/test_evidence_record.py
 Cost: S
 Value: med
 Raised by: 298-landing-hardening (correctness)
+
+## [2026-12-08-3] [idea] Name the factory's landing in the checks.md template note
+
+Left undone by 304-docs-followups, carried forward when it landed: `plugins/factory/agents/builder.md` still quotes `templates/checks.md`'s note, which says `/sdlc:ship` reruns the checks; a factory change's checks are rerun by `/sdlc-factory:land`'s `factory.py accept`. The note is the template's own text, so a rewording belongs in the template (and the builder's copy beside it), not here.
+See .sdlc/work/304-docs-followups/notes.md in its commit.
+Raised 2026-12-08.
