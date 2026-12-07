@@ -799,3 +799,19 @@ setup.
 Severity: med
 Paths: scripts/retro.py
 Theme: retro
+
+## [2026-12-07-10] [bug] status sends an unpushed host with no release to /sdlc:publish, which refuses it
+
+In a host with no `release.version_files` (no versions, no tags), `sdlc.py status` prints
+"■ Unpushed: <n> closed changes not on origin/<base> … /sdlc:publish", but `publish` refuses
+before any push, "set release.version_files in .sdlc/config.toml, then /sdlc:release", so the
+line names a command that can't do what it offers and the person pushes by hand. Seen 2026-12-07
+in a host on 1.13.0: 2 closed changes (8 commits, oldest 36 days, closing #89 and #90) unpushed,
+`publish --check` exiting 1 with no `will_run`. With no release configured, `publish` should push
+the base branch alone (`will_run: ["push <base>"]`), keeping the version refusal for a tag to
+push; or status should name the push that works there.
+
+Severity: med
+Paths: scripts/sdlc.py
+Theme: release
+Origin: host
