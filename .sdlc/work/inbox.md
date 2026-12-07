@@ -156,14 +156,6 @@ See .sdlc/work/204-scorecard-reads-true/notes.md in its commit.
 Raised 2026-11-20.
 Theme: retro
 
-## [2026-11-21-7] [idea] Manually verify the update hook and /sdlc:update in a scratch repo
-
-Left undone by 206-update-skill, carried forward when it landed: Manual (the spec's Verification): in a scratch repo with the plugin installed from GitHub at an older version, a new session shows the one line (proves `systemMessage` reaches the person), `/sdlc:update` lists its steps, and `--scope project` acts on the folder it runs in.
-The hook first shipped in 1.12.0, so the "older version" must be 1.12.0 or later: 1.11.0 has no hook and shows nothing. The full check waits until 1.13.0 is published, with a repo still on 1.12.0. Until then, a 1.12.0 install shows setup's nudge, not the release's.
-See .sdlc/work/206-update-skill/notes.md in its commit.
-Raised 2026-11-21.
-Theme: setup
-
 ## [2026-11-21-24] [idea] Let ugrep's `-O EXT` pass the read-only grep check while BSD's `-O` stays refused
 
 Left undone by 212-landing-gaps, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:816: `GREP_FOLLOWS` refuses `-O` (BSD's follow-links flag) for every grep, so ugrep's harmless `-O EXT` (search by file extension) is refused too. This is overly strict, not a hole.
@@ -328,14 +320,6 @@ Raised 2026-12-04.
 Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `_ship_args()` builds the same "untracked outside the folder and `STATE_FILES`" list inline; it could call `_untracked_outside()`. Left alone: out of this change's scope, and 250 is editing nearby.
 See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
 Theme: landing
-Raised 2026-12-04.
-
-## [2026-12-04-61] [idea] Raise the cases sandbox's missing git with the plugin eval harness
-
-Left undone by 267-ship-cases-environment, carried forward when it landed: The cases' sandbox still has no working `/usr/bin/git` (xcrun's stub is refused the Command Line Tools): a case's scaffold can set neither the session's `PATH` nor the sandbox's read list, so every run depends on the session finding a git itself. Worth raising with the `plugin eval` harness, or worth a case-side remedy if it ever honours a workspace's settings `env`.
-See .sdlc/work/267-ship-cases-environment/notes.md in its commit.
-Seen again 2026-12-07 (cases-2026-12-07-1): `/usr/bin/git` and the uv/mise Pythons were blocked in ship-behaviour's runs 2 and 3, and the `environment` flag marked run 2 but not run 3.
-Theme: tests
 Raised 2026-12-04.
 
 ## [2026-12-05-2] [idea] Name the factory's resolve --continue in cmd_resolve's conflict-marker refusal for a train change
