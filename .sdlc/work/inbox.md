@@ -504,23 +504,6 @@ Left undone by 295-docs-and-style-paydown, carried forward when it landed: pre-e
 See .sdlc/work/295-docs-and-style-paydown/notes.md in its commit.
 Raised 2026-12-07.
 
-## [2026-12-07-28] [bug] A reply with no verdict or decision line first stops as a rerun that can never clear it
-
-A reviewer reply with no `VERDICT:` line at all, or an approver reply whose `DECISION:` line isn't
-first, stops the run with way `rerun` and no mend; a rerun reads the same file and stops again,
-because no step asks that role again. Only verdict or decision lines that exist and disagree
-(`preamble()`, `decision_preamble()`) get the mend, reask and hand ladder, though `MEND_MARKERS`
-already maps "holds no VERDICT" to a mend cause. Seen twice on 2026-12-07: a host's change 180,
-whose round-3 code reviewer's session ended after one sentence and wrote no verdict, and 300 here,
-whose approver wrote "I've read the change folder … before writing the decision." with
-`DECISION: READY` run onto the same line. In both, the person had to remove the reply by hand.
-Give a missing or late verdict or decision line the same ladder as disagreeing ones: one mend of
-that role, then a reask, then `hand`.
-Origin: host
-Theme: robustness
-Severity: low
-Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/run_state.py
-
 ## [2026-12-07-29] [bug] _placeholders() misses a main checkout path that goes through a symlink
 
 Found by the review of 300-evidence-path-placeholder.
