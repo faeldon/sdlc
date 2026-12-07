@@ -116,7 +116,9 @@ and where its traces are, each that hit the environment, and a skip with why; an
 **With `clear` true, the WAIT approves itself.** Say so, `the batch is clear: landing without
 asking`, and go to Step 3 with `--by auto`. A signal is anything the plugin's rules don't let it
 decide alone: a sensitive or irreversible path, `impact: major` or none proposed, an ESCALATE, a
-decision still open or assumed, an issue someone filed (`closes:`), a resolved conflict no
+decision still open or assumed, an issue someone filed (`closes:`), a branch at least `[land]
+behind` commits behind the base branch (`behind`, with the paths both changed: `leave one out`
+rebuilds it on today's base), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), a fix
 made while landing, acceptance checks, a person's step (`person`, which autopilot never lands),
 skills' cases in scope (and any that failed, hit the
@@ -150,9 +152,9 @@ right after what the preview holds, and stop.
 **Do nothing until the person says yes.** Approval is for this batch only. `leave one out` is
 the person naming which: run Step 0 again with the rest, and ask again. To change a proposed
 disposition, leave that change out and ship it with `/sdlc:ship`. `yes, with a change` approves
-the batch too, and asks for a fix to one change in it before it is gated, another impact for one
-or more changes than its approver's, or both. For a fix, take the change and the person's words
-for it from what they typed in Other, or else ask for both as plain text. For an impact, take each
+the batch too, and asks for a fix for one or more changes in it before they are gated, another
+impact for one or more changes than its approver's, or both. For each fix, take the change and the
+person's words for it from what they typed in Other, or else ask for both as plain text. For an impact, take each
 change and its impact from what they typed, each impact one of `major`, `minor`, `patch` or
 `none`; when a change or its impact is unclear, or what they typed isn't one of the four, ask for
 it as plain text. That is not a second approval, and nothing is written until Step 3. Then Step 3,
@@ -177,11 +179,12 @@ hash and each check); a `checks.md` changed since runs unattended only when ever
 command passes the script's read-only list and the approver judges it harmless, and otherwise
 stops at `accept` for you.
 
-**A fix the person asked for** (`yes, with a change`), only for the change it named: write their
-words at the end of the change's `decisions.md`, in its folder in its worktree (`Write` it with a
-`# Decisions` heading first when it doesn't exist), as a ticked line, `- [x] R<n> (person, fix):
-<their words, as they gave them>`, `<n>` one past the highest `R` there, and pass
-`--fix <NNN>=R<n>` to `--begin`. The words never go on the command line, only their id.
+**Each fix the person asked for** (`yes, with a change`), one for each change they named: write
+their words at the end of that change's `decisions.md`, in its folder in its worktree (`Write` it
+with a `# Decisions` heading first when it doesn't exist), as one ticked line for the change,
+`- [x] R<n> (person, fix): <their words, as they gave them>`, `<n>` one past the highest `R`
+there, and pass one `--fix <NNN>=R<n>` to `--begin` for each change. The words never go on the
+command line, only their id.
 
 **An impact the person gave** (`yes, with a change`), for each change they named: pass
 `--impact <NNN>=<part>` to `--begin`, `<part>` the one of `major`, `minor`, `patch` or `none` you
@@ -189,7 +192,7 @@ took from their answer, never their words. `--begin` checks each against the bat
 and refuses any other `--by` than `person`; one equal to the approver's changes nothing.
 
 Then begin the train over the batch, in `land-check`'s order, with who passed the gate (and the
-fix and the impacts, with `--by person` only):
+fixes and the impacts, with `--by person` only):
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --begin <NNN…> --by <auto or person>
@@ -232,8 +235,10 @@ commands, and only one loop runs at a time (the run lock). The steps:
 - **`resolve`**: the stack conflicts. The resolver, an agent of its own in a fresh session, told
   every change in the train, its spec and its diff, resolves the files (`agent <NNN> --task
   train-resolve`); the script stages them with the agent's reply and continues the rebase
-  (`resolve <NNN> --continue`). A resolved conflict is reviewed again by every reviewer at the
-  run's depth, and **a change in a batch that passed itself closes only once that review
+  (`resolve <NNN> --continue`). A change the gate ejected keeps its resolution: when its next
+  stack meets the same conflict, the script writes that resolution again and the reading says
+  `replayed`, so only `resolve <NNN> --continue` runs. A resolved conflict is reviewed again by
+  every reviewer at the run's depth, and **a change in a batch that passed itself closes only once that review
   passes**.
 - **`gate`**: `gate <NNN> --land`, the base branch's `[commands] check`, once at the stack's tip,
   a train of one included, on the commit that lands, before any reviewer reads any change,
@@ -266,7 +271,7 @@ commands, and only one loop runs at a time (the run lock). The steps:
   read-only list: the approver, in a fresh session, judges the changes (`agent <NNN> --task
   land-checks`), its reply filed in `.sdlc/work/NNN-slug/build/land-<n>.checks.md` under the hash
   of the file it judged; `CHECKS: HARMLESS` clears them, anything else stops at `accept`.
-- **`fix`**: the stored fix, once, as soon as that change sits in the stack (after its conflict's
+- **`fix`**: each stored fix, once, as soon as its change sits in the stack (after its conflict's
   resolution, if it had one), before any gate: `land-fix <NNN> --ask R<n>`, the change's own
   builder (`agent <NNN> --task land-fix`), `land-fix <NNN> --commit`; the train then stacks what
   is above it on the fixed commit, so the tip's gate and every reviewer at the run's depth read it.

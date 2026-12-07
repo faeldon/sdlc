@@ -10,5 +10,5 @@
 <Why only a revert could fail it, in a sentence.>
 
 ```sh
-<the command, asserting inside itself: grep -q, test, a script's exit code>
+<the command, asserting inside itself: grep -q, test, a script's exit code. A check pinning prose greps a short token, or joins lines first (tr -s '[:space:]' ' ' < <file> | grep -qF '…'), so a rewrap can't fail it>
 ```

@@ -326,6 +326,8 @@ def _land_fix(c: Case) -> str:
 def _land_review(c: Case, how: str) -> str:
     if how == "resolved":
         c.write("runs/land-resolved", "")
+    if how == "replayed":  # 289 R7: no resolver ran, so no build/land-<n>.md to read
+        c.write("runs/land-resolved", f"land-1\nREADME.md\n{factory.landing.REPLAYED}\n")
     if how == "asked":
         c.write("build/land-1.ask.md", "Name the flag `keep_drafts`.\n")
     return c.land("land-review", "code")
@@ -468,6 +470,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "land-fix": _land_fix,
     "land-review": lambda c: _land_review(c, "clean"),
     "land-review-resolved": lambda c: _land_review(c, "resolved"),
+    "land-review-replayed": lambda c: _land_review(c, "replayed"),
     "land-review-asked": lambda c: _land_review(c, "asked"),
     "land-arbitrate": _land_arbitrate,
     "land-checks": _land_checks,

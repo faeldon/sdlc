@@ -78,8 +78,9 @@ def drive_train(
 ) -> list[dict]:
     """Run the train as the land skill did, step by step, in process. With `begin`, first begin
     one over those worktrees' changes `by` auto or person, unless one is under way.
-    `resolve(tree, files)` writes a resolution; `review(folder, n, role)` a verdict (PASS by
-    default); `arbitrate(folder, verdict)` the arbiter's answer (every change dropped by default);
+    `resolve(tree, files)` writes a resolution, unless the reading says it was `replayed`;
+    `review(folder, n, role)` a verdict (PASS by default); `arbitrate(folder, verdict)` the
+    arbiter's answer (every change dropped by default);
     `mend(folder, n, role)` the role's reply again (a passing one by default), recorded in
     `runs/mended` as `agent --task land-mend` records it; `reask(folder, n, role)` the reply a
     fresh session gives when the person chose to ask it afresh (`mend`'s by default), recorded as
@@ -125,8 +126,10 @@ def drive_train(
             states = ("current", "stacked") if strict else ("current", "stacked", "conflict")
             assert code == 0 and done["state"] in states, done
         elif nxt == "resolve":
-            assert resolve is not None, out
-            resolve(tree, out["files"])
+            # A replayed resolution (289 R6) is already written: only `--continue` runs.
+            if not out.get("replayed"):
+                assert resolve is not None, out
+                resolve(tree, out["files"])
             code, done = _run(capsys, factory.landing.cmd_resolve, tree, num, True)
             assert code == 0, done
         elif nxt == "gate":

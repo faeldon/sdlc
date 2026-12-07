@@ -929,6 +929,166 @@ def test_a_train_resolution_is_reviewed_before_it_closes(tmp_path, capsys) -> No
     assert (root / "README.md").read_text(encoding="utf-8").startswith("first's one, and second's")
 
 
+def _stages(tree: Path) -> dict[str, list[str]]:
+    """Each conflicted path's stage-2 and stage-3 blob ids, as `git ls-files -u` reads them."""
+    found: dict[str, list[str]] = {}
+    for row in _git(tree, "ls-files", "-u", "-z").split("\0"):
+        if row:
+            meta, path = row.split("\t", 1)
+            _, sha, stage = meta.split()
+            if stage in ("2", "3"):
+                found.setdefault(path, ["-", "-"])[int(stage) - 2] = sha
+    return found
+
+
+RESOLUTION = ".sdlc/work/{name}/runs/land-resolution"
+
+
+@needs_uv
+def test_a_stack_conflict_keeps_its_stages_and_records_its_resolution(tmp_path, capsys) -> None:
+    """289 R3, R4: `resolve --onto` keeps each conflicted path's stage ids in the train's state as
+    it stops, before any agent; a resolver that stages its file first changes nothing kept; and
+    `--continue` writes `runs/land-resolution` (the round, then each path's two stage ids and its
+    resolved blob), vouched, into the stacked commit."""
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    second = trees[1]
+    stages = _stages(second)
+    assert set(stages) == {"README.md"}, stages
+    kept = factory.read_train(root)["changes"][second.name]["conflict"]
+    assert kept == stages, kept
+    _resolving(second, ["README.md"])
+    _git(second, "add", "README.md")  # the resolver stages it: the stages are gone from the index
+    code, out = _run(capsys, factory.landing.cmd_resolve, second, "002", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    rel = RESOLUTION.format(name=second.name)
+    record = _git(second, "show", f"HEAD:{rel}").splitlines()
+    blob = _git(second, "hash-object", "README.md")
+    ours, theirs = stages["README.md"]
+    assert record == ["land-1", f"{ours} {theirs} {blob} README.md"], record
+    assert factory.vouched(second, _folder(second), second / rel), "the ledger vouches for it"
+    assert not any(rel in ln for ln in _git(second, "status", "--porcelain").splitlines())
+    assert not factory.read_train(root)["changes"][second.name].get("conflict"), "cleared"
+
+
+def _red_while(flag: Path) -> str:
+    """A check red at a tip holding the second change's resolution while `flag` exists: a gate
+    fault in the second change alone, which bisection finds."""
+    return f"test ! -f {flag} || ! grep -q second README.md"
+
+
+def _no_resolver(tree: Path, files: list[str]) -> None:
+    raise AssertionError(f"the resolver ran on a replayed resolution: {files}")
+
+
+@needs_uv
+def test_a_gate_ejection_keeps_its_resolution_and_a_review_one_drops_it(tmp_path, capsys) -> None:
+    """289 R5: a change the gate ejects keeps `runs/land-resolution` in its pre-train commit;
+    one its landing review ejects has it removed."""
+    flag = tmp_path / "red"
+    flag.write_text("red\n", encoding="utf-8")
+    root, trees = _conflicting(tmp_path, check=_red_while(flag))
+    _begin(root, capsys)
+    last = drive_train(factory, root, capsys, resolve=_resolving)[-1]
+    assert [(e["change"], e["cause"]) for e in last["ejected"]] == [(trees[1].name, "gate")], last
+    rel = RESOLUTION.format(name=trees[1].name)
+    assert _git(trees[1], "show", f"HEAD:{rel}").startswith("land-1"), "kept on a gate's ejection"
+    assert _git(trees[1], "status", "--porcelain") == ""
+
+    other = tmp_path / "other"
+    other.mkdir()
+    root, trees = _conflicting(other)
+    _begin(root, capsys)
+    review, arbitrate = _keeping(trees[1].name)
+    last = drive_train(factory, root, capsys, resolve=_resolving, review=review,
+                       arbitrate=arbitrate)[-1]  # fmt: skip
+    assert [(e["change"], e["cause"]) for e in last["ejected"]] == [(trees[1].name, "review")]
+    rel = RESOLUTION.format(name=trees[1].name)
+    listed = _git(trees[1], "ls-tree", "-r", "--name-only", "HEAD", f".sdlc/work/{trees[1].name}")
+    assert rel not in listed.splitlines(), "a resolution a review stopped on is never replayed"
+    assert _git(trees[1], "status", "--porcelain") == ""
+
+
+@needs_uv
+def test_a_stopped_train_keeps_its_resolution(tmp_path, capsys) -> None:
+    """289 R5: `train --stop` keeps the resolution in the change's pre-train commit."""
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, resolve=_resolving, until=lambda o: o.get("next") == "gate")
+    code, out = _run(capsys, factory.landing.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    rel = RESOLUTION.format(name=trees[1].name)
+    assert _git(trees[1], "show", f"HEAD:{rel}").startswith("land-1")
+
+
+@needs_uv
+def test_a_gate_ejected_resolution_is_replayed_on_the_next_stack(tmp_path, capsys) -> None:
+    """289 R6, R7: a change the gate ejected lands again over the same conflict: its kept
+    resolution is replayed with no resolver, the reading says `replayed`, and the round is still a
+    resolved conflict, a signal until every reviewer at its depth passes it, never a stop for a
+    missing resolver's report."""
+    flag = tmp_path / "red"
+    flag.write_text("red\n", encoding="utf-8")
+    root, trees = _conflicting(tmp_path, check=_red_while(flag))
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, resolve=_resolving)
+    flag.unlink()
+    second = trees[1]
+    _begin(root, capsys, "person", second.name)
+    readings = drive_train(factory, root, capsys, resolve=_no_resolver,
+                           until=lambda o: o.get("next") == "review")  # fmt: skip
+    resolving = [r for r in readings if r["next"] == "resolve"]
+    assert len(resolving) == 1 and resolving[0]["replayed"] is True, resolving
+    folder = _folder(second)
+    n = factory.land_round(folder)
+    assert not (folder / "build" / f"land-{n}.md").exists(), "no resolver's report"
+    prompt, _, _ = factory._land_task(second, folder, "land-review", "code")
+    assert "runs/land-resolution" in prompt and f"build/land-{n}.md" not in prompt, prompt
+    cfg, _ = factory.load_config(second)
+    found = factory.landing.land_verdict(second, folder, cfg, n)
+    assert found["next"] == "review" and set(found["missing"]) == set(REVIEWED), found
+    assert factory.landing.LANDING_RESOLVED in factory.landing.resolution_signals(
+        second, folder, cfg
+    )
+    assert _git(second, "show", "HEAD:README.md") == "first's one, and second's\ntwo\nthree"
+    last = drive_train(factory, root, capsys, resolve=_no_resolver)[-1]
+    assert last["next"] == "done" and last["landed"] == [second.name], last
+    assert (root / "README.md").read_text(encoding="utf-8").startswith("first's one, and second's")
+
+
+@needs_uv
+def test_a_resolution_whose_side_changed_is_not_replayed(tmp_path, capsys) -> None:
+    """289 R6: once the base's side of the conflicted file is another blob, nothing is replayed:
+    the reading names today's `resolve`, for the resolver."""
+    flag = tmp_path / "red"
+    flag.write_text("red\n", encoding="utf-8")
+    root, trees = _conflicting(tmp_path, check=_red_while(flag))
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, resolve=_resolving)
+    flag.unlink()
+    (root / "README.md").write_text("first's one, again\ntwo\nthree\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "main edits its side again")
+    second = trees[1]
+    _begin(root, capsys, "person", second.name)
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    assert readings[-1]["replayed"] is False, readings[-1]
+    assert "<<<<<<<" in (second / "README.md").read_text(encoding="utf-8"), "nothing written"
+
+
+@pytest.mark.portable
+def test_train_run_skips_the_resolver_on_a_replay(tmp_path) -> None:
+    """289 R6: on a replayed resolution the loop runs `resolve --continue` alone, no agent."""
+    reading = {"next": "resolve", "change": "002-b", "worktree": str(tmp_path),
+               "files": ["README.md"], "replayed": True}  # fmt: skip
+    groups, stop = factory.landing._run_plan(tmp_path, reading)
+    assert stop is None and [[argv for argv, _ in g] for g in groups] == [
+        [["resolve", "002-b", "--continue"]]
+    ]
+    groups, _ = factory.landing._run_plan(tmp_path, {**reading, "replayed": False})
+    assert [g[0][0][0] for g in groups] == ["agent", "resolve"]
+
+
 @needs_uv
 def test_a_train_conflict_goes_to_the_resolver_with_every_change(tmp_path, capsys, monkeypatch):
     """R3 (147), 149 R1-R3, R9, R10: the conflict goes to the resolver as `train-resolve`, a fresh
@@ -2280,17 +2440,18 @@ def test_train_run_makes_the_stored_fix_once(tmp_path, capsys, monkeypatch) -> N
         f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
     })  # fmt: skip
     code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="auto", fix="1=R1"
+        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="auto", fix=["1=R1"]
     )
     assert code == 1 and "--by person" in out["refusals"][0], out
     code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix="1=R9"
+        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R9"]
     )
     assert code == 1 and "R9" in out["refusals"][0], out
     code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix="1=R1"
+        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"]
     )
-    assert code == 0 and out["fix"] == {"change": trees[0].name, "ask": "R1"}, out
+    assert code == 0 and out["fixes"] == [{"change": trees[0].name, "ask": "R1"}], out
+    assert "fix" not in out, "289 R11: the old key is gone"
     code, out, err = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), (out, err)
     builders = [c for c in calls() if c["agent"] == "builder"]
@@ -2320,7 +2481,7 @@ def _fix_stored(tmp_path: Path, capsys) -> tuple[Path, list[Path]]:
     (_folder(trees[0]) / "runs").mkdir()
     (_folder(trees[0]) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
     code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix="1=R1"
+        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"]
     )
     assert code == 0, out
     return root, trees
@@ -2365,7 +2526,7 @@ def test_a_fix_the_gate_needs_is_made_before_the_gate(tmp_path, capsys, monkeypa
         f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
     })  # fmt: skip
     code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix="1=R1"
+        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"]
     )
     assert code == 0, out
     steps = []
@@ -2386,6 +2547,87 @@ def test_a_fix_the_gate_needs_is_made_before_the_gate(tmp_path, capsys, monkeypa
     assert _git(root, "show", f"{_closes(root)[trees[0].name]}:aa.txt") == "AA"
     gates = [ln for ln in err.splitlines() if ln.startswith("train: gate ")]
     assert len(gates) == 1, gates
+
+
+def _two_asked(tmp_path: Path, check: str = "true") -> tuple[Path, list[Path]]:
+    """Two ready changes, aa and bb, each with the person's ticked fix `R1` in its ledger and its
+    builder's session, as its build left it."""
+    root = _repo(tmp_path, check=check)
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
+    for tree, words in zip(trees, ("say aa louder", "say bb louder"), strict=True):
+        (_folder(tree) / "decisions.md").write_text(
+            f"# Decisions\n\n- [x] R1 (person, fix): {words}\n", encoding="utf-8"
+        )
+        (_folder(tree) / "runs").mkdir()
+        (_folder(tree) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    return root, trees
+
+
+@needs_uv
+def test_a_train_makes_a_fix_for_each_change_before_the_gate(tmp_path, capsys, monkeypatch):
+    """289 R8: `--begin` takes one `--fix` for each change; each is made as soon as its change
+    sits in the stack, both before the tip's one gate, which is green only with both made."""
+    root, trees = _two_asked(tmp_path, check="grep -qx AA aa.txt && grep -qx BB bb.txt")
+    calls = fake_claude(tmp_path, monkeypatch, {
+        f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
+        f"{trees[1].name}:builder": {"write": {"bb.txt": "BB\n"}},
+    })  # fmt: skip
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person",
+                     fix=["1=R1", "2=R1"])  # fmt: skip
+    assert code == 0, out
+    assert out["fixes"] == [{"change": t.name, "ask": "R1"} for t in trees], out
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), (out, err)
+    assert out["ejected"] == [] and len(out["landed"]) == 2, out
+    builders = sorted(c["change"] for c in calls() if c["agent"] == "builder")
+    assert builders == [trees[0].name, trees[1].name], "each fix made, once"
+    steps = [ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")]
+    first_gate = next(i for i, s in enumerate(steps) if s.startswith("gate "))
+    assert {f"fix {trees[0].name}", f"fix {trees[1].name}"} <= set(steps[:first_gate]), steps
+    assert sum(s.startswith("gate ") for s in steps) == 1, steps
+    own = _closes(root)
+    assert _git(root, "show", f"{own[trees[0].name]}:aa.txt") == "AA"
+    assert _git(root, "show", f"{own[trees[1].name]}:bb.txt") == "BB"
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "by, fixes, says",
+    [
+        ("person", ["1=R1", "1=R1"], "two fixes"),
+        ("person", ["3=R1"], "isn't in the batch"),
+        ("auto", ["1=R1"], "--by person"),
+        ("person", ["1=R1", "2=R9"], "R9 isn't"),
+    ],
+    ids=["twice", "outsider", "not-person", "unticked"],
+)
+def test_train_begin_refuses_a_bad_fix(tmp_path, capsys, by, fixes, says) -> None:
+    """289 R9: one reason for each bad `--fix`, and nothing written."""
+    root, trees = _two_asked(tmp_path)
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by=by, fix=fixes)
+    assert code == 1 and len(out["refusals"]) == 1 and says in out["refusals"][0], out
+    assert not _state_file(root).exists(), "nothing written"
+
+
+@needs_uv
+def test_a_train_state_with_one_top_level_fix_still_makes_it(tmp_path, capsys, monkeypatch):
+    """289 R10: a state written before fixes were kept per change, its one `fix` at the top, still
+    resumes: the fix is made, once."""
+    root, trees = _two_asked(tmp_path)
+    calls = fake_claude(tmp_path, monkeypatch, {
+        f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
+    })  # fmt: skip
+    _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"])
+    path = _state_file(root)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    stored = state["changes"][trees[0].name].pop("fix")
+    state["fix"] = {"change": trees[0].name, **stored}
+    path.write_text(json.dumps(state), encoding="utf-8")
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), (out, err)
+    builders = [c["change"] for c in calls() if c["agent"] == "builder"]
+    assert builders == [trees[0].name], "made once"
+    assert _git(root, "show", f"{_closes(root)[trees[0].name]}:aa.txt") == "AA"
 
 
 @needs_uv

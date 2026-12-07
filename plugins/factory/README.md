@@ -112,7 +112,10 @@ reviewing, and deciding whether to escalate.
   checks the resolution before it lands. The base branch's gate runs once, at the stack's tip; a red
   tip is bisected by prefix and the change at fault is ejected, back to its commit as it was before
   the train with the reason and the gate file in its commit, while the rest land; nothing of it
-  reaches the base branch. Then the changes close in order, each by close's fast-forward, so the
+  reaches the base branch. A change the gate ejected keeps its stack's conflict resolution
+  (`runs/land-resolution`), and its next stack replays it with no resolver when the conflict's
+  two sides are the same; one a review or a refusal ejected is resolved afresh. A change at least
+  `[land] behind` commits behind the base branch is a signal, so you see it before the yes. Then the changes close in order, each by close's fast-forward, so the
   base branch's history reads as a one-at-a-time landing. When the base branch moves under the
   train, every change not landed re-stacks onto it and the tip is gated again, up to `[land] moves`
   times, but past a move that touches only the register it rebases each change as it closes, with
@@ -665,6 +668,8 @@ retry = 5                                  # minutes to the next try when the ho
 auto = true                                # a batch with no risk signal lands without asking
 batch = 5                                  # the most changes one landing takes
 moves = 3                                  # the most times a landing follows the base branch
+behind = 20                                # commits behind the base branch before land-check
+                                           # signals a change (`behind`)
 
 [autopilot]                                # /sdlc-factory:autopilot, read from the base branch
 # enabled = true                           # off until set: autopilot refuses to begin
@@ -877,7 +882,7 @@ session, its prompt, model and reply's file, and the session ids under `runs/` t
 byte (`write-spec`); the screenshots a UI review reads, from `[ui]`'s own commands (`shots`, which
 `agent` runs first); the changes ready to land and their order (`ready`); the landing's batch, its
 signals and its question (`land-check`), the train and its next step (`train`, with `--begin`, its
-`--fix`, `--eject` and `--stop`; `train --run`, the loop that takes each step, under the run lock,
+`--fix`, once for each change, `--eject` and `--stop`; `train --run`, the loop that takes each step, under the run lock,
 and `--cancel`), each change's landing (`land`, `resolve --onto`, `land-fix`, `land-verdicts`), each
 landing step recorded as it starts in `runs/land-step.md` for the board's landing track
 (`land-verdicts --record` adds a stop and why, a plain line over the tool's words), its acceptance

@@ -12,6 +12,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -3246,6 +3247,99 @@ def _bound(root: Path, moves: int) -> None:
     _git(root, "commit", "-q", "-m", f"land.moves = {moves}")
 
 
+def _behind_by(root: Path, n: int, start: int = 0) -> None:
+    """The base branch moves on by `n` commits, the first of them editing README.md's last line,
+    which the change's first line leaves alone."""
+    for k in range(start, start + n):
+        if k == 0:
+            (root / "README.md").write_text("one\ntwo\nthree, said main\n", encoding="utf-8")
+            _git(root, "commit", "-q", "-am", "main edits README")
+        else:
+            _move(root, k)
+
+
+def _behind_entry(root: Path, capsys) -> dict:
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0, batch
+    return batch["batch"][0]
+
+
+@needs_uv
+def test_a_far_behind_change_signals_behind(tmp_path, capsys) -> None:
+    """289 R1: a change 19 commits behind the base (bound 20) has no `behind` signal; at 25 it
+    has one, naming the count, a path both changed, and `leave one out`, so the batch isn't clear;
+    and `land-check`'s `signal_kinds` names it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 19)
+    entry = _behind_entry(root, capsys)
+    assert "behind" not in entry["signal_kinds"], entry["signals"]
+    _behind_by(root, 6, start=19)
+    entry = _behind_entry(root, capsys)
+    assert entry["change"] == tree.name and "behind" in entry["signal_kinds"], entry
+    said = entry["signals"][entry["signal_kinds"].index("behind")]
+    assert "25 commits behind main" in said and "README.md" in said, said
+    assert "leave one out" in said, said
+    assert "elsewhere-" not in said, "only the paths both sides changed"
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert batch["clear"] is False
+    assert "behind" in factory.landing.SIGNAL_KINDS
+
+
+def test_the_behind_bound_is_the_base_branchs(tmp_path) -> None:
+    """289 R2: `[land] behind` is read from the base branch alone, a whole number above 0,
+    default 20; a change's own is never read, and a bad value warns and leaves the default."""
+    root = _repo(tmp_path)
+    assert factory.load_config(root)[0]["land"]["behind"] == 20, "the default"
+    _git(root, "checkout", "-q", "-b", "change")
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "factory.toml").write_text("[land]\nbehind = 5\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a change lowers its own bound")
+    assert factory.load_config(root)[0]["land"]["behind"] == 20, "never the change's own"
+    _git(root, "checkout", "-q", "main")
+    for bad in ("0", "true", '"5"'):
+        (root / ".sdlc").mkdir(exist_ok=True)
+        (root / ".sdlc" / "factory.toml").write_text(f"[land]\nbehind = {bad}\n", "utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", f"land.behind = {bad}")
+        cfg, warnings = factory.load_config(root)
+        assert cfg["land"]["behind"] == 20, bad
+        assert any("land.behind" in w for w in warnings), (bad, warnings)
+    (root / ".sdlc" / "factory.toml").write_text("[land]\nbehind = 5\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "land.behind = 5")
+    assert factory.load_config(root)[0]["land"]["behind"] == 5
+
+
+def test_a_check_joining_lines_survives_a_rewrap(tmp_path, capsys) -> None:
+    """289 R15: on a prose file whose phrase a rewrap split across two lines, the check written to
+    the template's rule (its own example, joining lines first) passes through the runner `sdlc.py
+    accept` uses, and the single-line grep of the same phrase fails: the rule does what it says."""
+    template = (ROOT / "templates" / "checks.md").read_text(encoding="utf-8")
+    rule = next(ln for ln in template.splitlines() if "joins lines first" in ln)
+    example = re.search(r"\((tr .+?)\)", rule).group(1)
+    phrase = "a phrase that wraps"
+    joined = example.replace("<file>", "NOTES.md").replace("…", phrase)
+    root = _repo(tmp_path)
+    (root / "NOTES.md").write_text("- This is a phrase that\n  wraps across two lines.\n", "utf-8")
+    _git(root, "add", "NOTES.md")
+    _git(root, "commit", "-q", "-m", "notes")
+    assert sdlc.cmd_new(root, "rewrap", 1, None, worktree=True) == 0
+    tree = next((root / ".claude" / "worktrees").iterdir())
+    (_folder(tree) / "checks.md").write_text(
+        "# Checks\n\n> Acceptance checks.\n\n"
+        f"## Joined\n\n```sh\n{joined}\n```\n\n"
+        f"## One line\n\n```sh\ngrep -qF '{phrase}' NOTES.md\n```\n",
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+    code = sdlc.cmd_accept(tree, "001")
+    out = json.loads(capsys.readouterr().out)
+    passed = {c["name"]: c["passed"] for c in out["checks"]}
+    assert passed == {"Joined": True, "One line": False}, out
+    assert code == 1
+
+
 def _pass_behaviour(folder: Path, n: int) -> None:
     (folder / "reviews" / f"land-{n}" / "behaviour.md").write_text(
         _verdict("behaviour"), encoding="utf-8"
@@ -3752,7 +3846,7 @@ def _already_made(root: Path, capsys, slug: str, by: str = "person") -> tuple[Pa
     folder = _folder(tree)
     _asked(folder)
     code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=[tree.name], by="person", fix="1=R1"
+        capsys, factory.landing.cmd_train, root, begin=[tree.name], by="person", fix=["1=R1"]
     )
     assert code == 0 and out["state"] == "begun", out
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", by)
@@ -3772,13 +3866,13 @@ def test_a_fix_already_made_goes_on_without_a_commit(tmp_path, capsys) -> None:
     root = _repo(tmp_path)
     tree, folder, _ = _already_made(root, capsys, "made")
     head = _git(tree, "rev-parse", "HEAD")
-    assert not factory.read_train(root)["fix"].get("done")
+    assert not factory.read_train(root)["changes"][tree.name]["fix"].get("done")
     code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
     assert code == 0, out
     assert (out["fixed"], out["already_made"], out["round"]) == ([], True, 1), out
     assert out["head"] == _git(tree, "rev-parse", "--short", "HEAD")
     assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-    assert factory.read_train(root)["fix"]["done"] is True
+    assert factory.read_train(root)["changes"][tree.name]["fix"]["done"] is True
 
 
 @needs_uv

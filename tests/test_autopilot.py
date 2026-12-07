@@ -283,7 +283,14 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
                   "url": "https://ci/1"}}  # fmt: skip
     kinds: list[str] = []
     signals, _ = L.land_signals(
-        folder, root, "ESCALATE", {"land": {"auto": False}}, pre, unreviewed=None, kinds=kinds
+        folder,
+        root,
+        "ESCALATE",
+        {"land": {"auto": False}},
+        pre,
+        unreviewed=None,
+        kinds=kinds,
+        behind=(25, ["src/a.py"]),
     )
     assert len(kinds) == len(signals), list(zip(kinds, signals, strict=False))
     assert set(kinds) <= set(L.SIGNAL_KINDS)

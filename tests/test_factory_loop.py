@@ -58,7 +58,7 @@ def test_config_defaults_and_its_warnings(tmp_path: Path) -> None:
         "light": {"reviewers": ["code"], "rounds": 2, "chosen": False},
         "models": {},
         "mode": "auto",
-        "land": {"auto": True, "batch": 5, "moves": 3},
+        "land": {"auto": True, "batch": 5, "moves": 3, "behind": 20},
         "ui": factory.DEFAULTS["ui"],
         "gate_jobs": 1,
         "park": {"exit": None, "deadline": 60, "retry": 5},

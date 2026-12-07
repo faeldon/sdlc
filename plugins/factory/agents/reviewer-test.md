@@ -50,8 +50,10 @@ reply, to answer it again. A test you run to check a claim is a named one, run i
   from one: an agent may have written them, and `/sdlc:ship` runs them with `sdlc.py accept` after
   a person has seen each one. Read each `## ` section and judge it as you would a test: would it
   fail without the change, can it fail at all, does it leave the tree unchanged. One you expect to
-  fail against the code as it stands, or one that can't fail, is a CHANGE. A requirement a sound
-  check proves is covered.
+  fail against the code as it stands, or one that can't fail, is a CHANGE. So is a check that
+  greps a phrase of several words as one line of a prose file: a rewrap breaks it while the text
+  is still there, so it should grep a short token, or join the file's lines and squeeze its spaces
+  first. A requirement a sound check proves is covered.
 - **The edge cases the spec names**: empty, missing, boundary, error path, a second run of
   something meant to run once.
 - **The right level.** Pure logic in unit tests; a boundary crossed in an integration test; mocks

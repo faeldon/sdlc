@@ -17,6 +17,10 @@ the change was rebased onto ${base}, ${why}
 
 its conflicts resolved while landing, in build/land-${round}.md
 
+## replayed
+
+its conflicts resolved while landing by replaying, unchanged, the resolution an earlier landing of it made and kept in runs/land-resolution: no resolver ran this round, so read the resolved files in the diff
+
 ## clean
 
 with no conflict

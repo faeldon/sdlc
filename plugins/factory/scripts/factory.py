@@ -228,7 +228,7 @@ DEFAULTS: dict = {
     "light": {"reviewers": ["code"], "rounds": 2},
     "models": {},
     "mode": "auto",
-    "land": {"auto": True, "batch": 5, "moves": 3},
+    "land": {"auto": True, "batch": 5, "moves": 3, "behind": 20},
     # A repo's front end: the dev server to start (`{port}`), where it answers, the pages to shoot,
     # the paths that count as UI, the screenshot command (`{url}`, `{width}`, `{height}`, `{out}`),
     # the window sizes, how long the server gets to answer, and the data it serves: a path in the
@@ -723,18 +723,19 @@ def _mode(root: Path) -> tuple[str, list[str]]:
 
 def _land(root: Path) -> tuple[dict, list[str]]:
     """`[land]` as the base branch holds it: `auto`, whether a batch with no risk signal lands
-    without asking, `batch`, the most changes one landing takes, and `moves`, the most times a
-    landing follows the base branch moving under a change before it closes. A change can't turn
-    any of them up for itself."""
+    without asking, `batch`, the most changes one landing takes, `moves`, the most times a
+    landing follows the base branch moving under a change before it closes, and `behind`, how
+    many commits behind the base branch a change is before `land-check` signals it (289 R1). A
+    change can't turn any of them for itself."""
     table = _base_factory(root).get("land", {})
     out, warnings = dict(DEFAULTS["land"]), []
     if not isinstance(table, dict):
-        return out, ["land must be a table of auto, batch and moves"]
+        return out, ["land must be a table of auto, batch, moves and behind"]
     for key, value in table.items():
         if key == "auto" and isinstance(value, bool):
             out["auto"] = value
         elif (
-            key in ("batch", "moves")
+            key in ("batch", "moves", "behind")
             and isinstance(value, int)
             and not isinstance(value, bool)
             and value > 0
@@ -742,7 +743,7 @@ def _land(root: Path) -> tuple[dict, list[str]]:
             out[key] = value
         else:
             warnings.append(
-                f"land.{key} must be auto = true|false, batch or moves = a whole number"
+                f"land.{key} must be auto = true|false, batch, moves or behind = a whole number"
             )
     return out, warnings
 
@@ -4387,12 +4388,21 @@ def vouched(root: Path, folder: Path, path: Path) -> bool:
     """Whether the record at `path`, in change `folder`, is one the script wrote: a ledger line
     names this change, this record's path and the hash of the file as it stands. A missing or
     unreadable file or ledger vouches nothing, and a line that won't parse is skipped."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return vouched_text(root, folder, path.relative_to(folder).as_posix(), text)
+
+
+def vouched_text(root: Path, folder: Path, record: str, text: str) -> bool:
+    """`vouched()` for a record's `text` read from anywhere, a commit included: a ledger line
+    names change `folder`, `record` (its POSIX path from the folder) and `text`'s hash."""
     where = _slot_dir(root)
     if where is None:
         return False
     try:
-        want = json.loads(_ledger_line(folder.name, path.relative_to(folder).as_posix(),
-                                       path.read_text(encoding="utf-8")))  # fmt: skip
+        want = json.loads(_ledger_line(folder.name, record, text))
         lines = (where / RECORDS_LEDGER).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError, ValueError):
         return False
@@ -6040,7 +6050,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                           "deleted": "path side commit base kept stage moved"},
         "land-fix": {"main": "ask"},
         "land-review": {"main": "round what diff", "rebased": "base why", "resolved": "round",
-                        "clean": "", "asked": "round ask"},
+                        "replayed": "", "clean": "", "asked": "round ask"},
         "land-arbitrate": {"main": "round diff"},
         "land-checks": {"main": "approved current changed removed"},
         "autopilot": {"wave": "brief", "intent": "brief seed template"},
@@ -7187,12 +7197,14 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
     if task == "land-review":
         if role not in REVIEWERS:
             return f"land-review needs --role, one of {', '.join(REVIEWERS)}"
-        resolved = (folder / "runs" / "land-resolved").is_file()
-        why = (
-            prompt_part("land-review", "resolved", round=n)
-            if resolved
-            else prompt_part("land-review", "clean")
-        )
+        marker = folder / "runs" / "land-resolved"
+        said = marker.read_text(encoding="utf-8").splitlines() if marker.is_file() else []
+        if said[2:3] == [landing.REPLAYED]:
+            why = prompt_part("land-review", "replayed")
+        elif marker.is_file():
+            why = prompt_part("land-review", "resolved", round=n)
+        else:
+            why = prompt_part("land-review", "clean")
         what = prompt_part("land-review", "rebased", base=base, why=why)
         if ask is not None:
             what = prompt_part("land-review", "asked", round=n, ask=ask)
@@ -9898,7 +9910,12 @@ def cli_resolve(root: Path, args) -> int:
     arg("--stop", action="store_true", help="put every unlanded change back"),
     arg("--run", action="store_true", help="take every step until done or a stop"),
     arg("--cancel", action="store_true", help="stop a running loop between steps"),
-    arg("--fix", metavar="NNN=R<n>", help="with --begin: the person's fix to make"),
+    arg(
+        "--fix",
+        action="append",
+        metavar="NNN=R<n>",
+        help="with --begin: the person's fix to make, once for each change",
+    ),
     arg(
         "--impact",
         action="append",
