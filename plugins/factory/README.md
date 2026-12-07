@@ -60,10 +60,10 @@ and starts no agent. `/sdlc:status` and the board show what the change waits on,
 A seed whose `After:` seeds are each taken by an open change is opened the same way: `seed` gives
 those changes' numbers as `depends_on`, the draft carries them (`start` refuses one that leaves a
 number out), and a Tier 2 whose group holds no nit skips the spec-writer. Its question then offers
-the hold alone, with `draft the spec now` beside it, and the hold opens the change with no spec, at `stage: plan`, so its spec
-is drafted when the hold is released, on that day's base. A seed that can't be opened is refused
-with its reason: it waits on `After:` seeds no change has taken (each named), an open change
-already takes it, or no entry has the id.
+the hold alone, with `draft the spec now` beside it, and the hold opens the change with no spec, at
+`stage: plan`, so its spec is drafted when the hold is released, on that day's base. A seed that
+can't be opened is refused with its reason: it waits on `After:` seeds no change has taken (each
+named), an open change already takes it, or no entry has the id.
 
 What stays deterministic, and the person's, is manual mode's:
 
@@ -115,7 +115,8 @@ reviewing, and deciding whether to escalate.
 - **`/sdlc-factory:decide NNN`**, on one change at `stage: test`: its open decisions and assumed
   defaults, one at a time, each with its background, the default, the alternatives the agent
   weighed and why it chose the default, asked in a dialog with the default first, and each `look`
-  the approver escalated for (its `## Reconsider the approach` note one of them), naming what to look at (`seen`, acknowledged and accepted as built,
+  the approver escalated for (its `## Reconsider the approach` note one of them), naming what to
+  look at (`seen`, acknowledged and accepted as built,
   or what you checked). The approver files no look for a published interface you already approved
   in the spec or an answer; it names it for ship instead. After one approval it writes your
   answers into `decisions.md` (`→ decided:`), as the supervisor does, and says what's next: decide
@@ -124,13 +125,14 @@ reviewing, and deciding whether to escalate.
   not yet green on the change as it stands), or ship. It reads
   through `factory.py ask`, which writes nothing, and starts no agent.
 - **`/sdlc-factory:land [NNN…]`**, from the main checkout: the ready
-  changes as one batch, in that order, each shipped with the impact its approver proposed, or the one you
-  give, and
-  the nits on its intent's or spec's `Nits taken in:` line retired, committed, and landed as a **train**, through
-  `sdlc`'s own `ship` and `close` (`factory.py` runs the `sdlc.py` of its own version, beside it,
-  never a copy, and pins its `ship` and `preflight` to it: in the plugin's own repo they never hand
-  off to a change's own `scripts/`, so a change to `ship`'s arguments lands like any other).
-  The train stacks each change on the one before it, in order, on the base branch; a stack that conflicts goes to the `resolver`, an agent of its own given every change's
+  changes as one batch, in that order, each shipped with the impact its approver proposed, or the
+  one you give, and
+  the nits on its intent's or spec's `Nits taken in:` line retired, committed, and landed as a
+  **train**, through `sdlc`'s own `ship` and `close` (`factory.py` runs the `sdlc.py` of its own
+  version, beside it, never a copy, and pins its `ship` and `preflight` to it: in the plugin's own
+  repo they never hand off to a change's own `scripts/`, so a change to `ship`'s arguments lands
+  like any other). The train stacks each change on the one before it, in order, on the base branch;
+  a stack that conflicts goes to the `resolver`, an agent of its own given every change's
   spec and diff, which may edit only the conflicted files, and every reviewer at that change's depth
   checks the resolution before it lands. The base branch's gate runs once, at the stack's tip; a red
   tip is bisected by prefix and the change at fault is ejected, back to its commit as it was before
@@ -138,7 +140,8 @@ reviewing, and deciding whether to escalate.
   reaches the base branch. A change the gate ejected keeps its stack's conflict resolution
   (`runs/land-resolution`), and its next stack replays it with no resolver when the conflict's
   two sides are the same; one a review or a refusal ejected is resolved afresh. A change at least
-  `[land] behind` commits behind the base branch is a signal, so you see it before the yes. Then the changes close in order, each by close's fast-forward, so the
+  `[land] behind` commits behind the base branch is a signal, so you see it before the yes. Then the
+  changes close in order, each by close's fast-forward, so the
   base branch's history reads as a one-at-a-time landing. When the base branch moves under the
   train, every change not landed re-stacks onto it and the tip is gated again, up to `[land] moves`
   times, but past a move that touches only the register it rebases each change as it closes, with
@@ -154,12 +157,13 @@ reviewing, and deciding whether to escalate.
   build, checks changed since your yes that the script's read-only list and the approver haven't
   both cleared, a refused push, a command or agent that fails), naming why and the way on. A
   step that fails on git's lock (another git process holding `index.lock`) is tried again after a
-  short wait, a few times, before it stops, and that stop names the lock and never ejects; rerun `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
+  short wait, a few times, before it stops, and that stop names the lock and never ejects; rerun
+  `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
   in flight, and one loop runs at a time, under a run lock in the git common dir. Answer
-  `yes, with a change` and name the change and a fix, and the fix goes to its own builder, is gated, and every
-  reviewer at its depth reads it before it lands; a builder that finds it already made edits
-  nothing, answers `FIX: ALREADY MADE` with its evidence, and the train goes on to the gate and
-  that review all the same. Your words for it go into the change's
+  `yes, with a change` and name the change and a fix, and the fix goes to its own builder, is gated,
+  and every reviewer at its depth reads it before it lands; a builder that finds it already made
+  edits nothing, answers `FIX: ALREADY MADE` with its evidence, and the train goes on to the gate
+  and that review all the same. Your words for it go into the change's
   `decisions.md` as a ticked `(person, fix)` line, never on a command line. Answer
   `yes, with a change` and name a change and one of `major`, `minor`, `patch` or `none`, and it
   ships with that impact in place of its approver's (`train --begin --impact <NNN>=<part>`), its
@@ -175,9 +179,9 @@ reviewing, and deciding whether to escalate.
   recorded as `Sdlc-Landed: by=auto` on the change's commit and never as your review. Otherwise
   its one question shows what your yes approves, for each change: each acceptance check's name
   and command, run then through `factory.py accept` behind the harness's own prompt (a failure
-  stops that change and those after it, and a rebased change runs its acceptance checks again, by the loop
-  itself: unattended only for the commands your yes showed, or, for one changed since, when every
-  added or edited command passes the read-only list and the approver judges it harmless, its
+  stops that change and those after it, and a rebased change runs its acceptance checks again, by
+  the loop itself: unattended only for the commands your yes showed, or, for one changed since, when
+  every added or edited command passes the read-only list and the approver judges it harmless, its
   judgement filed in `build/land-<n>.checks.md`; the approver's word alone never runs one), and the
   skills' cases with their cost cap, run before the question through `factory.py cases`, behind
   the same prompt, so it shows each case that failed (with its failing graders and its traces),
@@ -369,10 +373,10 @@ spec.
   citation the check refuses is a stop, and its mend names each one; a behaviour check's failing
   command is its finding instead. The rules the check applies (a chain's parts,
   `set -o pipefail`, a `! ` citation, a record never written) are `scripts/evidence.py`'s
-  docstring. A verdict or decision that follows prose is read where it stands (`opening()`). A reply without its evidence, or holding
-  answers the script can't read (verdict or decision lines that disagree, none of them first, a
-  reply with no verdict or decision line at all, or an arbiter's answers in another
-  shape), goes back to the agent that wrote it once a round, a
+  docstring. A verdict or decision that follows prose is read where it stands (`opening()`). A reply
+  without its evidence, or holding answers the script can't read (verdict or decision lines that
+  disagree, none of them first, a reply with no verdict or decision line at all, or an arbiter's
+  answers in another shape), goes back to the agent that wrote it once a round, a
   landing round included, and its new reply is written over the old; a second stops the run.
   `agent` files the last of a session's replies that holds its answer, so a background task's
   notice answered after a verdict never replaces it. The gate
@@ -728,9 +732,9 @@ timeout = 60                               # seconds the server gets to answer
 # fixture = "fixtures/demo"                # data in the checkout serve is given, as {fixture}
 ```
 
-`mode`, `gate_jobs`, `[park]`, `[models]`, `[land]`, `[autopilot]` and `[ui]` are read from the base branch's copy of the
-file, never a change's own, so a change can't widen what its agents may do unasked, give its own
-park a longer deadline, pick its own
+`mode`, `gate_jobs`, `[park]`, `[models]`, `[land]`, `[autopilot]` and `[ui]` are read from the base
+branch's copy of the file, never a change's own, so a change can't widen what its agents may do
+unasked, give its own park a longer deadline, pick its own
 agents' models, or choose the command a UI review starts, and a setting committed on the base
 branch reaches every open change at once, its worktree made before it or not. `serve`, `shoot` and
 `paths` must all be set for a UI review; the screenshot command is yours, so any tool that writes a
@@ -881,36 +885,39 @@ so the next change to these defaults can be decided from a window of runs.
 stage allows the step, where `HEAD` was, what verdict each review holds, the arbiter's
 answers, the ledger, the depth the diff calls for, and which step the loop takes next (`build`,
 `gate`, `fix`, `review`, `arbitrate`, `rework`, `decide`, `upgrade`, `spec`, `approve`, `parked`,
-`handback`, `done` or `stop`, each a row of *The loop's states*); a busy host's park, waited out (`park --wait`)
-or cleared past its deadline (`park --clear`); a Tier 1 change upgraded to Tier 2 on your answer (`upgrade`, through `sdlc`'s own
+`handback`, `done` or `stop`, each a row of *The loop's states*); a busy host's park, waited out
+(`park --wait`) or cleared past its deadline (`park --clear`); a Tier 1 change upgraded to Tier 2 on
+your answer (`upgrade`, through `sdlc`'s own
 `upgrade`); the gate itself, the base branch's check run on each build and recorded attempt by
 attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --land --build`, into
 `build/land-<n>.build.md`), and an agent's full run of the check that records nothing (`check`),
-through one function (`_run_check()`), the only places it runs a host's command (but for `open-seed`, which runs
-`[commands] worktree_setup` once after build's yes, the question naming it, and never under autopilot,
-`_run_setup()`), each gate holding one of `gate_jobs` slots,
+through one function (`_run_check()`), the only places it runs a host's command (but for
+`open-seed`, which runs `[commands] worktree_setup` once after build's yes, the question naming it,
+and never under autopilot, `_run_setup()`), each gate holding one of `gate_jobs` slots,
 an OS lock on `sdlc-factory-gate-<k>.lock` in the git common dir that the OS frees however the gate
 ends, and that `sdlc.py gate`, the gate run by hand, takes too, through pinned copies; the change
-brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and `resolve`); a seed's private draft
-folder before its yes (`seed`, and `seed --discard`), and the change opened from it after
-(`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
+brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and `resolve`); a seed's
+private draft folder before its yes (`seed`, and `seed --discard`), and the change opened from it
+after (`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
 (`agent`, the one place it runs `claude`); an approved spec draft copied into `spec.md` byte for
 byte (`write-spec`); the screenshots a UI review reads, from `[ui]`'s own commands (`shots`, which
 `agent` runs first); the changes ready to land and their order (`ready`); the landing's batch, its
 signals and its question (`land-check`), the train and its next step (`train`, with `--begin`, its
-`--fix`, once for each change, `--eject` and `--stop`; `train --run`, the loop that takes each step, under the run lock,
-and `--cancel`), each change's landing (`land`, `resolve --onto`, `land-fix`, `land-verdicts`), each
-landing step recorded as it starts in `runs/land-step.md` for the board's landing track
-(`land-verdicts --record` adds a stop and why, a plain line over the tool's words), its acceptance
-checks and skills' cases (`accept`, `cases` and `cases --skip`, never pre-approved, each recording
-its step before the commit; the loop runs `accept` itself only as stacked and cleared, and the
-approver's judgement of changed checks, `agent --task land-checks`); for the eval and the review, which bugs escaped and through which diff
+`--fix`, once for each change, `--eject` and `--stop`; `train --run`, the loop that takes each step,
+under the run lock, and `--cancel`), each change's landing (`land`, `resolve --onto`, `land-fix`,
+`land-verdicts`), each landing step recorded as it starts in `runs/land-step.md` for the board's
+landing track (`land-verdicts --record` adds a stop and why, a plain line over the tool's words),
+its acceptance checks and skills' cases (`accept`, `cases` and `cases --skip`, never pre-approved,
+each recording its step before the commit; the loop runs `accept` itself only as stacked and
+cleared, and the approver's judgement of changed checks, `agent --task land-checks`); for the eval
+and the review, which bugs escaped and through which diff
 (`escapes`), the slice of code to look at (`slice`), a report folder (`report-dir`) and the eval's
 scores (`score`). It never imports `sdlc.py`: installed from the marketplace, each plugin is cached
 on its own, so it reads the register and the `Close` commits' trailers with copies of `sdlc.py`'s
 parsing, pinned by tests. For `fresh`, `upgrade`, landing, the seed path (`config`, `status
---json`, `new` and `sync`) and autopilot (`new`, `status --json`, `config`) alone it runs the `sdlc.py` of its own version, beside it (`sdlc-path`: the clone's, or
+--json`, `new` and `sync`) and autopilot (`new`, `status --json`, `config`) alone it runs the
+`sdlc.py` of its own version, beside it (`sdlc-path`: the clone's, or
 the cache's), so ship, base, upgrade, new and close have one implementation; another version is
 refused.
 

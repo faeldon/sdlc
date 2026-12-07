@@ -102,8 +102,9 @@ The placeholders:
   a command the human types, is dropped when close runs it, since `sh` would read it as "not".
 
 The commands `sdlc.py` runs itself (`release.after_bump`, `release.prepare`, `release.publish`,
-`retro.evidence`, `retro.indicators`, `retro.test_times`, a project field's `command` lookup, `archive.command`,
-`commands.close_cleanup` under `close_cleanup_runs`, and each acceptance check) run as `sh -c "<command>"` from the repo root on every platform: `/bin/sh` on macOS and
+`retro.evidence`, `retro.indicators`, `retro.test_times`, a project field's `command` lookup,
+`archive.command`, `commands.close_cleanup` under `close_cleanup_runs`, and each acceptance check)
+run as `sh -c "<command>"` from the repo root on every platform: `/bin/sh` on macOS and
 Linux, and on Windows the `sh` on `PATH`, Git for Windows', never `cmd.exe`. So one config means
 the same thing in every session, and the same as the skills' own commands, which Claude Code runs
 in Git Bash there. With no `sh` on Windows the command is refused, saying so. Their output is read
@@ -124,8 +125,8 @@ A `[docs]` path under `.sdlc/work/` is read like any other, from the checkout `c
 
 ### Risky paths: `[review]`
 
-`sensitive` and `irreversible` each list repo-relative paths: an entry ending in `/` names every path
-under it, any other is an fnmatch glob (`*` crosses `/`), and a renamed file counts by both its
+`sensitive` and `irreversible` each list repo-relative paths: an entry ending in `/` names every
+path under it, any other is an fnmatch glob (`*` crosses `/`), and a renamed file counts by both its
 names. `sdlc.py preflight NNN` reports what the change's diff touches of each as its `risk` part,
 read from the base branch's checkout, so a change can't lighten its own review by editing them. A
 diff touching a `sensitive` path is `deep`: `/sdlc:ship` runs `commands.build` whatever
@@ -165,8 +166,8 @@ to nearly every diff, is asked of a `findings.md` that exists, never of a change
 
 Every change branches from the base branch and lands back on it. Ship brings a branch up to date
 with it, close fast-forwards it, release tags it, close, release or publish pushes it, and
-status, release and the retrospective read history along its first-parent line. Wherever these docs say `main`, they
-mean this branch.
+status, release and the retrospective read history along its first-parent line. Wherever these docs
+say `main`, they mean this branch.
 
 `git.base` set is the base branch. Unset, it is worked out, in this order:
 
@@ -335,10 +336,10 @@ is usually your scan; setup proposes it for `commands.scan`. It is unrelated to 
 `sdlc.py readiness`, which only says whether the repo is set up for the plugin.
 
 **`guide/`, `defaults/` and `templates/`.** A file in the plugin's `guide/` is read in place and
-never copied: the process, review and insights guides. A file in `defaults/` is a doc `/sdlc:setup` copies
-into your repo once; from then on it's yours, and the plugin only reads it. A file in `templates/`
-is the shape of a file the plugin writes itself, each time it creates or rewrites one, and a
-same-named file in `.sdlc/templates/` replaces it.
+never copied: the process, review and insights guides. A file in `defaults/` is a doc `/sdlc:setup`
+copies into your repo once; from then on it's yours, and the plugin only reads it. A file in
+`templates/` is the shape of a file the plugin writes itself, each time it creates or rewrites one,
+and a same-named file in `.sdlc/templates/` replaces it.
 
 **AGENTS.md.** `AGENTS.md` is the instructions file other coding agents read, and Claude Code
 reads it too when there's no `CLAUDE.md`. To give every agent and every Claude Code version the
@@ -373,9 +374,9 @@ own can add the sections its domain needs and prompts in its own words; keep the
 start with `<`: two or more left in a file is how `sdlc.py status` tells a scaffold nobody has
 written from a real artifact.
 
-`inbox.md` here replaces what `.sdlc/work/inbox.md` starts as, when `/sdlc:retro` or `/sdlc:ship` first
-adds a seed to a repo with none, and `notes.md` what a change's `notes.md` starts as, when a skill
-or the factory first writes one. None has prompts: its note carries the rules. `checks.md`
+`inbox.md` here replaces what `.sdlc/work/inbox.md` starts as, when `/sdlc:retro` or `/sdlc:ship`
+first adds a seed to a repo with none, and `notes.md` what a change's `notes.md` starts as, when a
+skill or the factory first writes one. None has prompts: its note carries the rules. `checks.md`
 is what a change's acceptance checks start as; its one example section's prompts make an untouched
 copy a scaffold, which `sdlc.py vet` reports rather than runs. `findings.md` is the shape of the
 file `/sdlc:ship` writes its review's findings into; an override keeps its `## F<n>. [rank]
@@ -414,11 +415,12 @@ changed under them, and drafts the changes you haven't made yourself, behind its
 **How a release is noticed.** The plugin ships one hook, `hooks/hooks.json`: at a session's
 `startup` it runs `sdlc.py update --hook`, which prints one line when a newer release is out,
 `sdlc 1.11.0 is out (this session runs 1.10.0): /sdlc:update`, or, when this session is current
-but an install here isn't, `sdlc 1.11.0 is out (sdlc-factory 1.10.0 at project scope): /sdlc:update`.
-`sdlc.py status` repeats the line, read from the day's check alone. When there is no release line,
-the hook prints setup's instead, the line `status` shows as `■ Setup`, when this repo's setup has
-something to draft: `sdlc setup: set up with 1.10.0, the plugin is 1.11.0  /sdlc:setup`. Never
-both: the release's steps already end with `/sdlc:setup`. The check is one
+but an install here isn't, `sdlc 1.11.0 is out (sdlc-factory 1.10.0 at project scope):
+/sdlc:update`. `sdlc.py status` repeats the line, read from the day's check alone. When there is
+no release line, the hook prints setup's instead, the line `status` shows as `■ Setup`, when this
+repo's setup has something to draft:
+`sdlc setup: set up with 1.10.0, the plugin is 1.11.0  /sdlc:setup`. Never both: the release's
+steps already end with `/sdlc:setup`. The check is one
 `git ls-remote --tags --refs` on the running manifest's `repository` (the newest `vX.Y.Z` tag) and
 one `claude plugin list --json`, at most once a day: the answer is cached in `sdlc-update.json` in
 the repo's git common dir, shared by its worktrees and in no checkout. The hook never updates,
@@ -460,8 +462,8 @@ recorded hash, and sorts what it finds:
 Whitespace alone is never drift. `breaking` is kept apart from all of that: what the plugin would
 now misread. That is a config key a release retired (`RETIRED_KEYS` in `sdlc.py` names its
 replacement, until the release that drops the note; after it, the key is reported as one the
-plugin doesn't read), a template override lacking a heading, frontmatter key or placeholder the script
-reads (`TEMPLATE_READS`), or a project or product doc it can't parse: an override of
+plugin doesn't read), a template override lacking a heading, frontmatter key or placeholder the
+script reads (`TEMPLATE_READS`), or a project or product doc it can't parse: an override of
 `retro.md` needs its `## Scorecard` and `## Indicators` sections and `{{scorecard}}` and
 `{{indicators}}`, or the next retrospective has no table to compare its scorecard and indicators
 with. `report` also lists config
@@ -502,10 +504,10 @@ rewritten, so release, retro and `bugs --introduced` read only `.sdlc/work/` fro
 change numbers and register ids keep counting across the move, since they read history at both
 names. Moving the folder again isn't supported.
 
-`.sdlc/work/` is committed. A change's folder, `.sdlc/work/NNN-slug/`, lives on its own branch, in its own
-worktree (`.claude/worktrees/NNN-slug`), so the session working on it writes its artifacts where
-it works, and `/sdlc:ship` commits them with the code: the review reads the spec next to what was
-built. `sdlc.py status` lists the open changes in every worktree, from any of them, and marks
+`.sdlc/work/` is committed. A change's folder, `.sdlc/work/NNN-slug/`, lives on its own branch, in
+its own worktree (`.claude/worktrees/NNN-slug`), so the session working on it writes its artifacts
+where it works, and `/sdlc:ship` commits them with the code: the review reads the spec next to what
+was built. `sdlc.py status` lists the open changes in every worktree, from any of them, and marks
 one whose branch lacks commits `main` has (`behind main by N`). Since close only fast-forwards,
 `/sdlc:ship` brings such a branch up to date before the gate runs (`sdlc.py base`): a
 fast-forward that carries the uncommitted work, or a rebase of the branch's own commits from a
@@ -514,36 +516,37 @@ in the same run (`sdlc.py resolve`): the uncommitted work is set aside as a comm
 `refs/sdlc/aside/<branch>`, the branch rebases, the agent merges each conflicted file so both
 sides survive, and the work comes back uncommitted on the new base. A tracked file the agent
 edits beside the conflicted ones is staged with them as part of the resolution. The files
-resolved, those included, are recorded in the change's `conflicts.md` and named in ship's question, and `sdlc.py resolve <NNN>
---abort` puts the worktree back until ship commits. Anything else `base` refuses stops ship,
-untouched, for the person. A Tier 1 change that turns out to need a spec is upgraded in place
-with `sdlc.py upgrade <NNN>`, from its own worktree, at `stage: plan` or `build`: it sets
-`tier: 2` and `stage: plan` by editing those lines, scaffolds `spec.md` and `plan.md` from
+resolved, those included, are recorded in the change's `conflicts.md` and named in ship's question,
+and `sdlc.py resolve <NNN> --abort` puts the worktree back until ship commits. Anything else `base`
+refuses stops ship, untouched, for the person. A Tier 1 change that turns out to need a spec is
+upgraded in place with `sdlc.py upgrade <NNN>`, from its own worktree, at `stage: plan` or `build`:
+it sets `tier: 2` and `stage: plan` by editing those lines, scaffolds `spec.md` and `plan.md` from
 your templates where they are missing (a file there already is kept), and refuses on the base
 branch, at any other stage, or for a change already at Tier 2. It is one-way: there is no
 downgrade. The factory runs it when the person's answer to a blocking decision starts `upgrade
 to Tier 2` (`plugins/factory/README.md`). Once a change
-lands, `/sdlc:close` takes its folder off `main` in a commit of its own, so `.sdlc/work/` never fills up
-with finished changes: the change's commit keeps them in history. `.sdlc/work/inbox.md` is committed
-too; a closed seed is deleted from it, history keeping that as well. A change's branch never edits
-it, so no landing conflicts on it: what `/sdlc:ship` or the factory's landing files (carried seeds,
-bugs, nits, a seed split off an issue) and each nit it retires (a `Retire <id>: <reason>` line) is
-held in the change's own `.sdlc/work/NNN-slug/entries.md`, committed with it, and `/sdlc:close`
-files those entries and deletes the seed the intent's `idea:` names, the bugs its `fixes:` names and
-the retired nits in the change's `Close` commit, under the lock `inbox-commit` takes. It makes
-those edits to the register the base branch has committed, so an entry another session has written
-in the main checkout and not yet committed never lands in a `Close` commit: it stays uncommitted,
-close's edits beside it, for that session's `inbox-commit` (or, where close's edits can't be made
-beside it, left as it was, which close's report says under `register_left`). Close checks
-the file before it merges, and refuses one it can't read or a held id the register holds with
-other text; a rerun files nothing twice. `ship` refuses while the register has uncommitted edits,
-and `/sdlc:drop` while `entries.md` holds an entry, which a drop would never file. Every entry there is a
-seed, and its tag is its kind: `[idea]`, `[bug]` or `[nit]` (the process doc's "Seeds, and the
-changes they become" says what each is, and the change types they grow into). Any other tag reads
-as an idea, and `[seed]`, what ideas were tagged before they had their own, does so for good.
-It was `.sdlc/work/ideas.md` before 1.2.0; since 1.4.0 that file, and a host template
-`.sdlc/templates/ideas.md`, are not read at all. `sdlc.py config`'s `work.register` names the
-inbox, and every skill that writes an entry writes there, never a second file. The findings `/sdlc:ship`, or the factory's landing, approved unfixed are entries there too,
+lands, `/sdlc:close` takes its folder off `main` in a commit of its own, so `.sdlc/work/` never
+fills up with finished changes: the change's commit keeps them in history. `.sdlc/work/inbox.md` is
+committed too; a closed seed is deleted from it, history keeping that as well. A change's branch
+never edits it, so no landing conflicts on it: what `/sdlc:ship` or the factory's landing files
+(carried seeds, bugs, nits, a seed split off an issue) and each nit it retires (a `Retire <id>:
+<reason>` line) is held in the change's own `.sdlc/work/NNN-slug/entries.md`, committed with it, and
+`/sdlc:close` files those entries and deletes the seed the intent's `idea:` names, the bugs its
+`fixes:` names and the retired nits in the change's `Close` commit, under the lock `inbox-commit`
+takes. It makes those edits to the register the base branch has committed, so an entry another
+session has written in the main checkout and not yet committed never lands in a `Close` commit: it
+stays uncommitted, close's edits beside it, for that session's `inbox-commit` (or, where close's
+edits can't be made beside it, left as it was, which close's report says under `register_left`).
+Close checks the file before it merges, and refuses one it can't read or a held id the register
+holds with other text; a rerun files nothing twice. `ship` refuses while the register has
+uncommitted edits, and `/sdlc:drop` while `entries.md` holds an entry, which a drop would never
+file. Every entry there is a seed, and its tag is its kind: `[idea]`, `[bug]` or `[nit]` (the
+process doc's "Seeds, and the changes they become" says what each is, and the change types they grow
+into). Any other tag reads as an idea, and `[seed]`, what ideas were tagged before they had their
+own, does so for good. It was `.sdlc/work/ideas.md` before 1.2.0; since 1.4.0 that file, and a host
+template `.sdlc/templates/ideas.md`, are not read at all. `sdlc.py config`'s `work.register` names
+the inbox, and every skill that writes an entry writes there, never a second file. The findings
+`/sdlc:ship`, or the factory's landing, approved unfixed are entries there too,
 tagged `[nit]`, each with `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by: NNN-slug (pass)`
 lines under the process doc's rubric, offered by `/sdlc:intent` and `/sdlc:spec` to a change on
 the same paths, retired by the ship whose diff fixes it, and counted by theme and age by
@@ -557,15 +560,15 @@ process doc's, from the `- **severity:**` bullet in its section headed `Bugs…`
 (`high` · `med` · `low` when it has none). `/sdlc:bug` files one, retires one that needs no fix
 (`duplicate`, `not-a-bug`, `wontfix` or `cant-reproduce`) or retags one filed as the wrong kind,
 or, given the path of a report `/sdlc-factory:review` wrote, files the proposed bugs the person
-picks from it, each with its own id, behind one approval, and `sdlc.py inbox-commit` commits the inbox alone, on the base branch in
-the main checkout, as `File <id>`, `Retire <id>` or `Update <id>`, a retired bug's
-`Sdlc-Retired:` trailer saying why. `/sdlc:idea` files, edits or retires an idea the same way,
-its reasons `duplicate`, `superseded` or `declined`, written as a `Reason <id>:` line. Both run
-from any checkout: from a change's worktree, `inbox-commit <id>` files the entry it names into
-the main checkout's register, which must be clean and on the base branch, so it never waits on
-the change's branch, and the worktree gets it when it next comes up to date. `/sdlc:idea` also
-retires a nit, as `duplicate`, `stale` or `wontfix`, written as a `Reason <id>:` line, but never
-one an open change takes in (by id on its `Nits taken in:` line, or on a `Retire` line of its
+picks from it, each with its own id, behind one approval, and `sdlc.py inbox-commit` commits the
+inbox alone, on the base branch in the main checkout, as `File <id>`, `Retire <id>` or `Update
+<id>`, a retired bug's `Sdlc-Retired:` trailer saying why. `/sdlc:idea` files, edits or retires an
+idea the same way, its reasons `duplicate`, `superseded` or `declined`, written as a `Reason <id>:`
+line. Both run from any checkout: from a change's worktree, `inbox-commit <id>` files the entry it
+names into the main checkout's register, which must be clean and on the base branch, so it never
+waits on the change's branch, and the worktree gets it when it next comes up to date. `/sdlc:idea`
+also retires a nit, as `duplicate`, `stale` or `wontfix`, written as a `Reason <id>:` line, but
+never one an open change takes in (by id on its `Nits taken in:` line, or on a `Retire` line of its
 `entries.md`), which its change retires at ship. An entry an open change builds or fixes (its
 `idea:` or `fixes:` line) is never retired this way.
 `sdlc.py bugs` lists them (`--touching <path>…` to narrow), and `--introduced <path>…` names the
@@ -601,12 +604,12 @@ after one approval records each issue once, in one of three ways:
 - **A change's `closes: [12]` line**, in its intent, for an issue an open change already covers,
   whatever its kind. `/sdlc:intent` copies an entry's `Issue:` numbers onto the new change's
   `closes:`. `check` reports a value that isn't a bare number, the change's own number, and one
-  issue on two open changes' lines. `sync` makes the change's issue the parent of each, and `/sdlc:ship` asks about
-  each one before it lands: one the change didn't resolve comes off the line and becomes a new
-  seed carrying its `Issue:` and a `Split from NNN-slug:` line. `/sdlc:close` closes the rest:
-  a `Closes #N` line on the `Close` commit, or closed at once where no push would, and a failure
-  listed under `archive.closes_errors`, never a refusal. A dropped change's issues lose their
-  `triaged` label and parent and go back to triage.
+  issue on two open changes' lines. `sync` makes the change's issue the parent of each, and
+  `/sdlc:ship` asks about each one before it lands: one the change didn't resolve comes off the line
+  and becomes a new seed carrying its `Issue:` and a `Split from NNN-slug:` line. `/sdlc:close`
+  closes the rest: a `Closes #N` line on the `Close` commit, or closed at once where no push would,
+  and a failure listed under `archive.closes_errors`, never a refusal. A dropped change's issues
+  lose their `triaged` label and parent and go back to triage.
 - **A verdict that closes it now**, when nothing more will be done: `resolved` (naming the change
   or commit that did it), `wontfix`, `not-a-bug` or `duplicate`. `inbox-commit
   --triaged <N>=<verdict>[:<ref>] --why <N>=<reason>` records each as an `Sdlc-Triaged: #N
@@ -631,14 +634,15 @@ records anymore, which includes one whose send-back failed, or that waits on tha
 `waits_on_push` so triage leaves it be (null for each, with `dangling_unread`, when the unpushed
 commits can't be read, and triage offers none). `sdlc.py
 sync` marks a change's own `closes:` issues as soon as its intent names them, so a filer hears
-the change took the issue on, and sends one that left the line back to triage, with a comment saying so, unless another record holds it now.
+the change took the issue on, and sends one that left the line back to triage, with a comment saying
+so, unless another record holds it now.
 
 **What comes next.** `sdlc.py status` ends with a `■ Next up` section: what to start once the open
 changes are done, from the main checkout's `.sdlc/work/inbox.md` and direction doc. A
-missing file adds nothing. Each entry's heading starts with its id, `## [2026-10-25-3] [idea] Title`:
-the day it came in and a count, from `sdlc.py next-entry`, which counts every checkout's register
-and every change's `entries.md`, and every commit that ever held either, so an id is never handed
-out twice. A heading without its
+missing file adds nothing. Each entry's heading starts with its id, `## [2026-10-25-3] [idea]
+Title`: the day it came in and a count, from `sdlc.py next-entry`, which counts every checkout's
+register and every change's `entries.md`, and every commit that ever held either, so an id is never
+handed out twice. A heading without its
 count, a bare date, is not an entry. An `idea:`, `After:` or `Groups:` line names an
 entry by its id, written bare, or by its title, quoted, and titles are read for good, since the
 intents in history name seeds by them; `check` reports an id used twice. Two optional forms in
@@ -716,15 +720,16 @@ of `quiet`, with each problem on a `⚠` line and the step that moves it on, shi
 its fresh session too, the only step is `/sdlc:ship NNN`. A `mend` or `reask` stop its supervisor
 is answering (`agent --task mend` or `--task reask` has recorded it in `runs/step.md` as a mend)
 reads `mending` instead, with no `⚠` lines and, for either, `→ the factory is mending the <role>:
-wait for it`, and stays off Needs you until the agent replies or runs past its 3-hour timeout. A factory run parked on a host resource
-(`runs/parked.md`, the factory's `[park]`, above) stays under Building with a `⏸ parked on
+wait for it`, and stays off Needs you until the agent replies or runs past its 3-hour timeout. A
+factory run parked on a host resource (`runs/parked.md`, the factory's `[park]`, above) stays under
+Building with a `⏸ parked on
 <resource>, held by <holder>;` line and, under it, its next retry and its deadline.
 
 `status` groups the open changes by the board's columns (below), in its order, by the same rule
-(`column()` in `sdlc.py`, which the board calls): `■ Planned`, `■ Designing`, `■ Building`, `■ Ready`
-and `■ Landing`, each with its count, and one with nothing under it printed alone. `Landing` lists
-each shipped or dropped change waiting on close, a stopped rebase's included, on a `→ /sdlc:close
-NNN` line, and a factory landing in flight on its change's line.
+(`column()` in `sdlc.py`, which the board calls): `■ Planned`, `■ Designing`, `■ Building`, `■
+Ready` and `■ Landing`, each with its count, and one with nothing under it printed alone. `Landing`
+lists each shipped or dropped change waiting on close, a stopped rebase's included, on a `→
+/sdlc:close NNN` line, and a factory landing in flight on its change's line.
 
 `status` ends with `■ Needs you`, the board's sixth column: each change waiting on the person, its
 line, and under it a `needs you:` line saying what it waits for, or `nothing` when none is. The
@@ -736,12 +741,14 @@ fresh paid session of the role, `stopped: ship it by hand` once that is used too
 review an agent's commit`, or `stopped:
 read runs/stopped.md` for a record that won't read, `stopped: free what it waits on and rerun`
 for a park past its deadline, and `stopped: mending the <role> since HH:MM with no reply: rerun
-/sdlc-factory:build NNN if no session runs it` for a mend or a reask past the agent's timeout), `parked past its deadline: free <resource>` for a park past its
-deadline that no stop has recorded yet, and `decide D<n>` for each unticked blocking decision; for an ESCALATE at `test`, `decide D<n>`, `confirm N defaults`, `reconsider the
+/sdlc-factory:build NNN if no session runs it` for a mend or a reask past the agent's timeout),
+`parked past its deadline: free <resource>` for a park past its
+deadline that no stop has recorded yet, and `decide D<n>` for each unticked blocking decision; for
+an ESCALATE at `test`, `decide D<n>`, `confirm N defaults`, `reconsider the
 approach` (its `decision.md` holds that section, until the person acknowledges the look it is
-filed as, `reconsider the approach — <the section's first sentence>`), `acknowledge D<n>` for each `look` the approver
-escalated for (`- ESCALATED: look: <what to look at> — <why>`, filed in the ledger as
-`(approver round <R>, look)`, its decide question quoting the target before ` — `),
+filed as, `reconsider the approach — <the section's first sentence>`), `acknowledge D<n>` for each
+`look` the approver escalated for (`- ESCALATED: look: <what to look at> — <why>`, filed in the
+ledger as `(approver round <R>, look)`, its decide question quoting the target before ` — `),
 `gate it green` while a `gate` reason (`- ESCALATED: gate: <why>`) has no green hand gate on the
 change as it stands (below), and, with no such reason and no decision line at all in its ledger,
 `read the escalation` (a default the approver settled, `→ settled by the approver:`, is no decision
@@ -775,18 +782,18 @@ An escalation whose every reason is cleared (each ledger line ticked, each look 
 `/sdlc-factory:decide`, each gate reason by a current green hand gate) moves to Ready, badged
 `escalated: answered`, its `decision.md` never rewritten: the landing still asks, and shows how
 each reason was cleared; an open `- [ ]` line the ledger can't read is a problem, so it never
-counts as an answer. The stage is the only mark that the person has answered a stop or a blocking decision, so a change they shipped,
-dropped or put back to `build` leaves Needs you for the column that answer leads to, whatever the
-run's files still say; one sent back to the factory keeps its old decision as `decision-<n>.md`, a
-file of its folder, and is in Building again. A change built by hand moves on from its `stage:`
-line by what it has touched: to Building once its branch or worktree changes a path outside
-`.sdlc/work/`, to Ready once ship's review has written its `findings.md` or its gate run by hand is
-green on the build as it stands (below), never while that record is current and red, with a
-`gate green` or `gate red` badge while it is current, and beside it what the gate ran and how it
-ended, from the record: its command, the last line of its output holding a test runner's count (on
-red with none, its last line), and its exit, as `./check.sh: 3309 passed, exit 0`. A card with
-acceptance checks says how many (`acceptance: 2`), and once a factory landing has run them, how its
-last run went (`acceptance: 2, passed`).
+counts as an answer. The stage is the only mark that the person has answered a stop or a blocking
+decision, so a change they shipped, dropped or put back to `build` leaves Needs you for the column
+that answer leads to, whatever the run's files still say; one sent back to the factory keeps its old
+decision as `decision-<n>.md`, a file of its folder, and is in Building again. A change built by
+hand moves on from its `stage:` line by what it has touched: to Building once its branch or worktree
+changes a path outside `.sdlc/work/`, to Ready once ship's review has written its `findings.md` or
+its gate run by hand is green on the build as it stands (below), never while that record is current
+and red, with a `gate green` or `gate red` badge while it is current, and beside it what the gate
+ran and how it ended, from the record: its command, the last line of its output holding a test
+runner's count (on red with none, its last line), and its exit, as `./check.sh: 3309 passed, exit
+0`. A card with acceptance checks says how many (`acceptance: 2`), and once a factory landing has
+run them, how its last run went (`acceptance: 2, passed`).
 A change `/sdlc:ship` is working on sits under Landing, its card saying `shipping: <step>`
 (`rebase`, `gate` or `review`), and moves to Needs you only while ship's question is open
 (`asking`, its need `answer ship's question`); `/sdlc:status` places it and names the step alike.
@@ -802,10 +809,10 @@ next step to wait for it, or `/sdlc-factory:land NNN` if its session ended. A ca
 that won't read names that as its next step, at any
 stage. Its next step follows its `needs you:` line: a decision still to make (`decide D<n>`) is
 named first, before the problem a card also has; on an escalation at `test`, a decision or
-default to confirm makes it `/sdlc-factory:decide NNN for D2 and 1 default`, then `/sdlc:ship`; a blocking decision at
-`build` names the session running `/sdlc-factory:build NNN`, which asks it again when rerun. A stop
-record that won't read is a stop, its next step `read runs/stopped.md`, on the board as in
-`/sdlc:status`.
+default to confirm makes it `/sdlc-factory:decide NNN for D2 and 1 default`, then `/sdlc:ship`; a
+blocking decision at `build` names the session running `/sdlc-factory:build NNN`, which asks it
+again when rerun. A stop record that won't read is a stop, its next step `read runs/stopped.md`, on
+the board as in `/sdlc:status`.
 Each card gives the change's tier,
 artifacts, open questions, undone notes, findings, how far behind `main` it is, when it was last
 touched, and the command to run next; a change the factory ran on (its folder holds `runs/`) adds
@@ -819,9 +826,9 @@ line not in red, `mending the <role>: asking it again for round <n>'s reply`, an
 red `needs you:` line, its way on the `next:` line. Its problems, a stopped landing's, and a card's
 own (a file that won't read, which its `needs you:` line counts, `fix its 2 problems`), fold
 under the card (`3 problems`), opening to each in the record's words, a long command in one cut
-to its first words, whole on hover. Red is kept for what needs the person. A run that stopped early reads
-`approve (stuck)` or `(untestable)` there, and, since the approver weighs it first, a line not in
-red: one reason in full, more counted (`stopped early, for the approver: 2 reasons`) and folded
+to its first words, whole on hover. Red is kept for what needs the person. A run that stopped early
+reads `approve (stuck)` or `(untestable)` there, and, since the approver weighs it first, a line not
+in red: one reason in full, more counted (`stopped early, for the approver: 2 reasons`) and folded
 under the card. The current step shows how long it has
 run against the median time that step took at that tier in the last 20 closed factory changes, a
 bar labelled an estimate that never fills past 95%, or its elapsed time alone with fewer than 3 of
@@ -837,9 +844,9 @@ what it waits on there (`waiting to stack on 140`), the current step timed again
 changes' landings (each step's time is kept in `runs/land-times.jsonl` as the next replaces it),
 or, for a step with no history or one that is open-ended (a conflict, a fix, a mend, a paid case
 run, a turn in a train), its elapsed time and `running`, never a made-up bar; and a stopped
-landing marked at its step with why, in Landing before its commit and after. Its next step names the landing, not
-`/sdlc:close` or `/sdlc:ship`, while it runs; once it stops, the card is in Needs you (`landing
-stopped at <step>`), its reasons in the card's fold, and names the way
+landing marked at its step with why, in Landing before its commit and after. Its next step names the
+landing, not `/sdlc:close` or `/sdlc:ship`, while it runs; once it stops, the card is in Needs you
+(`landing stopped at <step>`), its reasons in the card's fold, and names the way
 on: fix what it names, then `/sdlc-factory:land`, or by hand `/sdlc:ship` before its commit and
 `/sdlc:close` after. After the landing's yes no session acts on it: `factory.py train --run`,
 started in the background by `/sdlc-factory:land`, takes each step itself, ejects a change the gate
@@ -966,7 +973,8 @@ rounds at `land --close`), each with its role's `By:`, and ship keeps those sect
 and numbers its own after them. `sdlc.py findings NNN`
 reads it and prints the counts of ship's own, the agents' as `agents`, and the `Sdlc-Findings`
 line the commit carries; `sdlc.py ship` refuses while a finding is `open` or `fix`, a deep
-diff whose note says neither, and a pass that applies whose line is missing. The file reaches history and the change's issue with the folder.
+diff whose note says neither, and a pass that applies whose line is missing. The file reaches
+history and the change's issue with the folder.
 
 The guide's *Review dimensions* list what a review covers and who covers each in a ship and in a
 factory run, a way that leaves one uncovered saying so.
@@ -1004,11 +1012,11 @@ open `decisions.md` lines: each assumed default with its alternatives, and each 
 which stops ship until the person answers it. A run that stopped before its approver can leave
 such a default, so ship shows each one, its question confirms each as shown (`--changed D<n>`
 for one the person changed), and `sdlc.py ship NNN --confirmed D2,D3` ticks the confirmed ones
-in the landing's own form, refusing while any default or blocking line is still open. `sdlc.py ship` stages the change's
-tracked edits and its own folder, but refuses while an untracked file outside them is named by
-neither `--add PATH` (commit it with the change) nor `--leave PATH` (keep it out), so a file a tool
-left behind never rides along unseen. `preflight` writes nothing, and setup's read-only rules
-allow it, `nits` and `findings` too.
+in the landing's own form, refusing while any default or blocking line is still open. `sdlc.py ship`
+stages the change's tracked edits and its own folder, but refuses while an untracked file outside
+them is named by neither `--add PATH` (commit it with the change) nor `--leave PATH` (keep it out),
+so a file a tool left behind never rides along unseen. `preflight` writes nothing, and setup's
+read-only rules allow it, `nits` and `findings` too.
 `preflight NNN --question` words ship's approval question from what its review decided
 (`--context`, `--nits`, and each issue on `closes:` once as `--closing N` or `--split N`), and
 refuses an issue left out. `preflight NNN --preview` prints what goes under the commit message in
@@ -1017,9 +1025,9 @@ confirmed or changed (it takes `--changed` too), every path the diff touches, an
 cut past 40 lines. It writes nothing, and refuses a `findings.md` that won't
 read as `--question` does.
 
-`.claude/worktrees/` belongs in `.gitignore`, and `.sdlc/work/` must not be in it: `sdlc.py new` refuses
-an ignored `.sdlc/work/`, and `sdlc.py vet` flags it. The main checkout stays on `main`: close
-fast-forwards it there, and refuses while it is on another branch or has uncommitted changes.
+`.claude/worktrees/` belongs in `.gitignore`, and `.sdlc/work/` must not be in it: `sdlc.py new`
+refuses an ignored `.sdlc/work/`, and `sdlc.py vet` flags it. The main checkout stays on `main`:
+close fast-forwards it there, and refuses while it is on another branch or has uncommitted changes.
 
 ## Numbering
 
@@ -1035,9 +1043,9 @@ after it.
   committed. `new` writes it in the change's own worktree, so it reaches `main` with the change's
   commit. Until then `main`'s counter trails what is open, so a number is one past the highest of
   the counter, the folders in `.sdlc/work/` and the open change worktrees, claimed under a lock
-  (`sdlc.lock` in the repo's git dir, which every worktree shares and `git status` never shows). A change
-  removed by hand before it reaches `main` frees its number; one dropped with `/sdlc:drop` keeps
-  it, since its `Drop` commit brings the counter to `main`. A fresh clone carries on from the
+  (`sdlc.lock` in the repo's git dir, which every worktree shares and `git status` never shows). A
+  change removed by hand before it reaches `main` frees its number; one dropped with `/sdlc:drop`
+  keeps it, since its `Drop` commit brings the counter to `main`. A fresh clone carries on from the
   committed counter. Two changes open at once both edit it; the second to close rebases and keeps
   the higher number. This only numbers safely on one machine: two machines that take the same
   number offline write the same line, which merges without a conflict.
@@ -1060,10 +1068,10 @@ nothing needs `gh`. Only Tier 1 and 2 changes reach one: Tier 0 has no folder an
   intent's heading without the number; edit the artifacts, never the issue, which the next sync
   overwrites. A change listed in the intent's
   `depends_on:` line shows as blocking it. `/sdlc:close` renders it a last time, labels it
-  `landed` and reads it back before it removes the folder. The issue stays open until the change is on GitHub: the `Close` commit
-  says `Closes #N`, so GitHub closes it when that commit reaches the default branch, by close's
-  own push (`[git] push`, on by default with GitHub), `/sdlc:publish`, a push of your own, or a
-  merged pull request. Where the default branch isn't
+  `landed` and reads it back before it removes the folder. The issue stays open until the change is
+  on GitHub: the `Close` commit says `Closes #N`, so GitHub closes it when that commit reaches the
+  default branch, by close's own push (`[git] push`, on by default with GitHub), `/sdlc:publish`, a
+  push of your own, or a merged pull request. Where the default branch isn't
   `main`, close closes the issue itself and says why. An artifact too long for the body becomes a
   comment. A dropped change's issue is closed as not planned. Each issue on the intent's
   `closes:` line is a sub-issue of the change's, so the person who filed it follows the change;
@@ -1202,15 +1210,15 @@ pushing to the plugin; a new untracked file it makes is listed, never committed.
 `release.prepare` if set: a build of what publish will upload, which must change no tracked file
 (one it changes is put back and the release refused), and the end of whose output is kept on the
 tag as a git note (`refs/notes/sdlc-prepared`). Until it is
-published, `git tag -d <tag> && git reset --keep HEAD~1` takes it back. `/sdlc:publish`, behind an approval
-of its own, pushes `main` and the tag release didn't, never forced, and runs `release.publish` if the repo has
-one, showing at that approval what `release.prepare` built. Every command release and publish
-run (`after_bump`, `prepare`, `publish`) runs non-interactively, with no terminal, stdin closed
-and its output captured: one that asks a question fails at once, so give it its non-interactive
-flag, or build in `prepare` and keep `publish` to the upload. Once the tag is on the remote,
-publish pushes what landed on `main` since, alone. A repo without a tag for its current version
-is told the `git tag -a` command that makes one; a repo with no `version_files` gets the listing
-and nothing else, and its `/sdlc:publish` pushes `main` alone, never forced, with no tag or
+published, `git tag -d <tag> && git reset --keep HEAD~1` takes it back. `/sdlc:publish`, behind an
+approval of its own, pushes `main` and the tag release didn't, never forced, and runs
+`release.publish` if the repo has one, showing at that approval what `release.prepare` built. Every
+command release and publish run (`after_bump`, `prepare`, `publish`) runs non-interactively, with no
+terminal, stdin closed and its output captured: one that asks a question fails at once, so give it
+its non-interactive flag, or build in `prepare` and keep `publish` to the upload. Once the tag is on
+the remote, publish pushes what landed on `main` since, alone. A repo without a tag for its current
+version is told the `git tag -a` command that makes one; a repo with no `version_files` gets the
+listing and nothing else, and its `/sdlc:publish` pushes `main` alone, never forced, with no tag or
 `release.publish` to run. Dropped changes are never released.
 
 **Version files.** Each holds exactly one version line, the key opening the line: JSON's
@@ -1265,8 +1273,8 @@ test = "tests/test_config.py::test_old_flag_reads" # optional: the compatibility
 (the next release would) or `unversioned` (no `version_files` to compare with). `/sdlc:release`
 refuses to cut any version at or past a shim's `remove_in`, a `--version` included, until the shim
 and its test are gone and the entry with them. `/sdlc:status` shows the overdue and due ones under
-*Unreleased*; it never counts them as problems, so `vet --strict` still refuses only on the change in
-hand. A bad entry is reported, and blocks a release, rather than raised. Without the file nothing
+*Unreleased*; it never counts them as problems, so `vet --strict` still refuses only on the change
+in hand. A bad entry is reported, and blocks a release, rather than raised. Without the file nothing
 changes. A path kept for good (the no-manifest drift, and whatever reads what history holds,
 which never migrates) is not a shim and has no entry.
 
@@ -1377,8 +1385,9 @@ the window's closed changes) and `missing_because`, the rest by reason, whose co
 - **Escape rate:** none; it rests on every closed change.
 
 `greyed` is true when fewer than half the window's changes are measured. The report's Trust band,
-after the pillar table in *Scorecard*, gives one *Coverage* line per headline, giving the changes it rests on and why
-the rest are missing. A greyed line is in italics and ends `a hint: under half the changes`.
+after the pillar table in *Scorecard*, gives one *Coverage* line per headline, giving the changes it
+rests on and why the rest are missing. A greyed line is in italics and ends `a hint: under half the
+changes`.
 
 `process.underneath` is what the changes ran on, from their `Sdlc-Runtime` (see *Metrics*), for
 this window (`window`) and the last one (`previous`): each of `claude`, `models` and `plugin` as
@@ -1422,7 +1431,8 @@ neither, beside `coverage` and `missing_because`: the window's changes whose `Cl
 measure it is passed over, and the walk back stops for a kind at a window closed before that kind
 was counted. Its `windows` says how many windows the answer rests on, the windows actually read:
 below `RETIRE_AFTER` when every item was decided early (each used, or never a candidate), and no
-candidate is hidden then; with fewer than three measured, it names nothing. `footprint` is what setup left: the paths `.sdlc/setup.json`'s
+candidate is hidden then; with fewer than three measured, it names nothing. `footprint` is what
+setup left: the paths `.sdlc/setup.json`'s
 `created` names, the keys the config sets, and the lines of the tracked files under `.sdlc/` but
 the change folders, `retros/` and `reports/`, all on the base branch; with no `setup.json` it is
 null and `why.footprint` says so. `growth`, in the plugin's own repo only (null elsewhere, with
@@ -1450,7 +1460,8 @@ An indicator's output is read as rows when every non-blank line of its stdout is
 (JSON Lines) with a `name` (a non-empty string on one line, at most 200 characters), a `value` (a
 finite number, never a boolean) and, if it likes, a `unit` (a string on one line, at most 40
 characters, or null, never `—`, which the report writes for none); neither the name nor the unit
-may start or end with a space, or it would read back from the report as another row. Any other key is kept as `extra` and never rendered, and a row is known by
+may start or end with a space, or it would read back from the report as another row. Any other key
+is kept as `extra` and never rendered, and a row is known by
 its `name` and `unit` (a missing unit is `""`). For example
 `{"name": "src/drafts.py::save", "value": 3, "unit": "commits"}`. Its `host` row then holds
 `rows`, each with its `name`, `unit`, `value`, `extra`, `last` (the same row's value in the last
@@ -1519,13 +1530,15 @@ approver settled, sit beside it and never enter it. `auto_landed`: from each cha
 `Sdlc-Landed`, `auto` (the landing's WAIT approved itself), `person`, `autopilot` (the factory's
 autopilot landed it while the person was away), or `shipped` (no line: shipped by hand), with
 `share`, auto over `n`; a ledger line autopilot answered (`→ decided by autopilot:`) is counted
-apart as `autopilot` in each of the ledger's counts, never as asked, kept or changed. `spurious_stops`: the mends, the one stop a run clears
+apart as `autopilot` in each of the ledger's counts, never as asked, kept or changed.
+`spurious_stops`: the mends, the one stop a run clears
 without the person, a build's (`build`) apart from a landing's (`landing`), the changes with any,
 and `per_change`; then `by_cause`, the mends by the cause the factory recorded for each in
 `runs/mend-causes` (a missing `## Evidence`, a citation never run, a file read with Read cited as
 run, verdict or decision lines, an arbiter's unread answers and the rest), a mend with two causes
 counted under each and a mend recorded before causes were (no line) as `unknown`, and `by_role`,
-the same mends by the role mended; each commonest first. `looks`: `seen` (answered `seen`), `checked` (any other answer) and `open`, with
+the same mends by the role mended; each commonest first. `looks`: `seen` (answered `seen`),
+`checked` (any other answer) and `open`, with
 `seen_share`. `overturned` has no count: no record holds an approver's settled call the person
 overturned, and it is in `unmeasured`, as a factory stop that cleared with nothing changed is. The
 report's *Autonomy* section shows each, with its `n`.
@@ -1570,18 +1583,18 @@ from its `Sdlc-Landed`. `factory` and `by_hand` are as in `autonomy`; a change b
 no other figure. Every figure carries `n`, and a rate, share, median or percentile is null when
 `n` is 0. `gates.window` and `gates.previous` (the window before this one; null with no
 retrospective before it) give the `round` and `land` gates' attempts, each its `seconds` and
-`wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median` and nearest-rank `p85`; an
-attempt from before `Waited:` counts in `seconds` alone, and the hand gate's `build/gate.md` is in
-neither. `red_gate`: the round gate files (`builds`), those with any failed attempt (`red`), and
-`rate`. `landing` is over the factory changes a factory landing made (with a `runs/land-step.md`),
-its `coverage` and `missing_because` under `built by hand` or `no landing record`: the landing
-gates' attempts (`gates`, `total` and `per_change`); `ejections` by cause (`gate`, `review`,
-`refusal`, `stop`), with a `total` and the changes with any; `bisections`, the distinct red gates
-over a prefix of more than one change, which a train must bisect, counted once though every change
-in the prefix names it, with `per_change`; `base_moves`, each change's last `MOVES:` (a train change's is its
-train's: the moves seen while landing, not a train total), with `per_change` and the changes with
-any; `accept_stops`, the attempts in `build/land-accept.md`, each a stop for the person, with
-`per_change` and the changes with any; and
+`wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
+and nearest-rank `p85`; an attempt from before `Waited:` counts in `seconds` alone, and the hand
+gate's `build/gate.md` is in neither. `red_gate`: the round gate files (`builds`), those with any
+failed attempt (`red`), and `rate`. `landing` is over the factory changes a factory landing made
+(with a `runs/land-step.md`), its `coverage` and `missing_because` under `built by hand` or `no
+landing record`: the landing gates' attempts (`gates`, `total` and `per_change`); `ejections` by
+cause (`gate`, `review`, `refusal`, `stop`), with a `total` and the changes with any; `bisections`,
+the distinct red gates over a prefix of more than one change, which a train must bisect, counted
+once though every change in the prefix names it, with `per_change`; `base_moves`, each change's last
+`MOVES:` (a train change's is its train's: the moves seen while landing, not a train total), with
+`per_change` and the changes with any; `accept_stops`, the attempts in `build/land-accept.md`, each
+a stop for the person, with `per_change` and the changes with any; and
 `conflicts`, the landing's resolved conflicts (`landing`) and the files ship's `conflicts.md`
 names (`ship`). `depth`: the runs whose last `runs/step.md` says `DEPTH: full` or `light`, with
 `share`, full over both; a run never lightens, so its last reading is its deepest, and a run from
@@ -1720,20 +1733,21 @@ Override the template in `.sdlc/templates/`: an override without its `## Scoreca
 `## Indicators` section and their `{{scorecard}}`, `{{spend}}` and `{{indicators}}` is reported as
 breaking after an update, since the next retrospective reads the scorecard and indicator tables
 back. The pillar sections (`{{speed}}`, `{{quality}}`, `{{autonomy}}`, `{{cost}}`,
-`{{simplicity}}`), `{{insights}}` and `{{experience}}` are optional: an override without one just doesn't show it. An override without
-`{{scorecard}}` renders as before, its `{{window}}` holding the Value band, the coverage lines and
-the *By way of building* table, and every older placeholder (`{{cycle}}`, `{{throughput}}`,
-`{{time}}`, `{{capacity}}`, `{{rework}}`, `{{escapes}}`) still filled. Its figures are `sdlc.py
-retro`'s, which counts changes close couldn't measure but never reads them as zero. The report runs
-one host command, `retro.indicators`, as `retro` does, and never `retro.evidence` or
-`retro.test_times`: `## Indicators` names each command in a code span, then its rows as a table
-headed `| Indicator | Unit | Value | Last retrospective | Change |` (a `|` in a cell escaped as
-`\|`, a missing figure `—`, a change signed `+3` or `−2`), or one sentence saying it failed,
-timed out, or printed output that isn't rows, which is in `retro`'s output only; a command's raw
-output or stderr is never written there. With `retro.indicators` empty it says no indicators are
-set. `sdlc.py retro --report` prints it without writing anything. It never edits code, skills, the process doc, the review doc or
-`.sdlc/config.toml`: a lesson an escape holds for the review (a failure class for the review doc,
-a path for `[review]`) is a seed with the exact text, made by a change that ship reviews.
+`{{simplicity}}`), `{{insights}}` and `{{experience}}` are optional: an override without one just
+doesn't show it. An override without `{{scorecard}}` renders as before, its `{{window}}` holding the
+Value band, the coverage lines and the *By way of building* table, and every older placeholder
+(`{{cycle}}`, `{{throughput}}`, `{{time}}`, `{{capacity}}`, `{{rework}}`, `{{escapes}}`) still
+filled. Its figures are `sdlc.py retro`'s, which counts changes close couldn't measure but never
+reads them as zero. The report runs one host command, `retro.indicators`, as `retro` does, and never
+`retro.evidence` or `retro.test_times`: `## Indicators` names each command in a code span, then its
+rows as a table headed `| Indicator | Unit | Value | Last retrospective | Change |` (a `|` in a cell
+escaped as `\|`, a missing figure `—`, a change signed `+3` or `−2`), or one sentence saying it
+failed, timed out, or printed output that isn't rows, which is in `retro`'s output only; a command's
+raw output or stderr is never written there. With `retro.indicators` empty it says no indicators are
+set. `sdlc.py retro --report` prints it without writing anything. It never edits code, skills, the
+process doc, the review doc or `.sdlc/config.toml`: a lesson an escape holds for the review (a
+failure class for the review doc, a path for `[review]`) is a seed with the exact text, made by a
+change that ship reviews.
 
 Goals and milestones in the direction doc keep ids across retrospectives (`- G1. …`, `### M1. …`
 with a `Groups:` line naming its changes and seeds), and each one ends struck through as `Done`,
@@ -1772,26 +1786,28 @@ and the dialogs whose question names its `NNN-slug`. Each agent the factory ran 
 own (`runs/<agent>.sessions` in the change's folder; its permission mode is `.sdlc/factory.toml`'s
 `mode`, read from the base branch, see the factory's README) counts as a run of that role, its own
 read-only sub-agents as runs of theirs, never as the person's stages. A change `/sdlc-factory:land`
-landed owes `land` in place of `ship` and `close`: one approval per batch, which approves itself on a
-batch with no risk signal (`[land] auto` in `.sdlc/factory.toml`, read from the base branch, default
-on; `[land] batch`, default 5; `[land] behind`, default 20, the commits a change's branch may be
-behind the base branch before `land-check` signals it). The batch lands as a train: stacked in order, the base branch's
-check run once at the tip, each change closed in order by close's fast-forward, so the base
-branch's first-parent line reads as it does for changes landed one at a time. Its commit says who passed it, `Sdlc-Landed: by=person|auto|autopilot`; a pass
+landed owes `land` in place of `ship` and `close`: one approval per batch, which approves itself on
+a batch with no risk signal (`[land] auto` in `.sdlc/factory.toml`, read from the base branch,
+default on; `[land] batch`, default 5; `[land] behind`, default 20, the commits a change's branch
+may be behind the base branch before `land-check` signals it). The batch lands as a train: stacked
+in order, the base branch's check run once at the tip, each change closed in order by close's
+fast-forward, so the base branch's first-parent line reads as it does for changes landed one at a
+time. Its commit says who passed it, `Sdlc-Landed: by=person|auto|autopilot`; a pass
 nobody gave is `auto=1` on `Sdlc-Totals`, never a stop, and its ship and close read `auto` on
 `Sdlc-Happy`, which no first-time rate counts. A landing the factory's autopilot made
 (`/sdlc-factory:autopilot`, its `[autopilot]` table in `.sdlc/factory.toml`, read from the base
 branch and off until `enabled = true`) is `by=autopilot`, `autopilot=1` on `Sdlc-Totals` beside
 `auto=`, and its ship and close read `autopilot`: three values, never read as one another, and
-an intent autopilot opened says `opened_by: autopilot`, which `vet` reads and `status` shows. A change landed with paths that changed after its
+an intent autopilot opened says `opened_by: autopilot`, which `vet` reads and `status` shows. A
+change landed with paths that changed after its
 last review round (a hand edit after the approver) says how many on the same line,
 `Sdlc-Landed: by=person unreviewed=<n>`, or `unreviewed=unknown` when the run left no snapshot to
 compare, with the paths in the commit's body, never in a trailer. A change whose impact the
 person changed at the landing (`yes, with a change`) says so on the same line,
 `Sdlc-Landed: by=person impact=<part> proposed=<part|unset>`, the person's and the approver's,
 before any `unreviewed=`; a landing without them shipped the approver's impact. Close carries
-the unreviewed count to `Sdlc-Totals` as `unreviewed=`, beside `auto=`, on a landed change whose commit has it; no other
-change has the field.
+the unreviewed count to `Sdlc-Totals` as `unreviewed=`, beside `auto=`, on a landed change whose
+commit has it; no other change has the field.
 
 A stop is the person: an entry the harness sent (a background task's notice, a compaction summary)
 is counted as `harness=`, and a slash command other than the plugins' skills (`/reload-plugins`)
@@ -1850,13 +1866,14 @@ file, then `passes`, each of ship's further passes' count (`security:1,ui:2`, or
 `passes_wrong`, how many of those were answered `wrong`. Every other key counts ship's own alone
 (no `By:`, `By: fresh`, or a `ship-*` pass), so an agent's finding is never counted as the
 person's review; a factory landing writes no `Sdlc-Findings` at all. A
-trailer from before dispositions, `fresh`, `agents` or `passes` keeps its counts, and `/sdlc:retro` reads
-what it lacks as unknown.
+trailer from before dispositions, `fresh`, `agents` or `passes` keeps its counts, and `/sdlc:retro`
+reads what it lacks as unknown.
 
 Close also records whether the change went through first time: `Sdlc-Happy` says, per stage, yes,
 no or unknown, ship also `fixed` when it ran again only for findings its own review raised and
 the change fixed (no `revise` answer, a `fixed` finding in its `findings.md`), which retro counts as
-first time and reports apart as `ship_fixed`; a trailer from before has only yes and no. And `Sdlc-Rework` counts the trial and error inside the change (the spec or plan
+first time and reports apart as `ship_fixed`; a trailer from before has only yes and no. And
+`Sdlc-Rework` counts the trial and error inside the change (the spec or plan
 edited after their stage, `revise` answers, failed gate runs, ship reruns, lines written against
 lines kept, and for the factory its rounds, verdicts and decisions, with an `Sdlc-Review` line per
 reviewer: its `CHANGES` verdicts, its requests and, from a run with an arbiter, how many of them
@@ -1865,14 +1882,15 @@ the arbiter `dropped`; a run from before that has no `dropped`, read as unknown;
 base branch's `.sdlc/config.toml` on each build before its review and on every change a landing
 gates, absent for a run with no gate
 file and read as unknown). The spec edits are read from the session transcripts, so a spec that a
-factory agent or a landing fixed counts none there; `Sdlc-Spec` measures that from git. Exploration you
-mean to throw
+factory agent or a landing fixed counts none there; `Sdlc-Spec` measures that from git. Exploration
+you mean to throw
 away goes under `stage: spike`, which owes no artifact; its cost is reported apart as
 `Sdlc-Spike`, never as rework.
 
 The bugs a change fixes are recorded too, one `Sdlc-Fixes: <id> severity=<w> reported=<date>
 introduced_by=<NNN-slug|unknown> paths=<p1>,<p2>|unknown` line each, from its intent's `fixes:`
-and the entry as the branch last held it (a line from before `paths=` reads as paths unknown); a bug retired without a fix gets `Sdlc-Retired: <id> severity=<w>
+and the entry as the branch last held it (a line from before `paths=` reads as paths unknown); a bug
+retired without a fix gets `Sdlc-Retired: <id> severity=<w>
 reported=<date> reason=<word>` on its `Retire` commit. A dropped change fixes nothing. An issue
 triage closed gets `Sdlc-Triaged: #<N> verdict=<word> ref=<what it rests on>` on its `Triage` or
 `File` commit, its reason as a `Why #<N>:` line in the body.
@@ -1939,6 +1957,6 @@ trailer existed is measured from the parent of the commit that first holds the c
 dropped change has none.
 
 `sdlc.py retro` reads all of them, and prints their medians; each change's own numbers it prints
-only with `--metrics`, as do `unreleased` and `release`. Measuring never stops a close: without transcripts,
-`Sdlc-Coverage` says why, and the numbers are what history gives. `git log --format=%B` on a
-`Close` commit shows them.
+only with `--metrics`, as do `unreleased` and `release`. Measuring never stops a close: without
+transcripts, `Sdlc-Coverage` says why, and the numbers are what history gives. `git log --format=%B`
+on a `Close` commit shows them.

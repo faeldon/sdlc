@@ -144,6 +144,16 @@ def test_the_permission_lists_name_registered_commands() -> None:
     assert not unknown, f"not registered: {unknown}"
 
 
+def test_contributing_names_every_own_script_command() -> None:
+    """304: CONTRIBUTING's sentence on a change's own script names exactly the commands
+    `OWN_SCRIPT_CMDS` hands to it."""
+    text = " ".join((ROOT / "docs" / "CONTRIBUTING.md").read_text(encoding="utf-8").split())
+    sentence = re.search(r"once a change edits `scripts/`, (.*?) run from its worktree", text)
+    assert sentence, "CONTRIBUTING's own-script sentence is missing"
+    named = re.findall(r"`([a-z-]+)`", sentence.group(1))
+    assert named == list(_script(SDLC_PY).OWN_SCRIPT_CMDS)
+
+
 @pytest.mark.parametrize("path", SCRIPTS)
 def test_a_command_registered_twice_is_refused(path: Path) -> None:
     """R10: a second registration of one name fails, naming the command."""

@@ -47,8 +47,9 @@ reply, to answer it again. A test you run to check a claim is a named one, run i
 - **How each test could fail.** A test in the suite that only reverting the change could fail (a
   file moved, a key renamed) is an acceptance check: ask for it as a section of the change's
   `checks.md` instead of a test in the suite. **Never run a check yourself**, nor anything copied
-  from one: an agent may have written them, and `/sdlc:ship` runs them with `sdlc.py accept` after
-  a person has seen each one. Read each `## ` section and judge it as you would a test: would it
+  from one: an agent may have written them, and the landing runs them (`factory.py accept` at
+  `/sdlc-factory:land`, `sdlc.py accept` at `/sdlc:ship` for a change shipped by hand) after a
+  person has seen each one. Read each `## ` section and judge it as you would a test: would it
   fail without the change, can it fail at all, does it leave the tree unchanged. One you expect to
   fail against the code as it stands, or one that can't fail, is a CHANGE. So is a check that
   greps a phrase of several words as one line of a prose file: a rewrap breaks it while the text

@@ -1609,7 +1609,7 @@ def test_the_build_verifies_before_rework_and_states_its_depths() -> None:
     assert "Address every KEPT line" in step3 and "snapshot <NNN> --round <N>" in step3
     assert "## Reconsider the approach" in step3
     wait = build.split("## Step 2")[1].split("## Step 3")[0]
-    question = " ".join(wait.split())
+    question = " ".join(w for w in wait.split() if w != ">")  # the quoted question, unwrapped
     assert (
         "<reviewers> review it in up to <rounds> rounds (or <light reviewers> in up to "
         "<light rounds>, plus one docs-only round when the last keeps only doc changes, when the "
@@ -1638,7 +1638,8 @@ def test_the_script_gates_each_build_before_any_reviewer() -> None:
     step3 = build.content.split("## Step 3")[1].split("## Step 4")[0]
     assert step3.index("**`gate`**") < step3.index("**`fix`**") < step3.index("**`review`**")
     assert "factory.py gate <NNN>" in step3 and "agent <NNN> --task fix" in step3
-    wait = " ".join(build.content.split("## Step 2")[1].split("## Step 3")[0].split())
+    step2 = build.content.split("## Step 2")[1].split("## Step 3")[0]
+    wait = " ".join(w for w in step2.split() if w != ">")  # the quoted question, unwrapped
     clause = (
         "the builder plans and builds it, the base branch's gate <command> runs on each build "
         "before any reviewer (up to 2 fixes a round), <reviewers> review it"

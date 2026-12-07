@@ -62,16 +62,16 @@ skills and agents, whether the shared settings, and which of setup's files, or `
 when it couldn't tell.
 
 Before it lands, a change runs its own script where it writes. In this repo, once a change edits
-`scripts/`, `ship`, `drop`, `base`, `sync`, `preflight` and `findings` run from its worktree hand
-themselves to that worktree's `scripts/sdlc.py` before reading their arguments, so a flag the
-change adds works, and say so (`ran the change's own code`); close has its own handoff. A change
-script that crashes hands back to the running copy with a warning, so a half-built script never
-blocks a stage; one that runs but is wrong is skipped with `SDLC_OWN_SCRIPT=off` before the command.
-A factory landing runs `ship` and `preflight` from its own version, never the change's, so the
-landing and the `ship` it runs always agree. The pin is a guard, not only a convenience: a change
-whose own `preflight` and `ship` ran could edit them and so ease its own landing's signals, so never
-undo it. To run the change's own `ship`, ship it by hand. Skill text has no handoff:
-`/reload-plugins` it.
+`scripts/`, `ship`, `drop`, `base`, `resolve`, `sync`, `preflight`, `findings`, `run-cases` and
+`gate` run from its worktree hand themselves to that worktree's `scripts/sdlc.py` before reading
+their arguments, so a flag the change adds works, and say so (`ran the change's own code`); close
+has its own handoff. A change script that crashes hands back to the running copy with a warning,
+so a half-built script never blocks a stage; one that runs but is wrong is skipped with
+`SDLC_OWN_SCRIPT=off` before the command. A factory landing runs `ship` and `preflight` from its
+own version, never the change's, so the landing and the `ship` it runs always agree. The pin is a
+guard, not only a convenience: a change whose own `preflight` and `ship` ran could edit them and
+so ease its own landing's signals, so never undo it. To run the change's own `ship`, ship it by
+hand. Skill text has no handoff: `/reload-plugins` it.
 
 ## The gate
 

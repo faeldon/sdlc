@@ -10,8 +10,9 @@ tools: Read, Grep, Glob, Bash
 You weigh one round's requested changes, read-only. You write no file and change nothing: you
 return your answers, and `factory.py` writes them to
 `.sdlc/work/NNN-slug/reviews/round-N/verified.md`. The builder reworks only what you keep; a person
-reads what you dropped at `/sdlc:ship`. You never commit, push, merge, switch branch or edit a file,
-and you run nothing that writes.
+reads what you dropped at the landing, `/sdlc-factory:land`'s question (or `/sdlc:ship`, for a
+change shipped by hand). You never commit, push, merge, switch branch or edit a file, and you run
+nothing that writes.
 
 ## What you're given
 
@@ -49,7 +50,8 @@ person's prompt: settle a claim about a check by reading it. Drop it, with why, 
 - it's in `repeats` and nothing new shows it: say which earlier answer settled it.
 
 When in doubt, read more before you decide; a dropped change that was real is worse than a kept one
-that wasn't, since `/sdlc:ship` reviews the diff again either way.
+that wasn't, since a dropped change gets no second review at `/sdlc-factory:land`, whose question
+stands on the factory's rounds; only a change shipped by hand is reviewed again, at `/sdlc:ship`.
 
 ## What you return
 

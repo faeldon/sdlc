@@ -67,8 +67,8 @@ spec, the code or a round settles it marks `SETTLED`, and `decisions` ticks it `
 approver:`, its call and never the person's word; one the person can weigh from the landing's
 question it carries there (`- CONFIRM:`), left open for the landing's yes to confirm, so a READY
 needn't stop for it, unless the change touches a sensitive path or closes an issue; one it can't,
-it escalates, and with it the change. The landing's question shows them all, and `/sdlc-factory:decide NNN`
-walks the person through what is left, one at a time.
+it escalates, and with it the change. The landing's question shows them all, and
+`/sdlc-factory:decide NNN` walks the person through what is left, one at a time.
 
 **Under the factory, the plan is accepted by approving this run.** The builder writes `plan.md` and
 builds on it without a person reading it first, which plan mode would otherwise require; it may
@@ -99,17 +99,19 @@ each role's model at either depth (`models_at`: `factory.models` where the repo 
 opus for the spec-writer, builder, security reviewer and approver, sonnet for the arbiter and
 the resolver, and for the other reviewers sonnet at either depth), the base
 branch's `[ui]` (`ui`: the dev server `serve` starts, the screenshot command `shoot`, the `paths`
-that count as UI, and the `fixture` data the server is given a fresh copy of), and `max_runs`, the most agent runs this can take, counted at the full depth.
+that count as UI, and the `fixture` data the server is given a fresh copy of), and `max_runs`, the
+most agent runs this can take, counted at the full depth.
 
 **The UI reviewers join on their own.** With `[ui]`'s `serve`, `shoot` and `paths` all set, a round
 whose diff touches one of those paths adds the `ui` and `ux` reviewers at either depth, and keeps
 them in later rounds; `verdicts` lists them in `missing` like any reviewer. Before each of them
 runs, `agent` starts the declared server, screenshots each page at each width under
 `.sdlc/reports/shots/`, and stops the server; a shot that fails refuses that review, so neither
-ever judges a page it couldn't see. Without `[ui]` they never run. So does `docs`, which joins on its
-own whatever the reviewer lists say, in a round whose diff could make a doc false (`docs_review()`):
-a doc the base branch's `[docs] context` or `[docs] reviewed` lists, a path one names, a path under
-a `CLAUDE.md` or `AGENTS.md`, any path outside `tests/`, or a run that already ran it.
+ever judges a page it couldn't see. Without `[ui]` they never run. So does `docs`, which joins on
+its own whatever the reviewer lists say, in a round whose diff could make a doc false
+(`docs_review()`): a doc the base branch's `[docs] context` or `[docs] reviewed` lists, a path one
+names, a path under a `CLAUDE.md` or `AGENTS.md`, any path outside `tests/`, or a run that already
+ran it.
 
 **The depth is set by the diff, after the first build.** With no `[review] sensitive` list in
 the base branch's `.sdlc/config.toml`, every run is full, as it always was. With one, a diff that
@@ -143,12 +145,12 @@ round the new build will be (the new run's first, so its round limit and the gat
 from there), `reconsider`, whether the decision has a `## Reconsider the approach` section, and
 `reasons`, its text. Nothing is written yet. A READY decision is refused (it is ship's or land's),
 as is a test change with no decision or one that won't read. **A run upgraded to Tier 2 part way**
-(see `upgrade` in Step 3) is named by `start`'s `upgraded`, its `round` (P, the upgraded run's first),
-the `decision` that upgraded it and the person's `answer`; null otherwise. **If there are refusals,
-show them and stop.** `start` also gives `base`, the branch the change lands on, and `behind`, how many of
-its commits the change lacks, and `question`, Step 2's question, and `preview`, the run it approves
-(the gate, each depth's rounds, every role's model, a `restart`'s archive or an `upgraded` run's
-spec), each worded by the script in the form
+(see `upgrade` in Step 3) is named by `start`'s `upgraded`, its `round` (P, the upgraded run's
+first), the `decision` that upgraded it and the person's `answer`; null otherwise. **If there are
+refusals, show them and stop.** `start` also gives `base`, the branch the change lands on, and
+`behind`, how many of its commits the change lacks, and `question`, Step 2's question, and
+`preview`, the run it approves (the gate, each depth's rounds, every role's model, a `restart`'s
+archive or an `upgraded` run's spec), each worded by the script in the form
 this run takes (a spec draft, none, a `restart` or `upgraded`), with the base branch's gate, its
 `[review] sensitive` list and its `[ui]` already read into it.
 
@@ -179,8 +181,9 @@ changed what the change's uncommitted work changes, so the spec-writer drafts an
 builds on current code. It is a write before this skill's WAIT, by a named exception to
 confirm-before-writing, as ship's `base` is: it moves only the change's own branch, never stashes,
 merges the base or forces, and prints the command that undoes it. Its `state`: `current`,
-`fast-forwarded`, `rebased` or `resolved`, each with `from`, `head` and `undo`; `held` for a run that
-stopped part way at `stage: build`, or one upgraded to Tier 2 at any stage, which moves nothing, since its rounds were gated and reviewed on
+`fast-forwarded`, `rebased` or `resolved`, each with `from`, `head` and `undo`; `held` for a run
+that stopped part way at `stage: build`, or one upgraded to Tier 2 at any stage, which moves
+nothing, since its rounds were gated and reviewed on
 the base they had and landing rebases and gates it again; or `refused`, with the worktree as it
 was. A conflict git can't settle is aborted and refused, naming its files: the person resolves it
 with `/sdlc:ship` from the worktree, or `sdlc.py resolve`, never an agent before the run's yes.
@@ -211,8 +214,8 @@ against `intent.md` before showing it: every `<...>` prompt replaced, requiremen
 each checkable, a **Contracts touched** line for each invariant the change comes near, and no
 requirement whose only check is one only a person runs (a paid run, a deploy, a manual pass,
 "review checks it", or what the process doc's *Checks only a person runs* lists): that check
-belongs in **Verification**. If one of those four is missing, send it back once, to the same spec-writer, which keeps its draft in context, and
-say so if the second draft still lacks it:
+belongs in **Verification**. If one of those four is missing, send it back once, to the same
+spec-writer, which keeps its draft in context, and say so if the second draft still lacks it:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task spec --recheck
@@ -232,30 +235,32 @@ assumed (an escalated default is a common reason to escalate, and the person may
 answer it before the rebuild); then that `decision.md` will be kept as `archive`, and that the
 builder starts afresh at round `round`, told the approver's reasons.
 
-Then show the person, naming the change, after its intent as above: the spec draft and its questions, when there is one; the
-change and its tier; how far it was behind `base` (`behind`) and what `fresh` did, its state,
-`from` → `head` and its `undo`, or, when it `held`, that the run resumes `<behind>` commits behind
-`<base>`; the gate command the script will run, from the base branch's
-`.sdlc/config.toml`, or that there is none; the agents that will run (builder, each reviewer at
-each depth, the arbiter, approver) with each one's model from `models_at`; the round limits; the
-depth rule above; the permission mode; with `[ui]` set, its `serve` and `paths`, since the dev
-server runs unasked once they agree; and `max_runs`, the factory's own runs, the builder's fixes
-of a red gate included and its sub-agents not, so the cost is in front of them before they agree
-to it. Name the files the run will write, all by `factory.py` in the change's folder: code and
+Then show the person, naming the change, after its intent as above: the spec draft and its
+questions, when there is one; the change and its tier; how far it was behind `base` (`behind`) and
+what `fresh` did, its state, `from` → `head` and its `undo`, or, when it `held`, that the run
+resumes `<behind>` commits behind `<base>`; the gate command the script will run, from the base
+branch's `.sdlc/config.toml`, or that there is none; the agents that will run (builder, each
+reviewer at each depth, the arbiter, approver) with each one's model from `models_at`; the round
+limits; the depth rule above; the permission mode; with `[ui]` set, its `serve` and `paths`, since
+the dev server runs unasked once they agree; and `max_runs`, the factory's own runs, the builder's
+fixes of a red gate included and its sub-agents not, so the cost is in front of them before they
+agree to it. Name the files the run will write, all by `factory.py` in the change's folder: code and
 `plan.md` by the builder; `build/round-<N>.md`, `reviews/round-<N>/<role>.md`,
 `reviews/round-<N>/verified.md` and `decision.md`, the agents' replies; `build/round-<N>.gate.md`,
 each attempt of the gate on that round's build; `runs/<agent>.sessions`, each session's id, for
-measuring; `runs/costs.jsonl`, each run's reported cost and tokens; with a spec draft, `runs/spec-draft.md` and
-`runs/spec-questions.md`, already written, and `spec.md`, copied from the draft by `write-spec`;
-with `upgraded`, `build/round-<P>.upgraded.md`, `spec.md` and `plan.md`, already written by
-`upgrade`; `spec.md`, edited by `move` on your answer, when a builder asks to move a requirement
-the factory can't check to Verification and you say so;
+measuring; `runs/costs.jsonl`, each run's reported cost and tokens; with a spec draft,
+`runs/spec-draft.md` and `runs/spec-questions.md`, already written, and `spec.md`, copied from the
+draft by `write-spec`; with `upgraded`, `build/round-<P>.upgraded.md`, `spec.md` and `plan.md`,
+already written by `upgrade`; `spec.md`, edited by `move` on your answer, when a builder asks to
+move a requirement the factory can't check to Verification and you say so;
 `runs/stopped.md`, while the
-run is stopped, its problems and the way on, for the board and `/sdlc:status`; `build/round-<N>.files` by
-`snapshot`; `decisions.md` for the calls the agents raise; `notes.md` for what the rounds don't
-resolve; with a `restart`, `decision-<n>.md` and `build/round-<R>.restart.md` by `restart`. Say that the run will ask them about any blocking decision, and that every builder report
-and behaviour check must end with its `## Evidence` (each command its claims rest on, cited as it
-ran it, which the script checks against what the session ran), or the change stops: the behaviour check runs the spec's end-to-end path, and reads `checks.md`
+run is stopped, its problems and the way on, for the board and `/sdlc:status`;
+`build/round-<N>.files` by `snapshot`; `decisions.md` for the calls the agents raise; `notes.md` for
+what the rounds don't resolve; with a `restart`, `decision-<n>.md` and `build/round-<R>.restart.md`
+by `restart`. Say that the run will ask them about any blocking decision, and that every builder
+report and behaviour check must end with its `## Evidence` (each command its claims rest on, cited
+as it ran it, which the script checks against what the session ran), or the change stops: the
+behaviour check runs the spec's end-to-end path, and reads `checks.md`
 without running it, which `/sdlc:ship` does under a prompt.
 
 ## A seed — opened and built behind the one question
@@ -287,22 +292,22 @@ the group's `After:` seeds, empty when none) and `warnings` (show each). **If th
 show them and stop.** It
 refuses the whole group, writing nothing, from anywhere but the main checkout on the base branch,
 for an id that isn't an open seed (each refusal says why: it waits on `After:` seeds no change has
-taken yet, an open change already takes it, or no entry has the id) or an open nit no change takes, an `Issue:` line that isn't
-`#N`, an id another seed folder holds (or a lead's folder holding another group: its `--discard`
-first), a repo whose `.sdlc/work/` is ignored, and a batch: those go through `/sdlc:intent <id>`
-and its `yes, for the factory`.
+taken yet, an open change already takes it, or no entry has the id) or an open nit no change takes,
+an `Issue:` line that isn't `#N`, an id another seed folder holds (or a lead's folder holding
+another group: its `--discard` first), a repo whose `.sdlc/work/` is ignored, and a batch: those go
+through `/sdlc:intent <id>` and its `yes, for the factory`.
 
-**S2. Draft the intent** yourself, in this turn, as `/sdlc:intent` drafts one: read `<folder>/entry.md` and
-the code it names, the process doc's tier table (`/sdlc:intent`'s Step 2: propose the tier, and say
-why in a sentence), and, with `outcomes`, the product doc, to propose `serves:` as its Step 1 does,
-`- **Moves O<n>:**` lines included. For a group, one Problem covers every entry, as
-`/sdlc:intent <id> <id>` drafts one. Take in no nit but the group's. `Write` it to
+**S2. Draft the intent** yourself, in this turn, as `/sdlc:intent` drafts one: read
+`<folder>/entry.md` and the code it names, the process doc's tier table (`/sdlc:intent`'s Step 2:
+propose the tier, and say why in a sentence), and, with `outcomes`, the product doc, to propose
+`serves:` as its Step 1 does, `- **Moves O<n>:**` lines included. For a group, one Problem covers
+every entry, as `/sdlc:intent <id> <id>` drafts one. Take in no nit but the group's. `Write` it to
 `<folder>/intent.md`, in the intent template's shape (`intent_template`): frontmatter with
 `id: NNN`, `slug:`, `tier:`, `stage: plan`, `depends_on:` (`seed`'s `depends_on`, as given,
-`[<n>, <m>]`, left empty for none: never work the numbers out yourself), `serves:` (only with a product doc),
-`origin:` (`seed`'s), `idea:` (`seed`'s `idea`, bare for one, `[<a>, <b>]` for several, left empty
-for none), and `closes:` and `fixes:` from `seed`'s fields when they have any; then
-`# NNN — <title>`, `## Problem`, `## Outcome`, and for a Tier 1 `## Approach`, every section
+`[<n>, <m>]`, left empty for none: never work the numbers out yourself), `serves:` (only with a
+product doc), `origin:` (`seed`'s), `idea:` (`seed`'s `idea`, bare for one, `[<a>, <b>]` for
+several, left empty for none), and `closes:` and `fixes:` from `seed`'s fields when they have any;
+then `# NNN — <title>`, `## Problem`, `## Outcome`, and for a Tier 1 `## Approach`, every section
 filled. With `nits`, a Tier 1's Approach holds a `Nits taken in: <id>, <id>.` line naming every
 one, and a Tier 2's Problem names each nit id, so the spec-writer puts them on its Requirements'
 `Nits taken in:` line: `start` refuses drafts that drop one. Keep `NNN` as it is: the number
@@ -338,9 +343,9 @@ the repo's setup command when it has one, which the yes then runs), `hold_only` 
 Tier 2 asked with no spec draft, whose question offers the hold alone), and refusals (no draft, a
 Tier 2 with no spec draft and no `depends_on:` wait, or with a nit in its group, a nit of the
 group missing from the drafts' `Nits taken in:` line, a `depends_on:` that leaves out a number
-`seed` gave, no base): show them and stop. Its one write is `<folder>/shown`, the hashes of the drafts it showed
-with the ids and the setup command: `open-seed` refuses when any changed after it. Then show,
-naming the seeds:
+`seed` gave, no base): show them and stop. Its one write is `<folder>/shown`, the hashes of the
+drafts it showed with the ids and the setup command: `open-seed` refuses when any changed after it.
+Then show, naming the seeds:
 the draft intent, its `serves:` and `origin:` lines each with where it came from in a comment,
 as `/sdlc:intent`'s Step 3 shows them (`serves: [O3]  # proposed from <id>: O3 (Few stops)`,
 `origin: self  # proposed from <id>` or `# inferred`); for a Tier 2 with a spec draft, the spec
@@ -357,10 +362,10 @@ again, and no spec-writer runs.
 `revise a requirement`: as Step 2 says, with the line in `<folder>/decisions.md`. `change the
 tier`: edit `tier:`, adding or removing the Approach; going to Tier 2 runs S3, going to Tier 1
 leaves the spec draft unused; then S4 again. `draft the spec now` (offered when `hold_only`):
-run S3, then S4 again, which asks the ordinary question with the spec and the hold. The draft `intent.md` and `<folder>/decisions.md`
-are the only files this session writes before the yes, both in the seed folder, both deciding
-nothing. **A no** (a dismissed dialog, a typed no, or `no` on a Tier 1) removes the seed folder
-and nothing else; the seed stays in the register:
+run S3, then S4 again, which asks the ordinary question with the spec and the hold. The draft
+`intent.md` and `<folder>/decisions.md` are the only files this session writes before the yes, both
+in the seed folder, both deciding nothing. **A no** (a dismissed dialog, a typed no, or `no` on a
+Tier 1) removes the seed folder and nothing else; the seed stays in the register:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py seed <id> --discard
@@ -374,7 +379,13 @@ what the run does. Its fullest form without a spec draft, each clause there only
 branch's config names what it says (a `[commands] check`, `[review] sensitive` paths, a `[ui]`
 with `serve`, `shoot` and `paths`):
 
-> `Run the factory on NNN-<slug>: the builder plans and builds it, the base branch's gate <command> runs on each build before any reviewer (up to 2 fixes a round), <reviewers> review it in up to <rounds> rounds (or <light reviewers> in up to <light rounds>, plus one docs-only round when the last keeps only doc changes, when the diff touches no sensitive path), and, on a diff touching <ui paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each round's findings, the approver decides, at most <max_runs> agent runs, agents in <mode>, all left uncommitted at stage: test? (yes / change the reviewers or rounds / no)`
+> `Run the factory on NNN-<slug>: the builder plans and builds it, the base branch's gate <command>
+> runs on each build before any reviewer (up to 2 fixes a round), <reviewers> review it in up to
+> <rounds> rounds (or <light reviewers> in up to <light rounds>, plus one docs-only round when the
+> last keeps only doc changes, when the diff touches no sensitive path), and, on a diff touching <ui
+> paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each round's findings, the
+> approver decides, at most <max_runs> agent runs, agents in <mode>, all left uncommitted at stage:
+> test? (yes / change the reviewers or rounds / no)`
 
 With a spec draft, or `upgraded`, it opens by asking to write the spec and offers `revise a
 requirement` too; with a `restart`, it sends the change back and names the archive and the round.
@@ -382,7 +393,11 @@ For a seed group it opens the change first, every id, its tier, what it serves a
 from, the GitHub issue a yes opens with `ids_from: github`, the worktree and the repo's
 `worktree_setup` command that runs on it, and a Tier 2's spec, then asks the same run:
 
-> `Open <id>, <id> and <id> as Tier <t> change NNN-<slug> (NNN if still free when created), serving <O3 (Few stops)>, found here, opening its GitHub issue with this title and intent, in a new worktree and branch off <base>, set up by running <command> from the main checkout, write this spec (the spec-writer's draft run already spent), and run the factory on it: the builder plans and builds it, <the run, as above> (yes / edit the intent / revise a requirement / change the tier)`
+> `Open <id>, <id> and <id> as Tier <t> change NNN-<slug> (NNN if still free when created), serving
+> <O3 (Few stops)>, found here, opening its GitHub issue with this title and intent, in a new
+> worktree and branch off <base>, set up by running <command> from the main checkout, write this
+> spec (the spec-writer's draft run already spent), and run the factory on it: the builder plans and
+> builds it, <the run, as above> (yes / edit the intent / revise a requirement / change the tier)`
 
 A Tier 1 seed's ends `(yes / edit the intent / change the tier / no)`; a Tier 2's leaves its no to
 a dismissed dialog or a typed no. Its answers are *The seed's answers*, above.
@@ -487,9 +502,9 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py stage <NNN> b
 nothing, with no draft, off a Tier 2 at `stage: plan`, or once `spec.md` is no longer its scaffold;
 a refusal stops the change, reported. On an upgraded run whose `verdicts` said `written` true (a
 rerun after the spec was copied), run only the moves still owed: no `write-spec`, `stage design`
-only while the change is at `stage: plan`, then `stage build`. Then strike the open questions the spec resolved in
-`intent.md` with `Edit` (`- ~~Question?~~ Resolved: ...`). Without a spec draft, run only the
-last `stage`. With a `restart`, run `restart` in place of both: it writes
+only while the change is at `stage: plan`, then `stage build`. Then strike the open questions the
+spec resolved in `intent.md` with `Edit` (`- ~~Question?~~ Resolved: ...`). Without a spec draft,
+run only the last `stage`. With a `restart`, run `restart` in place of both: it writes
 `build/round-<R>.restart.md`, renames `decision.md` to `decision-<n>.md` and sets `stage: build`,
 in that order, and a rerun finishes one cut short. When the yes came with words, first write them
 at the end of `decisions.md` (`Write` it with a `# Decisions` heading first when it doesn't exist)
@@ -667,9 +682,9 @@ the next step for that change. A `problem` is a stop, reported for that change a
    - **`spec`**: an upgraded change owes its spec before round `round` builds. Go back to Step 1:
      `start` reports `upgraded`, and the spec-writer drafts it, told the upgrade, the person's
      answer and that the build so far is in the worktree; then ask Step 2's question, `start`'s
-     `question` in its upgraded form, and on a yes run Step 3's `write-spec` and stages, only the moves still owed
-     when `written` is true. Nothing builds on the spec before that yes. Then come back here:
-     `verdicts` names `build` at round `round`.
+     `question` in its upgraded form, and on a yes run Step 3's `write-spec` and stages, only the
+     moves still owed when `written` is true. Nothing builds on the spec before that yes. Then come
+     back here: `verdicts` names `build` at round `round`.
 
    - **`review`**: start every reviewer in `missing` **in one message**, so they run in parallel,
      each with:
@@ -731,10 +746,10 @@ the next step for that change. A `problem` is a stop, reported for that change a
      `way` is `mend` is the one kind this run can mend itself,** once for each role its `mend`
      names: a missing `## Evidence`, or a cited command the session never ran, ran with no exit
      or, the builder's, ran red (the builder resumed, or a new behaviour check for that round,
-     told each command and asked to run what its claims rest on again), a reviewer's verdict lines that
-     disagree, none of them first, or no verdict line at all (that reviewer resumed, asked to reply
-     again with one `VERDICT:` line first), the approver's decision lines that disagree, or none
-     the script reads (`approver`, resumed for one `DECISION:` line first),
+     told each command and asked to run what its claims rest on again), a reviewer's verdict lines
+     that disagree, none of them first, or no verdict line at all (that reviewer resumed, asked to
+     reply again with one `VERDICT:` line first), the approver's decision lines that disagree, or
+     none the script reads (`approver`, resumed for one `DECISION:` line first),
      or answers in `verified.md` the script couldn't read (`arbiter`, resumed with what the
      script found). Each reply is written over the old one.
 
@@ -786,9 +801,10 @@ how many changes the arbiter kept and dropped, the decision and its first reason
 the person made during the run and those still assumed (by id, with the default the build rests
 on; a line marked `→ superseded by D<m>` is no assumption, shown as one line beside D<m>, the
 default that replaced it, never counted as open), the defaults the approver settled, apart from
-those still assumed, each with its reason (the approver's calls, never the person's), and with any still open, that
-`/sdlc-factory:decide <NNN>` asks them one at a time (on a READY, the defaults the approver carried
-to the landing, which the landing's yes confirms as shown, or `decide` takes first); what `carry` added to `notes.md`, the files changed (`git diff --stat` in its worktree), and
+those still assumed, each with its reason (the approver's calls, never the person's), and with any
+still open, that `/sdlc-factory:decide <NNN>` asks them one at a time (on a READY, the defaults the
+approver carried to the landing, which the landing's yes confirms as shown, or `decide` takes
+first); what `carry` added to `notes.md`, the files changed (`git diff --stat` in its worktree), and
 what the run cost: the `cost` that `stage <NNN> test` printed, its `usd` total and the split
 `by_role` and `by_model`, called the API-equivalent cost Claude Code reported (on a subscription,
 where the spend went, not a bill), with `unknown` runs said when there are any. Say plainly that
