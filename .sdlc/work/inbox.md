@@ -501,23 +501,6 @@ Cost: S
 Value: med
 Raised by: 292-evidence-module (correctness)
 
-## [2026-12-07-21] [idea] A seed whose After: seeds are opened can be opened and held on their changes
-
-A register entry's `After:` line hides a seed from `status` until every seed it names has left the
-register, so `seed` and `/sdlc:intent` refuse it while those seeds are open changes still building.
-Since 291 a change can be opened and held until what it `depends_on:` lands, which is the better
-place for that wait: the seed is queued and on the board, and a Tier 2 held at `stage: plan` drafts
-its spec only when it is released, on that day's `main`. Let `seed` and `/sdlc:intent` take a seed
-whose `After:` seeds are each taken by an open change, write those changes' numbers on its
-`depends_on:`, and offer the hold. Found with 2026-11-22-46 (`After: 2026-11-22-45`) while -45 was
-opened as 293.
-
-Part of it: `seed`'s refusal for such a seed, `isn't among status's open seeds: unknown, or an open
-change takes it` (`factory.py`, `cmd_seed()`), names neither real reason. It should say the seed
-waits on its `After:` seeds and name them.
-Theme: factory
-Raised by the person, 2026-12-07.
-
 ## [2026-12-07-23] [idea] Point core's park-copy docstrings and comment at parking.py
 
 Left undone by 293-park-module-and-child-env, carried forward when it landed: Core's prose still names `factory.py` as the home of the park's code: `factory_records.py`'s `read_park()` and `capped_park()` docstrings ("a copy of `factory.py`'s"), and the comment above `sdlc.py`'s `_park_deadline_at()`. The pins compare against `parking.py`'s code now. The spec forbids editing `factory_records.py`'s copies, so the wording is left for a change of its own.
