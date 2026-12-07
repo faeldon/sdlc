@@ -1068,6 +1068,90 @@ def test_a_worktree_citation_borrows_no_other_checkouts_run(tmp_path) -> None:
     assert _parted(tmp_path, theirs, [_call(script.format(other), 0)]) == [], "as it ran"
 
 
+PYTEST = "uv run --group dev pytest -q tests/test_a.py"
+
+
+def test_a_cd_into_the_session_s_own_checkout_is_satisfied(tmp_path) -> None:
+    """305: a cited leading `cd <dir> && `, `<dir>` the session's own checkout, written as a path
+    or as `<path-to-clone>`, is satisfied by the session having run there, and the rest of the
+    chain is judged as cited: green passes, red is still red, a `!` still expects non-zero."""
+    root = _change(tmp_path)
+    for cited in (f"cd <path-to-clone> && {PYTEST}", f"cd {root} && {PYTEST}",
+                  f"cd '{root}/' && {PYTEST}"):  # fmt: skip
+        assert _parted(tmp_path, cited, [_call(PYTEST, 0)]) == [], cited
+        assert _parted(tmp_path, cited, [_call(PYTEST, 0)], "behaviour") == [], cited
+    cited = f"cd <path-to-clone> && {PYTEST}"
+    assert _parted(tmp_path, cited, [_call(PYTEST, 1)]) == [
+        f"build/round-1.md: `{cited}`: its last run exited 1"
+    ], "the rest is judged as cited"
+    assert _parted(tmp_path, f"! cd <path-to-clone> && {ABSENT}", [_call(ABSENT, 1)]) == []
+    assert _parted(tmp_path, f"cd <path-to-clone> && {PYTEST} | tail -3",
+                   [_call(f"{PYTEST} | tail -3", 0)]) == [], "the rest matches whole"  # fmt: skip
+
+
+def _in_tree(tmp_path, cited: str, calls: list[dict]) -> list[str]:
+    """`evidence_problems()` on a builder reply citing `cited`, filed in a real worktree of the
+    repo under `.claude/worktrees/`, whose session ran `calls` there."""
+    root = tmp_path / "repo"
+    tree = root / ".claude" / "worktrees" / NAME
+    if not tree.exists():
+        _change(tmp_path)
+        _git(root, "worktree", "add", "-q", "-b", "305-tree", str(tree), "main")
+    folder = tree / ".sdlc" / "work" / NAME
+    path = folder / "build" / "round-1.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"Done.\n\n## Evidence\n\n$ {cited}\n", encoding="utf-8")
+    record = factory.evidence.evidence_record(folder, path)
+    if record.exists():
+        record.unlink()
+    factory.evidence.write_evidence_record(tree, folder, path, "s-1", "build", calls)
+    return factory.evidence.evidence_problems(tree, folder, path, "builder")
+
+
+def test_a_cd_into_the_worktree_the_session_ran_in_is_satisfied(tmp_path) -> None:
+    """305: in a change's own worktree, a `cd` into it, spelled out, raw or as the bare
+    `<path-to-clone>` (300's one-way rule), is satisfied; one into another change's worktree
+    still has to have run."""
+    tree = tmp_path / "repo" / ".claude" / "worktrees" / NAME
+    for dir in (f"<path-to-clone>/.claude/worktrees/{NAME}", "<path-to-clone>", tree):
+        cited = f"cd {dir} && {PYTEST}"
+        assert _in_tree(tmp_path, cited, [_call(PYTEST, 0)]) == [], cited
+    theirs = f"cd <path-to-clone>/.claude/worktrees/999-other && {PYTEST}"
+    found = _in_tree(tmp_path, theirs, [_call(PYTEST, 0)])
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], found
+    home = f"cd <path-to-clone>/.claude/worktrees/{NAME} && {PYTEST}"
+    stayed = [_call(f"cd {tree} && ls", 0), _call(f"cd {tree}/; true", 0), _call(PYTEST, 0)]
+    assert _in_tree(tmp_path, home, stayed) == [], "a cd home is no move"
+    main = tmp_path / "repo"
+    for ran in ([_call(f"cd {main} && {PYTEST}", 0)], [_call(f"cd {main}", 0), _call(PYTEST, 0)]):
+        found = _in_tree(tmp_path, home, ran)
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], ran
+
+
+def test_a_cd_elsewhere_still_has_to_have_run(tmp_path) -> None:
+    """305: a `cd` into any other directory still has to have run, and so does one into the
+    session's own checkout once the session moved away from it: the refusals read as before."""
+    _change(tmp_path)
+    for dir in ("/opt/elsewhere", "build", "<path-to-clone>/build", ".."):
+        cited = f"cd {dir} && {PYTEST}"
+        found = _parted(tmp_path, cited, [_call(PYTEST, 0)])
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], dir
+    moved = [_call("cd /opt/elsewhere", 0), _call(PYTEST, 0)]
+    found = _parted(tmp_path, f"cd <path-to-clone> && {PYTEST}", moved)
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], "it moved away"
+    for moving in (f"cd /opt/elsewhere && {ABSENT}", "{ cd /opt/x; }",
+                   "for d in /opt/x; do cd $d; done",
+                   "if true; then cd /opt/x; else cd /; fi"):  # fmt: skip
+        found = _parted(tmp_path, f"cd <path-to-clone> && {PYTEST}",
+                        [_call(moving, 0), _call(PYTEST, 0)])  # fmt: skip
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], moving
+    root = tmp_path / "repo"
+    stayed = [_call(f"cd {root} && ls", 0), _call(f"cd {root}; true", 0), _call(PYTEST, 0)]
+    assert _parted(tmp_path, f"cd <path-to-clone> && {PYTEST}", stayed) == [], "a cd home"
+    found = _parted(tmp_path, f"cd <path-to-clone> || {PYTEST}", [_call(PYTEST, 0)])
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], "only `&&`"
+
+
 def test_a_negated_pipefail_red_tells_only_the_last_stage(tmp_path) -> None:
     """300: under `set -o pipefail`, a non-zero exit of a pipeline whose earlier stage a `! `
     citation names doesn't tell that stage's: a later stage may have failed. Its exit 0 still

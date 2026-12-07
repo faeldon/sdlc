@@ -3788,7 +3788,7 @@ def cmd_land_verdicts(root: Path, ident: str, record: bool = False) -> int:
     `review` for the `missing` reviewers (behaviour alone after a clean rebase, every reviewer at
     the run's depth after a resolved conflict or a fix the person asked for, `fixed`), `arbitrate`
     when one asks for changes, `pass` when none is kept, `mend` when every problem is one the
-    agent that wrote it can answer again (a behaviour check's missing `## Evidence` or `exit:`,
+    agent that wrote it can answer again (a behaviour check's evidence the script can't accept,
     a reply with no verdict read, its lines disagreeing or none at all (301), the arbiter's
     unread answers), with the roles in `mend`, each once a landing round (`land_mended()`),
     `reask` once a role's mend is used, with the roles to ask afresh in `reask`, each once a

@@ -1318,12 +1318,9 @@ UX_RE = re.compile(r"^>?\s*UX review:\s*(ran|skipped)\b,?\s*(.*)$")
 DOCS_RE = re.compile(r"^>?\s*Docs review:\s*(ran|skipped)\b,?\s*(.*)$")
 PASS_LINES = {"security": SECURITY_RE, "behaviour": BEHAVIOUR_RE, "ui": UI_RE, "ux": UX_RE,
               "docs": DOCS_RE}  # fmt: skip
-# The behaviour check's evidence, the file's last section: each `$ <command>` line, the tail of
-# its output, then `exit: <n>`, a note allowed after the code (`exit: 2 (hook refusal)`). Read as
-# evidence, never as a finding. The factory's `EXIT_RE` is the same pattern, pinned by
-# `tests/test_modules.py` (244 R11).
+# The behaviour check's evidence, the file's last section: each `$ <command>` line, then the tail
+# of its output. Read as evidence, never as a finding; no `exit:` line is owed or read (305).
 EVIDENCE_HEADING = "## Evidence"
-EVIDENCE_EXIT_RE = re.compile(r"^\s*exit:\s*(-?\d+)(?:\s.*)?$")
 # Who raised a finding, when it wasn't ship's own passes: `By: fresh`, the fresh-context reviewer
 # a deep diff gets (`agents/reviewer.md`); one of ship's own further passes (`SHIP_PASSES`: its
 # security, docs, ui and ux agents, and the behaviour check it runs itself), prefixed so it never
@@ -1365,29 +1362,21 @@ def findings_entries(folder: Path) -> dict:
     out["fresh"] = findings_fresh(text)
     out["cases"] = _note_says(text, CASES_RE)
     out["passes"] = {name: _note_says(text, line_re) for name, line_re in PASS_LINES.items()}
-    out["evidence"], wrong = findings_evidence(text)
-    out["problems"] += wrong
+    out["evidence"] = findings_evidence(text)
     if (out["passes"]["behaviour"] or {}).get("ran") and not out["evidence"]:
         out["problems"].append(
             f"{FINDINGS}: its note says `Behaviour check: ran`, and its `{EVIDENCE_HEADING}` "
-            "section holds no `$ <command>` with its `exit:`"
+            "section holds no `$ <command>`"
         )
     return out
 
 
-def findings_evidence(text: str) -> tuple[list[dict], list[str]]:
-    """The behaviour check's evidence in findings.md's `## Evidence` section, as `{"command",
-    "exit"}` in order, and a problem for each `$` line with no `exit:` before the next or the
-    section's end. Fenced output is skipped, as everywhere in the file."""
+def findings_evidence(text: str) -> list[dict]:
+    """The behaviour check's evidence in findings.md's `## Evidence` section, as `{"command"}` in
+    order, each `$ ` line's: what each printed is output, an `exit:` line an older file holds
+    included (305). Fenced output is skipped, as everywhere in the file."""
     evidence: list[dict] = []
-    problems: list[str] = []
     inside = fenced = False
-    command: str | None = None
-
-    def unfinished() -> None:
-        if command is not None:
-            problems.append(f"{FINDINGS}: {EVIDENCE_HEADING}: `$ {command}` has no `exit:` line")
-
     for line in text.splitlines():
         if FENCE_RE.match(line):
             fenced = not fenced
@@ -1395,20 +1384,10 @@ def findings_evidence(text: str) -> tuple[list[dict], list[str]]:
         if fenced:
             continue
         if line.startswith("## "):
-            unfinished()
-            command = None
             inside = line.strip() == EVIDENCE_HEADING
-            continue
-        if not inside:
-            continue
-        if line.startswith("$ "):
-            unfinished()
-            command = line[2:].strip()
-        elif command is not None and (m := EVIDENCE_EXIT_RE.match(line.strip())):
-            evidence.append({"command": command, "exit": int(m.group(1))})
-            command = None
-    unfinished()
-    return evidence, problems
+        elif inside and line.startswith("$ "):
+            evidence.append({"command": line[2:].strip()})
+    return evidence
 
 
 def _finding_number(ident: str) -> int | None:

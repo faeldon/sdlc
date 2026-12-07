@@ -1,0 +1,10 @@
+# Notes
+
+> What happened while this change was built that its intent, spec and plan don't say. Free-form,
+> with one rule: anything left undone is an unticked `- [ ]` line. `/sdlc:ship` gives each one a
+> disposition, carried to a `.sdlc/work/inbox.md` seed or dropped with a reason, and `sdlc.py ship`
+> refuses while one is still unticked.
+
+- [x] behaviour: plugins/factory/scripts/factory.py:4383: `_through_links()` resolves the whole path, so it also follows symlinks inside the checkout. When the checkout is reached through a symlink and the file is itself a link out of it (as `.venv/bin/python` usually is), the path is left unmarked. Citing `<path-to-clone>/venv-python -V` after running `<link>/repo/venv-python -V` is refused with "the session never ran it", while the same citation after the direct run is accepted. Outcome 2 says the checkout is marked whether it is reached directly or through a symlink. Mark only the leading part of the path that resolves to the main checkout and keep the rest as written, in this and the copy in `scripts/factory_records.py:1410`, and test a linked path to an in-checkout symlink that points outside. → seed: 2026-12-08-4
+- [x] pre-existing: skills/ship/factory.md:20: it tells ship that a factory run's `## Evidence` holds "each command with its output and exit". The builder and behaviour reviewer are told to write neither (`plugins/factory/agents/builder.md:238`, `reviewer-behaviour.md:101`), so whoever ships may look for exits that aren't there, or treat their absence as a gap. → bug: 2026-12-08-5
+- [x] pre-existing: [context] skills/ship/factory.md:20: it says the builder reports and behaviour check end with `## Evidence` holding "each command with its output and exit". The factory's agents cite `$ ` lines only, with no `exit:` line and no copied output (`plugins/factory/agents/builder.md:238`, `reviewer-behaviour.md:101`). Each exit and output is in the reply's evidence record, `build/*.evidence.md`. → dropped: the same fault as the item above, which is filed as a bug

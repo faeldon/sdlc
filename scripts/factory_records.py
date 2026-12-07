@@ -1379,17 +1379,14 @@ def placeholders(text: str, root: Path, main: Path) -> str:
     its POSIX form too, only as a whole path: never inside a longer one. Then the login name,
     where no letter or digit borders it inside a path a mark begins, is `USER_MARK`, and never in
     prose. Last, each shape the repo's scan refuses is its placeholder (`DEFUSE`), and each local
-    term `TERM_MARK`. A copy of `factory.py`'s `_placeholders()`, pinned to it by a test: the
-    record is committed with the change, and a machine's layout never reaches its history."""
-    for path, mark in (
-        (main, CLONE_MARK),
-        (root, CLONE_MARK),
-        (Path.home(), HOME_MARK),
-        (Path(tempfile.gettempdir()), TMP_MARK),
-    ):
-        forms = {str(path), path.as_posix(), str(path.resolve()), path.resolve().as_posix()}
-        for form in sorted(forms - {"", "/", "."}, key=len, reverse=True):
-            text = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-])", mark, text)
+    term `TERM_MARK`. Git names `main` resolved, so right after it, before `root`, each other
+    absolute path that resolves under it, through a symlink, is marked too (`_through_links()`,
+    305). A copy of `factory.py`'s `_placeholders()`, pinned to it by a test: the record is
+    committed with the change, and a machine's layout never reaches its history."""
+    text = _through_links(_marked(text, main, CLONE_MARK), main)
+    text = _marked(text, root, CLONE_MARK)
+    for path, mark in ((Path.home(), HOME_MARK), (Path(tempfile.gettempdir()), TMP_MARK)):
+        text = _marked(text, path, mark)
     if login := _login():
         name = re.compile(rf"(?<![A-Za-z0-9]){re.escape(login)}(?![A-Za-z0-9])")
         marked = "|".join(re.escape(m) for m in (CLONE_MARK, HOME_MARK, TMP_MARK))
@@ -1399,6 +1396,42 @@ def placeholders(text: str, root: Path, main: Path) -> str:
     for term in _terms(main):
         text = re.sub(term, TERM_MARK, text, flags=re.IGNORECASE)
     return text
+
+
+def _marked(text: str, path: Path, mark: str) -> str:
+    """`text` with `path` written as `mark`, as given and resolved, in its POSIX form too, only as
+    a whole path: never inside a longer one. A copy of `factory.py`'s."""
+    forms = {str(path), path.as_posix(), str(path.resolve()), path.resolve().as_posix()}
+    for form in sorted(forms - {"", "/", "."}, key=len, reverse=True):
+        text = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-])", mark, text)
+    return text
+
+
+# An absolute path in a text, not one a mark already begins: what `_through_links()` resolves.
+# A copy of `factory.py`'s, pinned by `tests/test_hand_gate.py`.
+PATH_TOKEN_RE = re.compile(r"(?<![\w.<>~-])/[^\s'\"`,;:()<>|&*]+")
+
+
+def _through_links(text: str, main: Path) -> str:
+    """`text` with each absolute path that resolves under the main checkout `main` written as
+    `CLONE_MARK` and its place there (305): a path through a symlink, which git never names,
+    reads as the checkout it reaches, a trailing `/` kept. One that resolves elsewhere, or can't
+    be resolved, is left.
+    A copy of `factory.py`'s."""
+    try:
+        home = main.resolve()
+    except (OSError, RuntimeError):
+        return text
+
+    def mark(m: re.Match) -> str:
+        try:
+            rel = Path(m[0]).resolve().relative_to(home)
+        except (OSError, RuntimeError, ValueError):
+            return m[0]
+        slash = "/" if m[0].endswith("/") else ""
+        return CLONE_MARK + "".join(f"/{part}" for part in rel.parts) + slash
+
+    return PATH_TOKEN_RE.sub(mark, text)
 
 
 def _terms(home: Path) -> list[str]:

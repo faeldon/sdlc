@@ -484,7 +484,7 @@ FINDINGS_HEAD = """\
 > line of its own: `Security review:`, `Behaviour check:`, `UI review:` and `UX review:`, and
 > their findings' `By:` is `ship-security`, `ship-behaviour`, `ship-ui` or `ship-ux`, counted as
 > ship's own (`passes=` says how many). A behaviour check that ran ends the file with an
-> `## Evidence` section: each command on a `$ ` line, the tail of its output, then `exit: <n>`.
+> `## Evidence` section: each command on a `$ ` line, then the tail of its output.
 """
 # What `carry` writes for each agent finding: its `By:` is the role, its `Class:` names the round,
 # and a nit's `Reason:` says no one weighed it.
@@ -4626,22 +4626,54 @@ def _placeholders(text: str, root: Path) -> str:
     path: never inside a longer one, so `/tmp` leaves `/var/tmp` and `/tmpfoo` as they are. Then
     the login name, where no letter or digit borders it inside a path a mark begins, is
     `USER_MARK`, and never in prose, where a short name can be an ordinary word. Last, each shape
-    the repo's scan refuses, its local terms included, is its placeholder (`_defused()`)."""
+    the repo's scan refuses, its local terms included, is its placeholder (`_defused()`). Git
+    names the main checkout resolved, so right after it, before `root`, each other absolute path
+    that resolves under it, through a symlink, is marked too (`_through_links()`, 305)."""
     checkouts = _all_checkouts(root)
-    for path, mark in (
-        (checkouts[0] if checkouts else root, CLONE_MARK),
-        (root, CLONE_MARK),
-        (Path.home(), HOME_MARK),
-        (Path(tempfile.gettempdir()), TMP_MARK),
-    ):
-        forms = {str(path), path.as_posix(), str(path.resolve()), path.resolve().as_posix()}
-        for form in sorted(forms - {"", "/", "."}, key=len, reverse=True):
-            text = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-])", mark, text)
+    main = checkouts[0] if checkouts else root
+    text = _through_links(_marked(text, main, CLONE_MARK), main)
+    text = _marked(text, root, CLONE_MARK)
+    for path, mark in ((Path.home(), HOME_MARK), (Path(tempfile.gettempdir()), TMP_MARK)):
+        text = _marked(text, path, mark)
     if login := _login():
         name = re.compile(rf"(?<![A-Za-z0-9]){re.escape(login)}(?![A-Za-z0-9])")
         marked = "|".join(re.escape(m) for m in (CLONE_MARK, HOME_MARK, TMP_MARK))
         text = re.sub(rf"(?:{marked})[^\s'\"]*", lambda m: name.sub(USER_MARK, m[0]), text)
     return _defused(text, root)
+
+
+def _marked(text: str, path: Path, mark: str) -> str:
+    """`text` with `path` written as `mark`, as given and resolved, in its POSIX form too, only as
+    a whole path: never inside a longer one."""
+    forms = {str(path), path.as_posix(), str(path.resolve()), path.resolve().as_posix()}
+    for form in sorted(forms - {"", "/", "."}, key=len, reverse=True):
+        text = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-])", mark, text)
+    return text
+
+
+# An absolute path in a text, not one a mark already begins: what `_through_links()` resolves.
+PATH_TOKEN_RE = re.compile(r"(?<![\w.<>~-])/[^\s'\"`,;:()<>|&*]+")
+
+
+def _through_links(text: str, main: Path) -> str:
+    """`text` with each absolute path that resolves under the main checkout `main` written as
+    `CLONE_MARK` and its place there (305): a path through a symlink, which git never names,
+    reads as the checkout it reaches, a trailing `/` kept. One that resolves elsewhere, or can't
+    be resolved, is left."""
+    try:
+        home = main.resolve()
+    except (OSError, RuntimeError):
+        return text
+
+    def mark(m: re.Match) -> str:
+        try:
+            rel = Path(m[0]).resolve().relative_to(home)
+        except (OSError, RuntimeError, ValueError):
+            return m[0]
+        slash = "/" if m[0].endswith("/") else ""
+        return CLONE_MARK + "".join(f"/{part}" for part in rel.parts) + slash
+
+    return PATH_TOKEN_RE.sub(mark, text)
 
 
 # The shapes `tests/test_nothing_local.py` refuses anywhere in the repo (its `PATTERNS`, pinned

@@ -20,8 +20,8 @@ any other, with `By: ship-behaviour`. Its `Evidence:` is the command and what it
 `Class:` is what the requirement says should happen.
 
 The note says `Behaviour check: ran`, and the file ends with an `## Evidence` section. Each command
-there is a `$ ` line, then the tail of what it printed, then `exit: <n>`. `sdlc.py findings` reads
-that section as evidence, never as a finding, and reports a command without its `exit:`.
+there is a `$ ` line, then the tail of what it printed, with no `exit:` line. `sdlc.py findings`
+reads that section as evidence, never as a finding, and reports one with no `$ ` line.
 
 When the spec names no path to run, or the person declines a command's prompt, the note says
 `Behaviour check: skipped, <why>`, said in Step 4 too.

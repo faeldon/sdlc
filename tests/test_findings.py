@@ -622,35 +622,27 @@ EVIDENCE = """\
 
 $ python -c "import drafts; drafts.save('a', 'b'); print(drafts.reopen('a'))"
 b
-exit: 0
 
 $ python -m pytest -q
 ```
 2 passed in 0.01s
 ```
-exit: 0
 """
 
 
 def test_behaviour_evidence_is_read_not_counted(tmp_path: Path) -> None:
-    """143 R13: `## Evidence` is evidence, never a malformed finding, and a command must carry
-    its exit; `Behaviour check: ran` needs at least one."""
+    """143 R13, 305: `## Evidence` is evidence, never a malformed finding: each `$ ` line a
+    command, with no `exit:` line owed; `Behaviour check: ran` needs at least one."""
     ran = FINDINGS.replace("> The note.\n", "> The note.\n> Behaviour check: ran\n")
     found = sdlc.findings_entries(_write(tmp_path / "c", ran + EVIDENCE))
     assert found["problems"] == [], found["problems"]
     assert [e["id"] for e in found["entries"]] == ["F1", "F2", "F3", "F4"]
-    assert found["evidence"] == [
-        {"command": "python -c \"import drafts; drafts.save('a', 'b'); print(drafts.reopen('a'))\"",
-         "exit": 0},
-        {"command": "python -m pytest -q", "exit": 0},
-    ]  # fmt: skip
+    reopened = "python -c \"import drafts; drafts.save('a', 'b'); print(drafts.reopen('a'))\""
+    assert found["evidence"] == [{"command": reopened}, {"command": "python -m pytest -q"}]
     trailer = sdlc.findings_trailer(found["entries"])
     assert trailer == sdlc.findings_trailer(
         sdlc.findings_entries(_write(tmp_path / "d", FINDINGS))["entries"]
     )
-    no_exit = EVIDENCE.replace("b\nexit: 0\n", "b\n", 1)
-    found = sdlc.findings_entries(_write(tmp_path / "c", ran + no_exit))
-    assert any("no `exit:`" in p for p in found["problems"]), found["problems"]
     found = sdlc.findings_entries(_write(tmp_path / "c", ran))
     assert any("Behaviour check: ran" in p for p in found["problems"]), found["problems"]
     # A finding written after the evidence still parses as one.
@@ -659,16 +651,15 @@ def test_behaviour_evidence_is_read_not_counted(tmp_path: Path) -> None:
     assert found["problems"] == [] and found["entries"][-1]["id"] == "F5"
 
 
-def test_an_exit_with_a_note_is_evidence(tmp_path: Path) -> None:
-    """244 R11: ship reads an exit as the factory does: indented, or with a note after the code."""
+def test_an_older_exit_line_is_only_output(tmp_path: Path) -> None:
+    """305: an `exit:` line a findings.md from before still holds is read as output, never as a
+    problem or a command, and a `$ ` line with none is no problem."""
     ran = FINDINGS.replace("> The note.\n", "> The note.\n> Behaviour check: ran\n")
-    noted = "\n## Evidence\n\n$ ./check.sh\nexit: 2 (hook refusal)\n\n$ true\n  exit: 0\n"
+    noted = "\n## Evidence\n\n$ ./check.sh\nexit: 2 (hook refusal)\n\n$ true\n"
     found = sdlc.findings_entries(_write(tmp_path / "c", ran + noted))
     assert found["problems"] == [], found["problems"]
-    assert found["evidence"] == [
-        {"command": "./check.sh", "exit": 2},
-        {"command": "true", "exit": 0},
-    ]
+    assert found["evidence"] == [{"command": "./check.sh"}, {"command": "true"}]
+    assert not hasattr(sdlc, "EVIDENCE_EXIT_RE"), "the echoed-exit reader is gone"
 
 
 # ---------------------------------------------------------------- ship's passes at ship (143)

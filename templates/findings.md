@@ -15,7 +15,7 @@
 > line of its own: `Security review:`, `Behaviour check:`, `UI review:` and `UX review:`, and
 > their findings' `By:` is `ship-security`, `ship-behaviour`, `ship-ui` or `ship-ux`, counted as
 > ship's own (`passes=` says how many). A behaviour check that ran ends the file with an
-> `## Evidence` section: each command on a `$ ` line, the tail of its output, then `exit: <n>`.
+> `## Evidence` section: each command on a `$ ` line, then the tail of its output.
 
 ## F1. [<important|nit|pre-existing>] [<correctness|contract|cost|context>] <what's wrong>
 

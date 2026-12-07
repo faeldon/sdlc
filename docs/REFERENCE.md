@@ -961,10 +961,9 @@ shows `fixed`, and never raises again one the person dismissed. On a diff that t
 path, the file's note says `Fresh review: ran` or `Fresh review: skipped, <why>`. Each of ship's
 further passes that applies (*Risky paths*) adds its own line, `ran` or `skipped, <why>`:
 `Security review:`, `Behaviour check:`, `UI review:` and `UX review:`. A behaviour check that ran
-ends the file with an `## Evidence` section: each command on a `$ ` line, the tail of its output,
-then `exit: <n>`, a note allowed after the code (`exit: 2 (hook refusal)`), the factory's one exit
-rule. `sdlc.py findings` reads it as evidence, never as a finding, and reports a
-command without its `exit:`, or `Behaviour check: ran` with no command. A finding's `By:` line names
+ends the file with an `## Evidence` section: each command on a `$ ` line, then the tail of its
+output, with no `exit:` line. `sdlc.py findings` reads it as evidence, never as a finding, and
+reports `Behaviour check: ran` with no command. A finding's `By:` line names
 who raised it: none on ship's own, `fresh` for the fresh-context reviewer, `ship-security`,
 `ship-behaviour`, `ship-ui` or `ship-ux` for ship's further passes, or a factory role (`code`,
 `security`, `test`, `behaviour`, `ui`, `ux`). A factory run writes its agents'

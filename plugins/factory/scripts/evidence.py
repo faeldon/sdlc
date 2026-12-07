@@ -33,6 +33,13 @@ cited raw or as `<path-to-clone>` names the same run. One way only (`_cloned()`)
 `.claude/worktrees/`, while a citation that spells out a worktree names only that worktree's runs,
 so it never borrows a run in the main checkout or another change's worktree.
 
+A `cd` home (305). A citation no call ran as written, led by `cd <dir> && ` with `<dir>` the
+session's own checkout (`_own_checkout()`: its path as the record writes it, or a bare
+`<path-to-clone>`), is judged as the rest of its chain (`_home_cd()`), since the session already
+ran there: but only while no call it ran moved elsewhere (`_stayed()`), where a recorded bare
+`<path-to-clone>` is the main checkout alone, so a worktree's session that ran there left home.
+A `cd` into any other directory still has to have run.
+
 Parts of a call (249, 263). A citation no call ran whole counts as run when it is one stage of a
 `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that ran (`command_parts()`,
 quotes respected; a substitution, subshell, heredoc or background `&` never split), but for the
@@ -83,8 +90,9 @@ factory = None
 # stop naming the record (280).
 EVIDENCE = "## Evidence"
 # An `exit: <n>` line, as an echoed exit prints it (`ECHO_EXIT_RE`): a note may follow the code
-# after a space, and an `exit:` with no code is no exit (232). `sdlc.py`'s `EVIDENCE_EXIT_RE` is
-# the same pattern, pinned by `tests/test_modules.py` (244 R11).
+# after a space, and an `exit:` with no code is no exit (232). No prompt asks for one any more, but
+# `session_calls()` still reads a session's own echoed exit by it: without it, `X; echo "exit: $?"`
+# reads exit 0 whatever `X` did (305).
 EXIT_RE = re.compile(r"^\s*exit:\s*(-?\d+)(?:\s.*)?$")
 # The reviewers whose replies owe evidence too: the ones that run the change.
 RUNS_THE_CHANGE = ("behaviour",)
@@ -326,7 +334,9 @@ def _command_key(command: str) -> str:
 
 # The main checkout's root as `factory._placeholders()` writes it, where no worktree's place under
 # it follows: the one mark a citation may write for this change's own worktree too (300).
-BARE_CLONE_RE = re.compile(r"<path-to-clone>(?!/\.claude/worktrees/)")
+# `factory.py`'s `CLONE_MARK`, pinned by `tests/test_modules.py`.
+BARE_CLONE = "<path-to-clone>"
+BARE_CLONE_RE = re.compile(rf"{re.escape(BARE_CLONE)}(?!/\.claude/worktrees/)")
 
 
 def _cloned(key: str, name: str | None) -> list[str]:
@@ -337,6 +347,53 @@ def _cloned(key: str, name: str | None) -> list[str]:
     if not name or not BARE_CLONE_RE.search(key):
         return [key]
     return [key, BARE_CLONE_RE.sub(f"<path-to-clone>/.claude/worktrees/{name}", key)]
+
+
+# A citation's leading `cd <dir> && ` (305), and every `cd`, `pushd` or `popd` a call runs, at its
+# start or after a separator or an opening subshell.
+LEADING_CD_RE = re.compile(r"""^cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*(?=\S)""")
+CD_MOVES_RE = re.compile(r"(?:^|[;&|({\n]|\b(?:then|do|else)\b)\s*(?:cd|pushd|popd)\b([^;&|)}\n]*)")
+
+
+def _home(arg: str, own: set[str]) -> bool:
+    """Whether `arg`, the text after a `cd`, names one of the checkout forms `own` and nothing
+    else, quotes and a trailing `/` aside."""
+    try:
+        words = shlex.split(arg)
+    except ValueError:
+        return False
+    return len(words) == 1 and (words[0].rstrip("/") or "/") in own
+
+
+def _own_checkout(root: Path) -> str:
+    """The session's own checkout, `root`, as a record writes it once read through
+    `_placeholders()` (305): `<path-to-clone>` for the main checkout, `<path-to-clone>/.claude/
+    worktrees/<name>` for a worktree. A citation may also write it as the bare `<path-to-clone>`
+    (`_cloned()`, 300), a record never: there the bare mark is the main checkout alone."""
+    return factory._placeholders(root.as_posix(), root)
+
+
+def _home_cd(key: str, own: set[str]) -> str | None:
+    """Citation `key` without its leading `cd <dir> && ` (a `! ` kept before the rest), when
+    `<dir>` is one of the session's own checkout forms `own` (305); else None."""
+    negated = key.startswith(NEGATED)
+    body = key.removeprefix(NEGATED) if negated else key
+    m = LEADING_CD_RE.match(body)
+    if not m or not _home(m.group(1), own):
+        return None
+    return (NEGATED if negated else "") + body[m.end() :]
+
+
+def _stayed(calls: list[dict], own: str) -> bool:
+    """Whether the session's commands all ran from its own checkout `own`, as the record writes
+    it (305): no call it ran moved elsewhere with a `cd`, `pushd` or `popd` (`CD_MOVES_RE`), one
+    into the main checkout included when the session ran in a worktree. Conservative: a `cd`
+    elsewhere in a subshell or a brace group counts as a move too."""
+    return not any(
+        not _home(m.group(1), {own})
+        for call in calls
+        for m in CD_MOVES_RE.finditer(call["command"])
+    )
 
 
 HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
@@ -651,10 +708,16 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
                 "`$ <command>`"]  # fmt: skip
     printed = {_command_key(line) for call in calls for line in call["output"].splitlines()}
     last = {_command_key(call["command"]): call for call in calls}
-    problems, citing = [], 0
+    own = _own_checkout(root)
+    problems, citing, cited_home = [], 0, {own, BARE_CLONE}
     for command in cited:
         key = _command_key(command)
         call, part, flip = _expected_run(calls, key, folder.name)
+        rest = _home_cd(key, cited_home) if call is None and part is None else None
+        if rest is not None and _stayed(calls, own):
+            found = _expected_run(calls, rest, folder.name)
+            if found[0] is not None or found[1] is not None:
+                key, (call, part, flip) = rest, found
         if call is None and part is None and _command_key(f"$ {command}") in printed:
             continue
         citing += 1

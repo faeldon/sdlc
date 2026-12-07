@@ -272,12 +272,45 @@ def test_the_record_is_the_factorys_shape_line_for_line(repo, capsys, monkeypatc
 @pytest.mark.portable
 def test_the_copies_are_the_factorys() -> None:
     """R3: the record's regexes and figures are `factory.py`'s."""
-    for name in ("ATTEMPT_VERDICT_RE", "BUILD_RE", "SECONDS_RE"):
+    for name in ("ATTEMPT_VERDICT_RE", "BUILD_RE", "SECONDS_RE", "PATH_TOKEN_RE"):
         assert getattr(sdlc.factory_records, name).pattern == getattr(factory, name).pattern, name
     for name in ("GATE_TAIL", "GATE_TIMEOUT"):
         assert getattr(sdlc, name) == getattr(factory, name), name
     for name in ("CLONE_MARK", "HOME_MARK", "TMP_MARK", "USER_MARK"):
         assert getattr(sdlc.factory_records, name) == getattr(factory, name), name
+
+
+def test_a_main_checkout_through_a_symlink_is_marked(repo, monkeypatch) -> None:
+    """305: from a worktree reached through a symlink, the main checkout's path through that
+    link is `<path-to-clone>` too, as is its resolved path, in both copies, whether the root is
+    the resolved one a real run has (`repo_root()`, from git) or the path through the link; a
+    path beside it isn't."""
+    monkeypatch.setenv("HOME", str(repo.parent / "home"))
+    tree = repo / ".claude" / "worktrees" / "009-elsewhere"
+    _git(repo, "worktree", "add", "-q", "-b", "009-elsewhere", str(tree), "main")
+    link = repo.parent / "link"
+    link.symlink_to(repo.parent, target_is_directory=True)
+    main, linked = repo.resolve(), link / repo.name
+    via = linked / ".claude" / "worktrees" / "009-elsewhere"
+    text = f"{linked}/x and {main}/y and {via}/z, not {link}/{repo.name}-other/w\n"
+    want = (
+        "<path-to-clone>/x and <path-to-clone>/y and <path-to-clone>/.claude/worktrees/"
+        "009-elsewhere/z, not "
+    )
+    monkeypatch.chdir(via)
+    assert factory.repo_root() == tree.resolve(), "git gives the resolved root"
+    for root in (factory.repo_root(), via):
+        ours = factory._placeholders(text, root)
+        assert ours.startswith(want) and ours.endswith(f"/link/{repo.name}-other/w\n"), ours
+        assert sdlc.factory_records.placeholders(text, root, sdlc._hand_main(root)) == ours
+    # A linked path reads as the direct one does, a `/` before a glob or at its end kept.
+    shapes = "ls {}/*.py && ls {}/src/ && cd {}/ && cd {}"
+    direct = factory._placeholders(shapes.format(main, main, main, main), tree)
+    clone = "<path-to-clone>"
+    assert direct == shapes.format(clone, clone, clone, clone), direct
+    linked_text = shapes.format(linked, linked, linked, linked)
+    assert factory._placeholders(linked_text, tree) == direct
+    assert sdlc.factory_records.placeholders(linked_text, tree, sdlc._hand_main(tree)) == direct
 
 
 def test_the_placeholders_are_the_factorys(repo, monkeypatch) -> None:

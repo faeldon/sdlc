@@ -255,8 +255,8 @@ def test_a_cards_problems_fold_under_it(board_url, chromium) -> None:
     assert fold.locator("summary").inner_text().strip() == "2 problems"
     fold.locator("summary").click()
     unfolded = page.evaluate(UNFOLDED, name)
-    assert len(unfolded) == 2 and unfolded[0].startswith("findings.md: ## Evidence: `$ uv run")
-    assert unfolded[0].endswith("src/drafts.py` has no `exit:` line"), unfolded
+    assert len(unfolded) == 2 and unfolded[0].startswith("findings.md: '## F1 `uv run")
+    assert unfolded[0].endswith("isn't `## F<n>. [rank] [pass] title`"), unfolded
     assert unfolded[1].startswith("reviews/round-1/code.md holds no VERDICT"), unfolded
     cut = fold.locator("code[title]").first
     assert cut.inner_text().endswith("…") and len(cut.inner_text()) < 48
