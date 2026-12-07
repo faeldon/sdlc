@@ -1566,22 +1566,36 @@ def wait_lines(waits: list[dict] | None) -> list[str]:
     return [f"Waits on: {w['change']} ({w['why']})" for w in waits or []]
 
 
-def held_question(question: str, waits: list[dict], who: str, seed: bool) -> tuple[str, dict]:
+def held_question(
+    question: str, waits: list[dict], who: str, seed: bool, spec_on_release: bool = False
+) -> tuple[str, dict]:
     """`question` with the hold put first (291 R3), and the `hold` its yes runs: `on`, the numbers
     it waits on, in order; `answer`, `yes, hold until <on> land`; and `typed`, each answer the cut
     to four leaves out, still taken when typed. The question opens by naming each wait and its
     `why`, saying the hold sets `depends_on:` and starts no agent (and, for a seed, still opens the
-    change), then asks `question` as it was, its answers after the hold's and `yes` first."""
+    change), then asks `question` as it was, its answers after the hold's and `yes` first. With
+    `spec_on_release` (a Tier 2 seed with no spec draft, 294 R9) the hold opens the change with no
+    spec, and its answers are the hold's, `draft the spec now`, `edit the intent` and `change the
+    tier`, with no plain `yes`."""
     body, _, answers = question.rpartition(" (")
     on = [DIR_RE.match(w["change"]).group(1) for w in waits]
     answer = f"yes, hold until {_listed(on)} land"
-    shown = [answer, "yes", *(a for a in answers.rstrip(")").split(" / ") if a != "yes")]
+    if spec_on_release:
+        shown = [answer, "draft the spec now", "edit the intent", "change the tier"]
+    else:
+        shown = [answer, "yes", *(a for a in answers.rstrip(")").split(" / ") if a != "yes")]
     items = _listed([f"{w['change']} ({w['why']})" for w in waits])
-    opens = (
-        "still opens the change (its number, worktree, issue and setup, and a Tier 2's spec), "
-        if seed
-        else ""
-    )
+    if spec_on_release:
+        opens = (
+            "still opens the change (its number, worktree, issue and setup) with no spec, held "
+            "at stage: plan, its spec drafted when the hold is released, "
+        )
+    elif seed:
+        opens = (
+            "still opens the change (its number, worktree, issue and setup, and a Tier 2's spec), "
+        )
+    else:
+        opens = ""
     clause = (
         f"{who} waits on {items}, not yet closed: the hold {opens}sets {_listed(on)} on its "
         "depends_on: and starts no agent."
@@ -7971,15 +7985,62 @@ def template_file(main: Path, name: str) -> Path | None:
     return path.parents[1] / "templates" / name if path else None
 
 
-def _seed_items(main: Path) -> tuple[list[dict], list[str] | None, str | None]:
-    """`sdlc.py status --json`'s `next_up` items and the product doc's open outcome ids (None with
-    no product doc), or why they can't be read."""
+def _seed_items(main: Path) -> tuple[list[dict], list[str] | None, str | None, dict]:
+    """`sdlc.py status --json`'s `next_up` items, the product doc's open outcome ids (None with no
+    product doc), or why they can't be read, and each seed's standing by id (`next_up.seeds`,
+    294): its `state`, `change`, `after` and `depends_on`."""
     code, data, said = _sdlc(["status", "--json"], main)
     if code or data is None:
-        return [], None, f"sdlc.py status couldn't be read: {said.strip()[-300:]}"
-    items = list((data.get("next_up") or {}).get("items") or [])
+        return [], None, f"sdlc.py status couldn't be read: {said.strip()[-300:]}", {}
+    found = data.get("next_up") or {}
+    items = list(found.get("items") or [])
+    seeds = found.get("seeds") if isinstance(found.get("seeds"), dict) else {}
     outcomes = data.get("outcomes")
-    return items, list(outcomes) if isinstance(outcomes, list) else None, None
+    return items, list(outcomes) if isinstance(outcomes, list) else None, None, seeds
+
+
+def not_open(ident: str, seeds: dict) -> str:
+    """Why seed `ident` isn't open, from its standing in `seeds` (294 R6): it waits on its
+    `After:` seeds, each named with the change that took it or none; an open change takes it, or
+    a `[building]` tag; or no entry in the register has that id."""
+    seed = seeds.get(ident)
+    if seed is None:
+        return f"{ident}: no entry in the register has that id"
+    if seed.get("state") == "waiting":
+        after = [
+            f"{a.get('id') or a.get('title')} ("
+            + (f"taken by {a['change']}" if a.get("change") else "no change has taken it") + ")"
+            for a in seed.get("after") or [] if a.get("open")
+        ]  # fmt: skip
+        return (
+            f"{ident} waits on its After: seeds, {_listed(after)}: it opens once a change has "
+            "taken each"
+        )
+    if seed.get("state") == "building":
+        if seed.get("change"):
+            return f"{ident} is already taken by open change {seed['change']}"
+        return f"{ident} is tagged [building]: an open change takes it"
+    return f"{ident} isn't ready to open"
+
+
+def after_warnings(ident: str, seeds: dict) -> list[str]:
+    """A taken `After:` seed of `ident` with no change to name, a legacy `[building]` tag, which
+    sets no wait (294 R5)."""
+    seed = seeds.get(ident) or {}
+    if seed.get("state") != "ready":
+        return []
+    return [
+        f"{ident} comes after {a.get('id') or a.get('title')}, tagged [building] with no open "
+        "change to name: no wait is set on it"
+        for a in seed.get("after") or [] if a.get("open") and not a.get("change")
+    ]  # fmt: skip
+
+
+def group_depends(ids: list[str], seeds: dict) -> list[str]:
+    """The numbers of the changes the group's `After:` seeds wait on, once each, ascending by
+    value: the union of each id's `depends_on` (294 R5)."""
+    found = {n for i in ids for n in (seeds.get(i) or {}).get("depends_on") or []}
+    return sorted(found, key=int)
 
 
 def _seed_config(main: Path) -> tuple[dict, str | None]:
@@ -8139,7 +8200,7 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     if out["refusals"]:
         return emit(out, 1)
     config, why = _seed_config(main)
-    items, open_ids, why_items = _seed_items(main) if not why else ([], None, None)
+    items, open_ids, why_items, seeds = _seed_items(main) if not why else ([], None, None, {})
     for problem in (why, why_items):
         if problem:
             out["refusals"].append(problem)
@@ -8166,9 +8227,7 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
             hint = ""
             if i == ident and opened.is_file():
                 hint = f"; it was opened: finish it with open-seed {i}"
-            out["refusals"].append(
-                f"{i} isn't among status's open seeds: unknown, or an open change takes it{hint}"
-            )
+            out["refusals"].append(not_open(i, seeds) + hint)
         if fields["closes"] is None or (item is not None and item.get("issues") is None):
             out["refusals"].append(
                 f"{i}'s Issue: line isn't #N, so its closes: can't be written: fix the entry first"
@@ -8192,7 +8251,8 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
         ids=ids, entries=entries, kind=entries[0]["kind"], title=entries[0]["title"],
         **group, intent_template=_intent_template(main), outcomes=_outcome_names(config, open_ids),
         ids_from=(config.get("archive") or {}).get("ids_from"), base=_base(main),
-        worktree_setup=_base_setup(main),
+        worktree_setup=_base_setup(main), depends_on=group_depends(ids, seeds),
+        warnings=[w for i in ids for w in after_warnings(i, seeds)],
     )  # fmt: skip
     return emit(out)
 
@@ -8346,7 +8406,7 @@ def seed_question(
     question += f", in a new worktree and branch off {base}"
     if setup:
         question += f", set up by running `{setup}` from the main checkout"
-    if tier == 2:
+    if tier == 2 and not start.get("hold_only"):
         question += ", write this spec (the spec-writer's draft run already spent)"
     question += ", and run the factory on it: the builder plans and builds it"
     question += run_clauses(start, check, sensitive)
@@ -8410,6 +8470,24 @@ def missing_nits(folder: Path, tier: int) -> list[str]:
     return [i for i in nits if not re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", named)]
 
 
+def _group_has_nit(folder: Path) -> bool:
+    """Whether the group `entry.md` holds has a nit among it."""
+    entry = folder / SEED_ENTRY
+    text = entry.read_text(encoding="utf-8") if entry.is_file() else ""
+    return any((m := ENTRY_TAG_RE.match(e)) and m.group(1) == "nit" for _, e in seed_entries(text))
+
+
+def missing_waits(folder: Path, seeds: dict) -> list[str]:
+    """The numbers the group's `After:` seeds wait on (`group_depends()`, from `status --json`'s
+    standing) that the draft intent's `depends_on:` leaves out (294 R8), matched by value, so
+    `9` and `009` are one number."""
+    ids = seed_ids(folder) or []
+    path = folder / "intent.md"
+    have = depends_ids(path.read_text(encoding="utf-8")) if path.is_file() else []
+    values = {int(h) for h in have if h.isdigit()}
+    return [n for n in group_depends(ids, seeds) if int(n) not in values]
+
+
 def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     """Whether a build may start on seed `seed`'s drafts, and what it will run with, as `start`
     says for a change: the run's fields for the draft's tier, the seed's, and the question and
@@ -8419,7 +8497,10 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     command, which `open-seed` checks before it makes the change. Refused, writing nothing, for
     any purpose but a build, with no `entry.md` or no draft, a tier that isn't 1 or 2, no slug, a
     Tier 2 with no spec draft, a nit of the group missing from the drafts' `Nits taken in:` line
-    (`missing_nits()`), or no base."""
+    (`missing_nits()`), a `depends_on:` that leaves out a change the group's `After:` seeds wait
+    on (`missing_waits()`), or no base. A Tier 2 with no spec draft, no nit in the group and a
+    `depends_on:` wait is asked the hold alone (`hold_only`, 294 R9): it opens with no spec,
+    held at `stage: plan`, and its spec is drafted when the hold is released."""
     main = main_checkout(root)
     folder = seed_folder(main, seed)
     cfg, warnings = load_config(main)
@@ -8432,6 +8513,7 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     out.update(refusals=[], question=None, preview=None, waits_on=[], hold=None)
     refusals = out["refusals"]
     spec_draft = folder / SPEC_DRAFT
+    no_spec = f"no spec draft yet: run agent {seed} --task spec first"
     if purpose != "build":
         refusals.append(f"a seed starts only a build, not a {purpose}: /sdlc-factory:build {seed}")
     elif ids is None:
@@ -8440,8 +8522,8 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
         refusals.append(f"no draft intent.md in {out['folder']}: run seed {seed}, then draft it")
     elif tier is None or not out["slug"]:
         refusals.append("the draft intent needs a slug and tier: 1 or 2")
-    elif tier == 2 and not spec_draft.is_file():
-        refusals.append(f"no spec draft yet: run agent {seed} --task spec first")
+    elif tier == 2 and not spec_draft.is_file() and _group_has_nit(folder):
+        refusals.append(no_spec)
     elif missing := missing_nits(folder, tier):
         where = "the intent's ## Approach" if tier == 1 else "the spec draft's ## Requirements"
         refusals.append(
@@ -8452,8 +8534,26 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     if not refusals and out["base"] is None:
         refusals.append("no base branch: set [git] base in .sdlc/config.toml")
     config, why = _seed_config(main) if not refusals else ({}, None)
-    _, open_ids, why_items = _seed_items(main) if not refusals and not why else ([], None, None)
+    _, open_ids, why_items, seeds = (
+        _seed_items(main) if not refusals and not why else ([], None, None, {})
+    )
     refusals += [p for p in (why, why_items) if p]
+    if not refusals and (gap := missing_waits(folder, seeds)):
+        refusals.append(
+            f"the draft's depends_on: leaves out {_listed(gap)}, the changes its After: seeds "
+            f"wait on: add them, then run start {seed} again"
+        )
+    # What the change would wait on (291): the draft's `depends_on:`, and the open changes whose
+    # diffs touch a path the drafts name. A seed is no change yet, so nothing waits on it.
+    spec = spec_draft.read_text(encoding="utf-8") if tier == 2 and spec_draft.is_file() else None
+    texts = [text, spec] if spec is not None else [text]
+    waits, warned = [], []
+    if not refusals:
+        waits, warned = waits_on(main, out["base"], depends_ids(text), None, texts)
+    hold_only = tier == 2 and spec is None
+    if hold_only and not refusals and not any("depends_on" in w["why"].split("; ") for w in waits):
+        refusals.append(no_spec)
+    out["hold_only"] = hold_only
     if refusals:
         return emit(out, 1)
     out["light"] = {**cfg["light"], "reviewers": light_reviewers(cfg, tier)}
@@ -8470,20 +8570,16 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
         out, check, _sensitive(main, base), serving, meta.get("origin") or "self", ids_from,
         setup=setup,
     )  # fmt: skip
-    spec = spec_draft.read_text(encoding="utf-8") if tier == 2 else None
-    # What the change would wait on (291): the draft's `depends_on:`, and the open changes whose
-    # diffs touch a path the drafts name. A seed is no change yet, so nothing waits on it.
-    texts = [text, spec] if spec is not None else [text]
-    out["waits_on"], warned = waits_on(main, base, depends_ids(text), None, texts)
+    out["waits_on"] = waits
     out["warnings"] += warned
     if out["waits_on"]:
         out["question"], out["hold"] = held_question(
-            out["question"], out["waits_on"], f"NNN-{out['slug']}", seed=True
-        )
-    waits = out["waits_on"] or None
-    out["preview"] = seed_preview(text, spec, out, check, setup=setup, waits=waits)
-    shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if tier == 2 else None,
-             "ids": ids, "setup": setup}  # fmt: skip
+            out["question"], out["waits_on"], f"NNN-{out['slug']}", seed=True,
+            spec_on_release=hold_only,
+        )  # fmt: skip
+    out["preview"] = seed_preview(text, spec, out, check, setup=setup, waits=waits or None)
+    shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if spec else None,
+             "ids": ids, "setup": setup, "hold_only": hold_only}  # fmt: skip
     (folder / SEED_SHOWN).write_text(json.dumps(shown) + "\n", encoding="utf-8", newline="\n")
     return emit(out)
 
@@ -8551,7 +8647,13 @@ def _shown_refusals(main: Path, folder: Path, seed: str, tier: str | None) -> li
             f"commands.worktree_setup changed since start showed it: run start {seed} again"
         )
     spec = folder / SPEC_DRAFT
-    if tier == "2" and (not spec.is_file() or shown.get("spec") != _sha(spec)):
+    # A hold-only Tier 2 (294 R10) was shown with no spec draft, and opens with none.
+    if tier == "2" and shown.get("hold_only") is True:
+        if spec.is_file():
+            found.append(
+                f"a spec draft appeared since start showed none: run start {seed} again"
+            )  # fmt: skip
+    elif tier == "2" and (not spec.is_file() or shown.get("spec") != _sha(spec)):
         found.append(f"the spec draft changed since start showed it: run start {seed} again")
     intent = folder / "intent.md"
     if not intent.is_file() or shown.get("intent") != _sha(intent):
@@ -8592,13 +8694,14 @@ def _group_of(folder: Path) -> list[dict]:
 
 
 def _group_closed(main: Path, group: list[dict]) -> list[str]:
-    """Why the group can't open now: an idea or bug no longer among `status`'s open seeds, or a
-    nit an open change took (`_seed_nits()`, read only when the group holds a nit)."""
-    items, _, why = _seed_items(main)
+    """Why the group can't open now: an idea or bug no longer among `status`'s open seeds, said
+    as `seed` says it (`not_open()`), or a nit an open change took (`_seed_nits()`, read only
+    when the group holds a nit)."""
+    items, _, why, seeds = _seed_items(main)
     if why:
         return [why]
     found = [
-        f"{e['id']} is no longer an open seed: another change took it, or it left the register"
+        not_open(e["id"], seeds)
         for e in group if e["kind"] != "nit" and not any(i.get("id") == e["id"] for i in items)
     ]  # fmt: skip
     nits = [e["id"] for e in group if e["kind"] == "nit"]

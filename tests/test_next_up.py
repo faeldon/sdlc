@@ -4,6 +4,7 @@ ideas, nits and direction doc, in NEXT_RULES' order, and the `■ Next up` secti
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 from datetime import date
@@ -134,7 +135,7 @@ def test_next_up_is_empty_without_registers(tmp_path: Path, capsys, monkeypatch)
     root = _repo(tmp_path)
     assert _next(root) == {
         "items": [], "done_milestones": [], "warnings": [], "themes": [], "waiting": 0,
-        "building": [], "themeless": 0, "all": [],
+        "building": [], "themeless": 0, "all": [], "seeds": {},
     }  # fmt: skip
     assert "Next up" not in _status(root, capsys, monkeypatch)
 
@@ -858,3 +859,123 @@ def test_status_all_names_build_for_a_theme_with_the_factory_on(
     assert "→ /sdlc-factory:build 2026-10-01-1 2026-10-02-1  (its ideas as one change)" in out
     assert "→ /sdlc-factory:build 2026-10-01-1\n" in out
     assert "→ /sdlc:intent pay down the [drafts] nits" in out, "free words stay intent's"
+
+
+# ---------------------------------------------------------------- 294: a seed's standing
+
+
+def _after(day: str, title: str, *after: str) -> str:
+    return _entry(day, title, "idea", "After: " + ", ".join(f'"{t}"' for t in after))
+
+
+@pytest.mark.portable
+def test_a_seeds_standing_names_each_after_seed_and_its_change(tmp_path: Path) -> None:
+    """294 R1: `seeds` holds every idea and bug with an id: its state, the change taking it, each
+    `After:` seed with its id, whether it is still open and the change taking it, and the taken
+    ones' numbers on `depends_on`, as text, ascending by value."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Reopen drafts"),
+        _entry("2026-10-02", "Share drafts"),
+        _after("2026-10-03", "Sync drafts", "Reopen drafts", "Share drafts", "Gone drafts"),
+        _entry("2026-10-04", "Saving twice", "bug", "Severity: high"),
+        _nit("004-1", "drafts", "2026-10-04"),
+    )
+    nxt = _next(root, [{"id": "009", "slug": "reopen", "ideas": ["2026-10-01-1"]}])
+    seeds = nxt["seeds"]
+    assert set(seeds) == {"2026-10-01-1", "2026-10-02-1", "2026-10-03-1", "2026-10-04-1"}
+    assert seeds["2026-10-01-1"] == {
+        "state": "building", "change": "009-reopen", "after": [], "depends_on": [],
+    }  # fmt: skip
+    assert seeds["2026-10-04-1"] == {
+        "state": "ready", "change": None, "after": [], "depends_on": [],
+    }  # fmt: skip
+    assert seeds["2026-10-03-1"] == {
+        "state": "waiting",
+        "change": None,
+        "after": [
+            {"id": "2026-10-01-1", "title": "Reopen drafts", "open": True, "change": "009-reopen"},
+            {"id": "2026-10-02-1", "title": "Share drafts", "open": True, "change": None},
+            {"id": None, "title": "Gone drafts", "open": False, "change": None},
+        ],
+        "depends_on": ["009"],
+    }
+
+    # Both taken: ready, and the numbers sorted by value, `1000` after `999`.
+    nxt = _next(root, [{"id": "1000", "slug": "reopen", "ideas": ["2026-10-01-1"]},
+                       {"id": "999", "slug": "share", "ideas": ["2026-10-02-1"]}])  # fmt: skip
+    sync = nxt["seeds"]["2026-10-03-1"]
+    assert (sync["state"], sync["depends_on"]) == ("ready", ["999", "1000"]), sync
+
+    # Two `After:` seeds taken by one change: its number once.
+    nxt = _next(root, [{"id": "009", "slug": "both",
+                        "ideas": ["2026-10-01-1", "2026-10-02-1"]}])  # fmt: skip
+    assert nxt["seeds"]["2026-10-03-1"]["depends_on"] == ["009"]
+
+
+@pytest.mark.portable
+def test_an_after_seed_held_only_by_a_dropped_change_still_waits(tmp_path: Path) -> None:
+    """294 R2: a change at `stage: dropped`, waiting on close, takes no `After:` seed."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Reopen drafts"),
+        _after("2026-10-02", "Share drafts", "Reopen drafts"),
+    )
+    dropped = [{"id": "009", "slug": "reopen", "stage": "dropped", "ideas": ["2026-10-01-1"]}]
+    share = _next(root, dropped)["seeds"]["2026-10-02-1"]
+    assert share["state"] == "waiting" and share["depends_on"] == [], share
+    assert share["after"][0]["change"] is None, share
+    assert _next(root, dropped)["waiting"] == 1
+
+    # A live change naming the same seed after the dropped one takes it.
+    both = [*dropped, {"id": "010", "slug": "reopen-again", "ideas": ["2026-10-01-1"]}]
+    share = _next(root, both)["seeds"]["2026-10-02-1"]
+    assert share["state"] == "ready" and share["depends_on"] == ["010"], share
+    assert share["after"][0]["change"] == "010-reopen-again", share
+
+
+@pytest.mark.portable
+def test_an_opened_and_held_seed_is_building_not_waiting(tmp_path: Path) -> None:
+    """294 R3: once a change names the seed on `idea:`, it is `building`, in neither `items` nor
+    the waiting count, so never both a waiting seed and a held change."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Reopen drafts"),
+        _after("2026-10-02", "Share drafts", "Reopen drafts"),
+    )
+    nxt = _next(root, [{"id": "009", "slug": "reopen", "ideas": ["2026-10-01-1"]},
+                       {"id": "010", "slug": "share", "stage": "plan",
+                        "ideas": ["2026-10-02-1"]}])  # fmt: skip
+    share = nxt["seeds"]["2026-10-02-1"]
+    assert (share["state"], share["change"]) == ("building", "010-share"), share
+    assert nxt["items"] == [] and nxt["waiting"] == 0
+
+
+def test_status_json_carries_each_seeds_standing(tmp_path: Path, capsys, monkeypatch) -> None:
+    """294 R4: `status --json` gives `next_up.seeds` beside `items` and `warnings`, `items` as
+    `next_up()` ranks them."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Reopen drafts"),
+        _after("2026-10-02", "Share drafts", "Reopen drafts"),
+        _entry("2026-10-03", "Sync drafts"),
+    )
+    _write(
+        root,
+        ".sdlc/work/009-reopen/intent.md",
+        "---\nid: 009\nslug: reopen\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\nidea: 2026-10-01-1\n---\n\n# 009 — reopen\n",
+    )
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--json"])
+    sdlc.main()
+    data = json.loads(capsys.readouterr().out)["next_up"]
+    assert set(data) == {"items", "warnings", "seeds"}
+    assert data["seeds"]["2026-10-02-1"]["depends_on"] == ["009"]
+    a = sdlc.analyze(root)
+    want = sdlc.next_up(root, sdlc.load_config(root)[0], a["open"], date.fromisoformat(a["today"]))
+    assert json.dumps(data["items"]) == json.dumps(want["items"])

@@ -276,9 +276,12 @@ intent is drafted from: `ids` (the group), `entries` (each one's `id`, `kind`, `
 and `origin`), the lead's `kind` and `title`, and the group's `idea` (its ideas and bugs), `fixes`
 (its bugs), `nits` (its nits), `closes` (every `Issue:` number), `origin` (`host` when any entry
 says `Origin: host`), with `intent_template`, `outcomes` (each open outcome's `id` and `name`, null
-with no product doc), `ids_from` and `base`. **If there are refusals, show them and stop.** It
+with no product doc), `ids_from`, `base`, `depends_on` (the numbers of the open changes that took
+the group's `After:` seeds, empty when none) and `warnings` (show each). **If there are refusals,
+show them and stop.** It
 refuses the whole group, writing nothing, from anywhere but the main checkout on the base branch,
-for an id that isn't an open seed or an open nit no change takes, an `Issue:` line that isn't
+for an id that isn't an open seed (each refusal says why: it waits on `After:` seeds no change has
+taken yet, an open change already takes it, or no entry has the id) or an open nit no change takes, an `Issue:` line that isn't
 `#N`, an id another seed folder holds (or a lead's folder holding another group: its `--discard`
 first), a repo whose `.sdlc/work/` is ignored, and a batch: those go through `/sdlc:intent <id>`
 and its `yes, for the factory`.
@@ -289,7 +292,8 @@ why in a sentence), and, with `outcomes`, the product doc, to propose `serves:` 
 `- **Moves O<n>:**` lines included. For a group, one Problem covers every entry, as
 `/sdlc:intent <id> <id>` drafts one. Take in no nit but the group's. `Write` it to
 `<folder>/intent.md`, in the intent template's shape (`intent_template`): frontmatter with
-`id: NNN`, `slug:`, `tier:`, `stage: plan`, `depends_on:`, `serves:` (only with a product doc),
+`id: NNN`, `slug:`, `tier:`, `stage: plan`, `depends_on:` (`seed`'s `depends_on`, as given,
+`[<n>, <m>]`, left empty for none: never work the numbers out yourself), `serves:` (only with a product doc),
 `origin:` (`seed`'s), `idea:` (`seed`'s `idea`, bare for one, `[<a>, <b>]` for several, left empty
 for none), and `closes:` and `fixes:` from `seed`'s fields when they have any; then
 `# NNN — <title>`, `## Problem`, `## Outcome`, and for a Tier 1 `## Approach`, every section
@@ -309,6 +313,12 @@ It writes the spec template's scaffold to `<folder>/spec.md` and runs the spec-w
 checkout, told the change isn't opened yet; its reply goes to `<folder>/runs/`, as Step 1 says of
 a change's. When it exits, check the draft as Step 1 does, with `--recheck` once.
 
+**A Tier 2 that waits skips S3.** When `seed`'s `depends_on` is non-empty and the group holds no
+nit, go straight to S4: its question offers the hold first, which opens the change with no spec,
+held at `stage: plan`, and the spec is drafted when the hold is released, on that day's base, so
+it never goes stale behind the wait. A nit needs the spec's `Nits taken in:` line, so a group with
+one runs S3 as usual.
+
 **S4. Ask for the run:**
 
 ```bash
@@ -318,23 +328,30 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py start <id> --
 `start` gives what it gives for a change (the run's reviewers, rounds, light depth, `models_at` for
 the draft's tier, `max_runs`, mode, `ui`, `base`), with `seed` (the lead), `ids`, `tier`, `slug`
 and `spec` (true for a Tier 2), `question` and `preview` in the seed's form (naming every id, and
-the repo's setup command when it has one, which the yes then runs), and refusals (no draft, a
-Tier 2 with no spec draft, a nit of the group missing from the drafts' `Nits taken in:` line, no
-base): show them and stop. Its one write is `<folder>/shown`, the hashes of the drafts it showed
+the repo's setup command when it has one, which the yes then runs), `hold_only` (true for a
+Tier 2 asked with no spec draft, whose question offers the hold alone), and refusals (no draft, a
+Tier 2 with no spec draft and no `depends_on:` wait, or with a nit in its group, a nit of the
+group missing from the drafts' `Nits taken in:` line, a `depends_on:` that leaves out a number
+`seed` gave, no base): show them and stop. Its one write is `<folder>/shown`, the hashes of the drafts it showed
 with the ids and the setup command: `open-seed` refuses when any changed after it. Then show,
 naming the seeds:
 the draft intent, its `serves:` and `origin:` lines each with where it came from in a comment,
 as `/sdlc:intent`'s Step 3 shows them (`serves: [O3]  # proposed from <id>: O3 (Few stops)`,
-`origin: self  # proposed from <id>` or `# inferred`); for a Tier 2 the spec draft and its
-questions; then the run, as Step 1 shows it for a change. Say that the only spend so far is the
-spec-writer's run, and that nothing exists yet but the seed folder. Then ask Step 2's question.
+`origin: self  # proposed from <id>` or `# inferred`); for a Tier 2 with a spec draft, the spec
+draft and its questions; then the run, as Step 1 shows it for a change. Say that the only spend so
+far is the spec-writer's run (with `hold_only`, there has been no spend: no spec-writer ran, and
+the spec is drafted once the hold is released), and that nothing exists yet but the seed folder.
+Then ask Step 2's question.
 
 **The seed's answers.** `edit the intent`: take the person's words, rewrite `<folder>/intent.md`,
-and for a Tier 2 also send the spec-writer the change, as a revision, with the words `the intent
-was edited: <their words>` (one more run, which the question says again); then run S4 again.
+and for a Tier 2 with a spec draft also send the spec-writer the change, as a revision, with the
+words `the intent was edited: <their words>` (one more run, which the question says again); then
+run S4 again. With `hold_only` there is no spec draft to revise: rewrite the intent and run S4
+again, and no spec-writer runs.
 `revise a requirement`: as Step 2 says, with the line in `<folder>/decisions.md`. `change the
 tier`: edit `tier:`, adding or removing the Approach; going to Tier 2 runs S3, going to Tier 1
-leaves the spec draft unused; then S4 again. The draft `intent.md` and `<folder>/decisions.md`
+leaves the spec draft unused; then S4 again. `draft the spec now` (offered when `hold_only`):
+run S3, then S4 again, which asks the ordinary question with the spec and the hold. The draft `intent.md` and `<folder>/decisions.md`
 are the only files this session writes before the yes, both in the seed folder, both deciding
 nothing. **A no** (a dismissed dialog, a typed no, or `no` on a Tier 1) removes the seed folder
 and nothing else; the seed stays in the register:
@@ -374,7 +391,9 @@ A typed `yes, <words>` to it is a yes with the person's direction for the builde
 `hold.answer` (`yes, hold until 288 and 290 land`), with `yes` second. That answer, chosen or
 typed, is the hold, never a `yes, <words>` direction: run Step 3's hold, and nothing after it. An
 answer in `hold.typed` is left out of the dialog, and is still taken when typed in Other.
-`hold.answer` is a yes option and carries the same preview as `yes`.
+`hold.answer` is a yes option and carries the same preview as `yes`. A seed's `hold_only` question
+has no plain `yes`: its answers are `hold.answer`, `draft the spec now`, `edit the intent` and
+`change the tier`, and `hold.answer`, its one yes, carries `start`'s `preview`.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and `agent`'s `preview`
@@ -406,7 +425,9 @@ its new `question`.
 
 **On the hold's answer** (`hold.answer`, chosen or typed), open and hold the change, and start no
 agent. For a seed, run `open-seed` first, as below. With a spec draft, run `write-spec` and
-`stage <NNN> design`, as below, and never `stage <NNN> build`. Then:
+`stage <NNN> design`, as below, and never `stage <NNN> build`. For a seed asked with `hold_only`,
+run `open-seed` and `hold` only, with no `write-spec` and no `stage`: the change stays a Tier 2 at
+`stage: plan`, and `/sdlc-factory:build NNN` drafts its spec once the hold is released. Then:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold <NNN> --on <hold.on>

@@ -644,7 +644,13 @@ entry by its id, written bare, or by its title, quoted, and titles are read for 
 intents in history name seeds by them; `check` reports an id used twice. Two optional forms in
 `.sdlc/work/inbox.md` feed it: `[bug]` in place of `[idea]` marks something already broken, and an
 `After: <id>, <id>` line in a seed's body makes it wait while any seed it names is still in the
-register and not being built. An idea or a bug may also carry a `Theme:` line, as every nit
+register and not being built (a change at `stage: dropped` builds nothing). Once every seed it
+names is taken by an open change, it can be opened, by `/sdlc-factory:build <id>` or
+`/sdlc:intent <id>`, with those changes' numbers on its `depends_on:`, and the factory offers to
+hold it until they land. `status --json` gives each idea's and bug's standing as `next_up.seeds`,
+by id: its `state` (`ready`, `waiting` or `building`), the `change` taking it, each `After:` seed
+with its `id`, `title`, whether it is still `open` and the `change` taking it, and `depends_on`,
+those changes' numbers. An idea or a bug may also carry a `Theme:` line, as every nit
 does, a `Priority: high|med|low` line (`check` reports any other word, and a `Priority:` on a
 nit, whose `Cost:` and `Value:` rank it), and an `Origin: host` line when it was found using the
 plugin in another repo, never naming which; `/sdlc:intent` proposes it as the change's `origin:`.

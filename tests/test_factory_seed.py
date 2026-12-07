@@ -213,15 +213,15 @@ def _refusal_case(root: Path, case: str) -> tuple[Path, str | list[str]]:
 @pytest.mark.parametrize(
     "case, config, why",
     [
-        ("unknown", "", "isn't among"),
-        ("taken", "", "isn't among"),
+        ("unknown", "", "no entry in the register"),
+        ("taken", "", "already taken by open change"),
         ("issue", "", "Issue:"),
         ("worktree", "", "main checkout"),
         ("off-base", "", "base branch"),
         ("ignored", "", "/sdlc:intent"),
         ("batch", "", "/sdlc:intent"),
-        ("group-unknown", "", "isn't among"),
-        ("group-taken", "", "isn't among"),
+        ("group-unknown", "", "no entry in the register"),
+        ("group-taken", "", "already taken by open change"),
         ("nit-taken", "", "isn't an open nit"),
         ("nit-claimed-by-line", "", "isn't an open nit"),
         ("in-another-folder", "", f"seed {BUG} --discard"),
@@ -606,6 +606,7 @@ def test_seed_start_writes_only_shown(tmp_path, capsys) -> None:
         "spec": sha(folder / "runs" / "spec-draft.md"),
         "ids": [IDEA],
         "setup": None,
+        "hold_only": False,
     }
     assert (out["seed"], out["tier"], out["slug"], out["spec"]) == (IDEA, 2, "keep-drafts", True)
     for key in ("reviewers", "rounds", "light", "models_at", "max_runs", "mode", "ui", "base"):
@@ -802,7 +803,7 @@ def test_open_seed_refuses_a_seed_taken_since_shown(tmp_path, capsys, monkeypatc
 
     monkeypatch.setattr(factory, "_sdlc", sdlc_spy)
     code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
-    assert code == 1 and "no longer an open seed" in out["refusals"][0], out
+    assert code == 1 and "already taken by open change" in out["refusals"][0], out
     assert "new" not in ran and ran == ["status"], ran
     assert not (folder / "opened").exists() and (folder / "intent.md").is_file()
 
@@ -1320,3 +1321,261 @@ def test_seed_commands_are_documented() -> None:
     reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
     setup = next(ln for ln in reference.splitlines() if ln.startswith("worktree_setup ="))
     assert "/sdlc-factory:build" in setup, setup
+
+
+# ---------------------------------------------------------------- 294: a seed that waits
+
+WAITS = "2026-12-04-40"
+BOTH = "2026-12-04-41"
+OLD = "2026-12-04-42"
+AFTER_OLD = "2026-12-04-43"
+AFTER_REGISTER = f"""
+## [{WAITS}] [idea] Sync kept drafts
+
+After: {IDEA}
+
+Sync them.
+
+## [{BOTH}] [idea] Merge kept drafts
+
+After: {IDEA}, {BUG}
+
+Merge them.
+
+## [{OLD}] [building] Older drafts work
+
+Tagged by hand.
+
+## [{AFTER_OLD}] [idea] Tidy older drafts
+
+After: {OLD}
+
+Tidy them.
+"""
+
+
+def _after_host(tmp_path: Path, config: str = "") -> Path:
+    """`_host()` with seeds whose `After:` lines name its idea, its bug and a legacy tagged one."""
+    root = _host(tmp_path, config)
+    register = root / ".sdlc" / "work" / "inbox.md"
+    register.write_text(REGISTER + AFTER_REGISTER, encoding="utf-8", newline="\n")
+    _git(root, "commit", "-qam", "seeds that wait")
+    return root
+
+
+OLD_WORDS = "unknown, or an open change takes it"
+
+
+@needs_uv
+def test_seed_gives_the_after_seeds_changes_as_depends_on(tmp_path, capsys) -> None:
+    """294 R5: a seed whose `After:` seeds are each taken is accepted, and `seed` gives their
+    changes' numbers as `depends_on`, the group's union; a taken `After:` seed with no change to
+    name (a legacy tag) is a warning, not a number."""
+    root = _after_host(tmp_path)
+    _taken(root, IDEA)
+    code, out = _run(capsys, factory.cmd_seed, root, WAITS)
+    assert code == 0 and out["depends_on"] == ["009"] and out["warnings"] == [], out
+    _run(capsys, factory.cmd_seed, root, WAITS, True)
+    code, out = _run(capsys, factory.cmd_seed, root, [FILED, WAITS])
+    assert code == 0 and out["depends_on"] == ["009"], out
+    _run(capsys, factory.cmd_seed, root, FILED, True)
+    code, out = _run(capsys, factory.cmd_seed, root, AFTER_OLD)
+    assert code == 0 and out["depends_on"] == [], out
+    [warning] = out["warnings"]
+    assert OLD in warning and "[building]" in warning, warning
+    # The group's union: each number once, ascending by value.
+    seeds = {"a": {"depends_on": ["1000", "009"]}, "b": {"depends_on": ["999", "009"]}}
+    assert factory.group_depends(["a", "b"], seeds) == ["009", "999", "1000"]
+
+
+@needs_uv
+def test_seed_refusals_say_why_a_seed_is_not_open(tmp_path, capsys) -> None:
+    """294 R6: each id that isn't ready is refused with its reason: it waits on its `After:`
+    seeds (each named, with whether a change took it), an open change takes it (named) or a tag
+    does, or no entry has the id; never the old words."""
+    root = _after_host(tmp_path)
+    code, out = _run(capsys, factory.cmd_seed, root, WAITS)
+    [why] = out["refusals"]
+    assert code == 1 and why.startswith(f"{WAITS} waits on its After: seeds"), why
+    assert f"{IDEA} (no change has taken it)" in why, why
+    _taken(root, IDEA)
+    cases = {
+        BOTH: [f"{BOTH} waits on its After: seeds", f"{IDEA} (taken by 009-keep-drafts)",
+               f"{BUG} (no change has taken it)"],
+        IDEA: [f"{IDEA} is already taken by open change 009-keep-drafts"],
+        OLD: [f"{OLD} is tagged [building]"],
+        "2026-01-01-1": ["2026-01-01-1: no entry in the register has that id"],
+    }  # fmt: skip
+    for seed, words in cases.items():
+        code, out = _run(capsys, factory.cmd_seed, root, seed)
+        [why] = out["refusals"]
+        assert code == 1 and all(w in why for w in words), (seed, why)
+        assert OLD_WORDS not in why and "isn't among" not in why, why
+
+
+@needs_uv
+def test_open_seed_says_why_a_seed_is_no_longer_open(tmp_path, capsys) -> None:
+    """294 R7: `open-seed` refuses a group member no longer ready with the same three reasons."""
+    root = _after_host(tmp_path)
+    _taken(root, IDEA)
+    code, out = _run(capsys, factory.cmd_seed, root, WAITS)
+    assert code == 0, out
+    folder = root / SEEDS / WAITS
+    draft = _draft(1).replace("depends_on:\n", "depends_on: [009]\n")
+    (folder / "intent.md").write_text(draft, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.cmd_seed_start, root, WAITS, "build")
+    assert code == 0, out
+    intent = root.parent / "wt" / ".sdlc" / "work" / "009-keep-drafts" / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace("stage: plan", "stage: dropped"),
+                      encoding="utf-8", newline="\n")  # fmt: skip
+    code, out = _run(capsys, factory.cmd_open_seed, root, WAITS)
+    [why] = out["refusals"]
+    assert code == 1 and f"{WAITS} waits on its After: seeds" in why, why
+    assert f"{IDEA} (no change has taken it)" in why, why
+    register = root / ".sdlc" / "work" / "inbox.md"
+    register.write_text(REGISTER, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.cmd_open_seed, root, WAITS)
+    assert code == 1 and out["refusals"] == [f"{WAITS}: no entry in the register has that id"]
+    assert not (folder / "opened").exists()
+
+
+def _waiting_seed(tmp_path: Path, capsys, ids: list[str], tier: int, depends: str) -> tuple:
+    """`_after_host()` with 009 taking IDEA, the group `ids` prepared and a draft of `tier` whose
+    `depends_on:` is `depends`; the host and the seed folder."""
+    root = _after_host(tmp_path)
+    _taken(root, IDEA)
+    code, out = _run(capsys, factory.cmd_seed, root, ids)
+    assert code == 0, out
+    folder = root / SEEDS / ids[0]
+    draft = _draft(tier, "sync-drafts")
+    draft = draft.replace("depends_on:\n", f"depends_on: {depends}\n".replace(": \n", ":\n"))
+    (folder / "intent.md").write_text(draft, encoding="utf-8", newline="\n")
+    return root, folder
+
+
+@needs_uv
+def test_seed_start_refuses_a_draft_that_drops_an_after_wait(tmp_path, capsys) -> None:
+    """294 R8: a draft whose `depends_on:` leaves out a number the group's `After:` seeds give is
+    refused, naming it, and writes no `shown`; with it, `start` asks."""
+    root, folder = _waiting_seed(tmp_path, capsys, [WAITS], 1, "")
+    code, out = _run(capsys, factory.cmd_seed_start, root, WAITS, "build")
+    [why] = out["refusals"]
+    assert code == 1 and "009" in why and "depends_on" in why and f"start {WAITS}" in why, why
+    assert not (folder / "shown").exists()
+    draft = (folder / "intent.md").read_text(encoding="utf-8")
+    (folder / "intent.md").write_text(draft.replace("depends_on:\n", "depends_on: [009]\n"),
+                                      encoding="utf-8", newline="\n")  # fmt: skip
+    code, out = _run(capsys, factory.cmd_seed_start, root, WAITS, "build")
+    assert code == 0 and out["hold"]["on"] == ["009"], out
+
+
+@needs_uv
+def test_seed_start_offers_the_hold_alone_to_a_tier_2_with_no_spec(tmp_path, capsys) -> None:
+    """294 R9: a Tier 2 with no spec draft, a `depends_on` wait and no nit is asked the hold alone:
+    no plain yes, no `revise a requirement`, no Requirements in the preview, `shown` with no spec;
+    with a nit in the group, only `edits` waits, or no wait, it is refused as before."""
+    root, folder = _waiting_seed(tmp_path / "a", capsys, [WAITS], 2, "[009]")
+    code, out = _run(capsys, factory.cmd_seed_start, root, WAITS, "build")
+    assert code == 0 and out["refusals"] == [] and out["hold_only"] is True, out
+    assert out["hold"]["on"] == ["009"] and out["hold"]["typed"] == [], out["hold"]
+    q = out["question"]
+    assert q.startswith("NNN-sync-drafts waits on 009-keep-drafts (depends_on)"), q
+    assert "with no spec, held at stage: plan, its spec drafted when the hold is released" in q, q
+    assert q.endswith(
+        "(yes, hold until 009 land / draft the spec now / edit the intent / change the tier)"
+    ), q
+    assert "write this spec" not in q and "revise a requirement" not in q
+    assert out["preview"].startswith("Waits on: 009-keep-drafts (depends_on)\n")
+    assert "## Requirements" not in out["preview"]
+    shown = json.loads((folder / "shown").read_text(encoding="utf-8"))
+    assert (shown["spec"], shown["hold_only"]) == (None, True), shown
+
+    # A nit in the group: the spec carries it, so the spec is drafted first.
+    root, folder = _waiting_seed(tmp_path / "b", capsys, [WAITS, NIT], 2, "[009]")
+    code, out = _run(capsys, factory.cmd_seed_start, root, WAITS, "build")
+    assert code == 1 and "--task spec" in out["refusals"][0], out
+
+    # Only an `edits` wait: no hold-only form.
+    root = _after_host(tmp_path / "c")
+    (root / "src").mkdir()
+    (root / "src" / "drafts.py").write_text("x = 1\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "drafts")
+    _taken(root, IDEA)
+    tree = root.parent / "wt"
+    (tree / "src" / "drafts.py").write_text("x = 2\n", encoding="utf-8")
+    _git(tree, "commit", "-qam", "edit drafts")
+    code, out = _run(capsys, factory.cmd_seed, root, FILED)
+    assert code == 0, out
+    folder = root / SEEDS / FILED
+    (folder / "intent.md").write_text(_draft(2) + "\nIt edits `src/drafts.py`.\n",
+                                      encoding="utf-8", newline="\n")  # fmt: skip
+    text = (folder / "intent.md").read_text(encoding="utf-8")
+    waits, _ = factory.waits_on(root, "main", factory.depends_ids(text), None, [text])
+    assert waits == [{"change": "009-keep-drafts", "why": "edits src/drafts.py"}], waits
+    code, out = _run(capsys, factory.cmd_seed_start, root, FILED, "build")
+    assert code == 1 and "--task spec" in out["refusals"][0], out
+
+    # No wait at all.
+    code, out = _run(capsys, factory.cmd_seed, root, BUG)
+    (root / SEEDS / BUG / "intent.md").write_text(_draft(2), encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.cmd_seed_start, root, BUG, "build")
+    assert code == 1 and "--task spec" in out["refusals"][0], out
+    assert not (root / SEEDS / BUG / "shown").exists()
+
+
+@needs_uv
+def test_a_held_seed_opens_at_plan_with_no_spec_and_holds(tmp_path, capsys) -> None:
+    """294 R10: on a hold-only `shown`, `open-seed` opens a Tier 2 at `stage: plan` with `new`'s
+    scaffold `spec.md`, the draft's `depends_on:` and no spec draft moved; `hold` then holds it, and
+    `start` on it gives the hold while 009 is open. A spec draft that appeared after `start` showed
+    none is refused."""
+    root, folder = _waiting_seed(tmp_path, capsys, [WAITS], 2, "[009]")
+    code, out = _run(capsys, factory.cmd_seed_start, root, WAITS, "build")
+    assert code == 0 and out["hold_only"], out
+    (folder / "runs").mkdir()
+    (folder / "runs" / "spec-draft.md").write_text(DRAFTED_SPEC, encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_open_seed, root, WAITS)
+    assert code == 1 and any("appeared" in r for r in out["refusals"]), out
+    (folder / "runs" / "spec-draft.md").unlink()
+
+    code, out = _run(capsys, factory.cmd_open_seed, root, WAITS)
+    assert code == 0 and out["refusals"] == [], out["refusals"]
+    name = out["change"]
+    number = name.split("-")[0]
+    tree, change = _change_of(root, name)
+    text = (change / "intent.md").read_text(encoding="utf-8")
+    assert (_line(text, "tier"), _line(text, "stage")) == ("2", "plan"), text
+    assert _line(text, "depends_on") == "[009]", text
+    assert factory._scaffold((change / "spec.md").read_text(encoding="utf-8"))
+    assert not (change / "runs" / "spec-draft.md").exists()
+    code, out = _run(capsys, factory.cmd_hold, tree, number, "009")
+    assert code == 0, out
+    assert factory.held(change) == ["009"]
+    code, out = _run(capsys, factory.cmd_start, tree, number, "build")
+    assert out["hold"] and out["hold"]["on"] == ["009"] and out["spec"] is True, out
+
+
+@pytest.mark.portable
+def test_build_and_intent_write_the_after_wait() -> None:
+    """294 R11: build's seed path writes `seed`'s `depends_on`, skips S3 for a Tier 2 that waits,
+    offers `draft the spec now` and holds a hold-only seed with `open-seed` and `hold` alone;
+    intent reads `next_up.seeds` from `status --json` for register ids."""
+    build = " ".join(SKILL.read_text(encoding="utf-8").split())
+    for words in (
+        "`depends_on:` (`seed`'s `depends_on`, as given",
+        "A Tier 2 that waits skips S3.",
+        "go straight to S4",
+        "`draft the spec now` (offered when `hold_only`): run S3, then S4 again",
+        "run `open-seed` and `hold` only, with no `write-spec` and no `stage`",
+        "for a Tier 2 with a spec draft also send the spec-writer",
+        "With `hold_only` there is no spec draft to revise",
+    ):
+        assert words in build, words
+    intent = " ".join((ROOT / "skills" / "intent" / "SKILL.md").read_text(encoding="utf-8").split())
+    for words in (
+        "sdlc.py status --json", "`next_up.seeds`", "`depends_on`", "`depends_on:` line",
+        "It covers ideas and bugs only", "`[nit]` has no standing there, and is taken as before",
+        "an id the register has no entry for at all",
+    ):  # fmt: skip
+        assert words in intent, words

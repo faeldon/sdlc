@@ -8066,7 +8066,18 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
     holder = {e["title"]: next((c for ref, c in named if ref_matches(ref, e)), None) for e in ideas}
     building = {t for t, c in holder.items() if c}
     states = {e["title"]: "building" for e in ideas if is_building(e) or e["title"] in building}
-    open_titles = {e["title"] for e in ideas if e["title"] not in states}
+    # What takes an `After:` seed (294 R2): the first open change naming it that isn't dropped,
+    # which close will remove, whatever a dropped one names before it.
+    live = {f"{r['id']}-{r['slug']}" for r in open_changes if r.get("stage") != "dropped"}
+    taker = {
+        e["title"]: next((c for ref, c in named if c in live and ref_matches(ref, e)), None)
+        for e in ideas
+    }
+    open_titles = {
+        e["title"] for e in ideas
+        if e["title"] not in states or (holder[e["title"]] and not taker[e["title"]]
+                                        and not is_building(e))
+    }  # fmt: skip
     for e in ideas:
         states.setdefault(e["title"], _seed_state(e, open_titles, building))
     every = sorted((e for e in ideas if states[e["title"]] == "ready"), key=lambda e: e["date"])
@@ -8206,7 +8217,35 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
     ]
     return {"items": items, "done_milestones": done, "warnings": warnings, "themes": themes,
             "waiting": len(waiting), "building": being_built, "themeless": themeless,
-            "all": grouped}  # fmt: skip
+            "all": grouped, "seeds": _standings(ideas, states, holder, taker)}  # fmt: skip
+
+
+def _standings(
+    ideas: list[dict], states: dict[str, str], holder: dict, taker: dict
+) -> dict[str, dict]:
+    """Each idea and bug with an id, by id (294 R1): its `state`, the open change taking it
+    (`change`), each title its `After:` names as `{id, title, open, change}` (`open` while it is
+    still in the register, `change` the open change, not dropped, taking it), and `depends_on`,
+    those changes' numbers, as text, ascending by value: the one reading of a seed's standing
+    that `status --json`, the factory's seed path and `/sdlc:intent` share."""
+    by_title = {e["title"]: e for e in ideas}
+    out: dict[str, dict] = {}
+    for e in ideas:
+        if not e["id"]:
+            continue
+        after = []
+        for t in e["after"]:
+            seed = by_title.get(t)
+            after.append({"id": seed["id"] if seed else None, "title": t,
+                          "open": seed is not None, "change": taker.get(t)})  # fmt: skip
+        numbers = {a["change"].split("-", 1)[0] for a in after if a["change"]}
+        out[e["id"]] = {
+            "state": states[e["title"]],
+            "change": holder[e["title"]],
+            "after": after,
+            "depends_on": sorted(numbers, key=int),
+        }
+    return out
 
 
 def _next_themes(
@@ -12074,7 +12113,11 @@ def print_status(a: dict) -> None:
     "status",
     "what's open, at what stage (the default)",
     arg("--all", action="store_true", help="every candidate in Next up, grouped by theme"),
-    arg("--json", action="store_true", help="Next up's ranked items as JSON, for the factory"),
+    arg(
+        "--json",
+        action="store_true",
+        help="Next up's ranked items and each seed's standing (seeds) as JSON",
+    ),
 )
 def cli_status(root: Path, home: Path, args) -> int:
     a = analyze(root)
@@ -12090,7 +12133,10 @@ def cli_status(root: Path, home: Path, args) -> int:
         outcomes = None if product is None else [
             i["id"] for i in product["items"] if i["status"] == "open"
         ]  # fmt: skip
-        print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"]},
+        # And each seed's standing (294): its state, its `After:` seeds and the changes taking
+        # them, which build's seed path and `/sdlc:intent <id>` read.
+        print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"],
+                                      "seeds": found["seeds"]},
                           "direction": direction_open(home, cfg),
                           "outcomes": outcomes}))  # fmt: skip
         return 0

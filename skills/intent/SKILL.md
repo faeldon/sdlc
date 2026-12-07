@@ -50,7 +50,19 @@ add to the rest. If neither exists, use the tiers in Step 2 as they stand and sa
 the register, the file `config`'s `work.register` names, if there is one, for a seed that matches what the human is describing; an
 argument that is an entry's id (`2026-10-01-2`, as `/sdlc:status` prints it) names that entry, and
 several ids name several, a theme's seeds taken as one change (`status --all` prints the command
-for each theme): draft one Problem covering them all. Note
+for each theme): draft one Problem covering them all. For an argument of register ids, also read
+each one's standing:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status --json
+```
+
+Read `next_up.seeds`, keyed by id. It covers ideas and bugs only: an id the register holds as a
+`[nit]` has no standing there, and is taken as before. A seed that is `waiting` (an `After:` seed
+no change has taken yet) or `building` (an open change already takes it) is named with that
+reason, each `After:` seed with whether a change has taken it, and the run stops; so does an id
+the register has no entry for at all (no entry has that id). A `ready` seed's `depends_on` (the numbers of the changes that took its `After:` seeds) goes
+on the draft's `depends_on:` line, the group's numbers once each, shown in Step 3. Note
 `docs.project.fields` too: the issue fields the repo's project doc turns on, which Step 1 asks
 about. Empty is the usual answer, and then there is nothing to ask. Note whether
 `docs.product` exists, and its `outcomes`: with a product doc, Step 1 asks what the change serves.

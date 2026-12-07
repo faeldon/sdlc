@@ -52,6 +52,14 @@ It then runs `hold <NNN> --on <numbers>`, which sets `depends_on:` in place, wri
 and starts no agent. `/sdlc:status` and the board show what the change waits on, and name
 `/sdlc-factory:build NNN` once the last of those has closed.
 
+A seed whose `After:` seeds are each taken by an open change is opened the same way: `seed` gives
+those changes' numbers as `depends_on`, the draft carries them (`start` refuses one that leaves a
+number out), and a Tier 2 whose group holds no nit skips the spec-writer. Its question then offers
+the hold alone, with `draft the spec now` beside it, and the hold opens the change with no spec, at `stage: plan`, so its spec
+is drafted when the hold is released, on that day's base. A seed that can't be opened is refused
+with its reason: it waits on `After:` seeds no change has taken (each named), an open change
+already takes it, or no entry has the id.
+
 What stays deterministic, and the person's, is manual mode's:
 
 - **The stages.** `factory.py` refuses a step the change's tier and `stage:` don't allow, and
