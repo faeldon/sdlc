@@ -782,3 +782,20 @@ loaded by path, pure like `factory_records.py`, with its own tests and its docst
 contract, and have the factory README and AGENTS.md point to it instead of restating its rules.
 Theme: refactor
 Raised by the retrospective of 2026-12-07.
+
+## [2026-12-07-9] [bug] retro reads a host's setup record version as the version it runs
+
+`hosts_figures()` (scripts/retro.py) takes each host's version from the `version` in its
+`.sdlc/setup.json` on the base branch, and `hosts.versions` counts a host `behind` when that is
+below this plugin's minor. But setup.json's version is the plugin version setup last recorded the
+host at, not the one it runs: a host reading this clone in place runs the clone's version
+(`claude plugin list`'s `folderVersion`, 1.13.0) while its setup.json still says 1.11.0, and
+`/sdlc:update` there refuses as already current. On 2026-12-07 this read as "every host is behind,
+run /sdlc:update" for four hosts that were all current. Rename the figure to what it measures (the
+version setup last recorded, e.g. `setup_recorded`) and stop calling a host "behind" on it, or
+report setup drift instead (`drift_pending()`), which is what would actually send the person to
+setup.
+
+Severity: med
+Paths: scripts/retro.py
+Theme: retro
