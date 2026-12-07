@@ -860,3 +860,17 @@ whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 .sdlc/reports/harness-audit-2026-12-07.md.
 Theme: retro
 Raised 2026-12-07.
+
+## [2026-12-07-14] [bug] The evidence check reads a <path-to-clone> citation as a command never run
+
+The repo's rule that no text names a home directory (write `<path-to-clone>`, tests/test_nothing_local.py)
+and the evidence check's rule that a cited command is one the session ran, as it ran it, contradict each
+other for any command run by absolute path: on 2026-12-07, 288's behaviour reviewer cited
+`uv run --quiet --script <path-to-clone>/.claude/worktrees/288-…/scripts/sdlc.py config` and two more,
+and `evidence_problems()` read each as "the session never ran it", costing a paid mend. Have the
+evidence check match a citation whose `<path-to-clone>` stands for the main checkout's own path (the
+only placeholder the rule allows), or have the briefs cite a path relative to the worktree instead.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/reviewer-behaviour.md
+Theme: factory
