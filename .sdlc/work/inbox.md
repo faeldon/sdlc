@@ -112,16 +112,6 @@ See .sdlc/work/195-designing-while-specified/notes.md in its commit.
 Raised 2026-11-20.
 Theme: board
 
-## [2026-11-20-13] [nit] `specifying()` has a lot of branching and repeats the read-text-if-file pattern three times.
-
-Raised by the code review of 195-designing-while-specified, round 1: scripts/factory_records.py:300: `specifying()` has a lot of branching and repeats the read-text-if-file pattern three times. A small helper would shorten it.
-
-Theme: refactor
-Paths: scripts/factory_records.py
-Cost: S
-Value: low
-Raised by: 195-designing-while-specified (correctness)
-
 ## [2026-11-20-37] [idea] See whether fewer changes at once shortens lead time
 
 A factory change's lead time (median 166 minutes, n=33) is a quarter queued (0.25) and a fifth
@@ -204,23 +194,6 @@ Left undone by 216-autopilot, carried forward when it landed: The retrospective'
 See .sdlc/work/216-autopilot/notes.md in its commit.
 Raised 2026-11-21.
 Theme: autonomy
-
-## [2026-11-22-3] [nit] `_write_ci_cache` formats `checked` by hand with `+00:00`.
-
-Raised by the code review of 220-base-ci-red, round 1: scripts/sdlc.py:9860: `_write_ci_cache` formats `checked` by hand with `+00:00`. The update cache probably has a similar helper, and sharing it would remove the duplicate.
-
-Theme: refactor
-Paths: scripts/sdlc.py
-Cost: S
-Value: low
-Raised by: 220-base-ci-red (correctness)
-
-## [2026-11-22-21] [idea] Strip control characters in read_park() on the reader side
-
-Left undone by 229-park-hardening, carried forward when it landed: `factory_records.read_park()` (and `factory.py`'s) take `RESOURCE:` and `HOLDER:` as written, so a hand-edited `runs/parked.md` with an ESC in it still reaches `status` and the board: `busy_of()` now cleans what the gate writes, but a reader-side strip would cover a forged record too. Out of 229's scope (the busy answer only).
-See .sdlc/work/229-park-hardening/notes.md in its commit.
-Raised 2026-11-22.
-Theme: robustness
 
 ## [2026-11-22-26] [idea] Gate slots go by priority, landings first, then by who waited longest
 
@@ -450,36 +423,6 @@ Cost: S
 Value: med
 Raised by: 289-landing-lands-first-time (contract)
 
-## [2026-12-07-18] [bug] The Windows rules never check run_state.py or autopilot.py
-
-Found by the review of 292-evidence-module.
-pre-existing: tests/test_windows.py:24: `SCRIPTS` omits `plugins/factory/scripts/run_state.py` and `autopilot.py`, so the Windows rules never check either module
-
-Severity: low
-Paths: tests/test_windows.py
-
-## [2026-12-07-19] [nit] `FILES` names `factory.py` and `landing.py` but not the new `plugins/factory/scripts/evidence.py`, so the code this change split out because it kept failing drops out of the function-heat indicator; add it to `FILES`
-
-Raised by the code review of 292-evidence-module, round 1: .sdlc/function-heat.py:34: `FILES` names `factory.py` and `landing.py` but not the new `plugins/factory/scripts/evidence.py`, so the code this change split out because it kept failing drops out of the function-heat indicator; add it to `FILES`
-
-Theme: robustness
-Paths: .sdlc/function-heat.py
-Cost: S
-Value: med
-Raised by: 292-evidence-module (correctness)
-
-## [2026-12-07-23] [idea] Point core's park-copy docstrings and comment at parking.py
-
-Left undone by 293-park-module-and-child-env, carried forward when it landed: Core's prose still names `factory.py` as the home of the park's code: `factory_records.py`'s `read_park()` and `capped_park()` docstrings ("a copy of `factory.py`'s"), and the comment above `sdlc.py`'s `_park_deadline_at()`. The pins compare against `parking.py`'s code now. The spec forbids editing `factory_records.py`'s copies, so the wording is left for a change of its own.
-See .sdlc/work/293-park-module-and-child-env/notes.md in its commit.
-Raised 2026-12-07.
-
-## [2026-12-07-25] [idea] Correct AGENTS.md's list of where the factory runs host commands
-
-Left undone by 293-park-module-and-child-env, carried forward when it landed: pre-existing: [context] AGENTS.md:317: it says `gate` and `check` (through `_run_check()`) are the only places the factory runs a host's command, apart from `open-seed`'s setup. `shots` also runs the host's `[ui] serve` and `[ui] shoot` (`_serve()`, `shots()`). This was true before this diff. The diff's new `plugins/factory/README.md` paragraph lists both correctly.
-See .sdlc/work/293-park-module-and-child-env/notes.md in its commit.
-Raised 2026-12-07.
-
 ## [2026-12-07-26] [idea] Rewrap the remaining over-long lines in REFERENCE, the factory README and the build skill
 
 Left undone by 295-docs-and-style-paydown, carried forward when it landed: Rewrap the remaining prose lines past 100 columns in `docs/REFERENCE.md`, `plugins/factory/README.md` and `plugins/factory/skills/build/SKILL.md` (none named by a nit).
@@ -530,3 +473,49 @@ have the behaviour brief cite commands as run, without a `cd` the session didn't
 Theme: factory
 Severity: low
 Paths: plugins/factory/scripts/evidence.py, plugins/factory/agents/reviewer-behaviour.md
+
+## [2026-12-07-33] [idea] One read-if-file helper for factory_records.py's readers
+
+Left undone by 299-module-tidy-up, carried forward when it landed: `factory_records.py` reads a file-or-empty in five more places (`reading()`, and the readers at lines ~587, ~617, ~672, ~1410), some without `errors="replace"`; one module-level helper could serve them all, but they differ in error handling, so it's left out of this change.
+See .sdlc/work/299-module-tidy-up/notes.md in its commit.
+Raised 2026-12-07.
+
+## [2026-12-07-34] [idea] Drop control characters from a park's NOTE lines on read
+
+Left undone by 299-module-tidy-up, carried forward when it landed: A park's `- NOTE:` lines keep their control characters in both readers; nothing in core shows them today, but whatever does later should drop them as `read_park()` now does for the resource and holder.
+See .sdlc/work/299-module-tidy-up/notes.md in its commit.
+Raised 2026-12-07.
+
+## [2026-12-07-35] [bug] landing.py's docstring misses two places the factory runs a host command
+
+Found by the review of 299-module-tidy-up.
+pre-existing: [contract] plugins/factory/scripts/landing.py:15: the module docstring still calls `_run_check()` "the only place it runs a host's command", but `open-seed`'s `_run_setup()` and `shots` run host commands too
+
+Severity: low
+Paths: plugins/factory/scripts/landing.py
+
+## [2026-12-07-36] [bug] The factory README leaves shots out of where host commands run
+
+Found by the review of 299-module-tidy-up.
+pre-existing: [context] plugins/factory/README.md:876: says `gate`, `gate --land --build` and `check` are the only places the factory runs a host's command, except `open-seed`'s setup. `shots` also runs `[ui] serve` and `[ui] shoot`, as lines 886 and 916-917 of the same file say. This change fixes that sentence in `AGENTS.md` only.
+
+Severity: low
+Paths: plugins/factory/README.md
+
+## [2026-12-07-37] [bug] REFERENCE.md's list of the factory's host commands is incomplete
+
+Found by the review of 299-module-tidy-up.
+pre-existing: [context] docs/REFERENCE.md:228: "Every host command the factory runs (…)" lists only the check, `factory.py check` and the build, and says they run with `SDLC_CPUS`. The factory also runs `worktree_setup`, `[ui] serve` and `[ui] shoot`, which `plugins/factory/README.md:918-919` says are not given it.
+
+Severity: low
+Paths: docs/REFERENCE.md
+
+## [2026-12-07-38] [nit] the `retro.indicators` comment still says function heat reads "the four scripts", and `FILES` now holds eight; say "the scripts `function-heat.py` lists"
+
+Raised by the code review of 299-module-tidy-up, round 1: .sdlc/config.toml:60: the `retro.indicators` comment still says function heat reads "the four scripts", and `FILES` now holds eight; say "the scripts `function-heat.py` lists"
+
+Theme: docs
+Paths: .sdlc/config.toml
+Cost: S
+Value: med
+Raised by: 299-module-tidy-up (correctness)
