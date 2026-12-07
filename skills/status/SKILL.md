@@ -75,9 +75,12 @@ lines are shown across both, ready first, each with its reason, its
 `[theme]` when it has one, and the command that starts it: `/sdlc-factory:build` with the entry's
 id when the factory is enabled, which opens and builds it behind one question, else `/sdlc:intent`
 with it; a seed neither can open names its fix instead (`/sdlc:setup`, or the entry's `Issue:`
-line to fix). `status --all` lists every candidate, grouped by theme, and under a theme holding two
-or more ideas the command that takes them all as one change. Recommend the command `status` names,
-as printed, never one you choose. A seed already being built, or waiting on
+line to fix), and one another seed's draft holds says `held by seed <lead>'s draft`, which is no
+command to recommend: recommend the lead's line instead, which takes the whole draft. `status
+--all` lists every candidate, grouped by theme, and under a theme holding two or more open
+entries, one an idea or a bug, the command that takes them as one change (less what a draft or an
+open change already takes). Recommend the command `status` names, as printed, never one you
+choose. A seed already being built, or waiting on
 an earlier seed in its series, is left out; the counts of those waiting and of those being built
 come after the list, and `status --all` lists each one being built with the change that builds it.
 `Themes:` counts the open entries of each theme by kind, best-ranked theme first and `(no theme)`

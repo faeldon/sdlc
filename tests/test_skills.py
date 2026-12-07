@@ -765,7 +765,8 @@ def test_status_reads_next_up_s_two_groups() -> None:
     assert "**`Ready to build`**" in text and "**`Needs a decision`**" in text
     assert "the person's call, never yours" in text
     assert "9. The first `Ready to build` line, else the first `Needs a decision` line" in text
-    assert "or more ideas the command that takes them all as one change" in text
+    assert "one an idea or a bug, the command that takes them as one change" in text
+    assert "`held by seed <lead>'s draft`, which is no command to recommend" in text, "306"
 
 
 def test_intent_asks_what_a_change_reworks_and_writes_it() -> None:

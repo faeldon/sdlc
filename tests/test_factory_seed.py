@@ -1247,6 +1247,26 @@ def test_status_names_build_only_where_seed_takes_it(tmp_path, capsys, monkeypat
     assert code == 1 and any("ignored" in r for r in out["refusals"]), out
 
 
+@needs_uv
+def test_status_names_a_seeds_draft_where_seed_refuses_it(tmp_path, capsys, monkeypatch) -> None:
+    """306: status's copy of `_other_folders()` is pinned to it. A seed another lead's draft holds
+    is never named for build, which refuses it, and its line names the draft; the lead of a draft
+    holding a group names the whole group, the one `seed` call that takes it again."""
+    root = _host(tmp_path)
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED])
+    assert code == 0, out
+    commands = _status_commands(root, monkeypatch)
+    assert commands[FILED] == f"held by seed {IDEA}'s draft", commands
+    assert commands[IDEA] == f"/sdlc-factory:build {IDEA} {FILED}", commands
+    assert commands[BUG] == f"/sdlc-factory:build {BUG}", "a seed no draft holds is as before"
+    code, out = _run(capsys, factory.cmd_seed, root, [FILED])
+    assert code == 1 and any(f"seed {IDEA}'s folder" in r for r in out["refusals"]), out
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA])
+    assert code == 1 and any("another group" in r for r in out["refusals"]), out
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED])
+    assert code == 0 and out["refusals"] == [], out
+
+
 # ---------------------------------------------------------------- R14, R16: the skill and docs
 
 

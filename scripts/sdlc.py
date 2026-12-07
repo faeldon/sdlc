@@ -8032,21 +8032,37 @@ def _after_loops(waiting: dict[str, list[str]]) -> list[list[str]]:
 SETUP_COMMAND = "/sdlc:setup"
 
 
-def seed_command(rows: list[dict], factory: bool, ignored: bool | None) -> str:
+def seed_command(
+    rows: list[dict],
+    factory: bool,
+    ignored: bool | None,
+    drafts: dict[str, list[str]] | None = None,
+) -> str:
     """The command that starts a change from `rows` (Next up's seed rows, each with its `id`,
     `title` and `issues`), as one change: `/sdlc-factory:build <id…>` when the factory is enabled
     and build's seed path takes them, else `/sdlc:intent <id…>`. A group neither path can open
     names its fix instead: `/sdlc:setup` while `.sdlc/work/` is ignored, and the entry to fix
-    while its `Issue:` line isn't `#N`. This is a copy of `factory.py`'s `cmd_seed()` refusals
-    that hang on a seed alone, pinned by `tests/test_factory_seed.py`; where it runs from, the
-    main checkout on the base branch, is the person's to choose (284)."""
+    while its `Issue:` line isn't `#N`. `drafts` is each seed draft folder's lead to the ids it
+    holds (`factory_records.seed_drafts()`): a seed another lead's draft holds names that draft,
+    never a command, and a lone lead whose draft holds a group names build for the whole group,
+    the one call `seed` takes again (306). This is a copy of `factory.py`'s `cmd_seed()` refusals
+    that hang on a seed alone and `_other_folders()`, pinned by `tests/test_factory_seed.py`;
+    where it runs from, the main checkout on the base branch, is the person's to choose (284)."""
     if ignored:
         return SETUP_COMMAND
+    drafts = drafts or {}
+    lead = rows[0]["id"]
+    for r in rows:
+        holder = next((d for d, ids in drafts.items() if d != lead and r["id"] in ids), None)
+        if holder:
+            return f"held by seed {holder}'s draft"
     bad = [r["id"] or r["title"] for r in rows if r.get("issues") is None]
     if bad:
         return f"fix {', '.join(bad)}'s Issue: line (#N) first"
     refs = " ".join(r["id"] or r["title"] for r in rows)
     if factory and all(r["id"] and ENTRY_ID_RE.match(r["id"]) for r in rows):
+        if len(rows) == 1 and lead in drafts:
+            refs = " ".join(drafts[lead])
         return f"/sdlc-factory:build {refs}"
     return f"/sdlc:intent {refs}"
 
@@ -8107,9 +8123,17 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
 
     # Whether build may be named, and whether nothing can open at all, read once (284).
     factory, ignored = factory_enabled(home)[0], work_ignored(home)
+    # Each seed draft's lead to the ids it holds, and the ids no theme's group may take: a draft's
+    # and a nit an open change takes in (306).
+    drafts = {d["seed"]: d["ids"] for d in factory_records.seed_drafts(home, time.time())}
+    claimed = _nit_claims(home, [n["id"] for n in nits]) if nits else {}
+    taken_ids = {i for ids in drafts.values() for i in ids} | set(claimed)
+    taken_ids |= {
+        n["id"] for n in nits if any(c in live and ref_matches(ref, n) for ref, c in named)
+    }
 
     def command(rows: list[dict]) -> str:
-        return seed_command(rows, factory, ignored)
+        return seed_command(rows, factory, ignored, drafts)
 
     def nits_command(theme: str) -> str:
         # Free words build can't take: intent's, unless nothing can open.
@@ -8180,7 +8204,7 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
     # Waiting seeds are open too: a theme counts them, though none is a candidate yet.
     pending = [e for e in ideas if states[e["title"]] == "waiting"]
     themes, grouped = _next_themes(
-        items, every + pending, nits, today, command, nits_command, waiting=pending
+        items, every + pending, nits, today, command, nits_command, pending, taken_ids
     )
 
     done = []
@@ -8256,14 +8280,17 @@ def _next_themes(
     command: Callable[[list[dict]], str],
     nits_command: Callable[[str], str],
     waiting: list[dict],
+    taken: set[str] = frozenset(),
 ) -> tuple[list[dict], list[dict]]:
     """Every theme the open ideas and bugs (ready or waiting, so the counts match the no-theme
     nudge's) and the open nits (of any cost) carry, each with its
     entries counted by kind, its oldest's age and its best-ranked line in `items`, ordered by that
     rank (a theme with no line, after those with one, oldest first), and NO_THEME last. And beside
     it, for `status --all`, each theme's entries in rank order: its ranked seeds, then its nits,
-    with the command that takes a theme's ideas as one change, `command`'s for them (284), and its
-    `waiting` seeds, in register order, with no command: none can start yet (287)."""
+    with the command that takes the theme as one change, `command`'s for its ranked ideas and bugs
+    then its nits, less the `taken` ids (a draft's, or a nit an open change takes in), offered
+    while two or more are left, one an idea or a bug to lead it (284, 306), and its `waiting`
+    seeds, in register order, with no command: none can start yet (287)."""
     rank = {i["id"]: n for n, i in enumerate(items) if i["id"]}
     rank_of_nits = {i["theme"]: n for n, i in enumerate(items) if i["rule"] == "nits"}
     by: dict[str, dict] = {}
@@ -8303,10 +8330,12 @@ def _next_themes(
                   "cost": n["cost"], "issues": [], "after": [],
                   "command": nits_command(n["theme"])}
                  for n in nits if (n["theme"] or None) == name]  # fmt: skip
-        # A theme's ideas taken as one change: every id on one `idea:` line. Ideas with no theme
-        # share nothing, so they are never offered together.
-        ideas = [r for r in rows if r["kind"] == "idea" and r["id"]]
-        group = command(ideas) if name and len(ideas) > 1 else None
+        # A theme taken as one change: its ideas and bugs, ranked, then its nits, as
+        # `/sdlc-factory:build` takes a group. Entries with no theme share nothing, so they are
+        # never offered together.
+        entries = [r for r in rows if r["id"] and r["id"] not in taken]
+        seeds = [r for r in entries if r["kind"] != "nit"]
+        group = command(entries) if name and seeds and len(entries) > 1 else None
         held = [{"id": e["id"], "title": e["title"], "kind": entry_kind(e),
                  "age_days": _age_days({"created": e["date"]}, today),
                  "issues": entry_issues(e), "after": list(e["after"])}
@@ -12032,7 +12061,7 @@ def print_status(a: dict) -> None:
                 for item in group["items"]:
                     print(line({**item, "theme": None}, "      "))
                 if group.get("command"):
-                    print(f"      → {group['command']}  (its ideas as one change)")
+                    print(f"      → {group['command']}  (the theme as one change)")
         else:
             # What's ready to build first, then what needs the person's decision, sharing one cap.
             ready = [i for i in nxt["items"] if i.get("group") == "ready"]

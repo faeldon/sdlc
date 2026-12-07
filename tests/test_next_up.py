@@ -495,7 +495,8 @@ def test_status_splits_next_up_into_ready_then_decide(tmp_path: Path, capsys, mo
 
 @pytest.mark.portable
 def test_status_all_offers_a_theme_s_ideas_as_one_change(tmp_path: Path, capsys, monkeypatch):
-    """R3: a theme holding two or more ideas prints the command that takes them all."""
+    """R3: a theme holding two or more entries, one an idea or a bug, prints the command that
+    takes them all (306: its nits too)."""
     root = _repo(tmp_path)
     _ideas(
         root,
@@ -510,9 +511,8 @@ def test_status_all_offers_a_theme_s_ideas_as_one_change(tmp_path: Path, capsys,
     monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--all"])
     sdlc.main()
     out = capsys.readouterr().out
-    assert "      → /sdlc:intent 2026-10-01-1 2026-10-02-1  (its ideas as one change)" in out
-    docs = out.split("    docs\n", 1)[1].split("\n    ", 1)[0]
-    assert "→ /sdlc:intent 2026-10-03-1 " not in docs, "one idea and a nit are no theme change"
+    assert "      → /sdlc:intent 2026-10-01-1 2026-10-02-1  (the theme as one change)" in out
+    assert "→ /sdlc:intent 2026-10-03-1 2026-10-04-1  (the theme" in out, "an idea and a nit (306)"
     assert "2026-10-05-1 2026-10-06-1" not in out, "ideas with no theme share nothing"
 
 
@@ -843,7 +843,8 @@ def test_a_seed_neither_path_opens_names_its_fix(tmp_path: Path, monkeypatch) ->
 def test_status_all_names_build_for_a_theme_with_the_factory_on(
     tmp_path: Path, capsys, monkeypatch
 ) -> None:
-    """284: a theme's ideas taken as one change are build's, through status's own printing."""
+    """284: a theme taken as one change is build's, through status's own printing, its nit
+    included (306)."""
     root = _repo(tmp_path)
     _ideas(
         root,
@@ -856,9 +857,131 @@ def test_status_all_names_build_for_a_theme_with_the_factory_on(
     monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--all"])
     sdlc.main()
     out = capsys.readouterr().out
-    assert "→ /sdlc-factory:build 2026-10-01-1 2026-10-02-1  (its ideas as one change)" in out
+    group = (
+        "→ /sdlc-factory:build 2026-10-01-1 2026-10-02-1 2026-10-04-1  (the theme as one change)"
+    )
+    assert group in out
     assert "→ /sdlc-factory:build 2026-10-01-1\n" in out
     assert "→ /sdlc:intent pay down the [drafts] nits" in out, "free words stay intent's"
+
+
+# ---------------------------------------------------------------- 306: drafts and whole themes
+
+
+def _draft(root: Path, *ids: str, opened: bool = False) -> None:
+    """A seed draft folder led by `ids[0]`, holding `ids`, as `factory.py seed` writes one."""
+    folder = root / ".sdlc" / "reports" / "seeds" / ids[0]
+    folder.mkdir(parents=True)
+    text = "".join(f"## [{i}] [idea] Seed {i}\n\nIts text.\n\n" for i in ids)
+    (folder / "entry.md").write_text(text, encoding="utf-8")
+    if opened:
+        (folder / "opened").write_text("", encoding="utf-8")
+
+
+@pytest.mark.portable
+def test_a_seed_another_draft_holds_names_its_draft(tmp_path: Path, monkeypatch) -> None:
+    """306: a seed another lead's draft holds names that draft, never build, factory on or off;
+    the draft's lead names its whole group; an opened draft, whose change takes its seeds, and a
+    lead's draft of itself alone leave every line as before."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Keep drafts"),
+        _entry("2026-10-02", "Share drafts"),
+        _entry("2026-10-03", "Sync drafts"),
+        _entry("2026-10-04", "Trim drafts"),
+    )
+    _draft(root, "2026-10-01-1", "2026-10-02-1")
+    _draft(root, "2026-10-03-1")
+    _draft(root, "2026-10-04-1", "2026-10-02-1", opened=True)
+    for on in (True, False):
+        monkeypatch.setattr(sdlc, "factory_enabled", lambda home, on=on: (on, None))
+        commands = {i["id"]: i["command"] for i in _next(root)["items"]}
+        assert commands["2026-10-02-1"] == "held by seed 2026-10-01-1's draft", commands
+        way = "/sdlc-factory:build" if on else "/sdlc:intent"
+        lead = "2026-10-01-1 2026-10-02-1" if on else "2026-10-01-1"
+        assert commands["2026-10-01-1"] == f"{way} {lead}", commands
+        assert commands["2026-10-03-1"] == f"{way} 2026-10-03-1", commands
+        assert commands["2026-10-04-1"] == f"{way} 2026-10-04-1", commands
+    monkeypatch.setattr(sdlc, "work_ignored", lambda home: True)
+    assert {i["command"] for i in _next(root)["items"]} == {"/sdlc:setup"}
+
+
+@pytest.mark.portable
+def test_a_themes_group_takes_its_bugs_and_nits(tmp_path: Path, monkeypatch) -> None:
+    """306: a theme's group names its ideas and bugs as ranked, then its nits, as one change; a
+    theme of one idea and a nit is offered, one of nits alone and one of a lone idea are not."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-02", "Saving twice", "bug", "Theme: drafts", "Severity: high"),
+        _nit("004-1", "drafts", "2026-10-04"),
+        _entry("2026-10-05", "Keep logs", "idea", "Theme: logs"),
+        _nit("006-1", "logs", "2026-10-06"),
+        _nit("007-1", "tidy", "2026-10-07"),
+        _nit("008-1", "tidy", "2026-10-08"),
+        _entry("2026-10-09", "Lone idea", "idea", "Theme: lone"),
+    )
+    _factory_on(monkeypatch)
+    groups = {g["theme"]: g["command"] for g in _next(root)["all"]}
+    assert groups == {
+        "drafts": "/sdlc-factory:build 2026-10-02-1 2026-10-01-1 2026-10-04-1",
+        "logs": "/sdlc-factory:build 2026-10-05-1 2026-10-06-1",
+        "tidy": None,
+        "lone": None,
+    }, groups
+
+
+@pytest.mark.portable
+def test_a_themes_group_leaves_out_what_is_taken(tmp_path: Path, monkeypatch) -> None:
+    """306: a theme's group leaves out a seed or nit a draft holds and a nit an open change takes
+    in, and offers nothing once fewer than two entries, or no idea or bug, are left."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-02", "Sync drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-03", "Keep drafts", "idea", "Theme: drafts"),
+        _nit("004-1", "drafts", "2026-10-04"),
+        _nit("005-1", "drafts", "2026-10-05"),
+        _nit("006-1", "drafts", "2026-10-06"),
+        _entry("2026-10-07", "Keep logs", "idea", "Theme: logs"),
+        _entry("2026-10-08", "Trim logs", "idea", "Theme: logs"),
+    )
+    _draft(root, "2026-10-01-1", "2026-10-05-1")
+    _draft(root, "2026-10-08-1")
+    _write(
+        root,
+        ".sdlc/work/009-tidy/intent.md",
+        "---\nid: 009\nslug: tidy\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\n---\n\n# 009 — tidy\n\n## Approach\n\n"
+        "Nits taken in: 2026-10-06-1.\n",
+    )
+    _factory_on(monkeypatch)
+    groups = {g["theme"]: g["command"] for g in _next(root)["all"]}
+    assert groups["drafts"] == "/sdlc-factory:build 2026-10-02-1 2026-10-03-1 2026-10-04-1"
+    assert groups["logs"] is None, "a lead's own draft is taken too: its line resumes it"
+
+
+@pytest.mark.portable
+def test_a_nit_on_a_dropped_changes_line_stays_in_its_group(tmp_path: Path, monkeypatch) -> None:
+    """306: a nit an open change names on its `idea:` or `fixes:` line is left out of its theme's
+    group; one a dropped change names is not, as `seed` would take it."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _nit("004-1", "drafts", "2026-10-04"),
+        _nit("005-1", "drafts", "2026-10-05"),
+    )
+    _factory_on(monkeypatch)
+    changes = [
+        {"id": "009", "slug": "tidy", "fixes": ["2026-10-04-1"]},
+        {"id": "010", "slug": "gone", "stage": "dropped", "ideas": ["2026-10-05-1"]},
+    ]
+    groups = {g["theme"]: g["command"] for g in _next(root, changes)["all"]}
+    assert groups["drafts"] == "/sdlc-factory:build 2026-10-01-1 2026-10-05-1", groups
 
 
 # ---------------------------------------------------------------- 294: a seed's standing

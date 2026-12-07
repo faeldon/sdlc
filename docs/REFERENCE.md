@@ -658,7 +658,10 @@ Each line's command is the one that starts it: `/sdlc-factory:build <id>` when t
 enabled (`factory_enabled()`, the settings files alone), which opens and builds it behind one
 question, else `/sdlc:intent <id>`; a seed neither can open names its fix instead, `/sdlc:setup`
 while `.sdlc/work/` is ignored and the entry to fix while its `Issue:` line isn't `#N`, and a nits
-line stays `/sdlc:intent pay down the [<theme>] nits`. A seed being built is never listed: one an
+line stays `/sdlc:intent pay down the [<theme>] nits`. A seed another lead's draft folder holds
+(under `.sdlc/reports/seeds/`, where `/sdlc-factory:build <id> …` drafts a group before the change
+exists) names that draft, `held by seed <lead>'s draft`, never a command build would refuse, and
+a draft's lead names build for the draft's whole group. A seed being built is never listed: one an
 open change names on its `idea:` or `fixes:` line, which is all intent writes for it (the register
 is never edited on the change's branch, so an inbox commit on the base branch never conflicts with
 it), or one carrying the `[building]` tag older versions wrote. `status` counts them, `status --all`
@@ -681,8 +684,10 @@ decision**, the seeds no one has ranked, with its `Priority: low` ones counted; 
 under those two headers, ready first. Ten are shown across both, each with
 its `[theme]`, then a count, and `status --all` lists every candidate, grouped by theme, with
 `/sdlc:intent <id> <id> …` (or `/sdlc-factory:build <id> <id> …`, by the same rule) under a theme
-holding two or more ideas: one change that takes them all
-writes every id on its `idea:` line, `idea: [2026-10-24-4, 2026-11-12-2]`, and ship deletes each.
+holding two or more entries, one of them an idea or a bug: its ideas and bugs as ranked, then its
+nits, leaving out any a draft holds and a nit an open change takes in. One change that takes them
+all writes every idea's and bug's id on its `idea:` line, `idea: [2026-10-24-4, 2026-11-12-2]`, and
+each nit's on its `Nits taken in:` line, and ship deletes each.
 Several changes open from one run as a batch, its groups separated by `;`, each `<id> … as <slug>
 tier <1|2>`, with `after <slug>` for one that waits on another group and `— <words>` for the
 person's own: `/sdlc:intent 2026-10-24-4 2026-11-12-2 as keep-drafts tier 1; 2026-11-14-1 as
@@ -856,7 +861,7 @@ header counts the register's open seeds (every ready or waiting idea and bug no 
 builds, and every open nit, the total of the themes `/sdlc:status` prints), and a click on the
 count opens the register in the drawer as `status --all` ranks and groups it, never ranked
 again: each theme's seeds with their kind, severity or cost, priority, age, `Issue:` and `After:`
-lines and the command that starts each, the command that takes a theme's ideas as one change, and
+lines and the command that starts each, the command that takes a theme as one change, and
 the seeds still waiting on another, each under its theme; the one `status` recommends next is
 marked, and named at the top. A seed group `/sdlc-factory:build <register id>` is drafting before
 any change exists (its folder under `.sdlc/reports/seeds/`) is a card of its own in Designing, by

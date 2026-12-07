@@ -664,7 +664,7 @@ function seedRow(r, next) {
 }
 
 // The register as `status` ranks it, from `st.register` alone: what it recommends next, then each
-// theme's seeds, the command that takes its ideas as one change, and the seeds still waiting.
+// theme's seeds, the command that takes the theme as one change, and the seeds still waiting.
 function seedsView(reg) {
   if (reg.problem) return [h("p", { class: "flag" }, reg.problem)];
   const next = reg.next;
