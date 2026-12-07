@@ -764,7 +764,7 @@ RECORD_NAMES = {
     "ejections", "land_asks", "LAND_ASK_RE",
     # 222: a change parked on a host resource.
     "PARKED", "PARKED_RE", "RESOURCE_RE", "HOLDER_RE", "RETRY_RE", "DEADLINE_RE", "ATTEMPTS_RE",
-    "NOTE_RE", "read_park", "park",
+    "NOTE_RE", "read_park", "park", "CONTROL_RE",
     # 229: the park's deadline cut as `verdicts` cuts it.
     "capped_park",
     # 233: a mend under way, on the step record.
@@ -1107,7 +1107,7 @@ def test_the_park_records_names_stay_pinned() -> None:
         if not name.startswith("__") and _comparable(getattr(records, name))
     }
     park = {"PARKED", "PARKED_RE", "RESOURCE_RE", "HOLDER_RE", "RETRY_RE", "DEADLINE_RE",
-            "ATTEMPTS_RE", "NOTE_RE"}  # fmt: skip
+            "ATTEMPTS_RE", "NOTE_RE", "CONTROL_RE"}  # fmt: skip
     assert park <= shared, f"no longer pinned: {sorted(park - shared)}"
 
 
@@ -1173,7 +1173,21 @@ PARK_RECORDS = [
     "PARKED: review\nROUND: 1\n",
     "PARKED: gate\nROUND: 1\nRESOURCE: x\n",
     "",
+    # 299: a hand-edited record with control characters in what it names.
+    "PARKED: gate\nROUND: 1\nRESOURCE: db\x1b[2J\x07\nHOLDER: \x9b31mh\x7f\n"
+    "SINCE: 2026-11-21T15:00:00Z\nRETRY: 2026-11-21T15:05:00Z\nDEADLINE: 2026-11-21T16:00:00Z\n"
+    "ATTEMPTS: 1\n",
 ]
+
+
+def test_a_park_s_control_characters_reach_no_reader() -> None:
+    """299: what a hand-edited `runs/parked.md` holds reaches `status` and the board on a
+    terminal, so neither reader keeps a C0 or C1 control character in its resource or holder."""
+    records = _load("factory_records_park_control", RECORDS_PY)
+    factory = _load("factory_park_control", FACTORY_PY)
+    for read in (records.read_park, factory.parking.read_park):
+        park = read(PARK_RECORDS[-1])
+        assert (park["resource"], park["holder"]) == ("db[2J", "31mh"), read.__module__
 
 
 @pytest.mark.parametrize("text", PARK_RECORDS)

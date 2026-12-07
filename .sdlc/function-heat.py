@@ -6,11 +6,11 @@
 
 Named in `.sdlc/config.toml` under `retro.indicators`, so only `sdlc.py retro` in this repo runs
 it: a host's cached copy of the plugin carries the file, but no host's config names it. For each
-top-level function in the four scripts below, it counts the commits since the last retrospective
-that rewrote some of its lines and gives its size, ranked by commits then size, and prints the top
-of each file as the retrospective's indicator rows, JSON Lines: two rows per function, its
-`commits` and its `lines`, each named `<path>::<function>`, which the report sets against the last
-retrospective's.
+top-level function in the scripts below (every factory module among them), it counts the commits
+since the last retrospective that rewrote some of its lines and gives its size, ranked by commits
+then size, and prints the top of each file as the retrospective's indicator rows, JSON Lines: two
+rows per function, its `commits` and its `lines`, each named `<path>::<function>`, which the
+report sets against the last retrospective's.
 
 "Since the last retrospective" is the newest `Retrospective YYYY-MM-DD` commit on the base
 branch's first-parent line, the boundary `sdlc.py retro` reads (`retrospectives()`); with none,
@@ -35,8 +35,14 @@ FILES = [
     "scripts/closing.py",
     "plugins/factory/scripts/factory.py",
     "plugins/factory/scripts/landing.py",
+    "plugins/factory/scripts/evidence.py",
+    "plugins/factory/scripts/parking.py",
+    "plugins/factory/scripts/run_state.py",
+    "plugins/factory/scripts/autopilot.py",
 ]
-TOP = 15
+# Each file's top, cut so every file's rows at their widest stay under the retrospective's
+# `EVIDENCE_LIMIT` (pinned by `tests/test_function_heat.py`).
+TOP = 12
 DEFAULT_BASE = "main"
 RETRO_RE = re.compile(r"^Retrospective (\d{4}-\d{2}-\d{2})$")
 # A `--line-porcelain` header: the commit, its line in that commit, and the line in the file.

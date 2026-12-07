@@ -3309,7 +3309,7 @@ def _gate_jobs_at(home: Path, trunk: str) -> int:
     return jobs
 
 
-# The minutes a park may last, as `factory.py`'s `_park()` takes `[park] deadline`: its default and
+# The minutes a park may last, as `parking.py`'s `_park()` takes `[park] deadline`: its default and
 # its bounds, pinned to it by `tests/test_hand_gate.py`.
 PARK_DEADLINE_DEFAULT = 60
 PARK_MINUTES = (1, 1440)
@@ -10792,6 +10792,12 @@ def update_line(running: str | None, data: dict) -> str | None:
     return f"sdlc {latest} is out ({named}): /sdlc:update"
 
 
+def _checked_now() -> str:
+    """The time a cache is written, as the update and CI caches' `checked` hold it: UTC, to the
+    second, with its offset, which `datetime.fromisoformat()` reads back."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+
 def _update_cache_path(root: Path) -> Path | None:
     where = _ledger_dir(root)
     return where / UPDATE_CACHE if where else None
@@ -10822,7 +10828,7 @@ def check_update(root: Path, home: Path, fresh: bool) -> dict:
     latest, why = latest_release(source)
     installs, installs_why = plugin_installs(home)
     data = {
-        "checked": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00"),
+        "checked": _checked_now(),
         "source": source,
         "latest": latest,
         "reason": why,
@@ -11008,8 +11014,7 @@ def _write_ci_cache(root: Path, branch: str, sha: str, reading: dict) -> None:
     path = _ci_cache_path(root)
     if path is None:
         return
-    checked = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
-    data = {"branch": branch, "sha": sha, "checked": checked, "reading": reading}
+    data = {"branch": branch, "sha": sha, "checked": _checked_now(), "reading": reading}
     with suppress(OSError):
         tmp = path.with_name(f"{CI_CACHE}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")

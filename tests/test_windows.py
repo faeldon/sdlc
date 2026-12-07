@@ -27,11 +27,15 @@ SCRIPTS = [
     REPO / "scripts" / "closing.py",
     REPO / "scripts" / "metrics.py",
     REPO / "scripts" / "indicators.py",
+    REPO / "scripts" / "board.py",
+    REPO / "scripts" / "factory_records.py",
     *sorted((REPO / "scripts" / "trackers").glob("*.py")),
     REPO / "plugins" / "factory" / "scripts" / "factory.py",
     REPO / "plugins" / "factory" / "scripts" / "landing.py",
     REPO / "plugins" / "factory" / "scripts" / "evidence.py",
     REPO / "plugins" / "factory" / "scripts" / "parking.py",
+    REPO / "plugins" / "factory" / "scripts" / "run_state.py",
+    REPO / "plugins" / "factory" / "scripts" / "autopilot.py",
     # This repo's own retro indicator, which the retrospective runs on Windows as anywhere.
     REPO / ".sdlc" / "function-heat.py",
     REPO / ".sdlc" / "comment-health.py",
@@ -333,9 +337,14 @@ def test_an_unencoded_read_in_a_portable_test_is_caught() -> None:
     ]
 
 
-def test_every_factory_module_is_a_windows_script() -> None:
-    """293 R13: the park's module is held to the Windows rules with the rest of the factory."""
-    assert REPO / "plugins" / "factory" / "scripts" / "parking.py" in SCRIPTS
+def test_every_script_is_a_windows_script() -> None:
+    """299: every Python script the plugin runs, core's and the factory's, is held to the Windows
+    rules, so a module split out later fails here until it is listed."""
+    found = {
+        *(REPO / "scripts").rglob("*.py"),
+        *(REPO / "plugins" / "factory" / "scripts").rglob("*.py"),
+    }
+    assert not found - set(SCRIPTS), sorted(p.name for p in found - set(SCRIPTS))
 
 
 def test_no_script_imports_a_one_platform_module_at_the_top() -> None:

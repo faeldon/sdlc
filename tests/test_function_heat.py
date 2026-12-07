@@ -117,7 +117,7 @@ def test_each_function_is_two_indicator_rows():
 
 def test_this_repos_rows_stay_under_the_evidence_limit():
     """177 R10: output cut at the limit would be read as text, not rows. Every function of the
-    four files at its widest numbers, cut to the top, is still under it."""
+    files at its widest numbers, cut to the top, is still under it."""
     by_file = {
         path: [
             {"name": name, "commits": 10**6, "lines": 10**6}
@@ -151,3 +151,12 @@ def test_it_reads_the_base_branch_and_writes_nothing(repo: Path):
 def test_a_file_missing_on_the_base_is_said_not_raised(repo: Path):
     result = heat.heat(repo, "main", ["gone.py"])
     assert result["gone.py"] == []
+
+
+def test_heat_reads_every_factory_module() -> None:
+    """299: every module split out of `factory.py` stays in the retrospective's heat indicator."""
+    found = {
+        p.relative_to(ROOT).as_posix()
+        for p in (ROOT / "plugins" / "factory" / "scripts").glob("*.py")
+    }
+    assert not found - set(heat.FILES), sorted(found - set(heat.FILES))

@@ -153,6 +153,8 @@ RETRY_RE = re.compile(r"^RETRY: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
 DEADLINE_RE = re.compile(r"^DEADLINE: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
 ATTEMPTS_RE = re.compile(r"^ATTEMPTS: (\d+)\s*$")
 NOTE_RE = re.compile(r"^- NOTE: (.+?)\s*$")
+# What `read_park()` drops from a park's resource and holder: every C0 and C1 control character.
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # A change held until what it waits on lands (291): `runs/held.md`, which only `factory.py hold`
 # writes, its ids on a `HELD:` line. Copies of `factory.py`'s, pinned (`tests/test_modules.py`).
 HELD = Path("runs") / "held.md"
@@ -243,7 +245,8 @@ def read_stop(folder: Path) -> dict | None:
 def read_park(text: str) -> dict | None:
     """`runs/parked.md`'s fields, or None when it doesn't open with `PARKED:` or lacks any key
     line: `step`, `round`, `resource`, `holder`, `since`, `retry`, `deadline` (stamps, as text),
-    `attempts` and its `notes`. A copy of `factory.py`'s `read_park()`, pinned to it."""
+    `attempts` and its `notes`, its resource and holder with every C0 and C1 control character
+    dropped (299). A copy of `parking.py`'s `read_park()`, pinned to it."""
     lines = text.splitlines()
     step = PARKED_RE.match(lines[0]) if lines else None
     if not step:
@@ -259,6 +262,8 @@ def read_park(text: str) -> dict | None:
     if not all(out.values()):
         return None
     out.update(step=step.group(1), round=int(out["round"]), attempts=int(out["attempts"]))
+    for key in ("resource", "holder"):
+        out[key] = CONTROL_RE.sub("", out[key])
     out["notes"] = [m.group(1) for m in map(NOTE_RE.match, lines) if m]
     return out
 
@@ -268,7 +273,7 @@ STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 def capped_park(park: dict, minutes: int) -> dict:
     """`park` with its deadline cut to `SINCE` plus `minutes`, the base branch's `[park]
-    deadline`, and its retry to that deadline (229). A copy of `factory.py`'s `capped_park()`,
+    deadline`, and its retry to that deadline (229). A copy of `parking.py`'s `capped_park()`,
     which takes the config the minutes come from, pinned to it."""
 
     def when(stamp: str) -> datetime:
@@ -432,19 +437,19 @@ def specifying(folder: Path) -> bool:
     (`runs/spec-draft.md`), an upgraded run's last reading named `spec` (`runs/step.md`), or the
     newest spec-writer session has no `runs/costs.jsonl` row yet, so it hasn't returned (a first
     draft records no step). A returned session whose draft is gone is none. Never raises."""
+
+    def text_of(path: Path) -> str:
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
     try:
         if (folder / SPEC_DRAFT).is_file():
             return True
-        path = folder / STEP
-        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-        if (read_step(text) or {}).get("step") == "spec":
+        if (read_step(text_of(folder / STEP)) or {}).get("step") == "spec":
             return True
-        path = folder / SPEC_SESSIONS
-        ids = path.read_text(encoding="utf-8", errors="replace").split() if path.is_file() else []
+        ids = text_of(folder / SPEC_SESSIONS).split()
         if not ids:
             return False
-        path = folder / COSTS
-        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        text = text_of(folder / COSTS)
     except OSError:
         return False
     return ids[-1] not in {row.get("session") for row in _json_rows(text)}
