@@ -3110,6 +3110,31 @@ def test_a_landing_mend_writes_into_its_landing_round(tmp_path, capsys, monkeypa
 
 
 @needs_uv
+def test_a_landing_mend_records_its_cause_beside_its_line(tmp_path, capsys, monkeypatch) -> None:
+    """290 R1, R2: a landing mend and a landing reask each write `runs/mend-causes`'s line, the
+    `runs/mended` line it explains and the stop's causes, read from the landing's own verdict
+    before the session runs; `runs/mended` keeps its shape."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    (folder / "reviews" / "land-1" / "behaviour.md").write_text(NO_EXIT, encoding="utf-8")
+    # The session runs nothing its reply cites: the mend answers a missing record, the reask a
+    # citation never run.
+    _replies(monkeypatch, NO_EXIT, ran="")
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0, out
+    causes, mended = folder / factory.MEND_CAUSES, folder / factory.MENDED
+    assert causes.read_text(encoding="utf-8") == "behaviour land-1 no-record\n"
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "reask", out
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 0, out
+    assert causes.read_text(encoding="utf-8").splitlines() == [
+        "behaviour land-1 no-record", "behaviour land-1 reask never-run"
+    ]  # fmt: skip
+    assert mended.read_text(encoding="utf-8") == "behaviour land-1\nbehaviour land-1 reask\n"
+
+
+@needs_uv
 def test_a_landing_mend_is_once_a_role_a_round(tmp_path, capsys, monkeypatch) -> None:
     """109 R3, R10: each role is mended once a landing round; a build round's mend and a
     landing's never use up each other's. An arbiter whose answers can't be read is resumed."""

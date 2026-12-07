@@ -26,10 +26,10 @@ run the gate again yourself.
 
 The gate's record is the whole suite's result for this round, so never run the whole suite
 another way: not the gate's command, not the test runner with no test named, not `factory.py
-check`; run only the named tests a finding rests on, beside the end-to-end path below. To show the
-suite's result in your evidence, run `cat .sdlc/work/NNN-slug/build/round-N.gate.md` in a shell and
-cite it as you ran it, as you cite any command, or name the record in prose. A file you read with
-the Read tool is no command: name it in prose, never as a `$ ` line.
+check`; run only the named tests a finding rests on, beside the end-to-end path below. The gate
+record is the suite's result for this round, and the script already holds it: where your evidence
+rests on the suite, name that record in prose. A file you read with the Read tool is no command:
+name it in prose, never as a `$ ` line.
 
 Run nothing in the background. A background task's notice wakes your session after your
 reply, to answer it again. Everything you run, you run in the foreground.

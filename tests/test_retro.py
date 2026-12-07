@@ -3311,6 +3311,31 @@ def test_autonomy_counts_tell_a_landing_mend_from_a_build_mend() -> None:
     assert plain["mends"] == {"build": 0, "landing": 0}
 
 
+def test_autonomy_counts_read_each_mend_cause() -> None:
+    """290 R5: each build and landing mend counts under every cause its `runs/mend-causes` line
+    names, `unknown` with none (a record from before), `other` for a token no cause is; a cause
+    line no mend line has, and a reask's, count nothing; `roles` counts the mends by role, a
+    renamed one as its name now."""
+    fr = sdlc.factory_records
+    before = {"decision.md": READY, "runs/mended": "builder 1\nverifier 1\ncode land-1\n"}
+    counts = fr.autonomy_counts(*_run(before))
+    assert counts["causes"] == {"unknown": 3}, counts
+    assert counts["roles"] == {"builder": 1, "arbiter": 1, "code": 1}, counts
+    mixed = {
+        "decision.md": READY,
+        "runs/mended": "builder 1\nbuilder 1 reask\nbehaviour land-1\napprover 2\n",
+        "runs/mend-causes": "builder 1 never-run,no-exit\nbuilder 1 reask red-run\n"
+        "behaviour land-1 read-cited\ncode 3 no-record\napprover 2 made-up,also-made-up\n",
+    }
+    counts = fr.autonomy_counts(*_run(mixed))
+    assert counts["mends"] == {"build": 2, "landing": 1}
+    assert counts["causes"] == {"never-run": 1, "no-exit": 1, "read-cited": 1, "other": 1}
+    assert counts["roles"] == {"builder": 1, "behaviour": 1, "approver": 1}
+    plain = fr.autonomy_counts(*_run({"decision.md": READY}))
+    assert (plain["causes"], plain["roles"]) == ({}, {})
+    assert fr.MEND_CAUSES.as_posix() == "runs/mend-causes" and "unknown" not in fr.MEND_CAUSE_NAMES
+
+
 # ---------------------------------------------------------------- where specs fail (240)
 
 SPEC_DRAFT = "# Spec\n\n## Requirements\n\nR1. One.\n\nR7. A paid eval run passes.\n"
@@ -3528,10 +3553,61 @@ def test_retro_autonomy_counts_auto_landed_from_the_change_commit(tmp_path: Path
     assert out["escalations"] == {"total": 2, "changes": 1, "per_change": 0.67, "n": 3}
     assert out["spurious_stops"] == {
         "build": 1, "landing": 1, "changes": 1, "per_change": 0.67, "n": 3,
+        "by_cause": {"unknown": 2}, "by_role": {"builder": 1, "code": 1},
     }  # fmt: skip
     assert out["asked"] == {"blocking": 1, "default": 2, "look": 2, "per_change": 1.67, "n": 3,
                             "missing_because": {"built by hand": 1}}  # fmt: skip
     assert out["looks"] == {"seen": 1, "checked": 1, "open": 1, "seen_share": 0.5, "n": 2}
+
+
+def test_retro_autonomy_names_stops_by_cause(tmp_path: Path) -> None:
+    """290 R6: `spurious_stops` sums each change's causes and roles over the window, commonest
+    first, ties in `MEND_CAUSE_NAMES` order and `unknown` last; its other figures are as before."""
+    root = _repo(tmp_path)
+    _factory(root, "001-keep-one-draft", {
+        "decision.md": READY, "runs/mended": "builder 1\nbehaviour land-1\n",
+        "runs/mend-causes": "builder 1 red-run,never-run\nbehaviour land-1 read-cited\n",
+    })  # fmt: skip
+    _factory(root, "002-draft-titles", {"decision.md": READY, "runs/mended": "builder 1\n",
+             "runs/mend-causes": "builder 1 red-run\n"})  # fmt: skip
+    _factory(root, "003-draft-dates", {"decision.md": READY, "runs/mended": "code 1\ncode 2\n"})
+    stops = _autonomy(root)["spurious_stops"]
+    assert (stops["build"], stops["landing"], stops["changes"], stops["n"]) == (4, 1, 3, 3)
+    assert list(stops["by_cause"].items()) == [
+        ("red-run", 2), ("read-cited", 1), ("never-run", 1), ("unknown", 2)
+    ]  # fmt: skip
+    assert list(stops["by_role"].items()) == [("builder", 2), ("code", 2), ("behaviour", 1)]
+
+
+def test_autonomy_text_names_stops_by_cause() -> None:
+    """290 R7: the spurious-stops line names the causes as `by_cause` orders them, saying a mend
+    with two causes counts under each, then the roles; with no mends it has neither clause."""
+    zero = {"total": 0, "changes": 0, "per_change": None, "n": 0}
+    stops = {"build": 3, "landing": 1, "changes": 2, "per_change": 2.0, "n": 2,
+             "by_cause": {"never-run": 2, "red-run": 2, "unknown": 3},
+             "by_role": {"builder": 3, "behaviour": 1}}  # fmt: skip
+    autonomy = {
+        "factory": 2, "by_hand": 0, "escalations": zero,
+        "asked": {"blocking": 0, "default": 0, "look": 0, "per_change": None, "n": 2},
+        "kept_default": {"kept": 0, "changed": 0, "rate": None, "n": 0, "confirmed": 0,
+                         "settled": 0},
+        "auto_landed": {"auto": 0, "person": 0, "autopilot": 0, "shipped": 2, "share": 0.0,
+                        "n": 2},
+        "spurious_stops": stops,
+        "looks": {"seen": 0, "checked": 0, "open": 0, "seen_share": None, "n": 0},
+    }  # fmt: skip
+    text = sdlc.retro._autonomy_text(autonomy, None)
+    [line] = [x for x in text.splitlines() if x.startswith("- Spurious stops:")]
+    assert line.endswith(
+        "(2 per change); by cause, a mend with two counted under each: never-run 2, red-run 2, "
+        "unknown 3; by role: builder 3, behaviour 1."
+    ), line
+    none = {**stops, "build": 0, "landing": 0, "changes": 0, "by_cause": {}, "by_role": {}}
+    text = sdlc.retro._autonomy_text({**autonomy, "spurious_stops": none}, None)
+    [line] = [x for x in text.splitlines() if x.startswith("- Spurious stops:")]
+    assert "by cause" not in line and "by role" not in line and line.endswith("change)."), line
+    old = {k: v for k, v in stops.items() if not k.startswith("by_")}
+    sdlc.retro._autonomy_text({**autonomy, "spurious_stops": old}, None)  # a report from before
 
 
 def test_retro_autonomy_rates_kept_defaults_without_the_landings_yes(tmp_path: Path) -> None:
@@ -5615,3 +5691,16 @@ def test_a_window_before_origins_reads_as_all_unknown(tmp_path: Path) -> None:
     assert _retro(root)["origins"] == {
         "host": [], "self": [], "unknown": ["001-a", "002-b"], "n": 2
     }  # fmt: skip
+
+
+def test_the_reference_names_stops_by_cause() -> None:
+    """290 R11: the reference's `autonomy` paragraph and the scorecard's spurious stops name the
+    cause record and the split it gives."""
+    reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    scorecard = (ROOT / "docs" / "RETRO-SCORECARD.md").read_text(encoding="utf-8")
+    stops = scorecard[scorecard.index("### Supporting: spurious stops") :]
+    stops = stops[: stops.index("\n### ")]
+    for name, text in (("REFERENCE.md", reference), ("RETRO-SCORECARD.md", stops)):
+        for said in ("mend-causes", "by_cause", "by_role"):
+            assert said in text, (name, said)
+    assert "`unknown`" in reference

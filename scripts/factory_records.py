@@ -56,6 +56,12 @@ RESTART_RE = re.compile(r"^RESTART: (decision-(\d+)\.md)\s*$")
 REVISION_RE = re.compile(r"^- \[x\] (R\d+) \(person, revise\): (.+?)\s*$")
 # The mends `agent` filed: `<role> <round>` for a build's, `<role> land-<n>` for a landing's.
 MENDED = Path("runs") / "mended"
+# Each mend's cause (290): its `MENDED` line, a space, then its causes `,`-joined.
+MEND_CAUSES = Path("runs") / "mend-causes"
+MEND_CAUSE_NAMES = (
+    "no-evidence", "no-record", "read-cited", "never-run", "no-exit", "red-run", "part-run",
+    "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers", "other",
+)  # fmt: skip
 BUILDER_SESSIONS = Path("runs") / "builder.sessions"
 SESSIONS = ".sessions"
 # A Tier 2's spec-writer: its sessions, one id a line, each added as it starts, and the draft it
@@ -863,9 +869,12 @@ def run_counts(show, listing) -> dict | None:
 def autonomy_counts(show, listing) -> dict | None:
     """How often the run needed the person, from what it left in the change's commit: the
     escalations (the current decision and each restart's archive, `ARCHIVE_RE`), each ledger line
-    by its mark, and the mends (`MENDED`), a build's apart from a landing's. A decision file whose
-    answer `opening()` can't read is listed in `unread` and never counted. None for a change built
-    by hand (no `decision.md`). Never raises."""
+    by its mark, and the mends (`MENDED`), a build's apart from a landing's; and those mends by
+    `causes`, each under every cause its `MEND_CAUSES` line names (`unknown` with none, as a record
+    from before has, `other` for a token no cause is), and by `roles` (`RENAMED` applied). A
+    reask counts in neither. A decision file whose answer `opening()` can't read is listed in
+    `unread` and never counted. None for a change built by hand (no `decision.md`). Never
+    raises."""
     decision = show(DECISION_FILE)
     if decision is None:
         return None
@@ -911,14 +920,31 @@ def autonomy_counts(show, listing) -> dict | None:
             mark = "open" if e.group(1) == " " else "seen" if answer == LOOK_SEEN else "checked"
             looks[mark] += 1
     mends = {"build": 0, "landing": 0}
+    said = {}
+    for line in (show(MEND_CAUSES.as_posix()) or "").splitlines():
+        head, _, names = line.rpartition(" ")
+        said[head] = names.split(",")
+    causes: dict[str, int] = {}
+    roles: dict[str, int] = {}
     for line in (show(MENDED.as_posix()) or "").splitlines():
         if re.fullmatch(r"\S+ \d+", line):
             mends["build"] += 1
         elif re.fullmatch(r"\S+ land-\d+", line):
             mends["landing"] += 1
+        else:
+            continue
+        role = line.split(" ", 1)[0]
+        role = RENAMED.get(role, role)
+        roles[role] = roles.get(role, 0) + 1
+        named = said.get(line)
+        found = ["unknown"] if named is None else [
+            c if c in MEND_CAUSE_NAMES else "other" for c in named
+        ]  # fmt: skip
+        for cause in dict.fromkeys(found):
+            causes[cause] = causes.get(cause, 0) + 1
     return {
         "escalations": escalations, "unread": unread, "blocking": blocking,
-        "defaults": defaults, "looks": looks, "mends": mends,
+        "defaults": defaults, "looks": looks, "mends": mends, "causes": causes, "roles": roles,
     }  # fmt: skip
 
 

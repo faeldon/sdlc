@@ -1505,7 +1505,11 @@ autopilot landed it while the person was away), or `shipped` (no line: shipped b
 `share`, auto over `n`; a ledger line autopilot answered (`→ decided by autopilot:`) is counted
 apart as `autopilot` in each of the ledger's counts, never as asked, kept or changed. `spurious_stops`: the mends, the one stop a run clears
 without the person, a build's (`build`) apart from a landing's (`landing`), the changes with any,
-and `per_change`. `looks`: `seen` (answered `seen`), `checked` (any other answer) and `open`, with
+and `per_change`; then `by_cause`, the mends by the cause the factory recorded for each in
+`runs/mend-causes` (a missing `## Evidence`, a citation never run, a file read with Read cited as
+run, verdict or decision lines, an arbiter's unread answers and the rest), a mend with two causes
+counted under each and a mend recorded before causes were (no line) as `unknown`, and `by_role`,
+the same mends by the role mended; each commonest first. `looks`: `seen` (answered `seen`), `checked` (any other answer) and `open`, with
 `seen_share`. `overturned` has no count: no record holds an approver's settled call the person
 overturned, and it is in `unmeasured`, as a factory stop that cleared with nothing changed is. The
 report's *Autonomy* section shows each, with its `n`.

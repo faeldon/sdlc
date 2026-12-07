@@ -2486,8 +2486,19 @@ def _flipped(exit: int, flip: bool) -> str | None:
     """What's wrong with a run that exited `exit`, `flip` when its citation expects non-zero
     (`_expected_run()`): None when it did what was expected."""
     if flip:
-        return None if exit else "its last run exited 0, where `!` expects a non-zero exit"
-    return f"its last run exited {exit}" if exit else None
+        return None if exit else f"{CITED_RED_RUN} 0, where `!` expects a non-zero exit"
+    return f"{CITED_RED_RUN} {exit}" if exit else None
+
+
+# The words each evidence problem is said in (`evidence_problems()`), which `mend_causes()` reads
+# back as its cause (290): each wording lives here once.
+EVIDENCE_NO_SECTION = f"has no `{EVIDENCE}` section"
+EVIDENCE_CITES_NOTHING = f"`{EVIDENCE}` cites no command"
+EVIDENCE_NO_RECORD = "evidence record"
+CITED_NEVER_RAN = "the session never ran it"
+CITED_NO_EXIT = "its last run has no exit"
+CITED_PART_RUN = "it ran only as part of"
+CITED_RED_RUN = "its last run exited"
 
 
 FILE_READERS = ("cat", "head", "tail")
@@ -2531,16 +2542,18 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     record = evidence_record(folder, reply)
     unchecked = "no command it cites can be checked"
     if (why := unrecorded(folder, reply)) is not None:
-        return [f"{where}: its session's evidence record wasn't written ({why}): {unchecked}"]
+        return [f"{where}: its session's {EVIDENCE_NO_RECORD} wasn't written ({why}): {unchecked}"]
     named = f", {record.relative_to(folder).as_posix()}" if record else ""
     if record is None or not record.is_file():
-        return [f"{where}: it has no evidence record{named}: {unchecked}"]
+        return [f"{where}: it has no {EVIDENCE_NO_RECORD}{named}: {unchecked}"]
     if not vouched(root, folder, record):
-        return [f"{where}: its evidence record{named}, isn't one the script wrote: {unchecked}"]
+        return [
+            f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: {unchecked}"
+        ]
     calls = read_evidence_record(record.read_text(encoding="utf-8"))
     cited = cited_commands(text)
     if cited is None:
-        return [f"{where} has no `{EVIDENCE}` section: each command your claims rest on, as "
+        return [f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
                 "`$ <command>`"]  # fmt: skip
     printed = {_command_key(line) for call in calls for line in call["output"].splitlines()}
     last = {_command_key(call["command"]): call for call in calls}
@@ -2556,15 +2569,15 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             call, known, piped = part
             whole = " ".join(call["command"].split())
             if call["exit"] is None:
-                problems.append(f"{where}: `{shown}`: its last run has no exit ({call['why']})")
+                problems.append(f"{where}: `{shown}`: {CITED_NO_EXIT} ({call['why']})")
             elif role in RUNS_THE_CHANGE:
                 continue
             elif known is None and piped:
-                problems.append(f"{where}: `{shown}`: it ran only as part of `{whole}`, whose "
+                problems.append(f"{where}: `{shown}`: {CITED_PART_RUN} `{whole}`, whose "
                                 "exit is its pipe's last stage's: run it unpiped, or after "
                                 "`set -o pipefail`")  # fmt: skip
             elif known is None:
-                problems.append(f"{where}: `{shown}`: it ran only as part of `{whole}`, whose "
+                problems.append(f"{where}: `{shown}`: {CITED_PART_RUN} `{whole}`, whose "
                                 "exit doesn't tell for it: run it on its own, or join it with "
                                 "`&&`")  # fmt: skip
             elif wrong := _flipped(known, flip):
@@ -2576,13 +2589,13 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
                      if k.removeprefix(NEGATED).split()[:1] == first]  # fmt: skip
             ran = f"; it ran {', '.join(f'`{k}`' for k in alike[:3])}" if alike else ""
             read = f"; {READ_NOT_RUN}" if _reads_a_file(command) else ""
-            problems.append(f"{where}: `{shown}`: the session never ran it{ran}{read}")
+            problems.append(f"{where}: `{shown}`: {CITED_NEVER_RAN}{ran}{read}")
         elif call["exit"] is None:
-            problems.append(f"{where}: `{shown}`: its last run has no exit ({call['why']})")
+            problems.append(f"{where}: `{shown}`: {CITED_NO_EXIT} ({call['why']})")
         elif role not in RUNS_THE_CHANGE and (wrong := _flipped(call["exit"], flip)):
             problems.append(f"{where}: `{shown}`: {wrong}")
     if not citing:
-        problems.append(f"{where}'s `{EVIDENCE}` cites no command (`$ <command>`)")
+        problems.append(f"{where}'s {EVIDENCE_CITES_NOTHING} (`$ <command>`)")
     return problems
 
 
@@ -5970,6 +5983,15 @@ RESUMES = ("fix", "rework", "decided", "direct", "mend", "resolve", "land-fix")
 # too, which the mends' readers skip.
 MENDED = Path("runs") / "mended"
 REASK = "reask"
+# Each mend's and reask's cause (290), its `runs/mended` line then the causes, `,`-joined in
+# `MEND_CAUSE_NAMES` order: `builder 2 never-run,no-exit`. Written by `agent` alone, just before
+# its `runs/mended` line, and read only by the retrospective (`factory_records.py`'s copy): no
+# step of the run reads it. `mend_causes()` names each cause from the stop's problems.
+MEND_CAUSES = Path("runs") / "mend-causes"
+MEND_CAUSE_NAMES = (
+    "no-evidence", "no-record", "read-cited", "never-run", "no-exit", "red-run", "part-run",
+    "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers", "other",
+)  # fmt: skip
 # The names a record from before the verifier became the arbiter holds, each read as the name it
 # has now: a role (`costs.jsonl`'s `role`, `runs/<role>.sessions`, `runs/mended`), a build step
 # (`STEP:`) or a landing step. It reads history, so it stays for good, and only readers apply it;
@@ -6972,6 +6994,43 @@ def _reask_prompt(
     return f"{head}{prompt_part('review', 'main', round=reviewed)} {told}", reply, False
 
 
+# Each problem's marker and the cause it is (290 R3), the first that a problem holds naming it, so
+# a more specific marker comes before one it holds (`READ_NOT_RUN` before `CITED_NEVER_RAN`).
+MEND_MARKERS = (
+    (NO_DECISION, "decision-lines"), (UNCARRIED, "uncarried-default"), (NO_REASON, "no-reason"),
+    ("holds no VERDICT", "verdict-lines"), (EVIDENCE_NO_SECTION, "no-evidence"),
+    (EVIDENCE_CITES_NOTHING, "no-evidence"), (EVIDENCE_NO_RECORD, "no-record"),
+    (READ_NOT_RUN, "read-cited"), (CITED_NEVER_RAN, "never-run"), (CITED_NO_EXIT, "no-exit"),
+    (CITED_PART_RUN, "part-run"), (CITED_RED_RUN, "red-run"),
+)  # fmt: skip
+
+
+def mend_causes(role: str, problems: list[str]) -> list[str]:
+    """The causes of a mend or reask of `role` answering `problems` (290 R3): each problem's
+    `MEND_MARKERS` cause, every arbiter problem `arbiter-answers`, one of no known shape `other`,
+    and `other` alone when no problem names the reply. Each cause once, in `MEND_CAUSE_NAMES`
+    order. Pure: `agent` records it in `runs/mend-causes`, which nothing in the run reads."""
+    found = {
+        "arbiter-answers"
+        if role == "arbiter"
+        else next((cause for marker, cause in MEND_MARKERS if marker in p), "other")
+        for p in problems
+    } or {"other"}
+    return [c for c in MEND_CAUSE_NAMES if c in found]
+
+
+def mend_problems(
+    root: Path, folder: Path, cfg: dict, state: dict, task: str, target: Path
+) -> list[str]:
+    """The problems a mend or reask of the reply at `target` answers: those of the verdict state
+    its prompt is built from (`state`, the build loop's; `land_verdict()`'s for a landing) that
+    start with its path, the rule `evidence_mend()` keeps (290 R3)."""
+    if task in LAND_TASKS:
+        state = landing.land_verdict(root, folder, cfg, land_round(folder))
+    where = target.relative_to(folder).as_posix()
+    return [p for p in state["problems"] if p.startswith(where)]
+
+
 def evidence_mend(problems: list[str], where: str) -> str:
     """The evidence mend's prompt for the reply at `where`, naming every problem found in it
     (those starting with its path), joined by `; `, and no other reply's."""
@@ -7288,6 +7347,10 @@ def cmd_agent(
     if isinstance(planned, str):
         return emit({"refusals": [planned]}, 1)
     prompt, target, append = planned
+    # A mend's causes are the stop it answers, read before its session changes the reply (290).
+    mending = task in ("mend", "land-mend", REASK, "land-reask")
+    if mending:
+        causes = mend_causes(role, mend_problems(root, folder, cfg, state, task, target))
     # Under autopilot alone, the spec-writer, builder and approver are asked to name a contract
     # they'd break or relax (R20), which holds the change.
     if task in CONTRACT_TASKS and autopilot_running(root):
@@ -7419,10 +7482,12 @@ def cmd_agent(
     # record that can't be written is noted in `runs/unrecorded`, and the reply stops (280).
     if role in EVIDENCE_ROLES and evidence_record(folder, target) is not None:
         out["evidence"] = _record_evidence(root, folder, target, session, task, calls)
-    if task in ("mend", "land-mend", REASK, "land-reask"):
+    if mending:
         landed = task in LAND_TASKS
         rnd = f"land-{land_round(folder)}" if landed else mend_round(state, role)
         kind = f" {REASK}" if task in (REASK, "land-reask") else ""
+        with (folder / MEND_CAUSES).open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"{role} {rnd}{kind} {','.join(causes)}\n")
         with (folder / MENDED).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}{kind}\n")
     # The reply is filed for the person to read, and the run stops on the edit (276).

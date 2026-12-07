@@ -277,8 +277,10 @@ Quality bought with slowness shows up as lead time rising. See Speed.
 - **What:** stops that turned out to need nothing (a misread record, a false stop like
   2026-11-18-95), and looks per change.
 - **Why:** every false stop teaches the person to stop reading stops.
-- **Where:** `runs/stopped.md`, looks in `decisions.md`, `runs/mended`.
-- **Status:** captured: `autonomy.spurious_stops`, at build and at landing, per change, and
+- **Where:** `runs/stopped.md`, looks in `decisions.md`, `runs/mended`, and each mend's cause in
+  `runs/mend-causes`.
+- **Status:** captured: `autonomy.spurious_stops`, at build and at landing, per change, by cause
+  (`by_cause`, `unknown` for a mend from before the causes were kept) and by role (`by_role`), and
   `autonomy.looks`.
 
 ### Supporting: the person's experience

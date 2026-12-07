@@ -529,6 +529,8 @@ RECORD_NAMES = {
     # 287: a seed's private folder, for the board's seed cards.
     "SEEDS", "SEED_ENTRY", "SEED_OPENED", "ENTRY_RE", "DRAFT_TITLE_RE", "ENTRY_TITLE_RE",
     "seed_entries", "seed_draft", "seed_drafts",
+    # 290: each mend's cause, for the retrospective.
+    "MEND_CAUSES", "MEND_CAUSE_NAMES",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -833,7 +835,7 @@ def test_every_shared_name_is_the_factorys() -> None:
         if not name.startswith("__") and _comparable(getattr(records, name))
     }
     assert {"LEDGER_RE", "STOPPED", "LAND_STEPS", "NO_DECISION", "REVIEWERS", "RENAMED",
-            "TAIL_RE"} <= shared, shared  # fmt: skip
+            "TAIL_RE", "MEND_CAUSES", "MEND_CAUSE_NAMES"} <= shared, shared  # fmt: skip
     assert _shape(re.compile("a")) != _shape(re.compile("a", re.I)), "flags count"
     drift = sorted(
         name for name in shared if _shape(getattr(records, name)) != _shape(getattr(factory, name))

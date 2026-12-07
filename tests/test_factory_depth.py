@@ -280,7 +280,7 @@ EXEMPTIONS = ("owes no `exit:`", "owe no `exit:`", "unless it is a read", "needs
 def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
     """215, 244 R12: no prompt, the mend's included, says a read may leave its `exit:` off; since
     244 every agent whose reply ends with `## Evidence` cites each command exactly as it ran it,
-    the script reading its exit from the session, and the gate record is cited like any command."""
+    the script reading its exit from the session, and the gate record is named in prose (290)."""
     prompts = sorted((FACTORY / "agents").glob("*.md")) + [FACTORY / "prompts" / "mend.md"]
     owing = []
     for path in prompts:
@@ -292,7 +292,11 @@ def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
             assert "exactly as you ran it" in text, path.name
     assert owing == ["builder.md", "resolver.md", "reviewer-behaviour.md"], owing
     behaviour = " ".join((FACTORY / "agents" / "reviewer-behaviour.md").read_text("utf-8").split())
-    assert "round-N.gate.md` in a shell and cite it as you ran it" in behaviour
+    # 290 R9: the gate record is named in prose alone, never a `cat` to cite (2026-12-07-5).
+    assert "cat .sdlc/work" not in behaviour
+    after = behaviour[behaviour.index("gate.md") :]
+    assert "in a shell" not in after.split("A file you read")[0], after
+    assert "cite it as you ran it" not in behaviour
     mend = (FACTORY / "prompts" / "mend.md").read_text(encoding="utf-8")
     assert "exactly as you ran it" in mend
 

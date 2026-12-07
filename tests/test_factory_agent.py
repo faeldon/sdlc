@@ -1711,3 +1711,150 @@ def test_reviewers_arbiter_and_approver_are_told_the_directions(tmp_path, capsys
     assert factory.record_directed(root, folder, 1, ["R2"])
     prompt = prompt_for("approve", None, "DECISION: READY\n")
     assert told in prompt and f"R2: {later}" in prompt
+
+
+# ---------------------------------------------------------------- a mend's cause (290)
+
+
+def _cited(folder: Path, rel: str, cited: str, calls: list[dict]) -> Path:
+    """The reply at `rel` citing `cited` under `## Evidence`, with a vouched record of `calls`."""
+    reply = folder / rel
+    reply.parent.mkdir(parents=True, exist_ok=True)
+    text = "VERDICT: PASS\n\nIt ran.\n" if rel.startswith("reviews/") else "Built it.\n"
+    reply.write_text(f"{text}\n## Evidence\n\n$ {cited}\n", encoding="utf-8")
+    factory.write_evidence_record(folder.parents[2], folder, reply, "s-test", "build", calls)
+    return reply
+
+
+def _call(command: str, exit: int | None = 0) -> dict:
+    return {"command": command, "exit": exit, "why": None if exit is not None else "backgrounded",
+            "output": ""}  # fmt: skip
+
+
+def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
+    """The role and the problems a stop of `cause` is, each made by the function that makes it."""
+    root = folder.parents[2]
+    report, check = "build/round-1.md", "reviews/round-1/behaviour.md"
+
+    def judged(rel: str, role: str) -> list[str]:
+        return factory.evidence_problems(root, folder, folder / rel, role)
+
+    if cause == "no-evidence":
+        reply = _cited(folder, report, "true", [])
+        reply.write_text("Built it.\n", encoding="utf-8")
+        return "builder", judged(report, "builder")
+    if cause == "no-record":
+        (folder / "build").mkdir(parents=True, exist_ok=True)
+        (folder / report).write_text("Built it.\n" + EVIDENCE, encoding="utf-8")
+        return "builder", judged(report, "builder")
+    if cause == "read-cited":
+        # R4: the gate record read with Read, then cited as the brief once asked (2026-12-07-5).
+        gate = f"cat .sdlc/work/{NAME}/build/round-1.gate.md"
+        _cited(folder, check, gate, [_call("uv run pytest -q tests/test_a.py")])
+        return "behaviour", judged(check, "behaviour")
+    if cause == "never-run":
+        _cited(folder, report, "uv run pytest -q tests/test_a.py", [_call("./check.sh")])
+        return "builder", judged(report, "builder")
+    if cause == "no-exit":
+        _cited(folder, report, "./check.sh", [_call("./check.sh", None)])
+        return "builder", judged(report, "builder")
+    if cause == "red-run":
+        _cited(folder, report, "./check.sh", [_call("./check.sh", 1)])
+        return "builder", judged(report, "builder")
+    if cause == "part-run":
+        _cited(folder, report, "./check.sh", [_call("./check.sh | tail -3")])
+        return "builder", judged(report, "builder")
+    if cause == "verdict-lines":
+        return "code", [factory._no_verdict(1, "code")]
+    if cause == "decision-lines":
+        (folder / "decision.md").write_text("So:\n\nDECISION: ESCALATE\nDECISION: READY\n", "utf-8")
+        return "approver", [factory.read_decision(folder)[1]]
+    if cause == "uncarried-default":
+        return "approver", [factory.run_state.uncarried_text("D1", "no CONFIRM line names it")]
+    if cause == "no-reason":
+        (folder / "decision.md").write_text("DECISION: ESCALATE\n\nIt's hard.\n", "utf-8")
+        return "approver", factory.run_state.unreasoned(folder, [], "ESCALATE")
+    assert cause == "arbiter-answers", cause
+    path = folder / "reviews" / "round-1" / "verified.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("- **KEPT:** code: C1: code fix 1\n", encoding="utf-8")
+    reviews = {"code": {"verdict": "CHANGES", "changes": ["code fix 1"]}}
+    return "arbiter", factory.read_verified(path, 1, reviews)[1]
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("cause", [c for c in factory.MEND_CAUSE_NAMES if c != "other"])
+def test_each_mend_cause_comes_from_its_own_stop(tmp_path, cause) -> None:
+    """290 R3, R4: each problem a mend answers, made by the real function that makes it, is named
+    by its own cause; a citation of a file read with Read is `read-cited`, never `never-run`."""
+    folder = _change(tmp_path) / ".sdlc" / "work" / NAME
+    role, problems = _stop(folder, cause)
+    assert problems and all(problems), (cause, problems)
+    assert factory.mend_causes(role, problems) == [cause], problems
+
+
+@pytest.mark.portable
+def test_a_mend_cause_of_no_known_shape_is_other() -> None:
+    """290 R3: a problem of no known shape is `other`, and so is a mend no problem names; the
+    causes come once each, in `MEND_CAUSE_NAMES` order."""
+    assert factory.mend_causes("builder", ["build/round-1.md: something new"]) == ["other"]
+    assert factory.mend_causes("builder", []) == ["other"]
+    assert factory.mend_causes("arbiter", []) == ["other"]
+    exit_ = "build/round-1.md: `a`: its last run has no exit (x)"
+    never = "build/round-1.md: `b`: the session never ran it"
+    assert factory.mend_causes("builder", [exit_, never, exit_]) == ["never-run", "no-exit"]
+
+
+@pytest.mark.portable
+def test_a_mend_records_its_cause_beside_its_line(tmp_path, capsys, monkeypatch) -> None:
+    """290 R1, R2: a mend and a reask each append their `runs/mended` line and, just before it,
+    that line with the stop's causes to `runs/mend-causes`; `runs/mended` holds no cause, and a
+    failed session writes neither."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _report(root, 1, "Built it. The gate passed.\n")
+    (folder / "runs").mkdir()
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    causes, mended = folder / factory.MEND_CAUSES, folder / factory.MENDED
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (1, [], "the session failed", None))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
+    assert code == 1 and not causes.exists() and not mended.exists(), out
+    # The mended reply cites a command its session never ran: the reask's cause, not the mend's.
+    again = "Built it.\n\n## Evidence\n\n$ ./check.sh\n"
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [again], None, None, []))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
+    assert code == 0, out
+    assert causes.read_text(encoding="utf-8") == "builder 1 no-record\n"
+    assert mended.read_text(encoding="utf-8") == "builder 1\n"
+    assert _verdicts(root, capsys)["way"] == "reask"
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "builder", None)
+    assert code == 0, out
+    assert causes.read_text(encoding="utf-8").splitlines() == [
+        "builder 1 no-record", "builder 1 reask never-run"
+    ]  # fmt: skip
+    assert mended.read_text(encoding="utf-8") == "builder 1\nbuilder 1 reask\n"
+    assert not set(factory.MEND_CAUSE_NAMES) & set(mended.read_text(encoding="utf-8").split())
+
+
+@pytest.mark.portable
+def test_mend_causes_decide_nothing(tmp_path, capsys) -> None:
+    """290 R10: `runs/mend-causes`, garbled or not, changes no reading of the run, and only
+    `agent`'s writer names it."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _report(root, 1, "Built it. The gate passed.\n")
+    (folder / "runs").mkdir()
+    (folder / factory.MENDED).write_text("code 1\n", encoding="utf-8")
+    before = (_verdicts(root, capsys), factory.mended(folder), factory.reasked(folder))
+    assert before[0]["way"] == "mend", before[0]
+    (folder / factory.MEND_CAUSES).write_text("builder 1\nbuilder 1 reask x\n\0 ,,\n", "utf-8")
+    after = (_verdicts(root, capsys), factory.mended(folder), factory.reasked(folder))
+    assert after == before
+    named = re.compile(r"\bMEND_CAUSES\b")
+    source = FACTORY_PY.read_text(encoding="utf-8")
+    assert len(named.findall(source)) == 2, "its definition and agent's writer"
+    writer = source[source.index("def cmd_agent(") :]
+    assert named.search(writer[: writer.index("\ndef ")]), "the writer is agent's"
+    for path in FACTORY_PY.parent.glob("*.py"):
+        if path != FACTORY_PY:
+            assert not named.search(path.read_text(encoding="utf-8")), path.name

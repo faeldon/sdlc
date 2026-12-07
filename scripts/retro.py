@@ -994,6 +994,18 @@ def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
     }
 
 
+def _stop_order(counts: Counter, names: tuple[str, ...] = ()) -> dict:
+    """`counts` as a dict, commonest first (290 R6): ties in `names`' order, then by name, and
+    `unknown`, a mend recorded before its cause was, last whatever its count."""
+    rank = {name: i for i, name in enumerate(names)}
+
+    def key(item: tuple[str, int]) -> tuple:
+        name, count = item
+        return name == "unknown", -count, rank.get(name, len(rank)), name
+
+    return dict(sorted(counts.items(), key=key))
+
+
 def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     """How often the window's factory changes needed the person, from the records each run left
     in its change's commit (`factory_records.autonomy_counts()`), and a problem for each decision
@@ -1023,6 +1035,10 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     looked = get("looks", "seen") + get("looks", "checked")
     by = Counter(((rec.get("landed") or {}).get("by") or "shipped") for rec, _ in found)
     mends = get("mends", "build") + get("mends", "landing")
+    causes, roles = Counter(), Counter()
+    for _, c in found:
+        causes.update(c.get("causes") or {})
+        roles.update(c.get("roles") or {})
     return {
         "factory": n,
         "by_hand": len(changes) - n,
@@ -1065,6 +1081,9 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
             "changes": sum(1 for _, c in found if any(c["mends"].values())),
             "per_change": _share(mends, n),
             "n": n,
+            # Each mend under every cause its record names (290): `unknown` before it was kept.
+            "by_cause": _stop_order(causes, sdlc.factory_records.MEND_CAUSE_NAMES),
+            "by_role": _stop_order(roles),
         },
         "looks": {
             "seen": get("looks", "seen"),
@@ -2287,7 +2306,8 @@ def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
         f"- Auto-landed: {auto['auto']} of {auto['n']} (share {_num(auto['share'])}); by the "
         f"person {auto['person']}, by autopilot {auto['autopilot']}, shipped {auto['shipped']}.",
         f"- Spurious stops: build {stops['build']}, landing {stops['landing']}, in "
-        f"{stops['changes']} of {stops['n']} changes ({_num(stops['per_change'])} per change).",
+        f"{stops['changes']} of {stops['n']} changes ({_num(stops['per_change'])} per change)"
+        f"{_stops_by(stops)}.",
         f"- Looks: seen {looks['seen']}, checked {looks['checked']}, open {looks['open']} (seen "
         f"share {_num(looks['seen_share'])}, over {looks['n']}).",
     ]
@@ -2299,6 +2319,21 @@ def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
         )
         lines.append(f"- Extra stops by kind, over {extra['recorded']} recorded changes: {kinds}.")
     return head + "\n\n" + "\n".join(lines)
+
+
+def _stops_by(stops: dict) -> str:
+    """The spurious-stops line's causes and roles, as `by_cause` and `by_role` order them (290 R7);
+    empty with no mend, or for a report from before they were counted."""
+    if not stops.get("by_cause") or not stops["build"] + stops["landing"]:
+        return ""
+
+    def listed(counts: dict) -> str:
+        return ", ".join(f"{k} {v}" for k, v in counts.items())
+
+    return (
+        f"; by cause, a mend with two counted under each: {listed(stops['by_cause'])}; by role: "
+        f"{listed(stops.get('by_role') or {})}"
+    )
 
 
 def _cost_text(cost: dict | None) -> str:
