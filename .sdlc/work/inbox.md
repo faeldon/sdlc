@@ -404,12 +404,6 @@ Raised by the retrospective of 2026-11-22.
 Theme: refactor
 Raised by the retrospective of 2026-11-22.
 
-## [2026-11-22-45] [idea] Move autopilot, park and readiness code out of factory.py
-
-`factory.py` grew from 6,039 to 7,381 lines in one window, and 16 of the last 30 changes touched it. 216 (autopilot) was reopened by five later changes (218, 220, 222, 228, 231), and two of its important findings were the same fault: a child process started without an explicit `env=` (F1 in `_claude`, F9 in `_run_check`). Move the autopilot, park and readiness code into a module loaded by path, as `autopilot.py` and `landing.py` already are, behind one helper that starts every child process with an explicit env.
-Theme: refactor
-Raised by the retrospective of 2026-11-22.
-
 ## [2026-11-22-46] [idea] Split sdlc.py where it grew back
 
 `sdlc.py` grew from 9,884 to 11,322 lines this window, undoing most of the last split, and it changed together with `docs/REFERENCE.md` in 15 of its 16 changes. Find the jobs it took on this window (among them the update check, CI on the base branch and upstream bugs) and move each that stands alone into a module loaded by path, as `closing.py` and `retro.py` are.
@@ -748,3 +742,21 @@ Origin: host
 Theme: factory
 Severity: low
 Paths: plugins/factory/skills/build/SKILL.md
+
+## [2026-12-07-23] [idea] Point core's park-copy docstrings and comment at parking.py
+
+Left undone by 293-park-module-and-child-env, carried forward when it landed: Core's prose still names `factory.py` as the home of the park's code: `factory_records.py`'s `read_park()` and `capped_park()` docstrings ("a copy of `factory.py`'s"), and the comment above `sdlc.py`'s `_park_deadline_at()`. The pins compare against `parking.py`'s code now. The spec forbids editing `factory_records.py`'s copies, so the wording is left for a change of its own.
+See .sdlc/work/293-park-module-and-child-env/notes.md in its commit.
+Raised 2026-12-07.
+
+## [2026-12-07-24] [idea] Cover run_state.py and autopilot.py in the Windows script tests
+
+Left undone by 293-park-module-and-child-env, carried forward when it landed: `tests/test_windows.py`'s `SCRIPTS` lists `parking.py`, `evidence.py`, `factory.py` and `landing.py`, but not `run_state.py` or `autopilot.py`, so the Windows rules don't cover those two. Adding them is outside R13.
+See .sdlc/work/293-park-module-and-child-env/notes.md in its commit.
+Raised 2026-12-07.
+
+## [2026-12-07-25] [idea] Correct AGENTS.md's list of where the factory runs host commands
+
+Left undone by 293-park-module-and-child-env, carried forward when it landed: pre-existing: [context] AGENTS.md:317: it says `gate` and `check` (through `_run_check()`) are the only places the factory runs a host's command, apart from `open-seed`'s setup. `shots` also runs the host's `[ui] serve` and `[ui] shoot` (`_serve()`, `shots()`). This was true before this diff. The diff's new `plugins/factory/README.md` paragraph lists both correctly.
+See .sdlc/work/293-park-module-and-child-env/notes.md in its commit.
+Raised 2026-12-07.
