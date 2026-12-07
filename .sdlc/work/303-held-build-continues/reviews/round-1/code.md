@@ -1,0 +1,24 @@
+VERDICT: CHANGES
+
+- CHANGE: [correctness] plugins/factory/scripts/factory.py:2287: `release_state()` calls any current wait missing from `HELD:` "new", including an overlap the yes already showed. In a mixed wait (302), `held_question()` puts only the holding change (288) on `hold.on` and tells the person the train absorbs the other overlap (290). Once 288 closes while 290 is still open, `start` offers a typed-only hold on 290, so the release is refused with "a new wait the yes didn't weigh: 290…". That is false, and the approved run never starts on its own. Fix: have the approving `hold` record the overlaps shown at the yes (for example a vouched `SEEN:` line from `waits_on()`), and leave those out of `new`, while a wait that appeared later still blocks (D3). Add a test that holds a mixed wait, closes the holding change only, and expects `starts` true.
+- CHANGE: [correctness] plugins/factory/scripts/factory.py:5604: `hold_wait()` reads `intent.md` before it checks `record is None`. If the held change is dropped and closed while the supervisor waits, its folder and worktree are gone, and `read_text` raises a traceback. R7 says it returns when the record is gone or won't read. The `_start_out()` call after the loop would also run git from the removed directory. Fix: break on `record is None` before reading the intent, treat an `OSError` reading it the same way, and when the folder is gone emit `released: null` (or a refusal) without calling `_start_out()`. Extend `test_hold_wait_returns_when_the_last_wait_closes`, which only unlinks `held.md`, to remove the whole folder during a pause.
+- DECISION: [default] (supersedes D1) The digest hashes the base branch's `factory.toml`, but the question is worded from the checkout's `reviewers`, `rounds` and `light`. `start` runs before `fresh`, so on a worktree behind a base change to those keys the person approves a question naming one run, and the release starts another with a matching digest. Assuming the digest stays on the base branch, and the approving answer is offered only when the checkout's run fields equal the base's (otherwise the plain hold only).
+  - OPTION: base digest, approving hold only when checkout and base agree — what was shown is what is approved; a change whose factory config differs gets no auto-start
+  - OPTION: keep D1 as built — simplest; the approved question can name a different run from the one that starts
+  - OPTION: word the held question and preview from the base branch's fields — always offers the approval; a change's own `reviewers` or `rounds` edit is no longer what the question shows
+  - WHY: R2 says the digest covers what the question and preview name, and the intent says the run approved must be the run that starts
+- DECISION: [default] When a released hold stops and asks (new wait, changed config) and the person answers no, the record still approves. If the cause later clears (the new overlap lands, the config is reverted), the next `/sdlc-factory:build` starts with no question. Assuming this stays as built.
+  - OPTION: leave the record approving — nothing more to write; an earlier yes can outlive a later no
+  - OPTION: spend or void the approval whenever a stop leads to a question — the later answer always wins; needs one more `hold` form or write
+  - WHY: the spec spends the yes only on `--release`, and the person still has to type the build command
+
+## Notes
+
+- NIT: plugins/factory/skills/build/SKILL.md:491: the `hold <NNN> --wait` instruction names `run_in_background` but no `timeout`. A background command defaults to 600000 ms, so the wait is stopped after 10 minutes, not "nearly two hours"; say to pass `timeout: 7200000` {robustness S med}
+- NIT: plugins/factory/scripts/factory.py:2280: once a dropped change is also closed, its worktree is gone and `dep_states()` reads `unknown`, so `why` says "names no open or closed change" rather than "was dropped, not landed". It still stops {robustness S low}
+- NIT: plugins/factory/scripts/factory.py:5700: `HELD:` takes every `depends_on:` id, including a dropped or unknown one that `start` only warned about at the yes. `release_state()` then refuses that hold for good {robustness S low}
+- NIT: scripts/sdlc.py:5937: with nothing left open, `held_step()` says the run starts "with no question" even when a wait was dropped or the base config changed, where the build will in fact ask. R9 words it this way {docs S low}
+
+**Done well:** the approval is vouched in the records ledger before it is written, a pre-303 two-line record can never read as an approval, and one `release_state()` serves `start`, `hold --release`, `hold --wait` and the landing.
+
+**Ran:** `uv run --group dev pytest -q tests/test_factory.py -k "mixed_wait or released_hold_starts or release_is_spent"` (11 passed). I did not run the gate; its record shows attempt 2 PASS. Both CHANGE findings come from reading the code, and I wrote no reproducing test.

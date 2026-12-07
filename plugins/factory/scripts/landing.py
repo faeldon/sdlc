@@ -2011,6 +2011,13 @@ def cmd_land_close(root: Path, ident: str) -> int:
             _train_followed(main, state, tip)
             return factory.emit({"change": folder.name, "state": "moved", "register_only": True,
                                  "moves": state["moves"]})  # fmt: skip
+    if closed is not None and (not code or closed.get("done")):
+        # Each hold this close released (303 R8): reported, never started, here.
+        try:
+            closed["released"] = released_by(main, folder.name)
+        except Exception as e:  # noqa: BLE001 - the change has landed: a report never fails it
+            closed["released"] = []
+            closed["released_problem"] = f"couldn't read the holds it released: {e}"
     if code and not (closed or {}).get("done") and folder.is_dir():
         plain = (closed or {}).get("refusals") or [
             f"sdlc.py close failed: run /sdlc:close {ident} by hand to see why"
@@ -2018,6 +2025,36 @@ def cmd_land_close(root: Path, ident: str) -> int:
         factory._record_land(root, folder, "stop", plain)
         _amend_record(root, folder)
     return factory.emit(closed or {"refusals": [said.strip()[-500:]]}, code)
+
+
+def released_by(root: Path, closed: str) -> list[dict]:
+    """The holds closing change `closed` released (303 R8), for `land --close`: each open change,
+    by name, whose `runs/held.md` names `closed` and has no id still waiting (`dep_states()`),
+    as `change` and `approves` (None for a plain or spent hold), and, for an approving one,
+    `starts` and `why` from `release_state()` on `start`'s reading of it (`_start_out()`).
+    Reads only, and starts nothing: the supervisor waiting on the hold, or the person, starts it."""
+    base = factory._base(root)
+    found = []
+    for name, t in sorted(factory._change_trees(root).items()):
+        folder = t["tree"] / factory.work_rel(t["tree"]) / name
+        record = factory.held_record(folder)
+        if base is None or t["stage"] == "dropped" or record is None:
+            continue
+        if not any(factory.names_change(closed, i) for i in record["on"]):
+            continue
+        states = factory.dep_states(root, base, record["on"], name)
+        if any(s == "waits" for _, s, _ in states):
+            continue
+        approves = factory.held_approves(folder)
+        item: dict = {"change": name, "approves": approves}
+        if approves:
+            ident = factory.DIR_RE.match(name).group(1)
+            start, _ = factory._start_out(t["tree"], ident, "build")
+            state = None if start["refusals"] else factory.release_state(t["tree"], folder, start)
+            item["starts"] = bool(state and state["starts"])
+            item["why"] = state["why"] if state else start["refusals"]
+        found.append(item)
+    return found
 
 
 def _behind(root: Path) -> int:
@@ -3237,11 +3274,15 @@ def _clearance_now(main: Path, reading: dict) -> dict:
     return checks_clearance(tree, tree / factory.work_rel(tree) / name, state["changes"][name])
 
 
-def _run_end(main: Path, reading: dict, undos: list[dict], stopped: dict | None = None) -> int:
+def _run_end(
+    main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
+    released: list[dict] | None = None,
+) -> int:  # fmt: skip
     """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`,
     `register_moves`, `gates`,
     `ungated`, `ejected` with each one's `reason` and `cause`), the undo of each ejection it
-    made, and `done` or `stopped`. A stop that names a change is recorded in its
+    made, `released`, each hold its closes released (303 R8), as `land --close` gave them, and
+    `done` or `stopped`. A stop that names a change is recorded in its
     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
     recorded its own."""
     state = factory.read_train(main)
@@ -3257,7 +3298,7 @@ def _run_end(main: Path, reading: dict, undos: list[dict], stopped: dict | None 
     else:
         keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
         summary = {k: reading.get(k) for k in keys}
-    out = {**summary, "undos": undos}
+    out = {**summary, "undos": undos, "released": released or []}
     if stopped is None:
         return factory.emit({**out, "done": True})
     record = stopped.pop("record", False)
@@ -3309,12 +3350,17 @@ def _run_loop(main: Path) -> int:
     if cancel is not None:
         cancel.unlink(missing_ok=True)  # one no loop read: the loop it was for is gone
     undos: list[dict] = []
+    released: dict[str, dict] = {}
     reading: dict = {}
     last = None
+
+    def end(stopped: dict | None = None) -> int:
+        return _run_end(main, reading, undos, stopped, list(released.values()))
+
     while True:
         if cancel is not None and cancel.is_file():
             cancel.unlink(missing_ok=True)
-            return _run_end(main, reading, undos, {
+            return end({
                 "next": "cancel", "change": None, "cause": None,
                 "reason": "cancelled by train --cancel, after the step in flight",
                 "way_on": f"{RERUN} to go on, or {PUT_BACK}",
@@ -3322,18 +3368,18 @@ def _run_loop(main: Path) -> int:
         code, found, said = _run_one(main, ["train"], main)
         if found is None or code or found.get("refusals"):
             why = "; ".join((found or {}).get("refusals") or []) or said.strip()[-300:]
-            return _run_end(main, reading, undos, {
+            return end({
                 "next": "train", "change": None, "cause": None,
                 "reason": why or f"train exited {code}", "way_on": f"run train, then {RERUN}",
             })  # fmt: skip
         reading = found
         nxt, name = reading.get("next"), reading.get("change")
         if nxt == "done":
-            return _run_end(main, reading, undos)
+            return end()
         path = train_path(main)
         key = (nxt, name, path.read_bytes() if path and path.is_file() else None)
         if key == last:
-            return _run_end(main, reading, undos, {
+            return end({
                 "next": nxt, "change": name, "cause": reading.get("cause"), "record": True,
                 "reason": f"train named {nxt} for {name} twice in a row with nothing changed: "
                           "the step didn't take",
@@ -3343,12 +3389,14 @@ def _run_loop(main: Path) -> int:
         print(f"train: {nxt} {name or ''}".rstrip(), file=sys.stderr, flush=True)
         groups, stopped = _run_plan(main, reading)
         if stopped is not None:
-            return _run_end(main, reading, undos, stopped)
+            return end(stopped)
         for group in groups:
             for result in _run_retried(main, group):
                 out = result["out"] or {}
+                if result["argv"][-1] == "--close":
+                    released |= {r["change"]: r for r in out.get("released") or []}
                 if result["argv"][-1] == "--close" and out.get("push_failed"):
-                    return _run_end(main, reading, undos, {
+                    return end({
                         "next": nxt, "change": name, "cause": None,
                         "reason": f"{name} landed, but its push was refused",
                         "way_on": out["push_failed"],
@@ -3360,13 +3408,13 @@ def _run_loop(main: Path) -> int:
                     why = out.get("problem") or "; ".join(out.get("refusals") or [])
                     why = why or result["said"].strip()[-300:] or f"exit {result['code']}"
                     if _met_lock(result):
-                        return _run_end(main, reading, undos, {
+                        return end({
                             "next": nxt, "change": name, "cause": None,
                             "reason": f"another git process held git's lock (index.lock) through "
                                       f"{LOCK_TRIES} tries: {why}",
                             "way_on": f"{RERUN} once the other git process is done",
                         })  # fmt: skip
-                    return _run_end(main, reading, undos, {
+                    return end({
                         "next": nxt, "change": name, "cause": None, "reason": why,
                         "way_on": f"fix what it says in {name}'s worktree, then {RERUN}; or "
                                   f"{PUT_BACK}",

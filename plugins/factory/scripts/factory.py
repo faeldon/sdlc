@@ -627,9 +627,10 @@ def _all_checkouts(root: Path) -> list[Path]:
     ]
 
 
-def load_config(root: Path) -> tuple[dict, list[str]]:
+def load_config(root: Path, text: str | None = None) -> tuple[dict, list[str]]:
     """`.sdlc/factory.toml` over the defaults, and what was wrong with it. A bad key is a warning,
-    never quietly ignored: a reviewer spelled `secruity` would otherwise never run."""
+    never quietly ignored: a reviewer spelled `secruity` would otherwise never run. With `text`,
+    that is the file's text, read in place of this checkout's (`_run_fields()`)."""
     light = DEFAULTS["light"]
     cfg = {
         "reviewers": list(DEFAULTS["reviewers"]),
@@ -656,10 +657,12 @@ def load_config(root: Path) -> tuple[dict, list[str]]:
     cfg["models"], models_warnings = _models(base_models)
     warnings += models_warnings
     path = root / CONFIG_FILE
-    if not path.is_file():
-        return cfg, warnings
+    if text is None:
+        if not path.is_file():
+            return cfg, warnings
+        text = path.read_text(encoding="utf-8")
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         return cfg, [*warnings, f"{CONFIG_FILE} won't parse: {e}"]
     warnings += [f"unknown key {key}" for key in data if key not in DEFAULTS]
@@ -1482,6 +1485,38 @@ def _docs_round_can(start: dict) -> bool:
     return start["light"]["rounds"] < start["rounds"]
 
 
+# The fields of a run a build's yes approves, as its question and preview name them (303 R2): with
+# the base branch's `[commands] check` and `[review] sensitive`, `run_digest()` hashes them.
+RUN_KEYS = ("tier", "reviewers", "rounds", "light", "models_at", "max_runs", "mode", "ui")
+
+
+def run_digest(start: dict, check: str | None, sensitive: list[str]) -> str:
+    """The SHA-256 of the run a yes approves (303 R2): a canonical JSON, keys sorted, of
+    `start`'s `RUN_KEYS`, the gate `check` and the `sensitive` list. Any other field of `start`
+    (the change, its head) changes nothing."""
+    row = {k: start.get(k) for k in RUN_KEYS} | {"check": check, "sensitive": list(sensitive)}
+    canon = json.dumps(row, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+def _run_fields(root: Path, tier: int | None) -> dict:
+    """The run's `RUN_KEYS` for a change of `tier`, from the base branch's `factory.toml` alone,
+    so a change and the seed it opened as read the same run, and a run approved before a fresh
+    reads the base branch's config as a run started after it would."""
+    base = _base(root)
+    text = (_git(root, "show", f"{base}:{CONFIG_FILE.as_posix()}") if base else None) or ""
+    cfg, _ = load_config(root, text=text)
+    return {
+        "tier": tier, "reviewers": cfg["reviewers"], "rounds": cfg["rounds"],
+        "light": {**cfg["light"], "reviewers": light_reviewers(cfg, tier)},
+        "models_at": {
+            level: {role: model_for(role, cfg, tier, level) for role in ROLES}
+            for level in ("light", "full")
+        },
+        "max_runs": max_runs(cfg), "mode": cfg["mode"], "ui": cfg["ui"],
+    }  # fmt: skip
+
+
 def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
     """The build gate's question, worded here so the skill never words its own, from `start`'s
     output and the base branch's `[commands] check` and `[review] sensitive`: the restart form for
@@ -1594,28 +1629,39 @@ def wait_lines(waits: list[dict] | None) -> list[str]:
 
 
 def held_question(
-    question: str, waits: list[dict], who: str, seed: bool, spec_on_release: bool = False
-) -> tuple[str, dict]:
+    question: str, waits: list[dict], who: str, seed: bool, spec_on_release: bool = False,
+    run: str | None = None,
+) -> tuple[str, dict]:  # fmt: skip
     """`question` with the hold, and the `hold` its yes runs: `on`, the numbers it waits on, in
-    order; `answer`, `yes, hold until <on> land`; `typed`, each answer the dialog leaves out,
-    still taken when typed; and `first`, whether the hold is the first answer.
+    order; `answer`, `yes, build once <on> land` (`yes, draft the spec once <on> land` with
+    `spec_on_release`), the hold that approves the run (303 R1); `plain`, `hold until <on> land,
+    then ask me`, the hold that approves nothing and asks again; `typed`, each answer the dialog
+    leaves out, still taken when typed, `plain` last; `first`, whether the hold is the first
+    answer; `approves`, `build` or `spec`; and `run`, the digest of the run it approves
+    (`run_digest()`), which `hold --run` checks.
 
     With any wait that holds (302 R6, `depends_on` or the same code), the hold is first (291 R3),
     on the holding waits alone: the question opens by naming each, worded by `wait_text()`, saying
-    the hold sets `depends_on:` and starts no agent (and, for a seed, still opens the change),
-    names any other wait as an overlap the landing train absorbs, then asks `question` as it was,
-    its answers after the hold's and `yes` first, cut to four. With `spec_on_release` (a Tier 2
-    seed with no spec draft, 294 R9) the hold opens the change with no spec, and its answers are
-    the hold's, `draft the spec now`, `edit the intent` and `change the tier`, with no plain
-    `yes`. With none that holds (302 R9), `first` is false: the question names each overlap, says
-    the train absorbs it and that `answer`, typed, holds instead, then asks `question` with its
-    answers as they were, `yes` first, and `answer` only on `typed`."""
+    the hold sets `depends_on:` and, once they have all closed, starts this run (or only the
+    spec-writer, whose draft is still asked) with no second question, stopping to ask instead when
+    `fresh` can't bring it up to date, the base branch's factory config or gate changed, or a wait
+    was dropped (and, for a seed, that it still opens the change); it names any other wait as an
+    overlap the landing train absorbs, then asks `question` as it was, its answers after the
+    hold's and `yes` first, cut to four. With `spec_on_release` (a Tier 2 seed with no spec draft,
+    294 R9) the hold opens the change with no spec, and its answers are the hold's, `draft the
+    spec now`, `edit the intent` and `change the tier`, with no plain `yes`. With none that holds
+    (302 R9), `first` is false: the question names each overlap, says the train absorbs it and
+    that `answer`, typed, holds instead, then asks `question` with its answers as they were, `yes`
+    first, and `answer` only on `typed`."""
     body, _, answers = question.rpartition(" (")
     holding = [w for w in waits if w.get("hold", True)] or (waits if spec_on_release else [])
     first = bool(holding)
     held_on = holding or waits
     on = [DIR_RE.match(w["change"]).group(1) for w in held_on]
-    answer = f"yes, hold until {_listed(on)} land"
+    approves = "spec" if spec_on_release else "build"
+    verb = "draft the spec" if spec_on_release else "build"
+    answer = f"yes, {verb} once {_listed(on)} land"
+    plain_hold = f"hold until {_listed(on)} land, then ask me"
     plain = answers.rstrip(")").split(" / ")
     if spec_on_release:
         shown = [answer, "draft the spec now", "edit the intent", "change the tier"]
@@ -1635,13 +1681,25 @@ def held_question(
         )
     else:
         opens = ""
-    sets = f"the hold {opens}sets {_listed(on)} on its depends_on: and starts no agent."
+    what = (
+        "only the spec-writer, whose draft is still shown and asked,"
+        if spec_on_release
+        else "this run"
+    )
+    sets = (
+        f"the hold {opens}sets {_listed(on)} on its depends_on:; once they have all closed, this "
+        f"answer starts {what} with no second question; it stops and asks instead if fresh can't "
+        "bring the change up to date, if the base branch's factory config or gate has changed, "
+        "or if a change it waits on was dropped."
+    )
+    hold = {"on": on, "answer": answer, "plain": plain_hold, "first": first,
+            "approves": approves, "run": run}  # fmt: skip
     if not first:
         clause = (
             f"{who} overlaps {items}, not yet closed, but not in the same code: the landing train "
             f"absorbs that. Typed, `{answer}` holds it instead: {sets}"
         )
-        hold = {"on": on, "answer": answer, "typed": [*shown[4:], answer], "first": False}
+        hold["typed"] = [*shown[4:], answer, plain_hold]
         return f"{clause} {body} ({' / '.join(shown[:4])})", hold
     clause = f"{who} waits on {items}, not yet closed: {sets}"
     if rest := [w for w in waits if w not in holding]:
@@ -1649,7 +1707,7 @@ def held_question(
         clause += (
             f" It also overlaps {others}, not in the same code: the landing train absorbs that."
         )
-    hold = {"on": on, "answer": answer, "typed": shown[4:], "first": True}
+    hold["typed"] = [*shown[4:], plain_hold]
     return f"{clause} Or {body[:1].lower()}{body[1:]} ({' / '.join(shown[:4])})", hold
 
 
@@ -1751,6 +1809,20 @@ def spec_question(root: Path, change: str) -> str:
 # holds a copy, pinned.
 HELD = Path("runs") / "held.md"
 HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
+# An approving hold (303): what its yes approves, the digest of the run it approved
+# (`run_digest()`), and when `hold --release` spent it. `factory_records.py` copies the first and
+# the last, pinned.
+SINCE_RE = re.compile(r"^SINCE: (\S+)\s*$")
+APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
+RUN_RE = re.compile(r"^RUN: ([0-9a-f]{64})\s*$")
+RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
+# The other open changes the yes saw as overlaps the train absorbs (302 R9): a release never reads
+# them as a new wait.
+SEEN_RE = re.compile(r"^SEEN: (.+?)\s*$")
+# How often `hold --wait` reads what the hold waits on, and the most it waits in one call (under
+# the two hours a background command may run): past it, it prints the reading, still waiting.
+HOLD_POLL = 30
+HOLD_WAIT = 6600
 # Where a hold may start: a change no builder has started.
 HOLDS = {(1, "plan"), (2, "plan"), (2, "design")}
 DEP_ID_RE = re.compile(r"[^\s\[\],'\"]+")
@@ -1770,6 +1842,40 @@ def held(folder: Path) -> list[str] | None:
         if m := HELD_RE.match(line):
             return [i.strip() for i in m.group(1).split(",") if i.strip()]
     return None
+
+
+def held_record(folder: Path) -> dict | None:
+    """`runs/held.md` read whole (303): `on`, the ids it waits on; `since`; `approves`, `build`,
+    `spec` or None for a plain hold; `run`, the approved run's digest; `seen`, the ids of the
+    overlaps the yes saw beside them (`SEEN:`, empty without one); `released`, the stamp
+    `hold --release` wrote, or None; and `text`. None without a record with a `HELD:` line."""
+    try:
+        text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    on = held(folder)
+    if on is None:
+        return None
+    found: dict = {"on": on, "text": text}
+    for key, regex in (("since", SINCE_RE), ("approves", APPROVES_RE), ("run", RUN_RE),
+                       ("released", RELEASED_RE)):  # fmt: skip
+        found[key] = next((m.group(1) for m in map(regex.match, text.splitlines()) if m), None)
+    seen = next((m.group(1) for m in map(SEEN_RE.match, text.splitlines()) if m), "")
+    found["seen"] = [i.strip() for i in seen.split(",") if i.strip()]
+    return found
+
+
+def held_approves(folder: Path) -> str | None:
+    """What an unspent hold approves (303 R9): `build` or `spec`, from its `APPROVES:` line, or
+    None for a plain hold, one with no `HELD:` line, or one `hold --release` spent."""
+    try:
+        text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if not any(HELD_RE.match(x) for x in lines) or any(RELEASED_RE.match(x) for x in lines):
+        return None
+    return next((m.group(1) for m in map(APPROVES_RE.match, lines) if m), None)
 
 
 def depends_ids(text: str) -> list[str]:
@@ -2148,8 +2254,84 @@ def waits_on(
     return waits, warnings
 
 
+def release_state(root: Path, folder: Path, start: dict) -> dict | None:
+    """Whether an approving hold starts its run now (303 R5), from `runs/held.md` and `start`'s
+    reading of the change (`_start_out()`): `approves`, `on`, `since`, `starts` and `why`, each
+    condition that failed in words. `starts` only when the record is vouched, unspent (no
+    `RELEASED:`), every id it waits on reads `closed`, no change the yes didn't see waits (`start`
+    offers no hold on a change missing from `HELD:` and `SEEN:`), the run as it stands has the
+    approved digest, and the change is still where a hold may stand, with no restart, upgrade or
+    reask. None for no record, or a plain one."""
+    record = held_record(folder)
+    if record is None or record["approves"] is None:
+        return None
+    why = []
+    if not vouched(root, folder, folder / HELD):
+        why.append(f"{HELD.as_posix()} isn't one the script wrote: the records ledger doesn't "
+                   "vouch for it")  # fmt: skip
+    if record["released"]:
+        why.append(f"its yes was spent: released {record['released']}")
+    base = start.get("base") or _base(root)
+    waiting = []
+    for each, state, _ in dep_states(root, base, record["on"], folder.name) if base else []:
+        if state == "waits":
+            waiting.append(each)
+        elif state == "dropped":
+            why.append(f"{each} was dropped, not landed")
+        elif state == "unknown":
+            why.append(f"{each} names no open or closed change")
+        elif state == "self":
+            why.append(f"{each} names {folder.name} itself")
+    if waiting:
+        why.append(f"still waits on {_listed(waiting)}")
+    weighed = [*record["on"], *record["seen"]]
+    new = [w for w in start.get("waits_on") or []
+           if not any(names_change(w["change"], i) for i in weighed)]  # fmt: skip
+    if new and start.get("hold"):
+        why.append("a new wait the yes didn't weigh: " + _listed(
+            [f"{w['change']} ({wait_text(w)})" for w in new]))  # fmt: skip
+    tier, stage = start.get("tier"), start.get("stage")
+    if base is None or run_digest(_run_fields(root, tier), _base_check(root, base),
+                                  _sensitive(root, base)) != record["run"]:  # fmt: skip
+        why.append(
+            "the run the yes approved is not the run that would start now: the base branch's "
+            "factory config or gate changed"
+        )
+    if (tier, stage) not in HOLDS:
+        why.append(f"{folder.name} is tier {tier} at stage: {stage}, past where a hold stands")
+    if start.get("restart") or start.get("upgraded") or start.get(REASK):
+        why.append(f"{folder.name} has a restart, an upgrade or a reask under way")
+    return {"approves": record["approves"], "on": record["on"], "since": record["since"],
+            "starts": not why, "why": why}  # fmt: skip
+
+
 def cmd_start(root: Path, ident: str, purpose: str) -> int:
-    """Whether a factory step may start on this change now, and what it will run with."""
+    """Whether a factory step may start on this change now, and what it will run with
+    (`_start_out()`); with none refused, what the change closes, recorded in the ledger. An
+    approving hold that doesn't start (`released.starts` false) leads to the question, so its yes
+    is spent first (`spend_hold()`, 303 D5), its stamp `released.voided`: whatever the person
+    answers now is the answer, and a cause that clears later starts nothing. Never under
+    autopilot, which asks nothing."""
+    out, folder = _start_out(root, ident, purpose)
+    released = out.get("released")
+    if released and not released["starts"] and not out["refusals"] and not autopilot_running(root):
+        # A stop that asks spends the yes (303 D5): the answer to the question it asks wins.
+        try:
+            released["voided"] = spend_hold(root, folder)
+        except OSError as e:
+            out["refusals"].append(f"couldn't spend the hold's yes before asking again: {e}")
+    if not out["refusals"]:
+        # What the change closes, fixed before any agent can edit its intent (219).
+        try:
+            record_closes(root, folder)
+        except OSError as e:
+            out["refusals"].append(f"couldn't record the intent's closes: in the ledger: {e}")
+    return emit(out, 1 if out["refusals"] else 0)
+
+
+def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]:
+    """`start`'s reading, and the change folder, writing nothing: `hold --release`, `hold --wait`
+    and the landing's `released_by()` read a change as `start` would."""
     cfg, warnings = load_config(root)
     out: dict = {"change": None, "folder": None, "for": purpose, "tier": None, "stage": None}
     out.update(head=_git(root, "rev-parse", "--short", "HEAD"), **cfg, max_runs=max_runs(cfg))
@@ -2157,7 +2339,7 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
     folder, refusal = find_change(root, ident)
     if refusal:
         out["refusals"].append(refusal)
-        return emit(out, 1)
+        return out, None
     meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
     stage = meta.get("stage") or None
@@ -2202,7 +2384,7 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
     building = purpose == "build" and stage == "build" and not out["refusals"]
     if building and (reask := start_reask(root, ident)):
         out[REASK] = reask
-    out["waits_on"], out["hold"] = [], None
+    out["waits_on"], out["hold"], out["released"] = [], None, None
     if purpose == "build" and not out["refusals"]:
         base = out["base"]
         check = _base_check(root, base)
@@ -2212,19 +2394,17 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
         fresh = (tier, stage) in HOLDS and not (out.get("restart") or out["upgraded"])
         out["question"] = build_question(out, check, _sensitive(root, base))
         if out["waits_on"] and fresh and not out.get(REASK):
+            run = run_digest(_run_fields(root, tier), check, _sensitive(root, base))
             out["question"], out["hold"] = held_question(
-                out["question"], out["waits_on"], folder.name, seed=False
+                out["question"], out["waits_on"], folder.name, seed=False, run=run
             )
         waits = out["waits_on"] if out["hold"] else None
         spec = _upgraded_spec(root, folder) if out["upgraded"] else None
         out["preview"] = build_preview(out, check, spec, _sensitive(root, base), waits=waits)
-    if not out["refusals"]:
-        # What the change closes, fixed before any agent can edit its intent (219).
-        try:
-            record_closes(root, folder)
-        except OSError as e:
-            out["refusals"].append(f"couldn't record the intent's closes: in the ledger: {e}")
-    return emit(out, 1 if out["refusals"] else 0)
+        # An approving hold, read only where a hold may stand; a spent one approves nothing.
+        if (tier, stage) in HOLDS and held_approves(folder):
+            out["released"] = release_state(root, folder, out)
+    return out, folder
 
 
 @command(
@@ -5430,15 +5610,112 @@ def set_depends(text: str, ids: list[str]) -> str:
     return "".join([*lines[:end], value + eol, *lines[end:]])
 
 
-def cmd_hold(root: Path, ident: str, on: str) -> int:
+def spend_hold(root: Path, folder: Path) -> str:
+    """Spend the approving hold in `folder`: `RELEASED: <UTC stamp>` added to `runs/held.md`,
+    vouched before it is written, so the record approves nothing again; the stamp. Raises OSError,
+    writing nothing, when the ledger can't vouch for it. `hold --release` spends it on its run,
+    and `start` on the question a stop asks (303 D5)."""
+    text = held_record(folder)["text"]
+    stamp = _stamp_of(_clock())
+    text = (text if text.endswith("\n") else text + "\n") + f"RELEASED: {stamp}\n"
+    path = folder / HELD
+    _vouch(root, folder, path, text)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return stamp
+
+
+def hold_release(root: Path, ident: str) -> int:
+    """`hold --release` (303 R6): spend an approving hold on the one run it approved, adding
+    `RELEASED: <UTC stamp>`, vouched before it is written, only when `release_state()` says it
+    starts; refused otherwise, writing nothing, naming each `why`."""
+    start, folder = _start_out(root, ident, "build")
+    if start["refusals"]:
+        return emit({"change": start["change"], "refusals": start["refusals"]}, 1)
+    out: dict = {"change": folder.name}
+    state = release_state(root, folder, start)
+    if state is None:
+        why = f"{HELD.as_posix()} approves no run: a plain hold asks again at start"
+        return emit({**out, "refusals": [why]}, 1)
+    if not state["starts"]:
+        return emit({**out, "released": state, "refusals": state["why"]}, 1)
+    try:
+        stamp = spend_hold(root, folder)
+    except OSError as e:
+        why = f"couldn't vouch for {HELD.as_posix()}, so wrote nothing: {e}"
+        return emit({**out, "refusals": [why]}, 1)
+    return emit({**out, "approves": state["approves"], "on": state["on"], "released": stamp})
+
+
+def _pause(seconds: float) -> None:
+    """Sleep `seconds`: `hold --wait`'s one pause, which the tests stand in for."""
+    time.sleep(max(0.0, seconds))
+
+
+def hold_wait(root: Path, ident: str) -> int:
+    """`hold --wait` (303 R7): read `dep_states()` for the record's ids every `HOLD_POLL` seconds
+    until none reads `waits`, the record is gone or won't read, the change's `(tier, stage)` has
+    left `HOLDS` (or its intent is gone), or `HOLD_WAIT` seconds have passed; then print
+    `start`'s `released`, the reading the build skill acts on, or `released: null` when the
+    change's folder is gone (dropped and closed while it waited). Writes nothing."""
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    bound = time.monotonic() + HOLD_WAIT
+    base = _base(root)
+    while base is not None:
+        record = held_record(folder)
+        if record is None:
+            break
+        try:
+            meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            break
+        tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
+        if (tier, meta.get("stage")) not in HOLDS:
+            break
+        if not any(s == "waits" for _, s, _ in dep_states(root, base, record["on"], folder.name)):
+            break
+        if time.monotonic() >= bound:
+            break
+        _pause(HOLD_POLL)
+    out = {"change": folder.name, "released": None}
+    if not (folder / "intent.md").is_file():
+        return emit(out)
+    start, _ = _start_out(root, ident, "build")
+    out["released"] = start.get("released")
+    if start["refusals"]:
+        return emit({**out, "refusals": start["refusals"]}, 1)
+    return emit(out)
+
+
+def cmd_hold(
+    root: Path, ident: str, on: str | None, approves: str | None = None, run: str | None = None,
+    release: bool = False, wait: bool = False,
+) -> int:  # fmt: skip
     """Hold change `ident` until the changes `on` names land (291 R6), after the person's yes:
     its `depends_on:` set to the union of its ids and `on`'s, ascending, by `set_depends()`, and
     `runs/held.md` written with them and a UTC stamp, unless it already says them. No agent, no
     host command, no git write, no stage moved. Refused, writing nothing (R7), under a live
     autopilot run, for no such change, outside a fresh start (`HOLDS`), for no id, an id naming
-    the change itself, or one `start` wouldn't wait on now (`dep_states()`)."""
+    the change itself, or one `start` wouldn't wait on now (`dep_states()`).
+
+    With `approves` (303 R3), the hold's answer approved the run `start` showed: the record adds
+    `APPROVES:` (`build`, or `spec` for a Tier 2 at `stage: plan`, whose spec-writer alone it
+    starts) and `RUN:`, `run`, which must be `run_digest()` of the run as it stands, and `SEEN:`,
+    the other open changes it overlaps (`waits_on()`, each wait's `hold` false) that the question
+    named as the train's to absorb, and the records ledger vouches for it before it is written
+    (`_vouch()`). Refused, writing nothing, for a `run` that isn't, `approves` without `run` or
+    `run` without `approves`, and an approval off its stage. `release` (R6) spends an approving
+    hold whose `release_state()` says it starts, adding `RELEASED:`, vouched, and refuses
+    otherwise, naming why; `wait` (R7) waits it out (`hold_wait()`). Every form is refused under
+    autopilot (R12)."""
     if autopilot_running(root):
         return emit({"refusals": ["a hold is the person's answer: never under autopilot"]}, 1)
+    if release or wait:
+        if on or approves or run or (release and wait):
+            why = "--release and --wait each stand alone: no --on, --approves or --run"
+            return emit({"refusals": [why]}, 1)
+        return hold_wait(root, ident) if wait else hold_release(root, ident)
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -5446,12 +5723,27 @@ def cmd_hold(root: Path, ident: str, on: str) -> int:
     text = intent.read_text(encoding="utf-8")
     meta = frontmatter(text)
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
+    stage = meta.get("stage")
     out: dict = {"change": folder.name, "refusals": []}
-    if (tier, meta.get("stage")) not in HOLDS:
+    if (tier, stage) not in HOLDS:
         allowed = " or ".join(f"tier {t} at stage: {s}" for t, s in sorted(HOLDS))
         out["refusals"].append(
             f"a hold is for {allowed}, before any builder; {folder.name} is tier {tier} at "
-            f"stage: {meta.get('stage')}"
+            f"stage: {stage}"
+        )
+    if bool(approves) != bool(run):
+        out["refusals"].append(
+            "--approves and --run go together: the run start showed, and what its yes approves"
+        )
+    elif approves == "spec" and (tier, stage) != (2, "plan"):
+        out["refusals"].append(
+            f"--approves spec is for a Tier 2 at stage: plan, whose spec is drafted once the hold "
+            f"is released; {folder.name} is tier {tier} at stage: {stage}"
+        )
+    elif approves == "build" and (tier, stage) == (2, "plan"):
+        out["refusals"].append(
+            f"--approves build needs the spec written first: {folder.name} is a Tier 2 at "
+            "stage: plan (write-spec, then stage design, then hold)"
         )
     ids = DEP_ID_RE.findall(on or "")
     base = _base(root)
@@ -5460,6 +5752,10 @@ def cmd_hold(root: Path, ident: str, on: str) -> int:
     elif base is None:
         out["refusals"].append("no base branch: set [git] base in .sdlc/config.toml")
     if out["refusals"]:
+        return emit(out, 1)
+    if run and run != run_digest(_run_fields(root, tier), _base_check(root, base),
+                                 _sensitive(root, base)):  # fmt: skip
+        out["refusals"].append(f"the run changed since it was shown: run start {ident} again")
         return emit(out, 1)
     waited = []
     for each, state, name in dep_states(root, base, ids, folder.name):
@@ -5481,26 +5777,54 @@ def cmd_hold(root: Path, ident: str, on: str) -> int:
         merged.setdefault(_id_key(each), each)
     ids = [merged[k] for k in sorted(merged)]
     held_text = set_depends(text, ids)
+    record = folder / HELD
+    seen = []
+    if approves:
+        # The overlaps the yes saw beside what it holds on, which the train absorbs (302 R9):
+        # only a wait whose `hold` is false, so a same-code change opened while the question
+        # was open, which it couldn't name as the train's, is never read as seen.
+        shown, _ = waits_on(root, base, depends_ids(text), folder.name, change_texts(folder))
+        seen = [DIR_RE.match(w["change"]).group(1) for w in shown if not w["hold"]
+                and not any(names_change(w["change"], i) for i in ids)]  # fmt: skip
+    now = held_record(folder)
+    want = (ids, approves, run, seen, None)
+    body = None
+    if now is None or (
+        now["on"], now["approves"], now["run"], now["seen"], now["released"]
+    ) != want:  # fmt: skip
+        body = f"HELD: {', '.join(ids)}\nSINCE: {_stamp_of(_clock())}\n"
+        if approves:
+            body += f"APPROVES: {approves}\nRUN: {run}\n"
+            body += f"SEEN: {', '.join(seen)}\n" if seen else ""
+            try:
+                _vouch(root, folder, record, body)
+            except OSError as e:
+                why = f"couldn't vouch for {HELD.as_posix()}, so wrote nothing: {e}"
+                return emit({**out, "refusals": [why]}, 1)
     if held_text != text:
         intent.write_text(held_text, encoding="utf-8", newline="\n")
-    record = folder / HELD
-    if held(folder) != ids:
+    if body is not None:
         record.parent.mkdir(parents=True, exist_ok=True)
-        stamp = _stamp_of(_clock())
-        record.write_text(f"HELD: {', '.join(ids)}\nSINCE: {stamp}\n", encoding="utf-8",
-                          newline="\n")  # fmt: skip
-    out.update(depends_on=ids, held=record.relative_to(root).as_posix())
+        record.write_text(body, encoding="utf-8", newline="\n")
+    out.update(depends_on=ids, held=record.relative_to(root).as_posix(), approves=approves)
     return emit(out)
 
 
 @command(
     "hold",
-    "hold a change until what it waits on lands: its depends_on:, and no agent",
+    "hold a change until what it waits on lands: its depends_on:, and no agent until then",
     arg("id"),
-    arg("--on", required=True, help="the changes it waits on, by number: 288,290"),
-)
+    arg("--on", help="the changes it waits on, by number: 288,290"),
+    arg("--approves", choices=("build", "spec"),
+        help="the hold's answer approved this run: it starts once what it waits on lands"),
+    arg("--run", help="the digest of the run start showed (its hold.run)"),
+    arg("--release", action="store_true",
+        help="spend an approving hold on its run, once nothing waits and nothing changed"),
+    arg("--wait", action="store_true",
+        help="wait until nothing the hold waits on is open, then print start's released"),
+)  # fmt: skip
 def cli_hold(root: Path, args) -> int:
-    return cmd_hold(root, args.id, args.on)
+    return cmd_hold(root, args.id, args.on, args.approves, args.run, args.release, args.wait)
 
 
 # `sdlc.py`'s scaffold rule, copied (never imported) and pinned by `tests/test_factory_agent.py`:
@@ -8912,9 +9236,10 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     out["waits_on"] = waits
     out["warnings"] += warned
     if out["waits_on"]:
+        run = run_digest(_run_fields(main, tier), check, _sensitive(main, base))
         out["question"], out["hold"] = held_question(
             out["question"], out["waits_on"], f"NNN-{out['slug']}", seed=True,
-            spec_on_release=hold_only,
+            spec_on_release=hold_only, run=run,
         )  # fmt: skip
     out["preview"] = seed_preview(text, spec, out, check, setup=setup, waits=waits or None)
     shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if spec else None,

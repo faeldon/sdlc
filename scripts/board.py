@@ -489,6 +489,8 @@ def _entry(
         if rec["stage"] in ("plan", "design")
         else None
     )  # fmt: skip
+    # What an approving hold approves (303), so its next step names the approved run.
+    entry["held_approves"] = sdlc.factory_records.held_approves(folder) if entry["held"] else None
     entry["problems"] = problems
     entry["spec_filled"] = "spec.md" in entry["artifacts"] and "spec.md" not in entry["unfilled"]
     # What it needs from the person, by the rules `status` reads too, and whether an escalation

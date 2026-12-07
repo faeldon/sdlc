@@ -880,7 +880,10 @@ open change (one in `/sdlc:status`'s open or Landing lists, not dropped) carries
 290` on its `/sdlc:status` line and its card. A change `/sdlc-factory:build` held until those land
 (its `runs/held.md`, at `plan` or `design`) stays in Planned or Designing, never Needs you. Its
 next step, on the card and as `/sdlc:status`'s `→` line, is `waits on 288, 290 to land, then
-/sdlc-factory:build NNN` while any is open, and `/sdlc-factory:build NNN` once none is. A
+/sdlc-factory:build NNN` while any is open, and `/sdlc-factory:build NNN` once none is. A hold
+whose yes approved the run (its record's `APPROVES:` line, not yet released) reads `waits on 288,
+290 to land, then builds on its approved run`, and then `/sdlc-factory:build NNN starts its
+approved run, with no question`. A
 click opens
 any file in the change's folder, a markdown file rendered (its text never parsed as HTML; a link
 followed only to the web, in a new tab, or to another file of the change) with a `Raw` toggle for

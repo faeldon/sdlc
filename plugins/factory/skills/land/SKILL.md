@@ -360,6 +360,12 @@ cases' score or why they were skipped (run before any stack), each undone item's
 where it went (the seed's id, in the register once it closed), and each decision confirmed. Say
 what was pushed, or that nothing was, and that nothing was tagged.
 
+Then each hold the landing released, from the loop's `released`, naming the change: each open
+change held on one that closed here, with nothing left to wait on. A plain hold (`approves`
+null): `/sdlc-factory:build NNN` asks. An approving hold whose `starts` is true: its run starts
+in the supervisor session waiting on it, or with `/sdlc-factory:build NNN` and no question. One
+whose `starts` is false: each of its `why`, and that `/sdlc-factory:build NNN` asks.
+
 ## Out of scope
 
 - A change built by hand: `/sdlc:ship` and `/sdlc:close`.

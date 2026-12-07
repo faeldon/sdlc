@@ -6029,11 +6029,17 @@ def waiting_on(rec: dict, open_changes: list[str]) -> list[str]:
 def held_step(rec: dict) -> str | None:
     """A held change's next step (291), at `plan` or `design`, from `held` and `waits_on`:
     `waits on <ids> to land, then /sdlc-factory:build NNN` while anything does, else the build;
-    None for a change not held. `status` and the board both name it."""
+    None for a change not held. With `held_approves` (303 R9), a hold whose yes approved the run:
+    `waits on <ids> to land, then builds on its approved run`, then `/sdlc-factory:build NNN
+    starts its approved run, with no question`. `status` and the board both name it."""
     if not rec.get("held") or rec.get("stage") not in ("plan", "design"):
         return None
     build = f"/sdlc-factory:build {rec['id']}"
     waits = rec.get("waits_on")
+    if rec.get("held_approves"):
+        if waits:
+            return f"waits on {', '.join(waits)} to land, then builds on its approved run"
+        return f"{build} starts its approved run, with no question"
     return f"waits on {', '.join(waits)} to land, then {build}" if waits else build
 
 
@@ -12370,10 +12376,10 @@ def cli_status(root: Path, home: Path, args) -> int:
     ]
     for rec in a["open"]:
         rec["waits_on"] = waiting_on(rec, alive)
-        rec["held"] = (
-            factory_records.held(Path(root, rec["dir"]))
-            if rec["stage"] in ("plan", "design")
-            else None
+        holding = rec["stage"] in ("plan", "design")
+        rec["held"] = factory_records.held(Path(root, rec["dir"])) if holding else None
+        rec["held_approves"] = (
+            factory_records.held_approves(Path(root, rec["dir"])) if rec["held"] else None
         )
     a["all"] = getattr(args, "all", False)
     open_ids = [f"{r['id']}-{r['slug']}" for r in a["open"]]

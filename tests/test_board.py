@@ -1985,9 +1985,9 @@ def test_status_records_only_gain_keys(repo, monkeypatch, capsys) -> None:
     _needs_folders(repo)
     before = {r["dir"]: set(r) for r in sdlc.analyze(repo)["open"]}
     _, a = _status(repo, monkeypatch, capsys)
-    # 291 R12: what each waits on to land, and its hold.
+    # 291 R12: what each waits on to land, and its hold; 303 R9: what an approving hold approves.
     dispatch = {"behind", "touched_ago", "quiet", "stopped", "mending", "parked", "gate",
-                "shipping", "waits_on", "held"}  # fmt: skip
+                "shipping", "waits_on", "held", "held_approves"}  # fmt: skip
     for rec in a["open"]:
         gained = {"needs", "answered", "column", "mend_running"}
         assert set(rec) == before[rec["dir"]] | dispatch | gained, rec["dir"]
@@ -4295,3 +4295,24 @@ def test_a_held_card_names_its_wait_then_the_build(repo) -> None:
     held = _cards(repo)["008-held-drafts"]
     assert held["waits_on"] == [] and held["next"] == "/sdlc-factory:build 008"
     assert held["column"] == "planned"
+
+
+def test_an_approving_hold_names_its_run_on_status_and_the_board(repo, monkeypatch, capsys) -> None:
+    """303 R9: an approving `runs/held.md` on disk reaches both `status` and the board's card as
+    `held_approves`, and the next step names the approved run; once released, neither does."""
+    record = repo / ".sdlc" / "work" / "002-draft-history" / "runs" / "held.md"
+    _write(record, f"HELD: 1\nSINCE: 2026-12-07T05:00:00Z\nAPPROVES: build\nRUN: {'a' * 64}\n")
+    out, a = _status(repo, monkeypatch, capsys)
+    rec = next(r for r in a["open"] if r["dir"].endswith("002-draft-history"))
+    assert rec["held_approves"] == "build", rec
+    assert "then builds on its approved run" in out, out
+    card = _cards(repo)["002-draft-history"]
+    assert card["held_approves"] == "build", card
+    assert "then builds on its approved run" in card["next"], card["next"]
+
+    _write(record, record.read_text(encoding="utf-8") + "RELEASED: 2026-12-08T05:00:00Z\n")
+    out, a = _status(repo, monkeypatch, capsys)
+    rec = next(r for r in a["open"] if r["dir"].endswith("002-draft-history"))
+    assert rec["held_approves"] is None and "approved run" not in out, rec
+    card = _cards(repo)["002-draft-history"]
+    assert card["held_approves"] is None and "approved run" not in card["next"], card

@@ -1,0 +1,5 @@
+test 1 verdict-lines
+builder 2 no-exit
+builder 3 never-run,part-run
+builder 4 never-run
+ux 4 verdict-lines

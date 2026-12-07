@@ -787,6 +787,8 @@ RECORD_NAMES = {
     "HELD", "HELD_RE", "held",
     # 307: autopilot's log of its calls in a change, for the overturned figure.
     "AUTOPILOT_NOTES", "AUTOPILOT_NOTE_RE",
+    # 303: what an approving hold approves, until it is released.
+    "APPROVES_RE", "RELEASED_RE", "held_approves",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -1411,8 +1413,13 @@ def test_agents_md_names_every_state_write_and_factory_read() -> None:
 # ---------------------------------------------------------------- 291: what a held change waits on
 
 
+RUN = "a" * 64
 HELD_TEXTS = ["HELD: 288, 290\nSINCE: 2026-12-07T05:00:00Z\n", "HELD: 7\n", "SINCE: x\n", "",
-              "HELD:  \n", "prose\nHELD: 012,  13 \n"]  # fmt: skip
+              "HELD:  \n", "prose\nHELD: 012,  13 \n",
+              f"HELD: 288\nSINCE: 2026-12-07T05:00:00Z\nAPPROVES: build\nRUN: {RUN}\n",
+              f"HELD: 288\nSINCE: 2026-12-07T05:00:00Z\nAPPROVES: spec\nRUN: {RUN}\n",
+              f"HELD: 288\nAPPROVES: build\nRUN: {RUN}\nRELEASED: 2026-12-08T05:00:00Z\n",
+              "APPROVES: build\n", "HELD: 288\nAPPROVES: maybe\n"]  # fmt: skip
 
 
 @pytest.mark.portable
@@ -1427,6 +1434,30 @@ def test_the_held_record_is_one_name(tmp_path, text) -> None:
     (tmp_path / "runs").mkdir()
     (tmp_path / "runs" / "held.md").write_text(text, encoding="utf-8", newline="\n")
     assert records.held(tmp_path) == factory.held(tmp_path)
+    # 303 R9: what an unspent hold approves, read alike.
+    assert records.held_approves(tmp_path) == factory.held_approves(tmp_path)
+    want = {2: None, 6: "build", 7: "spec"}.get(HELD_TEXTS.index(text))
+    assert factory.held_approves(tmp_path) == want, text
+
+
+@pytest.mark.portable
+def test_held_step_names_an_approved_run() -> None:
+    """303 R9: an approving, unreleased hold still waiting says it then builds on its approved
+    run; once nothing waits, that `/sdlc-factory:build NNN` starts it with no question; a plain or
+    spent hold reads as 291's."""
+    sdlc = _load("sdlc_held_step", ROOT / "scripts" / "sdlc.py")
+    rec = {"id": "008", "stage": "design", "held": ["288"], "waits_on": ["288"],
+           "held_approves": "build"}  # fmt: skip
+    assert sdlc.held_step(rec) == "waits on 288 to land, then builds on its approved run"
+    assert sdlc.held_step({**rec, "waits_on": []}) == (
+        "/sdlc-factory:build 008 starts its approved run, with no question"
+    )
+    assert sdlc.held_step({**rec, "held_approves": "spec", "stage": "plan", "waits_on": []}) == (
+        "/sdlc-factory:build 008 starts its approved run, with no question"
+    )
+    plain = {**rec, "held_approves": None}
+    assert sdlc.held_step(plain) == "waits on 288 to land, then /sdlc-factory:build 008"
+    assert sdlc.held_step({**plain, "waits_on": []}) == "/sdlc-factory:build 008"
 
 
 def _wait_repo(tmp_path: Path):

@@ -164,6 +164,9 @@ CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # writes, its ids on a `HELD:` line. Copies of `factory.py`'s, pinned (`tests/test_modules.py`).
 HELD = Path("runs") / "held.md"
 HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
+# An approving hold (303): what its yes approves, until `hold --release` spends it.
+APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
+RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at.
 PAUSES = ("decide", "move", "upgrade", "spec")
 # A run upgraded to Tier 2 part way: `build/round-<P>.upgraded.md`, round P the upgraded run's
@@ -315,6 +318,20 @@ def held(folder: Path) -> list[str] | None:
         if m := HELD_RE.match(line):
             return [i.strip() for i in m.group(1).split(",") if i.strip()]
     return None
+
+
+def held_approves(folder: Path) -> str | None:
+    """What an unspent hold approves (303 R9): `build` or `spec`, from its `APPROVES:` line, or
+    None for a plain hold, one with no `HELD:` line, or one `hold --release` spent. A copy of
+    `factory.py`'s, pinned. Never raises."""
+    try:
+        text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if not any(HELD_RE.match(x) for x in lines) or any(RELEASED_RE.match(x) for x in lines):
+        return None
+    return next((m.group(1) for m in map(APPROVES_RE.match, lines) if m), None)
 
 
 def mending(folder: Path) -> dict | None:

@@ -4651,3 +4651,42 @@ def test_an_unknown_base_is_no_signal(tmp_path) -> None:
             folder, tree, "READY", cfg, pre | {"ci": _ci(state)}
         )
         assert not any("CI on" in s for s in signals), (state, signals)
+
+
+@needs_uv
+def test_a_close_reports_the_holds_it_released(tmp_path, capsys) -> None:
+    """303 R8: `land --close` gives `released`, each open change whose hold names the closed one
+    and waits on nothing else: an approving hold with `starts` and `why`, a plain one with
+    `approves` null; one still waiting on another open change is left out; an approving hold
+    whose other wait was dropped is reported, not starting, with why."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "aa", "aa's one")
+    held = {}
+    for slug in ("held", "plain", "both", "gone", "dropwait"):
+        code, _, said = factory._sdlc(["new", slug, "--tier", "1", "--worktree"], root)
+        assert code == 0, said
+        held[slug] = next(p for p in (root / ".claude" / "worktrees").iterdir()
+                          if p.name.endswith(slug))  # fmt: skip
+    run = factory.run_digest(factory._run_fields(held["held"], 1), None, [])
+    for slug, ident, on, kw in (("held", "002", "001", ("build", run)), ("plain", "003", "001", ()),
+                                ("both", "004", "001,003", ("build", run)),
+                                ("dropwait", "006", "001,005", ("build", run))):  # fmt: skip
+        code, out = _run(capsys, factory.cmd_hold, held[slug], ident, on, *kw)
+        assert code == 0, out
+    gone = held["gone"] / ".sdlc" / "work" / held["gone"].name / "intent.md"
+    gone.write_text(gone.read_text(encoding="utf-8").replace("stage: plan", "stage: dropped"),
+                    encoding="utf-8", newline="\n")  # fmt: skip
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and "merge" in out["done"], out
+    assert out["released"] == [
+        {"change": "002-held", "approves": "build", "starts": True, "why": []},
+        {"change": "003-plain", "approves": None},
+        {
+            "change": "006-dropwait",
+            "approves": "build",
+            "starts": False,
+            "why": ["005 was dropped, not landed"],
+        },
+    ], out["released"]

@@ -8,6 +8,7 @@ the other changes in theirs, as `new --worktree` makes them.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -216,23 +217,37 @@ WAITS = [{"change": "288-open-one", "why": "depends_on"},
          {"change": "290-edits-script", "why": f"edits {SCRIPT}"}]  # fmt: skip
 
 
-def test_a_held_question_puts_the_hold_first_in_four_answers_at_most(tmp_path, capsys) -> None:
-    """R3: on each of the four forms the hold comes first, `yes` second, the rest in their order,
-    cut to four, the cut ones `typed`; the question names each wait and its why first."""
+OLD_HOLD = "starts no agent"
+APPROVES = (
+    "once they have all closed, this answer starts {what} with no second question; it stops and "
+    "asks instead if fresh can't bring the change up to date, if the base branch's factory config "
+    "or gate has changed, or if a change it waits on was dropped."
+)
+
+
+def test_a_held_question_approves_the_run(tmp_path, capsys) -> None:
+    """303 R1 (291 R3): on each of the four forms the hold comes first, worded as approving the
+    run (`yes, build once …`, or `yes, draft the spec once …` with `spec_on_release`), `yes`
+    second, the rest in their order, cut to four; the plain hold is last on `typed`; the hold
+    names what it approves and the run's digest."""
     root = _host(tmp_path)
     _open(root, "288-open-one")
     tree = _open(root, "008-reopen-drafts", "plan", 1, depends="[288]")
     out = _waits(capsys, tree)
     hold = out["hold"]
-    assert hold == {"on": ["288"], "answer": "yes, hold until 288 land", "typed": [],
-                    "first": True}, hold  # fmt: skip
+    run = factory.run_digest(factory._run_fields(tree, 1), None, [])
+    assert hold == {"on": ["288"], "answer": "yes, build once 288 land",
+                    "plain": "hold until 288 land, then ask me",
+                    "typed": ["hold until 288 land, then ask me"], "first": True,
+                    "approves": "build", "run": run}, hold  # fmt: skip
     assert out["question"].startswith(
         "008-reopen-drafts waits on 288-open-one (depends_on), not yet closed: the hold sets 288 "
-        "on its depends_on: and starts no agent. Or run the factory on 008-reopen-drafts: the "
-        "builder plans and builds it"
+        "on its depends_on:; " + APPROVES.format(what="this run") + " Or run the factory on "
+        "008-reopen-drafts: the builder plans and builds it"
     ), out["question"]
+    assert OLD_HOLD not in out["question"]
     assert _answers(out["question"]) == [
-        "yes, hold until 288 land", "yes", "change the reviewers or rounds", "no"]  # fmt: skip
+        "yes, build once 288 land", "yes", "change the reviewers or rounds", "no"]  # fmt: skip
 
     root = _host(tmp_path / "spec")
     _open(root, "288-open-one")
@@ -243,33 +258,99 @@ def test_a_held_question_puts_the_hold_first_in_four_answers_at_most(tmp_path, c
     out = _waits(capsys, tree)
     assert out["spec"] and out["question"].startswith("008-reopen-drafts waits on 288"), out
     assert "Or write this spec and run the factory on 008-reopen-drafts" in out["question"]
+    assert OLD_HOLD not in out["question"]
     assert _answers(out["question"]) == [
-        "yes, hold until 288 land",
+        "yes, build once 288 land",
         "yes",
         "revise a requirement",
         "change the reviewers or rounds",
     ]
-    assert out["hold"]["typed"] == ["no"]
+    # The spec is written before the hold, so the hold approves the build.
+    assert out["hold"]["typed"] == ["no", "hold until 288 land, then ask me"], out["hold"]
+    assert out["hold"]["approves"] == "build"
+    assert out["hold"]["run"] == factory.run_digest(factory._run_fields(tree, 2), None, [])
 
     for tier, last, typed in ((2, "revise a requirement", "change the tier"),
                               (1, "change the tier", "no")):  # fmt: skip
         start = _seed_start(tier)
         plain = factory.seed_question(start, None, [], None, "self", "local")
-        question, hold = factory.held_question(plain, WAITS, "NNN-keep-drafts", seed=True)
+        question, hold = factory.held_question(
+            plain, WAITS, "NNN-keep-drafts", seed=True, run="abc"
+        )
         assert question.startswith(
             "NNN-keep-drafts waits on 288-open-one (depends_on) and 290-edits-script (edits "
             f"{SCRIPT}), not yet closed: the hold still opens the change (its number, worktree, "
-            "issue and setup, and a Tier 2's spec), sets 288 and 290 on its depends_on: and "
-            "starts no agent. Or open 2026-12-07-8 as Tier"
+            "issue and setup, and a Tier 2's spec), sets 288 and 290 on its depends_on:; "
+            + APPROVES.format(what="this run")
+            + " Or open 2026-12-07-8 as Tier"
         ), question
         assert _answers(question) == [
-            "yes, hold until 288 and 290 land",
+            "yes, build once 288 and 290 land",
             "yes",
             "edit the intent",
             last,
         ]
-        assert hold == {"on": ["288", "290"], "answer": "yes, hold until 288 and 290 land",
-                        "typed": [typed], "first": True}  # fmt: skip
+        assert hold == {"on": ["288", "290"], "answer": "yes, build once 288 and 290 land",
+                        "plain": "hold until 288 and 290 land, then ask me",
+                        "typed": [typed, "hold until 288 and 290 land, then ask me"],
+                        "first": True, "approves": "build", "run": "abc"}  # fmt: skip
+
+    plain = factory.seed_question(_seed_start(2), None, [], None, "self", "local")
+    question, hold = factory.held_question(
+        plain, WAITS[:1], "NNN-keep-drafts", seed=True, spec_on_release=True, run="abc"
+    )
+    assert (
+        APPROVES.format(what="only the spec-writer, whose draft is still shown and asked,")
+        in question
+    ), question
+    assert OLD_HOLD not in question
+    assert _answers(question) == [
+        "yes, draft the spec once 288 land", "draft the spec now", "edit the intent",
+        "change the tier"]  # fmt: skip
+    assert hold["approves"] == "spec" and hold["run"] == "abc", hold
+    assert hold["typed"] == ["hold until 288 land, then ask me"], hold
+
+    # No wait in the same code: the hold is typed only, the plain hold after it.
+    question, hold = factory.held_question(
+        plain, [{"change": "290-edits-script", "why": "edits x", "hold": False}],
+        "NNN-keep-drafts", seed=True, run="abc",
+    )  # fmt: skip
+    assert hold["first"] is False and hold["typed"][-2:] == [
+        "yes, build once 290 land", "hold until 290 land, then ask me"], hold  # fmt: skip
+    assert OLD_HOLD not in question
+
+
+RUN_FIELDS = {
+    "tier": 2, "reviewers": ["code"], "rounds": 3,
+    "light": {"reviewers": ["code"], "rounds": 2, "chosen": False},
+    "models_at": {"full": {"builder": "opus"}, "light": {"builder": "opus"}},
+    "max_runs": 20, "mode": "auto", "ui": {}, "change": "ignored", "head": "ignored",
+}  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("field", [
+    "tier", "check", "sensitive", "reviewers", "rounds", "light", "models_at", "max_runs", "mode",
+    "ui",
+])  # fmt: skip
+def test_the_run_digest_names_every_field_the_question_names(field) -> None:
+    """303 R2: a change to any one field the question and preview name changes the digest; a field
+    they don't name changes nothing, and neither does key order."""
+    check, sensitive = "./check.sh", ["scripts/"]
+    digest = factory.run_digest(RUN_FIELDS, check, sensitive)
+    assert len(digest) == 64
+    other = {"tier": 1, "reviewers": ["code", "test"], "rounds": 2,
+             "light": {**RUN_FIELDS["light"], "rounds": 1},
+             "models_at": {"full": {"builder": "sonnet"}, "light": {"builder": "opus"}},
+             "max_runs": 21, "mode": "acceptEdits", "ui": {"serve": "npm run dev"}}  # fmt: skip
+    if field == "check":
+        assert factory.run_digest(RUN_FIELDS, "make check", sensitive) != digest
+    elif field == "sensitive":
+        assert factory.run_digest(RUN_FIELDS, check, ["docs/"]) != digest
+    else:
+        assert factory.run_digest({**RUN_FIELDS, field: other[field]}, check, sensitive) != digest
+    rest = {**RUN_FIELDS, "change": "other", "head": "abc"}
+    assert factory.run_digest(dict(reversed(list(rest.items()))), check, sensitive) == digest
 
 
 def test_nothing_waiting_leaves_the_question_as_it_was(tmp_path, capsys, monkeypatch) -> None:
@@ -378,17 +459,40 @@ def test_hold_writes_depends_on_in_place_and_starts_nothing(tmp_path, capsys) ->
     )
 
 
-@pytest.mark.parametrize("case", ["autopilot", "no change", "stage", "empty", "itself",
-                                  "closed", "dropped", "unknown"])  # fmt: skip
+@pytest.mark.parametrize("case", [
+    "autopilot", "autopilot-approves", "autopilot-release", "autopilot-wait", "no change", "stage",
+    "empty", "itself", "closed", "dropped", "unknown", "run changed", "approves without run",
+    "run without approves", "approves off its stage", "spec off plan",
+])  # fmt: skip
 def test_hold_refuses(tmp_path, capsys, monkeypatch, case) -> None:
-    """R7: each case refuses, writing nothing; an id `start` wouldn't wait on now says to run
-    `start` again."""
-    tree = _held_tree(tmp_path, stage="build" if case == "stage" else "design")
+    """291 R7: each case refuses, writing nothing; an id `start` wouldn't wait on now says to run
+    `start` again. 303 R3: an approving hold whose run changed since it was shown, or whose
+    approval doesn't fit the change's stage, is refused too. 303 R12: every form of `hold` is
+    refused under a live autopilot run."""
+    stage = {"stage": "build", "approves off its stage": "plan"}.get(case, "design")
+    tree = _held_tree(tmp_path, stage=stage)
     root = tmp_path / "host"
     folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
     ident, on = "008", "290"
-    if case == "autopilot":
+    run = factory.run_digest(factory._run_fields(tree, 2), None, [])
+    kw: dict = {}
+    if case.startswith("autopilot"):
         monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+        kw = {"autopilot-approves": {"approves": "build", "run": run},
+              "autopilot-release": {"release": True},
+              "autopilot-wait": {"wait": True}}.get(case, {})  # fmt: skip
+        if kw.get("release") or kw.get("wait"):
+            on = None
+    elif case == "run changed":
+        kw = {"approves": "build", "run": "0" * 64}
+    elif case == "approves without run":
+        kw = {"approves": "build"}
+    elif case == "run without approves":
+        kw = {"run": run}
+    elif case == "approves off its stage":
+        kw = {"approves": "build", "run": run}  # a Tier 2 at plan: its spec isn't written yet
+    elif case == "spec off plan":
+        kw = {"approves": "spec", "run": run}  # at design: its spec is written
     elif case == "no change":
         ident = "099"
     elif case == "empty":
@@ -403,11 +507,66 @@ def test_hold_refuses(tmp_path, capsys, monkeypatch, case) -> None:
     elif case == "unknown":
         on = "777"
     files = _files(folder)
-    code, out = _run(capsys, factory.cmd_hold, tree, ident, on)
+    code, out = _run(capsys, lambda *a: factory.cmd_hold(*a, **kw), tree, ident, on)
     assert code == 1 and out["refusals"], out
     assert _files(folder) == files, "a refusal writes nothing"
-    if case in ("closed", "dropped", "unknown"):
+    if case in ("closed", "dropped", "unknown", "run changed"):
         assert "run start 008 again" in out["refusals"][0], out
+    if case == "run changed":
+        assert "the run changed since it was shown" in out["refusals"][0], out
+    if case.startswith("autopilot"):
+        assert out["refusals"] == ["a hold is the person's answer: never under autopilot"], out
+
+
+def _approved(tmp_path: Path, capsys, on: str = "288", stage: str = "design") -> tuple:
+    """`_held_tree()` held on `on` by the hold `start` offered, its run approved: the host, the
+    change's checkout and folder, and `start`'s `hold`."""
+    tree = _held_tree(tmp_path, depends=f"[{on}]", stage=stage)
+    hold = _waits(capsys, tree)["hold"]
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", on, hold["approves"], hold["run"])
+    assert code == 0, out
+    return tmp_path / "host", tree, tree / ".sdlc" / "work" / "008-reopen-drafts", hold
+
+
+def test_an_approving_hold_records_its_run_and_is_vouched(tmp_path, capsys, monkeypatch) -> None:
+    """303 R3: `hold --approves --run` writes `HELD:`, `SINCE:`, `APPROVES:` and `RUN:`, vouched
+    by the records ledger; a rerun with the same ids, approval and run changes no byte; without
+    `--approves` the record is 291's two lines."""
+    root, tree, folder, hold = _approved(tmp_path, capsys)
+    lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "HELD: 288" and lines[1].startswith("SINCE: 20"), lines
+    assert lines[2:] == ["APPROVES: build", f"RUN: {hold['run']}"], lines
+    assert factory.vouched(tree, folder, folder / "runs" / "held.md")
+    assert factory.held(folder) == ["288"] and factory.held_approves(folder) == "build"
+    files = _files(folder)
+    # An hour on, so a record written again would carry another `SINCE:`.
+    later = factory._clock() + timedelta(hours=1)
+    monkeypatch.setattr(factory, "_clock", lambda: later)
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", hold["run"])
+    assert code == 0 and _files(folder) == files, "a rerun changes no byte"
+
+    tree = _held_tree(tmp_path / "plain")
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288")
+    assert code == 0, out
+    lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and lines[0] == "HELD: 288", lines
+    assert factory.held_approves(folder) is None
+
+
+def test_a_hold_from_before_asks_again(tmp_path, capsys) -> None:
+    """303 R4: a record in 291's two-line form approves nothing: `start` gives `released: null`
+    and the question it gives today, while the wait is open and once it has closed."""
+    tree = _held_tree(tmp_path)
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    _write(folder / "runs" / "held.md", "HELD: 288\nSINCE: 2026-12-07T05:00:00Z\n")
+    out = _waits(capsys, tree)
+    assert out["released"] is None and out["hold"]["on"] == ["288"], out
+    assert out["question"].startswith("008-reopen-drafts waits on 288-open-one"), out["question"]
+    _close(tmp_path / "host", "288-open-one")
+    out = _waits(capsys, tree)
+    assert out["released"] is None and out["hold"] is None, out
+    assert out["question"] == factory.build_question(out, None, [])
 
 
 # ---------------------------------------------------------------- 302: a hold by overlap's degree
@@ -736,7 +895,7 @@ def test_a_mixed_wait_holds_only_on_the_same_code(tmp_path, capsys) -> None:
     assert [w["hold"] for w in out["waits_on"]] == [True, False], out["waits_on"]
     hold = out["hold"]
     assert hold["on"] == ["288"] and hold["first"] is True, hold
-    assert _answers(out["question"])[:2] == ["yes, hold until 288 land", "yes"], out["question"]
+    assert _answers(out["question"])[:2] == ["yes, build once 288 land", "yes"], out["question"]
     clause = out["question"].partition(" Or ")[0]
     assert clause.startswith(
         "008-reopen-drafts waits on 288-open-one (edits src/run_state.py: "
@@ -757,23 +916,26 @@ def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsy
     tree = tmp_path / "host" / ".claude" / "worktrees" / "008-reopen-drafts"
     out = _waits(capsys, tree)
     hold = out["hold"]
-    assert hold == {"on": ["288"], "answer": "yes, hold until 288 land",
-                    "typed": ["yes, hold until 288 land"], "first": False}, hold  # fmt: skip
+    plain_hold = "hold until 288 land, then ask me"
+    run = factory.run_digest(factory._run_fields(tree, 2), None, [])
+    assert hold == {"on": ["288"], "answer": "yes, build once 288 land", "plain": plain_hold,
+                    "typed": ["yes, build once 288 land", plain_hold], "first": False,
+                    "approves": "build", "run": run}, hold  # fmt: skip
     plain = factory.build_question(out, None, [])
     assert _answers(out["question"]) == _answers(plain) and _answers(plain)[0] == "yes"
     assert out["question"].endswith(plain), out["question"]
     measure = factory.wait_text(wait)
     assert out["question"].startswith(
         f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, but not in the "
-        "same code: the landing train absorbs that. Typed, `yes, hold until 288 land` holds it "
-        "instead: the hold sets 288 on its depends_on: and starts no agent. "
+        "same code: the landing train absorbs that. Typed, `yes, build once 288 land` holds it "
+        "instead: the hold sets 288 on its depends_on:; " + APPROVES.format(what="this run") + " "
     ), out["question"]
     assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
 
     seed_plain = factory.seed_question(_seed_start(1), None, [], None, "self", "local")
     question, hold = factory.held_question(seed_plain, [wait], "NNN-keep-drafts", seed=True)
     assert _answers(question) == _answers(seed_plain) and _answers(question)[0] == "yes"
-    assert hold["typed"] == [hold["answer"]] and hold["first"] is False, hold
+    assert hold["typed"] == [hold["answer"], hold["plain"]] and hold["first"] is False, hold
     assert "the hold still opens the change" in question, question
     draft = INTENT.format(id="NNN", slug="keep-drafts", tier=1, stage="plan", depends="",
                           problem="Keep them.")  # fmt: skip
@@ -794,3 +956,375 @@ def test_the_hold_rule_is_stated_where_it_is_read() -> None:
     flat = " ".join(skill.split())
     assert "same code" in flat and "hold.first" in flat, "the build skill"
     assert "same code" in " ".join(readme.split()), "the factory README"
+
+
+# ---------------------------------------------------------------- 303 R5, R6: a hold released
+
+
+RELEASE_CASES = {
+    "all closed": None, "dropped": "290 was dropped, not landed",
+    "unknown": "290 names no open or closed change", "still waiting": "still waits on 290",
+    "rounds changed": "factory config or gate changed", "check changed": "factory config or gate",
+    "new edits wait": "a new wait the yes didn't weigh: 291-edits-script",
+    "unvouched": "records ledger doesn't vouch", "released": None,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", list(RELEASE_CASES))
+def test_a_released_hold_starts_only_when_nothing_changed(tmp_path, capsys, case) -> None:
+    """303 R5: `start` gives `released.starts` true only when every id the approving hold waits on
+    has closed and nothing has changed since the yes; otherwise `why` names what did, and a spent
+    record approves nothing (`released: null`)."""
+    two = case in ("dropped", "unknown", "still waiting")
+    root, tree, folder, _ = _approved(tmp_path, capsys, "288,290" if two else "288")
+    _close(root, "288-open-one")
+    other = root / ".claude" / "worktrees" / "290-open-two"
+    if case == "dropped":
+        intent = other / ".sdlc" / "work" / "290-open-two" / "intent.md"
+        intent.write_text(intent.read_text(encoding="utf-8").replace(
+            "stage: build", "stage: dropped"), encoding="utf-8", newline="\n")  # fmt: skip
+    elif case == "unknown":
+        _git(root, "worktree", "remove", "--force", str(other))
+    elif case == "rounds changed":
+        _write(root / ".sdlc" / "factory.toml", "rounds = 2\n")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "fewer rounds")
+    elif case == "check changed":
+        _write(root / ".sdlc" / "config.toml", '[commands]\ncheck = "make check"\n')
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "a gate")
+    elif case == "new edits wait":
+        intent = folder / "intent.md"
+        intent.write_text(intent.read_text(encoding="utf-8").replace(
+            "Real prose.", "It reads `factory.py`."), encoding="utf-8", newline="\n")  # fmt: skip
+        _open(root, "291-edits-script", edits=(SCRIPT,))
+    elif case == "unvouched":
+        record = folder / "runs" / "held.md"
+        record.write_text(record.read_text(encoding="utf-8").replace("SINCE: 20", "SINCE: 19"),
+                          encoding="utf-8", newline="\n")  # fmt: skip
+    elif case == "released":
+        code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+        assert code == 0, out
+    out = _waits(capsys, tree)
+    state = out["released"]
+    if case == "all closed":
+        assert state == {"approves": "build", "on": ["288"], "since": state["since"],
+                         "starts": True, "why": []}, state  # fmt: skip
+        assert out["hold"] is None
+    elif case == "released":
+        assert state is None, state
+    else:
+        assert state is not None and state["starts"] is False, state
+        assert RELEASE_CASES[case] in " | ".join(state["why"]), state["why"]
+    if case == "still waiting":
+        assert out["hold"] and out["hold"]["on"] == ["290"], out["hold"]
+
+
+def test_a_release_is_spent_once(tmp_path, capsys) -> None:
+    """303 R6: `hold --release` refuses while the hold still waits, writing nothing; once it can
+    start it adds `RELEASED:`, vouched, and a second release is refused; `start` after it reads a
+    plain hold."""
+    root, tree, folder, _ = _approved(tmp_path, capsys)
+    files = _files(folder)
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+    assert code == 1 and "still waits on 288" in out["refusals"], out
+    assert _files(folder) == files, "a refused release writes nothing"
+    _close(root, "288-open-one")
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+    assert code == 0 and out["approves"] == "build" and out["released"], out
+    record = folder / "runs" / "held.md"
+    assert record.read_text(encoding="utf-8").endswith(f"RELEASED: {out['released']}\n")
+    assert factory.vouched(tree, folder, record)
+    assert factory.held_approves(folder) is None
+    files = _files(folder)
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+    assert code == 1 and _files(folder) == files, out
+    assert _waits(capsys, tree)["released"] is None
+
+
+def test_a_stop_that_asks_spends_the_yes(tmp_path, capsys, monkeypatch) -> None:
+    """303 D5: a `start` whose approving hold stops, so the skill asks its question, spends the
+    yes (`RELEASED:`, vouched, named as `released.voided`): once the cause clears, the next
+    `start` approves nothing, so the later answer wins. A hold that starts is left to
+    `--release`, and under autopilot `start` writes nothing."""
+    root, tree, folder, _ = _approved(tmp_path, capsys)
+    _close(root, "288-open-one")
+    record = folder / "runs" / "held.md"
+    text = record.read_text(encoding="utf-8")
+    assert _waits(capsys, tree)["released"]["starts"] is True
+    assert record.read_text(encoding="utf-8") == text, "a hold that starts is --release's"
+    _write(root / ".sdlc" / "factory.toml", "rounds = 2\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "fewer rounds")
+    monkeypatch.setattr(factory, "autopilot_running", lambda _root: True)
+    assert _waits(capsys, tree)["released"]["starts"] is False
+    assert record.read_text(encoding="utf-8") == text, "autopilot's start writes nothing"
+    monkeypatch.undo()
+    state = _waits(capsys, tree)["released"]
+    assert state["starts"] is False and state["voided"], state
+    assert record.read_text(encoding="utf-8") == text + f"RELEASED: {state['voided']}\n"
+    assert factory.vouched(tree, folder, record) and factory.held_approves(folder) is None
+    _git(root, "rm", "-q", ".sdlc/factory.toml")
+    _git(root, "commit", "-qm", "rounds as they were")
+    assert _waits(capsys, tree)["released"] is None, "the cause cleared, and nothing starts"
+
+
+def _pauses(monkeypatch, then=None, most: int = 3) -> list[float]:
+    """Stand in for `hold --wait`'s pause: each call recorded, `then(n)` run on the n-th, and a
+    failure past `most` calls, so a wait that never returns fails rather than loops."""
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        assert len(pauses) <= most, "the wait didn't return"
+        if then is not None:
+            then(len(pauses))
+
+    monkeypatch.setattr(factory, "_pause", pause)
+    return pauses
+
+
+def _wait_on(capsys, tree: Path) -> tuple[int, dict]:
+    return _run(capsys, factory.cmd_hold, tree, "008", None, None, None, False, True)
+
+
+def test_hold_wait_returns_when_the_last_wait_closes(tmp_path, capsys, monkeypatch) -> None:
+    """303 R7: `hold --wait` pauses while any id the hold waits on is open, returns once the last
+    closes, writes nothing, and prints `start`'s `released`; it returns at once with the record
+    gone, and with `released: null`, never a traceback, once the change's folder is gone."""
+    root, tree, folder, _ = _approved(tmp_path, capsys, "288,290")
+    # Each pause, one more of the two closes: the wait returns only after the second.
+    pauses = _pauses(monkeypatch, lambda n: _close(root, ["288-open-one", "290-open-two"][n - 1]))
+    files, head = _files(folder), _git(tree, "rev-parse", "HEAD")
+    code, out = _wait_on(capsys, tree)
+    assert code == 0 and len(pauses) == 2 and pauses[0] == factory.HOLD_POLL, (out, pauses)
+    assert _files(folder) == files and _git(tree, "rev-parse", "HEAD") == head, "writes nothing"
+    assert out["released"] == _waits(capsys, tree)["released"], out
+    assert out["released"]["starts"] is True, out
+
+    # A record gone: it returns at once.
+    (folder / "runs" / "held.md").unlink()
+    pauses.clear()
+    code, out = _wait_on(capsys, tree)
+    assert code == 0 and pauses == [] and out["released"] is None, out
+
+
+def test_hold_wait_returns_when_the_folder_goes(tmp_path, capsys, monkeypatch) -> None:
+    """303 R7: the held change's folder removed while it waits (dropped and closed): the wait
+    returns with `released: null`, reading no intent and starting no `start`."""
+    root, tree, folder, _ = _approved(tmp_path, capsys)
+    import shutil
+
+    pauses = _pauses(monkeypatch, lambda n: shutil.rmtree(folder))
+    monkeypatch.setattr(factory, "_start_out", lambda *a: pytest.fail("start read a gone change"))
+    code, out = _wait_on(capsys, tree)
+    assert code == 0 and len(pauses) == 1, (out, pauses)
+    assert out == {"change": "008-reopen-drafts", "released": None}, out
+
+
+def test_hold_wait_returns_when_the_change_moves_on(tmp_path, capsys, monkeypatch) -> None:
+    """303 R7: the change moved to `stage: build` while it waits (a plain yes after all): one
+    pause, then it returns, the hold still open, with nothing to release."""
+    root, tree, folder, _ = _approved(tmp_path, capsys)
+    intent = folder / "intent.md"
+
+    def build(n: int) -> None:
+        intent.write_text(intent.read_text(encoding="utf-8").replace(
+            "stage: design", "stage: build"), encoding="utf-8", newline="\n")  # fmt: skip
+
+    pauses = _pauses(monkeypatch, build)
+    code, out = _wait_on(capsys, tree)
+    assert code == 0 and len(pauses) == 1 and out["released"] is None, (out, pauses)
+
+
+def test_hold_wait_returns_at_its_bound_still_waiting(tmp_path, capsys, monkeypatch) -> None:
+    """303 R7: past `HOLD_WAIT` it returns with no pause, the hold still waiting: `starts` false,
+    saying what it waits on."""
+    root, tree, folder, _ = _approved(tmp_path, capsys)
+    monkeypatch.setattr(factory, "HOLD_WAIT", 0)
+    pauses = _pauses(monkeypatch)
+    code, out = _wait_on(capsys, tree)
+    assert code == 0 and pauses == [], (out, pauses)
+    assert out["released"]["starts"] is False, out
+    assert "still waits on 288" in out["released"]["why"], out
+
+
+# ---------------------------------------------------------------- 303 R10, R11, R13: the words
+
+PLUGIN = Path(__file__).resolve().parents[1]
+
+
+def _flat(rel: str) -> str:
+    return " ".join((PLUGIN / rel).read_text(encoding="utf-8").split())
+
+
+@pytest.mark.portable
+def test_the_build_skill_starts_a_released_hold_without_asking() -> None:
+    """303 R10: the build skill runs the approving hold, waits it out in the background, and on
+    `released.starts` spends it and starts the run with no question."""
+    skill = _flat("plugins/factory/skills/build/SKILL.md")
+    for name in ("hold <NNN> --wait", "hold <NNN> --release", "--approves <hold.approves>",
+                 "--run <hold.run>", "released.starts", "hold.plain", "released.why"):  # fmt: skip
+        assert name in skill, name
+    assert "ask no question" in skill
+
+
+@pytest.mark.portable
+def test_the_land_skill_reports_released_holds() -> None:
+    """303 R11: the land skill's Step 4 reports each of the loop's `released`."""
+    skill = (PLUGIN / "plugins/factory/skills/land/SKILL.md").read_text(encoding="utf-8")
+    step4 = " ".join(skill[skill.index("## Step 4") : skill.index("## Out of scope")].split())
+    for name in ("`released`", "`/sdlc-factory:build NNN` asks", "`starts`", "`why`"):
+        assert name in step4, name
+
+
+@pytest.mark.portable
+def test_the_docs_name_the_approving_hold() -> None:
+    """303 R13: the factory README names the approving answer, its record and the wait; the
+    reference names the step a released hold shows; both docstrings say what the hold approves."""
+    readme = _flat("plugins/factory/README.md")
+    for name in ("yes, build once", "APPROVES:", "hold <NNN> --wait", "RELEASED:", "RUN:"):
+        assert name in readme, name
+    assert "starts its approved run" in _flat("docs/REFERENCE.md")
+    assert "approves" in factory.cmd_hold.__doc__ and "run_digest()" in factory.cmd_hold.__doc__
+    assert "yes, build once" in " ".join(factory.held_question.__doc__.split())
+
+
+# ---------------------------------------------------------------- 303, round 1
+
+
+def test_seen_names_only_what_the_train_absorbs(tmp_path, capsys) -> None:
+    """303 round 3: a same-code change opened while the question was open is never recorded as
+    seen, since the question couldn't name it as the train's to absorb: `SEEN:` keeps only the
+    waits whose `hold` is false, and the newcomer still blocks the release."""
+    root = _code_host(tmp_path)
+    _write(_open(root, "288-open-one") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    heat = EVIDENCE.replace("return 1", "return 2")
+    _write(_open(root, "289-open-two") / "src" / "evidence.py", heat)
+    tree = _open(root, "008-reopen-drafts", "design", 2,
+                 problem=SAME + " Heat files: `src/evidence.py`.")  # fmt: skip
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    hold = _waits(capsys, tree)["hold"]
+    _write(_open(root, "291-open-four") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", hold["run"])
+    assert code == 0, out
+    record = (folder / "runs" / "held.md").read_text(encoding="utf-8")
+    assert "SEEN: 289\n" in record, record
+    _close(root, "288-open-one")
+    state = _waits(capsys, tree)["released"]
+    assert state["starts"] is False, state
+    assert "a new wait the yes didn't weigh: 291-open-four" in " | ".join(state["why"]), state
+
+
+def test_a_mixed_wait_releases_once_the_holding_change_closes(tmp_path, capsys) -> None:
+    """303 R5 (302 R8): held on the same-code wait (288), with an overlap the yes was told the
+    train absorbs (289): `SEEN:` records it, and once 288 closes the hold starts though 289 is
+    still open. A change opened after the yes, with the same kind of overlap, still blocks."""
+    root = _code_host(tmp_path)
+    _write(_open(root, "288-open-one") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    heat = EVIDENCE.replace("return 1", "return 2")
+    _write(_open(root, "289-open-two") / "src" / "evidence.py", heat)
+    tree = _open(root, "008-reopen-drafts", "design", 2,
+                 problem=SAME + " Heat files: `src/evidence.py`.")  # fmt: skip
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    hold = _waits(capsys, tree)["hold"]
+    assert hold["on"] == ["288"] and hold["first"] is True, hold
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", hold["run"])
+    assert code == 0, out
+    assert "SEEN: 289\n" in (folder / "runs" / "held.md").read_text(encoding="utf-8")
+    assert factory.vouched(tree, folder, folder / "runs" / "held.md")
+    _close(root, "288-open-one")
+    out = _waits(capsys, tree)
+    assert out["hold"] and out["hold"]["on"] == ["289"], "289 still overlaps, offered typed"
+    assert out["released"]["starts"] is True, out["released"]
+
+    _write(_open(root, "290-open-three") / "src" / "evidence.py", heat)
+    out = _waits(capsys, tree)
+    assert out["released"]["starts"] is False, out["released"]
+    assert "a new wait the yes didn't weigh: 290-open-three" in " | ".join(out["released"]["why"])
+
+
+BASE_FACTORY = """\
+reviewers = ["code", "test"]
+rounds = 2
+mode = "acceptEdits"
+
+[light]
+reviewers = ["code"]
+rounds = 1
+
+[models]
+builder = "sonnet"
+
+[ui]
+serve = "npm run dev -- --port {port}"
+shoot = "shoot {url} {out}"
+paths = ["web/"]
+"""
+
+
+def test_the_run_fields_are_the_run_start_names(tmp_path, capsys) -> None:
+    """303 R2: on a host whose base branch sets every part of the run, `_run_fields()` gives the
+    run `start` names, key for key; `start`'s `hold.run`, with a gate and a sensitive list, is taken
+    by `hold`, and is another digest, which `hold` refuses, once the base branch's
+    `[review] sensitive` list changes."""
+    root = _host(tmp_path)
+    _write(root / ".sdlc" / "factory.toml", BASE_FACTORY)
+    gate = '[commands]\ncheck = "make check"\n'
+    _write(root / ".sdlc" / "config.toml", gate + '[review]\nsensitive = ["docs/"]\n')
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "a run of its own")
+    _open(root, "288-open-one")
+    tree = _open(root, "008-reopen-drafts", "design", 2, depends="[288]")
+    out = _waits(capsys, tree)
+    fields = factory._run_fields(tree, 2)
+    for key in factory.RUN_KEYS:
+        assert fields[key] == out[key], key
+    assert (fields["mode"], fields["rounds"], fields["ui"]["serve"]) == (
+        "acceptEdits", 2, "npm run dev -- --port {port}"), fields  # fmt: skip
+    assert fields["models_at"]["full"]["builder"] == "sonnet", fields["models_at"]
+    run = out["hold"]["run"]
+    assert run == factory.run_digest(fields, "make check", ["docs/"])
+    code, held = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", run)
+    assert code == 0 and held["approves"] == "build", held
+    _write(root / ".sdlc" / "config.toml", gate + '[review]\nsensitive = ["scripts/"]\n')
+    _git(root, "commit", "-qam", "another sensitive list")
+    assert _waits(capsys, tree)["hold"]["run"] != run
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", run)
+    assert code == 1 and "the run changed since it was shown" in out["refusals"][0], out
+
+
+def test_a_hold_past_where_it_stands_never_releases(tmp_path, capsys) -> None:
+    """303 R5's last condition: a change moved to `stage: build` is refused a release, writing
+    nothing; and a `start` carrying a restart, an upgrade or a reask never starts the hold."""
+    root, tree, folder, _ = _approved(tmp_path, capsys)
+    _close(root, "288-open-one")
+    start = _waits(capsys, tree)
+    assert start["released"]["starts"] is True, start["released"]
+    for key, value in (("restart", {"archive": "decision-1.md", "round": 2}),
+                       ("upgraded", {"round": 2, "decision": "D1", "answer": "upgrade"}),
+                       (factory.REASK, {"round": 1, "roles": ["code"]})):  # fmt: skip
+        state = factory.release_state(tree, folder, {**start, key: value})
+        assert state["starts"] is False, key
+        assert "a restart, an upgrade or a reask under way" in " | ".join(state["why"]), key
+    intent = folder / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace(
+        "stage: design", "stage: build"), encoding="utf-8", newline="\n")  # fmt: skip
+    files = _files(folder)
+    code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+    assert code == 1 and _files(folder) == files, out
+    assert any("past where a hold stands" in r for r in out["refusals"]), out
+
+
+@pytest.mark.portable
+def test_the_build_skill_waits_out_a_hold_in_the_open() -> None:
+    """303 R10, round 1: the wait gets the two hours its bound assumes, its return is read before
+    Step 0 so a hold still waiting is waited on again with no question, and the report says the
+    run starts by itself only while the session stays open."""
+    skill = _flat("plugins/factory/skills/build/SKILL.md")
+    assert "`timeout: 7200000`" in skill
+    assert "with no Step 0, no `fresh` and no question" in skill
+    assert "only while this session stays open" in skill
+    assert "`released.voided`" in skill and "a no leaves nothing approved" in skill, "303 D5"
+    readme = _flat("plugins/factory/README.md")
+    assert "`released.voided`" in readme and "or start did before a stop's question" in readme

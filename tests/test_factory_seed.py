@@ -1499,12 +1499,14 @@ def test_seed_start_offers_the_hold_alone_to_a_tier_2_with_no_spec(tmp_path, cap
     root, folder = _waiting_seed(tmp_path / "a", capsys, [WAITS], 2, "[009]")
     code, out = _run(capsys, factory.cmd_seed_start, root, WAITS, "build")
     assert code == 0 and out["refusals"] == [] and out["hold_only"] is True, out
-    assert out["hold"]["on"] == ["009"] and out["hold"]["typed"] == [], out["hold"]
+    assert out["hold"]["on"] == ["009"] and out["hold"]["approves"] == "spec", out["hold"]
+    assert out["hold"]["typed"] == ["hold until 009 land, then ask me"], out["hold"]
     q = out["question"]
     assert q.startswith("NNN-sync-drafts waits on 009-keep-drafts (depends_on)"), q
     assert "with no spec, held at stage: plan, its spec drafted when the hold is released" in q, q
     assert q.endswith(
-        "(yes, hold until 009 land / draft the spec now / edit the intent / change the tier)"
+        "(yes, draft the spec once 009 land / draft the spec now / edit the intent / change the "
+        "tier)"
     ), q
     assert "write this spec" not in q and "revise a requirement" not in q
     assert out["preview"].startswith("Waits on: 009-keep-drafts (depends_on)\n")
@@ -1557,6 +1559,7 @@ def test_a_held_seed_opens_at_plan_with_no_spec_and_holds(tmp_path, capsys) -> N
     root, folder = _waiting_seed(tmp_path, capsys, [WAITS], 2, "[009]")
     code, out = _run(capsys, factory.cmd_seed_start, root, WAITS, "build")
     assert code == 0 and out["hold_only"], out
+    seed_hold = out["hold"]
     (folder / "runs").mkdir()
     (folder / "runs" / "spec-draft.md").write_text(DRAFTED_SPEC, encoding="utf-8")
     code, out = _run(capsys, factory.cmd_open_seed, root, WAITS)
@@ -1573,11 +1576,14 @@ def test_a_held_seed_opens_at_plan_with_no_spec_and_holds(tmp_path, capsys) -> N
     assert _line(text, "depends_on") == "[009]", text
     assert factory._scaffold((change / "spec.md").read_text(encoding="utf-8"))
     assert not (change / "runs" / "spec-draft.md").exists()
-    code, out = _run(capsys, factory.cmd_hold, tree, number, "009")
+    # 303 R2, R3: the seed's run is the opened change's, so its approving hold is taken.
+    assert seed_hold["approves"] == "spec", seed_hold
+    code, out = _run(capsys, factory.cmd_hold, tree, number, "009", "spec", seed_hold["run"])
     assert code == 0, out
-    assert factory.held(change) == ["009"]
+    assert factory.held(change) == ["009"] and factory.held_approves(change) == "spec"
     code, out = _run(capsys, factory.cmd_start, tree, number, "build")
     assert out["hold"] and out["hold"]["on"] == ["009"] and out["spec"] is True, out
+    assert out["hold"]["run"] == seed_hold["run"], "a seed and its change read one run"
 
 
 @pytest.mark.portable

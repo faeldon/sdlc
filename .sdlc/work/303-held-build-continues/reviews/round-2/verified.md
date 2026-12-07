@@ -1,0 +1,8 @@
+- KEPT: test: C1: tests/test_factory.py:1216: mostly done, but one requested assertion is missing: nothing shows `hold` accepts `start`'s `hold.run` on this host with a non-default config. The only `cmd_hold` call (line 1239) passes the stale digest and expects a refusal, though the docstring says the digest is taken. Before the `sensitive` edit, call `cmd_hold(tree, "008", "288", "build", run)` and assert exit 0, ideally with a `[commands] check` set in that host's config as well.
+
+## Notes
+
+- **What is already done:** `test_the_run_fields_are_the_run_start_names` compares every `RUN_KEYS` field against `start`'s output, which `_start_out()` builds without calling `_run_fields()`. It also checks that the digest changes with `sensitive`. Only the acceptance assertion is left to rework.
+- **Why the gap matters:** the successful approving holds I read in `tests/test_factory.py`, `tests/test_land.py` and `tests/test_factory_seed.py` run on hosts with no gate and no sensitive list. So if `cmd_hold` hashed `None` or `[]` instead of the base branch's values (`factory.py` around line 5698), these tests would apparently still pass. I found this by reading the code and tests, not by mutating the code.
+- **After adding the assertion:** the host has an open `288` wait, so the successful hold writes `runs/held.md` and sets `depends_on:`. The later `start` and refused `hold` assertions need to still hold with that record present. Running the named test would settle it.
+- **What I ran:** `uv run --group dev pytest tests/test_factory.py::test_the_run_fields_are_the_run_start_names -q`, which passed (1 test). I did not run the gate. `build/round-2.gate.md` opens with `GATE: PASS`.

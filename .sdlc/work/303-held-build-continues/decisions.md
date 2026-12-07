@@ -1,0 +1,29 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Read the run digest's `factory.toml` from the base branch rather than the checkout? Going ahead with the base branch unless told otherwise. → superseded by D4
+  - OPTION: base branch — a base-branch change of `rounds` or reviewers is caught before `fresh`, as R5's test needs; but a change that edits its own `factory.toml` is hashed from a file its question didn't show
+  - OPTION: the checkout, through `load_config()` — matches the question word for word; but a base-branch change of `rounds` goes unseen until `fresh` has already run
+  - WHY: R5 asks that a `rounds` change on the base branch stop the release, and only the base branch's file shows it in time
+- [x] D2 (builder round 1, default): Bound `hold --wait` at `HOLD_WAIT` (6600 s) and have the skill rerun it while the hold still waits? Going ahead with the bound unless told otherwise. → settled by the approver: `plan.md` explains the `HOLD_WAIT` bound, the build skill reruns a still-waiting hold with no question or `fresh` and passes `timeout: 7200000`, and `test_hold_wait_returns_at_its_bound_still_waiting` covers the bound, so R7's other exits are unchanged.
+  - OPTION: a bound under two hours, rerun by the skill — fits the two hours a background command may run; costs one extra step every two hours
+  - OPTION: no bound, as R7 words it — one command; the harness kills it at two hours with no reading printed
+  - WHY: the background-command limit would otherwise end the wait with nothing printed
+- [x] D3 (builder round 1, default): Block a release on any new wait while `start` offers a hold, including a typed-only overlap that's not in the same code? Going ahead with blocking unless told otherwise. → settled by the approver: spec R5 requires that `start` offer no new hold, `release_state()` does that, and round 2's `SEEN:` line keeps overlaps already present at the hold from counting as new (code and behaviour, round 2).
+  - OPTION: block on any hold `start` offers — R5's literal words; the person weighs every overlap that appeared after the yes; a mention-only overlap also stops the auto-start
+  - OPTION: block only on waits whose `hold` is true — matches 302's rule that the train absorbs a small overlap; fewer stops
+  - WHY: R5 says "start itself offers no new hold", and the yes didn't weigh the new change
+- [x] D4 (code round 1, default): The digest hashes the base branch's `factory.toml`, but the question is worded from the checkout's `reviewers`, `rounds` and `light`. `start` runs before `fresh`, so on a worktree behind a base change to those keys the person approves a question naming one run, and the release starts another with a matching digest. Assuming the digest stays on the base branch, and the approving answer is offered only when the checkout's run fields equal the base's (otherwise the plain hold only). → decided: keep D1 as built
+  - OPTION: base digest, approving hold only when checkout and base agree — what was shown is what is approved; a change whose factory config differs gets no auto-start
+  - OPTION: keep D1 as built — simplest; the approved question can name a different run from the one that starts
+  - OPTION: word the held question and preview from the base branch's fields — always offers the approval; a change's own `reviewers` or `rounds` edit is no longer what the question shows
+  - WHY: R2 says the digest covers what the question and preview name, and the intent says the run approved must be the run that starts
+- [x] D5 (code round 1, default): When a released hold stops and asks (new wait, changed config) and the person answers no, the record still approves. If the cause later clears (the new overlap lands, the config is reverted), the next `/sdlc-factory:build` starts with no question. Assuming this stays as built. → decided: spend or void the approval whenever a stop leads to a question
+  - OPTION: leave the record approving — nothing more to write; an earlier yes can outlive a later no
+  - OPTION: spend or void the approval whenever a stop leads to a question — the later answer always wins; needs one more `hold` form or write
+  - WHY: the spec spends the yes only on `--release`, and the person still has to type the build command
+- [x] D6 (ux round 1, default): Should `/sdlc:status` and the board still say `starts its approved run, with no question` when it will in fact ask (a wait was dropped, or the base branch's gate or factory config changed)? Assuming yes, keep R9's wording. → settled by the approver: the approved spec's R9 gives this wording word for word, `held_step()` and `REFERENCE.md` follow it, and the build skill still shows why and asks before anything starts (behaviour, round 2).
+  - OPTION: keep R9's wording — matches the approved spec and keeps core from judging the release; in those cases the person is promised no question, then gets one with the reason
+  - OPTION: add "unless something changed since your yes" — never overpromises; a longer line on every released hold, and it still doesn't say what changed
+  - WHY: the person isn't stuck, since the build shows why before it asks, and nothing starts unapproved
+- [x] D7 (approver round 2, look): tests/test_factory.py: test_the_run_fields_are_the_run_start_names — its docstring says `hold` takes `start`'s digest, but nothing asserts it. The other successful approving holds the reviewers read run with no gate and no sensitive list, so `cmd_hold` could hash the wrong gate or list and those tests would apparently still pass. → decided: seen
+- [x] D8 (approver round 2, look): reconsider the approach — Answer D4 first, then add the one missing assertion by hand, with no new model, requirement rewrite or change of approach. → decided: seen

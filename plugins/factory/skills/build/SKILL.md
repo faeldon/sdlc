@@ -165,10 +165,38 @@ also has `hold`, the script's rule from `waits_on()`'s docstring: true for `depe
 edits). A `depends_on:` id that names a dropped change, or no change at all, is a `warnings`
 line, never a wait. A change no builder has started (Tier 1 at `plan`, Tier 2 at `plan` or
 `design`, with no `restart`, `upgraded` or `reask`) that waits on anything also gets `hold`: `on`,
-the numbers it waits on; `answer`, the hold's answer; `typed`, each answer the four-answer dialog
-leaves out; and `first`. With `hold.first` true its `question` and `preview` put the hold first;
-with `hold.first` false (no wait in the same code) the landing train absorbs the overlap, and the
-hold is offered typed only. Show each wait with its measure, as the question and preview word it.
+the numbers it waits on; `answer`, the hold's answer, which approves the run (`yes, build once
+288 land`, or `yes, draft the spec once 288 land` for a seed held with no spec); `plain`, the hold
+that approves nothing and asks again (`hold until 288 land, then ask me`); `typed`, each answer the
+four-answer dialog leaves out, `plain` last; `first`; `approves`, `build` or `spec`; and `run`, the
+digest of the run the question names. With `hold.first` true its `question` and `preview` put the
+hold first; with `hold.first` false (no wait in the same code) the landing train absorbs the
+overlap, and the hold is offered typed only. Show each wait with its measure, as the question and
+preview word it.
+
+**A hold whose yes approved the run.** On a change held by `hold.answer`, `start` also gives
+`released`: `approves`, `on`, `since`, `starts` and `why`; null for a change not held this way, a
+plain hold, or one already released. `released.starts` is true only when every change it waited on
+has closed and nothing changed since the yes: the record is the script's, unspent, no new wait,
+the same run (the base branch's factory config and gate), and the change still before any
+builder. **With `released.starts` true, ask no question:** that yes approved this run. Spend it,
+then bring the change up to date:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold <NNN> --release && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py fresh <NNN>
+```
+
+`hold <NNN> --release` adds `RELEASED:` to `runs/held.md`, so one yes starts one run, and
+refuses, naming why, when anything changed since `start` read it. If either refuses, show the
+refusal, naming the change, and stop: the next `/sdlc-factory:build NNN` asks. Otherwise, with
+`released.approves` `spec`, run Step 1's spec-writer, and show its draft and ask Step 2's question
+as always: nothing builds on a spec the person hasn't read. With `build`, say `NNN-slug: <the
+changes> landed; starting the run the hold approved`, show the change and the run as Step 1 does,
+and go to Step 3 as after a yes without a spec draft: `stage <NNN> build`, then the run. **With
+`released.starts` false,** show each of `released.why`, naming the change, then go on as below,
+and ask `start`'s question. `start` has spent the earlier yes (`released.voided`, its stamp), so
+say so: this answer is the one that counts, and a no leaves nothing approved.
 
 With no refusals, bring the change up to date before any agent reads it:
 
@@ -408,12 +436,14 @@ sound; the person comes back to it with `/sdlc-factory:build`, `/sdlc-factory:sp
 
 A typed `yes, <words>` to it is a yes with the person's direction for the builder.
 
-**With a `hold`**, the question opens by naming what the change waits on. With `hold.first` true
-(a `depends_on:` wait, or one in the same code), its first answer is `hold.answer` (`yes, hold
-until 288 and 290 land`), with `yes` second. With `hold.first` false, its answers are the
-question's as printed, `yes` first: `hold.answer` is no option, and sits on `hold.typed`. That
-answer, chosen or typed, is the hold, never a `yes, <words>` direction: run Step 3's hold, and
-nothing after it. An answer in `hold.typed` is left out of the dialog, and is still taken when
+**With a `hold`**, the question opens by naming what the change waits on, and that the hold's
+answer approves the run to start, with no second question, once they have all closed. With
+`hold.first` true (a `depends_on:` wait, or one in the same code), its first answer is
+`hold.answer` (`yes, build once 288 and 290 land`), with `yes` second. With `hold.first` false,
+its answers are the question's as printed, `yes` first: `hold.answer` is no option, and sits on
+`hold.typed`. That answer, chosen or typed, is the hold, never a `yes, <words>` direction: run
+Step 3's hold, and nothing after it but its wait. `hold.plain` (`hold until 288 land, then ask
+me`), typed, holds without approving the run: the next `/sdlc-factory:build NNN` asks again. An answer in `hold.typed` is left out of the dialog, and is still taken when
 typed in Other. `hold.answer`, when offered, is a yes option and carries the same preview as
 `yes`. A seed's `hold_only` question
 has no plain `yes`: its answers are `hold.answer`, `draft the spec now`, `edit the intent` and
@@ -447,22 +477,51 @@ its new `question`.
 
 ## Step 3 — Run it
 
-**On the hold's answer** (`hold.answer`, chosen or typed), open and hold the change, and start no
-agent. For a seed, run `open-seed` first, as below. With a spec draft, run `write-spec` and
-`stage <NNN> design`, as below, and never `stage <NNN> build`. For a seed asked with `hold_only`,
-run `open-seed` and `hold` only, with no `write-spec` and no `stage`: the change stays a Tier 2 at
-`stage: plan`, and `/sdlc-factory:build NNN` drafts its spec once the hold is released. Then:
+**On the hold's answer** (`hold.answer`, chosen or typed, or `hold.plain`, typed), open and hold
+the change, and start no agent yet. For a seed, run `open-seed` first, as below. With a spec draft,
+run `write-spec` and `stage <NNN> design`, as below, and never `stage <NNN> build`. For a seed
+asked with `hold_only`, run `open-seed` and `hold` only, with no `write-spec` and no `stage`: the
+change stays a Tier 2 at `stage: plan`, and its spec is drafted once the hold is released. Then,
+on `hold.answer`:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold <NNN> --on <hold.on> --approves <hold.approves> --run <hold.run>
+```
+
+or, on `hold.plain`:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold <NNN> --on <hold.on>
 ```
 
 `--on` takes `hold.on`'s numbers joined by commas. `hold` adds them to the change's
-`depends_on:`, writes `runs/held.md` and starts nothing. It refuses, writing nothing, for an id
-that no longer waits (a change closed since `start` asked): show the refusal, and run `start`
-again for the question as it now stands. Then report `NNN-slug: held until <numbers> land`, and
-that `/sdlc:status` and the board name `/sdlc-factory:build NNN` once they have. That ends the run
-for this change.
+`depends_on:` and writes `runs/held.md`; with `--approves`, it also records what the yes approved
+and the run's digest, vouched by the records ledger. It starts nothing. It refuses, writing
+nothing, for an id that no longer waits (a change closed since `start` asked), or a run that
+changed since it was shown: show the refusal, and run `start` again for the question as it now
+stands.
+
+After `hold.plain`, report `NNN-slug: held until <numbers> land`, and that `/sdlc:status` and the
+board name `/sdlc-factory:build NNN`, which asks again, once they have. That ends the run for
+this change. After `hold.answer`, report `NNN-slug: held until <numbers> land, then its run
+starts`, and that it starts by itself only while this session stays open; if it ends first, they
+run `/sdlc-factory:build NNN` once those have landed, which starts the approved run and asks no
+question. Then wait for them, with `run_in_background` and `timeout: 7200000` (a background
+command is otherwise stopped after ten minutes):
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold <NNN> --wait
+```
+
+It reads what the hold waits on every half minute and writes nothing. It returns once none is
+open, the hold is gone, or the change has moved on, or after nearly two hours with the hold still
+waiting, and prints `start`'s `released`. When it exits, read that `released` first. When its
+`why` still says `still waits on`, and names nothing else, the hold is only still waiting: run
+`hold <NNN> --wait` again, the same way, with no Step 0, no `fresh` and no question. Otherwise
+run Step 0 again for this change: its `released` says whether the run starts with no question,
+or shows why it stops and asks. If this session ends first, nothing waits: the landing that
+closes the last of them reports the release, and `/sdlc:status` and the board name
+`/sdlc-factory:build NNN`, which starts the approved run with no question.
 
 **For a seed, first open the change** the yes approved:
 

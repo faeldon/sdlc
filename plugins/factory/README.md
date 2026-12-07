@@ -48,14 +48,30 @@ branch yet. It also proposes each other open change whose diff touches a path th
 (or a seed's drafts) names, for the person to confirm, with a measure of each shared file: the
 lines it changes, and whether it is the same code (a function, symbol or section the intent or
 spec names, whose lines the open change edits), layout only, or only mentioned. On a change no
-builder has started, the question's first answer is `yes, hold until <numbers> land` for a
+builder has started, the question's first answer is `yes, build once <numbers> land` for a
 `depends_on:` wait or one in the same code (the rule is `waits_on()`'s docstring). A smaller
 overlap is still shown, with its measure, but `yes` comes first: the landing train absorbs it,
-and the hold is taken only when typed. That answer opens the
-change, for a seed through `open-seed` and for a Tier 2 through `write-spec` and `stage design`.
-It then runs `hold <NNN> --on <numbers>`, which sets `depends_on:` in place, writes `runs/held.md`
-and starts no agent. `/sdlc:status` and the board show what the change waits on, and name
-`/sdlc-factory:build NNN` once the last of those has closed.
+and the hold is taken only when typed. That answer approves the run the question names (the
+gate, each depth's reviewers and rounds, every role's model, `max_runs`, the mode), to start once
+those changes land, with no second question. It opens the change, for a seed through `open-seed`
+and for a Tier 2 through `write-spec` and `stage design`. It then runs `hold <NNN> --on <numbers>
+--approves build --run <digest>`, which sets `depends_on:` in place and writes `runs/held.md`
+with `APPROVES:` and `RUN:`, the digest of that run (`run_digest()`), vouched by the records
+ledger, and starts no agent yet. The supervisor then runs `hold <NNN> --wait` in the background,
+which writes nothing and returns once none of those changes is open. `start` then gives
+`released`, and with `released.starts` the skill runs `hold <NNN> --release` (its `RELEASED:`
+line: one yes, one run), `fresh`, and the builder, asking nothing. A seed held with no spec
+(`yes, draft the spec once <numbers> land`) approves only its spec-writer, and its draft is still
+shown and asked. A released hold stops and asks instead, naming why, when `fresh` refuses, when
+the base branch's factory config or gate changed since the yes (the digest differs), when a change
+it waited on was dropped, or when a new wait has appeared; `start` spends the yes before that
+question (`released.voided`), so its answer is the one that counts, and a cause that clears later
+starts nothing. `hold until <numbers> land, then ask
+me`, typed, holds without approving, as a hold made before 303 reads. A landing that closes the
+last change a hold waits on reports it (`land --close`'s and `train --run`'s `released`), and
+`/sdlc:status` and the board show what the change waits on, and name `/sdlc-factory:build NNN`
+once the last of those has closed: for an approving hold, as starting its approved run with no
+question.
 
 A seed whose `After:` seeds are each taken by an open change is opened the same way: `seed` gives
 those changes' numbers as `depends_on`, the draft carries them (`start` refuses one that leaves a
@@ -552,8 +568,13 @@ round.
   runs/parked.md                PARKED: gate, then what is held, by whom, since, the retry, the
                                 deadline and the attempts: a busy host's park, vouched as a gate
                                 record is, removed by the next attempt that isn't busy
-  runs/held.md                  HELD: the changes a hold waits on, then SINCE: when; written
-                                by hold, read by status and the board at plan or design
+  runs/held.md                  HELD: the changes a hold waits on, then SINCE: when; for a hold
+                                whose yes approved the run, APPROVES: build or spec, RUN: its
+                                digest and SEEN: the overlaps the yes was told the train absorbs,
+                                vouched, and RELEASED: once hold --release spent it,
+                                or start did before a stop's question;
+                                written by hold, read by start, the landing, status and the board
+                                at plan or design
   build/land-<n>.untracked      the untracked paths outside the folder as a fix at landing
                                 opened round land-<n>, so the fix's own new files are told from
                                 strays; read only while the records ledger vouches for it

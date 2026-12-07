@@ -3893,3 +3893,31 @@ def test_a_landing_with_no_check_says_it_ran_no_gate(tmp_path, capsys, monkeypat
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done"), out["landed"]) == (0, True, [tree.name]), out
     assert (out["gates"], out["ungated"]) == (0, why), out
+
+
+@pytest.mark.portable
+def test_the_loop_reports_released_holds(tmp_path, capsys, monkeypatch) -> None:
+    """303 R8: the loop's exit JSON carries `released`, every hold the closes it ran released, as
+    each `land --close` gave it; none when it closed nothing."""
+    released = [{"change": "003-held", "approves": "build", "starts": True, "why": []},
+                {"change": "004-plain", "approves": None}]  # fmt: skip
+    result = {"out": {"done": ["merge"], "released": released}}
+    code, out, ran = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
+    assert code == 0 and out["done"], out
+    assert ran[0][0][0] == ["land", "002-bb", "--close"], ran
+    assert out["released"] == released, out
+    code, out, ran = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("commit"))
+    assert code == 0 and out["released"] == [], out
+
+    # Two closes, each releasing its own: the exit carries both.
+    first = {"change": "005-first", "approves": None}
+    ran = _answers(monkeypatch, [{"out": {"done": ["merge"], "released": [first]}},
+                                 {"out": {"done": ["merge"], "released": released}}])  # fmt: skip
+    readings = iter([_step("close"), _step("close", change="003-cc"), {"next": "done"}])
+    monkeypatch.setattr(factory.landing, "_run_one", lambda m, argv, cwd: (0, next(readings), ""))
+    capsys.readouterr()
+    code = factory.landing._run_loop(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and len(ran) == 2, (out, ran)
+    assert sorted(r["change"] for r in out["released"]) == [
+        "003-held", "004-plain", "005-first"], out["released"]  # fmt: skip
