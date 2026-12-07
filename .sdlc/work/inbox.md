@@ -842,3 +842,21 @@ why (a spec gap, a policy call, scope), so no one can tell which kind of questio
 Split `asked` by the raising role and round and by a reason the ledger line can carry.
 Theme: autonomy
 Raised 2026-12-07.
+
+## [2026-12-07-13] [idea] The retrospective reads what Claude Code added, and what this install has
+
+Claude Code keeps adding built-ins that overlap what sdlc builds itself (on 2.1.332, `/code-review`
+with parallel and cloud reviewers, `/security-review`, `/simplify`, the `Workflow` tool, worktree
+isolation, Artifacts, `/ship` and `/steward`, scheduled agents), and some reach a region or account
+later than they're announced. Nothing in the plugin notices either. Two parts: a read-only
+`sdlc.py harness` that records what this install actually offers (`claude --version`, its commands
+and flags, the enabled plugins, and, through one small paid `claude -p` probe kept out of the gate,
+the built-in skills and tools a session gets) to `.sdlc/reports/harness-<date>.json`; and a
+retrospective pass that, when `underneath.changed.claude` is true, reads the Claude Code changelog
+between the last retrospective's version and today's against `docs/FEATURES.md` and that record,
+and proposes adopt, wrap or keep seeds, each only for what this install has. Product stance to
+settle: when a built-in covers a feature, sdlc wraps it with its own as the fallback, so a host
+whose Claude Code lacks it still runs (O1). The first audit, by hand, is
+.sdlc/reports/harness-audit-2026-12-07.md.
+Theme: retro
+Raised 2026-12-07.
