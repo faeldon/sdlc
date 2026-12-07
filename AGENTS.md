@@ -300,7 +300,10 @@ settings files (`factory_enabled()`, `config`'s `factory`, nothing run), for int
 reads the files a run leaves in a change's folder, the base branch's `gate_jobs` and the gate slots'
 lock files, for the hand gate (`_hand_slot()`), and appends the hand gate's line to the
 factory's records ledger in the git common dir (`_vouch()`, its line `factory_records.py`'s copy,
-pinned), the one file core writes for the factory to read, and, at ship's yes alone, ticks a run's
+pinned), and writes the hand gate's ticket in the gate queue there while it waits (`_hand_slot()`,
+309), the two files core writes for the factory to read, and reads the queue's tickets and the
+person's urgent marks, for the hand gate, `status` and the board (`gate_queue()`), and, at ship's
+yes alone, ticks a run's
 open defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and
 reads the train's run lock, for the board
 (`train_run_held()`), autopilot's state and run lock in the git common dir (`AUTOPILOT_STATE`,
@@ -343,7 +346,9 @@ answer starting `upgrade to Tier 2`, through `sdlc`'s own `upgrade`, once, its r
 restart's (`read_upgrade()`); `move` moves a Tier 2 requirement to the spec's Verification by one
 fixed edit of `spec.md`, only on the person's blocking answer starting `move R<n> to Verification`,
 the spec itself its record (`move_spec()`), so no agent edits an approved spec; a gate holds one
-of `gate_jobs` slots, locks in the git common dir, never `sdlc.lock`; a gate, build or accept
+of `gate_jobs` slots, locks in the git common dir, never `sdlc.lock`, given in the gate queue's
+order (`queue_order()`: landings, then urgent, then dependents and the longest wait); a gate,
+build or accept
 record is read as a verdict only while the records ledger in the git common dir vouches for it
 (`vouched()`, `RECORDS_LEDGER`), which its writer
 appends to before it writes, so a record written in a worktree is never one; its WAIT approves
@@ -364,8 +369,8 @@ tell from its child.
 Its calls are always its own: `Sdlc-Landed: by=autopilot`, a third value beside `auto` and
 `person` that no reader folds into either, `→ decided by autopilot:` on the ledger
 (`DECIDED_AUTOPILOT`, never `DECIDED`), `opened_by: autopilot` on an intent; it never upgrades a
-change, moves a requirement, runs cases, reasks an agent, or runs a check the read-only list
-refuses, and it holds
+change, moves a requirement, runs cases, reasks an agent, marks a change urgent in the gate queue
+(`cmd_urgent()`), or runs a check the read-only list refuses, and it holds
 (`hold_causes()`) what touches `[autopilot] guards` (unset, the docs and `[review] irreversible`
 and `sensitive`), the running plugin's own code whatever `guards` says (`own_paths()`), or a
 reply's `- CONTRACT:`/`- RELAX:` line, ends a run whose own code changes under it

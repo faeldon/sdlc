@@ -85,6 +85,9 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .autopilot-band strong { color: var(--stop); }
 .autopilot-band.quiet { color: var(--muted); }
 .autopilot-band a { color: var(--accent); }
+/* The gates waiting for a slot (309), in the order a freed slot goes to them. */
+.queue-strip { display: flex; flex-wrap: wrap; gap: 12px; padding: 6px 16px; color: var(--muted); }
+.queue-strip strong { color: inherit; }
 .title { margin: 4px 0 6px; overflow-wrap: anywhere; }
 .meta { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .next { margin-top: 6px; font-size: 12px; }
@@ -222,6 +225,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   <button class="seeds-btn" id="seeds" type="button" aria-haspopup="dialog" hidden></button>
 </header>
 <div id="autopilot" class="autopilot-band" hidden></div>
+<div id="gate-queue" class="queue-strip" aria-label="Gate queue" hidden></div>
 <main class="board" id="board"></main>
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden>
@@ -722,8 +726,18 @@ function autopilotBand(a) {
       `${a.calls} call${a.calls === 1 ? "" : "s"} to review`));
 }
 
+// The gate queue's strip (309), from `st.gate_queue` alone: each waiting gate in the order a freed
+// slot goes to it, its level, the open changes waiting on it, and its wait. Every node by h().
+function gateQueue(q) {
+  if (!q || !q.length) return null;
+  return h("div", { class: "queue-strip" }, h("strong", {}, `gate queue: ${q.length}`),
+    ...q.map((g, i) => h("span", {},
+      `${i + 1}. ${g.change} · ${g.level} · ${plural(g.dependents, "change")} waiting on it · waited ${dur(g.waited)}`)));
+}
+
 let last = "";
 let lastBand = "";
+let lastQueue = "";
 let changes = [];
 let shown = null;
 function render(st) {
@@ -740,6 +754,13 @@ function render(st) {
     $("autopilot").replaceChildren(...(band ? band.childNodes : []));
     $("autopilot").className = band ? band.className : "autopilot-band";
     $("autopilot").hidden = !band;
+  }
+  const strip = gateQueue(st.gate_queue);
+  const queued = strip ? strip.textContent : "";
+  if (queued !== lastQueue) {
+    lastQueue = queued;
+    $("gate-queue").replaceChildren(...(strip ? strip.childNodes : []));
+    $("gate-queue").hidden = !strip;
   }
   // The register's count, and its view while it is open, follow every poll.
   const reg = st.register;

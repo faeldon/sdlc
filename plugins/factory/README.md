@@ -285,6 +285,30 @@ spec.
   pressure)` once, on the same `SLOT_WAIT` clock, which `Waited:` counts: past it, a build round's
   gate parks on `memory` and a landing's stops the train naming memory. A machine with no reading
   never waits. `docs/REFERENCE.md`, *The machine's share*.
+- **The gate queue.** A freed slot goes to the waiting gate first in line, never to whichever
+  poller wins it. A waiting gate leaves a ticket beside the slot locks in the git common dir, and
+  the line is ordered by level first: `land` (every `gate --land`, with or without `--build`),
+  then `urgent`, then `normal` (a build round's gate, a `check`, a hand gate). Within a level, the
+  change more open changes wait on (by `depends_on:` or a hold) goes first, then whoever has waited
+  longest. A `normal` gate that has waited 30 minutes counts as `urgent`, ahead of fresher build
+  gates however many changes wait on them, and still behind every landing's gate. Nothing pre-empts a gate already running, a gate gone (its ticket's lock free) is
+  skipped and cleared, and memory pressure holds the head of the line as it holds any gate. A
+  waiting gate prints its place after its waiting line, and again when the place or the level
+  changes: `NNN-slug: place 2 in line for a gate slot (normal; 1 open changes wait on it; waited
+  40s)`. `sdlc.py status` lists the line under `Gate queue`, and the board shows it as a strip.
+  To put a change's gates ahead of the other build rounds', run this from a terminal in the repo
+  (its main checkout or the change's worktree), and the same with `--clear` added to take the mark
+  away:
+
+  ```bash
+  uv run --quiet --script <factory>/scripts/factory.py urgent <NNN>
+  ```
+
+  `<factory>` is this plugin's folder. With the marketplace registered from a clone, it is the
+  `Read from:` path on the `sdlc-factory` row of `claude plugin list` (`plugins/factory` in the
+  clone). Installed from GitHub, it is `~/.claude/plugins/cache/sdlc/sdlc-factory/<version>/`. The
+  mark is kept in the git common dir, never in a tree. It is the
+  person's alone, and it is refused under autopilot.
 - **Parked on a host resource, with a deadline.** A host whose check needs something one change
   at a time may use (a shared deployment, a database object) can say so: set `[park] exit` on the
   base branch, and have the check exit with that code, printing any of `SDLC-BUSY-RESOURCE:`,

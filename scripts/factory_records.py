@@ -1514,6 +1514,70 @@ TERMS_FILE = Path(".sdlc", "terms.local")
 TERM_MARK = "<term>"
 
 
+# ---------------------------------------------------------------- the gate queue (309)
+#
+# A waiting gate's ticket and the person's urgent marks, in the git common dir beside the slot
+# locks, under `factory.py`'s names; `read_ticket()`, `read_urgent()` and `queue_order()` are
+# copies of its own, pinned by `tests/test_gate_queue.py`. `sdlc.py` tries the ticket locks itself
+# (`gate_queue()`, `_hand_slot()`), so this module still opens no lock and runs no process.
+TICKET_NAME = "sdlc-factory-gate-ticket-{}.json"
+TICKET_LOCK = "sdlc-factory-gate-ticket-{}.lock"
+TICKET_GLOB = "sdlc-factory-gate-ticket-*.json"
+URGENT_FILE = "sdlc-factory-gate-urgent.json"
+URGENT_AFTER = 30 * 60
+QUEUE_LEVELS = ("land", "urgent", "normal")
+
+
+def read_ticket(text: str) -> dict | None:
+    """`factory.py`'s `read_ticket()`: a ticket's fields, or None for one that won't read."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    whole = [data.get(k) for k in ("dependents", "pid")]
+    if (
+        not isinstance(data.get("change"), str)
+        or data.get("level") not in ("land", "normal")
+        or any(isinstance(v, bool) or not isinstance(v, int) for v in whole)
+        or data["dependents"] < 0
+        or isinstance(data.get("since"), bool)
+        or not isinstance(data.get("since"), int | float)
+    ):
+        return None
+    return {k: data[k] for k in ("change", "level", "dependents", "pid", "since")}
+
+
+def read_urgent(text: str) -> set[str]:
+    """`factory.py`'s `read_urgent()`: the changes marked urgent; none when it won't read."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return set()
+    marks = data.get("changes") if isinstance(data, dict) else None
+    return set(marks) if isinstance(marks, dict) else set()
+
+
+def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]:
+    """`factory.py`'s `queue_order()`: the tickets in the order a freed slot goes to them, each a
+    copy with `effective`, the level it ranks at."""
+
+    def effective(t: dict) -> str:
+        if t["level"] == "land":
+            return "land"
+        if t["change"] in urgent or now - t["since"] >= URGENT_AFTER:
+            return "urgent"
+        return "normal"
+
+    ranked = [{**t, "effective": effective(t)} for t in tickets]
+    return sorted(
+        ranked,
+        key=lambda t: (QUEUE_LEVELS.index(t["effective"]), -t["dependents"], t["since"],
+                       t["token"]),
+    )  # fmt: skip
+
+
 # ---------------------------------------------------------------- an autopilot run (245)
 #
 # The board's band reads autopilot's state in the git common dir (`AUTOPILOT_STATE`), tries its

@@ -604,6 +604,7 @@ def test_the_slot_copies_are_the_factorys() -> None:
     """R8: the lock files' name, the poll, where `gate_jobs` lives and its default."""
     assert sdlc.SLOT_NAME == factory.SLOT_NAME
     assert sdlc.SLOT_POLL == factory.SLOT_POLL
+    assert (sdlc.SLOT_GRACE, sdlc.SLOT_GRACE_POLL) == (factory.SLOT_GRACE, factory.SLOT_GRACE_POLL)
     assert sdlc.FACTORY_CONFIG == factory.CONFIG_FILE
     assert factory.DEFAULTS["gate_jobs"] == sdlc.GATE_JOBS_DEFAULT
     assert sdlc.SLOT_WAIT == sdlc.GATE_TIMEOUT
@@ -1091,3 +1092,149 @@ def test_check_sh_takes_the_share() -> None:
     text = (ROOT / "check.sh").read_text(encoding="utf-8")
     line = 'uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}"'
     assert any(row.strip() == line for row in text.splitlines()), text
+
+
+# A child waiting for one slot as `factory.gate_slot()` does at `argv[3]`'s level, or through
+# `sdlc._hand_slot()` when `argv[3]` is `hand`, saying when it got it and holding it a moment.
+WAIT_TURN = """\
+import importlib.util, sys, time
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("child", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+if sys.argv[3] == "hand":
+    slot = mod._hand_slot(Path(sys.argv[2]), 1, "008-reopen-drafts", 60)
+else:
+    slot = mod.gate_slot(Path(sys.argv[2]), 1, "009-landing", sys.argv[3])
+with slot:
+    print(f"got {sys.argv[3]} {time.time()!r}", flush=True)
+    time.sleep(0.3)
+"""
+
+
+def _tickets_in(root: Path) -> int:
+    return len(list(_common(root).glob(sdlc.factory_records.TICKET_GLOB)))
+
+
+def _until(what) -> None:
+    end = time.monotonic() + 20
+    while not what():
+        assert time.monotonic() < end, "timed out waiting"
+        time.sleep(0.05)
+
+
+def test_the_hand_gate_waits_its_turn(repo, tmp_path) -> None:
+    """309 R14: a hand gate waiting first keeps a ticket at `normal` with its change's dependents
+    and says its place, and a landing's gate that came later takes the freed slot ahead of it;
+    both tickets are gone after."""
+    _write(repo / ".sdlc" / "work" / "010-waits" / "intent.md",
+           "---\nid: 010\nstage: build\ndepends_on: [008]\n---\n\n# 010\n")  # fmt: skip
+    child = _hold(HOLD_FACTORY, str(FACTORY_PY), str(repo), "60", str(tmp_path / "released"))
+    waiters = []
+    try:
+        waiters.append(subprocess.Popen(
+            [sys.executable, "-c", WAIT_TURN, str(SDLC_PY), str(repo), "hand"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+        ))  # fmt: skip
+        _until(lambda: _tickets_in(repo) == 1)
+        (path,) = _common(repo).glob(sdlc.factory_records.TICKET_GLOB)
+        ticket = sdlc.factory_records.read_ticket(path.read_text(encoding="utf-8"))
+        assert (ticket["change"], ticket["level"], ticket["dependents"]) == (NAME, "normal", 1)
+        # Past its `SLOT_GRACE`, so it has said its place before the landing comes.
+        time.sleep(1.0)
+        waiters.append(subprocess.Popen(
+            [sys.executable, "-c", WAIT_TURN, str(FACTORY_PY), str(repo), "land"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+        ))  # fmt: skip
+        _until(lambda: _tickets_in(repo) == 2)
+        # Polls enough for the hand gate to see the landing ahead of it before the slot frees.
+        time.sleep(1.0)
+    finally:
+        child.kill()
+        child.wait()
+    got, errs = [], []
+    for w in waiters:
+        out, err = w.communicate(timeout=60)
+        assert w.returncode == 0, (out, err)
+        _, who, when = out.split()
+        got.append((float(when), who))
+        errs.append(err)
+    assert min(got)[1] == "land", got
+    said = [line.split(" waited")[0] for line in errs[0].splitlines() if " in line " in line]
+    assert said[:2] == [
+        f"{NAME}: place {place} in line for a gate slot (normal; 1 open changes wait on it;"
+        for place in (1, 2)
+    ], errs[0]
+    assert not list(_common(repo).glob("sdlc-factory-gate-ticket-*")), "a ticket was left"
+
+
+def test_the_hand_gate_counts_its_dependents(repo) -> None:
+    """309 R14: the hand gate's ticket carries the open changes waiting on its change, by their
+    `depends_on:` and `runs/held.md`, each once, never a dropped one or the change itself."""
+    work = repo / ".sdlc" / "work"
+    for name, front, held in [
+        ("010-waits", "stage: build\ndepends_on: [008]\n", None),
+        ("011-held", "stage: plan\n", "8"),
+        ("012-both", "stage: plan\ndepends_on: [8]\n", "008"),
+        ("013-dropped", "stage: dropped\ndepends_on: [008]\n", None),
+        ("014-prefix", "stage: build\ndepends_on: [80]\n", None),
+    ]:
+        _write(work / name / "intent.md", f"---\nid: {name[:3]}\n{front}---\n\n# {name}\n")
+        if held:
+            _write(work / name / "runs" / "held.md", f"HELD: {held}\n")
+    assert sdlc._hand_dependents(repo, NAME) == 3
+
+
+def _ticket_count(repo: Path) -> int:
+    return len(list(_common(repo).glob("sdlc-factory-gate-ticket-*")))
+
+
+def test_the_hand_gate_honours_the_urgent_file(repo) -> None:
+    """309 R14, C2: a change the person marked urgent ranks `urgent` in the queue the hand gate,
+    `status` and the board read, ahead of an older `normal` ticket with more dependents."""
+    common = _common(repo)
+    older = sdlc._take_ticket(common, "009-older", 3)
+    mine = sdlc._take_ticket(common, NAME, 0)
+    try:
+        assert [q["change"] for q in sdlc.gate_queue(repo)] == ["009-older", NAME]
+        (common / sdlc.factory_records.URGENT_FILE).write_text(
+            json.dumps({"changes": {NAME: "2026-12-08T10:00:00Z"}}), encoding="utf-8"
+        )
+        queue = sdlc.gate_queue(repo)
+        assert [(q["change"], q["level"]) for q in queue] == [
+            (NAME, "urgent"), ("009-older", "normal")
+        ], queue  # fmt: skip
+    finally:
+        for token, fd in (older, mine):
+            sdlc._drop_ticket(common, token, fd)
+
+
+def _dead_ahead(repo: Path) -> None:
+    """A `land` ticket whose lock no process holds, as a gate killed mid-wait leaves it."""
+    common = _common(repo)
+    records = sdlc.factory_records
+    (common / records.TICKET_NAME.format("1-dead")).write_text(
+        json.dumps({"change": "009-gone", "level": "land", "dependents": 0, "pid": 1,
+                    "since": 1.0}), encoding="utf-8",
+    )  # fmt: skip
+    (common / records.TICKET_LOCK.format("1-dead")).write_text("", encoding="utf-8")
+
+
+def test_the_hand_gate_takes_its_ticket_away_on_every_way_out(repo, tmp_path, monkeypatch):
+    """309 R14, R9, C3: a hand gate that gives up on a slot or on memory leaves no ticket, and a
+    dead ticket ahead of it is removed while it waits."""
+    _dead_ahead(repo)
+    child = _hold(HOLD_FACTORY, str(FACTORY_PY), str(repo), "60", str(tmp_path / "released"))
+    try:
+        with pytest.raises(sdlc.SlotTimeout), sdlc._hand_slot(repo, 1, NAME, 0.5):
+            pass
+    finally:
+        child.kill()
+        child.wait()
+    assert _ticket_count(repo) == 0, "a slot timeout, or the dead ticket, left a file"
+    _dead_ahead(repo)
+    monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.1)
+    monkeypatch.setattr(sdlc, "memory_pressure", lambda: True)
+    with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, 1, NAME, 0.5):
+        pass
+    assert _ticket_count(repo) == 0, "a memory timeout, or the dead ticket, left a file"

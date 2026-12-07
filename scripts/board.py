@@ -27,7 +27,9 @@ open change's own folder, and `/autopilot` only the current autopilot run's `esc
 its marker's step (`sdlc.shipping_of()`), which keeps it under Landing until ship asks its
 question. While `/sdlc-factory:autopilot` has run, `autopilot` is its band (`autopilot_band()`):
 its state and run lock in the git common dir, read through `sdlc.factory_records`'s copies,
-opened read-only, never created, and the lock tried only when the state exists.
+opened read-only, never created, and the lock tried only when the state exists. `gate_queue` is
+the gates waiting for a slot, in the order a freed slot goes to them, as `status` lists them
+(`sdlc.gate_queue()`): each ticket lock opened read-only, and no ticket made or removed (309).
 `register` is the register as `status` ranks it, one `sdlc.next_up()` call reshaped and never
 ranked again (`register()`), and `seed_drafts` each seed group `/sdlc-factory:build <register id>`
 is drafting before any change exists, read from its folder under `.sdlc/reports/seeds/` by
@@ -160,6 +162,7 @@ def state(root: Path) -> dict:
         "changes": changes, "autopilot": autopilot_band(home, now),
         "register": register(root, home, cfg),
         "seed_drafts": sdlc.factory_records.seed_drafts(home, now),
+        "gate_queue": sdlc.gate_queue(home),
     }  # fmt: skip
 
 

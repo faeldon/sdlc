@@ -939,7 +939,11 @@ for memory (the machine reports memory pressure), up to 30 minutes` once, on the
 clock as its slot wait: still short of memory at its end, it refuses with `the machine stayed short
 of memory for 30 minutes: nothing was judged, run it again`, exits 1, and leaves the record as it
 was. Its check runs with `SDLC_CPUS`, its share of the machine. Without the factory it takes no
-slot and reads no memory.
+slot and reads no memory. With it, the hand gate waits its turn in the factory's gate queue as a
+`normal` gate, ranked by the open changes waiting on its change and by how long it has waited,
+behind any landing's gate. It prints its place after its waiting line (`NNN-slug: place 2 in line
+for a gate slot (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:status` lists the
+whole line under `Gate queue` while any gate waits (`plugins/factory/README.md`, *The gate queue*).
 
 A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: proof that only a
 deliberate revert could break, which the suite shouldn't carry forever. Each `## ` section is one

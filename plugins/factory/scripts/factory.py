@@ -223,7 +223,7 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 HELP_ORDER = (
     "config", "start", "seed", "open-seed", "fresh", "verdicts", "decisions", "ask", "carry",
     "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "hold",
-    "restart", "upgrade", "move",
+    "urgent", "restart", "upgrade", "move",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
     "cases", "land-fix", "ready", "escapes", "report-dir", "score", "slice", "answer", "autopilot",
 )  # fmt: skip
@@ -4971,6 +4971,11 @@ def _own_folder(text: str, name: str) -> str:
 # run by hand, takes the same slots through copies of these, pinned by `tests/test_hand_gate.py`.
 SLOT_NAME = "sdlc-factory-gate-{}.lock"
 SLOT_POLL = 0.25
+# How long a gate that finds too few slots free tries again, every `SLOT_GRACE_POLL`, before it
+# counts as waiting (309 R12): a gate ahead that has just taken its slot still holds its ticket for
+# a moment, and a gate with a slot to spare would otherwise say it waits behind it.
+SLOT_GRACE = 0.25
+SLOT_GRACE_POLL = 0.01
 
 
 def _slot_dir(root: Path) -> Path | None:
@@ -5003,12 +5008,201 @@ def _try_lock(fd: int) -> bool:
 
 
 def _unlock(fd: int) -> None:
+    """Let go of `_try_lock()`'s lock on `fd`, which stays open: a gate waiting its turn lets a
+    slot go and tries it again on the same descriptor (309), so a flock is unlocked here too, not
+    left to the descriptor's close."""
     if os.name == "nt":
         import msvcrt
 
         os.lseek(fd, 0, os.SEEK_SET)
         msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-    # Elsewhere, closing the descriptor releases a flock.
+        return
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+# The queue for the slots (309). A gate that waits leaves a ticket beside the slot locks: its
+# content in `TICKET_NAME` (change, level, dependents, pid, since) and its liveness in
+# `TICKET_LOCK`, a lock held on an open descriptor as a slot is, taken before the content is
+# written, so a ticket whose lock no process holds is a gate gone. A freed slot goes to the best
+# live ticket by `queue_order()`: level (`QUEUE_LEVELS`), then dependents, then the longest wait.
+# `urgent` is the person's alone, in `URGENT_FILE`, which only `factory.py urgent` writes; a
+# `normal` ticket waiting `URGENT_AFTER` counts as urgent. `sdlc.py`'s hand gate, `status` and the
+# board read through `factory_records.py`'s copies, pinned by `tests/test_gate_queue.py`.
+TICKET_NAME = "sdlc-factory-gate-ticket-{}.json"
+TICKET_LOCK = "sdlc-factory-gate-ticket-{}.lock"
+TICKET_GLOB = "sdlc-factory-gate-ticket-*.json"
+URGENT_FILE = "sdlc-factory-gate-urgent.json"
+URGENT_AFTER = GATE_TIMEOUT
+QUEUE_LEVELS = ("land", "urgent", "normal")
+
+
+def read_ticket(text: str) -> dict | None:
+    """A ticket's fields from its JSON, or None for one that won't read: `change` a string,
+    `level` `land` or `normal`, `dependents` and `pid` whole numbers, `dependents` never below 0,
+    and `since` a number of seconds."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    whole = [data.get(k) for k in ("dependents", "pid")]
+    if (
+        not isinstance(data.get("change"), str)
+        or data.get("level") not in ("land", "normal")
+        or any(isinstance(v, bool) or not isinstance(v, int) for v in whole)
+        or data["dependents"] < 0
+        or isinstance(data.get("since"), bool)
+        or not isinstance(data.get("since"), int | float)
+    ):
+        return None
+    return {k: data[k] for k in ("change", "level", "dependents", "pid", "since")}
+
+
+def read_urgent(text: str) -> set[str]:
+    """The changes `URGENT_FILE` marks urgent: the keys of its `changes` object. A file that
+    won't read marks none: never an error a gate stops on."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return set()
+    marks = data.get("changes") if isinstance(data, dict) else None
+    return set(marks) if isinstance(marks, dict) else set()
+
+
+def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]:
+    """The tickets in the order a freed slot goes to them, each a copy with `effective`, the level
+    it ranks at: `land` as asked; else `urgent` when its change is marked or it has waited
+    `URGENT_AFTER`; else `normal`. Then the more `dependents`, the earlier `since`, and the token,
+    so two readers always agree. Pure."""
+
+    def effective(t: dict) -> str:
+        if t["level"] == "land":
+            return "land"
+        if t["change"] in urgent or now - t["since"] >= URGENT_AFTER:
+            return "urgent"
+        return "normal"
+
+    ranked = [{**t, "effective": effective(t)} for t in tickets]
+    return sorted(
+        ranked,
+        key=lambda t: (QUEUE_LEVELS.index(t["effective"]), -t["dependents"], t["since"],
+                       t["token"]),
+    )  # fmt: skip
+
+
+def gate_dependents(root: Path, change: str) -> int:
+    """How many open changes wait on `change` (309 R6): each change worktree's own, not `stage:
+    dropped` and not `change` itself, whose `depends_on:` or `runs/held.md` names it, matched by
+    `names_change()`, each counted once. A tree whose `intent.md` won't read (not UTF-8, or gone
+    under a close) is skipped: an ordering hint never stops a gate. Its own reading, never
+    `_change_trees()`'s, so `dep_states()` keeps its own."""
+    count = 0
+    for path, name in worktrees(root):
+        if name == change or not DIR_RE.match(name):
+            continue
+        folder = path / work_rel(path) / name
+        try:
+            text = (folder / "intent.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if frontmatter(text).get("stage") == "dropped":
+            continue
+        ids = [*depends_ids(text), *(held(folder) or [])]
+        count += any(names_change(change, i) for i in ids)
+    return count
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write `text` to `path` through a temp file in its directory and `os.replace()`, so a reader
+    never meets it half written."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".sdlc-factory-tmp-")
+    os.close(fd)
+    try:
+        Path(tmp).write_text(text, encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _take_ticket(where: Path, change: str, level: str, dependents: int) -> tuple[str, int]:
+    """Put a ticket in line: its lock taken first, then its content written, so a ticket is never
+    readable without a live holder. Returns its token and the lock's descriptor."""
+    token = f"{os.getpid()}-{os.urandom(4).hex()}"
+    fd = os.open(where / TICKET_LOCK.format(token), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        _try_lock(fd)
+        ticket = {"change": change, "level": level, "dependents": dependents,
+                  "pid": os.getpid(), "since": time.time()}  # fmt: skip
+        _write_atomic(where / TICKET_NAME.format(token), json.dumps(ticket))
+    except BaseException:
+        os.close(fd)
+        (where / TICKET_LOCK.format(token)).unlink(missing_ok=True)
+        raise
+    return token, fd
+
+
+def _drop_ticket(where: Path, token: str, fd: int | None) -> None:
+    """Take a ticket out of line: its content first, then its lock let go and its file removed.
+    `fd` None for a dead ticket's, whose lock the caller holds no descriptor of."""
+    for step in ("json", "fd", "lock"):
+        try:
+            if step == "json":
+                (where / TICKET_NAME.format(token)).unlink(missing_ok=True)
+            elif step == "fd" and fd is not None:
+                _unlock(fd)
+                os.close(fd)
+            elif step == "lock":
+                (where / TICKET_LOCK.format(token)).unlink(missing_ok=True)
+        except OSError:
+            pass  # another reader cleared it first, or Windows holds it open a moment longer
+
+
+def _ticket_alive(lock: Path) -> bool:
+    """Whether another process holds a ticket's lock now: a lock file that is gone, or that this
+    process can take, is a gate gone. Opened read-only, never created."""
+    try:
+        fd = os.open(lock, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        if _try_lock(fd):
+            _unlock(fd)
+            return False
+        return True
+    finally:
+        os.close(fd)
+
+
+def _live_tickets(where: Path, mine: str | None = None) -> list[dict]:
+    """Every live ticket in line, each with its `token`; a dead one is removed, json first
+    (309 R9). `mine` is this gate's own, never tried."""
+    head, tail = TICKET_NAME.split("{}")
+    out = []
+    for path in sorted(where.glob(TICKET_GLOB)):
+        token = path.name[len(head) : -len(tail)]
+        if token != mine and not _ticket_alive(where / TICKET_LOCK.format(token)):
+            _drop_ticket(where, token, None)
+            continue
+        try:
+            ticket = read_ticket(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            ticket = None
+        if ticket is not None:
+            out.append({**ticket, "token": token})
+    return out
+
+
+def gate_queue_at(where: Path, mine: str | None = None) -> list[dict]:
+    """The queue now, in order: every live ticket, the person's urgent marks, the clock."""
+    try:
+        urgent = read_urgent((where / URGENT_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        urgent = set()
+    return queue_order(_live_tickets(where, mine), urgent, time.time())
 
 
 # Autopilot's run lock (216 R1), in the git common dir, held by `autopilot --run` for its whole
@@ -5107,12 +5301,43 @@ def _short_of_memory() -> bool:
         return False
 
 
+def _place_line(change: str, place: int, ticket: dict, waited: float) -> str:
+    """What a waiting gate says of its place in line (309 R13), counted from 1."""
+    return (
+        f"{change}: place {place + 1} in line for a gate slot ({ticket['effective']}; "
+        f"{ticket['dependents']} open changes wait on it; waited {int(waited)}s)"
+    )
+
+
+def _take_place(fds: list[int], place: int) -> int | None:
+    """One slot, when at least `place + 1` are free now: the slots are tried in turn, each one
+    taken held until enough are, then all but the first let go. Too few, and every one taken is
+    let go: a ticket ahead of this one is owed it."""
+    got = []
+    for k, fd in enumerate(fds):
+        if len(got) > place:
+            break
+        if _try_lock(fd):
+            got.append(k)
+    keep = got[0] if len(got) > place else None
+    for k in got:
+        if k != keep:
+            _unlock(fds[k])
+    return keep
+
+
 @contextmanager
-def gate_slot(root: Path, jobs: int, change: str) -> Iterator[tuple[int | None, float]]:
-    """Hold one of `jobs` gate slots for the `with` block, waiting until one is free and the
-    machine reports no memory pressure, and yield which (`k`) and how many seconds the wait took
-    (0.0 for none). A slot found free under pressure is let go at once and memory read again every
-    `MEMORY_POLL` (237 R8). Each wait says so once, on stderr; the two share one clock of at most
+def gate_slot(
+    root: Path, jobs: int, change: str, level: str = "normal"
+) -> Iterator[tuple[int | None, float]]:
+    """Hold one of `jobs` gate slots for the `with` block, waiting its turn in the queue (309) and
+    until the machine reports no memory pressure, and yield which (`k`) and how many seconds the
+    wait took (0.0 for none). While it waits it keeps a ticket at `level` (`land` or `normal`),
+    with the dependents `gate_dependents()` counts once, and takes a slot only when its place in
+    `gate_queue_at()`, from 0, is less than the slots it finds free; the ticket goes once it holds
+    a slot, and on every other way out. A slot found free under pressure is let go at once and
+    memory read again every `MEMORY_POLL` (237 R8). Each wait says so once, on stderr, and the
+    place line again when the place or the level changes; the waits share one clock of at most
     `SLOT_WAIT` seconds: past it, `SlotWaitExpired` (`MemoryWaitExpired` when a slot was free but
     memory short) is raised as the block is entered, holding nothing. Outside a git repo there are
     no slots: `(None, 0.0)`, and the gate runs unlimited, with no memory wait."""
@@ -5120,13 +5345,17 @@ def gate_slot(root: Path, jobs: int, change: str) -> Iterator[tuple[int | None, 
     if where is None:
         yield None, 0.0
         return
-    start, fds, held = time.monotonic(), [], None
+    start, fds, held, token, ticket_fd = time.monotonic(), [], None, None, None
     try:
         for k in range(jobs):
             fds.append(os.open(where / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
+        token, ticket_fd = _take_ticket(where, change, level, gate_dependents(root, change))
         said = short_said = False
+        told = None
         while held is None:
-            held = next((k for k, fd in enumerate(fds) if _try_lock(fd)), None)
+            queue = gate_queue_at(where, token)
+            place = next(i for i, t in enumerate(queue) if t["token"] == token)
+            held = _take_place(fds, place)
             if held is not None and _short_of_memory():
                 _unlock(fds[held])
                 held = None
@@ -5138,20 +5367,31 @@ def gate_slot(root: Path, jobs: int, change: str) -> Iterator[tuple[int | None, 
                     raise MemoryWaitExpired(round(time.monotonic() - start, 1))
                 time.sleep(MEMORY_POLL)
                 continue
+            if held is None and not said and time.monotonic() - start < SLOT_GRACE:
+                time.sleep(SLOT_GRACE_POLL)
+                continue
             if held is None:
                 if not said:
                     print(f"{change}: waiting for a gate slot ({jobs} of {jobs} in use)",
                           file=sys.stderr, flush=True)  # fmt: skip
                     said = True
+                if (place, queue[place]["effective"]) != told:
+                    told = (place, queue[place]["effective"])
+                    line = _place_line(change, place, queue[place], time.monotonic() - start)
+                    print(line, file=sys.stderr, flush=True)
                 if time.monotonic() - start >= SLOT_WAIT:
                     raise SlotWaitExpired(round(time.monotonic() - start, 1))
                 time.sleep(SLOT_POLL)
+        _drop_ticket(where, token, ticket_fd)
+        token = None
         waited = round(time.monotonic() - start, 1) if said or short_said else 0.0
         try:
             yield held, waited
         finally:
             _unlock(fds[held])
     finally:
+        if token is not None:
+            _drop_ticket(where, token, ticket_fd)
         for fd in fds:
             os.close(fd)
 
@@ -5361,7 +5601,7 @@ def cmd_check(root: Path, ident: str) -> int:
     cfg = load_config(root)[0]
     catch = cfg["park"]["exit"] is not None
     try:
-        with gate_slot(root, cfg["gate_jobs"], folder.name):
+        with gate_slot(root, cfg["gate_jobs"], folder.name, "normal"):
             sys.stdout.flush()
             try:
                 done = _run_check(root, command, catch, cfg["gate_jobs"])
@@ -5441,8 +5681,10 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
         if why := _unvouched_refusal(root, folder, path):
             return emit({"change": folder.name, "refusals": [why]}, 1)
     cfg = load_config(root)[0]
+    # A landing's gate goes ahead of every build round's (309 R5).
+    level = "land" if land else "normal"
     try:
-        with gate_slot(root, cfg["gate_jobs"], folder.name) as (slot, waited):
+        with gate_slot(root, cfg["gate_jobs"], folder.name, level) as (slot, waited):
             before = _tree_hashes(root, base)
             start = time.monotonic()
             try:
@@ -5825,6 +6067,46 @@ def cmd_hold(
 )  # fmt: skip
 def cli_hold(root: Path, args) -> int:
     return cmd_hold(root, args.id, args.on, args.approves, args.run, args.release, args.wait)
+
+
+def cmd_urgent(root: Path, ident: str, clear: bool = False) -> int:
+    """Mark change `ident` urgent in the gate queue (309 R7), or take the mark away with `clear`:
+    `URGENT_FILE` in the git common dir, `{"changes": {"<NNN-slug>": "<UTC stamp>"}}`, written by
+    temp file and `os.replace()`, never a file in a tree. A ticket already waiting reads it on its
+    next poll. The person's alone (R8): refused, writing nothing, under a live autopilot run and
+    for no such change. A clear of no mark writes nothing and exits 0."""
+    if autopilot_running(root):
+        return emit({"refusals": ["urgent is the person's call: never under autopilot"]}, 1)
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    where = _slot_dir(root)
+    if where is None:
+        return emit({"refusals": ["no git common dir: the gate queue lives there"]}, 1)
+    path = where / URGENT_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        data = None
+    marks = data.get("changes") if isinstance(data, dict) else None
+    marks = dict(marks) if isinstance(marks, dict) else {}
+    if clear and folder.name in marks:
+        del marks[folder.name]
+        _write_atomic(path, json.dumps({"changes": marks}, indent=2) + "\n")
+    elif not clear:
+        marks[folder.name] = _stamp_of(_clock())
+        _write_atomic(path, json.dumps({"changes": marks}, indent=2) + "\n")
+    return emit({"change": folder.name, "urgent": not clear})
+
+
+@command(
+    "urgent",
+    "put a change's gates ahead of the other build rounds' in the gate queue: the person's call",
+    arg("id"),
+    arg("--clear", action="store_true", help="take the mark away"),
+)
+def cli_urgent(root: Path, args) -> int:
+    return cmd_urgent(root, args.id, args.clear)
 
 
 # `sdlc.py`'s scaffold rule, copied (never imported) and pinned by `tests/test_factory_agent.py`:

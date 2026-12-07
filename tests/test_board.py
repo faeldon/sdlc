@@ -4316,3 +4316,35 @@ def test_an_approving_hold_names_its_run_on_status_and_the_board(repo, monkeypat
     assert rec["held_approves"] is None and "approved run" not in out, rec
     card = _cards(repo)["002-draft-history"]
     assert card["held_approves"] is None and "approved run" not in card["next"], card
+
+
+@pytest.mark.portable
+def test_the_board_shows_the_gate_queue(repo) -> None:
+    """309 R16: `/state.json`'s `gate_queue` is the queue `status` lists, in order, `[]` for
+    none; the board makes and removes no ticket, a dead one included, and the page draws it with
+    `h()`, which sets `textContent`."""
+    assert board.state(repo)["gate_queue"] == []
+    common = _common(repo)
+    dead = [common / name.format("1-dead") for name in (factory.TICKET_NAME, factory.TICKET_LOCK)]
+    dead[0].write_text(json.dumps({"change": "009-gone", "level": "land", "dependents": 0,
+                                   "pid": 1, "since": 1.0}), encoding="utf-8")  # fmt: skip
+    dead[1].write_text("", encoding="utf-8")
+    tickets = [factory._take_ticket(common, "001-reopen-drafts", "normal", 1),
+               factory._take_ticket(common, "002-draft-history", "land", 0)]  # fmt: skip
+    try:
+        before = sorted(p.name for p in common.glob("sdlc-factory-gate-*"))
+        queue = board.state(repo)["gate_queue"]
+        assert [(q["change"], q["level"], q["dependents"]) for q in queue] == [
+            ("002-draft-history", "land", 0),
+            ("001-reopen-drafts", "normal", 1),
+        ], queue
+        shown = [(q["change"], q["level"]) for q in sdlc.gate_queue(repo)]
+        assert [(q["change"], q["level"]) for q in queue] == shown, "the list status shows"
+        assert sorted(p.name for p in common.glob("sdlc-factory-gate-*")) == before
+    finally:
+        for token, fd in tickets:
+            factory._drop_ticket(common, token, fd)
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    strip = re.search(r"function gateQueue\(q\) \{(.*?)\n\}", page, re.S)
+    assert strip and "h(" in strip.group(1) and "HTML" not in strip.group(1), "drawn by h()"
+    assert "st.gate_queue" in page

@@ -3266,12 +3266,17 @@ def _hand_main(root: Path) -> Path:
 # The factory's gate slots, which a hand gate shares while `sdlc-factory` is enabled, so the two
 # never run more gates at once than the base branch's `gate_jobs`: a lock on each of
 # `sdlc-factory-gate-<k>.lock` in the git common dir, never `sdlc.lock`. Copies of `factory.py`'s
-# (`SLOT_NAME`, `SLOT_POLL`, `CONFIG_FILE`, `DEFAULTS["gate_jobs"]`, `_try_lock()`, `_gate_jobs()`,
-# `gate_slot()`, and for the machine's share `SDLC_CPUS` and `cpu_share()`), pinned to it by
-# `tests/test_hand_gate.py`, the lock functions by behaviour. The wait's limit is the hand gate's
-# own: the factory waits for as long as it takes.
+# (`SLOT_NAME`, `SLOT_POLL`, `SLOT_GRACE`, `CONFIG_FILE`, `DEFAULTS["gate_jobs"]`, `_try_lock()`,
+# `_gate_jobs()`, `gate_slot()`, and for the machine's share `SDLC_CPUS` and `cpu_share()`), pinned
+# to it by `tests/test_hand_gate.py`, the lock functions by behaviour. The wait's limit is the hand
+# gate's own: the factory waits for as long as it takes. The hand gate waits its turn in the
+# factory's gate queue (309) as a `normal` ticket, through `factory_records`' copies of its names,
+# parser and order (`tests/test_gate_queue.py`), and `gate_queue()` shows that queue to `status` and
+# the board.
 SLOT_NAME = "sdlc-factory-gate-{}.lock"
 SLOT_POLL = 0.25
+SLOT_GRACE = 0.25
+SLOT_GRACE_POLL = 0.01
 FACTORY_CONFIG = Path(HOST_DIR) / "factory.toml"
 GATE_JOBS_DEFAULT = 1
 SLOT_WAIT = GATE_TIMEOUT
@@ -3549,29 +3554,189 @@ def _wait_text(seconds: float) -> str:
     return f"{seconds / 60:g} minutes" if seconds >= 60 else f"{seconds:g} seconds"
 
 
+def _slot_unlock(fd: int) -> None:
+    """`factory.py`'s `_unlock()`: let go of a slot or ticket lock on `fd`, which stays open, so a
+    gate waiting its turn can let a slot go and try it again on the same descriptor (309)."""
+    if os.name == "nt":
+        closing._unlock(fd)
+        return
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def _ticket_alive(lock: Path) -> bool:
+    """Whether another process holds a gate ticket's lock now (309 R9): opened read-only, never
+    created; a lock file that is gone, or one this process can take, is a gate gone."""
+    try:
+        fd = os.open(lock, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        if _try_lock(fd):
+            _slot_unlock(fd)
+            return False
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def _drop_ticket(common: Path, token: str, fd: int | None) -> None:
+    """`factory.py`'s `_drop_ticket()`: the ticket's content first, then its lock let go and its
+    file removed; `fd` None for a dead ticket's."""
+    records = factory_records
+    for step in ("json", "fd", "lock"):
+        try:
+            if step == "json":
+                (common / records.TICKET_NAME.format(token)).unlink(missing_ok=True)
+            elif step == "fd" and fd is not None:
+                _slot_unlock(fd)
+                os.close(fd)
+            elif step == "lock":
+                (common / records.TICKET_LOCK.format(token)).unlink(missing_ok=True)
+        except OSError:
+            pass  # another reader cleared it first, or Windows holds it open a moment longer
+
+
+def _queue_tickets(common: Path, mine: str | None = None, clear: bool = False) -> list[dict]:
+    """Every live gate ticket in the git common dir, each with its `token`, read through
+    `factory_records`' parser. A dead one is left out, and removed only with `clear`, which a
+    waiting hand gate passes and `status` and the board never do (309 R9)."""
+    records = factory_records
+    head, tail = records.TICKET_NAME.split("{}")
+    out = []
+    for path in sorted(common.glob(records.TICKET_GLOB)):
+        token = path.name[len(head) : -len(tail)]
+        if token != mine and not _ticket_alive(common / records.TICKET_LOCK.format(token)):
+            if clear:
+                _drop_ticket(common, token, None)
+            continue
+        try:
+            ticket = records.read_ticket(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            ticket = None
+        if ticket is not None:
+            out.append({**ticket, "token": token})
+    return out
+
+
+def _queue_at(common: Path, mine: str | None = None, clear: bool = False) -> list[dict]:
+    """The gate queue now, in `factory_records.queue_order()`'s order, with the urgent marks."""
+    try:
+        text = (common / factory_records.URGENT_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    urgent = factory_records.read_urgent(text)
+    return factory_records.queue_order(_queue_tickets(common, mine, clear), urgent, time.time())
+
+
+def gate_queue(home: Path) -> list[dict]:
+    """The gate queue as `status` and the board show it (309 R15, R16): each live ticket in order,
+    its `change`, effective `level`, `dependents` and `waited` seconds. Read-only: each ticket
+    lock is opened read-only and none is created or removed. Empty outside git."""
+    common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        return []
+    now = time.time()
+    return [
+        {"change": t["change"], "level": t["effective"], "dependents": t["dependents"],
+         "waited": max(0, int(now - t["since"]))}
+        for t in _queue_at(Path(common))
+    ]  # fmt: skip
+
+
+def _hand_dependents(home: Path, change: str) -> int:
+    """How many open changes wait on `change` (309 R14): each change folder `change_dirs()` finds,
+    not `stage: dropped` and not `change` itself, whose `depends_on:` or `runs/held.md` names it,
+    matched by `names_change()`, each counted once."""
+    count = 0
+    for folder in change_dirs(home):
+        if folder.name == change or _stage(folder) == "dropped":
+            continue
+        try:
+            text = (folder / "intent.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        ids = [*depends_on(text), *(factory_records.held(folder) or [])]
+        count += any(names_change(change, i) for i in ids)
+    return count
+
+
+def _take_ticket(common: Path, change: str, dependents: int) -> tuple[str, int]:
+    """`factory.py`'s `_take_ticket()` at `normal`: the lock taken first, then the content written
+    by temp file and `os.replace()`. Returns the token and the lock's descriptor."""
+    records = factory_records
+    token = f"{os.getpid()}-{os.urandom(4).hex()}"
+    lock = common / records.TICKET_LOCK.format(token)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        _try_lock(fd)
+        ticket = {"change": change, "level": "normal", "dependents": dependents,
+                  "pid": os.getpid(), "since": time.time()}  # fmt: skip
+        tmp_fd, tmp = tempfile.mkstemp(dir=common, prefix=".sdlc-factory-tmp-")
+        os.close(tmp_fd)
+        try:
+            Path(tmp).write_text(json.dumps(ticket), encoding="utf-8", newline="\n")
+            os.replace(tmp, common / records.TICKET_NAME.format(token))
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    except BaseException:
+        os.close(fd)
+        lock.unlink(missing_ok=True)
+        raise
+    return token, fd
+
+
+def _take_place(fds: list[int], place: int) -> int | None:
+    """`factory.py`'s `_take_place()`: one slot when at least `place + 1` are free now."""
+    got = []
+    for k, fd in enumerate(fds):
+        if len(got) > place:
+            break
+        if _try_lock(fd):
+            got.append(k)
+    keep = got[0] if len(got) > place else None
+    for k in got:
+        if k != keep:
+            _slot_unlock(fds[k])
+    return keep
+
+
 @contextmanager
 def _hand_slot(
     home: Path, jobs: int, change: str, wait: float
 ) -> Iterator[tuple[int | None, float]]:
     """Hold one of `jobs` gate slots for the `with` block, as `factory.py`'s `gate_slot()` does,
-    and yield which (`k`) and the seconds waited (0.0 for none). A slot found free while the
+    and yield which (`k`) and the seconds waited (0.0 for none). It waits its turn in the gate
+    queue (309 R14): a ticket at `normal` with its dependents (`_hand_dependents()`), a slot taken
+    only when its place, from 0, is less than the slots free, its ticket gone once it holds one
+    and on every other way out, and a dead ticket ahead removed. A slot found free while the
     machine reports memory pressure is let go and memory read again every `MEMORY_POLL`. Each
-    wait says so once on stderr, naming its limit; the two share one clock: past `wait` with no
-    slot, `SlotTimeout`, or `MemoryTimeout` when a slot was free but memory short, every
-    descriptor closed. Outside a git repo there are no slots: `(None, 0.0)`."""
+    wait says so once on stderr, naming its limit, and its place again when it changes; the two
+    share one clock: past `wait` with no slot, `SlotTimeout`, or `MemoryTimeout` when a slot was
+    free but memory short, every descriptor closed. Outside a git repo there are no slots:
+    `(None, 0.0)`."""
     common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         yield None, 0.0
         return
-    start, fds, held = time.monotonic(), [], None
+    where = Path(common)
+    start, fds, held, token, ticket_fd = time.monotonic(), [], None, None, None
     try:
         for k in range(jobs):
-            fds.append(os.open(Path(common) / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
+            fds.append(os.open(where / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
+        token, ticket_fd = _take_ticket(where, change, _hand_dependents(home, change))
         said = short_said = False
+        told = None
         while held is None:
-            held = next((k for k, fd in enumerate(fds) if _try_lock(fd)), None)
+            queue = _queue_at(where, token, clear=True)
+            place = next(i for i, t in enumerate(queue) if t["token"] == token)
+            held = _take_place(fds, place)
             if held is not None and _short_of_memory():
-                closing._unlock(fds[held])
+                _slot_unlock(fds[held])
                 held = None
                 if time.monotonic() - start >= wait:
                     raise MemoryTimeout
@@ -3581,6 +3746,9 @@ def _hand_slot(
                     short_said = True
                 time.sleep(MEMORY_POLL)
                 continue
+            if held is None and not said and time.monotonic() - start < SLOT_GRACE:
+                time.sleep(SLOT_GRACE_POLL)
+                continue
             if held is None:
                 if time.monotonic() - start >= wait:
                     raise SlotTimeout
@@ -3588,13 +3756,24 @@ def _hand_slot(
                     print(f"{change}: waiting for a gate slot ({jobs} of {jobs} in use), up to "
                           f"{_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
                     said = True
+                mine = queue[place]
+                if (place, mine["effective"]) != told:
+                    told = (place, mine["effective"])
+                    print(f"{change}: place {place + 1} in line for a gate slot "
+                          f"({mine['effective']}; {mine['dependents']} open changes wait on it; "
+                          f"waited {int(time.monotonic() - start)}s)", file=sys.stderr,
+                          flush=True)  # fmt: skip
                 time.sleep(SLOT_POLL)
+        _drop_ticket(where, token, ticket_fd)
+        token = None
         waited = round(time.monotonic() - start, 1) if said or short_said else 0.0
         try:
             yield held, waited
         finally:
-            closing._unlock(fds[held])
+            _slot_unlock(fds[held])
     finally:
+        if token is not None:
+            _drop_ticket(where, token, ticket_fd)
         for fd in fds:
             os.close(fd)
 
@@ -12128,6 +12307,14 @@ def print_status(a: dict) -> None:
         if tildes and tildes[-1] == key:
             print(STATUS_TILDE)
 
+    # The gates waiting for a slot (309 R15), in the order a freed slot goes to them; left out
+    # with none waiting, which is most of the time.
+    if queue := a.get("gate_queue"):
+        print(f"\n■ Gate queue: {len(queue)}")
+        for i, q in enumerate(queue, 1):
+            print(f"    {i}. {q['change']}  {q['level']}  {q['dependents']} open changes wait on "
+                  f"it  waited {q['waited']}s")  # fmt: skip
+
     # Left out where releasing isn't set up and nothing has landed: most repos, most of the time.
     rel = a.get("release")
     shims = rel.get("deprecations", {}) if rel else {}
@@ -12397,6 +12584,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["bugs"] = bugs_summary(bugs, words, date.fromisoformat(a["today"]))
     a["setup"] = setup_nudge(root)
     a["update"] = update_nudge(root)
+    a["gate_queue"] = gate_queue(home)
     print_status(a)
     return 0
 

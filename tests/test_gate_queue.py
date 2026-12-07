@@ -1,0 +1,602 @@
+"""The gate queue (309): a waiting gate's ticket in the git common dir, the order a freed slot is
+given in (`queue_order()`), the person's `urgent`, and core's copies for the hand gate, `status`
+and the board.
+
+`factory.py` is loaded by path, once, in `factory_helpers.py`; `factory_records.py` by path here.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from factory_helpers import (
+    FACTORY_PY,
+    NAME,
+    ROOT,
+    _build_report,
+    _change,
+    _gate_config,
+    _git,
+    factory,
+    sdlc,
+)
+
+RECORDS_PY = ROOT / "scripts" / "factory_records.py"
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+records = _load("factory_records_queue", RECORDS_PY)
+
+NOW = 1_000_000.0
+
+
+def _ticket(token: str, change: str, level: str = "normal", dependents: int = 0,
+            ago: float = 10.0) -> dict:  # fmt: skip
+    return {"token": token, "change": change, "level": level, "dependents": dependents,
+            "pid": 1, "since": NOW - ago}  # fmt: skip
+
+
+# R2's table: each ticket, and the order it must come out in, by token.
+TABLE = [
+    _ticket("a", "001-a", ago=100),
+    _ticket("b", "002-b", dependents=2, ago=5),
+    _ticket("c", "003-c", level="land", ago=1),
+    _ticket("d", "004-d", dependents=2, ago=50),
+    _ticket("e", "005-e", ago=100),
+    _ticket("f", "006-f", level="land", dependents=1, ago=0.5),
+    _ticket("g", "007-g", ago=20),
+]
+URGENT = {"007-g", "003-c"}
+ORDER = ["f", "c", "g", "d", "b", "a", "e"]
+
+
+# ---------------------------------------------------------------- R2, R3: the order
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, records], ids=["factory", "records"])
+def test_the_queue_orders_by_level_then_dependents_then_wait(mod) -> None:
+    """R2: `land`, then `urgent`, then `normal`; within a level more dependents first; then the
+    earlier `since`; then the token. A change marked urgent ranks `urgent` unless it is `land`."""
+    got = mod.queue_order(list(reversed(TABLE)), URGENT, NOW)
+    assert [t["token"] for t in got] == ORDER
+    levels = {t["token"]: t["effective"] for t in got}
+    assert levels == {"f": "land", "c": "land", "g": "urgent", "d": "normal", "b": "normal",
+                      "a": "normal", "e": "normal"}  # fmt: skip
+    assert mod.queue_order([], set(), NOW) == []
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, records], ids=["factory", "records"])
+def test_a_long_wait_counts_as_urgent(mod) -> None:
+    """R3: a `normal` ticket waiting `URGENT_AFTER` or more ranks `urgent`: above a fresh
+    `normal`, even one with more dependents, and still below `land`."""
+    old = _ticket("o", "001-old", ago=mod.URGENT_AFTER)
+    young = _ticket("y", "002-young", dependents=5, ago=mod.URGENT_AFTER - 1)
+    land = _ticket("l", "003-land", level="land", ago=1)
+    got = mod.queue_order([young, old, land], set(), NOW)
+    assert [(t["token"], t["effective"]) for t in got] == [
+        ("l", "land"),
+        ("o", "urgent"),
+        ("y", "normal"),
+    ]
+
+
+@pytest.mark.portable
+def test_urgent_after_is_inside_the_slot_wait() -> None:
+    """R3: a normal wait turns urgent before it would park."""
+    assert 0 < factory.URGENT_AFTER < factory.SLOT_WAIT
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"change": "008-x", "level": "land", "dependents": 2, "pid": 7, "since": 12.5}',
+        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12}',
+        '{"change": "008-x", "level": "urgent", "dependents": 0, "pid": 7, "since": 12}',
+        '{"change": "008-x", "level": "normal", "dependents": -1, "pid": 7, "since": 12}',
+        '{"change": "008-x", "level": "normal", "dependents": true, "pid": 7, "since": 12}',
+        '{"change": 8, "level": "normal", "dependents": 0, "pid": 7, "since": 12}',
+        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7}',
+        "[1, 2]",
+        "not json",
+        "",
+    ],
+)
+def test_the_queue_copies_are_the_factorys(text: str) -> None:
+    """R14: core's copies are the factory's: the file names, `URGENT_AFTER`, the levels, the
+    ticket and urgent parsers, and `queue_order()` on R2's table."""
+    for name in ("TICKET_NAME", "TICKET_LOCK", "TICKET_GLOB", "URGENT_FILE", "URGENT_AFTER",
+                 "QUEUE_LEVELS"):  # fmt: skip
+        assert getattr(records, name) == getattr(factory, name), name
+    assert records.read_ticket(text) == factory.read_ticket(text)
+    assert records.read_urgent(text) == factory.read_urgent(text)
+    urgent = '{"changes": {"008-x": "2026-12-07T10:00:00Z", "9": "x"}}'
+    assert records.read_urgent(urgent) == factory.read_urgent(urgent) == {"008-x", "9"}
+    assert records.queue_order(TABLE, URGENT, NOW) == factory.queue_order(TABLE, URGENT, NOW)
+
+
+# ---------------------------------------------------------------- the factory's wait (R1, R4–R13)
+
+# A child that holds slot 0 through `gate_slot()`, says so, and holds it `argv[3]` seconds (or
+# until killed), stamping when it lets go into `argv[4]`.
+HOLD = """\
+import importlib.util, sys, time
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
+factory = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(factory)
+with factory.gate_slot(Path(sys.argv[2]), 1, "001-holder") as (slot, waited):
+    print(f"held {slot}", flush=True)
+    time.sleep(float(sys.argv[3]))
+    Path(sys.argv[4]).write_text(repr(time.time()), encoding="utf-8")
+"""
+# A child that waits for one slot as change `argv[3]` at level `argv[4]`, with `argv[5]`
+# dependents, says when it got it, and holds it `argv[6]` seconds.
+WAIT = """\
+import importlib.util, sys, time
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
+factory = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(factory)
+factory.gate_dependents = lambda root, change: int(sys.argv[5])
+with factory.gate_slot(Path(sys.argv[2]), 1, sys.argv[3], sys.argv[4]) as (slot, waited):
+    print(f"got {sys.argv[3]} {time.time()!r}", flush=True)
+    time.sleep(float(sys.argv[6]))
+"""
+
+
+def _repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    return root
+
+
+def _common(root: Path) -> Path:
+    return Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+
+
+def _tickets(root: Path) -> list[Path]:
+    return sorted(_common(root).glob("sdlc-factory-gate-ticket-*"))
+
+
+def _until(what, seconds: float = 20.0) -> None:
+    """Poll `what()` until it is true, failing past `seconds`."""
+    end = time.monotonic() + seconds
+    while not what():
+        assert time.monotonic() < end, "timed out waiting"
+        time.sleep(0.05)
+
+
+def _jsons(root: Path) -> int:
+    return len(list(_common(root).glob(factory.TICKET_GLOB)))
+
+
+def _holder(root: Path, tmp_path: Path, seconds: float = 120.0) -> subprocess.Popen:
+    child = subprocess.Popen(
+        [sys.executable, "-c", HOLD, str(FACTORY_PY), str(root), str(seconds),
+         str(tmp_path / "released")],
+        stdout=subprocess.PIPE, encoding="utf-8",
+    )  # fmt: skip
+    assert child.stdout.readline().strip() == "held 0"
+    return child
+
+
+def _waiter(root: Path, change: str, level: str, dependents: int = 0) -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, "-c", WAIT, str(FACTORY_PY), str(root), change, level, str(dependents),
+         "0.3"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+    )  # fmt: skip
+
+
+def _kill(child: subprocess.Popen) -> None:
+    child.kill()
+    child.wait()
+
+
+def _first_to_get(waiters: list[subprocess.Popen]) -> str:
+    got = []
+    for w in waiters:
+        out, err = w.communicate(timeout=60)
+        assert w.returncode == 0, (out, err)
+        _, change, when = out.split()
+        got.append((float(when), change))
+    return min(got)[1]
+
+
+def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch) -> None:
+    """R1: a ticket while a gate waits, with its fields; none once it takes a slot, nor after a
+    slot wait expires, a memory wait expires, or an exception."""
+    root = _repo(tmp_path)
+    holder = _holder(root, tmp_path)
+    try:
+        waiter = _waiter(root, "008-x", "land", 2)
+        _until(lambda: _jsons(root) == 1)
+        (path,) = _common(root).glob(factory.TICKET_GLOB)
+        ticket = factory.read_ticket(path.read_text(encoding="utf-8"))
+        assert ticket["change"] == "008-x" and ticket["level"] == "land", ticket
+        assert ticket["dependents"] == 2 and ticket["pid"] == waiter.pid, ticket
+        assert abs(ticket["since"] - time.time()) < 30, ticket
+        token = path.name[len("sdlc-factory-gate-ticket-") : -len(".json")]
+        assert (_common(root) / factory.TICKET_LOCK.format(token)).is_file()
+    finally:
+        _kill(holder)
+    waiter.communicate(timeout=60)
+    assert waiter.returncode == 0 and _tickets(root) == [], "the ticket outlived its wait"
+
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.5)
+    holder = _holder(root, tmp_path)
+    try:
+        with pytest.raises(factory.SlotWaitExpired), factory.gate_slot(root, 1, NAME):
+            pass
+    finally:
+        _kill(holder)
+    assert _tickets(root) == [], "a slot wait that expired left its ticket"
+
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.1)
+    monkeypatch.setattr(factory, "memory_pressure", lambda: True)
+    with pytest.raises(factory.MemoryWaitExpired), factory.gate_slot(root, 1, NAME):
+        pass
+    assert _tickets(root) == [], "a memory wait that expired left its ticket"
+
+    def boom() -> bool:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(factory, "_short_of_memory", boom)
+    with pytest.raises(RuntimeError), factory.gate_slot(root, 1, NAME):
+        pass
+    assert _tickets(root) == [], "an exception left its ticket"
+
+
+def test_a_freed_slot_goes_to_the_landing_first(tmp_path) -> None:
+    """R4: a `normal` waiter that came first and a `land` waiter that came later: the slot, once
+    free, goes to the landing."""
+    root = _repo(tmp_path)
+    holder = _holder(root, tmp_path)
+    try:
+        build = _waiter(root, "001-build", "normal")
+        _until(lambda: _jsons(root) == 1)
+        land = _waiter(root, "002-land", "land")
+        _until(lambda: _jsons(root) == 2)
+    finally:
+        _kill(holder)
+    assert _first_to_get([build, land]) == "002-land"
+
+
+def test_a_freed_slot_goes_to_the_change_others_wait_on(tmp_path) -> None:
+    """R4: two `normal` waiters; the later one has more dependents, and gets the slot first."""
+    root = _repo(tmp_path)
+    holder = _holder(root, tmp_path)
+    try:
+        lone = _waiter(root, "001-lone", "normal", 0)
+        _until(lambda: _jsons(root) == 1)
+        awaited = _waiter(root, "002-awaited", "normal", 2)
+        _until(lambda: _jsons(root) == 2)
+    finally:
+        _kill(holder)
+    assert _first_to_get([lone, awaited]) == "002-awaited"
+
+
+class _Asked(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    "how, level",
+    [("gate", "normal"), ("check", "normal"), ("land", "land"), ("land-build", "land")],
+)
+def test_each_gate_asks_its_level(tmp_path, monkeypatch, how, level) -> None:
+    """R5: a landing's gate, with or without `--build`, asks for `land`; a build round's gate and
+    an agent's `check` for `normal`."""
+    root = _change(tmp_path)
+    _gate_config(root, "true", 'build = "true"\n')
+    _build_report(root, 1)
+    asked = []
+
+    def slot(root, jobs, change, level="normal"):
+        asked.append(level)
+        raise _Asked
+
+    monkeypatch.setattr(factory, "gate_slot", slot)
+    if how.startswith("land"):
+        monkeypatch.setattr(factory, "land_round", lambda folder: 1)
+        monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
+        monkeypatch.setattr(factory, "_record_land", lambda *a: None)
+    with pytest.raises(_Asked):
+        if how == "check":
+            factory.cmd_check(root, "008")
+        else:
+            factory.cmd_gate(root, "008", how.startswith("land"), build=how == "land-build")
+    assert asked == [level]
+
+
+def _worktree(root: Path, name: str, front: str, held: str | None = None) -> None:
+    """A change worktree `name`, its intent's frontmatter holding `front`, and `held` as its
+    `runs/held.md`'s ids."""
+    tree = root / ".claude" / "worktrees" / name
+    _git(root, "worktree", "add", "-q", "-b", name, str(tree), "main")
+    folder = tree / ".sdlc" / "work" / name
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(f"---\nid: {name[:3]}\n{front}---\n\n# {name}\n",
+                                      encoding="utf-8")  # fmt: skip
+    if held is not None:
+        (folder / "runs").mkdir()
+        (folder / "runs" / "held.md").write_text(f"HELD: {held}\nSINCE: 2026-12-07T10:00:00Z\n",
+                                                 encoding="utf-8")  # fmt: skip
+
+
+def test_dependents_count_open_changes_that_wait(tmp_path) -> None:
+    """R6: each open change whose `depends_on:` or `runs/held.md` names the change, once; never a
+    dropped one, the change itself, or one naming a number that only shares a prefix."""
+    root = _change(tmp_path)
+    intent = root / ".sdlc" / "work" / NAME / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace("idea:\n", "idea:\n"
+                      "depends_on: [008]\n"), encoding="utf-8")  # fmt: skip
+    _worktree(root, "010-waits", "stage: build\ndepends_on: [008]\n")
+    _worktree(root, "011-held", "stage: plan\n", held="8")
+    _worktree(root, "012-both", "stage: plan\ndepends_on: [008-reopen-drafts]\n", held="008")
+    _worktree(root, "013-dropped", "stage: dropped\ndepends_on: [008]\n")
+    _worktree(root, "014-prefix", "stage: build\ndepends_on: [80, 0080]\n")
+    _worktree(root, "015-block", "stage: build\ndepends_on:\n  - 8\n")
+    assert factory.gate_dependents(root, NAME) == 4
+    assert factory.gate_dependents(root, "010-waits") == 0
+
+
+def test_an_unreadable_intent_elsewhere_never_stops_the_count(tmp_path) -> None:
+    """C1: another worktree whose `intent.md` isn't UTF-8 is skipped, and the rest still count."""
+    root = _change(tmp_path)
+    _worktree(root, "010-waits", "stage: build\ndepends_on: [008]\n")
+    _worktree(root, "011-garbled", "stage: build\ndepends_on: [008]\n")
+    garbled = root / ".claude" / "worktrees" / "011-garbled" / ".sdlc" / "work" / "011-garbled"
+    (garbled / "intent.md").write_bytes(b"---\nstage: build\ndepends_on: [008]\n---\n\xff\xfe\n")
+    assert factory.gate_dependents(root, NAME) == 1
+
+
+@pytest.mark.portable
+def test_a_dead_ticket_is_ignored_and_cleared(tmp_path) -> None:
+    """R9, the waiter's half: a ticket whose lock no process holds, ahead of a waiter at `land`,
+    keeps no slot idle, and the waiter removes it, json and lock file both."""
+    root = _repo(tmp_path)
+    common = _common(root)
+    ticket = {"change": "009-gone", "level": "land", "dependents": 9, "pid": 1, "since": 1.0}
+    dead = common / factory.TICKET_NAME.format("1-deadbeef")
+    dead.write_text(json.dumps(ticket), encoding="utf-8")
+    (common / factory.TICKET_LOCK.format("1-deadbeef")).write_text("", encoding="utf-8")
+    with factory.gate_slot(root, 1, NAME) as (slot, waited):
+        assert (slot, waited) == (0, 0.0)
+    assert _tickets(root) == [], "the dead ticket was left"
+
+
+def test_nothing_preempts_a_running_gate(tmp_path) -> None:
+    """R10: a `land` waiter that comes while a `normal` gate holds the only slot waits until that
+    gate lets it go on its own; the holder ends as it would."""
+    root = _repo(tmp_path)
+    holder = _holder(root, tmp_path, seconds=1.5)
+    with factory.gate_slot(root, 1, NAME, "land") as (slot, waited):
+        got = time.time()
+    holder.wait(timeout=30)
+    assert holder.returncode == 0, "the running gate was stopped"
+    assert got >= float((tmp_path / "released").read_text()) and waited >= 0.5, waited
+
+
+def test_memory_pressure_holds_the_head_of_the_queue(tmp_path, monkeypatch) -> None:
+    """R11: under pressure the head of the queue lets a free slot go, and the ticket behind it,
+    reading no pressure, never takes it; past `SLOT_WAIT` the head gives up as before."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 2.0)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.1)
+    monkeypatch.setattr(factory, "memory_pressure", lambda: True)
+    raised = []
+
+    def head() -> None:
+        try:
+            with factory.gate_slot(root, 1, NAME, "land"):
+                pass
+        except factory.MemoryWaitExpired:
+            raised.append(time.time())
+
+    thread = threading.Thread(target=head)
+    thread.start()
+    _until(lambda: _jsons(root) == 1)
+    behind = _waiter(root, "009-behind", "normal")
+    thread.join(timeout=30)
+    out, err = behind.communicate(timeout=60)
+    assert raised, "the head never gave up"
+    assert float(out.split()[2]) >= raised[0], "a ticket behind took the head's slot"
+
+
+def test_an_uncontested_gate_starts_as_before(tmp_path, capsys) -> None:
+    """R12: alone with a free slot, or with a slot to spare for every ticket ahead, a gate takes a
+    slot with no wait and says nothing."""
+    root = _repo(tmp_path)
+    with factory.gate_slot(root, 1, NAME) as (slot, waited):
+        assert (slot, waited) == (0, 0.0)
+    where = _common(root)
+    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+    try:
+        with factory.gate_slot(root, 2, NAME) as (slot, waited):
+            assert slot in (0, 1) and waited == 0.0
+    finally:
+        factory._drop_ticket(where, token, fd)
+    assert capsys.readouterr().err == ""
+    assert _tickets(root) == []
+
+
+PLACE_RE = re.compile(
+    rf"^{NAME}: place (\d+) in line for a gate slot \((\w+); (\d+) open changes wait on it; "
+    r"waited \d+s\)$"
+)
+
+
+def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
+    """R13: the place line once when the wait starts, after the unchanged waiting line, and again
+    only when the place or the level changes: never repeated with nothing changed."""
+    root = _repo(tmp_path)
+    where = _common(root)
+    holder = _holder(root, tmp_path)
+    taken = []
+
+    def wait() -> None:
+        with factory.gate_slot(root, 1, NAME) as got:
+            taken.append(got)
+
+    thread = threading.Thread(target=wait)
+    try:
+        thread.start()
+        _until(lambda: _jsons(root) == 1)
+        time.sleep(0.8)
+        token, fd = factory._take_ticket(where, "009-land", "land", 0)
+        time.sleep(0.8)
+        # Marked urgent at the same place: its level alone changes.
+        factory._write_atomic(where / factory.URGENT_FILE, json.dumps({"changes": {NAME: "x"}}))
+        time.sleep(0.8)
+    finally:
+        _kill(holder)
+    time.sleep(0.8)
+    assert not taken, "it went ahead of a landing"
+    factory._drop_ticket(where, token, fd)
+    thread.join(timeout=30)
+    assert taken and taken[0][0] == 0
+    err = capsys.readouterr().err.splitlines()
+    assert err[0] == f"{NAME}: waiting for a gate slot (1 of 1 in use)", err
+    places = [PLACE_RE.match(line) for line in err[1:]]
+    assert all(places), err
+    # Back at place 1 with the slot free, it takes the slot on that same poll: no wait to say.
+    assert [(m.group(1), m.group(2), m.group(3)) for m in places] == [
+        ("1", "normal", "0"),
+        ("2", "normal", "0"),
+        ("2", "urgent", "0"),
+    ], err
+
+
+# ---------------------------------------------------------------- the person's urgent (R7, R8)
+
+
+def _urgent_file(root: Path) -> Path:
+    return _common(root) / factory.URGENT_FILE
+
+
+def _main_and_tree(tmp_path: Path) -> tuple[Path, Path]:
+    """The main checkout on `main` and the change's worktree, both committed clean."""
+    root = _change(tmp_path)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "the change")
+    _git(root, "checkout", "-q", "main")
+    tree = root / ".claude" / "worktrees" / NAME
+    _git(root, "worktree", "add", "-q", str(tree), NAME)
+    (root / ".gitignore").write_text(".claude/\n", encoding="utf-8")
+    _git(root, "add", ".gitignore")
+    _git(root, "commit", "-q", "-m", "ignore worktrees")
+    return root, tree
+
+
+@pytest.mark.portable
+def test_urgent_is_set_in_the_common_dir_alone(tmp_path, capsys) -> None:
+    """R7: `urgent` marks the change in the git common dir, never in either tree; a ticket
+    already waiting ranks `urgent` on its next read; `--clear` takes the mark away, and a clear of
+    no mark changes nothing."""
+    root, tree = _main_and_tree(tmp_path)
+    where = _common(root)
+    token, fd = factory._take_ticket(where, NAME, "normal", 0)
+    try:
+        assert factory.gate_queue_at(where)[0]["effective"] == "normal"
+        code = factory.cmd_urgent(tree, "008")
+        out = json.loads(capsys.readouterr().out)
+        assert code == 0 and out == {"change": NAME, "urgent": True}, out
+        assert factory.read_urgent(_urgent_file(root).read_text(encoding="utf-8")) == {NAME}
+        assert factory.gate_queue_at(where)[0]["effective"] == "urgent"
+        for checkout in (root, tree):
+            assert _git(checkout, "status", "--porcelain") == "", checkout
+        assert factory.cmd_urgent(tree, "8", clear=True) == 0
+        assert json.loads(capsys.readouterr().out) == {"change": NAME, "urgent": False}
+        assert factory.read_urgent(_urgent_file(root).read_text(encoding="utf-8")) == set()
+        assert factory.gate_queue_at(where)[0]["effective"] == "normal"
+        before = _urgent_file(root).read_bytes()
+        assert factory.cmd_urgent(tree, "008", clear=True) == 0
+        assert _urgent_file(root).read_bytes() == before
+    finally:
+        factory._drop_ticket(where, token, fd)
+
+
+@pytest.mark.portable
+def test_urgent_is_the_persons_alone(tmp_path, capsys, monkeypatch) -> None:
+    """R8: refused, writing nothing, under a live autopilot run, and for an id naming no change."""
+    root, tree = _main_and_tree(tmp_path)
+    assert factory.cmd_urgent(tree, "008") == 0
+    before = _urgent_file(root).read_bytes()
+    capsys.readouterr()
+    assert factory.cmd_urgent(tree, "009") == 1
+    assert json.loads(capsys.readouterr().out)["refusals"], "no change was named"
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    assert factory.cmd_urgent(tree, "008", clear=True) == 1
+    refusal = json.loads(capsys.readouterr().out)["refusals"][0]
+    assert "autopilot" in refusal, refusal
+    assert _urgent_file(root).read_bytes() == before
+
+
+# ---------------------------------------------------------------- status shows the queue (R15)
+
+
+def _dead_ticket(root: Path, token: str = "1-deadbeef") -> list[Path]:
+    """A ticket whose lock no process holds, as a gate killed mid-wait leaves it."""
+    common = _common(root)
+    paths = [common / factory.TICKET_NAME.format(token), common / factory.TICKET_LOCK.format(token)]
+    paths[0].write_text(json.dumps({"change": "009-gone", "level": "land", "dependents": 9,
+                                    "pid": 1, "since": 1.0}), encoding="utf-8")  # fmt: skip
+    paths[1].write_text("", encoding="utf-8")
+    return paths
+
+
+def _status(root: Path, capsys, monkeypatch) -> list[str]:
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status"])
+    capsys.readouterr()
+    sdlc.main()
+    return capsys.readouterr().out.splitlines()
+
+
+def test_status_shows_the_gate_queue(tmp_path, capsys, monkeypatch) -> None:
+    """R15, R9: `status` lists each live ticket in order, with its effective level, dependents
+    and wait; no section with none; a dead ticket is left out and left in place, and no file is
+    made or removed."""
+    root = _change(tmp_path)
+    assert not any("Gate queue" in line for line in _status(root, capsys, monkeypatch))
+    where = _common(root)
+    dead = _dead_ticket(root)
+    tickets = [factory._take_ticket(where, "010-build", "normal", 0),
+               factory._take_ticket(where, NAME, "land", 2)]  # fmt: skip
+    try:
+        before = sorted(p.name for p in where.glob("sdlc-factory-gate-*"))
+        assert [(q["change"], q["level"], q["dependents"]) for q in sdlc.gate_queue(root)] == [
+            (NAME, "land", 2),
+            ("010-build", "normal", 0),
+        ]
+        lines = _status(root, capsys, monkeypatch)
+        at = lines.index("■ Gate queue: 2")
+        assert lines[at + 1].split()[:3] == ["1.", NAME, "land"], lines[at + 1]
+        assert "2 open changes wait on it" in lines[at + 1] and re.search(
+            r"waited \d+s", lines[at + 1]
+        )
+        assert lines[at + 2].split()[:3] == ["2.", "010-build", "normal"], lines[at + 2]
+        assert sorted(p.name for p in where.glob("sdlc-factory-gate-*")) == before
+        assert all(p.exists() for p in dead), "status removed a dead ticket"
+    finally:
+        for token, fd in tickets:
+            factory._drop_ticket(where, token, fd)
