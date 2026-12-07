@@ -330,13 +330,6 @@ See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
 Theme: landing
 Raised 2026-12-04.
 
-## [2026-12-04-56] [idea] Read a non-zero pipefail exit as telling only for the last stage in a negated citation
-
-Left undone by 263-multiline-evidence, carried forward when it landed: Under `set -o pipefail` a red pipeline is read as each stage's red (263). That is right for a plain citation (it fails either way), but a negated `! X` citation whose pipeline failed in a later stage (`set -o pipefail; X | head`, `head` failing) would pass. No reply has cited one; if one ever does, read a non-zero pipefail exit as telling only for the last stage.
-See .sdlc/work/263-multiline-evidence/notes.md in its commit.
-Theme: factory
-Raised 2026-12-04.
-
 ## [2026-12-04-61] [idea] Raise the cases sandbox's missing git with the plugin eval harness
 
 Left undone by 267-ship-cases-environment, carried forward when it landed: The cases' sandbox still has no working `/usr/bin/git` (xcrun's stub is refused the Command Line Tools): a case's scaffold can set neither the session's `PATH` nor the sandbox's read list, so every run depends on the session finding a git itself. Worth raising with the `plugin eval` harness, or worth a case-side remedy if it ever honours a workspace's settings `env`.
@@ -446,20 +439,6 @@ whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 Theme: retro
 Raised 2026-12-07.
 
-## [2026-12-07-14] [bug] The evidence check reads a <path-to-clone> citation as a command never run
-
-The repo's rule that no text names a home directory (write `<path-to-clone>`, tests/test_nothing_local.py)
-and the evidence check's rule that a cited command is one the session ran, as it ran it, contradict each
-other for any command run by absolute path: on 2026-12-07, 288's behaviour reviewer cited
-`uv run --quiet --script <path-to-clone>/.claude/worktrees/288-…/scripts/sdlc.py config` and two more,
-and `evidence_problems()` read each as "the session never ran it", costing a paid mend. Have the
-evidence check match a citation whose `<path-to-clone>` stands for the main checkout's own path (the
-only placeholder the rule allows), or have the briefs cite a path relative to the worktree instead.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/reviewer-behaviour.md
-Theme: factory
-
 ## [2026-12-07-16] [bug] The landing misses a How to recover line the approver wrapped in backticks
 
 `RECOVER_RE` in plugins/factory/scripts/factory.py reads only a bare `- RECOVER: <path>: …` line in
@@ -541,3 +520,11 @@ Origin: host
 Theme: robustness
 Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/run_state.py
+
+## [2026-12-07-29] [bug] _placeholders() misses a main checkout path that goes through a symlink
+
+Found by the review of 300-evidence-path-placeholder.
+pre-existing: plugins/factory/scripts/factory.py:4298: `_placeholders()`, given a worktree, doesn't write the main checkout's path as `<path-to-clone>` when that path goes through a symlink. In a scratch repo the path through the link came out as `<tmp>/…/link/repo/x`, while the resolved path came out as `<path-to-clone>/x`.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py
