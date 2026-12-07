@@ -756,3 +756,18 @@ change takes it` (`factory.py`, `cmd_seed()`), names neither real reason. It sho
 waits on its `After:` seeds and name them.
 Theme: factory
 Raised by the person, 2026-12-07.
+
+## [2026-12-07-22] [bug] The build skill's gate step doesn't say to run it in the background
+
+Reported by a host's supervisor session: following `plugins/factory/skills/build/SKILL.md`
+literally, it ran `factory.py gate <NNN>` in the foreground, and the host's check (about 217
+seconds) blocked the person's session for three and a half minutes. The skill says the supervisor
+never waits on an agent, and names `run_in_background` for every `factory.py agent` call and for
+`park --wait`, but its `gate` step gives the bare command, and nothing makes it run in the
+background. Fix: say `run_in_background` on the `gate` step and on any other multi-minute script
+step (`cases`, `accept`), then read the JSON when it exits, as `agent` does; or make the gate a
+step that can't be run blocking by a literal reading.
+Origin: host
+Theme: factory
+Severity: low
+Paths: plugins/factory/skills/build/SKILL.md
