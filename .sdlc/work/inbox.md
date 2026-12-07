@@ -721,17 +721,6 @@ can name the wait to shorten.
 Theme: landing
 Raised by the retrospective of 2026-12-07.
 
-## [2026-12-07-8] [idea] Move the evidence code out of factory.py into its own pure module
-
-The evidence code is what kept failing this window: 244 and 249 let six escapes through between
-them, and six later changes went back over 244. It lives in `factory.py`, which grew from 7,381 to
-9,899 lines and was touched by 18 of the last 30 changes. Move `cited_commands()`,
-`session_calls()`, `evidence_run_text()`, `evidence_problems()` and the redaction into a module
-loaded by path, pure like `factory_records.py`, with its own tests and its docstring as its
-contract, and have the factory README and AGENTS.md point to it instead of restating its rules.
-Theme: refactor
-Raised by the retrospective of 2026-12-07.
-
 ## [2026-12-07-12] [idea] Split the factory's questions by stage and reason
 
 2026-11-22-42 asked for the factory's questions and its spurious stops to be read by stage and
@@ -797,3 +786,31 @@ Paths: plugins/factory/scripts/landing.py
 Cost: S
 Value: med
 Raised by: 289-landing-lands-first-time (contract)
+
+## [2026-12-07-18] [bug] The Windows rules never check run_state.py or autopilot.py
+
+Found by the review of 292-evidence-module.
+pre-existing: tests/test_windows.py:24: `SCRIPTS` omits `plugins/factory/scripts/run_state.py` and `autopilot.py`, so the Windows rules never check either module
+
+Severity: low
+Paths: tests/test_windows.py
+
+## [2026-12-07-19] [nit] `FILES` names `factory.py` and `landing.py` but not the new `plugins/factory/scripts/evidence.py`, so the code this change split out because it kept failing drops out of the function-heat indicator; add it to `FILES`
+
+Raised by the code review of 292-evidence-module, round 1: .sdlc/function-heat.py:34: `FILES` names `factory.py` and `landing.py` but not the new `plugins/factory/scripts/evidence.py`, so the code this change split out because it kept failing drops out of the function-heat indicator; add it to `FILES`
+
+Theme: robustness
+Paths: .sdlc/function-heat.py
+Cost: S
+Value: med
+Raised by: 292-evidence-module (correctness)
+
+## [2026-12-07-20] [nit] not a doc, but the retrospective's function-hotspot list names `factory.py` and `landing.py` and not `evidence.py`.
+
+Raised by the docs review of 292-evidence-module, round 1: .sdlc/function-heat.py:36: not a doc, but the retrospective's function-hotspot list names `factory.py` and `landing.py` and not `evidence.py`. The functions that moved, which this change calls the most reworked, would drop out of that indicator.
+
+Theme: retro
+Paths: .sdlc/function-heat.py
+Cost: S
+Value: med
+Raised by: 292-evidence-module (context)
