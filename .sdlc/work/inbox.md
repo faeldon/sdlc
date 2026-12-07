@@ -463,6 +463,7 @@ Raised by the retrospective of 2026-11-22.
 
 Questions per factory change rose from 0.6 to 1.09 (n=34): 26 defaults, 11 looks and no blocking ones. The person kept 24 of 26 defaults, 6 builds stopped for nothing, and none of the 34 landings approved itself. `retro` can't yet say which stage and reason each question came from, or what triggered each spurious stop. Without that, nobody can tell whether the extra questions bought the lower escape and rework rates or just cost time. Split the question and stop counts by stage and reason, and name each spurious stop's cause.
 Theme: autonomy
+Priority: high
 Raised by the retrospective of 2026-11-22.
 
 ## [2026-11-22-43] [idea] A READY change doesn't wait on its acceptance checks
@@ -512,6 +513,7 @@ The suite takes 2,899 seconds serially (median test 0.2 s), and the gate's round
 
 Look at each again in one change, whose review decides.
 Theme: tests
+Priority: high
 Raised by the retrospective of 2026-11-22.
 
 ## [2026-11-22-49] [idea] Pay down the docs nits
@@ -558,24 +560,28 @@ Raised by: 250-person-steps-at-landing (correctness)
 
 Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `build/land-<k>.untracked` sits in the change's folder, where the builder could edit it during its round, and the records ledger doesn't vouch for it. It guards against an accidental stray (a gate run's leftover), not a builder that rewrites the list. Vouching it (`RECORD_GLOBS`) would close that, if it's ever worth it.
 See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
+Theme: landing
 Raised 2026-12-04.
 
 ## [2026-12-04-37] [idea] Have `_ship_args()` call `_untracked_outside()`
 
 Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `_ship_args()` builds the same "untracked outside the folder and `STATE_FILES`" list inline; it could call `_untracked_outside()`. Left alone: out of this change's scope, and 250 is editing nearby.
 See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
+Theme: landing
 Raised 2026-12-04.
 
 ## [2026-12-04-38] [idea] Check that `closed`'s `refusals` is always a list before `_record_land()` iterates it
 
 Left undone by 256-land-step-placeholders, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:1846: `plain` there is the `refusals` value from `closed`. If that value were ever a plain string rather than a list, `_record_land()` would iterate it character by character. I did not check what `closed` returns, so this is only a possible problem, and not part of this change.
 See .sdlc/work/256-land-step-placeholders/notes.md in its commit.
+Theme: landing
 Raised 2026-12-04.
 
 ## [2026-12-04-56] [idea] Read a non-zero pipefail exit as telling only for the last stage in a negated citation
 
 Left undone by 263-multiline-evidence, carried forward when it landed: Under `set -o pipefail` a red pipeline is read as each stage's red (263). That is right for a plain citation (it fails either way), but a negated `! X` citation whose pipeline failed in a later stage (`set -o pipefail; X | head`, `head` failing) would pass. No reply has cited one; if one ever does, read a non-zero pipefail exit as telling only for the last stage.
 See .sdlc/work/263-multiline-evidence/notes.md in its commit.
+Theme: factory
 Raised 2026-12-04.
 
 ## [2026-12-04-58] [nit] `_met_lock` excludes a gate's or accept's output, and no test pins that.
@@ -593,6 +599,7 @@ Raised by: 268-train-retries-index-lock (correctness)
 Left undone by 267-ship-cases-environment, carried forward when it landed: The cases' sandbox still has no working `/usr/bin/git` (xcrun's stub is refused the Command Line Tools): a case's scaffold can set neither the session's `PATH` nor the sandbox's read list, so every run depends on the session finding a git itself. Worth raising with the `plugin eval` harness, or worth a case-side remedy if it ever honours a workspace's settings `env`.
 See .sdlc/work/267-ship-cases-environment/notes.md in its commit.
 Seen again 2026-12-07 (cases-2026-12-07-1): `/usr/bin/git` and the uv/mise Pythons were blocked in ship-behaviour's runs 2 and 3, and the `environment` flag marked run 2 but not run 3.
+Theme: tests
 Raised 2026-12-04.
 
 ## [2026-12-04-62] [nit] `_task_prompt()`'s review branch picks reviewers from `(state.get("answered") or state)["reviewers"]`.
@@ -629,6 +636,7 @@ Raised by: 269-landing-ship-args-agree (contract)
 
 Left undone by 279-train-resolver-fixes, carried forward when it landed: `cmd_resolve()`'s conflict-marker refusal names `sdlc.py resolve <n> --continue` (and `--abort`, for a ship by hand) as its way on, where its sibling refusals name `factory.py resolve <n> --continue, or eject <n>`: in a train, `sdlc.py`'s `--continue` finishes the rebase without the train's own record of the stack, so the factory's is the way on that works.
 See .sdlc/work/279-train-resolver-fixes/notes.md in its commit.
+Theme: landing
 Raised 2026-12-05.
 
 ## [2026-12-05-3] [nit] the suggested `rm -- …` joins paths without shell quoting; use `shlex.join(backups)` so a path with a space or metacharacter can't break or change the command
@@ -655,30 +663,35 @@ Raised by: 279-train-resolver-fixes (correctness)
 
 Left undone by 281-land-first-wording, carried forward when it landed: The factory's agent prompts (`agents/builder.md`, `approver.md`, `arbiter.md`, the reviewers) still say a person reads their work "at `/sdlc:ship`", where for most factory changes it is `/sdlc-factory:land`'s question. Not a hand-off, so left out of 281.
 See .sdlc/work/281-land-first-wording/notes.md in its commit.
+Theme: factory
 Raised 2026-12-05.
 
 ## [2026-12-05-5] [idea] Vouch the runs/unrecorded note so an agent can't delete a failed-write line
 
 Left undone by 280-evidence-cleanup, carried forward when it landed: `runs/unrecorded` is not vouched: a later agent session could delete a line naming an earlier run's failed write, after which a reply whose earlier record is vouched is judged on that record. A record whose first run failed is missing either way and stays a stop. Vouching the note (or keeping it in the git common dir) would close the gap.
 See .sdlc/work/280-evidence-cleanup/notes.md in its commit.
+Theme: factory
 Raised 2026-12-05.
 
 ## [2026-12-05-6] [idea] Retire EXIT_RE and the behaviour-finding exit reader once no prompt asks for an echoed exit
 
 Left undone by 280-evidence-cleanup, carried forward when it landed: `EXIT_RE` now serves only `session_calls()`'s echoed exit and `sdlc.py`'s behaviour-finding reader; once no prompt asks for an echoed exit, both could go.
 See .sdlc/work/280-evidence-cleanup/notes.md in its commit.
+Theme: factory
 Raised 2026-12-05.
 
 ## [2026-12-06-1] [idea] status: don't name build for a seed another lead's draft folder already holds
 
 Left undone by 284-status-recommends-build, carried forward when it landed: `seed_command()` copies only the refusals of `cmd_seed()` that hang on the seed itself (a register id, a `#N` `Issue:` line, an ignored `.sdlc/work/`). A seed already held by another lead's draft folder under `.sdlc/reports/seeds/` is still named for build, which refuses it with "build it there"; reading those folders from core would be a new copy of a factory record.
 See .sdlc/work/284-status-recommends-build/notes.md in its commit.
+Theme: status
 Raised 2026-12-06.
 
 ## [2026-12-06-2] [idea] status: let a theme's group command take its bugs and nits too
 
 Left undone by 284-status-recommends-build, carried forward when it landed: A theme's group command takes its ideas only, as it did; build now takes bugs and nits in a group too, so a theme could offer them all as one change.
 See .sdlc/work/284-status-recommends-build/notes.md in its commit.
+Theme: status
 Raised 2026-12-06.
 
 ## [2026-12-07-1] [bug] ship-behaviour's judge fails a run that wrote "Behaviour check: ran"
@@ -705,6 +718,7 @@ agent's conflict resolution. Ways to weigh: `land-check` signals "N commits behi
 changed files its tests import"; a resumed run far behind offers a rebase and a re-gate behind its
 yes; an ejection on a gate fault keeps its resolution for the next try.
 Theme: landing
+Priority: high
 Raised 2026-12-07.
 
 ## [2026-12-07-3] [idea] A train takes a fix for each change in it
@@ -735,4 +749,36 @@ with the Read tool is no command". A reviewer that reads the record with Read th
 wording made that one mend enough). Drop the `cat` example: name the gate record in prose only,
 since the script already holds the suite's result.
 Theme: factory
+Priority: high
 Raised 2026-12-07.
+
+## [2026-12-07-6] [idea] Read why this window's escapes got through the review
+
+20 escapes in 51 changes (0.39, against 0.09 over 34), 16 of them on factory changes. 216's and
+244's reviews held findings on the escaped bugs' paths (7 and 5) that were let through, and 244
+and 249, both evidence work, let three through each. Read each escape against its change's review:
+which on-path findings were answered recorded or minor, and whether fewer questions (0.29 per
+change, from 1.09) or the Claude Code and plugin versions that moved underneath explain the rise.
+Name a class for the review doc's "The ways this repo's code fails" where one recurs.
+Theme: retro
+Raised by the retrospective of 2026-12-07.
+
+## [2026-12-07-7] [idea] Measure what a ready change waits on before it lands
+
+"Ready and waiting" is 43% of a factory change's lead time (n=51), the largest share, against 5%
+for agents working. Record what a change at `stage: test` waits on until its landing begins (the
+person's yes, a train to form, a gate slot, another change's landing), so the next retrospective
+can name the wait to shorten.
+Theme: landing
+Raised by the retrospective of 2026-12-07.
+
+## [2026-12-07-8] [idea] Move the evidence code out of factory.py into its own pure module
+
+The evidence code is what kept failing this window: 244 and 249 let six escapes through between
+them, and six later changes went back over 244. It lives in `factory.py`, which grew from 7,381 to
+9,899 lines and was touched by 18 of the last 30 changes. Move `cited_commands()`,
+`session_calls()`, `evidence_run_text()`, `evidence_problems()` and the redaction into a module
+loaded by path, pure like `factory_records.py`, with its own tests and its docstring as its
+contract, and have the factory README and AGENTS.md point to it instead of restating its rules.
+Theme: refactor
+Raised by the retrospective of 2026-12-07.
