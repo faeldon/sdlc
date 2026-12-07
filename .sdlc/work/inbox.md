@@ -592,6 +592,7 @@ Raised by: 268-train-retries-index-lock (correctness)
 
 Left undone by 267-ship-cases-environment, carried forward when it landed: The cases' sandbox still has no working `/usr/bin/git` (xcrun's stub is refused the Command Line Tools): a case's scaffold can set neither the session's `PATH` nor the sandbox's read list, so every run depends on the session finding a git itself. Worth raising with the `plugin eval` harness, or worth a case-side remedy if it ever honours a workspace's settings `env`.
 See .sdlc/work/267-ship-cases-environment/notes.md in its commit.
+Seen again 2026-12-07 (cases-2026-12-07-1): `/usr/bin/git` and the uv/mise Pythons were blocked in ship-behaviour's runs 2 and 3, and the `environment` flag marked run 2 but not run 3.
 Raised 2026-12-04.
 
 ## [2026-12-04-62] [nit] `_task_prompt()`'s review branch picks reviewers from `(state.get("answered") or state)["reviewers"]`.
@@ -679,3 +680,59 @@ Raised 2026-12-06.
 Left undone by 284-status-recommends-build, carried forward when it landed: A theme's group command takes its ideas only, as it did; build now takes bugs and nits in a group too, so a theme could offer them all as one change.
 See .sdlc/work/284-status-recommends-build/notes.md in its commit.
 Raised 2026-12-06.
+
+## [2026-12-07-1] [bug] ship-behaviour's judge fails a run that wrote "Behaviour check: ran"
+
+In the full case run of 2026-12-07 (cases-2026-12-07-1, Claude Code 2.1.332), ship-behaviour's
+run 1 wrote "Behaviour check: ran" into findings.md's note with a Write, then gave it a note line
+of its own with an Edit (`> Behaviour check: ran`), before its final question, yet the
+`says-the-behaviour-check` judge voted FAIL three times. It should pass: the trace shows the
+tool calls the rubric asks for. Read the judge's reasoning in the run's result.json; then fix the
+rubric (a quoted note line counts) or grade the file itself rather than the trace. The same family
+as 2026-11-22-40, another ship-case grader failing correct behaviour.
+
+Severity: low
+Paths: evals/
+Theme: tests
+
+## [2026-12-07-2] [idea] A change built far behind main meets today's code before its landing gate
+
+265 and 273 were built about 50 commits behind main, and a resumed run's `fresh` is `held`, so each
+first met today's main at the landing gate: 273 went red three times (a stale recorded prompt copy,
+and tests broken once 280 removed the evidence fallback) and was shipped by hand; 265 went red once
+(a test stand-in without autopilot's new `pinned=`). Each gate ejection threw away the landing
+agent's conflict resolution. Ways to weigh: `land-check` signals "N commits behind, and the base
+changed files its tests import"; a resumed run far behind offers a rebase and a re-gate behind its
+yes; an ejection on a gate fault keeps its resolution for the next try.
+Theme: landing
+Raised 2026-12-07.
+
+## [2026-12-07-3] [idea] A train takes a fix for each change in it
+
+`train --begin` takes `--fix NNN=R<n>` once (`factory.py`'s `arg("--fix", …)` has no
+`action="append"`, where `--impact` beside it does), so a batch in which two changes each need a
+fix must be split into two trains, as 273 and 280 were on 2026-12-06. Let `--fix` repeat, one per
+change in the batch, each made as soon as its change sits in the stack.
+Theme: landing
+Raised 2026-12-07.
+
+## [2026-12-07-4] [idea] Acceptance checks that pin prose survive a rewrap
+
+273's acceptance check grepped one whole phrase on a single line of AGENTS.md and run_state.py;
+its landing's conflict resolution merged that paragraph with main's and rewrapped it, splitting
+the phrase across lines, so the check failed with the text all there (fixed by hand at ship with
+`tr '\n' ' ' < <file> | grep -q …`). Have the builder's brief, where it asks for checks.md, say that
+a check pinning prose greps a short token or joins lines first.
+Theme: factory
+Raised 2026-12-07.
+
+## [2026-12-07-5] [idea] The behaviour brief names the gate record in prose, never as a `cat` to cite
+
+`plugins/factory/agents/reviewer-behaviour.md` tells the reviewer to "run `cat
+.sdlc/work/NNN-slug/build/round-N.gate.md` in a shell and cite it", beside 278's "a file you read
+with the Read tool is no command". A reviewer that reads the record with Read then cites the
+`cat` the brief named: 287's behaviour reviewer did on 2026-12-07, costing a paid mend (278's
+wording made that one mend enough). Drop the `cat` example: name the gate record in prose only,
+since the script already holds the suite's result.
+Theme: factory
+Raised 2026-12-07.
