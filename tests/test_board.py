@@ -911,8 +911,7 @@ def test_the_step_record_drops_an_empty_untestable_answer() -> None:
 def test_a_handback_step_fills_the_track(repo) -> None:
     """272: a reading that named `handback` (the decision in, the change still at `stage: build`)
     is every step done, as `done` is: only the move to `stage: test` is owed."""
-    folder = _run_at(repo, "handback", None)
-    _write(folder / "decision.md", "DECISION: READY\n\nAll pass.\n")
+    _run_at(repo, "handback", None)  # no decision.md: the step record alone fills the track
     assert _states(_cards(repo)["016-draft-tags"]) == ["done"] * 6
 
 

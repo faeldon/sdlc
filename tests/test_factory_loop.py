@@ -39,7 +39,9 @@ from factory_helpers import (
     _round,
     _run,
     _step,
+    _tier1_run,
     _touch,
+    _upgraded,
     _verdicts,
     _verified,
     factory,
@@ -1841,6 +1843,17 @@ def test_person_steps_read_the_run_s_builder_reports(tmp_path) -> None:
     assert factory.person_steps(folder) == [
         "R4: upload the logo, the person", "confirm the price, the maintainer",
     ]  # fmt: skip
+
+
+def test_person_steps_start_at_the_upgrade_round(tmp_path) -> None:
+    """250 R2: a run upgraded to Tier 2 (`build/round-<P>.upgraded.md`) reads its steps from round
+    P on: the Tier 1 rounds before it are not the current run's."""
+    root, folder = _tier1_run(tmp_path)
+    _build_report(root, 1, "- PERSON: a Tier 1 step, the person\n")
+    _upgraded(root, folder, 2)
+    _build_report(root, 2, "- PERSON: R4: upload the logo, the person\n")
+    assert factory.read_upgrade(folder)[0]["round"] == 2
+    assert factory.person_steps(folder) == ["R4: upload the logo, the person"]
 
 
 def test_a_person_step_still_reworks(tmp_path, capsys) -> None:

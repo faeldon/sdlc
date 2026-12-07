@@ -1332,6 +1332,63 @@ def test_a_sed_backup_is_named_and_a_resolution_that_then_finishes_goes_on(
     assert reading["next"] != "eject" and not reading["ejected"], reading
 
 
+def _refused_resolution(tmp_path: Path, capsys) -> tuple[Path, Path, Path]:
+    """A train whose second change's resolution was refused on a sed backup, the train's next
+    reading `eject`: (root, its worktree, the backup)."""
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    tree = trees[1]
+    _resolving(tree, ["README.md"])
+    backup = tree / "README.md.bak"
+    backup.write_text("second's one\ntwo\nthree\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert code == 1 and out["state"] == "refused", out
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("eject", tree.name), reading
+    return root, tree, backup
+
+
+def _train_entry(root: Path, name: str) -> dict:
+    return json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"][name]
+
+
+@needs_uv
+def test_an_ejected_change_stays_ejected_after_resolve_continue(tmp_path, capsys) -> None:
+    """279 (nit 2026-12-05-4): the person's `train --eject` puts the change back, its rebase
+    with it, so a `resolve --continue` after it has nothing to finish and the change stays out."""
+    root, tree, backup = _refused_resolution(tmp_path, capsys)
+    code, ejected = _run(capsys, factory.landing.cmd_train, root, eject=tree.name)
+    assert code == 0 and ejected["state"] == "ejected", ejected
+    before = _train_entry(root, tree.name)
+    backup.unlink()
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert code == 1 and out["state"] == "refused", out
+    assert _train_entry(root, tree.name) == before and before["ejected"], before
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert tree.name in [e["change"] for e in reading["ejected"]], reading
+
+
+@needs_uv
+def test_a_resolution_that_finishes_never_clears_an_ejected_changes_entry(tmp_path, capsys) -> None:
+    """279: a change the train records as ejected while its rebase is still under way, the
+    refusal kept, is left as it is by a `resolve --continue` that then finishes: the refusal is
+    cleared only while the change is live (`_train_cleared()`), so nothing brings it back."""
+    root, tree, backup = _refused_resolution(tmp_path, capsys)
+    path = _state_file(root)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["changes"][tree.name]["ejected"] = "the person's choice"
+    path.write_text(json.dumps(state), encoding="utf-8", newline="\n")
+    before = _train_entry(root, tree.name)
+    assert before["failed"], "the refusal is kept"
+    backup.unlink()
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    assert _train_entry(root, tree.name) == before
+    live = factory.landing.train_live(json.loads(path.read_text(encoding="utf-8")))
+    assert tree.name not in live, live
+
+
 def _refusing_commits(root: Path, refuse: bool) -> None:
     """A `commit-msg` hook in the scratch repo, shared by its worktrees, that refuses every
     commit; False removes it."""
@@ -2227,6 +2284,29 @@ def test_train_run_stops_naming_the_lock_once_its_tries_are_spent(
     assert "another git process" in stopped["reason"] and "index.lock" in stopped["reason"], out
     assert factory.landing.RERUN in stopped["way_on"], out
     assert "eject" not in stopped["way_on"] and factory.landing.PUT_BACK not in stopped["way_on"]
+
+
+@pytest.mark.portable
+def test_only_a_landing_commands_own_words_meet_gits_lock(tmp_path, capsys, monkeypatch) -> None:
+    """268: a red gate or a failed check whose output names `index.lock` is the host's output, so
+    it is tried once and left to the next reading; a step's `problem` naming the lock is git's."""
+
+    def said(argv: list[str], **kw) -> dict:
+        return {"argv": argv, "code": 1, "said": LOCKED, "out": None, **kw}
+
+    met = factory.landing._met_lock
+    assert met(said(["land", "002-bb"])), "a landing command's stderr"
+    assert not met(said(["gate", "--land"])) and not met(said(["accept", "002-bb"]))
+    problem = said(["gate", "--land"], said="", out={"problem": LOCKED})
+    assert met(problem), "a problem the script words is never the host's output"
+    assert not met(said(["land", "002-bb"], code=0)), "a step that succeeded met nothing"
+    ran = _answers(monkeypatch, [{"code": 1, "said": LOCKED}, {}])
+    readings = iter([_step("gate"), {"next": "done"}])
+    monkeypatch.setattr(factory.landing, "_run_one", lambda m, argv, cwd: (0, next(readings), ""))
+    capsys.readouterr()
+    code = factory.landing._run_loop(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert (code, out.get("done")) == (0, True) and len(ran) == 1, (out, ran)
 
 
 @pytest.mark.portable

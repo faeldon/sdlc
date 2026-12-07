@@ -829,3 +829,21 @@ def test_a_version_mismatch_reaches_one_reviewer_as_a_change(tmp_path, monkeypat
     state = _state(next="review", missing=["code"], reviewers=["code"])
     told = _marked(c.task(state, "review", "code"), c.root)
     assert told == (RECORDED / "review.txt").read_text(encoding="utf-8")
+
+
+@needs_files
+def test_an_answered_round_tells_the_mismatch_to_its_own_reviewers(tmp_path, monkeypatch) -> None:
+    """274 R7: a round only answers wrote (257) is reviewed by the answered round's reviewers, so
+    the one told a version mismatch is picked from those, never from the run's full list."""
+    said = "D1: approved @ fig-v12, round 1's report names fig-v10"
+    answered = {"round": 2, "narrowed": True, "why": "", "decisions": ["D1"],
+                "delta": ["src/a.py"], "reviewers": ["test"]}  # fmt: skip
+    told = {}
+    for role in ("code", "test"):
+        c = Case(tmp_path / role, monkeypatch)
+        c.ledger = VERSIONED
+        c.write("build/round-1.md", "Built.\n- VERSION: D1: fig-v10\n")
+        state = _state(next="review", round=2, missing=["code", "test"],
+                       reviewers=["code", "test"], answered=answered)  # fmt: skip
+        told[role] = c.task(state, "review", role)
+    assert [r for r, t in told.items() if said in t] == ["test"], told
