@@ -2125,7 +2125,7 @@ def _not_already_made(root: Path, folder: Path, n: int) -> list[str]:
     if found is None or found[1].group(1) != factory.FIX_MADE:
         return [f"{nothing}, and {rel} doesn't say `FIX: {factory.FIX_MADE}` first, or as its "
                 "only answer"]  # fmt: skip
-    if problems := factory.evidence_problems(root, folder, path, "builder"):
+    if problems := factory.evidence.evidence_problems(root, folder, path, "builder"):
         return [f"{nothing}, and its report's evidence doesn't hold:", *problems]
     return []
 
@@ -3643,9 +3643,9 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     n = factory.land_round(folder)
     marker = folder / "runs" / "land-resolved"
     report = Path("build") / f"land-{n}.md"
-    record = factory.evidence_record(folder, folder / report).relative_to(folder)
-    own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), report, record, factory.UNRECORDED,
-           LAND_RESOLUTION)  # fmt: skip
+    record = factory.evidence.evidence_record(folder, folder / report).relative_to(folder)
+    own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), report, record,
+           factory.evidence.UNRECORDED, LAND_RESOLUTION)  # fmt: skip
     records = [(folder / r).relative_to(root).as_posix() for r in own]
     stray = _stray(root, [*records, *moved])
     if stray is None:
@@ -3793,8 +3793,8 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
             "verdict": m.group(1),
             "changes": [c.group(1) for c in map(factory.CHANGE_RE.match, lines[at + 1 :]) if c],
         }
-        if role in factory.RUNS_THE_CHANGE:
-            found = factory.evidence_problems(root, folder, file, role)
+        if role in factory.evidence.RUNS_THE_CHANGE:
+            found = factory.evidence.evidence_problems(root, folder, file, role)
             problems += found
             mendable.setdefault(role, []).extend(found)
     missing = [r for r in wanted if r not in reviews]

@@ -39,7 +39,9 @@ def verdict(factory, role: str, says: str = "PASS", changes: tuple[str, ...] = (
     """A reviewer's reply: its verdict, its changes, and `## Evidence` for a role that runs the
     change."""
     lines = [f"VERDICT: {says}", *(f"- CHANGE: {c}" for c in changes)]
-    evidence = "\n## Evidence\n$ true\nexit: 0\n" if role in factory.RUNS_THE_CHANGE else ""
+    evidence = (
+        "\n## Evidence\n$ true\nexit: 0\n" if role in factory.evidence.RUNS_THE_CHANGE else ""
+    )
     return "\n".join(lines) + "\n" + evidence
 
 

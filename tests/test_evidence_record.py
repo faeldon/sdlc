@@ -83,7 +83,7 @@ def test_session_calls_reads_a_real_stream() -> None:
     """R2: each top-level Bash call of a recorded stream, in order, its exit read only from what
     the stream says: `is_error: false` is 0, a leading `Exit code <n>` is n, anything else none.
     The sub-agent's call and the Agent call itself are left out."""
-    calls = factory.session_calls(STREAM.read_text(encoding="utf-8"))
+    calls = factory.evidence.session_calls(STREAM.read_text(encoding="utf-8"))
     assert [c["command"].split()[0] for c in calls] == ["git", "ls", "uv", "sed", "sleep", "uv"]
     ok, failed, refused, echoed, background, cut = calls
     assert (ok["exit"], ok["why"]) == (0, None)
@@ -109,10 +109,10 @@ def test_session_calls_reads_text_blocks() -> None:
         for b in (e.get("message") or {}).get("content") or []
         if b.get("type") == "tool_result" and isinstance(b.get("content"), list)
     )
-    [call] = factory.session_calls(_stream(("git status --short", blocks, False)))
+    [call] = factory.evidence.session_calls(_stream(("git status --short", blocks, False)))
     assert call["exit"] == 0 and call["output"] == "\n".join(b["text"] for b in blocks)
     assert call["output"].startswith("Async agent launched successfully.")
-    [call] = factory.session_calls(
+    [call] = factory.evidence.session_calls(
         _stream(("false", [{"type": "text", "text": "Exit code 1"}], True))
     )
     assert (call["exit"], call["output"]) == (1, "")
@@ -121,16 +121,16 @@ def test_session_calls_reads_text_blocks() -> None:
 @pytest.mark.portable
 def test_session_calls_without_a_stream_is_none() -> None:
     """R2: no line that parses as an event is no stream at all, never a session that ran nothing."""
-    assert factory.session_calls("") is None
-    assert factory.session_calls("claude: command not found\n[1, 2]\n") is None
-    assert factory.session_calls(_stream()) == []
+    assert factory.evidence.session_calls("") is None
+    assert factory.evidence.session_calls("claude: command not found\n[1, 2]\n") is None
+    assert factory.evidence.session_calls(_stream()) == []
 
 
 @pytest.mark.portable
 def test_an_echoed_exit_is_the_command_s_own() -> None:
     """R3: a call ending in `; echo "exit: $?"`, either quote, any spacing, takes its exit from
     its own output's last `exit:` line."""
-    calls = factory.session_calls(
+    calls = factory.evidence.session_calls(
         _stream(
             ('false; echo "exit: $?"', "exit: 1", False),
             ("./check.sh ;echo  'exit: $?'", "ok\nexit: 0\nmore\nexit: 3", False),
@@ -154,7 +154,7 @@ def _session(monkeypatch, reply: str, stdout: str | None) -> list[list[str]]:
         seen.append(argv)
         if stdout is None:
             return 0, [reply], None, None
-        return 0, [reply], None, None, factory.session_calls(stdout)
+        return 0, [reply], None, None, factory.evidence.session_calls(stdout)
 
     monkeypatch.setattr(factory, "_claude", run)
     return seen
@@ -189,13 +189,13 @@ def test_each_run_appends_a_vouched_record(tmp_path, capsys, monkeypatch) -> Non
     assert factory.vouched(root, folder, record)
     assert _rows(root)[-1]["record"] == "build/round-1.evidence.md"
     calls = [{"command": "./check.sh", "exit": 0, "why": None, "output": "12 passed"}]
-    factory.write_evidence_record(
+    factory.evidence.write_evidence_record(
         root, folder, folder / "build" / "round-1.md", "s-2", "fix", calls
     )
     again = record.read_text(encoding="utf-8")
     assert again.startswith(text) and "## Run 2\n\nSession: s-2\nTask: fix\n" in again
     assert factory.vouched(root, folder, record)
-    assert [c["exit"] for c in factory.read_evidence_record(again)] == [1, 0]
+    assert [c["exit"] for c in factory.evidence.read_evidence_record(again)] == [1, 0]
     reply = folder / "build" / "round-1.md"
     assert reply.read_text(encoding="utf-8") == CITES, "the reply is filed as the agent gave it"
 
@@ -210,9 +210,9 @@ def test_each_reply_has_its_own_record() -> None:
         ("reviews/round-3/behaviour.md", "build/round-3.behaviour.evidence.md"),
         ("reviews/land-2/behaviour.md", "build/land-2.behaviour.evidence.md"),
     ):
-        assert factory.evidence_record(folder, folder / reply) == folder / record
+        assert factory.evidence.evidence_record(folder, folder / reply) == folder / record
     for other in ("decision.md", "reviews/round-1/verified.md", "build/round-1.gate.md"):
-        assert factory.evidence_record(folder, folder / other) is None, other
+        assert factory.evidence.evidence_record(folder, folder / other) is None, other
 
 
 LONG = [f"line {i}" for i in range(30)] + ["x" * 300]
@@ -231,9 +231,9 @@ def test_the_record_round_trips() -> None:
         {"command": "sleep 5", "exit": None, "why": "it ran in the background", "output": "x"},
         {"command": "uv run pytest", "exit": 1, "why": None, "output": "\n".join(LONG)},
     ]  # fmt: skip
-    text = factory.evidence_run_text(1, "s-1", "build", calls)
-    text += factory.evidence_run_text(2, "s-2", "mend", calls[:1])
-    got = factory.read_evidence_record(text)
+    text = factory.evidence.evidence_run_text(1, "s-1", "build", calls)
+    text += factory.evidence.evidence_run_text(2, "s-2", "mend", calls[:1])
+    got = factory.evidence.read_evidence_record(text)
     assert [c["run"] for c in got] == [1, 1, 1, 1, 2]
     for want, have in zip(calls[:3] + calls[:1], got[:3] + got[4:], strict=True):
         assert (have["command"], have["exit"], have["output"]) == (
@@ -241,8 +241,8 @@ def test_the_record_round_trips() -> None:
         )  # fmt: skip
     assert got[2]["why"] == "it ran in the background"
     tail = got[3]["output"].splitlines()
-    assert len(tail) == factory.EVIDENCE_TAIL == 20
-    assert tail[0] == "line 11" and tail[-1] == "x" * factory.EVIDENCE_WIDTH == "x" * 240
+    assert len(tail) == factory.evidence.EVIDENCE_TAIL == 20
+    assert tail[0] == "line 11" and tail[-1] == "x" * factory.evidence.EVIDENCE_WIDTH == "x" * 240
 
 
 # Secret shapes, each built from parts so this file holds none of them whole.
@@ -286,23 +286,25 @@ def test_no_secret_reaches_the_record() -> None:
     )
     command = f"GH_TOKEN={s['github']} gh api user; env"
     calls = [{"command": command, "exit": 0, "why": None, "output": output}]
-    text = factory.evidence_run_text(1, "s", "build", factory.redacted_calls(calls))
+    text = factory.evidence.evidence_run_text(
+        1, "s", "build", factory.evidence.redacted_calls(calls)
+    )
     for name, secret in s.items():
         assert secret not in text, name
-    assert PRIVATE not in text and factory.REDACTED in text
+    assert PRIVATE not in text and factory.evidence.REDACTED in text
     assert "HOME=/somewhere" in text and "12 passed" in text and "gh api user; env" in text
-    [call] = factory.read_evidence_record(text)
-    assert factory._command_key(command) == factory._command_key(call["command"])
+    [call] = factory.evidence.read_evidence_record(text)
+    assert factory.evidence._command_key(command) == factory.evidence._command_key(call["command"])
     assert calls[0]["command"] == command, "the calls given are left as they were"
     # A call with no exit says why, and the why can quote what it refused (a hook's message).
     why = f"Blocked: curl -H 'Authorization: Bearer {s['bearer']}' with {s['github']}"
     refused = [{"command": "curl api", "exit": None, "why": why, "output": ""}]
-    [kept] = factory.redacted_calls(refused)
+    [kept] = factory.evidence.redacted_calls(refused)
     assert s["bearer"] not in kept["why"] and s["github"] not in kept["why"], kept["why"]
     assert kept["why"].startswith("Blocked: curl -H") and refused[0]["why"] == why
-    text = factory.evidence_run_text(1, "s", "build", [kept])
-    assert s["bearer"] not in text and s["github"] not in text and factory.REDACTED in text
-    assert factory.redacted_calls(calls)[0]["why"] is None, "no why stays none"
+    text = factory.evidence.evidence_run_text(1, "s", "build", [kept])
+    assert s["bearer"] not in text and s["github"] not in text and factory.evidence.REDACTED in text
+    assert factory.evidence.redacted_calls(calls)[0]["why"] is None, "no why stays none"
 
 
 @pytest.mark.portable
@@ -311,7 +313,7 @@ def test_redaction_keeps_a_count_of_tokens() -> None:
     any other name holding a secret's word is still redacted, its value gone, a suffix after the
     word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), as 244 redacted it."""
     for line in ("max_tokens: 4096", "num_tokens=12", "tokens_used: 310"):
-        assert factory._redacted(line) == line, line
+        assert factory.evidence._redacted(line) == line, line
     key = "sk-" + "ant-" + "api03-" + "Zz9" * 10
     for line, value in (
         (f"api_key: {key}", key),
@@ -326,8 +328,8 @@ def test_redaction_keeps_a_count_of_tokens() -> None:
         ("token_value=zzz", "zzz"),
         ("password_file=/run/pw", "/run/pw"),
     ):
-        got = factory._redacted(line)
-        assert value not in got and factory.REDACTED in got, (line, got)
+        got = factory.evidence._redacted(line)
+        assert value not in got and factory.evidence.REDACTED in got, (line, got)
 
 
 def test_the_record_holds_no_refused_line(tmp_path, capsys, monkeypatch) -> None:
@@ -359,11 +361,11 @@ def test_an_edited_record_is_not_read(tmp_path, capsys, monkeypatch) -> None:
     assert code == 0, out
     record = folder / "build" / "round-1.evidence.md"
     reply = folder / "build" / "round-1.md"
-    red = factory.evidence_problems(root, folder, reply, "builder")
+    red = factory.evidence.evidence_problems(root, folder, reply, "builder")
     assert red == ["build/round-1.md: `./check.sh`: its last run exited 1"], red
     record.write_text(record.read_text(encoding="utf-8").replace("Exit: 1", "Exit: 0"), "utf-8")
     assert not factory.vouched(root, folder, record)
-    found = factory.evidence_problems(root, folder, reply, "builder")
+    found = factory.evidence.evidence_problems(root, folder, reply, "builder")
     assert found == [
         "build/round-1.md: its evidence record, build/round-1.evidence.md, isn't one the script "
         "wrote: no command it cites can be checked"
@@ -380,7 +382,7 @@ def test_a_failed_record_files_the_reply_and_is_named(tmp_path, capsys, monkeypa
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     reply = folder / "build" / "round-1.md"
-    unrecorded = folder / factory.UNRECORDED
+    unrecorded = folder / factory.evidence.UNRECORDED
 
     def refuse(*args, **kwargs):
         raise OSError("the ledger is locked")
@@ -396,7 +398,7 @@ def test_a_failed_record_files_the_reply_and_is_named(tmp_path, capsys, monkeypa
     assert "build/round-1.md: no evidence record: the ledger is locked" in unrecorded.read_text(
         encoding="utf-8"
     )
-    found = factory.evidence_problems(root, folder, reply, "builder")
+    found = factory.evidence.evidence_problems(root, folder, reply, "builder")
     assert found == [
         "build/round-1.md: its session's evidence record wasn't written (no evidence record: the "
         "ledger is locked): no command it cites can be checked"
@@ -409,20 +411,24 @@ def test_a_failed_record_files_the_reply_and_is_named(tmp_path, capsys, monkeypa
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0 and out["evidence"]["problem"] is None, out
     assert "round-1.md" not in unrecorded.read_text(encoding="utf-8")
-    assert factory.evidence_problems(root, folder, reply, "builder") == []
+    assert factory.evidence.evidence_problems(root, folder, reply, "builder") == []
     reply.unlink()
     _session(monkeypatch, CITES, None)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0 and reply.is_file(), out
     assert out["evidence"]["record"] is None and "stream" in out["evidence"]["problem"]
-    found = factory.evidence_problems(root, folder, reply, "builder")
+    found = factory.evidence.evidence_problems(root, folder, reply, "builder")
     assert len(found) == 1 and "wasn't written (the session gave no stream" in found[0], found
 
 
 @pytest.mark.portable
 def test_a_reply_that_owes_no_evidence_has_no_record() -> None:
     """R4: only the builder, the resolver and a role that runs the change get a record."""
-    assert ("builder", "resolver", *factory.RUNS_THE_CHANGE) == factory.EVIDENCE_ROLES
+    assert (
+        "builder",
+        "resolver",
+        *factory.evidence.RUNS_THE_CHANGE,
+    ) == factory.evidence.EVIDENCE_ROLES
 
 
 # ---------------------------------------------------------------- R10: no reader is confused
@@ -465,7 +471,9 @@ def test_evidence_records_are_no_round_report_or_review(tmp_path) -> None:
     before = readings()
     calls = [{"command": "grep -rn DECISION .", "exit": 0, "why": None, "output": DECIDING}]
     for path in records:
-        path.write_text(factory.evidence_run_text(1, "s", "build", calls), encoding="utf-8")
+        path.write_text(
+            factory.evidence.evidence_run_text(1, "s", "build", calls), encoding="utf-8"
+        )
     assert readings() == before
     assert [sdlc.factory_records.gate_kind(p.name) for p in records] == [None] * len(records)
 
@@ -473,7 +481,7 @@ def test_evidence_records_are_no_round_report_or_review(tmp_path) -> None:
 def factory_records_of(folder: Path) -> list[Path]:
     """Every record R4 writes for a change at round 1 and landing round 1."""
     return [
-        factory.evidence_record(folder, folder / rel)
+        factory.evidence.evidence_record(folder, folder / rel)
         for rel in ("build/round-1.md", "build/land-1.md", "reviews/round-1/behaviour.md",
                     "reviews/land-1/behaviour.md")
     ]  # fmt: skip
@@ -495,12 +503,12 @@ def _judged(tmp_path, rel: str, reply: str, *runs: list[dict], role: str = "buil
     path = folder / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(reply, encoding="utf-8")
-    record = factory.evidence_record(folder, path)
+    record = factory.evidence.evidence_record(folder, path)
     if record.exists():
         record.unlink()
     for k, calls in enumerate(runs, 1):
-        factory.write_evidence_record(root, folder, path, f"s-{k}", "build", calls)
-    return factory.evidence_problems(root, folder, path, role)
+        factory.evidence.write_evidence_record(root, folder, path, f"s-{k}", "build", calls)
+    return factory.evidence.evidence_problems(root, folder, path, role)
 
 
 @pytest.mark.portable
@@ -629,14 +637,14 @@ def test_without_a_record_the_reply_is_a_stop(tmp_path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         for text in OLD:
             path.write_text(text, encoding="utf-8")
-            assert factory.evidence_problems(root, folder, path, role) == [
+            assert factory.evidence.evidence_problems(root, folder, path, role) == [
                 f"{rel}: it has no evidence record, {record}: no command it cites can be checked"
             ], (rel, text)
     # A directory where the record goes is no record either.
     path = folder / "build" / "round-1.md"
     path.write_text(TYPED, encoding="utf-8")
     (folder / "build" / "round-1.evidence.md").mkdir()
-    found = factory.evidence_problems(root, folder, path, "builder")
+    found = factory.evidence.evidence_problems(root, folder, path, "builder")
     assert found == ["build/round-1.md: it has no evidence record, build/round-1.evidence.md: no "
                      "command it cites can be checked"], found  # fmt: skip
 
@@ -677,7 +685,7 @@ def test_a_call_splits_into_its_parts() -> None:
     """249: a call's parts are its pipeline stages and chained commands, split at an unquoted
     `|`, `;`, `&&`, `||` or newline, each with the separator before it; a quoted or escaped
     separator, or a call the script can't split safely, is no split."""
-    parts = factory.command_parts
+    parts = factory.evidence.command_parts
     assert parts("grep -n 'a|b' f.py | head -30") == [("", "grep -n 'a|b' f.py"), ("|", "head -30")]
     assert parts('grep -n "a\\|b" f.py') == [("", 'grep -n "a\\|b" f.py')]
     assert parts("grep a\\|b f") == [("", "grep a\\|b f")]
@@ -713,7 +721,7 @@ def test_a_cited_part_of_a_call_counts_as_run(tmp_path) -> None:
         assert _parted(tmp_path, cited, calls, "behaviour") == [], cited
     assert _parted(tmp_path, "cat other.md", calls, "behaviour") == [
         "reviews/round-1/behaviour.md: `cat other.md`: the session never ran it; it ran "
-        "`cat gate.md | head -12; ls build`; " + factory.READ_NOT_RUN
+        "`cat gate.md | head -12; ls build`; " + factory.evidence.READ_NOT_RUN
     ]
     assert _parted(tmp_path, "uv run pytest -q t.py", calls, "behaviour") == [
         "reviews/round-1/behaviour.md: `uv run pytest -q t.py`: its last run has no exit (it ran "
@@ -764,7 +772,7 @@ def test_248_s_round_2_behaviour_check_has_no_evidence_problem(tmp_path) -> None
     """249: the behaviour check that stopped 248, its citations parts of piped and chained calls,
     reports no evidence problem from its own record."""
     reply = (FIXTURES / "evidence-part-behaviour.md").read_text(encoding="utf-8")
-    calls = factory.read_evidence_record(
+    calls = factory.evidence.read_evidence_record(
         (FIXTURES / "evidence-part-behaviour.evidence.md").read_text(encoding="utf-8")
     )
     assert len(calls) > 3
@@ -861,7 +869,7 @@ def test_a_multi_line_citation_reads_as_it_ran(tmp_path) -> None:
         found = _judged(tmp_path, "build/round-1.md", reply,
                         [*calls, _call("cat <<-EOF\n\tx\n\tEOF", 0)])  # fmt: skip
         assert found == [], (cited, found)
-    assert factory.cited_commands(f"## Evidence\n\n$ {PROBE}\n$ git status\n") == [
+    assert factory.evidence.cited_commands(f"## Evidence\n\n$ {PROBE}\n$ git status\n") == [
         PROBE, "git status"
     ]  # fmt: skip
     other = PROBE.replace("done", "gone")
@@ -869,12 +877,18 @@ def test_a_multi_line_citation_reads_as_it_ran(tmp_path) -> None:
     assert len(found) == 1 and "the session never ran it" in found[0], found
     found = _judged(tmp_path, "build/round-1.md", f"Done.\n\n## Evidence\n\n$ {PROBE}\n", [])
     assert len(found) == 1 and "the session never ran it" in found[0], found
-    assert factory.cited_commands('## Evidence\n\n$ echo "a\\"\nb"\n$ ls\n') == [
+    assert factory.evidence.cited_commands('## Evidence\n\n$ echo "a\\"\nb"\n$ ls\n') == [
         'echo "a\\"\nb"',
         "ls",
     ], "an escaped quote leaves it open"
-    assert factory.cited_commands("## Evidence\n\n$ echo it\\'s\n$ ls\n") == ["echo it\\'s", "ls"]
-    assert factory.cited_commands('## Evidence\n\n$ cat <<< "x"\n$ ls\n') == ['cat <<< "x"', "ls"]
+    assert factory.evidence.cited_commands("## Evidence\n\n$ echo it\\'s\n$ ls\n") == [
+        "echo it\\'s",
+        "ls",
+    ]
+    assert factory.evidence.cited_commands('## Evidence\n\n$ cat <<< "x"\n$ ls\n') == [
+        'cat <<< "x"',
+        "ls",
+    ]
 
 
 def test_the_latest_run_wins_whole_or_part(tmp_path) -> None:
@@ -967,3 +981,16 @@ def test_the_behaviour_brief_cites_only_what_ran_in_a_shell() -> None:
     assert text.count("Read tool is no command") == 2, "said at the gate record and at Evidence"
     assert text.index("Read tool is no command") < text.index("## What to run"), gate
     assert text.rindex("Read tool is no command") > evidence
+
+
+def test_the_mend_markers_are_the_evidence_wordings() -> None:
+    """292 R6: `mend_causes()` reads each evidence refusal's words from `evidence.py` itself, so
+    the wording lives in one place: each of `MEND_MARKERS`' evidence markers is the module's
+    object."""
+    names = ("EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
+             "READ_NOT_RUN", "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN",
+             "CITED_RED_RUN")  # fmt: skip
+    markers = [marker for marker, _ in factory.MEND_MARKERS]
+    for name in names:
+        wording = getattr(factory.evidence, name)
+        assert any(marker is wording for marker in markers), name

@@ -350,30 +350,14 @@ spec.
   hand. A change is upgraded once and never back, and `fresh` holds an upgraded run where it is.
 - **Shown, not said.** Every builder report, resolver report and behaviour check ends with
   `## Evidence`: each command its claims rest on, cited as `$ <command>`, exactly as it ran it.
-  The agent never copies an exit or output: after each run, `agent` reads every Bash call the
-  session ran from its own stream (`session_calls()`) into the reply's evidence record
-  (`build/round-<N>.evidence.md` and its kin), each call's command, its real exit and its output's
-  last 20 lines, each credential shape it holds (a token, a key, an `Authorization:` value, a
-  `NAME=value` whose name says secret) written as `<redacted>`, vouched for in the records ledger. The script checks each citation against the
-  record's last run of that exact command, whitespace aside: one never run, one whose last run
-  has no exit (run in the background, or refused), and, for the builder and the resolver, one
-  that failed, is a stop that names the command, and its mend names each. A behaviour check's
-  failing command is its finding, never a stop. A citation no call ran whole counts as run when
-  it is one stage of a `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that
-  ran (`command_parts()`, quotes respected), but for the builder and the resolver only where that
-  call's exit is the part's own: the last stage of the last command, or of any command in a
-  trailing `&&` run when the call exited 0, so `pytest … | tail` never passes a failed pytest,
-  and its refusal says to run it unpiped or after `set -o pipefail`, under which every stage is
-  read as the last. A citation is judged by its latest run, whole or as a part whose exit the
-  call tells, so a green `fix && X` clears an earlier red `X`. A citation whose quote or heredoc
-  is still open at a line's end reads on through the lines after it, as the shell would.
-  A citation led by `! ` expects the command after it to exit non-zero, run bare or negated, so a
-  check that something is gone (`! git grep -n "<old name>" -- docs`) passes when nothing matches
-  and fails while a match remains; one never run still fails.
-  A reply with no record the script can trust (none there, one it didn't write, or one whose
-  latest run couldn't be written, which `agent` notes in `runs/unrecorded`) is never judged on
-  its own lines: its evidence is a problem naming the record. A verdict or decision that
-  follows prose is read where it stands (`opening()`). A reply without its evidence, or holding
+  The agent never copies an exit or output: after each run, `agent` writes every Bash call the
+  session ran, from its own stream, into the reply's evidence record (`build/round-<N>.evidence.md`
+  and its kin), credentials redacted and vouched for in the records ledger, and the script checks
+  each citation against that record (`evidence_problems()`), never the reply's own lines. A
+  citation the check refuses is a stop, and its mend names each one; a behaviour check's failing
+  command is its finding instead. The rules the check applies (a chain's parts,
+  `set -o pipefail`, a `! ` citation, a record never written) are `scripts/evidence.py`'s
+  docstring. A verdict or decision that follows prose is read where it stands (`opening()`). A reply without its evidence, or holding
   answers the script can't read (verdict or decision lines that disagree, none of them first, or
   an arbiter's answers in another shape), goes back to the agent that wrote it once a round, a
   landing round included, and its new reply is written over the old; a second stops the run.
@@ -911,6 +895,11 @@ refused.
 
 Autopilot's own code (`autopilot`, its state, its loop, its holds and its budgets) lives in
 `scripts/autopilot.py`, loaded and bound the same way, so `[review] sensitive` can name it too.
+
+The evidence check (the session's calls read from its stream, the record `agent` writes, its
+redaction, a reply's citations, the refusals' words and `evidence_problems()`, the one judge)
+lives in `scripts/evidence.py`, loaded and bound the same way. Its docstring is the evidence
+rules: change a rule there, not here.
 
 The landing's own code (`land`, `land-check`, `train`, `resolve` and `land-verdicts`, the one place
 the factory commits) lives in `scripts/landing.py` beside it, which `factory.py` loads by path and

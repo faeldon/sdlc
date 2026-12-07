@@ -30,6 +30,7 @@ SCRIPTS = [
     *sorted((REPO / "scripts" / "trackers").glob("*.py")),
     REPO / "plugins" / "factory" / "scripts" / "factory.py",
     REPO / "plugins" / "factory" / "scripts" / "landing.py",
+    REPO / "plugins" / "factory" / "scripts" / "evidence.py",
     # This repo's own retro indicator, which the retrospective runs on Windows as anywhere.
     REPO / ".sdlc" / "function-heat.py",
     REPO / ".sdlc" / "comment-health.py",

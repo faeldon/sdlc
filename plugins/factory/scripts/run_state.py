@@ -213,12 +213,12 @@ def loop_state(
     mendable: dict[str, list[str]] = {}
     if built:
         report = folder / "build" / f"round-{built}.md"
-        mendable["builder"] = factory.evidence_problems(root, folder, report, "builder")
+        mendable["builder"] = factory.evidence.evidence_problems(root, folder, report, "builder")
     for r in rounds:
-        for role in factory.RUNS_THE_CHANGE:
+        for role in factory.evidence.RUNS_THE_CHANGE:
             reply = folder / "reviews" / f"round-{r['round']}" / f"{role}.md"
             if role in r["reviews"]:
-                found = factory.evidence_problems(root, folder, reply, role)
+                found = factory.evidence.evidence_problems(root, folder, reply, role)
                 mendable.setdefault(role, []).extend(found)
     problems += [p for found in mendable.values() for p in found]
     for role in factory.REVIEWERS if last else ():

@@ -378,9 +378,9 @@ clock only for a park (`now`, which its caller may give): a host's check exiting
 with a deadline from the base branch alone, past which it stops; `STEPS` and the factory README's
 table bound every step. A builder report and a behaviour check end with `## Evidence`, citing
 the commands their claims rest on, which `evidence_problems()` alone judges against the record
-`agent` writes from the session's own stream (`session_calls()`, `build/*.evidence.md`, vouched),
-never the reply's own `exit:` lines; with no record it can trust, or one whose latest run couldn't
-be written (`runs/unrecorded`, `unrecorded()`), its evidence fails; a reply whose evidence fails,
+`agent` writes from the session's own stream (`build/*.evidence.md`, vouched), never the reply's
+own `exit:` lines, by the rules `plugins/factory/scripts/evidence.py`'s docstring states, loaded
+and bound as `landing.py` is; a reply whose evidence fails,
 holding verdict or decision lines that disagree, none of them first (`opening()`, `preamble()`,
 `decision_preamble()`), a READY decision that leaves an open default it may not carry to the landing
 (`uncarried()`), an ESCALATE with no reason the script reads (`NO_REASON`, `unreasoned()`; a `-

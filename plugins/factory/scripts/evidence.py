@@ -1,0 +1,747 @@
+"""The factory's evidence check (292): the rules a reply's `## Evidence` is judged by, said once.
+
+Every builder report, resolver report and behaviour check (`EVIDENCE_ROLES`, the reviewers that
+run the change being `RUNS_THE_CHANGE`) ends with `## Evidence`: each command its claims rest on,
+cited as `$ <command>`, exactly as it ran it (`cited_commands()`). The agent never copies an exit
+or output, and the reply's own `exit:` lines and copied output are never read (244).
+
+The record. After each run, `agent` reads every Bash call the session ran itself from its own
+`stream-json` stream (`session_calls()`, the only reader of its `tool_use` and `tool_result`
+entries; a sub-agent's calls left out) into the reply's evidence record,
+`build/<kind>-<n>.evidence.md` or `build/<kind>-<n>.<role>.evidence.md` (`evidence_record()`): one
+`## Run <k>` section a run,
+appended, never rewritten, each call's command, its real exit (`Exit: none (<why>)` when it has
+none: run in the background, refused, no result) and its output's last `EVIDENCE_TAIL` (20) lines.
+Each credential shape it holds (a private key block, a token, an `Authorization:` or bearer value,
+a `NAME=value` whose name holds a secret's word) is written as `<redacted>` (`SECRET_SHAPES`), in
+the command and in all of the output before the tail is cut; a record is committed, so a secret in
+it would be in history for good. Each version of the record is vouched for in the records ledger
+before it is written (`factory._vouch()`), and a record the script didn't write is never added to.
+
+The judgement (`evidence_problems()`, the one judge). Each citation is checked against the
+record's latest run of that exact command, runs of whitespace aside, an echoed exit
+(`; echo "exit: $?"`) dropped and a credential redacted as the record redacts it: one never run,
+one whose last run has no exit, and, for the builder and the resolver, one that exited non-zero, is
+a problem naming the command, and its mend names each. A `$ ` line no call ran but a call printed
+is copied output, not a citation. For a role in `RUNS_THE_CHANGE` the behaviour check's failing
+command is its finding, never a stop. A file read never run (one `cat`, `head`, `tail` or
+`sed -n`) is refused in words saying a file read with the Read tool is no command (278).
+
+Parts of a call (249, 263). A citation no call ran whole counts as run when it is one stage of a
+`|` pipeline or one command of a `;`, `&&` or `||` chain in a call that ran (`command_parts()`,
+quotes respected; a substitution, subshell, heredoc or background `&` never split), but for the
+builder and the resolver only where that call's exit is the part's own: the last stage of the last
+command, or of any command in a trailing `&&` run when the call exited 0, so `pytest … | tail`
+never passes a failed pytest, and its refusal says to run it unpiped or after `set -o pipefail`,
+under which every stage is read as the last. A citation is judged by its latest run, whole or as a
+part whose exit the call tells, so a green `fix && X` clears an earlier red `X`.
+
+Multi-line citations (263). A citation whose quote or heredoc is still open at a line's end, or
+whose line ends in `\\`, reads on through the lines after it, as the shell would.
+
+Negation (255). A citation led by `! ` expects the command after it to exit non-zero, run bare or
+negated, so a check that something is gone passes when nothing matches and fails while a match
+remains; one never run still fails.
+
+No record, no judgement (280). A reply with no record the script can trust (none there, one it
+didn't write, or one whose latest run couldn't be written, which `agent` notes in
+`runs/unrecorded`, `UNRECORDED`) is never judged on its own lines: its evidence is one problem
+naming the record.
+
+The refusals' words (`EVIDENCE_NO_SECTION`, `CITED_NEVER_RAN` and their kin) live here once;
+`factory.py`'s `mend_causes()` reads them back as each mend's cause (290).
+
+The line with `factory.py`. This module is loaded by path and bound to a live view of `factory.py`'s
+names as `factory`, reading none while it loads. It runs no process: of `factory.py` it reaches the
+records ledger (`vouched()`, `_vouch()`), `_placeholders()` and `_own_folder()` alone, so each stays
+one implementation there. The mend, its prompts and its causes stay in `factory.py`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from pathlib import Path
+
+# `factory.py`'s own names, bound by its loader to a live view of them: never read while loading.
+factory = None
+
+
+# What a builder report and a behaviour check end with: each command its claims rest on
+# (`$ <command>`), checked against the session's own record of it (`evidence_problems()`, 244),
+# never against the reply's own `exit:` lines: with no record the script can trust, the reply is a
+# stop naming the record (280).
+EVIDENCE = "## Evidence"
+# An `exit: <n>` line, as an echoed exit prints it (`ECHO_EXIT_RE`): a note may follow the code
+# after a space, and an `exit:` with no code is no exit (232). `sdlc.py`'s `EVIDENCE_EXIT_RE` is
+# the same pattern, pinned by `tests/test_modules.py` (244 R11).
+EXIT_RE = re.compile(r"^\s*exit:\s*(-?\d+)(?:\s.*)?$")
+# The reviewers whose replies owe evidence too: the ones that run the change.
+RUNS_THE_CHANGE = ("behaviour",)
+
+
+# The evidence record (244 R4): what each run of an agent that owes evidence ran, read from its
+# own session's stream (`session_calls()`), one file per reply under the change's `build/`, where
+# no reader of rounds or reviews looks (`evidence_record()`). A `## Run <k>` section a run,
+# appended, never rewritten, each version vouched for in the records ledger before it is written.
+# Every line of a command and of its output is indented, so neither can open a section.
+EVIDENCE_ROLES = ("builder", "resolver", *RUNS_THE_CHANGE)
+# Each reply whose session's run the record couldn't be given, with why, one `<reply>: <why>` line
+# from the change's folder, the latest run's outcome alone: a run written drops its reply's line
+# (`_note_unrecorded()`). Its run's calls are in no record, so the reply is a stop (280).
+UNRECORDED = Path("runs") / "unrecorded"
+EVIDENCE_TAIL = 20
+EVIDENCE_WIDTH = 240
+EVIDENCE_INDENT = "    "
+EVIDENCE_NOTE = (
+    "> Written by factory.py from each agent session's own stream: every Bash call it ran, its "
+    "exit and its output's last lines. A reply's `## Evidence` cites commands; the script checks "
+    "each against this record's last run of it. Never edited: `land` refuses a record it didn't "
+    "write."
+)
+REPLY_RE = re.compile(r"^(build|reviews)/(round|land)-(\d+)(?:\.md|/([a-z-]+)\.md)$")
+RECORD_EXIT_RE = re.compile(r"^Exit: (?:(-?\d+)|none \((.*)\))$")
+
+
+# What a record never holds (round 1, security C1): a credential a call printed or named, each
+# shape written as `REDACTED`, in its command and in all of its output before the tail is cut, so a
+# key block cut in half is still found. A record is committed and pushed: a secret in it is in the
+# history for good. Conservative: any name holding a secret's word is a secret's, a suffix after
+# the word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), but for `tokens`, a count of them
+# (`max_tokens: 4096`), never a token (280).
+REDACTED = "<redacted>"
+SECRET_NAME = (
+    r"[A-Za-z0-9_-]*(?:token(?!s)|secret|password|passwd|passphrase|api[-_]?key|apikey|private"
+    r"|credential)[A-Za-z0-9_]*"
+)
+SECRET_SHAPES = (
+    # A PEM private key block, its end line or the output's end closing it.
+    (
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
+            re.S,
+        ),
+        REDACTED,
+    ),  # fmt: skip
+    (re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----"), REDACTED),
+    # `NAME=value`, `NAME: value`, `"name": "value"`, a name holding a secret's word.
+    (
+        re.compile(
+            rf"""(\b{SECRET_NAME}["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""",
+            re.I,
+        ),
+        rf"\g<1>{REDACTED}",
+    ),  # fmt: skip
+    (re.compile(r"(\bauthorization\s*:\s*)[^\n]+", re.I), rf"\g<1>{REDACTED}"),
+    (re.compile(r"(\bbearer\s+)[A-Za-z0-9._~+/=-]+", re.I), rf"\g<1>{REDACTED}"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), REDACTED),
+    (re.compile(r"\bxox[abpr]-[A-Za-z0-9-]{10,}"), REDACTED),
+)
+
+
+def _redacted(text: str) -> str:
+    """`text` with each credential shape (`SECRET_SHAPES`) written as `REDACTED`."""
+    for shape, mark in SECRET_SHAPES:
+        text = shape.sub(mark, text)
+    return text
+
+
+def redacted_calls(calls: list[dict]) -> list[dict]:
+    """Copies of `calls`, each one's command, output and why (when it has one) through
+    `_redacted()`: a refusal's why can quote the command it refused."""
+    return [
+        {
+            **call,
+            "command": _redacted(call["command"]),
+            "output": _redacted(call["output"]),
+            "why": _redacted(call["why"]) if call.get("why") else call.get("why"),
+        }
+        for call in calls
+    ]
+
+
+def _record_evidence(
+    root: Path, folder: Path, target: Path, session: str, task: str, calls: list[dict] | None
+) -> dict:
+    """`write_evidence_record()` for one agent run, as `agent` reports it: the record's path, or
+    why there is none, never raising. Either way `UNRECORDED` is told (`_note_unrecorded()`)."""
+    problem = "the session gave no stream to read its calls from"
+    if calls is not None:
+        try:
+            path = write_evidence_record(root, folder, target, session, task, calls)
+        except OSError as e:
+            problem = f"no evidence record: {e}"
+        else:
+            _note_unrecorded(root, folder, target, None)
+            return {"record": path.relative_to(root).as_posix(), "problem": None}
+    _note_unrecorded(root, folder, target, problem)
+    return {"record": None, "problem": problem}
+
+
+def _note_unrecorded(root: Path, folder: Path, target: Path, why: str | None) -> None:
+    """`UNRECORDED` with the reply at `target`'s line dropped, and, when `why` is given, its line
+    for this run added, through `_own_folder()` and `_placeholders()`: an OSError's why names a
+    path. A note that can't be written is left: a reply with no record is a stop without it."""
+    path = folder / UNRECORDED
+    rel = target.relative_to(folder).as_posix()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        lines = [line for line in lines if not line.startswith(f"{rel}: ")]
+        if why is not None:
+            said = factory._own_folder(f"{rel}: {' '.join(why.split())}", folder.name)
+            lines.append(factory._placeholders(said, root))
+        if lines or path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
+    except (OSError, UnicodeDecodeError):
+        pass
+
+
+def unrecorded(folder: Path, reply: Path) -> str | None:
+    """Why the latest run of the reply at `reply` has no record (`UNRECORDED`), or None."""
+    path, rel = folder / UNRECORDED, reply.relative_to(folder).as_posix()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    except (OSError, UnicodeDecodeError):
+        return None
+    found = [line.removeprefix(f"{rel}: ") for line in lines if line.startswith(f"{rel}: ")]
+    return found[-1] if found else None
+
+
+def evidence_record(folder: Path, target: Path) -> Path | None:
+    """The evidence record of the reply at `target` in change `folder`: `build/<kind>-<n>.md`'s is
+    `build/<kind>-<n>.evidence.md`, `reviews/<kind>-<n>/<role>.md`'s is
+    `build/<kind>-<n>.<role>.evidence.md` for a role that runs the change, `<kind>` `round` or
+    `land`. None for any other file."""
+    m = REPLY_RE.match(target.relative_to(folder).as_posix())
+    if not m or (m.group(1) == "build") == bool(m.group(4)):
+        return None
+    if m.group(4) and m.group(4) not in RUNS_THE_CHANGE:
+        return None
+    role = f".{m.group(4)}" if m.group(4) else ""
+    return folder / "build" / f"{m.group(2)}-{m.group(3)}{role}.evidence.md"
+
+
+def _indented(text: str) -> list[str]:
+    return [EVIDENCE_INDENT + line if line else "" for line in text.splitlines()]
+
+
+def evidence_run_text(k: int, session: str, task: str, calls: list[dict]) -> str:
+    """Run `k`'s section of an evidence record: the session, the task, and each call's command,
+    its exit (`Exit: none (<why>)` when it has none) and its output's last `EVIDENCE_TAIL` lines,
+    each cut at `EVIDENCE_WIDTH` characters."""
+    lines = [f"## Run {k}", "", f"Session: {session}", f"Task: {task}", ""]
+    if not calls:
+        lines += ["The session ran no command.", ""]
+    for i, call in enumerate(calls, 1):
+        if call["exit"] is None:
+            exit_line = f"Exit: none ({(call['why'] or 'no exit')[:EVIDENCE_WIDTH]})"
+        else:
+            exit_line = f"Exit: {call['exit']}"
+        output = call["output"].rstrip("\n").splitlines()[-EVIDENCE_TAIL:]
+        output = [line[:EVIDENCE_WIDTH].rstrip() for line in output]
+        while output and not output[0]:
+            output.pop(0)
+        lines += [f"### Call {i}", "", "Command:", *_indented(call["command"].rstrip("\n"))]
+        lines += [exit_line, "Output:", *_indented("\n".join(output)), ""]
+    return "\n".join(lines) + "\n"
+
+
+def read_evidence_record(text: str) -> list[dict]:
+    """Every call an evidence record holds, oldest first, as `{"run", "command", "exit", "why",
+    "output"}`: the record `evidence_run_text()` writes, read back."""
+    calls: list[dict] = []
+    run, field, call = 0, None, None
+    for line in text.splitlines():
+        if line.startswith("## Run "):
+            run, call, field = run + 1, None, None
+        elif line.startswith("### Call "):
+            call = {"run": run, "command": [], "exit": None, "why": None, "output": []}
+            calls.append(call)
+            field = None
+        elif call is None:
+            continue
+        elif line in ("Command:", "Output:"):
+            field = line[:-1].lower()
+        elif m := RECORD_EXIT_RE.match(line):
+            call["exit"] = int(m.group(1)) if m.group(1) is not None else None
+            call["why"] = m.group(2)
+            field = None
+        elif field and (line.startswith(EVIDENCE_INDENT) or not line):
+            call[field].append(line[len(EVIDENCE_INDENT) :])
+        else:
+            field = None
+    for call in calls:
+        for key in ("command", "output"):
+            call[key] = "\n".join(call[key]).strip("\n")
+    return calls
+
+
+def _command_key(command: str) -> str:
+    """A command as a citation matches it: runs of whitespace collapsed, and an echoed exit
+    (`ECHO_EXIT_RE`) dropped, so a citation with or without it names the same call (R3, R8), and
+    any credential redacted as the record redacts it, so a citation still names its call."""
+    return " ".join(ECHO_EXIT_RE.sub("", _redacted(command)).split())
+
+
+HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
+
+
+def _still_open(command: str) -> bool:
+    """Whether `command`, read so far, goes on past its last line, as the shell would read it
+    (263): a `\\` ending it, a `'` or `"` quote not yet closed, by the quote rules
+    `command_parts()` applies, or an unquoted `<<WORD` heredoc whose body no line `WORD` has
+    ended yet (any indentation of that line allowed, since a reply may indent its citation)."""
+    quote, ends = "", []
+    for line in command.split("\n"):
+        if ends:
+            if line.strip() == ends[0]:
+                ends.pop(0)
+            continue
+        i, n = 0, len(line)
+        while i < n:
+            ch = line[i]
+            if quote == "'":
+                quote = "" if ch == "'" else quote
+            elif ch == "\\":
+                i += 1
+            elif quote == '"':
+                quote = "" if ch == '"' else quote
+            elif ch in "'\"":
+                quote = ch
+            elif line.startswith("<<<", i):
+                i += 2
+            elif m := HEREDOC_RE.match(line, i):
+                ends.append(m.group(3))
+                i = m.end() - 1
+            elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+                break
+            i += 1
+    return bool(quote or ends or command.rstrip(" \t").endswith("\\"))
+
+
+def cited_commands(text: str) -> list[str] | None:
+    """The commands a reply's `## Evidence` cites, in order, each once: every `$ <command>` line
+    from the heading to the next `## ` heading outside a fence, or the reply's end, read on
+    through the lines after it while it is still open (`_still_open()`: a `\\` at its end, a
+    quote or a heredoc not yet closed, 263). None when the reply has no `## Evidence`."""
+    lines = text.splitlines()
+    stripped = [line.strip() for line in lines]
+    if EVIDENCE not in stripped:
+        return None
+    cited: list[str] = []
+    fence, going_on = None, False
+    for line in lines[stripped.index(EVIDENCE) + 1 :]:
+        s = line.strip()
+        if going_on:
+            cited[-1] += "\n" + line
+            going_on = _still_open(cited[-1])
+            continue
+        if s.startswith(("```", "~~~")):
+            fence = None if fence and s.startswith(fence) else (fence or s[:3])
+        elif fence is None and line.startswith("## "):
+            break
+        elif s.startswith("$ "):
+            cited.append(s[2:])
+            going_on = _still_open(cited[-1])
+    return list(dict.fromkeys(c for c in cited if c.strip()))
+
+
+def command_parts(command: str) -> list[tuple[str, str]]:
+    """A call's parts (249), each as `(separator before it, text)`, the first's separator `""`:
+    its pipeline stages and chained commands, split at an unquoted `|`, `&&`, `||`, `;` or
+    newline, an escaped or quoted one no split, and the text after an unquoted `#` a comment's,
+    split no further. The whole command as its one part when the script can't split it safely: an
+    open quote, a substitution, a subshell, a heredoc, a `&` that runs in the background, a `|&`,
+    or an empty part but a last one after `;` or a newline."""
+    whole = [("", command.strip())]
+    parts: list[tuple[str, str]] = []
+    sep, start, i, quote, n = "", 0, 0, "", len(command)
+
+    def cut(end: int, nxt: str, width: int) -> None:
+        nonlocal sep, start
+        parts.append((sep, command[start:end].strip()))
+        sep, start = nxt, end + width
+
+    while i < n:
+        ch, ahead = command[i], command[i + 1 : i + 2]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            i += 1
+        elif ch == "`" or (ch == "$" and ahead == "("):
+            return whole
+        elif quote == '"':
+            quote = "" if ch == '"' else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "()" or (ch == "<" and ahead == "<"):
+            return whole
+        elif ch == "#" and (i == start or command[i - 1].isspace()):
+            break
+        elif ch == "|":
+            if ahead == "&":
+                return whole
+            cut(i, "||" if ahead == "|" else "|", 2 if ahead == "|" else 1)
+            i += 1 if ahead == "|" else 0
+        elif ch == "&":
+            if ahead == "&":
+                cut(i, "&&", 2)
+                i += 1
+            elif not (ahead == ">" or (i and command[i - 1] in "<>")):
+                return whole
+        elif ch in ";\n":
+            cut(i, ";", 1)
+        i += 1
+    if quote:
+        return whole
+    parts.append((sep, command[start:].strip()))
+    if parts[-1][1] == "" and parts[-1][0] == ";":
+        parts.pop()
+    if not parts or any(not text for _, text in parts):
+        return whole
+    return parts
+
+
+def _pipefail(parts: list[tuple[str, str]], before: int) -> bool:
+    """Whether `set -o pipefail` (`-euo pipefail` and the like) is on for part `before` of a
+    call (263): set by a part ahead of it that runs whatever came before (every separator up to
+    it `;`, or none) and isn't piped itself, and not turned off (`+o pipefail`) since."""
+    on = False
+    for j in range(before):
+        if any(sep not in ("", ";") for sep, _ in parts[1 : j + 1]):
+            break
+        words = parts[j][1].split()
+        if words[:1] != ["set"] or (j + 1 < len(parts) and parts[j + 1][0] == "|"):
+            continue
+        for flag, word in zip(words, words[1:], strict=False):
+            if word == "pipefail" and flag[:1] in "-+" and flag.endswith("o"):
+                on = flag[0] == "-"
+    return on
+
+
+def _piped(parts: list[tuple[str, str]], i: int) -> bool:
+    """Whether part `i` is a pipeline's earlier stage, piped into the next, with no
+    `set -o pipefail` on for it (`_pipefail()`), so the call's exit never tells its own (263)."""
+    if i + 1 >= len(parts) or parts[i + 1][0] != "|":
+        return False
+    while i and parts[i][0] == "|":
+        i -= 1
+    return not _pipefail(parts, i)
+
+
+def _part_exit(parts: list[tuple[str, str]], i: int, exit: int) -> int | None:
+    """Part `i`'s own exit, when a call of `parts` that exited `exit` tells it (249): the last
+    stage of the last command, that command after a `;` or first, has the call's exit; the last
+    stage of any command in the `&&` run after the last `;` or `||` exited 0 when the call did.
+    Under `set -o pipefail` (`_pipefail()`, 263), every stage of a pipeline is read as its last.
+    None for any other part: a pipeline's earlier stage, or a command whose exit was masked."""
+    seps = [sep for sep, _ in parts]
+    first = i
+    while first and seps[first] == "|":
+        first -= 1
+    if _piped(parts, i):
+        return None
+    while i + 1 < len(parts) and seps[i + 1] == "|":
+        i += 1
+    after = [sep for sep in seps[i + 1 :] if sep != "|"]
+    if not after and seps[first] in ("", ";"):
+        return exit
+    if exit == 0 and seps[first] in ("", ";", "&&") and all(sep == "&&" for sep in after):
+        return 0
+    return None
+
+
+def _part_run(calls: list[dict], key: str) -> tuple[dict, int | None, bool] | None:
+    """The last call one of whose parts (`command_parts()`, an echoed exit dropped first) has
+    `key`, with or without a `2>&1` that only merges its output, and whose exit tells that part's
+    (`_part_exit()`), else the last such call at all (263): `(call, known, piped)`, `known` the
+    part's own exit as the call tells it, None when it doesn't or the call has none, `piped` when
+    the part is a pipeline's earlier stage with no pipefail (`_piped()`). None when no call has
+    such a part."""
+    untelling = None
+    for call in reversed(calls):
+        parts = command_parts(ECHO_EXIT_RE.sub("", call["command"]))
+        if len(parts) < 2:
+            continue
+        for i in reversed(range(len(parts))):
+            words = _command_key(parts[i][1]).split()
+            if key in (" ".join(words), " ".join(w for w in words if w != "2>&1")):
+                known = None if call["exit"] is None else _part_exit(parts, i, call["exit"])
+                piped = _piped(parts, i)
+                if known is not None:
+                    return call, known, piped
+                untelling = untelling or (call, None, piped)
+    return untelling
+
+
+NEGATED = "! "
+
+
+def _expected_run(
+    calls: list[dict], key: str
+) -> tuple[dict | None, tuple[dict, int | None, bool] | None, bool]:
+    """The record's latest run of citation `key` (255, 263): `(call, part, flip)`, `call` the last
+    call run whole as `key` and `part` None, or `call` None and `part` the last call with `key` as
+    a part, as `_part_run()` gives it, whichever ran later; a part whose exit the call doesn't
+    tell never outranks a whole run, and is found only when no whole run is. A citation led by
+    `NEGATED` expects the command after it to exit non-zero, so it matches a run of that command
+    too, `flip` True when the run found is one."""
+    bare = key.removeprefix(NEGATED).strip() if key.startswith(NEGATED) else None
+    keys = {key: False, **({bare: True} if bare else {})}
+    order = {id(call): i for i, call in enumerate(calls)}
+    whole = None
+    for call in reversed(calls):
+        flip = keys.get(_command_key(call["command"]))
+        if flip is not None:
+            whole = (call, flip)
+            break
+    found = [(run, keys[k]) for k in keys if (run := _part_run(calls, k)) is not None]
+    telling = [(run, flip) for run, flip in found if run[1] is not None]
+    if telling:
+        part, flip = max(telling, key=lambda x: order[id(x[0][0])])
+        if whole is None or order[id(part[0])] > order[id(whole[0])]:
+            return None, part, flip
+    if whole is not None:
+        return whole[0], None, whole[1]
+    if not found:
+        return None, None, False
+    part, flip = max(found, key=lambda x: order[id(x[0][0])])
+    return None, part, flip
+
+
+def _flipped(exit: int, flip: bool) -> str | None:
+    """What's wrong with a run that exited `exit`, `flip` when its citation expects non-zero
+    (`_expected_run()`): None when it did what was expected."""
+    if flip:
+        return None if exit else f"{CITED_RED_RUN} 0, where `!` expects a non-zero exit"
+    return f"{CITED_RED_RUN} {exit}" if exit else None
+
+
+# The words each evidence problem is said in (`evidence_problems()`), which `mend_causes()` reads
+# back as its cause (290): each wording lives here once.
+EVIDENCE_NO_SECTION = f"has no `{EVIDENCE}` section"
+EVIDENCE_CITES_NOTHING = f"`{EVIDENCE}` cites no command"
+EVIDENCE_NO_RECORD = "evidence record"
+CITED_NEVER_RAN = "the session never ran it"
+CITED_NO_EXIT = "its last run has no exit"
+CITED_PART_RUN = "it ran only as part of"
+CITED_RED_RUN = "its last run exited"
+
+
+FILE_READERS = ("cat", "head", "tail")
+READ_NOT_RUN = (
+    "if you read it with Read, it is no command: cite what you ran, or name the file in prose"
+)
+
+
+def _reads_a_file(command: str) -> bool:
+    """Whether `command` is one `cat`, `head`, `tail` or `sed -n` of a file, alone: the shape a
+    file read with the Read tool takes when it is cited as if it ran (278)."""
+    if len(command_parts(command)) != 1:
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if not words or (words[0] not in FILE_READERS and words[:2] != ["sed", "-n"]):
+        return False
+    operands = [w for w in words[1:] if not w.startswith("-") and not w.isdigit()]
+    return len(operands) > (words[0] == "sed")
+
+
+def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
+    """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge.
+    With the reply's record there and vouched for
+    (`evidence_record()`, `vouched()`), each command its `## Evidence` cites is checked against
+    the record's last run of it (R8): never run, run with no exit, or, for the builder and the
+    resolver alone, exited non-zero; its `exit:` lines and copied output are never read, and a
+    `$ ` line that never ran but that a call printed is copied output. A citation no call ran
+    whole counts as run when it is a part of one (`_part_run()`, 249), for the builder and the
+    resolver only where that call's exit tells the part's (`_part_exit()`); the latest of a whole
+    run and a telling part run is the one judged (263). A citation led by `! `
+    expects a non-zero exit of the command after it, which the builder may have run bare or
+    negated (`_expected_run()`, 255). A file read never run (`_reads_a_file()`) is refused
+    in words saying a file read with the Read tool is no command (278). With no record it can
+    trust, or with its latest run's write failed (`unrecorded()`), the reply is one problem naming
+    the record, its own lines never read (280). Each problem starts with the reply's path."""
+    where = reply.relative_to(folder).as_posix()
+    text = reply.read_text(encoding="utf-8")
+    record = evidence_record(folder, reply)
+    unchecked = "no command it cites can be checked"
+    if (why := unrecorded(folder, reply)) is not None:
+        return [f"{where}: its session's {EVIDENCE_NO_RECORD} wasn't written ({why}): {unchecked}"]
+    named = f", {record.relative_to(folder).as_posix()}" if record else ""
+    if record is None or not record.is_file():
+        return [f"{where}: it has no {EVIDENCE_NO_RECORD}{named}: {unchecked}"]
+    if not factory.vouched(root, folder, record):
+        return [
+            f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: {unchecked}"
+        ]
+    calls = read_evidence_record(record.read_text(encoding="utf-8"))
+    cited = cited_commands(text)
+    if cited is None:
+        return [f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
+                "`$ <command>`"]  # fmt: skip
+    printed = {_command_key(line) for call in calls for line in call["output"].splitlines()}
+    last = {_command_key(call["command"]): call for call in calls}
+    problems, citing = [], 0
+    for command in cited:
+        key = _command_key(command)
+        call, part, flip = _expected_run(calls, key)
+        if call is None and part is None and _command_key(f"$ {command}") in printed:
+            continue
+        citing += 1
+        shown = " ".join(command.split())
+        if part is not None:
+            call, known, piped = part
+            whole = " ".join(call["command"].split())
+            if call["exit"] is None:
+                problems.append(f"{where}: `{shown}`: {CITED_NO_EXIT} ({call['why']})")
+            elif role in RUNS_THE_CHANGE:
+                continue
+            elif known is None and piped:
+                problems.append(f"{where}: `{shown}`: {CITED_PART_RUN} `{whole}`, whose "
+                                "exit is its pipe's last stage's: run it unpiped, or after "
+                                "`set -o pipefail`")  # fmt: skip
+            elif known is None:
+                problems.append(f"{where}: `{shown}`: {CITED_PART_RUN} `{whole}`, whose "
+                                "exit doesn't tell for it: run it on its own, or join it with "
+                                "`&&`")  # fmt: skip
+            elif wrong := _flipped(known, flip):
+                problems.append(f"{where}: `{shown}`: {wrong}")
+            continue
+        if call is None:
+            first = key.removeprefix(NEGATED).split()[:1]
+            alike = [k for k in dict.fromkeys(reversed(last))
+                     if k.removeprefix(NEGATED).split()[:1] == first]  # fmt: skip
+            ran = f"; it ran {', '.join(f'`{k}`' for k in alike[:3])}" if alike else ""
+            read = f"; {READ_NOT_RUN}" if _reads_a_file(command) else ""
+            problems.append(f"{where}: `{shown}`: {CITED_NEVER_RAN}{ran}{read}")
+        elif call["exit"] is None:
+            problems.append(f"{where}: `{shown}`: {CITED_NO_EXIT} ({call['why']})")
+        elif role not in RUNS_THE_CHANGE and (wrong := _flipped(call["exit"], flip)):
+            problems.append(f"{where}: `{shown}`: {wrong}")
+    if not citing:
+        problems.append(f"{where}'s {EVIDENCE_CITES_NOTHING} (`$ <command>`)")
+    return problems
+
+
+def write_evidence_record(
+    root: Path, folder: Path, target: Path, session: str, task: str, calls: list[dict]
+) -> Path:
+    """Append run `k`'s section to the record of the reply at `target`, through `_own_folder()`
+    and `_placeholders()`, each credential redacted (`redacted_calls()`), vouched for before it is
+    written. Raises OSError when it can't: no
+    record for that reply, or one already there the script didn't write, which it never vouches
+    for by adding to it."""
+    path = evidence_record(folder, target)
+    if path is None:
+        raise OSError(f"{target.relative_to(folder).as_posix()} has no evidence record")
+    before = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if before and not factory.vouched(root, folder, path):
+        raise OSError(f"{path.relative_to(folder).as_posix()} isn't a record the script wrote")
+    if not before:
+        name = target.relative_to(folder).as_posix()
+        before = f"# Evidence: {name}\n\n{EVIDENCE_NOTE}\n\n"
+    k = sum(1 for line in before.splitlines() if line.startswith("## Run ")) + 1
+    told = evidence_run_text(k, session, task, redacted_calls(calls))
+    run = factory._placeholders(factory._own_folder(told, folder.name), root)
+    text = before + run
+    factory._vouch(root, folder, path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+# A Bash call's failure as Claude Code's stream gives it: its result's first line, when the
+# result is an error (`tests/fixtures/stream-bash-calls.jsonl`, `eval-trace-no-git.jsonl`).
+EXIT_CODE_RE = re.compile(r"^Exit code (-?\d+)$")
+# The habit of echoing a command's exit (`; echo "exit: $?"`, either quote, any spacing), which
+# makes the whole call exit 0: such a call's exit is the last `exit:` line it printed (244 R3).
+ECHO_EXIT_RE = re.compile(r"""\s*;\s*echo\s+(["'])exit:\s*\$\?\1\s*$""")
+
+
+def _result_text(content: object) -> str:
+    """A `tool_result`'s content as text: a string as it is, a list of blocks as its text blocks
+    joined by a newline, anything else empty."""
+    if isinstance(content, str):
+        return content
+    blocks = content if isinstance(content, list) else []
+    return "\n".join(
+        b["text"]
+        for b in blocks
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+    )
+
+
+def session_calls(stdout: str) -> list[dict] | None:
+    """Each Bash call a session ran itself, in order, from its `--output-format stream-json
+    --verbose` stream: the only reader of its `tool_use` and `tool_result` entries (244 R2). Each
+    is `{"command", "exit", "why", "output"}`: exit 0 only for a result with `is_error: false`,
+    `<n>` for an error whose first line is `Exit code <n>` (dropped from `output`), else None
+    with `why` saying why (an error's first line, a background run, no result). A call ending in
+    `ECHO_EXIT_RE` takes the last `exit:` line of its output (R3). A sub-agent's calls (a
+    `parent_tool_use_id`) and every other tool are left out. None when no line is an event."""
+    events = []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and isinstance(event.get("type"), str):
+            events.append(event)
+    if not events:
+        return None
+    calls: list[dict] = []
+    by_id: dict[str, dict] = {}
+    for event in events:
+        if event.get("parent_tool_use_id") or event.get("type") not in ("assistant", "user"):
+            continue
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if event["type"] == "assistant" and block.get("type") == "tool_use":
+                given = block.get("input") if isinstance(block.get("input"), dict) else {}
+                if block.get("name") != "Bash" or not isinstance(given.get("command"), str):
+                    continue
+                background = given.get("run_in_background") is True
+                why = "it ran in the background" if background else "no result came"
+                call = {"command": given["command"], "exit": None, "why": why, "output": ""}
+                calls.append(call)
+                by_id[str(block.get("id"))] = call
+            elif event["type"] == "user" and block.get("type") == "tool_result":
+                call = by_id.pop(str(block.get("tool_use_id")), None)
+                if call is not None:
+                    _read_result(call, block)
+    return calls
+
+
+def _read_result(call: dict, block: dict) -> None:
+    """Fill `call`'s exit, why and output from its `tool_result` block, as `session_calls()`
+    says."""
+    text = _result_text(block.get("content"))
+    call["output"] = text
+    if call["why"] == "it ran in the background":
+        return
+    first, _, rest = text.partition("\n")
+    if block.get("is_error") is True and (m := EXIT_CODE_RE.match(first.strip())):
+        call.update(exit=int(m.group(1)), why=None, output=rest)
+    elif block.get("is_error") is True:
+        call["why"] = first.strip() or "the tool gave an error with no text"
+    elif block.get("is_error") is False:
+        call.update(exit=0, why=None)
+    else:
+        call["why"] = "its result didn't say whether it failed"
+    if call["exit"] == 0 and ECHO_EXIT_RE.search(call["command"]):
+        echoed = [m.group(1) for m in map(EXIT_RE.match, text.splitlines()) if m]
+        if echoed:
+            call["exit"] = int(echoed[-1])
+        else:
+            call.update(exit=None, why="its echoed exit isn't in its output")

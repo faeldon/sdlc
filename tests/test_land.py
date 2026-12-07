@@ -1763,7 +1763,9 @@ def _gated(tmp_path: Path) -> Path:
 
 def _verdict(role: str, verdict: str = "PASS", changes: tuple[str, ...] = ()) -> str:
     lines = [f"VERDICT: {verdict}", *(f"- CHANGE: {c}" for c in changes)]
-    evidence = "\n## Evidence\n$ true\nexit: 0\n" if role in factory.RUNS_THE_CHANGE else ""
+    evidence = (
+        "\n## Evidence\n$ true\nexit: 0\n" if role in factory.evidence.RUNS_THE_CHANGE else ""
+    )
     return "\n".join(lines) + "\n" + evidence
 
 

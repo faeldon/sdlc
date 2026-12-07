@@ -23,6 +23,7 @@ FACTORY_PY = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
 LANDING_PY = ROOT / "plugins" / "factory" / "scripts" / "landing.py"
 RUN_STATE_PY = ROOT / "plugins" / "factory" / "scripts" / "run_state.py"
 AUTOPILOT_PY = ROOT / "plugins" / "factory" / "scripts" / "autopilot.py"
+EVIDENCE_PY = ROOT / "plugins" / "factory" / "scripts" / "evidence.py"
 
 # R1's named entries: the lock family, close and its own helpers, and the push.
 CLOSING_NAMES = {
@@ -153,6 +154,23 @@ AUTOPILOT_NAMES = {
     "write_summary",
 }
 
+# 292 R1: the evidence check: the session's calls read from its stream, the record `agent` writes,
+# its redaction, a reply's citations, the refusals' words and `evidence_problems()`'s judgement.
+EVIDENCE_NAMES = {
+    "EVIDENCE", "EXIT_RE", "RUNS_THE_CHANGE", "EVIDENCE_ROLES", "UNRECORDED",
+    "EVIDENCE_TAIL", "EVIDENCE_WIDTH", "EVIDENCE_INDENT", "EVIDENCE_NOTE",
+    "REPLY_RE", "RECORD_EXIT_RE", "REDACTED", "SECRET_NAME", "SECRET_SHAPES",
+    "_redacted", "redacted_calls", "_record_evidence", "_note_unrecorded", "unrecorded",
+    "evidence_record", "_indented", "evidence_run_text", "read_evidence_record",
+    "write_evidence_record",
+    "_command_key", "HEREDOC_RE", "_still_open", "cited_commands", "command_parts",
+    "_pipefail", "_piped", "_part_exit", "_part_run", "NEGATED", "_expected_run", "_flipped",
+    "EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
+    "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN", "CITED_RED_RUN",
+    "FILE_READERS", "READ_NOT_RUN", "_reads_a_file", "evidence_problems",
+    "EXIT_CODE_RE", "ECHO_EXIT_RE", "_result_text", "session_calls", "_read_result",
+}  # fmt: skip
+
 # 171 R7: `verdicts` and the records it writes, which the board's copies follow, stay.
 VERDICTS_NAMES = {
     "cmd_verdicts",
@@ -183,7 +201,7 @@ PAIRS = [
         "landing",
         "factory",
         LANDING_NAMES,
-        [RUN_STATE_PY, AUTOPILOT_PY],
+        [RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY],
         id="landing",
     ),
     pytest.param(
@@ -192,7 +210,7 @@ PAIRS = [
         "run_state",
         "factory",
         RUN_STATE_NAMES,
-        [LANDING_PY],
+        [LANDING_PY, EVIDENCE_PY],
         id="run_state",
     ),
     pytest.param(
@@ -201,8 +219,17 @@ PAIRS = [
         "autopilot",
         "factory",
         AUTOPILOT_NAMES,
-        [LANDING_PY, RUN_STATE_PY],
+        [LANDING_PY, RUN_STATE_PY, EVIDENCE_PY],
         id="autopilot",
+    ),
+    pytest.param(
+        FACTORY_PY,
+        EVIDENCE_PY,
+        "evidence",
+        "factory",
+        EVIDENCE_NAMES,
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY],
+        id="evidence",
     ),
 ]
 
@@ -267,6 +294,7 @@ def _load(name: str, path: Path):
         pytest.param(FACTORY_PY, LANDING_PY, LANDING_NAMES, id="landing"),
         pytest.param(FACTORY_PY, RUN_STATE_PY, RUN_STATE_NAMES, id="run_state"),
         pytest.param(FACTORY_PY, AUTOPILOT_PY, AUTOPILOT_NAMES, id="autopilot"),
+        pytest.param(FACTORY_PY, EVIDENCE_PY, EVIDENCE_NAMES, id="evidence"),
     ],
 )
 def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: set[str]) -> None:
@@ -315,6 +343,56 @@ def test_the_run_state_lives_in_run_state() -> None:
     assert not left, f"factory.py no longer defines {sorted(left)}"
     taken = VERDICTS_NAMES & _defined(_tree(RUN_STATE_PY))
     assert not taken, f"run_state.py took {sorted(taken)}"
+
+
+def test_the_evidence_lives_in_evidence() -> None:
+    """292 R1, by its own name: every evidence name is `evidence.py`'s, and `factory.py` keeps
+    none of them."""
+    test_the_named_code_lives_in_its_module(FACTORY_PY, EVIDENCE_PY, EVIDENCE_NAMES)
+
+
+# 292 R4: the only `factory.<name>` the evidence module reaches: the records ledger, the
+# placeholders and the folder-naming, each `factory.py`'s one implementation.
+EVIDENCE_REACHES = {"vouched", "_vouch", "_placeholders", "_own_folder"}
+
+
+def test_evidence_reaches_only_its_named_factory_names() -> None:
+    """292 R4: the module runs no process and loads nothing: it imports neither `subprocess` nor
+    `importlib`, and of `factory.py` it reaches the four names `EVIDENCE_REACHES` holds, no
+    other."""
+    tree = _tree(EVIDENCE_PY)
+    imported = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    } | {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert not imported & {"subprocess", "importlib"}, imported
+    assert not {"subprocess", "importlib"} & _named(tree), "the module names no process or loader"
+    reached = _reached(tree, "factory")
+    assert reached == EVIDENCE_REACHES, f"it reaches {sorted(reached - EVIDENCE_REACHES)}"
+
+
+def test_the_evidence_docstring_holds_the_rules() -> None:
+    """292 R9: the module's docstring is the evidence rules' contract: the section and its
+    citations, the record's redaction, a pipe's exit, the negation, the note of a record never
+    written, and who runs the change."""
+    doc = " ".join((ast.get_docstring(_tree(EVIDENCE_PY)) or "").split())
+    rules = ("## Evidence", "$ <command>", "<redacted>", "pipefail", "`! `", "runs/unrecorded",
+             "RUNS_THE_CHANGE")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc]
+    assert not missing, f"evidence.py's docstring lacks {missing}"
+
+
+def test_the_docs_point_to_the_evidence_module() -> None:
+    """292 R10: the factory README and AGENTS.md name `evidence.py` and leave its rules to its
+    docstring: neither names a function it defines but `evidence_problems()`."""
+    functions = set(_functions(_tree(EVIDENCE_PY))) - {"evidence_problems"}
+    for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "evidence.py" in text, f"{path.name} doesn't name evidence.py"
+        named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
+        assert not named, f"{path.name} names {named}: leave them to evidence.py's docstring"
 
 
 def test_run_state_defines_no_constant() -> None:
@@ -404,6 +482,7 @@ def test_the_modules_are_bound_live() -> None:
     assert factory.landing.factory.__dict__ is vars(factory)
     assert factory.run_state.factory.__dict__ is vars(factory)
     assert factory.autopilot.factory.__dict__ is vars(factory)
+    assert factory.evidence.factory.__dict__ is vars(factory)
 
 
 def _at_load(tree: ast.Module):
@@ -428,6 +507,7 @@ def _at_load(tree: ast.Module):
         pytest.param(LANDING_PY, "factory", id="landing"),
         pytest.param(RUN_STATE_PY, "factory", id="run_state"),
         pytest.param(AUTOPILOT_PY, "factory", id="autopilot"),
+        pytest.param(EVIDENCE_PY, "factory", id="evidence"),
     ],
 )
 def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> None:
@@ -450,7 +530,7 @@ def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> N
 
 
 @pytest.mark.parametrize(
-    "path", [FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY], ids=lambda p: p.name
+    "path", [FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY], ids=lambda p: p.name
 )
 def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
     """R9, 171 R8: `factory.py`, `landing.py` and `run_state.py` never import `sdlc.py` nor load
@@ -1035,9 +1115,9 @@ def _pattern(path: Path, name: str) -> str:
 
 def test_the_exit_rule_is_one_rule() -> None:
     """244 R11: core's `EVIDENCE_EXIT_RE` and the factory's `EXIT_RE` are one pattern, the code
-    a group, a note after it allowed."""
+    a group, a note after it allowed; the factory's lives in `evidence.py` (292 R7)."""
     want = r"^\s*exit:\s*(-?\d+)(?:\s.*)?$"
-    assert _pattern(FACTORY_PY, "EXIT_RE") == want
+    assert _pattern(EVIDENCE_PY, "EXIT_RE") == want
     assert _pattern(SDLC_PY, "EVIDENCE_EXIT_RE") == want
 
 

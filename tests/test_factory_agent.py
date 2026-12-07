@@ -1722,7 +1722,9 @@ def _cited(folder: Path, rel: str, cited: str, calls: list[dict]) -> Path:
     reply.parent.mkdir(parents=True, exist_ok=True)
     text = "VERDICT: PASS\n\nIt ran.\n" if rel.startswith("reviews/") else "Built it.\n"
     reply.write_text(f"{text}\n## Evidence\n\n$ {cited}\n", encoding="utf-8")
-    factory.write_evidence_record(folder.parents[2], folder, reply, "s-test", "build", calls)
+    factory.evidence.write_evidence_record(
+        folder.parents[2], folder, reply, "s-test", "build", calls
+    )
     return reply
 
 
@@ -1737,7 +1739,7 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
     report, check = "build/round-1.md", "reviews/round-1/behaviour.md"
 
     def judged(rel: str, role: str) -> list[str]:
-        return factory.evidence_problems(root, folder, folder / rel, role)
+        return factory.evidence.evidence_problems(root, folder, folder / rel, role)
 
     if cause == "no-evidence":
         reply = _cited(folder, report, "true", [])
