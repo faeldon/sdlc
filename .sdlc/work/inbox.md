@@ -831,3 +831,14 @@ Severity: low
 Paths: scripts/sdlc.py
 Theme: setup
 Origin: host
+
+## [2026-12-07-12] [idea] Split the factory's questions by stage and reason
+
+2026-11-22-42 asked for the factory's questions and its spurious stops to be read by stage and
+reason; 290-spurious-stops-by-cause takes the stops and retires that seed when it lands. The
+questions are left: `retro`'s `autonomy.asked` counts blocking, default and look questions per
+change (0.29 in the window to 2026-12-07, from 1.09) but not which stage or agent raised each, or
+why (a spec gap, a policy call, scope), so no one can tell which kind of question is worth keeping.
+Split `asked` by the raising role and round and by a reason the ledger line can carry.
+Theme: autonomy
+Raised 2026-12-07.
