@@ -255,13 +255,6 @@ See .sdlc/work/240-spec-failure-metrics/notes.md in its commit.
 Raised 2026-12-04.
 Theme: retro
 
-## [2026-12-05-6] [idea] Retire EXIT_RE and the behaviour-finding exit reader once no prompt asks for an echoed exit
-
-Left undone by 280-evidence-cleanup, carried forward when it landed: `EXIT_RE` now serves only `session_calls()`'s echoed exit and `sdlc.py`'s behaviour-finding reader; once no prompt asks for an echoed exit, both could go.
-See .sdlc/work/280-evidence-cleanup/notes.md in its commit.
-Theme: factory
-Raised 2026-12-05.
-
 ## [2026-12-07-6] [idea] Read why this window's escapes got through the review
 
 20 escapes in 51 changes (0.39, against 0.09 over 34), 16 of them on factory changes. 216's and
@@ -311,14 +304,6 @@ whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 Theme: retro
 Raised 2026-12-07.
 
-## [2026-12-07-29] [bug] _placeholders() misses a main checkout path that goes through a symlink
-
-Found by the review of 300-evidence-path-placeholder.
-pre-existing: plugins/factory/scripts/factory.py:4298: `_placeholders()`, given a worktree, doesn't write the main checkout's path as `<path-to-clone>` when that path goes through a symlink. In a scratch repo the path through the link came out as `<tmp>/…/link/repo/x`, while the resolved path came out as `<path-to-clone>/x`.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py
-
 ## [2026-12-07-31] [idea] A held build starts on its own once what it waits on lands
 
 Today a hold's answer approves only opening and holding the change ("the hold … starts no agent"),
@@ -334,21 +319,6 @@ plain "hold, ask me again" for a person who wants to decide later. Builds on 291
 302's degree-of-overlap rule.
 Theme: factory
 Raised by the person, 2026-12-07.
-
-## [2026-12-07-32] [bug] The evidence check refuses a cited cd into the session's own checkout that the session didn't need to run
-
-A behaviour reviewer cites its commands as `cd <path-to-clone>/.claude/worktrees/<change> && <command>`,
-though its session already ran from that worktree and so ran `<command>` alone. The evidence check
-reads the whole chain as one cited command the session never ran, and the mend repeats the same
-citation, so the reply needs a paid reask. Seen on 2026-12-07 in 301's landing review, after 300 made
-a `<path-to-clone>` inside a command match its own checkout's run: 300 matches the placeholder within
-a command, not a leading `cd` the session never needed. Treat a cited leading `cd <dir> && `, with
-`<dir>` the session's own checkout (written as a path or through `<path-to-clone>`), as satisfied
-when the session's commands ran from that directory, and judge the rest of the chain as cited; or
-have the behaviour brief cite commands as run, without a `cd` the session didn't run.
-Theme: factory
-Severity: low
-Paths: plugins/factory/scripts/evidence.py, plugins/factory/agents/reviewer-behaviour.md
 
 ## [2026-12-07-33] [idea] One read-if-file helper for factory_records.py's readers
 
@@ -433,3 +403,17 @@ about an unknown `[cases]` section. The key names are the host's proposal, waiti
 Theme: tests
 Origin: host
 Raised 2026-12-08.
+
+## [2026-12-08-4] [idea] Mark only the leading part of a path that reaches the checkout through a symlink
+
+Left undone by 305-evidence-leftovers, carried forward when it landed: behaviour: plugins/factory/scripts/factory.py:4383: `_through_links()` resolves the whole path, so it also follows symlinks inside the checkout. When the checkout is reached through a symlink and the file is itself a link out of it (as `.venv/bin/python` usually is), the path is left unmarked. Citing `<path-to-clone>/venv-python -V` after running `<link>/repo/venv-python -V` is refused with "the session never ran it", while the same citation after the direct run is accepted. Outcome 2 says the checkout is marked whether it is reached directly or through a symlink. Mark only the leading part of the path that resolves to the main checkout and keep the rest as written, in this and the copy in `scripts/factory_records.py:1410`, and test a linked path to an in-checkout symlink that points outside.
+See .sdlc/work/305-evidence-leftovers/notes.md in its commit.
+Raised 2026-12-08.
+
+## [2026-12-08-5] [bug] Ship's factory brief says agents' evidence holds output and exits, which it doesn't
+
+Found by the review of 305-evidence-leftovers.
+pre-existing: skills/ship/factory.md:20: it tells ship that a factory run's `## Evidence` holds "each command with its output and exit". The builder and behaviour reviewer are told to write neither (`plugins/factory/agents/builder.md:238`, `reviewer-behaviour.md:101`), so whoever ships may look for exits that aren't there, or treat their absence as a gap.
+
+Severity: low
+Paths: skills/ship/factory.md
