@@ -783,55 +783,6 @@ contract, and have the factory README and AGENTS.md point to it instead of resta
 Theme: refactor
 Raised by the retrospective of 2026-12-07.
 
-## [2026-12-07-9] [bug] retro reads a host's setup record version as the version it runs
-
-`hosts_figures()` (scripts/retro.py) takes each host's version from the `version` in its
-`.sdlc/setup.json` on the base branch, and `hosts.versions` counts a host `behind` when that is
-below this plugin's minor. But setup.json's version is the plugin version setup last recorded the
-host at, not the one it runs: a host reading this clone in place runs the clone's version
-(`claude plugin list`'s `folderVersion`, 1.13.0) while its setup.json still says 1.11.0, and
-`/sdlc:update` there refuses as already current. On 2026-12-07 this read as "every host is behind,
-run /sdlc:update" for four hosts that were all current. Rename the figure to what it measures (the
-version setup last recorded, e.g. `setup_recorded`) and stop calling a host "behind" on it, or
-report setup drift instead (`drift_pending()`), which is what would actually send the person to
-setup.
-
-Severity: med
-Paths: scripts/retro.py
-Theme: retro
-
-## [2026-12-07-10] [bug] status sends an unpushed host with no release to /sdlc:publish, which refuses it
-
-In a host with no `release.version_files` (no versions, no tags), `sdlc.py status` prints
-"■ Unpushed: <n> closed changes not on origin/<base> … /sdlc:publish", but `publish` refuses
-before any push, "set release.version_files in .sdlc/config.toml, then /sdlc:release", so the
-line names a command that can't do what it offers and the person pushes by hand. Seen 2026-12-07
-in a host on 1.13.0: 2 closed changes (8 commits, oldest 36 days, closing #89 and #90) unpushed,
-`publish --check` exiting 1 with no `will_run`. With no release configured, `publish` should push
-the base branch alone (`will_run: ["push <base>"]`), keeping the version refusal for a tag to
-push; or status should name the push that works there.
-
-Severity: med
-Paths: scripts/sdlc.py
-Theme: release
-Origin: host
-
-## [2026-12-07-11] [bug] config warns that docs.reviewed must be a string, though it is a list of paths
-
-`DOC_LISTS` in scripts/sdlc.py (`("read_before_design", "context")`) leaves out "reviewed", so
-`docs.reviewed`, documented as a list (REFERENCE.md: `reviewed = ["site/"]`) and defaulting to `[]`,
-goes to `_apply_config`'s string branch: `sdlc.py config` and `readiness` warn "docs.reviewed must be
-a string" and `load_config` falls back to `[]`. The docs review itself still reads it, since
-`_docs_list_at()` and factory.py's `_docs_at()` parse the base branch's TOML directly, so the harm is
-the false warning, which keeps `readiness` from ever reading `complete`. Seen 2026-12-07 running
-/sdlc:setup in a host on 1.13.0. Fix: add "reviewed" to `DOC_LISTS`, with a test that a list of
-paths gives no warning and `config` returns it.
-
-Severity: low
-Paths: scripts/sdlc.py
-Theme: setup
-Origin: host
-
 ## [2026-12-07-12] [idea] Split the factory's questions by stage and reason
 
 2026-11-22-42 asked for the factory's questions and its spurious stops to be read by stage and
