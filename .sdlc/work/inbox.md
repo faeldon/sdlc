@@ -76,14 +76,6 @@ from before has to be carried back. See work/027-work-path/spec.md (Alternatives
 Theme: setup
 Priority: low
 
-## [2026-10-27-10] [idea] Let answers move a filled prompt into its guide slot
-
-`sdlc.py answers` keeps a filled prompt under its old key, so a migrated host's answer to "the
-failure it stops" stays in `## The point of the process` rather than `### The failure it stops`.
-Map each old prompt to its slot. See .sdlc/work/032-process-guide-in-plugin/notes.md.
-Theme: setup
-Priority: low
-
 ## [2026-11-10-2] [idea] Cover the tool prompts a default-mode host's skills meet
 
 What 2026-10-26-5 first set out to do, left once 047 found no prompt recorded here
@@ -129,16 +121,6 @@ Paths: plugins/factory/agents/reviewer-test.md
 Cost: S
 Value: low
 Raised by: 173-style-paydown (correctness)
-
-## [2026-11-19-78] [nit] the builder's note is right that it also runs `uv run --script` and could share `_uv()`.
-
-Raised by the code review of 186-gate-reliability, round 1: tests/test_train.py: the builder's note is right that it also runs `uv run --script` and could share `_uv()`. Filed as a follow-up.
-
-Theme: refactor
-Paths: tests/test_train.py
-Cost: M
-Value: med
-Raised by: 186-gate-reliability (correctness)
 
 ## [2026-11-20-11] [idea] Show a spec step and its elapsed time on a Designing card
 
@@ -221,16 +203,6 @@ Cost: S
 Value: low
 Raised by: 204-scorecard-reads-true (correctness)
 
-## [2026-11-20-60] [nit] "An agent editing the change's worktree can't forge one" overstates the protection when the builder and resolver have Bash.
-
-Raised by the security review of 199-landing-records-unforgeable, round 1: plugins/factory/README.md: "An agent editing the change's worktree can't forge one" overstates the protection when the builder and resolver have Bash. Say that it protects against the Edit and Write tools, not against a shell that can reach the git common dir
-
-Theme: docs
-Paths: plugins/factory/README.md
-Cost: S
-Value: med
-Raised by: 199-landing-records-unforgeable (contract)
-
 ## [2026-11-21-3] [nit] the register paragraph now has a line well over 100 characters, because "Each line's command is `/sdlc:intent <id>`." was glued onto the end of the new clause.
 
 Raised by the code review of 207-change-origin, round 1: docs/REFERENCE.md:508: the register paragraph now has a line well over 100 characters, because "Each line's command is `/sdlc:intent <id>`." was glued onto the end of the new clause. Rewrap it
@@ -285,16 +257,6 @@ Left undone by 212-landing-gaps, carried forward when it landed: pre-existing: p
 See .sdlc/work/212-landing-gaps/notes.md in its commit.
 Raised 2026-11-21.
 Theme: permissions
-
-## [2026-11-21-25] [nit] the `--filter`, `--pager` and `--view` refusals match the exact name only, not `--filter-magic-label`.
-
-Raised by the code review of 212-landing-gaps, round 1: plugins/factory/scripts/landing.py:921: the `--filter`, `--pager` and `--view` refusals match the exact name only, not `--filter-magic-label`. That is harmless and ugrep takes no prefixes, but a comment saying so would help.
-
-Theme: docs
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: low
-Raised by: 212-landing-gaps (correctness)
 
 ## [2026-11-21-26] [nit] a GNU or BSD grep refusal of `--config` or `---…` says "makes ugrep …", which may confuse a person reading it on a host without ugrep.
 
@@ -367,26 +329,6 @@ Paths: scripts/sdlc.py
 Cost: S
 Value: low
 Raised by: 220-base-ci-red (correctness)
-
-## [2026-11-22-18] [nit] `QUOTED` is a module-level regex used only in `unpinned()`.
-
-Raised by the code review of 225-ci-pin-test-quotes, round 1: tests/test_ci.py:20: `QUOTED` is a module-level regex used only in `unpinned()`. That matches the file's own `USES`, `PINNED` and `VERSION` pattern, so there is nothing to change.
-
-Theme: style
-Paths: tests/test_ci.py
-Cost: S
-Value: low
-Raised by: 225-ci-pin-test-quotes (correctness)
-
-## [2026-11-22-20] [nit] says "the scorecard work (waves 0–5)", which is now only history, since the waves section is gone from the scorecard.
-
-Raised by the code review of 226-scorecard-framework-only, round 1: .sdlc/DIRECTION.md:167: says "the scorecard work (waves 0–5)", which is now only history, since the waves section is gone from the scorecard. It is harmless, but "waves" no longer has a referent in the docs.
-
-Theme: docs
-Paths: .sdlc/DIRECTION.md
-Cost: S
-Value: low
-Raised by: 226-scorecard-framework-only (correctness)
 
 ## [2026-11-22-21] [idea] Strip control characters in read_park() on the reader side
 
@@ -560,13 +502,6 @@ Raised 2026-12-04.
 
 Left undone by 252-land-fix-untracked-strays, carried forward when it landed: `_ship_args()` builds the same "untracked outside the folder and `STATE_FILES`" list inline; it could call `_untracked_outside()`. Left alone: out of this change's scope, and 250 is editing nearby.
 See .sdlc/work/252-land-fix-untracked-strays/notes.md in its commit.
-Theme: landing
-Raised 2026-12-04.
-
-## [2026-12-04-38] [idea] Check that `closed`'s `refusals` is always a list before `_record_land()` iterates it
-
-Left undone by 256-land-step-placeholders, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:1846: `plain` there is the `refusals` value from `closed`. If that value were ever a plain string rather than a list, `_record_land()` would iterate it character by character. I did not check what `closed` returns, so this is only a possible problem, and not part of this change.
-See .sdlc/work/256-land-step-placeholders/notes.md in its commit.
 Theme: landing
 Raised 2026-12-04.
 
@@ -804,16 +739,6 @@ Paths: .sdlc/function-heat.py
 Cost: S
 Value: med
 Raised by: 292-evidence-module (correctness)
-
-## [2026-12-07-20] [nit] not a doc, but the retrospective's function-hotspot list names `factory.py` and `landing.py` and not `evidence.py`.
-
-Raised by the docs review of 292-evidence-module, round 1: .sdlc/function-heat.py:36: not a doc, but the retrospective's function-hotspot list names `factory.py` and `landing.py` and not `evidence.py`. The functions that moved, which this change calls the most reworked, would drop out of that indicator.
-
-Theme: retro
-Paths: .sdlc/function-heat.py
-Cost: S
-Value: med
-Raised by: 292-evidence-module (context)
 
 ## [2026-12-07-21] [idea] A seed whose After: seeds are opened can be opened and held on their changes
 
