@@ -459,13 +459,6 @@ A milestone's `Groups:` line can name a `[bug]`, and the change that fixes it re
 Theme: retro
 Raised by the retrospective of 2026-11-22.
 
-## [2026-11-22-42] [idea] Read where the factory's questions and stops come from
-
-Questions per factory change rose from 0.6 to 1.09 (n=34): 26 defaults, 11 looks and no blocking ones. The person kept 24 of 26 defaults, 6 builds stopped for nothing, and none of the 34 landings approved itself. `retro` can't yet say which stage and reason each question came from, or what triggered each spurious stop. Without that, nobody can tell whether the extra questions bought the lower escape and rework rates or just cost time. Split the question and stop counts by stage and reason, and name each spurious stop's cause.
-Theme: autonomy
-Priority: high
-Raised by the retrospective of 2026-11-22.
-
 ## [2026-11-22-43] [idea] A READY change doesn't wait on its acceptance checks
 
 Waiting at ready is 26% of factory lead time (n=34), the largest share a change itself can act on. The landing ran 34 acceptance steps across 16 changes. Tier 1's median lead time (298 minutes) is above Tier 2's (185). Find which checks aren't cleared before the landing's yes and why, and clear them before the change reaches ready, so a READY change doesn't wait on them. Then see whether Tier 1 still waits longer.
@@ -738,18 +731,6 @@ the phrase across lines, so the check failed with the text all there (fixed by h
 `tr '\n' ' ' < <file> | grep -q …`). Have the builder's brief, where it asks for checks.md, say that
 a check pinning prose greps a short token or joins lines first.
 Theme: factory
-Raised 2026-12-07.
-
-## [2026-12-07-5] [idea] The behaviour brief names the gate record in prose, never as a `cat` to cite
-
-`plugins/factory/agents/reviewer-behaviour.md` tells the reviewer to "run `cat
-.sdlc/work/NNN-slug/build/round-N.gate.md` in a shell and cite it", beside 278's "a file you read
-with the Read tool is no command". A reviewer that reads the record with Read then cites the
-`cat` the brief named: 287's behaviour reviewer did on 2026-12-07, costing a paid mend (278's
-wording made that one mend enough). Drop the `cat` example: name the gate record in prose only,
-since the script already holds the suite's result.
-Theme: factory
-Priority: high
 Raised 2026-12-07.
 
 ## [2026-12-07-6] [idea] Read why this window's escapes got through the review
