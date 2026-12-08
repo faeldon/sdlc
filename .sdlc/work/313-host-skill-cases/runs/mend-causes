@@ -1,4 +1,0 @@
-builder 2 never-run,red-run
-behaviour 2 never-run
-behaviour 3 never-run
-behaviour 3 reask never-run
