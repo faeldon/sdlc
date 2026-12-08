@@ -1,2 +1,0 @@
-ANSWERED: D2
-REPORT: f4e8ec52e530ddbb3bcdd0d43ad955a25363c5bbcdbafeda6ec95c9e1662c1cd

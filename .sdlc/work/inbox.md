@@ -137,12 +137,6 @@ See .sdlc/work/216-autopilot/notes.md in its commit.
 Raised 2026-11-21.
 Theme: autonomy
 
-## [2026-11-22-39] [idea] A change the landing review kept goes back to the factory, not to ship by hand
-
-A change the landing review kept is pointed back to the factory, not to ship by hand: its ejection reason (landing.py:3220) and the land skill's resume and report steps say "rerun /sdlc-factory:land NNN and answer yes, with a fix", offering the kept CHANGE lines from verified.md as the fix's words; "ship it by hand" stays only for what the factory can't land (excluded, a second conflict, an unvouched record). Seen on 233: a two-sentence docs gap was sent to ship by hand.
-Theme: factory
-Raised 2026-11-22.
-
 ## [2026-11-22-44] [idea] Review the six commands no record has used in three windows
 
 `sdlc.py groups`, `lookup` and `next-entry`, and `factory.py stage`, `start` and `write-spec`, have been on the retirement list for three windows running. Several may run only from skills outside a change's sessions, which `surface` can't see. So check each against the skills and code that call it, and retire or fold in only those nothing needs. Leave `resolve` and `fresh`, which run only on a conflict.
@@ -370,3 +364,9 @@ Paths: scripts/sdlc.py
 Cost: S
 Value: med
 Raised by: 313-host-skill-cases (contract)
+
+## [2026-12-08-31] [idea] A retried land-fix commit still adds the Fixed while landing paragraph
+
+Left undone by 311-kept-change-back-to-factory, carried forward when it landed: If `_say_fixed()` fails, or the process dies, after `_amend_record()` has amended the fix in, a rerun of `land-fix --commit` finds nothing changed and takes the already-made path, so the `Fixed while landing` paragraph is never added (the code and test reviewers' nit, round 1).
+See .sdlc/work/311-kept-change-back-to-factory/notes.md in its commit.
+Raised 2026-12-08.
