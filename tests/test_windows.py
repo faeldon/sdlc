@@ -42,6 +42,7 @@ SCRIPTS = [
     # This repo's own retro indicators and evidence, which the retrospective runs on Windows as
     # anywhere.
     REPO / ".sdlc" / "function-heat.py",
+    REPO / ".sdlc" / "round-tests.py",
     REPO / ".sdlc" / "comment-health.py",
     REPO / ".sdlc" / "evidence.py",
 ]

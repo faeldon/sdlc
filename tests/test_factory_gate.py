@@ -94,6 +94,188 @@ def test_the_gate_runs_the_base_branchs_check_and_records_each_attempt(
     assert (out["next"], out["round"], out["missing"]) == ("review", 1, [*FULL, "docs"])
 
 
+# ---------------------------------------------------------------- the round check (321)
+
+
+def _round_config(root: Path, check: str, fast: str | None, build: str | None = None) -> None:
+    """The base branch's `check`, and its `round_check` and `build` when given."""
+    extra = "" if fast is None else f"round_check = {json.dumps(fast)}\n"
+    extra += "" if build is None else f"build = {json.dumps(build)}\n"
+    _gate_config(root, check, extra=extra)
+
+
+def _attempt_lines(folder: Path, name: str = "round-1.gate.md") -> list[str]:
+    return (folder / "build" / name).read_text(encoding="utf-8").splitlines()
+
+
+def test_a_round_gate_runs_the_base_branchs_round_check(tmp_path, capsys) -> None:
+    """321 R2: with `check` and `round_check` on the base branch, a round gate runs the base
+    branch's `round_check`, never the checkout's own value."""
+    root = _change(tmp_path)
+    _round_config(root, "echo full-ran", "echo fast-ran")
+    (root / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "echo mine"\nround_check = "echo my-fast"\n', encoding="utf-8"
+    )
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 0 and (out["verdict"], out["scope"]) == ("PASS", "round"), out
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    assert "Command: echo fast-ran" in lines and "    fast-ran" in lines, lines
+    assert not [x for x in lines if "mine" in x or "my-fast" in x or "full-ran" in x], lines
+
+
+def test_without_round_check_the_round_gate_is_unchanged(tmp_path, capsys) -> None:
+    """321 R3: no `round_check` on the base branch (the checkout's own is never read): the gate
+    runs `check`, its record has no `Scope:` line, and its output says `full` with no `why`."""
+    root = _change(tmp_path)
+    _round_config(root, "echo full-ran", None)
+    (root / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "echo mine"\nround_check = "echo my-fast"\n', encoding="utf-8"
+    )
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 0 and out["scope"] == "full" and "why" not in out, out
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    assert "Command: echo full-ran" in lines and not [x for x in lines if "Scope" in x], lines
+
+
+def test_round_check_alone_gates_nothing(tmp_path, capsys) -> None:
+    """321 R3: `round_check` with no `check` refuses as a gate with no `check` does, and runs
+    nothing."""
+    root = _change(tmp_path)
+    ran = tmp_path / "ran"
+    _git(root, "checkout", "-q", "main")
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "config.toml").write_text(
+        f"[commands]\nround_check = {json.dumps(f'touch {ran.as_posix()}')}\n", encoding="utf-8"
+    )
+    _git(root, "add", ".sdlc/config.toml")
+    _git(root, "commit", "-q", "-m", "fast only")
+    _git(root, "checkout", "-q", NAME)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 1 and out["refusals"] == [
+        "the base branch's .sdlc/config.toml has no [commands] check"
+    ]
+    assert not ran.exists()
+    assert not (root / ".sdlc" / "work" / NAME / "build" / "round-1.gate.md").exists()
+
+
+def test_the_landing_gate_runs_the_full_check(tmp_path, capsys) -> None:
+    """321 R4: `gate --land` runs `check` and `gate --land --build` runs `build`, whatever
+    `round_check` says, and neither record has a `Scope:` line."""
+    root = _change(tmp_path)
+    _round_config(root, "echo full-ran", "echo fast-ran", build="echo build-ran")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    code, out = _run(capsys, factory.cmd_gate, root, "008", True)
+    assert code == 0 and out["scope"] == "full", out
+    code, out = _run(capsys, factory.cmd_gate, root, "008", True, True)
+    assert code == 0 and out["scope"] == "full", out
+    for name, ran in (("land-1.gate.md", "full-ran"), ("land-1.build.md", "build-ran")):
+        lines = _attempt_lines(folder, name)
+        assert f"Command: echo {ran}" in lines, lines
+        assert not [x for x in lines if "Scope" in x or "fast-ran" in x], lines
+
+
+def test_the_round_check_is_told_its_paths_and_fork(tmp_path, capsys) -> None:
+    """321 R5: the round check gets `SDLC_CHANGED`, `_changed_paths()` joined by newlines
+    (committed, uncommitted and untracked; never the change's folder), and `SDLC_FORK`, the merge
+    base as a full sha."""
+    root = _change(tmp_path)
+    seen = tmp_path / "seen"
+    write = (
+        f'printf "%s" "$SDLC_CHANGED" > "{seen.as_posix()}.paths"; '
+        f'printf "%s" "$SDLC_FORK" > "{seen.as_posix()}.fork"'
+    )
+    _round_config(root, "true", write)
+    (root / "a.py").write_text("a = 1\n", encoding="utf-8")
+    _git(root, "add", "a.py")
+    _git(root, "commit", "-q", "-m", "a")
+    (root / "README.md").write_text("changed\n", encoding="utf-8")
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 0 and out["scope"] == "round", out
+    paths = Path(f"{seen}.paths").read_text(encoding="utf-8")
+    assert paths == "README.md\na.py\nnew.txt"
+    assert paths.split("\n") == factory._changed_paths(root, "main")
+    fork = Path(f"{seen}.fork").read_text(encoding="utf-8")
+    assert fork == _git(root, "merge-base", "main", "HEAD") and len(fork) == 40
+
+
+def test_no_other_command_sees_the_changed_paths(tmp_path, capsys, monkeypatch) -> None:
+    """321 R5: values set in this process never reach a command: `child_env()` strips both, a
+    full round gate and a landing gate see neither, and `_run_check()` sets them only when told."""
+    monkeypatch.setenv("SDLC_CHANGED", "stale.py")
+    monkeypatch.setenv("SDLC_FORK", "0" * 40)
+    env = factory.child_env()
+    assert "SDLC_CHANGED" not in env and "SDLC_FORK" not in env
+    show = 'printf "%s|%s" "${SDLC_CHANGED-unset}" "${SDLC_FORK-unset}"'
+    assert factory._run_check(tmp_path, show, True, 1).stdout == "unset|unset"
+    told = factory._run_check(tmp_path, show, True, 1, {"SDLC_CHANGED": "a", "SDLC_FORK": "b"})
+    assert told.stdout == "a|b"
+
+    root = _change(tmp_path)
+    _round_config(root, show, None)
+    _build_report(root, 1)
+    assert _gate(root, capsys)[0] == 0
+    folder = root / ".sdlc" / "work" / NAME
+    assert "    unset|unset" in _attempt_lines(folder)
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    assert _run(capsys, factory.cmd_gate, root, "008", True)[0] == 0
+    assert "    unset|unset" in _attempt_lines(folder, "land-1.gate.md")
+
+
+def _orphaned(root: Path) -> None:
+    """Make the change's branch share no history with `main`."""
+    _git(root, "checkout", "-q", "--orphan", "lone")
+    _git(root, "commit", "-q", "-m", "lone")
+    _git(root, "branch", "-q", "-M", "lone", NAME)
+
+
+@pytest.mark.parametrize(
+    ("case", "why"),
+    [("newline", "newline"), ("long", "longer than"), ("no fork", "no merge base")],
+)
+def test_a_round_gate_falls_back_to_the_full_check(tmp_path, capsys, monkeypatch, case, why):
+    """321 R6: a changed path holding a newline, a list longer than `CHANGED_MAX`, or no merge
+    base runs `check` as a full attempt, its output saying `scope: full` and why."""
+    root = _change(tmp_path)
+    _round_config(root, "echo full-ran", "echo fast-ran")
+    if case == "newline":
+        (root / "two\nlines.txt").write_text("x\n", encoding="utf-8")
+    elif case == "long":
+        (root / "a-long-enough-name.txt").write_text("x\n", encoding="utf-8")
+        monkeypatch.setattr(factory, "CHANGED_MAX", 8)
+    else:
+        _orphaned(root)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 0 and out["scope"] == "full" and why in out["why"], out
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    assert "Command: echo full-ran" in lines and not [x for x in lines if "Scope" in x], lines
+
+
+def test_a_round_attempt_says_its_scope(tmp_path, capsys) -> None:
+    """321 R7: a round check's attempt has `Scope: round` right after `Command:`, and both
+    readers give `scope`: `round` for it, `full` for an attempt without the line."""
+    root = _change(tmp_path)
+    _round_config(root, "echo full-ran", "echo fast-ran")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    assert _gate(root, capsys)[0] == 0
+    lines = _attempt_lines(folder)
+    at = lines.index("Command: echo fast-ran")
+    assert lines[at + 1] == "Scope: round" and sum(x.startswith("Scope:") for x in lines) == 1
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    assert _run(capsys, factory.cmd_gate, root, "008", True)[0] == 0
+    for name, scope in (("round-1.gate.md", "round"), ("land-1.gate.md", "full")):
+        path = folder / "build" / name
+        assert [a["scope"] for a in factory.read_gate_file(path)["attempts"]] == [scope]
+        assert [a["scope"] for a in sdlc.factory_records.gate_attempts(path)] == [scope]
+
+
 def test_every_gate_attempt_records_its_slot_wait(tmp_path, capsys) -> None:
     """175 R3: each attempt carries `Waited:` right after `Seconds:`, the wait `gate_slot()`
     yielded (0.0 for none), read back by the core's copy; a landing gate's record too."""

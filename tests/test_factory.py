@@ -353,6 +353,18 @@ def test_the_run_digest_names_every_field_the_question_names(field) -> None:
     assert factory.run_digest(dict(reversed(list(rest.items()))), check, sensitive) == digest
 
 
+@pytest.mark.portable
+def test_the_run_digest_covers_the_round_check_when_set() -> None:
+    """321: a build round's gate command is part of the run a yes approves, so a changed
+    `round_check` changes the digest; unset, the digest is what it was before the key."""
+    check, sensitive = "./check.sh", ["scripts/"]
+    before = factory.run_digest(RUN_FIELDS, check, sensitive)
+    assert factory.run_digest(RUN_FIELDS, check, sensitive, None) == before
+    fast = factory.run_digest(RUN_FIELDS, check, sensitive, "./round-check.sh")
+    assert fast != before
+    assert factory.run_digest(RUN_FIELDS, check, sensitive, "make quick") not in (fast, before)
+
+
 def test_nothing_waiting_leaves_the_question_as_it_was(tmp_path, capsys, monkeypatch) -> None:
     """R4: with nothing waited on, and on a rerun at `build`, an upgraded run or a restart even
     with a wait, no hold, and the question and preview the plain functions give."""

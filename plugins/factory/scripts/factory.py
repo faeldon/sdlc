@@ -384,6 +384,13 @@ GATE_TIMEOUT = 30 * 60
 # on the slot, a check exits 1. Two gates' worth, so a wait behind one full gate never parks.
 SLOT_WAIT = 2 * GATE_TIMEOUT
 GATE_FIXES = 2
+# What a build round's `[commands] round_check` is told (321): the changed paths, one a line, and
+# the merge base. `child_env()` strips both, so only a round check is ever given them.
+ROUND_ENV = ("SDLC_CHANGED", "SDLC_FORK")
+# The most bytes of joined paths a round check is told; past it, the round runs `check`.
+CHANGED_MAX = 16384
+# A round check's attempt says so on the line after `Command:`; an attempt without it is full.
+SCOPE_RE = re.compile(r"^Scope: (round)\s*$")
 # The most paths an answer's round may change and still be reviewed narrowed (`answer_round()`):
 # past it, the round's reviewers are the run's whole list again.
 ANSWER_DELTA_PATHS = 5
@@ -1176,15 +1183,43 @@ def _base_check(root: Path, base: str) -> str | None:
     return _base_command(root, base, "check")
 
 
-def _changed_paths(root: Path, base: str) -> list[str]:
-    """Every path the change touches against where it left the base branch, uncommitted and
-    untracked included, both sides of a rename, leaving out the change folders. Read with `-z`, so
-    a path is as `git status -z` names it, never git-quoted: the landing matches the two (246)."""
+def _changed_with_fork(root: Path, base: str) -> tuple[str | None, list[str]]:
+    """Where the change left the base branch (`merge-base`, None with none) and every path it
+    touches against it, uncommitted and untracked included, both sides of a rename, leaving out
+    the change folders. Read with `-z`, so a path is as `git status -z` names it, never
+    git-quoted: the landing matches the two (246)."""
     fork = _git(root, "merge-base", base, "HEAD")
     tracked = _git_z(root, "diff", "--name-only", "-z", "--no-renames", fork) if fork else None
     untracked = _git_z(root, "ls-files", "-z", "--others", "--exclude-standard")
     paths = (tracked or []) + (untracked or [])
-    return sorted({p for p in paths if p and not p.startswith(work_rel(root) + "/")})
+    return fork or None, sorted({p for p in paths if p and not p.startswith(work_rel(root) + "/")})
+
+
+def _changed_paths(root: Path, base: str) -> list[str]:
+    """The paths `_changed_with_fork()` gives."""
+    return _changed_with_fork(root, base)[1]
+
+
+def _round_command(root: Path, base: str, check: str) -> tuple[str, str, str | None, dict | None]:
+    """What a build round's gate runs (321): the base branch's `[commands] round_check`, told the
+    round's changed paths and fork in `ROUND_ENV`, as `(command, "round", None, env)`; else
+    `check`, as `(check, "full", why, None)`, `why` None when no `round_check` is set, and saying
+    which rule sent it back when a path holds a newline, the list is over `CHANGED_MAX` bytes or
+    there is no merge base."""
+    fast = _base_command(root, base, "round_check")
+    if fast is None:
+        return check, "full", None, None
+    fork, paths = _changed_with_fork(root, base)
+    joined = "\n".join(paths)
+    if fork is None:
+        why = "no merge base with the base branch"
+    elif any("\n" in p for p in paths):
+        why = "a changed path holds a newline"
+    elif len(joined.encode("utf-8")) > CHANGED_MAX:
+        why = f"the changed paths are longer than {CHANGED_MAX} bytes"
+    else:
+        return fast, "round", None, dict(zip(ROUND_ENV, (joined, fork), strict=True))
+    return check, "full", f"ran [commands] check: {why}", None
 
 
 def risk_paths(paths: list[str], patterns: list[str]) -> list[str]:
@@ -1563,15 +1598,21 @@ def _docs_round_can(start: dict) -> bool:
 
 
 # The fields of a run a build's yes approves, as its question and preview name them (303 R2): with
-# the base branch's `[commands] check` and `[review] sensitive`, `run_digest()` hashes them.
+# the base branch's `[commands] check` (and `round_check`, when set) and `[review] sensitive`,
+# `run_digest()` hashes them.
 RUN_KEYS = ("tier", "reviewers", "rounds", "light", "models_at", "max_runs", "mode", "ui")
 
 
-def run_digest(start: dict, check: str | None, sensitive: list[str]) -> str:
+def run_digest(
+    start: dict, check: str | None, sensitive: list[str], round_check: str | None = None
+) -> str:
     """The SHA-256 of the run a yes approves (303 R2): a canonical JSON, keys sorted, of
-    `start`'s `RUN_KEYS`, the gate `check` and the `sensitive` list. Any other field of `start`
-    (the change, its head) changes nothing."""
+    `start`'s `RUN_KEYS`, the gate `check` and the `sensitive` list, and the build rounds' gate
+    `round_check` when the base branch sets one (321), so a digest from before the key still
+    reads. Any other field of `start` (the change, its head) changes nothing."""
     row = {k: start.get(k) for k in RUN_KEYS} | {"check": check, "sensitive": list(sensitive)}
+    if round_check is not None:
+        row["round_check"] = round_check
     canon = json.dumps(row, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
@@ -2370,8 +2411,9 @@ def release_state(root: Path, folder: Path, start: dict) -> dict | None:
         why.append("a new wait the yes didn't weigh: " + _listed(
             [f"{w['change']} ({wait_text(w)})" for w in new]))  # fmt: skip
     tier, stage = start.get("tier"), start.get("stage")
+    fast = _base_command(root, base, "round_check") if base else None
     if base is None or run_digest(_run_fields(root, tier), _base_check(root, base),
-                                  _sensitive(root, base)) != record["run"]:  # fmt: skip
+                                  _sensitive(root, base), fast) != record["run"]:  # fmt: skip
         why.append(
             "the run the yes approved is not the run that would start now: the base branch's "
             "factory config or gate changed"
@@ -2473,7 +2515,8 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
         fresh = (tier, stage) in HOLDS and not (out.get("restart") or out["upgraded"])
         out["question"] = build_question(out, check, _sensitive(root, base))
         if out["waits_on"] and fresh and not out.get(REASK):
-            run = run_digest(_run_fields(root, tier), check, _sensitive(root, base))
+            run = run_digest(_run_fields(root, tier), check, _sensitive(root, base),
+                             _base_command(root, base, "round_check"))  # fmt: skip
             out["question"], out["hold"] = held_question(
                 out["question"], out["waits_on"], folder.name, seed=False, run=run
             )
@@ -4489,8 +4532,8 @@ def land_checks_path(folder: Path, n: int) -> Path:
 
 def read_gate_file(path: Path) -> dict | None:
     """A gate file's attempts, oldest first, or None when there is none: each its verdict, build,
-    exit, the command it ran (None before the `Command:` line) and its output's tail, unindented
-    ([] for none)."""
+    exit, the command it ran (None before the `Command:` line), its `scope` (`round` for a round
+    check's attempt, else `full`) and its output's tail, unindented ([] for none)."""
     if not path.is_file():
         return None
     attempts: list[dict] = []
@@ -4499,12 +4542,14 @@ def read_gate_file(path: Path) -> dict | None:
         # The gate's output is indented, so a line of it never reads as a record's.
         if line.startswith("## Attempt "):
             attempts.append({"verdict": None, "build": None, "exit": None, "command": None,
-                             "tail": []})  # fmt: skip
+                             "scope": "full", "tail": []})  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
             attempts[-1]["tail"].append(line[4:])
         elif attempts and line.startswith("Command: "):
             attempts[-1]["command"] = line[len("Command: ") :].strip()
+        elif attempts and (m := SCOPE_RE.match(line)):
+            attempts[-1]["scope"] = m.group(1)
         elif attempts and TAIL_RE.match(line):
             in_tail = True
         elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):
@@ -5605,28 +5650,34 @@ def child_env(jobs: int | None = None) -> dict[str, str]:
     they are set here, so no host command or agent, nor anything it runs, is ever one of a loop's
     own children (216 R2); with `jobs`, `SDLC_CPUS` set to its share over any value already set
     (237 R3), and without, `SDLC_CPUS` as this process has it. `take_markers()` still guards what
-    this doesn't reach: git and its hooks, and `sdlc.py`."""
-    markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV)
+    this doesn't reach: git and its hooks, and `sdlc.py`. Never `ROUND_ENV` either, which only
+    `_run_check()` sets, for a round check (321 R5)."""
+    markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV)
     env = {k: v for k, v in os.environ.items() if k not in markers}
     if jobs is not None:
         env[SDLC_CPUS] = str(cpu_share(jobs))
     return env
 
 
-def _run_check(root: Path, command: str, capture: bool, jobs: int) -> subprocess.CompletedProcess:
+def _run_check(
+    root: Path, command: str, capture: bool, jobs: int, extra: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     """Run the base branch's `[commands] check` in `root`, within `GATE_TIMEOUT`, with the share of
     `jobs` in `SDLC_CPUS`: the one place this script runs a host's command, for `gate` (`capture`,
     its output into the record) and `check` (its output straight through to the caller); and
-    `[commands] build` the same way for `gate --land --build`, once at a landing train's tip.
-    Its environment is `child_env(jobs)`. Raises what `subprocess.run` raises."""
+    `[commands] build` the same way for `gate --land --build`, once at a landing train's tip, and
+    `[commands] round_check` for a build round's `gate` (321). Its environment is
+    `child_env(jobs)`, with `extra` over it: a round check's `ROUND_ENV`, given by `gate` alone.
+    Raises what `subprocess.run` raises."""
     if capture:
         return subprocess.run(
             _sh(command), cwd=root, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT, env=child_env(jobs),
+            stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
+            env={**child_env(jobs), **(extra or {})},
         )  # fmt: skip
     return subprocess.run(
         _sh(command), cwd=root, stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
-        env=child_env(jobs),
+        env={**child_env(jobs), **(extra or {})},
     )  # fmt: skip
 
 
@@ -5733,7 +5784,10 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
     add the attempt to `build/round-<N>.gate.md`; with `land`, on the change as a landing rebased
     it, into `build/land-<n>.gate.md`. With `land` and `build`, its `[commands] build` instead,
     once at a landing train's tip (`landing._train_build()`), into `build/land-<n>.build.md`,
-    first line `BUILD:`; never in a build round. PASS only on exit 0, within `GATE_TIMEOUT`, with
+    first line `BUILD:`; never in a build round. A build round runs `[commands] round_check` in
+    `check`'s place when the base branch names both (`_round_command()`, 321), its attempt marked
+    `Scope: round`, and the output names the `scope` (and `why`, when the round fell back to
+    `check`). PASS only on exit 0, within `GATE_TIMEOUT`, with
     the tree as it found it. Writes only that file, its copy of the output holding no path of
     this machine's (`_placeholders()`): the record is committed with the change."""
     folder, refusal = find_change(root, ident)
@@ -5750,6 +5804,10 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
     if command is None:
         why = f"the base branch's .sdlc/config.toml has no [commands] {key}"
         return emit({"refusals": [why]}, 1)
+    scope, fallback, extra = "full", None, None
+    if not land:
+        # A build round runs the base branch's `round_check` when it names one (321 R2).
+        command, scope, fallback, extra = _round_command(root, base, command)
     if land:
         n = land_round(folder)
         # In a train, a change that never moved opened no round, and is gated all the same: at
@@ -5780,7 +5838,7 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
             before = _tree_hashes(root, base)
             start = time.monotonic()
             try:
-                done = _run_check(root, command, True, cfg["gate_jobs"])
+                done = _run_check(root, command, True, cfg["gate_jobs"], extra)
                 code, output = done.returncode, done.stdout + done.stderr
                 exit_text = str(code)
             except subprocess.TimeoutExpired as e:
@@ -5815,8 +5873,10 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
     tail = "".join(f"    {line}\n" for line in output.rstrip().splitlines()[-GATE_TAIL:])
     tail = tail or "    (no output)\n"
     tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
+    # Only a round check's attempt says its scope, so a full one reads as it always has (R3).
+    said = "Scope: round\n" if scope == "round" else ""
     section = (
-        f"## Attempt {attempt}\n\nVerdict: {verdict}\nCommand: {command}\n"
+        f"## Attempt {attempt}\n\nVerdict: {verdict}\nCommand: {command}\n{said}"
         f"Build: {built}\nExit: {exit_text}\nSeconds: {seconds}\nWaited: {waited}\n"
         f"Tree: {tree}\n\n"
         f"Last {GATE_TAIL} lines of its output:\n\n{tail}"
@@ -5839,7 +5899,9 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
         # An attempt that wasn't busy ends a build round's park (R5).
         (folder / PARKED).unlink(missing_ok=True)
     out = {"change": folder.name, "round": n, "attempt": attempt, "verdict": verdict}
-    out.update(exit=exit_text, seconds=seconds, waited=waited, slot=slot, tree=tree)
+    out.update(exit=exit_text, seconds=seconds, waited=waited, slot=slot, tree=tree, scope=scope)
+    if fallback:
+        out["why"] = fallback
     out["to"] = path.relative_to(root).as_posix()
     return emit(out, 0 if verdict == "PASS" else 1)
 
@@ -6088,7 +6150,8 @@ def cmd_hold(
     if out["refusals"]:
         return emit(out, 1)
     if run and run != run_digest(_run_fields(root, tier), _base_check(root, base),
-                                 _sensitive(root, base)):  # fmt: skip
+                                 _sensitive(root, base),
+                                 _base_command(root, base, "round_check")):  # fmt: skip
         out["refusals"].append(f"the run changed since it was shown: run start {ident} again")
         return emit(out, 1)
     waited = []
@@ -9696,7 +9759,8 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     out["waits_on"] = waits
     out["warnings"] += warned
     if out["waits_on"]:
-        run = run_digest(_run_fields(main, tier), check, _sensitive(main, base))
+        run = run_digest(_run_fields(main, tier), check, _sensitive(main, base),
+                         _base_command(main, base, "round_check"))  # fmt: skip
         out["question"], out["hold"] = held_question(
             out["question"], out["waits_on"], f"NNN-{out['slug']}", seed=True,
             spec_on_release=hold_only, run=run,

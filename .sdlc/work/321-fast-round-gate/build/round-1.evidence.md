@@ -1,0 +1,2867 @@
+# Evidence: build/round-1.md
+
+> Written by factory.py from each agent session's own stream: every Bash call it ran, its exit and its output's last lines. A reply's `## Evidence` cites commands; the script checks each against this record's last run of it. Never edited: `land` refuses a record it didn't write.
+
+## Run 1
+
+Session: 677a4afe-f1f3-4941-b534-74d95f5160a0
+Task: build
+
+### Call 1
+
+Command:
+    ls .sdlc/work/321-fast-round-gate && cat .sdlc/work/321-fast-round-gate/*.md && git status --short && git log --oneline -3
+Exit: 0
+Output:
+    - `./check.sh` exits 0. Its pytest summary counts more passed tests than the base branch's, with no
+      new skips, and `claude plugin validate --strict` passes twice.
+    - `uv run --group dev pytest -q tests/test_round_tests.py tests/test_factory_gate.py
+      tests/test_hand_gate.py tests/test_retro.py tests/test_config_resolution.py
+      tests/test_factory_docs.py` is green.
+    - The person checks the target after landing, since it is a timing on a shared machine. On the
+      next few factory rounds, `build/round-<N>.gate.md` shows `Scope: round`, and its `Seconds:`
+      should be under 60 for a round that doesn't touch a widening path. `sdlc.py retro`'s pipeline
+      shows the `round_check` seconds spread beside the full round gates of the window before, and
+      `Round-check misses: m of n`, where a healthy figure is a small `m`.
+    - Optionally, the person replays the selector offline before relying on it. For a few recent
+      `Close` commits, set `SDLC_FORK` to the change's merge base and `SDLC_CHANGED` to its `git diff
+      --name-only`, then run `uv run --quiet --script .sdlc/round-tests.py`. Read how many test files
+      each picks; a pick of `tests/` means the rules widened.
+    - CI is unchanged: `.github/workflows/check.yml` still runs the full suite.
+
+    ?? .sdlc/work/321-fast-round-gate/
+    ae1d52d6 Close 313-host-skill-cases
+    c97a9847 A host declares its own skills' cases, and ship and the landing run them
+    9557a43a Close 310-gate-faster
+
+### Call 2
+
+Command:
+    ls -R .sdlc/work/321-fast-round-gate/runs; cat .sdlc/work/321-fast-round-gate/runs/* 2>/dev/null | head -50; cat check.sh; cat .sdlc/config.toml; ls tests .sdlc; grep -n "def cmd_gate\|def _run_check\|def child_env\|def _changed_paths\|def _base_command\|def _base_check\|def read_gate_file\|GATE_\|_RE = " plugins/factory/scripts/factory.py | head -80
+Exit: 0
+Output:
+    1346:DIRECTED_RE = re.compile(r"^DIRECTED: ([RD]\d+)\s*$")
+    1890:HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
+    1894:SINCE_RE = re.compile(r"^SINCE: (\S+)\s*$")
+    1895:APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
+    1896:RUN_RE = re.compile(r"^RUN: ([0-9a-f]{64})\s*$")
+    1897:RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
+    1900:SEEN_RE = re.compile(r"^SEEN: (.+?)\s*$")
+    1907:DEP_ID_RE = re.compile(r"[^\s\[\],'\"]+")
+    1908:DEP_ITEM_RE = re.compile(r"^\s+-\s*(\S.*?)\s*$")
+    1909:NAMED_SPAN_RE = re.compile(r"`([^`\n]+)`")
+    1910:NAMED_TOKEN_RE = <redacted>
+    1911:NAMED_EXT_RE = re.compile(r"\w\.[A-Za-z0-9]+$")
+    2054:SYMBOL_SPAN_RE = re.compile(r"^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)(?:\(\))?$")
+    2056:ITALIC_RE = re.compile(r"(?<![*\w])\*(?![\s*])((?:[^*\n]|\n(?![ \t]*\n))+?)(?<!\s)\*(?![*\w])")
+    2059:HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+    2060:FENCE_RE = re.compile(r"^\s*(```|~~~)")
+    2061:DEF_RE = re.compile(
+    2064:TOP_NAME_RE = re.compile(r"^([A-Za-z_]\w*)\s*(?::(?!:)|=(?!=))")
+    2180:HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)
+    4078:      more than `GATE_FIXES` times in a round is a `stop`.
+
+### Call 3
+
+Command:
+    grep -n "def cmd_gate\|def _run_check\|def child_env\|def read_gate_file\|def cmd_check\|LOOP_MARKERS\|def take_markers\|def _gate_attempt\|def gate_section\|Command: " plugins/factory/scripts/factory.py | head -40; sed -n 380,410p plugins/factory/scripts/factory.py
+Exit: 0
+Output:
+    # What the recorded output says in place of the main checkout's root, the home directory, the temp
+    # directory and, inside a path one of those begins, the login name (pytest's `pytest-of-<login>`):
+    # the record is committed with the change, and a machine's layout never reaches its history.
+    CLONE_MARK = "<path-to-clone>"
+    HOME_MARK = "<home>"
+    TMP_MARK = "<tmp>"
+    USER_MARK = "<user>"
+    ATTEMPT_VERDICT_RE = re.compile(r"^Verdict: (PASS|FAIL)\s*$")
+    BUILD_RE = re.compile(r"^Build: ([0-9a-f]+)\s*$")
+    # How long an attempt ran, which the board reads from a closed change's history for its estimates.
+    SECONDS_RE = re.compile(r"^Seconds: (\d+(?:\.\d+)?)\s*$")
+    # How long it waited for a gate slot first (`gate_slot()`'s `waited`, 0.0 for none), for the
+    # retrospective's gate figures: an attempt from before the line has no wait, never 0.
+    WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
+    # The heading the gate's output tail follows, each of its lines indented by four spaces.
+    TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
+    # A decision an agent can't make: a person's call. `blocking` stops the run until they answer;
+    # `default` goes ahead on the agent's stated default, recorded as assumed until they confirm it.
+    RAISED_RE = re.compile(r"^\s*- DECISION:\s*\[(blocking|default)\]\s*(.+?)\s*$")
+    # The ledger, `decisions.md`: one line each, ticked once a person has decided it.
+
+### Call 4
+
+Command:
+    sed -n 4480,4530p plugins/factory/scripts/factory.py; sed -n 5300,5340p plugins/factory/scripts/factory.py; sed -n 5595,5870p plugins/factory/scripts/factory.py
+Exit: 0
+Output:
+        arg("--land", action="store_true", help="on the change as a landing rebased it"),
+        arg("--build", action="store_true", help="with --land: [commands] build, at a train's tip"),
+    )
+    def cli_gate(root: Path, args) -> int:
+        return cmd_gate(root, args.id, args.land, args.build)
+
+
+    # How often `park --wait` reads the record again, in seconds.
+    PARK_POLL = 5
+
+
+    @command(
+        "park",
+        "wait out a parked change's retry, or clear a park past its deadline",
+        arg("id"),
+        exclusive(
+            arg("--wait", action="store_true", help="until its retry or deadline; writes nothing"),
+            arg("--clear", action="store_true", help=f"remove an expired {PARKED.as_posix()}"),
+            required=True,
+        ),
+
+### Call 5
+
+Command:
+    grep -n "def \|_RE = \|scope" scripts/factory_records.py | head -120
+Exit: 0
+Output:
+    1310:def land_sinces(text: str) -> list[datetime]:
+    1315:def landing_accepts(text: str) -> int:
+    1324:def ready_waits(text: str) -> dict[str, list[tuple[datetime, datetime]]]:
+    1335:def train_spans(text: str, closed: datetime) -> list[tuple[datetime, datetime]]:
+    1370:ATTEMPT_VERDICT_RE = re.compile(r"^Verdict: (PASS|FAIL)\s*$")
+    1371:BUILD_RE = re.compile(r"^Build: ([0-9a-f]+)\s*$")
+    1372:SECONDS_RE = re.compile(r"^Seconds: (\d+(?:\.\d+)?)\s*$")
+    1374:WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
+    1376:TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
+    1392:def record_digest(text: str) -> str:
+    1397:def ledger_line(change: str, record: str, text: str) -> str:
+    1404:def vouched_in(ledger: Path, change: str, record: str, text: str) -> bool:
+    1422:def gate_attempts(path: Path) -> list[dict]:
+    1431:def read_gate_attempts(text: str) -> list[dict]:
+    1465:def _login() -> str | None:
+    1474:def placeholders(text: str, root: Path, main: Path) -> str:
+    1502:def _marked(text: str, path: Path, mark: str) -> str:
+    1513:PATH_TOKEN_RE = <redacted>,;:()<>|&*]+")
+    1516:def _through_links(text: str, main: Path) -> str:
+    1530:    def mark(m: re.Match) -> str:
+
+### Call 6
+
+Command:
+    sed -n 1120,1260p scripts/factory_records.py; sed -n 1360,1465p scripts/factory_records.py
+Exit: 0
+Output:
+            elif in_tail and line.startswith("    "):
+                attempts[-1]["tail"].append(line[4:])
+            elif attempts and line.startswith("Command: "):
+                attempts[-1]["command"] = line[len("Command: ") :].strip()
+            elif attempts and TAIL_RE.match(line):
+                in_tail = True
+            elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):
+                attempts[-1]["verdict"] = m.group(1)
+            elif attempts and (m := BUILD_RE.match(line)):
+                attempts[-1]["build"] = m.group(1)
+            elif attempts and line.startswith("Exit: "):
+                attempts[-1]["exit"] = line[len("Exit: ") :].strip()
+            elif attempts and (m := SECONDS_RE.match(line)):
+                attempts[-1]["seconds"] = float(m.group(1))
+            elif attempts and (m := WAITED_RE.match(line)):
+                attempts[-1]["waited"] = float(m.group(1))
+        return attempts
+
+
+    def _login() -> str | None:
+
+### Call 7
+
+Command:
+    grep -n "def _pipeline\|def _gate_spreads\|Quality pipeline\|pipeline_counts\|def _spread\|gate_spreads\|Round gates\|round gate" scripts/retro.py | head -40
+Exit: 0
+Output:
+    1219:def _spread(values: list[float]) -> dict:
+    1229:def _gate_spreads(read: list[dict]) -> dict:
+    1242:def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> dict:
+    1244:    left in its change's commit (`factory_records.pipeline_counts()`) and its `Sdlc-Landed`: the
+    1252:    counts = sdlc.factory_records.pipeline_counts
+    1258:        before = _gate_spreads([c for c in read if c is not None])
+    1292:        "gates": {"window": _gate_spreads(found), "previous": before},
+    2225:def _spread_text(spread: dict, unit: str = "s") -> str:
+    2234:def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
+    2276:def _pipeline_quality_text(pipeline: dict | None) -> str:
+
+### Call 8
+
+Command:
+    sed -n 1215,1310p scripts/retro.py; sed -n 2220,2320p scripts/retro.py
+Exit: 0
+Output:
+        head = (
+            f"Specs: {spec['n']} Tier 2 changes, {spec['from_history']} of them from history; "
+            f"{sum(missing.values())} missing" + (f" ({why})." if why else ".")
+        )
+        w = spec["where"]
+        where = (
+            f"- Where they failed: at the yes {w['at_yes']}, in the build {w['in_build']}, after the "
+            f"yes {w['after_yes']}, of {w['n']}."
+        )
+
+        def cell(figure: dict) -> str:
+            return f"{_num(figure['share'])} ({figure['n']})"
+
+        def table(first: str, groups: dict) -> str:
+            return _table(
+                [first, "Changes", "Revised", "Drifted", "Median drift", "Untestable", "Escalated",
+                 "Restarted"],
+                [[k, g["n"], cell(g["revised"]), cell(g["drifted"]),
+                  f"{_num(g['drift_median']['median'])} ({g['drift_median']['n']})",
+                  cell(g["untestable"]), cell(g["escalated"]), cell(g["restarted"])]
+
+### Call 9
+
+Command:
+    sed -n 1,140p tests/test_factory_gate.py; grep -n "^def " tests/test_factory_gate.py | head -80
+Exit: 0
+Output:
+    798:def test_check_runs_the_base_branchs_command_and_exits_with_its_code(tmp_path, capfd) -> None:
+    810:def test_check_refuses_and_runs_nothing(tmp_path, capfd, case) -> None:
+    829:def test_two_checks_with_one_slot_run_one_after_the_other(tmp_path) -> None:
+    858:def test_a_check_waits_for_a_gates_slot(tmp_path) -> None:
+    885:def test_a_killed_check_frees_its_slot(tmp_path) -> None:
+    917:def test_a_check_past_the_timeout_is_killed(tmp_path, capfd, monkeypatch) -> None:
+    929:def test_a_green_check_writes_nothing_and_never_clears_the_gate(tmp_path, capfd) -> None:
+    946:def test_the_builders_prompts_name_the_check_command(tmp_path, capsys) -> None:
+    981:def test_a_landing_verifiers_answer_names_its_landing_round(tmp_path) -> None:
+    999:def _cores(monkeypatch, count: int | None) -> None:
+    1010:def test_the_share_divides_the_cores(monkeypatch, cores, jobs, share) -> None:
+    1018:def test_the_share_falls_back_to_the_affinity_then_the_count(monkeypatch) -> None:
+    1029:def test_the_gate_gives_its_check_the_share(tmp_path, capfd, monkeypatch, how) -> None:
+    1055:def test_check_sees_no_marker(tmp_path, monkeypatch) -> None:
+    1068:def test_pressure_is_read_from_each_platforms_text(system, text, pressure) -> None:
+    1077:def test_a_failed_reading_is_none(monkeypatch) -> None:
+    1091:def test_this_machine_reads_without_an_error() -> None:
+    1097:def test_a_test_never_reads_this_machines_memory() -> None:
+    1106:def test_the_variable_turns_the_reading_off(monkeypatch) -> None:
+    1136:def test_a_child_gate_never_reads_memory_in_the_suite(tmp_path) -> None:
+
+### Call 10
+
+Command:
+    grep -n "def _gate_config\|def _gate\b\|def _gate(\|def _change\|def _build_report\|def _commit_on_main\|def _on_main\|def _run\b\|def _run(" -A22 tests/factory_helpers.py | head -170; sed -n 1029,1066p tests/test_factory_gate.py
+Exit: 0
+Output:
+            code = factory.cmd_check(root, "008")
+        else:
+            (folder / "reviews" / "land-1").mkdir(parents=True)
+            code = factory.cmd_gate(root, "008", True, build=True)
+        assert code == 0, capfd.readouterr()
+        assert seen.read_text(encoding="utf-8") == "9"
+
+
+    def test_check_sees_no_marker(tmp_path, monkeypatch) -> None:
+        """293 R10: the check runs with no loop's marker, even one set in this process's environment,
+        and with the share of `gate_jobs` in `SDLC_CPUS`."""
+        monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, "held")
+        monkeypatch.delenv("SDLC_CPUS", raising=False)
+        _cores(monkeypatch, 18)
+        name = factory.AUTOPILOT_RUN_ENV
+        done = factory._run_check(tmp_path, f'printf "%s %s" "${{{name}-unset}}" "$SDLC_CPUS"', True, 2)
+        assert (done.returncode, done.stdout) == (0, "unset 9"), done
+
+
+    @pytest.mark.portable
+
+### Call 11
+
+Command:
+    grep -n "def test_the_copies_are_the_factorys" -A40 tests/test_hand_gate.py; grep -n "def cmd_gate\|def _hand\|check = \|_base_check\|\"check\"" scripts/sdlc.py | head -30; grep -n "CONFIG_KEYS" scripts/sdlc.py | head -5
+Exit: 0
+Output:
+    312-    linked_text = shapes.format(linked, linked, linked, linked)
+    313-    assert factory._placeholders(linked_text, tree) == direct
+    314-    assert sdlc.factory_records.placeholders(linked_text, tree, sdlc._hand_main(tree)) == direct
+    246:        "check": None,  # the gate /sdlc:ship runs on this diff, pass or fail
+    3221:def _hand_paths(checkout: Path, trunk: str) -> tuple[str | None, list[str]]:
+    3235:def _hand_digests(checkout: Path, paths: list[str]) -> dict[str, str]:
+    3259:def _hand_hash(fork: str | None, digests: dict[str, str]) -> str:
+    3273:def _hand_main(root: Path) -> Path:
+    3666:def _hand_dependents(home: Path, change: str) -> int:
+    3726:def _hand_slot(
+    3841:def _hand_vouched(root: Path, folder: Path, path: Path) -> bool:
+    3855:def cmd_gate(root: Path, ident: str) -> int:
+    3871:    command = cfg["commands"]["check"]
+    10403:    "check": ("check", "ci", "verify", "test", "tests", "pytest", "lint", "gate"),
+    10646:    for key in ("check", "build", "scan"):
+    244:CONFIG_KEYS: dict[str, dict[str, object]] = {
+    440:    cfg = {section: dict(keys) for section, keys in CONFIG_KEYS.items()}
+    470:    """Set each of `data`'s keys in `cfg` that `CONFIG_KEYS` knows and whose value fits, and the
+    474:        if section not in CONFIG_KEYS or not isinstance(values, dict):
+    478:            if key not in CONFIG_KEYS[section]:
+
+### Call 12
+
+Command:
+    sed -n 240,262p scripts/sdlc.py; sed -n 10640,10655p scripts/sdlc.py; grep -n "round_check\|\"build_when\"\|build_when" docs/REFERENCE.md tests/test_config_resolution.py scripts/sdlc.py | head -20; grep -n "def test" tests/test_config_resolution.py | head -20; sed -n 1,60p tests/test_windows.py | grep -n "function-heat\|SCRIPTS\|\.py\"" 
+Exit: 0
+Output:
+    24:SCRIPTS = [
+    26:    REPO / "scripts" / "retro.py",
+    27:    REPO / "scripts" / "closing.py",
+    28:    REPO / "scripts" / "updates.py",
+    29:    REPO / "scripts" / "ci_reading.py",
+    30:    REPO / "scripts" / "upstream.py",
+    31:    REPO / "scripts" / "metrics.py",
+    32:    REPO / "scripts" / "indicators.py",
+    33:    REPO / "scripts" / "board.py",
+    34:    REPO / "scripts" / "factory_records.py",
+    35:    *sorted((REPO / "scripts" / "trackers").glob("*.py")),
+    36:    REPO / "plugins" / "factory" / "scripts" / "factory.py",
+    37:    REPO / "plugins" / "factory" / "scripts" / "landing.py",
+    38:    REPO / "plugins" / "factory" / "scripts" / "evidence.py",
+    39:    REPO / "plugins" / "factory" / "scripts" / "parking.py",
+    40:    REPO / "plugins" / "factory" / "scripts" / "run_state.py",
+    41:    REPO / "plugins" / "factory" / "scripts" / "autopilot.py",
+    44:    REPO / ".sdlc" / "function-heat.py",
+    45:    REPO / ".sdlc" / "comment-health.py",
+    46:    REPO / ".sdlc" / "evidence.py",
+
+### Call 13
+
+Command:
+    grep -rln "CONFIG_KEYS" tests/ ; grep -n "build_when\|close_cleanup_runs" docs/FEATURES.md docs/PROCESS.md | head; grep -n "CONFIG_KEYS" tests/test_feature_map.py tests/test_surface.py | head
+Exit: 0
+Output:
+    tests/test_factory_docs.py
+    tests/test_deprecations.py
+    tests/test_config_resolution.py
+    tests/test_setup_lifecycle.py
+    tests/test_feature_map.py
+    tests/test_surface.py
+    docs/FEATURES.md:51:- **`slow gate`**: `[commands] build`, the second gate, for what needs real services, data or time: run when a changed path matches `commands.build_when`, on a deep review whatever it says, and once at a factory train's
+    tests/test_feature_map.py:147:    assert "docs.reviewed" in entries and "reviewed" in sdlc.CONFIG_KEYS["docs"]
+    tests/test_surface.py:129:    monkeypatch.setitem(sdlc.CONFIG_KEYS, "made", {"up": None})
+    tests/test_surface.py:136:    keys = {f"{s}.{k}" for s, ks in sdlc.CONFIG_KEYS.items() for k in ks}
+    tests/test_surface.py:214:    monkeypatch.setitem(sdlc.CONFIG_KEYS, "made", {"up": None})
+    tests/test_surface.py:254:    keys = {s: dict(k) for s, k in sdlc.CONFIG_KEYS.items()}
+    tests/test_surface.py:355:    keys = {s: dict(k) for s, k in sdlc.CONFIG_KEYS.items()}
+    tests/test_surface.py:365:    monkeypatch.setitem(sdlc.CONFIG_KEYS, "made", {"up": None})
+    tests/test_surface.py:372:    for kinds in sdlc.retro._code_read_kinds(texts, sdlc.CONFIG_KEYS).values():
+    tests/test_surface.py:406:    keys = {f"{s}.{k}" for s, ks in sdlc.CONFIG_KEYS.items() for k in ks} - set(sdlc.RETIRED_KEYS)
+    tests/test_surface.py:549:    monkeypatch.setitem(sdlc.CONFIG_KEYS, "made", {"up": None})
+
+### Call 14
+
+Command:
+    sed -n 395,420p tests/test_surface.py; grep -n "CONFIG_KEYS" -B3 -A15 tests/test_factory_docs.py | head -60; grep -n "CONFIG_KEYS" -A10 tests/test_setup_lifecycle.py | head -30
+Exit: 0
+Output:
+    298-        line.split("|")[1].strip(): line
+    299-        for line in (ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").splitlines()
+    300-        if line.startswith("| `")
+    301-    }
+    302-    assert [r for r in factory.REVIEWERS if f"`reviewer-{r}`" not in rows] == []
+    303-    docs = rows["`reviewer-docs`"]
+    304-    assert "sonnet" in docs and "joins on its own" in docs, docs
+    305-    assert "context docs" not in rows["`reviewer-code`"], "the code reviewer reads no docs now"
+    306-
+    296:    live = {f"{s}.{k}" for s, keys in sdlc.CONFIG_KEYS.items() for k in keys}
+    297-    for old, entry in sdlc.RETIRED_KEYS.items():
+    298-        assert old not in live, f"{old} is retired but still read"
+    299-        assert entry.get("now") is None or entry["now"] in live, f"{old} → {entry['now']}"
+    300-        assert entry.get("since") and entry.get("do"), f"{old} says when and what to do"
+    301-
+    302-
+    303-# ── R5: template overrides ──────────────────────────────────────────────────────────────────
+    304-
+    305-
+    306-def test_override_missing_a_read_is_breaking(repo: Path, plugin: Path) -> None:
+
+### Call 15
+
+Command:
+    grep -n "def _key_readers\|def _code_read_kinds" -A40 scripts/retro.py | head -110
+Exit: 0
+Output:
+    3258-    paths = sorted(p for g in ("scripts/*.py", "scripts/trackers/*.py")
+    3259-                   for p in sdlc.PLUGIN_DIR.glob(g))  # fmt: skip
+    3260-    texts = tuple(p.read_text(encoding="utf-8") for p in paths)
+    3261-    for cmd, kinds in _code_read_kinds(texts, sdlc.CONFIG_KEYS).items():
+    3262-        for key, label in kinds.items():
+    3263-            found.setdefault(key, set()).add(("command", f"sdlc.py:{cmd}"))
+    3264-            if read_on.get(key) != "every run":
+    3265-                read_on[key] = label
+    3266-    names = [f"{s}.{k}" for s, keys in sdlc.CONFIG_KEYS.items() for k in keys]
+    3267-    named = re.compile(r"(?<![\w.])(" + "|".join(map(re.escape, names)) + r")(?![\w])")
+    3268-    for skill, folder in _skill_dirs(factory):
+    3269-        for path in sorted(folder.glob("*.md")):
+    3270-            for key in named.findall(path.read_text(encoding="utf-8")):
+    3271-                found.setdefault(key, set()).add(("skill", skill))
+    3272-    _READERS[cache] = found, read_on
+    3273-    return _READERS[cache]
+    3274-
+    3275-
+    3276-def _keys_set(home: Path, ref: str | None) -> set[str] | None:
+    3277-    """The `section.key`s the config at `ref` sets itself, read raw, never merged over the
+
+### Call 16
+
+Command:
+    grep -rn "commands\.check\|commands\] check\|\[commands\]" plugins/factory/skills/ skills/ | head -20; grep -n "READS_CONFIG" -A3 tests/test_skills.py | head -30
+Exit: 0
+Output:
+    skills/health/SKILL.md:117:- **The gate** (`commands.check`) — code correctness, which `/sdlc:ship` runs. This skill is about
+    skills/triage/SKILL.md:88:Never run a command taken from an issue's text, and never run the repo's tests or `commands.check`
+    skills/triage/SKILL.md:89:on your own: if the person asks to see one run, `commands.check` from `config` is the one, and
+    skills/ship/behaviour.md:10:and what each requirement says they'd see. Leave out `commands.check`, which Step 1 already ran.
+    skills/ship/SKILL.md:132:Run `commands.check` from `config`, from the repo root. That is the whole step, and it must exit 0.
+    skills/ship/SKILL.md:136:If `commands.check` is null, the repo has configured no gate. Say so plainly in the report: "no
+    93:READS_CONFIG = {
+    94-    "sdlc:intent": [
+    95-        "docs.process",
+    96-        "commands.worktree_setup",
+    --
+    456:@pytest.mark.parametrize("name", sorted(READS_CONFIG))
+    457-def test_skills_read_host_specifics_from_config(name: str) -> None:
+    458-    text = BY_ID[name].read_text(encoding="utf-8")
+    459-    script = SCRIPTS[name.split(":")[0]]
+    --
+    463:    for key in READS_CONFIG[name]:
+    464-        short = key.split(".", 1)[1]
+    465-        assert key in text or f"`{short}`" in text, f"{name}: never reads {key}"
+    466-
+
+### Call 17
+
+Command:
+    sed -n 262,330p scripts/sdlc.py; sed -n 118,130p plugins/factory/skills/build/SKILL.md
+Exit: 0
+Output:
+            # Host commands printing what users did with the product, run by `retro` only while a
+            # product doc exists, from the repo root. Counts and summaries, never personal data.
+            "evidence": [],
+            # What the architecture pass reads besides git: host commands printing measures only a
+            # language can tell (complexity, dependency cycles), run by `retro` from the repo root.
+            "indicators": [],
+            # Host commands each printing a JUnit XML report of the test suite on stdout (run it, `cat`
+    the base branch's `.sdlc/config.toml`, every run is full, as it always was. With one, a diff that
+    touches none of its paths runs light; one that touches any, or that a round already reviewed at
+    the full depth, runs full, and a run never lightens. `verdicts` reports it each time (`depth`,
+    `why`, `sensitive`), and the reviewers it calls for follow it.
+
+    **The gate is the script's, at either depth.** Before any reviewer reads a build, `factory.py gate`
+    runs the base branch's `[commands] check` (never the change's own copy of the config) in the
+    change's worktree, and a red one sends the builder back, at most twice a round; a third red gate
+    stops the change. Gates from every worktree share the base branch's `gate_jobs` slots (`config`
+    and `start` show it, default 1), so a gate may print that it is waiting for one; its wait is not
+    in its time. `verdicts` reports it (`gate`: its command, this round's fails, and the verdict on
+    the build as it stands; null, with `gate_why`, when the base branch names no check, and then no
+    build is gated). `start` also gives `head`, the commit
+
+### Call 18
+
+Command:
+    grep -n "pipeline\|def _factory_close\|ejections.jsonl" tests/test_retro.py | head -50
+Exit: 0
+Output:
+    4546:def test_pipeline_is_null_with_no_factory_change(tmp_path: Path) -> None:
+    4552:    out = _pipeline(root)
+    4564:def test_pipeline_gates_by_window(tmp_path: Path) -> None:
+    4583:    gates = _pipeline(root)["gates"]
+    4592:def test_pipeline_red_gate_rate(tmp_path: Path) -> None:
+    4601:    assert _pipeline(root)["red_gate"] == {"builds": 2, "red": 1, "rate": 0.5, "n": 2}
+    4610:def test_pipeline_landing_train_figures(tmp_path: Path) -> None:
+    4633:        "runs/ejections.jsonl": ejected,
+    4637:    landing = _pipeline(root)["landing"]
+    4651:def test_pipeline_depth_share(tmp_path: Path) -> None:
+    4660:    depth = _pipeline(root)["depth"]
+    4666:def test_pipeline_unreviewed_landings(tmp_path: Path) -> None:
+    4674:    out = _pipeline(root)["unreviewed"]
+    4681:def test_retro_prints_each_changes_pipeline_only_with_metrics(tmp_path: Path, capsys) -> None:
+    4682:    """175 R11: `pipeline.changes` is each change's own figures, printed only with `--metrics`."""
+    4687:    lean = json.loads(capsys.readouterr().out)["pipeline"]
+    4690:    changes = json.loads(capsys.readouterr().out)["pipeline"]["changes"]
+    4834:        texts[f"{folder}/runs/ejections.jsonl"] = "\n".join(lines) + "\n"
+    4889:    landing = _pipeline(root)["landing"]
+    5211:def test_the_pillar_sections_show_autonomy_pipeline_and_cost(tmp_path: Path) -> None:
+
+### Call 19
+
+Command:
+    sed -n 4475,4680p tests/test_retro.py; sed -n 5211,5260p tests/test_retro.py
+Exit: 0
+Output:
+        root = _repo(tmp_path)
+        _factory_window(root)
+        monkeypatch.setattr(sdlc, "_own_repo", lambda home: True)
+        text = _report(root)
+        simplicity = _part(text, "Simplicity").lower()
+        for word in ("surface", "retire", "footprint", "growth"):
+            assert word in simplicity, word
+        assert "| Share of the surface used |" in _part(text, "Scorecard")
+
+
+    def test_an_override_from_before_still_renders_every_placeholder(tmp_path: Path) -> None:
+        """184 R10: the template as it stood before still renders, every placeholder filled, and its
+        `{{window}}` keeps the Value band, the coverage lines and the by-way table."""
+        root = _repo(tmp_path)
+        _factory_window(root)
+        (root / ".sdlc" / "templates").mkdir(parents=True)
+        (root / ".sdlc" / "templates" / "retro.md").write_text(OLD_TEMPLATE, encoding="utf-8")
+        text = _report(root)
+        assert "{{" not in text
+        window = _part(text, "Window")
+
+### Call 20
+
+Command:
+    sed -n 1,40p .sdlc/function-heat.py; sed -n 1,50p tests/test_function_heat.py; cat tests/uv_run.py | head -40
+Exit: 0
+Output:
+        r"|while offline|no solution found when resolving",
+        re.I,
+    )
+
+
+    def uv_script(
+        script: Path, cwd: Path, args, env: dict, timeout: float | None = None
+    ) -> subprocess.CompletedProcess:
+        """`uv run --script`, as the skills run it. When uv can't reach the package index (no network,
+        as on a gate whose machine lost its DNS), the script never ran, so it runs once more from the
+        packages uv's cache holds; with none there, the test skips naming the network. With the
+        network up nothing changes: a dependency the script doesn't declare still fails it."""
+
+        def run(*flags: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["uv", "run", "--quiet", *flags, "--script", str(script), *args],
+                cwd=cwd, capture_output=True, encoding="utf-8", env=env, timeout=timeout,
+            )  # fmt: skip
+
+        ran = run()
+
+### Call 21
+
+Command:
+    sed -n 1,30p tests/test_suite_shape.py; grep -n "^def test" tests/test_suite_shape.py; grep -n "def test" tests/test_modules.py | head -30
+Exit: 0
+Output:
+    509:def test_the_run_state_lives_in_run_state() -> None:
+    519:def test_the_evidence_lives_in_evidence() -> None:
+    530:def test_evidence_reaches_only_its_named_factory_names() -> None:
+    547:def test_the_evidence_docstring_holds_the_rules() -> None:
+    558:def test_the_docs_point_to_the_evidence_module() -> None:
+    569:def test_the_park_and_readiness_live_in_parking() -> None:
+    575:def test_parking_defines_no_constant() -> None:
+    587:def test_park_and_ready_stay_factory_commands() -> None:
+    606:def test_the_parking_docstring_holds_the_rules() -> None:
+    615:def test_the_docs_point_to_the_parking_module() -> None:
+    627:def test_run_state_defines_no_constant() -> None:
+    640:def test_the_line_between_script_and_module_holds(
+    663:def test_the_modules_are_loaded_by_path(
+    705:def test_the_modules_are_bound_live() -> None:
+    750:def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> None:
+    774:def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
+    857:def test_every_host_command_gets_child_env() -> None:
+    880:def test_one_env_builder() -> None:
+    1047:def test_factory_records_is_pure_and_loaded_once() -> None:
+    1089:def test_the_board_and_close_read_records_through_sdlc() -> None:
+
+### Call 22
+
+Command:
+    grep -n "read_gate\|def " plugins/factory/scripts/run_state.py | head -20; sed -n 1047,1090p tests/test_modules.py
+Exit: 0
+Output:
+        assert "sdlc" not in names, "the module names no sdlc"
+        assert "importlib" not in names and not _loads_of(tree, ""), "the module loads nothing"
+        loads = [n.value for n in _strings(tree) if "sdlc.py" in n.value or "factory.py" in n.value]
+        assert not loads, f"the module names a script outside its docstrings: {loads}"
+        kinds = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef, ast.Assign, ast.AnnAssign)
+        docs = _docstrings(tree)
+        acts = [
+            node.lineno
+            for node in tree.body
+            if not isinstance(node, kinds)
+            and not (isinstance(node, ast.Expr) and id(node.value) in docs)
+        ]
+        assert not acts, f"the module does more than define names at load: lines {acts}"
+        sdlc = _load("sdlc_records_test", SDLC_PY)
+        assert not hasattr(sdlc.factory_records, "sdlc"), "sdlc binds nothing into the module"
+        assert Path(sdlc.factory_records.__file__).name == "factory_records.py"
+
+
+    def test_the_board_and_close_read_records_through_sdlc() -> None:
+        """163 R2: the board and close reach the module as `sdlc.factory_records`, never loading or
+
+### Call 23
+
+Command:
+    sed -n 857,905p tests/test_modules.py
+Exit: 0
+Output:
+            old = {"share_env", "agent_env"} & _defined(_tree(path))
+            assert not old, f"{path.name} still defines {sorted(old)}"
+
+
+    # 163: the factory's records, read in core through one pure module.
+    RECORDS_PY = ROOT / "scripts" / "factory_records.py"
+    BOARD_PY = ROOT / "scripts" / "board.py"
+    RETRO_PY = ROOT / "scripts" / "retro.py"
+
+    # R3: every copy of the factory's record parsing, in the module.
+    RECORD_NAMES = {
+        # regexes
+        "VERDICT_RE", "DECISION_RE", "CHANGE_RE", "LEDGER_RE", "REASON_RE", "LOOK_SOURCE_RE",
+        "KEPT_RE", "DROPPED_RE", "STOPPED_RE", "NEXT_RE", "PROBLEM_RE", "STEP_RE", "AFTER_RE",
+        "ROUND_RE", "UPGRADED_FILE_RE", "LIMIT_RE", "REVIEWERS_RE", "SINCE_RE", "STUCK_RE",
+        "UNTESTABLE_RE", "MOVES_RE", "TRAIN_RE", "WAITS_RE", "GATE_FAIL_RE", "ATTEMPT_VERDICT_RE",
+        "BUILD_RE", "SECONDS_RE", "WAITED_RE", "DEPTH_RE", "TRAIN_GATE_RE",
+        # constants and paths
+        "REASON_KINDS", "DECIDED", "SETTLED", "STOPPED", "STEP", "LAND_STEP", "LAND_STOPS",
+        "LAND_STEPS", "AGENT_TIMEOUT", "RECONSIDER", "VERIFIED", "COSTS", "LAND_TIMES", "PAUSES",
+
+### Call 24
+
+Command:
+    grep -rn "build_when" defaults/ guide/ templates/ docs/*.md README.md plugins/factory/README.md .sdlc/SDLC.md | head -20; sed -n 20,45p docs/REFERENCE.md; grep -n "Three commands, three questions" -A25 docs/REFERENCE.md | head -40
+Exit: 0
+Output:
+    385-
+    386-**`guide/`, `defaults/` and `templates/`.** A file in the plugin's `guide/` is read in place and
+    387-never copied: the process, review and insights guides. A file in `defaults/` is a doc `/sdlc:setup`
+    388-copies into your repo once; from then on it's yours, and the plugin only reads it. A file in
+    389-`templates/` is the shape of a file the plugin writes itself, each time it creates or rewrites one,
+    390-and a same-named file in `.sdlc/templates/` replaces it.
+    391-
+    392-**AGENTS.md.** `AGENTS.md` is the instructions file other coding agents read, and Claude Code
+    393-reads it too when there's no `CLAUDE.md`. To give every agent and every Claude Code version the
+    394-same guide, keep it in `AGENTS.md` and make `CLAUDE.md` one line, `@AGENTS.md`; that's what
+    395-`/sdlc:setup` writes in a repo with neither. Then set `docs.policy = "AGENTS.md"`, since the
+    396-`CLAUDE.md` holds no invariants of its own.
+    397-
+    398-**`docs.context`** lists the docs that give a session its context; the default is `CLAUDE.md`,
+    399-`.claude/CLAUDE.md` and `AGENTS.md`. `/sdlc:ship` runs a review pass of its own over them, and
+    400-over any `CLAUDE.md` or `AGENTS.md` above a changed path, whatever review the repo has: does the
+    401-diff make one say something false, or add something a future session needs and couldn't find
+    402-quickly? And is that already said in another context doc or a docstring? Then it proposes a
+    403-pointer there, not the line again. A proposed edit is shown with the findings, approved with the
+    404-commit, and lands in it. `sdlc.py context` does the listing, and flags their lines naming a path
+
+### Call 25
+
+Command:
+    grep -n "def test\|CONFIG\|key" tests/test_feature_map.py | head -40
+Exit: 0
+Output:
+    36:# A trailer's key where the code writes it: a string starting `Sdlc-<Key>`.
+    39:COLUMN_RE = re.compile(r'\{ key: "[a-z-]+", label: "([^"]+)"')
+    79:def test_every_fixed_term_has_an_entry() -> None:
+    89:def test_the_feature_map_points_at_real_things() -> None:
+    110:def test_the_process_map_holds_every_stage_skill_and_wait() -> None:
+    126:def test_the_maps_cite_no_change_and_hold_no_html(path: Path) -> None:
+    141:def test_every_ship_pass_and_the_docs_list_have_an_entry() -> None:
+    143:    review's list key `docs.reviewed` one too."""
+    147:    assert "docs.reviewed" in entries and "reviewed" in sdlc.CONFIG_KEYS["docs"]
+    150:def test_every_vocabulary_term_has_an_entry() -> None:
+    279:def test_no_doc_uses_a_retired_phrasing(tmp_path: Path) -> None:
+    313:def test_no_file_names_a_retired_name(tmp_path: Path) -> None:
+    334:def test_agents_md_fits_100_columns() -> None:
+
+### Call 26
+
+Command:
+    grep -n "_base_check(\|_changed_paths(\|_base_command(" plugins/factory/scripts/*.py | grep -v "def "
+Exit: 0
+Output:
+    plugins/factory/scripts/factory.py:1175:    """`[commands] check` as the base branch holds it (`_base_command()`)."""
+    plugins/factory/scripts/factory.py:1176:    return _base_command(root, base, "check")
+    plugins/factory/scripts/factory.py:1229:    changed = _changed_paths(root, base) if base else []
+    plugins/factory/scripts/factory.py:2280:    each other open change whose diff (`_changed_paths()`) touches a path `texts` name
+    plugins/factory/scripts/factory.py:2314:                p for p in _changed_paths(t["tree"], base)
+    plugins/factory/scripts/factory.py:2373:    if base is None or run_digest(_run_fields(root, tier), _base_check(root, base),
+    plugins/factory/scripts/factory.py:2469:        check = _base_check(root, base)
+    plugins/factory/scripts/factory.py:4422:    for p in _changed_paths(root, base):
+    plugins/factory/scripts/factory.py:5689:    command = _base_check(root, base)
+    plugins/factory/scripts/factory.py:5749:    command = _base_command(root, base, key)
+    plugins/factory/scripts/factory.py:6090:    if run and run != run_digest(_run_fields(root, tier), _base_check(root, base),
+    plugins/factory/scripts/factory.py:7382:        touched = risk_paths(_changed_paths(root, base), _irreversible(root, base)) if base else []
+    plugins/factory/scripts/factory.py:7876:        changed = _changed_paths(root, base) if base else []
+    plugins/factory/scripts/factory.py:9200:    """`[commands] worktree_setup` as the base branch holds it (`_base_command()`): what `start`
+    plugins/factory/scripts/factory.py:9203:    return _base_command(main, base, "worktree_setup") if base else None
+    plugins/factory/scripts/factory.py:9668:    check = _base_check(main, base)
+    plugins/factory/scripts/factory.py:10343:                touched |= set(_changed_paths(tree, base))
+    plugins/factory/scripts/autopilot.py:844:    changed = factory._changed_paths(tree, base) if base else []
+    plugins/factory/scripts/run_state.py:514:    command = factory._base_check(root, base) if base else None
+    plugins/factory/scripts/parking.py:349:            "paths": set(factory._changed_paths(path, base)) if base else set(),
+
+### Call 27
+
+Command:
+    sed -n 1,60p tests/test_config_resolution.py; sed -n 236,252p tests/test_config_resolution.py
+Exit: 0
+Output:
+        assert [d["path"] for d in out["docs"]["context"]] == [
+            "CLAUDE.md",
+            ".claude/CLAUDE.md",
+    def test_an_unknown_key_or_wrong_type_is_a_warning(tmp_path: Path, capsys):
+        (tmp_path / ".sdlc").mkdir(exist_ok=True)
+        (tmp_path / ".sdlc" / "config.toml").write_text(
+            '[commands]\nbuld = "make build"\nscan = 3\n[extras]\nx = 1\n'
+            '[docs]\nread_before_design = "docs/one.md"\n',
+            encoding="utf-8",
+        )
+        code, out = _config(tmp_path, capsys)
+        assert code == 0
+        assert "unknown key commands.buld" in out["warnings"]
+        assert "commands.scan must be a string" in out["warnings"]
+        assert "unknown section [extras]" in out["warnings"]
+        assert "docs.read_before_design must be a list of paths" in out["warnings"]
+        assert out["commands"]["build"] is None and out["commands"]["scan"] is None
+
+
+    def test_docs_reviewed_is_a_list_of_paths(tmp_path: Path, capsys):
+
+### Call 28
+
+Command:
+    uv run --group dev pytest -q tests/test_config_resolution.py::test_round_check_is_a_commands_key 2>&1 | tail -4
+Exit: 0
+Output:
+    tests/test_config_resolution.py:254: KeyError
+    =========================== short test summary info ============================
+    FAILED tests/test_config_resolution.py::test_round_check_is_a_commands_key - ...
+    1 failed in 0.40s
+
+### Call 29
+
+Command:
+    uv run --group dev pytest -q tests/test_config_resolution.py::test_round_check_is_a_commands_key tests/test_surface.py::test_every_key_has_a_reader tests/test_config_resolution.py::test_a_host_with_nothing_gets_null_commands_and_the_plugins_files 2>&1 | tail -4
+Exit: 0
+Output:
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    ...                                                                      [100%]
+    3 passed in 0.85s
+
+### Call 30
+
+Command:
+    sed -n 1,120p tests/test_hand_gate.py
+Exit: 0
+Output:
+        _git(root, "commit", "-q", "-m", "intent")
+        _write(root / "src" / "app.py", "x = 2\n")
+        return root
+
+
+    def _folder(root: Path) -> Path:
+        return root / ".sdlc" / "work" / NAME
+
+
+    # ---------------------------------------------------------------- the build (R6)
+
+
+    @pytest.mark.portable
+    def test_the_build_hash_is_stable_and_survives_committing_the_work(repo) -> None:
+        first = sdlc.hand_build(repo, "main")
+        assert len(first) == 16 and int(first, 16) >= 0
+        assert sdlc.hand_build(repo, "main") == first
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "built")
+        assert sdlc.hand_build(repo, "main") == first, "ship's commit of the same work"
+
+### Call 31
+
+Command:
+    grep -n "def test_the_record_is_the_factorys_shape_line_for_line" -A40 tests/test_hand_gate.py; grep -n "sdlc.cmd_gate(" tests/test_hand_gate.py | head -5
+Exit: 0
+Output:
+    279-        assert getattr(sdlc, name) == getattr(factory, name), name
+    280-    for name in ("CLONE_MARK", "HOME_MARK", "TMP_MARK", "USER_MARK"):
+    281-        assert getattr(sdlc.factory_records, name) == getattr(factory, name), name
+    282-
+    283-
+    284-def test_a_main_checkout_through_a_symlink_is_marked(repo, monkeypatch) -> None:
+    285-    """305: from a worktree reached through a symlink, the main checkout's path through that
+    286-    link is `<path-to-clone>` too, as is its resolved path, in both copies, whether the root is
+    287-    the resolved one a real run has (`repo_root()`, from git) or the path through the link; a
+    288-    path beside it isn't."""
+    289-    monkeypatch.setenv("HOME", str(repo.parent / "home"))
+    290-    tree = repo / ".claude" / "worktrees" / "009-elsewhere"
+    291-    _git(repo, "worktree", "add", "-q", "-b", "009-elsewhere", str(tree), "main")
+    292-    link = repo.parent / "link"
+    293-    link.symlink_to(repo.parent, target_is_directory=True)
+    172:    code = sdlc.cmd_gate(root, ident)
+    261:    assert sdlc.cmd_gate(repo, "008") == 1
+    264:    assert sdlc.cmd_gate(repo, "008") == 0
+    609:        code = sdlc.cmd_gate(repo, "008")
+    712:        code = sdlc.cmd_gate(repo, "008")
+
+### Call 32
+
+Command:
+    grep -n "^sdlc\b\|^sdlc =\|sdlc = " tests/factory_helpers.py | head; uv run --group dev pytest -q tests/test_factory_gate.py -k "round_check or round_gate or changed_paths or full_check or its_scope or told" 2>&1 | tail -15
+Exit: 0
+Output:
+    27:sdlc = _load("sdlc_for_factory", ROOT / "scripts" / "sdlc.py")
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    E       ValueError: 'Command: echo fast-ran' is not in list
+
+    tests/test_factory_gate.py:269: ValueError
+    =========================== short test summary info ============================
+    FAILED tests/test_factory_gate.py::test_a_round_gate_runs_the_base_branchs_round_check
+    FAILED tests/test_factory_gate.py::test_without_round_check_the_round_gate_is_unchanged
+    FAILED tests/test_factory_gate.py::test_the_landing_gate_runs_the_full_check
+    FAILED tests/test_factory_gate.py::test_the_round_check_is_told_its_paths_and_fork
+    FAILED tests/test_factory_gate.py::test_no_other_command_sees_the_changed_paths
+    FAILED tests/test_factory_gate.py::test_a_round_gate_falls_back_to_the_full_check[newline-newline]
+    FAILED tests/test_factory_gate.py::test_a_round_gate_falls_back_to_the_full_check[long-longer than]
+    FAILED tests/test_factory_gate.py::test_a_round_gate_falls_back_to_the_full_check[no fork-no merge base]
+    FAILED tests/test_factory_gate.py::test_a_round_attempt_says_its_scope - Valu...
+    9 failed, 1 passed, 86 deselected in 2.69s
+
+### Call 33
+
+Command:
+    grep -n "def _given_child_env" -A25 tests/test_modules.py
+Exit: 0
+Output:
+    834-            if isinstance(func, ast.Name) and func.id == "child_env":
+    835-                return keyword.value
+    836-            if (
+    837-                isinstance(func, ast.Attribute)
+    838-                and func.attr == "child_env"
+    839-                and isinstance(func.value, ast.Name)
+    840-                and func.value.id == "factory"
+    841-            ):
+    842-                return keyword.value
+    843-    return None
+    844-
+    845-
+    846-def _git_call(call: ast.Call) -> bool:
+    847-    """Whether `call`'s argv is a list literal starting `"git"`."""
+    848-    first = call.args[0] if call.args else None
+    849-    return (
+    850-        isinstance(first, ast.List)
+    851-        and bool(first.elts)
+    852-        and isinstance(first.elts[0], ast.Constant)
+    853-        and first.elts[0].value == "git"
+
+### Call 34
+
+Command:
+    sed -n 836,850p tests/test_modules.py
+Exit: 0
+Output:
+            if keyword.arg == "env" and isinstance(value, ast.Call):
+                func = value.func
+                if isinstance(func, ast.Name) and func.id == "child_env":
+                    return keyword.value
+                if (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "child_env"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "factory"
+                ):
+                    return keyword.value
+        return None
+
+
+    def _git_call(call: ast.Call) -> bool:
+
+### Call 35
+
+Command:
+    python3 - <<'EOF'
+    p='tests/test_modules.py'
+    s=open(p).read()
+    old='''            if isinstance(func, ast.Name) and func.id == "child_env":
+                    return keyword.value
+                if (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "child_env"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "factory"
+                ):
+                    return keyword.value
+        return None'''
+    new=old.replace("return keyword.value","return value")
+    assert s.count(old)==1
+    open(p,'w',newline='\n').write(s.replace(old,new))
+    EOF
+Exit: 0
+Output:
+    (Bash completed with no output)
+
+### Call 36
+
+Command:
+    python3 - <<'EOF'
+    p='plugins/factory/scripts/factory.py'
+    s=open(p).read()
+    reps=[
+    ('''    if land:
+            n = land_round(folder)
+            # In a train,''','''    scope, why, extra = "full", None, None
+        if not land:
+            # A build round runs the base branch's `round_check` when it names one (321 R2).
+            command, scope, why, extra = _round_command(root, base, command)
+        if land:
+            n = land_round(folder)
+            # In a train,'''),
+    ('''                done = _run_check(root, command, True, cfg["gate_jobs"])
+                    code, output = done.returncode, done.stdout + done.stderr''','''                done = _run_check(root, command, True, cfg["gate_jobs"], extra)
+                    code, output = done.returncode, done.stdout + done.stderr'''),
+    ('''    tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
+        section = (
+            f"## Attempt {attempt}\\n\\nVerdict: {verdict}\\nCommand: {command}\\n"
+            f"Build:''','''    tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
+        # Only a round check's attempt says its scope, so a full one reads as it always has (R3).
+        said = "Scope: round\\n" if scope == "round" else ""
+        section = (
+            f"## Attempt {attempt}\\n\\nVerdict: {verdict}\\nCommand: {command}\\n{said}"
+            f"Build:'''),
+    ('''    out.update(exit=exit_text, seconds=seconds, waited=waited, slot=slot, tree=tree)
+        out["to"]''','''    out.update(exit=exit_text, seconds=seconds, waited=waited, slot=slot, tree=tree, scope=scope)
+        if why:
+            out["why"] = why
+        out["to"]'''),
+    ('''            attempts.append({"verdict": None, "build": None, "exit": None, "command": None,
+                                 "tail": []})  # fmt: skip
+                in_tail = False
+            elif in_tail and line.startswith("    "):
+                attempts[-1]["tail"].append(line[4:])
+            elif attempts and line.startswith("Command: "):
+                attempts[-1]["command"] = line[len("Command: ") :].strip()''','''            attempts.append({"verdict": None, "build": None, "exit": None, "command": None,
+                                 "scope": "full", "tail": []})  # fmt: skip
+                in_tail = False
+            elif in_tail and line.startswith("    "):
+                attempts[-1]["tail"].append(line[4:])
+            elif attempts and line.startswith("Command: "):
+                attempts[-1]["command"] = line[len("Command: ") :].strip()
+            elif attempts and (m := SCOPE_RE.match(line)):
+                attempts[-1]["scope"] = m.group(1)'''),
+    ('''    """A gate file's attempts, oldest first, or None when there is none: each its verdict, build,
+        exit, the command it ran (None before the `Command:` line) and its output's tail, unindented
+        ([] for none)."""''','''    """A gate file's attempts, oldest first, or None when there is none: each its verdict, build,
+        exit, the command it ran (None before the `Command:` line), its `scope` (`round` for a round
+        check's attempt, else `full`) and its output's tail, unindented ([] for none)."""'''),
+    ]
+    for a,b in reps:
+        assert s.count(a)==1,a[:60]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    grep -n "first line\|Run the base branch's \`\[commands\] check\` in the change's worktree on its newest" plugins/factory/scripts/factory.py | head
+Exit: 0
+Output:
+    353:# new run's first. Its first line names the archive; `WORDS:` the person's own words, when they gave
+    370:# A requirement's first line in `## Requirements`: a list marker and `**` may come before `R<n>.`.
+    379:# reviewer, into `build/round-<N>.gate.md`: its first line the latest attempt's verdict, then one
+    1577:    """A WAIT's preview cut to `PREVIEW_LINES`: past it, the first lines and a closing line saying
+    2243:        # its first lines.
+    2538:    """A reply's answer line, `(index, match)`, or None: its first line when that matches;
+    2539:    otherwise the first line that does, when every line that matches names the same answer, the
+    2909:    what's wrong with any that won't read: a first line that isn't `RESTART: decision-<n>.md`, an
+    3023:    with it: a second record (a change is upgraded once), a first line that isn't `UPGRADED:
+    3192:    and the first why; the first line that is neither ends it."""
+
+### Call 37
+
+Command:
+    uv run --group dev pytest -q tests/test_factory_gate.py -k "round_check or round_gate or changed_paths or full_check or its_scope or told" 2>&1 | tail -15
+Exit: 0
+Output:
+            assert _run(capsys, factory.cmd_gate, root, "008", True)[0] == 0
+            for name, scope in (("round-1.gate.md", "round"), ("land-1.gate.md", "full")):
+                path = folder / "build" / name
+                assert [a["scope"] for a in factory.read_gate_file(path)["attempts"]] == [scope]
+    >           assert [a["scope"] for a in sdlc.factory_records.gate_attempts(path)] == [scope]
+                        ^^^^^^^^^^
+    E           KeyError: 'scope'
+
+    tests/test_factory_gate.py:276: KeyError
+    =========================== short test summary info ============================
+    FAILED tests/test_factory_gate.py::test_a_round_gate_falls_back_to_the_full_check[newline-newline]
+    FAILED tests/test_factory_gate.py::test_a_round_gate_falls_back_to_the_full_check[long-longer than]
+    FAILED tests/test_factory_gate.py::test_a_round_gate_falls_back_to_the_full_check[no fork-no merge base]
+    FAILED tests/test_factory_gate.py::test_a_round_attempt_says_its_scope - KeyE...
+    4 failed, 6 passed, 86 deselected in 4.33s
+
+### Call 38
+
+Command:
+    uv run --group dev pytest -q tests/test_factory_gate.py -k "full_check" 2>&1 | grep -E "^E " | head -12
+Exit: 0
+Output:
+    E       KeyError: 'why'
+    E       KeyError: 'why'
+    E       KeyError: 'why'
+
+### Call 39
+
+Command:
+    uv run --group dev pytest -q tests/test_factory_gate.py -k "full_check and long" 2>&1 | grep -B5 "KeyError" | head -30
+Exit: 0
+Output:
+                _orphaned(root)
+            _build_report(root, 1)
+            code, out = _gate(root, capsys)
+    >       assert code == 0 and out["scope"] == "full" and why in out["why"], out
+                                                                   ^^^^^^^^^^
+    E       KeyError: 'why'
+
+    tests/test_factory_gate.py:255: KeyError
+
+### Call 40
+
+Command:
+    uv run --group dev pytest -q tests/test_factory_gate.py -k "full_check and long" 2>&1 | grep -A3 "^E   " | head; grep -n "scope, why, extra\|_round_command(root" plugins/factory/scripts/factory.py
+Exit: 0
+Output:
+    E       KeyError: 'why'
+
+    tests/test_factory_gate.py:255: KeyError
+    =========================== short test summary info ============================
+    1203:def _round_command(root: Path, base: str, check: str) -> tuple[str, str, str | None, dict | None]:
+    5799:    scope, why, extra = "full", None, None
+    5802:        command, scope, why, extra = _round_command(root, base, command)
+
+### Call 41
+
+Command:
+    cat > /tmp/dbg_321.py <<'EOF'
+    import sys; sys.path.insert(0, "tests")
+    from pathlib import Path
+    import tempfile
+    from factory_helpers import _change, _gate_config, factory, _build_report
+    import json
+    t = Path(tempfile.mkdtemp())
+    root = _change(t)
+    _gate_config(root, "echo full-ran", extra='round_check = "echo fast-ran"\n')
+    (root / "a-long-enough-name.txt").write_text("x\n")
+    factory.CHANGED_MAX = 8
+    print(factory._base_command(root, "main", "round_check"))
+    print(factory._round_command(root, "main", "echo full-ran"))
+    EOF
+    uv run --group dev python /tmp/dbg_321.py
+Exit: 0
+Output:
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    echo fast-ran
+    ('echo full-ran', 'full', 'ran [commands] check: the changed paths are longer than 8 bytes', None)
+
+### Call 42
+
+Command:
+    sed -n 5790,5806p plugins/factory/scripts/factory.py; grep -n 'out\["why"\]\|scope=scope' plugins/factory/scripts/factory.py
+Exit: 0
+Output:
+            return emit({"refusals": [why]}, 1)
+        base = _base(root)
+        if base is None:
+            return emit({"refusals": ["no base branch: set [git] base in .sdlc/config.toml"]}, 1)
+        key = "build" if build else "check"
+        command = _base_command(root, base, key)
+        if command is None:
+            why = f"the base branch's .sdlc/config.toml has no [commands] {key}"
+            return emit({"refusals": [why]}, 1)
+        scope, why, extra = "full", None, None
+        if not land:
+            # A build round runs the base branch's `round_check` when it names one (321 R2).
+            command, scope, why, extra = _round_command(root, base, command)
+        if land:
+            n = land_round(folder)
+            # In a train, a change that never moved opened no round, and is gated all the same: at
+            # the tip of a train of one, or at a bisected prefix. Its record goes where round 1's
+    5894:    out.update(exit=exit_text, seconds=seconds, waited=waited, slot=slot, tree=tree, scope=scope)
+    5896:        out["why"] = why
+
+### Call 43
+
+Command:
+    python3 - <<'EOF'
+    p='plugins/factory/scripts/factory.py'
+    s=open(p).read()
+    for a,b in [('    scope, why, extra = "full", None, None\n','    scope, fallback, extra = "full", None, None\n'),
+     ('        command, scope, why, extra = _round_command(root, base, command)\n','        command, scope, fallback, extra = _round_command(root, base, command)\n'),
+     ('    if why:\n        out["why"] = why\n','    if fallback:\n        out["why"] = fallback\n')]:
+        assert s.count(a)==1,a
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    uv run --group dev pytest -q tests/test_factory_gate.py -k "round_check or round_gate or changed_paths or full_check or told" 2>&1 | tail -3
+Exit: 0
+Output:
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    .........                                                                [100%]
+    9 passed, 87 deselected in 3.67s
+
+### Call 44
+
+Command:
+    python3 - <<'EOF'
+    p='tests/test_hand_gate.py'
+    s=open(p).read()
+    a='''    for name in ("ATTEMPT_VERDICT_RE", "BUILD_RE", "SECONDS_RE", "PATH_TOKEN_RE"):'''
+    b='''    for name in ("ATTEMPT_VERDICT_RE", "BUILD_RE", "SECONDS_RE", "PATH_TOKEN_RE", "SCOPE_RE"):'''
+    assert s.count(a)==1
+    s=s.replace(a,b)
+    a='''@pytest.mark.portable
+    def test_the_copies_are_the_factorys() -> None:'''
+    b='''def test_check_and_the_hand_gate_stay_full(repo, capsys, tmp_path) -> None:
+        """321 R4: with `round_check` on the base branch, `factory.py check` and the hand gate both
+        run `check`, and the hand gate's record has no `Scope:` line."""
+        fast = tmp_path / "fast-ran"
+        _git(repo, "checkout", "-q", "main")
+        _write(
+            repo / ".sdlc" / "config.toml",
+            '[git]\\nbase = "main"\\n[commands]\\ncheck = "echo full-ran"\\n'
+            f"round_check = {json.dumps(f'touch {fast.as_posix()}')}\\n",
+        )
+        _git(repo, "add", ".sdlc/config.toml")
+        _git(repo, "commit", "-q", "-m", "fast")
+        _git(repo, "checkout", "-q", NAME)
+        assert factory.cmd_check(repo, "008") == 0
+        assert sdlc.cmd_gate(repo, "008") == 0
+        capsys.readouterr()
+        record = _record(repo)
+        assert "Command: echo full-ran\\n" in record and "Scope:" not in record, record
+        assert not fast.exists()
+
+
+    @pytest.mark.portable
+    def test_the_copies_are_the_factorys() -> None:'''
+    assert s.count(a)==1
+    s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    grep -n "^def _record" -A6 tests/test_hand_gate.py; uv run --group dev pytest -q tests/test_hand_gate.py -k "stay_full or copies_are" tests/test_factory_gate.py::test_a_round_attempt_says_its_scope 2>&1 | tail -5
+Exit: 0
+Output:
+    177:def _record(root: Path) -> str:
+    178-    return (_folder(root) / sdlc.factory_records.HAND_GATE).read_text(encoding="utf-8")
+    179-
+    180-
+    181-def test_the_gate_runs_the_base_branchs_check_never_the_checkouts(repo, capsys) -> None:
+    182-    """R1: a change can't edit the gate it is judged by."""
+    183-    mine = '[git]\nbase = "main"\n[commands]\ncheck = "echo mine"\n'
+
+    tests/test_hand_gate.py:298: AttributeError
+    =========================== short test summary info ============================
+    FAILED tests/test_hand_gate.py::test_the_copies_are_the_factorys - AttributeE...
+    1 failed, 15 passed, 64 deselected in 3.35s
+
+### Call 45
+
+Command:
+    python3 - <<'EOF'
+    p='scripts/factory_records.py'
+    s=open(p).read()
+    reps=[
+    ('''# The heading the gate's output tail follows, each of its lines indented by four spaces.
+    TAIL_RE = re.compile(r"^Last \\d+ lines of its output:\\s*$")
+    # The record, in the change's folder''','''# The heading the gate's output tail follows, each of its lines indented by four spaces.
+    TAIL_RE = re.compile(r"^Last \\d+ lines of its output:\\s*$")
+    # A round check's attempt (321): the line after `Command:`; an attempt without it is full.
+    SCOPE_RE = re.compile(r"^Scope: (round)\\s*$")
+    # The record, in the change's folder'''),
+    ('''    wait (`waited`, None for an attempt from before the `Waited:` line), the command it ran
+        (`command`, None before the `Command:` line) and its output's tail''','''    wait (`waited`, None for an attempt from before the `Waited:` line), the command it ran
+        (`command`, None before the `Command:` line), its `scope` (`round` for a round check's
+        attempt, else `full`) and its output's tail'''),
+    ('''                 "command": None, "tail": []}''','''                 "command": None, "scope": "full", "tail": []}'''),
+    ('''            attempts[-1]["command"] = line[len("Command: ") :].strip()
+            elif attempts and TAIL_RE.match(line):
+                in_tail = True
+            elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):
+                attempts[-1]["verdict"] = m.group(1)
+            elif attempts and (m := BUILD_RE.match(line)):
+                attempts[-1]["build"] = m.group(1)
+            elif attempts and line.startswith("Exit: "):
+                attempts[-1]["exit"] = line[len("Exit: ") :].strip()
+            elif attempts and (m := SECONDS_RE.match(line)):''','''            attempts[-1]["command"] = line[len("Command: ") :].strip()
+            elif attempts and (m := SCOPE_RE.match(line)):
+                attempts[-1]["scope"] = m.group(1)
+            elif attempts and TAIL_RE.match(line):
+                in_tail = True
+            elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):
+                attempts[-1]["verdict"] = m.group(1)
+            elif attempts and (m := BUILD_RE.match(line)):
+                attempts[-1]["build"] = m.group(1)
+            elif attempts and line.startswith("Exit: "):
+                attempts[-1]["exit"] = line[len("Exit: ") :].strip()
+            elif attempts and (m := SECONDS_RE.match(line)):'''),
+    ]
+    for a,b in reps:
+        assert s.count(a)==1,a[:70]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    p='tests/test_modules.py'
+    s=open(p).read()
+    a='''"BUILD_RE", "SECONDS_RE", "WAITED_RE", "DEPTH_RE", "TRAIN_GATE_RE",'''
+    assert s.count(a)==1
+    s=s.replace(a,'''"BUILD_RE", "SECONDS_RE", "WAITED_RE", "DEPTH_RE", "TRAIN_GATE_RE", "SCOPE_RE",''')
+    open(p,'w',newline='\n').write(s)
+    EOF
+    uv run --group dev pytest -q tests/test_hand_gate.py tests/test_factory_gate.py tests/test_modules.py 2>&1 | tail -5
+Exit: 0
+Output:
+    =========================== short test summary info ============================
+    FAILED tests/test_modules.py::test_both_gate_readers_read_the_command_and_tail_alike[GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\nExit: 0\n]
+    FAILED tests/test_modules.py::test_both_gate_readers_read_the_command_and_tail_alike[GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: ./check.sh\nBuild: abc\nExit: 1\nSeconds: 3.0\n\nLast 80 lines of its output:\n\n    3 failed, 9 pass
+    FAILED tests/test_modules.py::test_both_gate_readers_read_the_command_and_tail_alike[GATE: PASS\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: make check\nExit: timeout\n\nLast 80 lines of its output:\n\n    (no output)\n\n## Attempt 2\n\nVerdi
+    3 failed, 294 passed in 88.42s (0:01:28)
+
+### Call 46
+
+Command:
+    grep -n "def test_both_gate_readers_read_the_command_and_tail_alike" -B30 -A15 tests/test_modules.py | sed -n 1,60p
+Exit: 0
+Output:
+    1406-            assert ours == theirs, given
+    1407-
+    1408-
+    1409-@pytest.mark.parametrize("text", GATE_RECORDS)
+    1410:def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> None:
+    1411-    """187 R19: `read_gate_attempts()` reads each attempt's command and output tail as
+    1412-    `factory.py`'s `read_gate_file()` does, so the board's badge says what the factory would."""
+    1413-    records = _load("factory_records_gate", RECORDS_PY)
+    1414-    factory = _load("factory_records_gate_theirs", FACTORY_PY)
+    1415-    path = tmp_path / "gate.md"
+    1416-    path.write_text(text, encoding="utf-8", newline="\n")
+    1417-    theirs = factory.read_gate_file(path)["attempts"]
+    1418-    ours = records.read_gate_attempts(text)
+    1419-    keys = ("verdict", "build", "exit", "command", "tail")
+    1420-    assert [{k: a[k] for k in keys} for a in ours] == theirs
+    1421-    assert all("Exit: 7" not in str(a["exit"]) for a in ours), "a tail line is never the record's"
+    1422-
+    1423-
+    1424-def test_land_ask_re_reads_the_factorys_path(tmp_path) -> None:
+    1425-    """180 R11: `LAND_ASK_RE` is core's own name for the file `factory.py`'s `land_ask_path()`
+
+### Call 47
+
+Command:
+    grep -n "^GATE_RECORDS" -A16 tests/test_modules.py
+Exit: 0
+Output:
+    1333:GATE_RECORDS = [
+    1334-    "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\nExit: 0\n",
+    1335-    "GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: ./check.sh\nBuild: abc\nExit: 1\n"
+    1336-    "Seconds: 3.0\n\nLast 80 lines of its output:\n\n    3 failed, 9 passed\n    \n"
+    1337-    "    Exit: 7\n",
+    1338-    "GATE: PASS\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: make check\nExit: timeout\n\n"
+    1339-    "Last 80 lines of its output:\n\n    (no output)\n\n## Attempt 2\n\nVerdict: PASS\n"
+    1340-    "Command: make check\nExit: 0\n\nLast 80 lines of its output:\n\n    12 passed\n",
+    1341-]
+    1342-
+    1343-
+    1344-# Park records as `factory.py gate` writes them, and ones neither reader may take: no key line, a
+    1345-# round that isn't a number, a note, and a step it doesn't park on.
+    1346-PARK_RECORDS = [
+    1347-    "PARKED: gate\nROUND: 1\nRESOURCE: staging db\nHOLDER: 219-other\n"
+    1348-    "SINCE: 2026-11-21T15:00:00Z\nRETRY: 2026-11-21T15:05:00Z\nDEADLINE: 2026-11-21T16:00:00Z\n"
+    1349-    "ATTEMPTS: 2\n\n- NOTE: SDLC-BUSY-UNTIL 'soon' didn't read\n",
+
+### Call 48
+
+Command:
+    python3 - <<'EOF'
+    p='tests/test_modules.py'
+    s=open(p).read()
+    reps=[('''    "Command: make check\\nExit: 0\\n\\nLast 80 lines of its output:\\n\\n    12 passed\\n",
+    ]''','''    "Command: make check\\nExit: 0\\n\\nLast 80 lines of its output:\\n\\n    12 passed\\n",
+        # 321: a round check's attempt, then a full one; a `Scope:` line in the tail is never read.
+        "GATE: PASS\\n\\n## Attempt 1\\n\\nVerdict: PASS\\nCommand: ./round-check.sh\\nScope: round\\n"
+        "Exit: 0\\n\\nLast 80 lines of its output:\\n\\n    Scope: full\\n\\n## Attempt 2\\n\\n"
+        "Verdict: PASS\\nCommand: ./check.sh\\nExit: 0\\n\\nLast 80 lines of its output:\\n\\n"
+        "    Scope: round\\n",
+    ]'''),
+    ('''    keys = ("verdict", "build", "exit", "command", "tail")''','''    keys = ("verdict", "build", "exit", "command", "scope", "tail")'''),
+    ('''    """187 R19: `read_gate_attempts()` reads each attempt's command and output tail as
+        `factory.py`'s `read_gate_file()` does,''','''    """187 R19: `read_gate_attempts()` reads each attempt's command, scope (321 R7) and output
+        tail as `factory.py`'s `read_gate_file()` does,''')]
+    for a,b in reps:
+        assert s.count(a)==1,a[:50]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    uv run --group dev pytest -q tests/test_modules.py -k "gate_readers or child_env or named_code" 2>&1 | tail -2
+Exit: 0
+Output:
+    ..............                                                           [100%]
+    14 passed, 109 deselected in 1.47s
+
+### Call 49
+
+Command:
+    grep -n "^def _num" -A8 scripts/retro.py; grep -n "^def _report\|^def _part\|^def _factory\b\|^def _factory(" -A12 tests/test_retro.py | head -60; sed -n 1310,1345p scripts/retro.py
+Exit: 0
+Output:
+                },
+            },
+            "depth": {
+                "full": deep.count("full"),
+                "light": deep.count("light"),
+                "share": _share(deep.count("full"), len(deep)),
+                "n": len(deep),
+                **_coverage(found, lambda c: c["depth"] is not None, lambda c: "depth not recorded"),
+            },  # fmt: skip
+            "unreviewed": {
+                "with_paths": len(paths),
+                "paths": sum(paths),
+                "unknown": sum(1 for v in said if v == "unknown"),
+                "none": sum(1 for v in said if v == 0),
+                "n": len(said),
+                **_coverage(landings, recorded, lambda c: "unreviewed not recorded"),
+            },  # fmt: skip
+            "changes": [
+                {
+                    "name": c["rec"]["name"],
+
+### Call 50
+
+Command:
+    python3 - <<'EOF'
+    p='tests/test_retro.py'
+    s=open(p).read()
+    a='''def _gate_file(*attempts: tuple) -> str:
+        """A gate record as `factory.py gate` writes it: each attempt `(verdict, seconds, waited)`,
+        `waited` None for one from before the `Waited:` line."""
+        sections = []
+        for i, (verdict, seconds, waited) in enumerate(attempts, 1):
+            wait = "" if waited is None else f"Waited: {waited}\\n"
+            sections.append(
+                f"## Attempt {i}\\n\\nVerdict: {verdict}\\nCommand: true\\nBuild: abc123\\nExit: 0\\n"'''
+    b='''def _gate_file(*attempts: tuple) -> str:
+        """A gate record as `factory.py gate` writes it: each attempt `(verdict, seconds, waited)`,
+        `waited` None for one from before the `Waited:` line, and a fourth item `"round"` for a round
+        check's attempt (321)."""
+        sections = []
+        for i, (verdict, seconds, waited, *scope) in enumerate(attempts, 1):
+            wait = "" if waited is None else f"Waited: {waited}\\n"
+            said = "Scope: round\\n" if scope == ["round"] else ""
+            sections.append(
+                f"## Attempt {i}\\n\\nVerdict: {verdict}\\nCommand: true\\n{said}Build: abc123\\nExit: 0\\n"'''
+    assert s.count(a)==1
+    s=s.replace(a,b)
+    a='''def test_pipeline_depth_share(tmp_path: Path) -> None:'''
+    b='''def _ejected(*causes: str) -> str:
+        return "".join(
+            json.dumps({"at": "2026-10-01T10:00:00Z", "land": 1, "cause": c}) + "\\n" for c in causes
+        )
+
+
+    def test_the_retro_counts_round_check_misses(tmp_path: Path) -> None:
+        """321 R8: over the landed changes whose round gate ran a round check, the share a landing's
+        gate then ejected; a change gated in full, or not landed, never counts. The round checks'
+        seconds are a spread of their own, and each pillar's text prints its line."""
+        root = _repo(tmp_path)
+        fast = _gate_file(("FAIL", 10.0, 1.0, "round"), ("PASS", 20.0, 2.0, "round"))
+        _factory(root, "001-missed", {
+            "decision.md": READY, "runs/land-step.md": _land_step(),
+            "build/round-1.gate.md": fast, "runs/ejections.jsonl": _ejected("gate", "review", "gate"),
+        })  # fmt: skip
+        _factory(root, "002-caught", {
+            "decision.md": READY, "runs/land-step.md": _land_step(),
+            "build/round-1.gate.md": _gate_file(("PASS", 30.0, 3.0, "round")),
+            "runs/ejections.jsonl": _ejected("review"),
+        })  # fmt: skip
+        _factory(root, "003-full", {
+            "decision.md": READY, "runs/land-step.md": _land_step(),
+            "build/round-1.gate.md": _gate_file(("PASS", 300.0, 9.0)),
+            "runs/ejections.jsonl": _ejected("gate"),
+        })  # fmt: skip
+        _factory(root, "004-unlanded", {"decision.md": READY,
+                 "build/round-1.gate.md": _gate_file(("PASS", 40.0, 4.0, "round"))})  # fmt: skip
+        out = _pipeline(root)
+        assert out["round_check"] == {"changes": 2, "missed": 1, "ejections": 2, "rate": 0.5, "n": 2}
+        spread = out["gates"]["window"]["round_check"]
+        assert spread["seconds"] == {"n": 4, "median": 25.0, "p85": 40.0}
+        assert spread["wait"] == {"n": 4, "median": 2.5, "p85": 4.0}
+        assert out["gates"]["window"]["round"]["seconds"]["n"] == 5, "every round gate, as before"
+        text = _report(root)
+        assert "- Round-check misses: 1 of 2 changes (rate 0.5)." in _part(text, "Quality")
+        speed = _part(text, "Speed")
+        assert "- Round-check gates, this window: median 25s, 85th percentile 40s, over 4" in speed
+
+
+    def test_round_check_misses_need_a_scoped_change(tmp_path: Path) -> None:
+        """321 R8: with no landed change gated by a round check, nothing is divided: the rate is null,
+        never 0, and `pipeline_counts()` says the change wasn't scoped."""
+        root = _repo(tmp_path)
+        _factory(root, "001-full", {
+            "decision.md": READY, "runs/land-step.md": _land_step(),
+            "build/round-1.gate.md": _gate_file(("PASS", 300.0, 9.0)),
+            "runs/ejections.jsonl": _ejected("gate"),
+        })  # fmt: skip
+        out = _pipeline(root)
+        assert out["round_check"] == {"changes": 0, "missed": 0, "ejections": 0, "rate": None, "n": 0}
+        assert out["gates"]["window"]["round_check"]["seconds"]["n"] == 0
+        counts = sdlc.factory_records.pipeline_counts(
+            lambda rel: {"decision.md": READY, "runs/ejections.jsonl": _ejected("gate", "review")}.get(
+                rel
+            ),
+            lambda rel: "",
+        )
+        assert (counts["scoped"], counts["gate_ejections"]) == (False, 1)
+        assert "- Round-check misses: 0 of 0 changes (rate —)." in _part(_report(root), "Quality")
+
+
+    def test_pipeline_depth_share(tmp_path: Path) -> None:'''
+    assert s.count(a)==1
+    s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    uv run --group dev pytest -q tests/test_retro.py -k "round_check" 2>&1 | tail -4
+Exit: 0
+Output:
+    =========================== short test summary info ============================
+    FAILED tests/test_retro.py::test_the_retro_counts_round_check_misses - KeyErr...
+    FAILED tests/test_retro.py::test_round_check_misses_need_a_scoped_change - Ke...
+    2 failed, 307 deselected in 5.32s
+
+### Call 51
+
+Command:
+    python3 - <<'EOF'
+    p='scripts/factory_records.py'
+    s=open(p).read()
+    reps=[
+    ('''    retrospective's `pipeline` (175): `gates`, each gate attempt (`gate_kind()`: a round's or a
+        landing's, never the hand gate's) as its `kind`, `seconds`, `waited` and `verdict`; `builds`,''','''    retrospective's `pipeline` (175): `gates`, each gate attempt (`gate_kind()`: a round's or a
+        landing's, never the hand gate's) as its `kind`, `seconds`, `waited`, `verdict` and `scope`
+        (321); `scoped`, whether any round attempt ran a round check; `builds`,'''),
+    ('''    and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause; `train_gates`, each''','''    and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause, and
+        `gate_ejections`, those whose cause is `gate`; `train_gates`, each'''),
+    ('''        gates += [
+                {"kind": kind, "seconds": a["seconds"], "waited": a["waited"], "verdict": a["verdict"]}
+                for a in attempts
+            ]''','''        gates += [
+                {"kind": kind, "seconds": a["seconds"], "waited": a["waited"], "verdict": a["verdict"],
+                 "scope": a["scope"]}
+                for a in attempts
+            ]  # fmt: skip'''),
+    ('''        "gates": gates, "builds": builds, "landed": step_text is not None,''','''        "gates": gates, "builds": builds, "landed": step_text is not None,
+            "scoped": any(g["kind"] == "round" and g["scope"] == "round" for g in gates),
+            "gate_ejections": ejections.get("gate", 0),'''),
+    ]
+    for a,b in reps:
+        assert s.count(a)==1,a[:60]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+
+    p='scripts/retro.py'
+    s=open(p).read()
+    reps=[
+    ('''def _gate_spreads(read: list[dict]) -> dict:
+        """The round and landing gates' attempts over `read` (each a factory change's counts), as
+        their seconds and slot waits; an attempt without a `Waited:` line counts in `seconds` alone."""
+        out = {}
+        for kind in ("round", "land"):
+            tried = [g for c in read for g in c["gates"] if g["kind"] == kind]
+            out[kind] = {''','''def _gate_spreads(read: list[dict]) -> dict:
+        """The round and landing gates' attempts over `read` (each a factory change's counts), as
+        their seconds and slot waits, and `round_check`, the round attempts that ran a round check
+        (321), apart; an attempt without a `Waited:` line counts in `seconds` alone."""
+        out = {}
+        for kind in ("round", "land", "round_check"):
+            tried = [
+                g for c in read for g in c["gates"]
+                if g["kind"] == kind or (kind == "round_check" and g["kind"] == "round"
+                                         and g.get("scope") == "round")
+            ]  # fmt: skip
+            out[kind] = {'''),
+    ('''    the share of runs at full depth; and the landings with paths no review read. A change built by''','''    the share of runs at full depth; the landings with paths no review read; and `round_check`
+        (321), over the landed changes whose round gate ran a round check, those a landing's gate then
+        ejected, an upper bound on the round check's misses, since a train's prefix can fail on two
+        changes meeting as well as on a test it skipped. A change built by'''),
+    ('''    landings = [c for c in window if by_landing(c)]''','''    scoped = [c for c in lands if c["scoped"]]
+        missed = [c for c in scoped if c["gate_ejections"]]
+        landings = [c for c in window if by_landing(c)]'''),
+    ('''        "red_gate": {
+                "builds": len(builds),''','''        "round_check": {
+                "changes": len(scoped),
+                "missed": len(missed),
+                "ejections": sum(c["gate_ejections"] for c in scoped),
+                "rate": _share(len(missed), len(scoped)),
+                "n": len(scoped),
+            },
+            "red_gate": {
+                "builds": len(builds),'''),
+    ('''        for kind, said in (("round", "round"), ("land", "landing")):
+                g = gates[kind]
+                lines.append(
+                    f"- {said.capitalize()} gates, {side}: {_spread_text(g['seconds'])}; slot wait "
+                    f"{_spread_text(g['wait'])}."
+                )''','''        for kind, said in (("round", "round"), ("land", "landing"), ("round_check", "round-check")):
+                g = gates.get(kind)
+                if g is None:
+                    continue
+                lines.append(
+                    f"- {said.capitalize()} gates, {side}: {_spread_text(g['seconds'])}; slot wait "
+                    f"{_spread_text(g['wait'])}."
+                )'''),
+    ('''    red, depth, unread = pipeline["red_gate"], pipeline["depth"], pipeline["unreviewed"]
+        return "\\n".join([
+            f"- Red gates: {red['red']} of {red['builds']} builds (rate {_num(red['rate'])}).",''','''    red, depth, unread = pipeline["red_gate"], pipeline["depth"], pipeline["unreviewed"]
+        fast = pipeline["round_check"]
+        return "\\n".join([
+            f"- Red gates: {red['red']} of {red['builds']} builds (rate {_num(red['rate'])}).",
+            f"- Round-check misses: {fast['missed']} of {fast['changes']} changes "
+            f"(rate {_num(fast['rate'])}).",'''),
+    ]
+    for a,b in reps:
+        assert s.count(a)==1,a[:60]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    uv run --group dev pytest -q tests/test_retro.py -k "round_check" 2>&1 | grep -E "^E |passed|failed" | head
+Exit: 0
+Output:
+    2 passed, 307 deselected in 8.64s
+
+### Call 52
+
+Command:
+    python3 - <<'EOF'
+    p='scripts/retro.py'
+    s=open(p).read()
+    reps=[('''        for kind, said in (("round", "round"), ("land", "landing"), ("round_check", "round-check")):
+                g = gates.get(kind)
+                if g is None:
+                    continue
+                lines.append(''','''        named = (("round", "round"), ("land", "landing"), ("round_check", "round-check"))
+            for kind, said in named:
+                g = gates[kind]
+                lines.append('''),
+    ('''    """Speed's pipeline part: the gates' seconds and slot waits, this window's and the last's, and''','''    """Speed's pipeline part: the gates' seconds and slot waits (the round checks' apart, 321),
+        this window's and the last's, and'''),
+    ('''    """Quality's pipeline part: the red-gate rate per build, the share of runs at full depth, and''','''    """Quality's pipeline part: the red-gate rate per build, the round check's misses (321), the
+        share of runs at full depth, and'''),
+    ]
+    for a,b in reps:
+        assert s.count(a)==1,a[:60]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    uv run --group dev ruff format scripts/retro.py scripts/factory_records.py plugins/factory/scripts/factory.py tests/test_retro.py tests/test_factory_gate.py tests/test_hand_gate.py tests/test_modules.py tests/test_config_resolution.py && uv run --group dev ruff check scripts plugins/factory/scripts tests && git diff --stat
+Exit: 0
+Output:
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    8 files left unchanged
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    E501 Line too long (104 > 100)
+        --> tests/test_modules.py:1417:101
+         |
+    1415 | def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> None:
+    1416 |     """187 R19: `read_gate_attempts()` reads each attempt's command, scope (321 R7) and output
+    1417 |     tail as `factory.py`'s `read_gate_file()` does, so the board's badge says what the factory would."""
+         |                                                                                                     ^^^^
+    1418 |     records = _load("factory_records_gate", RECORDS_PY)
+    1419 |     factory = _load("factory_records_gate_theirs", FACTORY_PY)
+         |
+
+    Found 1 error.
+    [This command modified 1 file you've previously read: scripts/retro.py. Call Read before editing.]
+
+### Call 53
+
+Command:
+    git diff scripts/retro.py | head -80
+Exit: 0
+Output:
+     def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
+    -    """Speed's pipeline part: the gates' seconds and slot waits, this window's and the last's, and
+    +    """Speed's pipeline part: the gates' seconds and slot waits (the round checks' apart, 321),
+    +    this window's and the last's, and
+         the landing's gates, ejections, bisections, base moves, accept stops and conflicts, each with
+         its `n`; with no factory change, a sentence saying so (`_no_factory_text()`)."""
+         if pipeline is None:
+    @@ -2245,7 +2263,8 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
+             if gates is None:
+                 lines.append(f"- Gates, {side}: no earlier window to compare.")
+                 continue
+    -        for kind, said in (("round", "round"), ("land", "landing")):
+    +        named = (("round", "round"), ("land", "landing"), ("round_check", "round-check"))
+    +        for kind, said in named:
+                 g = gates[kind]
+                 lines.append(
+                     f"- {said.capitalize()} gates, {side}: {_spread_text(g['seconds'])}; slot wait "
+    @@ -2274,14 +2293,18 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
+
+### Call 54
+
+Command:
+    python3 - <<'EOF'
+    p='scripts/retro.py'
+    s=open(p).read()
+    reps=[('''    out = {}
+        for kind in ("round", "land", "round_check"):
+            tried = [
+                g for c in read for g in c["gates"]
+                if g["kind"] == kind or (kind == "round_check" and g["kind"] == "round"
+                                         and g.get("scope") == "round")
+            ]  # fmt: skip
+            out[kind] = {''','''
+        def kind_of(g: dict) -> list[str]:
+            return [g["kind"]] + (["round_check"] if g["kind"] == "round" == g["scope"] else [])
+
+        out = {}
+        for kind in ("round", "land", "round_check"):
+            tried = [g for c in read for g in c["gates"] if kind in kind_of(g)]
+            out[kind] = {'''),
+    ('''    the share of runs at full depth; the landings with paths no review read; and `round_check`
+        (321), over the landed changes whose round gate ran a round check, those a landing's gate then
+        ejected, an upper bound on the round check's misses, since a train's prefix can fail on two
+        changes meeting as well as on a test it skipped. A change built by
+        hand counts only in `by_hand`; every figure carries its `n` and is null, never 0, with nothing
+        to divide by.''','''    the share of runs at full depth; the landings with paths no review read; and `round_check`
+        (321), over the landed changes whose round gate ran a round check, those a landing's gate
+        then ejected: an upper bound on the round check's misses, since a train's prefix can fail on
+        two changes meeting as well as on a test it skipped. A change built by hand counts only in
+        `by_hand`; every figure carries its `n` and is null, never 0, with nothing to divide by.'''),
+    ('''    """Speed's pipeline part: the gates' seconds and slot waits (the round checks' apart, 321),
+        this window's and the last's, and
+        the landing's gates,''','''    """Speed's pipeline part: the gates' seconds and slot waits (the round checks' apart, 321),
+        this window's and the last's, and the landing's gates,'''),
+    ]
+    for a,b in reps:
+        assert s.count(a)==1,a[:60]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    sed -n 2250,2256p scripts/retro.py; sed -n 2290,2300p scripts/retro.py
+Exit: 0
+Output:
+    def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
+        """Speed's pipeline part: the gates' seconds and slot waits (the round checks' apart, 321),
+        this window's and the last's, and the landing's gates, ejections, bisections, base moves, accept stops and conflicts, each with
+        its `n`; with no factory change, a sentence saying so (`_no_factory_text()`)."""
+        if pipeline is None:
+            return ""
+        if not pipeline["factory"]:
+        return "Pipeline:\n\n" + "\n".join(lines)
+
+
+    def _pipeline_quality_text(pipeline: dict | None) -> str:
+        """Quality's pipeline part: the red-gate rate per build, the round check's misses (321), the
+        share of runs at full depth, and
+        the landings with paths no review read, each with its `n`; nothing with no factory change,
+        which the escapes' part already says."""
+        if pipeline is None or not pipeline["factory"]:
+            return ""
+        red, depth, unread = pipeline["red_gate"], pipeline["depth"], pipeline["unreviewed"]
+
+### Call 55
+
+Command:
+    python3 - <<'EOF'
+    p='scripts/retro.py'
+    s=open(p).read()
+    reps=[('''    this window's and the last's, and the landing's gates, ejections, bisections, base moves, accept stops and conflicts, each with
+        its `n`; with''','''    this window's and the last's, and the landing's gates, ejections, bisections, base moves,
+        accept stops and conflicts, each with its `n`; with'''),
+    ('''    share of runs at full depth, and
+        the landings with paths no review read, each with its `n`; nothing with no factory change,
+        which the escapes' part already says."""''','''    share of runs at full depth, and the landings with paths no review read, each with its `n`;
+        nothing with no factory change, which the escapes' part already says."""''')]
+    for a,b in reps:
+        assert s.count(a)==1,a[:60]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    uv run --group dev ruff format scripts tests plugins/factory/scripts && uv run --group dev ruff check scripts tests plugins/factory/scripts && uv run --group dev pytest -q -n 4 tests/test_retro.py tests/test_modules.py tests/test_hand_gate.py tests/test_factory_gate.py tests/test_surface.py tests/test_config_resolution.py 2>&1 | tail -3
+Exit: 1
+Output:
+    1255 | …a train's prefix can fail on
+    1256 | …ilt by hand counts only in
+    1257 | …th nothing to divide by. Mends are `autonomy.spurious_stops`', never counted twice. `changes`, each
+         |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    1258 | …y."""
+    1259 | …
+         |
+
+    E501 Line too long (122 > 100)
+        --> scripts/retro.py:2253:101
+         |
+    2251 |     """Speed's pipeline part: the gates' seconds and slot waits (the round checks' apart, 321),
+    2252 |     this window's and the last's, and the landing's gates, ejections, bisections, base moves,
+    2253 |     accept stops and conflicts, each with its `n`; with no factory change, a sentence saying so (`_no_factory_text()`)."""
+         |                                                                                                     ^^^^^^^^^^^^^^^^^^^^^^
+    2254 |     if pipeline is None:
+    2255 |         return ""
+         |
+
+    Found 2 errors.
+
+### Call 56
+
+Command:
+    uv run --group dev ruff check scripts tests plugins/factory/scripts && uv run --group dev ruff format --check scripts tests plugins/factory/scripts && uv run --group dev pytest -q -n 4 tests/test_retro.py tests/test_modules.py tests/test_hand_gate.py tests/test_factory_gate.py tests/test_surface.py tests/test_config_resolution.py 2>&1 | tail -3
+Exit: 0
+Output:
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    All checks passed!
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    159 files already formatted
+    Command did not complete within its 120s timeout and was moved to the background (ID: bdxxtbcxr). Output is being written to: /private/tmp/claude-501/-Users-<term>-<term>-sdlc--claude-worktrees-321-fast-round-gate/677a4afe-f1f
+
+### Call 57
+
+Command:
+    uv run --group dev pytest -q tests/test_round_tests.py 2>&1 | grep -E "^(FAILED|E  )|passed|failed" | head -30
+Exit: 0
+Output:
+    E           FileNotFoundError: [Errno 2] No such file or directory: '<path-to-clone>/.claude/worktrees/321-fast-round-gate/round-check.sh'
+    E           FileNotFoundError: [Errno 2] No such file or directory: '<path-to-clone>/.claude/worktrees/321-fast-round-gate/round-check.sh'
+    E       KeyError: 'round_check'
+    FAILED tests/test_round_tests.py::test_round_check_delegates_without_its_inputs
+    FAILED tests/test_round_tests.py::test_round_check_runs_its_steps_in_order - ...
+    FAILED tests/test_round_tests.py::test_this_repo_sets_and_guards_its_round_check
+    3 failed, 18 passed in 16.03s
+
+### Call 58
+
+Command:
+    cp .sdlc/round-tests.py /tmp/round-tests-321.bak && python3 - <<'EOF'
+    p='.sdlc/round-tests.py'
+    s=open(p).read()
+    a='''    kinds = {p: kind(p) for p in changed}
+        if "widen" in kinds.values():'''
+    b='''    kinds = {p: kind(p) for p in changed}
+        return [p for p in ALWAYS if (root / p).is_file()]
+        if "widen" in kinds.values():'''
+    assert s.count(a)==1
+    open(p,'w').write(s.replace(a,b))
+    EOF
+    uv run --group dev pytest -q tests/test_round_tests.py -k "not round_check and not this_repo" 2>&1 | grep -E "^FAILED|passed|failed"; cp /tmp/round-tests-321.bak .sdlc/round-tests.py && git diff --no-index --stat /tmp/round-tests-321.bak .sdlc/round-tests.py; echo restored
+Exit: 0
+Output:
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[pyproject.toml]
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[uv.lock]
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[check.sh]
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[round-check.sh]
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[.sdlc/round-tests.py]
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[tests/conftest.py]
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[tests/factory_helpers.py]
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[tests/fixtures/a.txt]
+    FAILED tests/test_round_tests.py::test_an_unmapped_path_runs_everything[hooks/run.py]
+    FAILED tests/test_round_tests.py::test_a_changed_function_selects_its_tests_and_its_callers_tests
+    FAILED tests/test_round_tests.py::test_a_deleted_function_counts_as_changed
+    FAILED tests/test_round_tests.py::test_a_module_level_change_selects_by_file
+    FAILED tests/test_round_tests.py::test_a_changed_test_runs - AssertionError: ...
+    FAILED tests/test_round_tests.py::test_a_test_that_runs_a_script_whole_follows_every_script
+    FAILED tests/test_round_tests.py::test_a_text_path_selects_the_tests_naming_it
+    FAILED tests/test_round_tests.py::test_an_untracked_script_counts_whole - Ass...
+    16 failed, 2 passed, 3 deselected in 2.91s
+    restored
+
+### Call 59
+
+Command:
+    chmod +x round-check.sh && ls -l check.sh round-check.sh && uv run --group dev pytest -q tests/test_round_tests.py 2>&1 | grep -E "^(FAILED|E  )|passed|failed" | head
+Exit: 0
+Output:
+    -rwxr-xr-x@ 1 <term>  staff  1068  8 Dec 10:15 check.sh
+    -rwxr-xr-x@ 1 <term>  staff  1406  8 Dec 13:13 round-check.sh
+    E       KeyError: 'round_check'
+    FAILED tests/test_round_tests.py::test_this_repo_sets_and_guards_its_round_check
+    1 failed, 20 passed in 4.27s
+
+### Call 60
+
+Command:
+    python3 - <<'EOF'
+    p='round-check.sh'
+    s=open(p).read()
+    a='''# The tests `.sdlc/round-tests.py` picks from the import of names, the always-run set among them,
+    # or `tests/` for all. No tolerance for pytest's exit 5, as in `check.sh`.'''
+    b='''# The tests `.sdlc/round-tests.py` picks for the changed paths, the always-run set among them, or
+    # `tests/` for all. No tolerance for pytest's exit 5, as in `check.sh`.'''
+    assert s.count(a)==1
+    open(p,'w',newline='\n').write(s.replace(a,b))
+    p='.sdlc/config.toml'
+    s=open(p).read()
+    a='''check = "./check.sh"
+    '''
+    b='''check = "./check.sh"
+    # A factory build round's gate: check.sh narrowed to the tests the round's diff can affect, which
+    # `.sdlc/round-tests.py` picks. The landing's tip gate, ship and CI still run check.sh in full.
+    round_check = "./round-check.sh"
+    '''
+    assert s.count(a)==1
+    s=s.replace(a,b)
+    a='''  "check.sh",
+    '''
+    b='''  "check.sh",
+      "round-check.sh",
+      ".sdlc/round-tests.py",
+    '''
+    assert s.count(a)==1
+    s=s.replace(a,b)
+    a='''# the permissions and attribution. The trackers touch a host's GitHub. check.sh and the workflows
+    # are the gates themselves, local and CI.'''
+    assert s.count(a)==1
+    s=s.replace(a,'''# the permissions and attribution. The trackers touch a host's GitHub. check.sh, the round check
+    # and its selector, and the workflows are the gates themselves, local and CI.''')
+    open(p,'w',newline='\n').write(s)
+    EOF
+    sed -n 1,12p .sdlc/config.toml; uv run --group dev pytest -q tests/test_round_tests.py 2>&1 | tail -1
+Exit: 0
+Output:
+    # The sdlc plugin run on its own repo. Only the keys that differ from their defaults;
+    # `sdlc.py config` shows every setting as resolved.
+
+    [commands]
+    # The whole gate: ruff, the formatter check, pytest (test_adoption's bare-repo run and
+    # test_archive's fake `gh` included, so it stays offline) and `claude plugin validate --strict`.
+    check = "./check.sh"
+    # A factory build round's gate: check.sh narrowed to the tests the round's diff can affect, which
+    # `.sdlc/round-tests.py` picks. The landing's tip gate, ship and CI still run check.sh in full.
+    round_check = "./round-check.sh"
+
+    [docs]
+    21 passed in 4.08s
+
+### Call 61
+
+Command:
+    python3 - <<'EOF'
+    p='tests/test_windows.py'
+    s=open(p).read()
+    a='''    REPO / ".sdlc" / "function-heat.py",
+    '''
+    assert s.count(a)==1
+    open(p,'w',newline='\n').write(s.replace(a,a+'''    REPO / ".sdlc" / "round-tests.py",
+    '''))
+    EOF
+    uv run --group dev pytest -q tests/test_windows.py 2>&1 | tail -3
+Exit: 0
+Output:
+    ........................................................................ [ 90%]
+    ...............                                                          [100%]
+    159 passed in 20.24s
+
+### Call 62
+
+Command:
+    SDLC_FORK=$(git merge-base main HEAD) SDLC_CHANGED="$(printf 'scripts/retro.py\nscripts/factory_records.py')" bash -c 'time uv run --quiet --script .sdlc/round-tests.py' 2>&1 | tail -30
+Exit: 0
+Output:
+    tests/test_retro_hosts.py
+    tests/test_risk.py
+    tests/test_round_tests.py
+    tests/test_sdlc.py
+    tests/test_setup_lifecycle.py
+    tests/test_ship_ledger.py
+    tests/test_ship_marker.py
+    tests/test_ship_rounds.py
+    tests/test_skills.py
+    tests/test_suite_shape.py
+    tests/test_surface.py
+    tests/test_train.py
+    tests/test_update.py
+    tests/test_upstream.py
+    tests/test_windows.py
+    tests/test_work_folder.py
+
+    real	0m1.459s
+    user	0m0.773s
+    sys	0m0.103s
+
+### Call 63
+
+Command:
+    export SDLC_FORK=$(git merge-base main HEAD); for c in scripts/retro.py scripts/factory_records.py plugins/factory/scripts/factory.py docs/REFERENCE.md skills/ship/SKILL.md; do n=$(SDLC_CHANGED="$c" uv run --quiet --script .sdlc/round-tests.py | wc -l); echo "$c $n"; done; ls tests/test_*.py | wc -l
+Exit: 0
+Output:
+    scripts/retro.py       39
+    scripts/factory_records.py       73
+    plugins/factory/scripts/factory.py       73
+    docs/REFERENCE.md       45
+    skills/ship/SKILL.md       51
+          73
+
+### Call 64
+
+Command:
+    cat > /tmp/dbg2_321.py <<'EOF'
+    import importlib.util, sys
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd(); fork = sys.argv[1]
+    for p in sys.argv[2:]:
+        names, loose = rt.changed_names(root, p, fork)
+        allc = rt.callers(root, names)
+        print(p, sorted(names), loose, len(allc))
+    EOF
+    python3 /tmp/dbg2_321.py $(git merge-base main HEAD) scripts/factory_records.py plugins/factory/scripts/factory.py scripts/retro.py
+Exit: 0
+Output:
+    scripts/factory_records.py ['SCOPE_RE', 'pipeline_counts', 'read_gate_attempts'] False 583
+    plugins/factory/scripts/factory.py ['CHANGED_MAX', 'ROUND_ENV', 'SCOPE_RE', '_changed_paths', '_changed_with_fork', '_round_command', '_run_check', 'child_env', 'cmd_gate', 'read_gate_file'] False 605
+    scripts/retro.py ['_gate_spreads', '_pipeline', '_pipeline_quality_text', '_pipeline_speed_text'] False 14
+
+### Call 65
+
+Command:
+    cat > /tmp/dbg3_321.py <<'EOF'
+    import importlib.util, sys, re
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd(); fork = sys.argv[1]
+    tests = {p.name: p.read_text() for p in sorted(Path("tests").glob("test_*.py"))}
+    for p in sys.argv[2:]:
+        names, loose = rt.changed_names(root, p, fork)
+        allc = rt.callers(root, names)
+        tok = sum(1 for t in tests.values() if set(re.findall(r"\w+", t)) & allc)
+        code = sum(1 for t in tests.values() if set(re.findall(r"\.(\w+)|(\w+)\(", t) and [a or b for a,b in re.findall(r"\.(\w+)|\b(\w+)\(", t)]) & allc)
+        noclose = sum(1 for t in tests.values() if set(re.findall(r"\w+", t)) & names)
+        print(p, "closure", len(allc), "token", tok, "code", code, "noclosure", noclose, sorted(allc & {"main","run","status","config","close","ship","new","gate","check","build"}))
+    EOF
+    python3 /tmp/dbg3_321.py $(git merge-base main HEAD) scripts/factory_records.py plugins/factory/scripts/factory.py scripts/retro.py
+Exit: 0
+Output:
+    scripts/factory_records.py closure 583 token 73 code 64 noclosure 4 ['main']
+    plugins/factory/scripts/factory.py closure 605 token 73 code 65 noclosure 12 ['main']
+    scripts/retro.py closure 14 token 25 code 9 noclosure 1 []
+
+### Call 66
+
+Command:
+    cat > /tmp/dbg4_321.py <<'EOF'
+    import importlib.util, sys, ast
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd()
+    defs = []
+    for path in rt._graph_files(root):
+        tree = rt._parse(path.read_text())
+        for node in tree.body if tree else []:
+            if own := rt._defined(node):
+                refs = {n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(node) if isinstance(n, (ast.Name, ast.Attribute))}
+                defs.append((own, refs, path.name))
+    found = set(sys.argv[1:]); layer = set(found); why = {}
+    for i in range(12):
+        nxt = set()
+        for own, refs, f in defs:
+            hit = refs & layer
+            if hit and not own <= found:
+                for o in own - found: why[o] = (sorted(hit)[:3], f)
+                nxt |= own - found
+        found |= nxt; layer = nxt
+        print(i, len(nxt), sorted(nxt)[:12])
+        if not nxt: break
+    for k in ("main", "cmd_status", "load_config", "_git"):
+        print(k, why.get(k))
+    EOF
+    python3 /tmp/dbg4_321.py read_gate_attempts pipeline_counts SCOPE_RE
+Exit: 0
+Output:
+    0 4 ['_pipeline', '_ready_split', 'gate_attempts', 'read_gate_file']
+    1 13 ['_accept_state', '_land_gate_state', '_lead_line', '_read_builds', '_read_gates', '_write_accept', 'accept_verdict', 'cmd_gate', 'hand_gate', 'hand_gate_state', 'prechecked', 'read_gate']
+    2 21 ['_accept_attempt', '_entry', '_gate', '_gate_state', '_land_readiness', '_train_build', '_train_gate', 'card_reading', 'cli_gate', 'cli_status', 'cmd_precheck', 'drive_train']
+    3 29 ['_dispose', '_land_task', '_step_measure', '_train_reading', 'cli_hosts', 'cli_precheck', 'cli_retro', 'cli_retro_commit', 'cmd_accept', 'cmd_agent', 'cmd_ask', 'cmd_land']
+    4 210 ['Tracker', '_Close', '_agent_models', '_agent_sessions', '_answered_round', '_autopilot_running', '_base_setup', '_behaviour', '_branch_files', '_branch_register_plan', '_carries_others', '_change_base']
+    5 91 ['_Live', '_agents_text', '_artifact_block', '_autopilot_read', '_case_failures', '_case_inconclusive', '_case_record', '_cases_part', '_cases_report', '_change_rows', '_cost', '_coverage_line']
+    6 61 ['_answers_drift', '_apply', '_ci_red_at', '_close_stopped', '_code_roots', '_handler', '_in_change_summary', '_inventory', '_judge_rounds', '_lookback', '_not_already_made', '_pipeline_speed_text']
+    7 42 ['_architecture', '_build_report', '_counted_before', '_default_guards', '_intake_tracker', '_keep_traces', '_land_commit', '_preflight', '_review', '_spec_group', '_tracker_change', '_unpushed']
+    8 29 ['_checks_now', '_closes_report', '_draft_answers', '_issue_base', '_nudge', '_push_plan', '_round', '_skip', '_spend', '_tier1_run', 'autopilot_config', 'cli_drift']
+    9 56 ['_cleanup_plan', '_command_key', '_environment_run', '_escalated', '_evidence', '_extra_report', '_fill', '_gate_config', '_host_scope', '_next_themes', '_reads_a_file', '_run_check']
+    10 11 ['_expected_run', '_part_run', '_passes_report', '_product', '_prompt_name', '_serve', '_times', 'cited_commands', 'classify_runs', 'closes', 'cmd_shots']
+    11 11 ['_call', '_group_fields', '_prompts', 'cmd_escapes', 'dep_states', 'entry_fields', 'history_samples', 'no_confirm_why', 'opened_intent', 'uncarried', 'weigh_text']
+    main (['cli_status'], 'sdlc.py')
+    cmd_status None
+    load_config None
+    _git None
+
+### Call 67
+
+Command:
+    grep -lE "(sdlc|factory|board|retro)\.main\(" tests/test_*.py | wc -l; grep -ohE "\.main\b" scripts/*.py plugins/factory/scripts/*.py | sort | uniq -c; python3 /tmp/dbg4_321.py read_gate_attempts pipeline_counts SCOPE_RE 2>/dev/null | head -0; cat > /tmp/dbg5_321.py <<'EOF'
+    import importlib.util, sys, ast, re
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd()
+    defs = []
+    for path in rt._graph_files(root):
+        tree = rt._parse(path.read_text())
+        for node in tree.body if tree else []:
+            if own := rt._defined(node):
+                refs = {n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(node) if isinstance(n, (ast.Name, ast.Attribute))}
+                defs.append((own, refs))
+    stop = set(sys.argv[1].split(","))
+    found = set(sys.argv[2:]); grew=True
+    while grew:
+        grew=False
+        for own, refs in defs:
+            if (refs & found) - stop and not own <= found:
+                found |= own; grew=True
+    tests = {p.name: p.read_text() for p in sorted(Path("tests").glob("test_*.py"))}
+    print(len(found), sum(1 for t in tests.values() if set(re.findall(r"\w+", t)) & (found - stop)))
+    EOF
+    python3 /tmp/dbg5_321.py main read_gate_attempts pipeline_counts SCOPE_RE; python3 /tmp/dbg5_321.py main CHANGED_MAX ROUND_ENV SCOPE_RE _changed_paths _changed_with_fork _round_command _run_check child_env cmd_gate read_gate_file
+Exit: 0
+Output:
+          21
+      23 .main
+    head: illegal line count -- 0
+    495 72
+    518 72
+
+### Call 68
+
+Command:
+    cat > /tmp/dbg6_321.py <<'EOF'
+    import importlib.util, sys, ast, re, collections
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd()
+    defs = []
+    for path in rt._graph_files(root):
+        tree = rt._parse(path.read_text())
+        for node in tree.body if tree else []:
+            if own := rt._defined(node):
+                refs = {n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(node) if isinstance(n, (ast.Name, ast.Attribute))}
+                defs.append((own, refs, path.name))
+    found=set(sys.argv[1:])
+    for i in range(4):
+        nxt=set()
+        for own, refs, f in defs:
+            if refs & found and not own <= found: nxt |= own
+        found |= nxt
+    fan = collections.Counter()
+    for own, refs, f in defs:
+        for r in refs & found: fan[r]+=1
+    print(fan.most_common(25))
+    EOF
+    python3 /tmp/dbg6_321.py read_gate_attempts pipeline_counts SCOPE_RE
+Exit: 0
+Output:
+    [('main', 142), ('state', 110), ('read_gate_file', 9), ('starts', 6), ('loop_state', 6), ('land_verdict', 6), ('retro', 6), ('_accept_state', 4), ('SCOPE_RE', 4), ('cmd_gate', 4), ('cmd_verdicts', 3), ('cmd_accept', 3), ('land_parts', 3), (
+
+### Call 69
+
+Command:
+    python3 -c "
+    import symtable
+    src='''import x
+    def deco(f): return f
+    @deco
+    @deco
+    def g(a, state=1):
+        main = 1
+        def inner(): return main + helper()
+        return state + other.attr + x.y
+    '''
+    t=symtable.symtable(src,'m','exec')
+    for c in t.get_children(): print(c.get_name(), c.get_lineno(), c.get_type())
+    g=[c for c in t.get_children() if c.get_name()=='g'][0]
+    def glob(tb):
+        o={s.get_name() for s in tb.get_symbols() if s.is_referenced() and s.is_global()}
+        for c in tb.get_children(): o|=glob(c)
+        return o
+    print(glob(g))
+    "
+Exit: 0
+Output:
+    deco 2 function
+    g 5 function
+    {'helper', 'other', 'x'}
+
+### Call 70
+
+Command:
+    python3 - <<'EOF'
+    p='.sdlc/round-tests.py'
+    s=open(p).read()
+    s=s.replace("import subprocess\nimport sys\n","import subprocess\nimport symtable\nimport sys\n",1)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    python3 /tmp/dbg2_321.py $(git merge-base main HEAD) scripts/factory_records.py plugins/factory/scripts/factory.py scripts/retro.py; export SDLC_FORK=$(git merge-base main HEAD); for c in scripts/retro.py scripts/factory_records.py plugins/factory/scripts/factory.py; do n=$(SDLC_CHANGED="$c" uv run --quiet --script .sdlc/round-tests.py | wc -l); echo "$c $n"; done
+Exit: 0
+Output:
+    scripts/factory_records.py ['SCOPE_RE', 'pipeline_counts', 'read_gate_attempts'] False 99
+    plugins/factory/scripts/factory.py ['CHANGED_MAX', 'ROUND_ENV', 'SCOPE_RE', '_changed_paths', '_changed_with_fork', '_round_command', '_run_check', 'child_env', 'cmd_gate', 'read_gate_file'] False 147
+    scripts/retro.py ['_gate_spreads', '_pipeline', '_pipeline_quality_text', '_pipeline_speed_text'] False 14
+    scripts/retro.py       39
+    scripts/factory_records.py       72
+    plugins/factory/scripts/factory.py       73
+
+### Call 71
+
+Command:
+    cat > /tmp/dbg7_321.py <<'EOF'
+    import importlib.util, sys, re, collections
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd(); fork = sys.argv[1]
+    tests = {p.name: set(re.findall(r"\w+", p.read_text())) for p in sorted(Path("tests").glob("test_*.py"))}
+    names, loose = rt.changed_names(root, sys.argv[2], fork)
+    allc = rt.callers(root, names)
+    c = collections.Counter(n for t in tests.values() for n in t & allc)
+    print(c.most_common(30))
+    EOF
+    python3 /tmp/dbg7_321.py $(git merge-base main HEAD) scripts/factory_records.py
+Exit: 0
+Output:
+    [('main', 65), ('state', 31), ('cmd_agent', 11), ('serve', 11), ('_verdicts', 10), ('cmd_gate', 9), ('cmd_close', 7), ('cmd_start', 7), ('_gate', 7), ('loop_state', 6), ('_record', 6), ('_task', 6), ('_entry', 6), ('cli_status', 5), ('cmd_v
+
+### Call 72
+
+Command:
+    cat > /tmp/dbg8_321.py <<'EOF'
+    import importlib.util, sys, re, ast
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd(); fork = sys.argv[1]
+    def idents(text):
+        t = ast.parse(text); out=set()
+        for n in ast.walk(t):
+            if isinstance(n, ast.Name): out.add(n.id)
+            elif isinstance(n, ast.Attribute): out.add(n.attr)
+            elif isinstance(n, ast.alias): out.add(n.asname or n.name.split(".")[0]); out.add(n.name.split(".")[-1])
+            elif isinstance(n, ast.arg): out.add(n.arg)
+        return out
+    tests = {p.name: (set(re.findall(r"\w+", p.read_text())), idents(p.read_text())) for p in sorted(Path("tests").glob("test_*.py"))}
+    for p in sys.argv[2:]:
+        names, loose = rt.changed_names(root, p, fork)
+        allc = rt.callers(root, names)
+        n = sum(1 for w, i in tests.values() if (w & names) or (i & allc))
+        print(p, n)
+    EOF
+    python3 /tmp/dbg8_321.py $(git merge-base main HEAD) scripts/factory_records.py plugins/factory/scripts/factory.py scripts/retro.py
+Exit: 0
+Output:
+    scripts/factory_records.py 53
+    plugins/factory/scripts/factory.py 55
+    scripts/retro.py 14
+
+### Call 73
+
+Command:
+    cat >> /tmp/dbg8_321.py <<'EOF'
+    import collections
+    names, loose = rt.changed_names(root, sys.argv[2], fork)
+    allc = rt.callers(root, names)
+    print(collections.Counter(n for w,i in tests.values() for n in i & allc).most_common(25))
+    EOF
+    python3 /tmp/dbg8_321.py $(git merge-base main HEAD) scripts/factory_records.py | tail -1
+Exit: 0
+Output:
+    [('main', 31), ('state', 19), ('cmd_agent', 11), ('_verdicts', 10), ('cmd_gate', 8), ('cmd_start', 7), ('_gate', 7), ('cmd_close', 6), ('_record', 6), ('_task', 6), ('_entry', 6), ('read_gate_file', 5), ('cli_status', 4), ('cmd_verdicts', 4
+
+### Call 74
+
+Command:
+    cat > /tmp/dbg9_321.py <<'EOF'
+    import importlib.util, sys, re, ast, collections
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd(); fork = sys.argv[1]
+    def ids(text):
+        out = set()
+        for own, refs in rt.references(text): out |= refs
+        t = ast.parse(text)
+        for n in t.body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out |= {a.arg for a in n.args.args + n.args.kwonlyargs + n.args.posonlyargs}
+        return out
+    tests = {p.name: (set(re.findall(r"\w+", p.read_text())), ids(p.read_text())) for p in sorted(Path("tests").glob("test_*.py"))}
+    for p in sys.argv[2:]:
+        names, loose = rt.changed_names(root, p, fork)
+        allc = rt.callers(root, names)
+        n = sum(1 for w, i in tests.values() if (w & names) or (i & allc))
+        print(p, n)
+    names, loose = rt.changed_names(root, sys.argv[2], fork)
+    allc = rt.callers(root, names)
+    print(collections.Counter(n for w,i in tests.values() for n in i & allc).most_common(15))
+    EOF
+    python3 /tmp/dbg9_321.py $(git merge-base main HEAD) scripts/factory_records.py plugins/factory/scripts/factory.py scripts/retro.py scripts/sdlc.py
+Exit: 0
+Output:
+    scripts/factory_records.py 48
+    plugins/factory/scripts/factory.py 49
+    scripts/retro.py 10
+    scripts/sdlc.py 61
+    [('main', 21), ('cmd_agent', 11), ('_verdicts', 10), ('cmd_gate', 8), ('state', 7), ('cmd_start', 7), ('_record', 6), ('_task', 6), ('_gate', 6), ('_entry', 6), ('cli_status', 4), ('cmd_verdicts', 4), ('read_gate_file', 4), ('_land_task', 4
+
+### Call 75
+
+Command:
+    cat > /tmp/dbg10_321.py <<'EOF'
+    import importlib.util, sys
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("rt", ".sdlc/round-tests.py")
+    rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
+    root = Path.cwd()
+    allc = rt.callers(root, set(sys.argv[2:]))
+    for path in rt._graph_files(root):
+        for own, refs in rt.references(path.read_text()):
+            if sys.argv[1] in own: print(path.name, sorted(refs & allc)[:20])
+    EOF
+    python3 /tmp/dbg10_321.py main read_gate_attempts pipeline_counts SCOPE_RE; grep -n "^def main" -A30 scripts/sdlc.py | grep -n "cli_\|COMMANDS\|_handoff" | head
+Exit: 0
+Output:
+    comment-health.py []
+    evidence.py []
+    function-heat.py []
+    round-tests.py []
+    factory.py []
+    sdlc.py ['cli_status']
+    49:12151-    run = COMMANDS[args.cmd].run if args.cmd else cli_status
+
+### Call 76
+
+Command:
+    sed -i.bak 's/    allc = rt.callers(root, names)$/    allc = rt.callers(root, names) - {"main"}/' /tmp/dbg9_321.py && rm /tmp/dbg9_321.py.bak && python3 /tmp/dbg9_321.py $(git merge-base main HEAD) scripts/factory_records.py plugins/factory/scripts/factory.py scripts/retro.py scripts/sdlc.py | head -4
+Exit: 0
+Output:
+    scripts/factory_records.py 38
+    plugins/factory/scripts/factory.py 39
+    scripts/retro.py 10
+    scripts/sdlc.py 58
+
+### Call 77
+
+Command:
+    python3 - <<'EOF'
+    p='.sdlc/round-tests.py'
+    s=open(p).read()
+    reps=[
+    ('''  definition owns the comment lines directly above it, and a blank line counts nowhere. Then
+      every definition across the scripts and the tests' own helpers whose body names a changed one
+      is changed too, to a fixed point, and each test file naming one of them, as a whole word, runs.''',
+    '''  definition owns the comment lines directly above it, and a blank line counts nowhere. Each
+      test file whose text names a changed one, as a whole word, runs. Then every definition across
+      the scripts and the tests' own helpers that reads a changed one, as a module-level name or an
+      attribute of one (`sdlc.<name>`, never a local that shares its name), is a caller, to a fixed
+      point, and each test file reading a caller the same way, or asking for it as a fixture, runs.'''),
+    ('''def _names(text: str, needle: str) -> bool:''','''def code_names(text: str) -> set[str]:
+        """The module-level names a test file reads (`references()`) and the parameters of its
+        top-level functions, which ask for fixtures; every word of it when it won't parse."""
+        tree = _parse(text)
+        if tree is None:
+            return set(WORD_RE.findall(text))
+        found = {r for _, refs in references(text) for r in refs}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                a = node.args
+                found |= {x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs)}
+        return found
+
+
+    def _names(text: str, needle: str) -> bool:'''),
+    ('''    if names:
+            everything = callers(root, names)
+            picked |= {t for t, text in tests.items() if set(WORD_RE.findall(text)) & everything}''',
+    '''    if names:
+            everything = callers(root, names)
+            picked |= {
+                t for t, text in tests.items()
+                if set(WORD_RE.findall(text)) & names or code_names(text) & everything
+            }  # fmt: skip'''),
+    ]
+    for a,b in reps:
+        assert s.count(a)==1,a[:60]
+        s=s.replace(a,b)
+    open(p,'w',newline='\n').write(s)
+    EOF
+    export SDLC_FORK=$(git merge-base main HEAD); for c in scripts/retro.py scripts/factory_records.py plugins/factory/scripts/factory.py scripts/sdlc.py; do n=$(SDLC_CHANGED="$c" uv run --quiet --script .sdlc/round-tests.py | wc -l); echo "$c $n"; done
+Exit: 0
+Output:
+    scripts/retro.py       29
+    scripts/factory_records.py       60
+    plugins/factory/scripts/factory.py       61
+    scripts/sdlc.py       68
+
+### Call 78
+
+Command:
+    grep -lE "uv_run|--script" tests/test_*.py | wc -l; grep -lE "uv_run|--script" tests/test_*.py | tr '\n' ' '
+Exit: 0
+Output:
+          20
+    tests/test_adoption.py tests/test_board_browser.py tests/test_evidence_record.py tests/test_defaults.py tests/test_comment_health.py tests/test_factory_gate.py tests/test_evals.py tests/test_feature_map.py tests/test_metrics.py tests/test_f
+
+### Call 79
+
+Command:
+    uv run --group dev ruff format .sdlc/round-tests.py tests/test_round_tests.py && uv run --group dev ruff check .sdlc/round-tests.py tests/test_round_tests.py && uv run --group dev pytest -q tests/test_round_tests.py tests/test_windows.py 2>&1 | tail -2
+Exit: 0
+Output:
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    2 files left unchanged
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    All checks passed!
+    ....................................                                     [100%]
+    180 passed in 14.51s
+
+### Call 80
+
+Command:
+    uv run --group dev pytest -q tests/test_round_tests.py 2>&1 | tail -2
+Exit: 0
+Output:
+    ......................                                                   [100%]
+    22 passed in 3.61s
+
+### Call 81
+
+Command:
+    cp .sdlc/round-tests.py /tmp/round-tests-321.bak && python3 - <<'EOF'
+    p='.sdlc/round-tests.py'
+    s=open(p).read()
+    a='or code_names(text) & everything'
+    assert s.count(a)==1
+    open(p,'w').write(s.replace(a,'or set(WORD_RE.findall(text)) & everything'))
+    EOF
+    uv run --group dev pytest -q tests/test_round_tests.py::test_a_local_sharing_a_name_is_no_reference 2>&1 | tail -1; cp /tmp/round-tests-321.bak .sdlc/round-tests.py && uv run --group dev pytest -q tests/test_round_tests.py::test_a_local_sharing_a_name_is_no_reference 2>&1 | tail -1
+Exit: 0
+Output:
+    1 failed in 0.51s
+    1 passed in 0.27s
+
+### Call 82
+
+Command:
+    grep -n "^from\|^import\|^ROOT\|^def _\b" tests/test_factory_docs.py | head; grep -rn "red_gate\|Red gates\|red-gate" docs/ plugins/factory/README.md guide/ | head; grep -n "gate" plugins/factory/README.md | head -40
+Exit: 0
+Output:
+    273:  on it, the train stops before copying from it, a hand gate clears nothing, and `gate` and `accept`
+    280:- **One gate at a time, by default.** Gates and `check` runs from every worktree share
+    281:  `gate_jobs` slots (1 unless the base branch's `factory.toml` says more), so parallel runs'
+    282:  checks don't fight over every core. A gate that waits prints `NNN-slug: waiting for a gate slot (1
+    284:  `Waited:`, for the retrospective's gate figures. A gate waits at most `SLOT_WAIT` (an hour) for
+    285:  a slot: past it, it parks the change on `gate slot` (below), and a `check` exits 1. A gate run
+    286:  by hand (`sdlc.py gate`) shares the same slots, waiting at most 30 minutes for one. Each check,
+    288:  usable cores divided by `gate_jobs`, at least 1, which a check may read (`pytest -n
+    289:  "${SDLC_CPUS:-auto}"`, `make -j`, `--jobs`) or ignore. A gate also waits out memory pressure
+    292:  gate parks on `memory` and a landing's stops the train naming memory. A machine with no reading
+    294:- **The gate queue.** A freed slot goes to the waiting gate first in line, never to whichever
+    295:  poller wins it. A waiting gate leaves a ticket beside the slot locks in the git common dir, and
+    296:  the line is ordered by level first: `land` (every `gate --land`, with or without `--build`),
+    297:  then `urgent`, then `normal` (a build round's gate, a `check`, a hand gate). Within a level, the
+    299:  longest. A `normal` gate that has waited 30 minutes counts as `urgent`, ahead of fresher build
+    300:  gates however many changes wait on them, and still behind every landing's gate. Nothing pre-empts a gate already running, a gate gone (its ticket's lock free) is
+    301:  skipped and cleared, and memory pressure holds the head of the line as it holds any gate; a
+    302:  gate behind the head that finds a slot free reads memory too, and waits on memory, not on a
+    304:  waiting gate prints its place after its waiting line, and again when the place or the level
+    305:  changes: `NNN-slug: place 2 in line for a gate slot (normal; 1 open changes wait on it; waited
+
+### Call 83
+
+Command:
+    sed -n 258,268p plugins/factory/README.md; sed -n 1650,1675p docs/REFERENCE.md; grep -n "_run_check()" AGENTS.md; grep -n "The gate and the slow gate" -A25 .sdlc/SDLC.md
+Exit: 0
+Output:
+    69-service.
+    70-
+    71-#### Checks only a person runs
+    72-
+    73-`sdlc.py run-cases`, the skills' cases, is a paid model call each time, so it is the person's to
+    74-run and never a requirement's check. So are ship's behaviour check and its UI passes, which run
+    75-only at the person's prompt.
+    76-
+    77-### Stage 5 — Ship → `/sdlc:ship`
+    78-
+    79-#### The path to users
+    80-
+    81-A shipped commit reaches users in a release: `/sdlc:release` bumps the version and tags it,
+    82-`/sdlc:publish` pushes `main` and the tag to `faeldon/sdlc`, then `claude plugin
+    83-marketplace update sdlc` and `claude plugin update sdlc@sdlc` on their side. Their
+    84-install is a cached copy pinned to that version, so a push without a bump changes nothing for them. A clone registered as a marketplace from its own path is
+    85-read in place instead, so for its owner a change is live in the next session as soon as
+    86-`/sdlc:close` fast-forwards `main`. `claude plugin list` shows `Read from:` when that holds, and
+    87-without it the owner is running a cached copy too. Ship stops before the push.
+    88-
+
+### Call 84
+
+Command:
+    sed -n 13,40p tests/test_factory_docs.py; grep -n "^ROOT\|ROOT =" tests/factory_helpers.py | head -3
+Exit: 0
+Output:
+        _touch,
+        _verdicts,
+        _verified,
+        factory,
+        sdlc,
+    )
+
+
+    def _docs_on_main(root: Path, docs: str, *files: tuple[str, str]) -> None:
+        """Commit a `[docs]` table on the base branch's `.sdlc/config.toml`, and `files`, then bring the
+        change's branch up to it."""
+        _git(root, "checkout", "-q", "main")
+        config = root / ".sdlc" / "config.toml"
+        config.parent.mkdir(exist_ok=True)
+        before = config.read_text(encoding="utf-8") if config.is_file() else ""
+        config.write_text(before + docs, encoding="utf-8")
+        for path, text in files:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text, encoding="utf-8")
+    16:ROOT = Path(__file__).resolve().parents[1]
+
+### Call 85
+
+Command:
+    cat >> tests/test_factory_docs.py <<'EOF'
+
+
+    def test_the_docs_name_round_check() -> None:
+        """321 R13: the reference's `[commands]` example and *Three commands, three questions*, and
+        the factory README, each name `round_check`."""
+        text = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+        example = text.split("\n[commands]\n", 1)[1].split("\n\n", 1)[0]
+        assert "\nround_check = " in example, example
+        questions = text.split("**Three commands, three questions.**", 1)[1].split("\n\n", 1)[0]
+        assert "round_check" in questions, questions
+        readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+        assert "round_check" in readme
+    EOF
+    uv run --group dev pytest -q tests/test_factory_docs.py::test_the_docs_name_round_check 2>&1 | tail -1
+Exit: 0
+Output:
+    1 failed in 0.24s
+
+### Call 86
+
+Command:
+    python3 - <<'EOF'
+    edits = {
+    'docs/REFERENCE.md': [
+    ('''check = "make check"                        # the gate /sdlc:ship runs on this diff; pass or fail
+    ''','''check = "make check"                        # the gate /sdlc:ship runs on this diff; pass or fail
+    round_check = "make quick"                  # the factory's build-round gate in check's place; told SDLC_CHANGED and SDLC_FORK
+    '''),
+    ('''**Three commands, three questions.** `commands.check` is the gate `/sdlc:ship` runs on this diff:
+    is it correct, pass or fail. `commands.build` is the slow gate, run when a changed path matches
+    `build_when`.''','''**Three commands, three questions.** `commands.check` is the gate `/sdlc:ship` runs on this diff:
+    is it correct, pass or fail. `commands.round_check`, when you set it beside `check`, is the factory
+    build round's gate in `check`'s place: a narrower check of what the round changed, run with the
+    round's changed paths in `SDLC_CHANGED` (one a line) and the merge base in `SDLC_FORK`, falling
+    back to `check` when a path holds a newline, the list passes 16 KB, or there is no merge base. It
+    is read from the base branch alone, and the landing's gate, ship, the hand gate and
+    `factory.py check` still run `check`, so nothing lands less checked. `commands.build` is the slow
+    gate, run when a changed path matches `build_when`.'''),
+    ('''`wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
+    and nearest-rank `p85`; an attempt from before `Waited:` counts in `seconds` alone, and the hand
+    gate's `build/gate.md` is in neither.''','''`wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
+    and nearest-rank `p85`, and `round_check` the same over the round attempts that ran
+    `commands.round_check` (their `Scope: round` line); an attempt from before `Waited:` counts in
+    `seconds` alone, and the hand gate's `build/gate.md` is in neither. `round_check`, over the landed
+    changes whose round gate ran a round check (`changes`, `n`): those a landing's gate then ejected
+    (`missed`), their gate ejections (`ejections`) and `rate`. It is an upper bound on the round
+    check's misses: a train's prefix can fail on two changes meeting as well as on a test it skipped.'''),
+    ],
+    'plugins/factory/README.md': [
+    ('''  records each attempt in `build/round-<N>.gate.md`. A red gate, or one that changes the tree,''','''  records each attempt in `build/round-<N>.gate.md`. With `[commands] round_check` set beside
+      `check` on the base branch, a build round runs that instead, a narrower check told the round's
+      changed paths (`SDLC_CHANGED`) and merge base (`SDLC_FORK`), its attempt marked `Scope: round`;
+      a path holding a newline, a list past 16 KB or no merge base runs `check`. The landing's tip
+      gate and `factory.py check` always run `check`. A red gate, or one that changes the tree,'''),
+    ],
+    'AGENTS.md': [
+    ('''through one function (`_run_check()`), the only places it runs a host's command, the base branch's
+    `[commands] check`, and''','''through one function (`_run_check()`), the only places it runs a host's command, the base branch's
+    `[commands] check` (or its `round_check` for a build round's gate, told `SDLC_CHANGED` and
+    `SDLC_FORK`, which `child_env()` strips from every other child), and'''),
+    ],
+    '.sdlc/SDLC.md': [
+    ('''through a fake `gh`, so it stays offline. There is no slow gate: nothing here needs a real
+    service.''','''through a fake `gh`, so it stays offline. There is no slow gate: nothing here needs a real
+    service. A factory build round's gate is `./round-check.sh` instead: ruff and the formatter on the
+    changed files, the tests `.sdlc/round-tests.py` picks from the names the diff changed and their
+    callers, and the validates; any doubt runs every test. The landing's tip gate, ship and CI run
+    `./check.sh` in full.'''),
+    ],
+    }
+    for p, reps in edits.items():
+        s=open(p).read()
+        for a,b in reps:
+            assert s.count(a)==1,(p,a[:60])
+            s=s.replace(a,b)
+        open(p,'w',newline='\n').write(s)
+    EOF
+    uv run --group dev pytest -q tests/test_factory_docs.py tests/test_feature_map.py tests/test_defaults.py tests/test_nothing_local.py 2>&1 | tail -3
+Exit: 0
+Output:
+    FAILED tests/test_feature_map.py::test_agents_md_fits_100_columns - assert [3...
+    FAILED tests/test_defaults.py::test_this_repos_setup_record_is_current - Asse...
+    2 failed, 176 passed in 11.49s
+
+### Call 87
+
+Command:
+    uv run --group dev pytest -q tests/test_feature_map.py::test_agents_md_fits_100_columns tests/test_defaults.py::test_this_repos_setup_record_is_current 2>&1 | grep -E "^E " | head -20; awk 'length > 100 {print FILENAME": "FNR": "length}' AGENTS.md docs/REFERENCE.md plugins/factory/README.md .sdlc/SDLC.md | head
+Exit: 0
+Output:
+    E       assert [335] == []
+    E
+    E         Left contains one more item: 335
+    E         Use -v to get more diff
+    E       AssertionError: this repo's setup has drifted from defaults/; for each `record` line, bring .sdlc/ in step with defaults/, then run `uv run --quiet --script scripts/sdlc.py record` from this checkout
+    E           commands.round_check (new): record
+    E       assert not ['commands.round_check (new): record']
+    AGENTS.md: 12: 103
+    AGENTS.md: 335: 143
+    docs/REFERENCE.md: 31: 126
+    docs/REFERENCE.md: 35: 128
+    docs/REFERENCE.md: 37: 102
+    docs/REFERENCE.md: 38: 110
+    docs/REFERENCE.md: 41: 101
+    docs/REFERENCE.md: 42: 121
+    docs/REFERENCE.md: 43: 136
+    docs/REFERENCE.md: 46: 122
+
+### Call 88
+
+Command:
+    sed -n 330,338p AGENTS.md
+Exit: 0
+Output:
+    edit (the builder's sub-agents only `Agent(Explore, Plan)`; the resolver, a train conflict's own
+    agent, only the files the conflict names, which `resolve --continue` checks), and no agent commits.
+    `factory.py agent` is the one place the factory runs `claude`, and `factory.py gate` and `check`,
+    through one function (`_run_check()`), the only places it runs a host's command, the base branch's
+    `[commands] check` (or its `round_check` for a build round's gate, told `SDLC_CHANGED` and
+    `SDLC_FORK`, which `child_env()` strips from every other child), and `[commands] build` for `gate --land --build`, once at a train's tip when a
+    change calls for it (`build_due()`); but for `open-seed`, which runs the base branch's
+    `[commands] worktree_setup` once, after build's yes alone, the question naming it, and never under
+    autopilot (`_run_setup()`), and `shots`, which starts the base branch's `[ui] serve` and runs its
+
+### Call 89
+
+Command:
+    git diff -U0 docs/REFERENCE.md plugins/factory/README.md .sdlc/SDLC.md AGENTS.md | grep "^+" | awk 'length > 101 {print length": "$0}'
+Exit: 0
+Output:
+    139: +`gate --land --build`, once at a train's tip when a change calls for it (`build_due()`); but for `open-seed`, which runs the base branch's
+    127: +round_check = "make quick"                  # the factory's build-round gate in check's place; told SDLC_CHANGED and SDLC_FORK
+    131: +gate, run when a changed path matches `build_when`. `commands.scan` looks for drift across the whole repo: `/sdlc:health` runs it,
+    158: +check's misses: a train's prefix can fail on two changes meeting as well as on a test it skipped. `red_gate`: the round gate files (`builds`), those with any
+
+### Call 90
+
+Command:
+    python3 - <<'EOF'
+    edits = {
+    'AGENTS.md': [('''`gate --land --build`, once at a train's tip when a change calls for it (`build_due()`); but for `open-seed`, which runs the base branch's
+    `[commands] worktree_setup` once,''','''`gate --land --build`, once at a train's tip when a change calls for it (`build_due()`); but for
+    `open-seed`, which runs the base branch's `[commands] worktree_setup` once,''')],
+    'docs/REFERENCE.md': [
+    ('''# the factory's build-round gate in check's place; told SDLC_CHANGED and SDLC_FORK''','''# the factory's build-round gate, in check's place'''),
+    ('''gate, run when a changed path matches `build_when`. `commands.scan` looks for drift across the whole repo: `/sdlc:health` runs it,''','''gate, run when a changed path matches `build_when`. `commands.scan` looks for drift across the
+    whole repo: `/sdlc:health` runs it,'''),
+    ('''check's misses: a train's prefix can fail on two changes meeting as well as on a test it skipped. `red_gate`: the round gate files (`builds`), those with any''','''check's misses: a train's prefix can fail on two changes meeting as well as on a test it skipped.
+    `red_gate`: the round gate files (`builds`), those with any'''),
+    ]}
+    for p, reps in edits.items():
+        s=open(p).read()
+        for a,b in reps:
+            assert s.count(a)==1,(p,a[:60])
+            s=s.replace(a,b)
+        open(p,'w',newline='\n').write(s)
+    EOF
+    git diff -U0 docs/REFERENCE.md AGENTS.md | grep "^+" | awk 'length > 101 {print length": "$0}'; sed -n 325,340p AGENTS.md
+Exit: 0
+Output:
+    141: +`open-seed`, which runs the base branch's `[commands] worktree_setup` once, after build's yes alone, the question naming it, and never under
+    skill folders' names and `factory.py`'s `@command` names, as text, for the retrospective's `surface`
+    (`COMMAND_RE`), never running `factory.py`: each reads the other's files with copies of its parsing
+    (`risk_paths()` and the regexes included), pinned by tests; core's copies of a run's records live in
+    `scripts/factory_records.py` alone, under `factory.py`'s names, and no other core file names a
+    record (`tests/test_modules.py`). Agents that judge have no Write; only the builder and the resolver
+    edit (the builder's sub-agents only `Agent(Explore, Plan)`; the resolver, a train conflict's own
+    agent, only the files the conflict names, which `resolve --continue` checks), and no agent commits.
+    `factory.py agent` is the one place the factory runs `claude`, and `factory.py gate` and `check`,
+    through one function (`_run_check()`), the only places it runs a host's command, the base branch's
+    `[commands] check` (or its `round_check` for a build round's gate, told `SDLC_CHANGED` and
+    `SDLC_FORK`, which `child_env()` strips from every other child), and `[commands] build` for
+    `gate --land --build`, once at a train's tip when a change calls for it (`build_due()`); but for
+    `open-seed`, which runs the base branch's `[commands] worktree_setup` once, after build's yes alone, the question naming it, and never under
+    autopilot (`_run_setup()`), and `shots`, which starts the base branch's `[ui] serve` and runs its
+    `[ui] shoot` for a UI reviewer's screenshots (`shots()`). Landing, in `scripts/landing.py`, is the
+    one place it commits,
+
+### Call 91
+
+Command:
+    uv run --quiet --script scripts/sdlc.py record && git diff --stat .sdlc/setup.json
+Exit: 0
+Output:
+      wrote  .sdlc/setup.json  (plugin 1.13.0, 3 doc(s))
+     .sdlc/setup.json | 1 +
+     1 file changed, 1 insertion(+)
+
+### Call 92
+
+Command:
+    uv run --group dev pytest -q tests/test_factory_docs.py tests/test_feature_map.py tests/test_defaults.py tests/test_nothing_local.py tests/test_skills.py 2>&1 | tail -2
+Exit: 0
+Output:
+    FAILED tests/test_feature_map.py::test_agents_md_fits_100_columns - assert [3...
+    1 failed, 691 passed in 13.94s
+
+### Call 93
+
+Command:
+    awk 'length > 100 {print FNR": "$0}' AGENTS.md
+Exit: 0
+Output:
+    12: stages (intent → spec → plan → build → ship → close), with a person's approval at every stage
+    338: alone, the question naming it, and never under autopilot (`_run_setup()`), and `shots`, which starts the base branch's `[ui] serve` and runs its
+
+### Call 94
+
+Command:
+    sed -n 336,342p AGENTS.md && uv run --group dev pytest -q tests/test_feature_map.py::test_agents_md_fits_100_columns 2>&1 | tail -1
+Exit: 0
+Output:
+    `gate --land --build`, once at a train's tip when a change calls for it (`build_due()`); but for
+    `open-seed`, which runs the base branch's `[commands] worktree_setup` once, after build's yes
+    alone, the question naming it, and never under autopilot (`_run_setup()`), and `shots`, which
+    starts the base branch's `[ui] serve` and runs its `[ui] shoot` for a UI reviewer's screenshots (`shots()`). Landing, in `scripts/landing.py`, is the
+    one place it commits,
+    through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`): a batch lands as a train
+    (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
+    1 failed in 0.07s
+
+### Call 95
+
+Command:
+    uv run --group dev pytest -q tests/test_feature_map.py tests/test_factory_docs.py 2>&1 | tail -1 && git diff AGENTS.md
+Exit: 0
+Output:
+    @@ -331,12 +331,13 @@ edit (the builder's sub-agents only `Agent(Explore, Plan)`; the resolver, a trai
+     agent, only the files the conflict names, which `resolve --continue` checks), and no agent commits.
+     `factory.py agent` is the one place the factory runs `claude`, and `factory.py gate` and `check`,
+     through one function (`_run_check()`), the only places it runs a host's command, the base branch's
+    -`[commands] check`, and `[commands] build` for `gate --land --build`, once at a train's tip when a
+    -change calls for it (`build_due()`); but for `open-seed`, which runs the base branch's
+    -`[commands] worktree_setup` once, after build's yes alone, the question naming it, and never under
+    -autopilot (`_run_setup()`), and `shots`, which starts the base branch's `[ui] serve` and runs its
+    -`[ui] shoot` for a UI reviewer's screenshots (`shots()`). Landing, in `scripts/landing.py`, is the
+    -one place it commits,
+    +`[commands] check` (or its `round_check` for a build round's gate, told `SDLC_CHANGED` and
+    +`SDLC_FORK`, which `child_env()` strips from every other child), and `[commands] build` for
+    +`gate --land --build`, once at a train's tip when a change calls for it (`build_due()`); but for
+    +`open-seed`, which runs the base branch's `[commands] worktree_setup` once, after build's yes
+    +alone, the question naming it, and never under autopilot (`_run_setup()`), and `shots`, which
+    +starts the base branch's `[ui] serve` and runs its `[ui] shoot` for a UI reviewer's screenshots
+    +(`shots()`). Landing, in `scripts/landing.py`, is the one place it commits,
+     through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`): a batch lands as a train
+     (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
+     committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own
+
+### Call 96
+
+Command:
+    sed -n 505,530p plugins/factory/scripts/run_state.py
+Exit: 0
+Output:
+        ran on, or None when the gate never ran on round `n`."""
+        return factory.read_gate_file(factory.gate_path(folder, n))
+
+
+    def _gate_state(root: Path, folder: Path, built: int) -> tuple[dict | None, str | None]:
+        """The gate as it stands for round `built`'s build, or None and why there is no gate: the
+        command, its fails so far this round, and the last attempt's verdict when it ran on this
+        build exactly (`current`), else None, which calls for a fresh attempt."""
+        base = factory._base(root)
+        command = factory._base_check(root, base) if base else None
+        if command is None:
+            return None, "the base branch's .sdlc/config.toml has no [commands] check"
+        record = read_gate(folder, built) or {"attempts": [], "fails": 0}
+        last = record["attempts"][-1] if record["attempts"] else None
+        now = factory.build_hash(folder, built)
+        current = last["verdict"] if last and last["build"] == now else None
+        out = {"command": command, "round": built, "fails": record["fails"], "current": current}
+        return out | {"exit": last["exit"] if last else None}, None
+
+### Call 97
+
+Command:
+    uv run --quiet --script <path-to-clone>/plugins/factory/scripts/factory.py check 321 2>&1 | tail -25
+Exit: 0
+Output:
+    Command did not complete within its 600s timeout and was moved to the background (ID: br2zzo82e). Output is being written to: /private/tmp/claude-501/-Users-<term>-<term>-sdlc--claude-worktrees-321-fast-round-gate/677a4afe-f1f
+
+### Call 98
+
+Command:
+    for i in $(seq 58); do grep -qE "passed|failed|error|timed out|didn't run" /private/tmp/claude-501/-Users-<term>-<term>-sdlc--claude-worktrees-321-fast-round-gate/677a4afe-f1f3-4941-b534-74d95f5160a0/tasks/br2zzo82e.output 2>/dev/null && break; sleep 10; done; tail -25 /private/tmp/claude-501/-Users-<term>-<term>-sdlc--claude-worktrees-321-fast-round-gate/677a4afe-f1f3-4941-b534-74d95f5160a0/tasks/br2zzo82e.output
+Exit: 0
+Output:
+            code, out = _run(capsys, factory.cmd_accept, tree, "001")
+            assert (code, out["verdict"]) == (0, "PASS") and out["to"].endswith("build/land-accept.md")
+            assert out["passed"] is True, "accept's own JSON passes through"
+            record = folder / "build" / "land-accept.md"
+            assert record.read_text(encoding="utf-8").startswith("ACCEPT: PASS\n")
+    >       assert factory.read_gate_file(record)["attempts"] == [
+                {"verdict": "PASS", "build": build, "exit": None, "command": None, "tail": []}
+            ]
+    E       AssertionError: assert [{'verdict': ...': None, ...}] == [{'verdict': ...': None, ...}]
+    E
+    E         At index 0 diff: {'verdict': 'PASS', 'build': '4682424d35651262', 'exit': None, 'command': None, 'scope': 'full', 'tail': []} != {'verdict': 'PASS', 'build': '4682424d35651262', 'exit': None, 'command': None, 'tail': []}
+    E         Use -v to get more diff
+
+    tests/test_land.py:1901: AssertionError
+    =========================== short test summary info ============================
+    FAILED tests/test_modules.py::test_no_factory_record_is_named_outside_its_reader
+    FAILED tests/test_land.py::test_factory_accept_records_sdlc_accepts_verdict
+    2 failed, 5230 passed, 30 skipped in 347.26s (0:05:47)
+
+    [exited with code 0]
+
+### Call 99
+
+Command:
+    grep -B3 -A12 "test_no_factory_record_is_named_outside_its_reader" /private/tmp/claude-501/-Users-<term>-<term>-sdlc--claude-worktrees-321-fast-round-gate/677a4afe-f1f3-4941-b534-74d95f5160a0/tasks/br2zzo82e.output | grep -E "^E |assert" | head; grep -n "def test_no_factory_record_is_named_outside_its_reader" -A25 tests/test_modules.py
+Exit: 0
+Output:
+    1129-    assert not _names_a_record('help = "into build/gate.md; never pre-approved"\n')
+    1130-    scripts = [*(ROOT / "scripts").glob("*.py"), *(ROOT / "scripts" / "trackers").glob("*.py")]
+    1131-    found = {
+    1132-        p.name: hits
+    1133-        for p in sorted(scripts)
+    1134-        if p != RECORDS_PY and (hits := _names_a_record(p.read_text(encoding="utf-8")))
+    1135-    }
+    1136-    assert not found, f"a factory record named outside factory_records.py: {found}"
+    1137-
+    1138-
+    1139-# 287 R7: a seed folder's names, which only the module spells: a string naming the folder or its
+    1140-# `entry.md`, and a path joined with any of the three. A bare `"seeds"` or `"opened"` is a word
+    1141-# core uses for its own (a dict key), so only a path join with one counts.
+    1142-SEED_NAMES = ("seeds/", "entry.md")
+    1143-SEED_PARTS = ("seeds", "entry.md", "opened")
+    1144-
+    1145-
+    1146-def _names_a_seed_file(source: str) -> list[str]:
+    1147-    """R7's checker: each string literal in `source`, outside a docstring and holding no
+    1148-    whitespace, that names SEED_NAMES, and each path joined with one of SEED_PARTS."""
+
+### Call 100
+
+Command:
+    uv run --group dev pytest -q tests/test_modules.py::test_no_factory_record_is_named_outside_its_reader 2>&1 | grep -E "^E " | head -5; grep -n "def _names_a_record" -B12 -A20 tests/test_modules.py | grep -n "RECORD_STRINGS\|=\|round" | head
+Exit: 0
+Output:
+    E       AssertionError: a factory record named outside factory_records.py: {'retro.py': ["line 2266: 'round-check'"]}
+    E       assert not {'retro.py': ["line 2266: 'round-check'"]}
+    5:1032-    docs = _docstrings(tree)
+    28:1055-    scripts = [
+    32:1059-    sites = {p.name: _loads_of(_tree(p), "factory_records.py") for p in scripts}
+    33:1060-    sites = {k: v for k, v in sites.items() if v}
+
+### Call 101
+
+Command:
+    python3 - <<'EOF'
+    for p,a,b in [
+    ('scripts/retro.py','("round_check", "round-check"))','("round_check", "round check"))'),
+    ('tests/test_retro.py','"- Round-check gates, this window:','"- Round check gates, this window:'),
+    ('tests/test_land.py','''            {"verdict": "PASS", "build": build, "exit": None, "command": None, "tail": []}''','''            {"verdict": "PASS", "build": build, "exit": None, "command": None, "scope": "full",
+                 "tail": []}'''),
+    ]:
+        s=open(p).read(); assert s.count(a)==1,(p,a); open(p,'w',newline='\n').write(s.replace(a,b))
+    EOF
+    uv run --group dev ruff format tests/test_land.py scripts/retro.py tests/test_retro.py && sed -n 1898,1904p tests/test_land.py
+Exit: 0
+Output:
+    Traceback (most recent call last):
+      File "<stdin>", line 7, in <module>
+    AssertionError: ('tests/test_land.py', '            {"verdict": "PASS", "build": build, "exit": None, "command": None, "tail": []}')
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    3 files left unchanged
+        assert out["passed"] is True, "accept's own JSON passes through"
+        record = folder / "build" / "land-accept.md"
+        assert record.read_text(encoding="utf-8").startswith("ACCEPT: PASS\n")
+        assert factory.read_gate_file(record)["attempts"] == [
+            {"verdict": "PASS", "build": build, "exit": None, "command": None, "tail": []}
+        ]
+        assert factory.accept_build(tree, folder) == build, "the record is outside what it records"
+    [This command modified 2 files you've previously read: scripts/retro.py, tests/test_retro.py. Call Read before editing.]
+
+### Call 102
+
+Command:
+    grep -rn '"command": None, "tail"\|"tail": \[\]}' tests/*.py | head; uv run --group dev ruff format --check . && uv run --group dev ruff check .
+Exit: 0
+Output:
+    tests/test_land.py:1903:         "tail": []}
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    389 files already formatted
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    All checks passed!
+
+### Call 103
+
+Command:
+    uv run --group dev pytest -q -n 4 tests/test_round_tests.py tests/test_factory_gate.py tests/test_hand_gate.py tests/test_retro.py tests/test_config_resolution.py tests/test_factory_docs.py tests/test_modules.py tests/test_windows.py tests/test_surface.py tests/test_feature_map.py tests/test_defaults.py tests/test_land.py::test_factory_accept_records_sdlc_accepts_verdict
+Exit: 0
+Output:
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    bringing up nodes...
+    bringing up nodes...
+
+    ........................................................................ [  7%]
+    ........................................................................ [ 14%]
+    ........................................................................ [ 21%]
+    ........................................................................ [ 28%]
+    ........................................................................ [ 35%]
+    ........................................................................ [ 42%]
+    ........................................................................ [ 49%]
+    ........................................................................ [ 56%]
+    ........................................................................ [ 63%]
+    ........................................................................ [ 70%]
+    ........................................................................ [ 77%]
+    ........................................................................ [ 84%]
+    ........................................................................ [ 91%]
+    ........................................................................ [ 98%]
+    ..............                                                           [100%]
+    1022 passed in 290.69s (0:04:50)
+
+### Call 104
+
+Command:
+    uv run --group dev ruff check . && uv run --group dev ruff format --check .
+Exit: 0
+Output:
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    All checks passed!
+    warning: `VIRTUAL_ENV=<home>/.cache/uv/environments-v2/factory-50ad7c8134dc9305` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+    389 files already formatted
+
+### Call 105
+
+Command:
+    git status --short && git log --oneline -1
+Exit: 0
+Output:
+     M docs/REFERENCE.md
+     M plugins/factory/README.md
+     M plugins/factory/scripts/factory.py
+     M plugins/factory/skills/build/SKILL.md
+     M scripts/factory_records.py
+     M scripts/retro.py
+     M scripts/sdlc.py
+     M tests/test_config_resolution.py
+     M tests/test_factory_docs.py
+     M tests/test_factory_gate.py
+     M tests/test_hand_gate.py
+     M tests/test_land.py
+     M tests/test_modules.py
+     M tests/test_retro.py
+     M tests/test_windows.py
+    ?? .sdlc/round-tests.py
+    ?? .sdlc/work/321-fast-round-gate/
+    ?? round-check.sh
+    ?? tests/test_round_tests.py
+    ae1d52d6 Close 313-host-skill-cases
+

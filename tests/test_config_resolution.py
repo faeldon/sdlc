@@ -249,6 +249,20 @@ def test_an_unknown_key_or_wrong_type_is_a_warning(tmp_path: Path, capsys):
     assert out["commands"]["build"] is None and out["commands"]["scan"] is None
 
 
+def test_round_check_is_a_commands_key(tmp_path: Path, capsys):
+    """321 R1: `[commands] round_check` is null unset, the string set, and never a warning."""
+    assert sdlc.CONFIG_KEYS["commands"]["round_check"] is None
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["round_check"] is None
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "make check"\nround_check = "make quick"\n', encoding="utf-8"
+    )
+    code, out = _config(tmp_path, capsys)
+    assert code == 0 and out["commands"]["round_check"] == "make quick"
+    assert not [w for w in out["warnings"] if "round_check" in w], out["warnings"]
+
+
 def test_docs_reviewed_is_a_list_of_paths(tmp_path: Path, capsys):
     """288: `docs.reviewed` holds a list of paths, as REFERENCE.md documents it: no warning, and
     `config` and `load_config()` give the list back rather than the empty default."""

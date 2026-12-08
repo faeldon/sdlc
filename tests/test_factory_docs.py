@@ -354,3 +354,15 @@ def test_the_build_skill_writes_directions_as_the_persons_line() -> None:
     assert "- [x] R<n> (person, direction): <their words, as they gave" in skill
     assert "factory.py agent <NNN> --task direct\n" in skill
     assert "### Words for a running change" in skill and "/sdlc-factory:decide" in skill
+
+
+def test_the_docs_name_round_check() -> None:
+    """321 R13: the reference's `[commands]` example and *Three commands, three questions*, and
+    the factory README, each name `round_check`."""
+    text = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    example = text.split("\n[commands]\n", 1)[1].split("\n\n", 1)[0]
+    assert "\nround_check = " in example, example
+    questions = text.split("**Three commands, three questions.**", 1)[1].split("\n\n", 1)[0]
+    assert "round_check" in questions, questions
+    readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+    assert "round_check" in readme

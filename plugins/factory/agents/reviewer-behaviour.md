@@ -20,13 +20,16 @@ The change folder and round in the prompt. Read `intent.md` and `spec.md` (Tier 
 Approach (Tier 1): what the change should do, end to end, and the repo's `CLAUDE.md` or
 `AGENTS.md` for how it runs.
 
-The repo's gate, the base branch's `[commands] check`, is the script's, not yours: `factory.py`
+The repo's gate is the script's, not yours. It is the base branch's `[commands] check`, or on a
+build round its `[commands] round_check` when it sets one, a narrower check whose attempt is
+marked `Scope: round` (a landing round always runs `check`). `factory.py`
 ran it on this build before any reviewer, and its record is
 `.sdlc/work/NNN-slug/build/round-N.gate.md`, green or no review would have started. Read it; never
 run the gate again yourself.
 
-The gate's record is the whole suite's result for this round, so never run the whole suite
-another way: not the gate's command, not the test runner with no test named, not `factory.py
+The gate's record is the suite's result for this round (with `Scope: round`, the tests the round
+check picked; the landing's gate runs the whole suite), so never run the whole suite another way:
+not the gate's command, not the test runner with no test named, not `factory.py
 check`; run only the named tests a finding rests on, beside the end-to-end path below. The gate
 record is the suite's result for this round, and the script already holds it: where your evidence
 rests on the suite, name that record in prose. A file you read with the Read tool is no command:

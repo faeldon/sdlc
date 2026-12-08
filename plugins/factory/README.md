@@ -268,7 +268,11 @@ spec.
   rebases and gates it again.
 - **Gated by the script, before any reviewer.** After each builder report, `factory.py gate` runs
   the base branch's `[commands] check` in the change's worktree, never the change's own config, and
-  records each attempt in `build/round-<N>.gate.md`. A red gate, or one that changes the tree,
+  records each attempt in `build/round-<N>.gate.md`. With `[commands] round_check` set beside
+  `check` on the base branch, a build round runs that instead, a narrower check told the round's
+  changed paths (`SDLC_CHANGED`) and merge base (`SDLC_FORK`), its attempt marked `Scope: round`;
+  a path holding a newline, a list past 16 KB or no merge base runs `check`. The landing's tip
+  gate and `factory.py check` always run `check`. A red gate, or one that changes the tree,
   starts no reviewer: the builder fixes it, at most twice a round, and a third red gate stops the
   change for you. Light runs are gated like full ones. The gate's command can't be changed by the
   change, but the script it runs (a `check.sh`) is in the change's tree: list it in

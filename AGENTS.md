@@ -331,12 +331,13 @@ edit (the builder's sub-agents only `Agent(Explore, Plan)`; the resolver, a trai
 agent, only the files the conflict names, which `resolve --continue` checks), and no agent commits.
 `factory.py agent` is the one place the factory runs `claude`, and `factory.py gate` and `check`,
 through one function (`_run_check()`), the only places it runs a host's command, the base branch's
-`[commands] check`, and `[commands] build` for `gate --land --build`, once at a train's tip when a
-change calls for it (`build_due()`); but for `open-seed`, which runs the base branch's
-`[commands] worktree_setup` once, after build's yes alone, the question naming it, and never under
-autopilot (`_run_setup()`), and `shots`, which starts the base branch's `[ui] serve` and runs its
-`[ui] shoot` for a UI reviewer's screenshots (`shots()`). Landing, in `scripts/landing.py`, is the
-one place it commits,
+`[commands] check` (or its `round_check` for a build round's gate, told `SDLC_CHANGED` and
+`SDLC_FORK`, which `child_env()` strips from every other child), and `[commands] build` for
+`gate --land --build`, once at a train's tip when a change calls for it (`build_due()`); but for
+`open-seed`, which runs the base branch's `[commands] worktree_setup` once, after build's yes
+alone, the question naming it, and never under autopilot (`_run_setup()`), and `shots`, which
+starts the base branch's `[ui] serve` and runs its `[ui] shoot` for a UI reviewer's screenshots
+(`shots()`). Landing, in `scripts/landing.py`, is the one place it commits,
 through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`): a batch lands as a train
 (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
 committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own

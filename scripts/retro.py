@@ -1228,10 +1228,15 @@ def _spread(values: list[float]) -> dict:
 
 def _gate_spreads(read: list[dict]) -> dict:
     """The round and landing gates' attempts over `read` (each a factory change's counts), as
-    their seconds and slot waits; an attempt without a `Waited:` line counts in `seconds` alone."""
+    their seconds and slot waits, and `round_check`, the round attempts that ran a round check
+    (321), apart; an attempt without a `Waited:` line counts in `seconds` alone."""
+
+    def kind_of(g: dict) -> list[str]:
+        return [g["kind"]] + (["round_check"] if g["kind"] == "round" == g["scope"] else [])
+
     out = {}
-    for kind in ("round", "land"):
-        tried = [g for c in read for g in c["gates"] if g["kind"] == kind]
+    for kind in ("round", "land", "round_check"):
+        tried = [g for c in read for g in c["gates"] if kind in kind_of(g)]
         out[kind] = {
             "seconds": _spread([g["seconds"] for g in tried if g["seconds"] is not None]),
             "wait": _spread([g["waited"] for g in tried if g["waited"] is not None]),
@@ -1245,10 +1250,13 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
     gates' seconds and slot waits, this window and the one before (`previous`, None with no
     retrospective before it); the red-gate rate per build; the landing's gates, ejections,
     bisections, base moves, accept stops and conflicts, over the changes a factory landing made;
-    the share of runs at full depth; and the landings with paths no review read. A change built by
-    hand counts only in `by_hand`; every figure carries its `n` and is null, never 0, with nothing
-    to divide by. Mends are `autonomy.spurious_stops`', never counted twice. `changes`, each
-    change's own figures, is printed only with `--metrics`. Read-only."""
+    the share of runs at full depth; the landings with paths no review read; and `round_check`
+    (321), over the landed changes whose round gate ran a round check, those a landing's gate
+    then ejected: an upper bound on the round check's misses, since a train's prefix can fail on
+    two changes meeting as well as on a test it skipped. A change built by hand counts only in
+    `by_hand`; every figure carries its `n` and is null, never 0, with nothing to divide by.
+    Mends are `autonomy.spurious_stops`', never counted twice. `changes`, each change's own
+    figures, is printed only with `--metrics`. Read-only."""
     counts = sdlc.factory_records.pipeline_counts
     window = [{"rec": rec, "counts": counts(*_records_at(home, rec))} for rec in changes]
     found = [c["counts"] for c in window if c["counts"] is not None]
@@ -1283,6 +1291,8 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
         value = (c["rec"].get("landed") or {}).get("unreviewed")
         return value == "unknown" or isinstance(value, int)
 
+    scoped = [c for c in lands if c["scoped"]]
+    missed = [c for c in scoped if c["gate_ejections"]]
     landings = [c for c in window if by_landing(c)]
     said = [c["rec"]["landed"]["unreviewed"] for c in landings if recorded(c)]
     paths = [v for v in said if isinstance(v, int) and v > 0]
@@ -1290,6 +1300,13 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
         "factory": len(found),
         "by_hand": len(changes) - len(found),
         "gates": {"window": _gate_spreads(found), "previous": before},
+        "round_check": {
+            "changes": len(scoped),
+            "missed": len(missed),
+            "ejections": sum(c["gate_ejections"] for c in scoped),
+            "rate": _share(len(missed), len(scoped)),
+            "n": len(scoped),
+        },
         "red_gate": {
             "builds": len(builds),
             "red": sum(builds),
@@ -2232,9 +2249,10 @@ def _spread_text(spread: dict, unit: str = "s") -> str:
 
 
 def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
-    """Speed's pipeline part: the gates' seconds and slot waits, this window's and the last's, and
-    the landing's gates, ejections, bisections, base moves, accept stops and conflicts, each with
-    its `n`; with no factory change, a sentence saying so (`_no_factory_text()`)."""
+    """Speed's pipeline part: the gates' seconds and slot waits (the round checks' apart, 321),
+    this window's and the last's, and the landing's gates, ejections, bisections, base moves,
+    accept stops and conflicts, each with its `n`; with no factory change, a sentence saying so
+    (`_no_factory_text()`)."""
     if pipeline is None:
         return ""
     if not pipeline["factory"]:
@@ -2245,7 +2263,8 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
         if gates is None:
             lines.append(f"- Gates, {side}: no earlier window to compare.")
             continue
-        for kind, said in (("round", "round"), ("land", "landing")):
+        named = (("round", "round"), ("land", "landing"), ("round_check", "round check"))
+        for kind, said in named:
             g = gates[kind]
             lines.append(
                 f"- {said.capitalize()} gates, {side}: {_spread_text(g['seconds'])}; slot wait "
@@ -2274,14 +2293,17 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
 
 
 def _pipeline_quality_text(pipeline: dict | None) -> str:
-    """Quality's pipeline part: the red-gate rate per build, the share of runs at full depth, and
-    the landings with paths no review read, each with its `n`; nothing with no factory change,
-    which the escapes' part already says."""
+    """Quality's pipeline part: the red-gate rate per build, the round check's misses (321), the
+    share of runs at full depth, and the landings with paths no review read, each with its `n`;
+    nothing with no factory change, which the escapes' part already says."""
     if pipeline is None or not pipeline["factory"]:
         return ""
     red, depth, unread = pipeline["red_gate"], pipeline["depth"], pipeline["unreviewed"]
+    fast = pipeline["round_check"]
     return "\n".join([
         f"- Red gates: {red['red']} of {red['builds']} builds (rate {_num(red['rate'])}).",
+        f"- Round-check misses: {fast['missed']} of {fast['changes']} changes "
+        f"(rate {_num(fast['rate'])}).",
         f"- Full-depth runs: {depth['full']} of {depth['n']} (share {_num(depth['share'])}); "
         f"light {depth['light']}.",
         f"- Landings with paths no review read: {unread['with_paths']} of {unread['n']} "

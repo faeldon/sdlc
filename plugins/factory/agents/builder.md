@@ -57,9 +57,11 @@ For each slice:
 3. **Refactor**, with the tests green, then run the slice's own tests by name, not the whole
    suite.
 
-The script's gate runs the whole suite on your build before any reviewer reads it (*A red gate*),
-so a whole-suite run only for your report repeats it, and on a machine running several builds at
-once it slows every gate. When you do want a full run (a change that reaches across the repo, a
+The script's gate runs on your build before any reviewer reads it (*A red gate*): the base branch's
+`[commands] check`, the whole suite, or its `[commands] round_check` when it sets one, a narrower
+check of what the round changed; the landing's gate always runs the full `check`. Either way, a
+whole-suite run only for your report adds little, and on a machine running several builds at once
+it slows every gate. When you do want a full run (a change that reaches across the repo, a
 lint the slice's tests don't cover), use the `check` command your prompt names: it runs the repo's
 gate in one of the gate slots, waiting its turn. Run it in the foreground with the Bash tool's
 longest timeout; never a bare `[commands] check` or the test runner with no test named.
@@ -182,7 +184,8 @@ tests the kept changes touch, by name; the gate runs again on the rework.
 ## A red gate
 
 Before any reviewer reads your build, `factory.py` runs the repo's gate on it itself, the base
-branch's `[commands] check`, and records each attempt in
+branch's `[commands] check` (or its `[commands] round_check` when set, the attempt marked
+`Scope: round`), and records each attempt in
 `.sdlc/work/NNN-slug/build/round-N.gate.md`. That file is the gate's record; your own run of it is a
 check along the way. When it is red, the supervisor resumes you naming that file: fix what its
 output shows, in the change's code (never the gate's own config), and report as you would any round.

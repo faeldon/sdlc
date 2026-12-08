@@ -4511,12 +4511,14 @@ def test_none_reason_returns_quickly_on_many_equals_tokens() -> None:
 
 def _gate_file(*attempts: tuple) -> str:
     """A gate record as `factory.py gate` writes it: each attempt `(verdict, seconds, waited)`,
-    `waited` None for one from before the `Waited:` line."""
+    `waited` None for one from before the `Waited:` line, and a fourth item `"round"` for a round
+    check's attempt (321)."""
     sections = []
-    for i, (verdict, seconds, waited) in enumerate(attempts, 1):
+    for i, (verdict, seconds, waited, *scope) in enumerate(attempts, 1):
         wait = "" if waited is None else f"Waited: {waited}\n"
+        said = "Scope: round\n" if scope == ["round"] else ""
         sections.append(
-            f"## Attempt {i}\n\nVerdict: {verdict}\nCommand: true\nBuild: abc123\nExit: 0\n"
+            f"## Attempt {i}\n\nVerdict: {verdict}\nCommand: true\n{said}Build: abc123\nExit: 0\n"
             f"Seconds: {seconds}\n{wait}Tree: unchanged\n\nLast 40 lines of its output:\n\n"
             f"    Seconds: 999\n"
         )
@@ -4646,6 +4648,68 @@ def test_pipeline_landing_train_figures(tmp_path: Path) -> None:
     assert landing["accept_stops"] == {"total": 2, "changes": 1, "per_change": 1.0}
     assert landing["conflicts"] == {"landing": 1, "ship": 2}
     assert sdlc.CONFLICTS == sdlc.factory_records.CONFLICTS, "one name for the record"
+
+
+def _ejected(*causes: str) -> str:
+    return "".join(
+        json.dumps({"at": "2026-10-01T10:00:00Z", "land": 1, "cause": c}) + "\n" for c in causes
+    )
+
+
+def test_the_retro_counts_round_check_misses(tmp_path: Path) -> None:
+    """321 R8: over the landed changes whose round gate ran a round check, the share a landing's
+    gate then ejected; a change gated in full, or not landed, never counts. The round checks'
+    seconds are a spread of their own, and each pillar's text prints its line."""
+    root = _repo(tmp_path)
+    fast = _gate_file(("FAIL", 10.0, 1.0, "round"), ("PASS", 20.0, 2.0, "round"))
+    _factory(root, "001-missed", {
+        "decision.md": READY, "runs/land-step.md": _land_step(),
+        "build/round-1.gate.md": fast, "runs/ejections.jsonl": _ejected("gate", "review", "gate"),
+    })  # fmt: skip
+    _factory(root, "002-caught", {
+        "decision.md": READY, "runs/land-step.md": _land_step(),
+        "build/round-1.gate.md": _gate_file(("PASS", 30.0, 3.0, "round")),
+        "runs/ejections.jsonl": _ejected("review"),
+    })  # fmt: skip
+    _factory(root, "003-full", {
+        "decision.md": READY, "runs/land-step.md": _land_step(),
+        "build/round-1.gate.md": _gate_file(("PASS", 300.0, 9.0)),
+        "runs/ejections.jsonl": _ejected("gate"),
+    })  # fmt: skip
+    _factory(root, "004-unlanded", {"decision.md": READY,
+             "build/round-1.gate.md": _gate_file(("PASS", 40.0, 4.0, "round"))})  # fmt: skip
+    out = _pipeline(root)
+    assert out["round_check"] == {"changes": 2, "missed": 1, "ejections": 2, "rate": 0.5, "n": 2}
+    spread = out["gates"]["window"]["round_check"]
+    assert spread["seconds"] == {"n": 4, "median": 25.0, "p85": 40.0}
+    assert spread["wait"] == {"n": 4, "median": 2.5, "p85": 4.0}
+    assert out["gates"]["window"]["round"]["seconds"]["n"] == 5, "every round gate, as before"
+    text = _report(root)
+    assert "- Round-check misses: 1 of 2 changes (rate 0.5)." in _part(text, "Quality")
+    speed = _part(text, "Speed")
+    assert "- Round check gates, this window: median 25s, 85th percentile 40s, over 4" in speed
+
+
+def test_round_check_misses_need_a_scoped_change(tmp_path: Path) -> None:
+    """321 R8: with no landed change gated by a round check, nothing is divided: the rate is null,
+    never 0, and `pipeline_counts()` says the change wasn't scoped."""
+    root = _repo(tmp_path)
+    _factory(root, "001-full", {
+        "decision.md": READY, "runs/land-step.md": _land_step(),
+        "build/round-1.gate.md": _gate_file(("PASS", 300.0, 9.0)),
+        "runs/ejections.jsonl": _ejected("gate"),
+    })  # fmt: skip
+    out = _pipeline(root)
+    assert out["round_check"] == {"changes": 0, "missed": 0, "ejections": 0, "rate": None, "n": 0}
+    assert out["gates"]["window"]["round_check"]["seconds"]["n"] == 0
+    counts = sdlc.factory_records.pipeline_counts(
+        lambda rel: {"decision.md": READY, "runs/ejections.jsonl": _ejected("gate", "review")}.get(
+            rel
+        ),
+        lambda rel: "",
+    )
+    assert (counts["scoped"], counts["gate_ejections"]) == (False, 1)
+    assert "- Round-check misses: 0 of 0 changes (rate —)." in _part(_report(root), "Quality")
 
 
 def test_pipeline_depth_share(tmp_path: Path) -> None:

@@ -1159,9 +1159,11 @@ def resolved_files(text: str) -> list[str]:
 def pipeline_counts(show, listing) -> dict | None:
     """The pipeline's raw figures from what a run left in the change's commit, for the
     retrospective's `pipeline` (175): `gates`, each gate attempt (`gate_kind()`: a round's or a
-    landing's, never the hand gate's) as its `kind`, `seconds`, `waited` and `verdict`; `builds`,
+    landing's, never the hand gate's) as its `kind`, `seconds`, `waited`, `verdict` and `scope`
+    (321); `scoped`, whether any round attempt ran a round check; `builds`,
     each round gate file with attempts, whether any failed; `landed`, whether `LAND_STEP` exists,
-    and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause; `train_gates`, each
+    and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause, and
+    `gate_ejections`, those whose cause is `gate`; `train_gates`, each
     `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`; `accepts`, the landing's
     attempts in `LAND_ACCEPT` a person ran (`landing_accepts()`); `resolves`, the
     `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and `depth`,
@@ -1177,9 +1179,10 @@ def pipeline_counts(show, listing) -> dict | None:
             continue
         attempts = read_gate_attempts(show(path) or "")
         gates += [
-            {"kind": kind, "seconds": a["seconds"], "waited": a["waited"], "verdict": a["verdict"]}
+            {"kind": kind, "seconds": a["seconds"], "waited": a["waited"], "verdict": a["verdict"],
+             "scope": a["scope"]}
             for a in attempts
-        ]
+        ]  # fmt: skip
         if kind == "round" and attempts:
             builds.append(any(a["verdict"] == "FAIL" for a in attempts))
     step_text = show(LAND_STEP.as_posix())
@@ -1196,6 +1199,8 @@ def pipeline_counts(show, listing) -> dict | None:
     step = read_step(show(STEP.as_posix()) or "")
     return {
         "gates": gates, "builds": builds, "landed": step_text is not None,
+        "scoped": any(g["kind"] == "round" and g["scope"] == "round" for g in gates),
+        "gate_ejections": ejections.get("gate", 0),
         "moves": land["moves"] if land else None, "ejections": ejections, "train_gates": train,
         "accepts": landing_accepts(show(LAND_ACCEPT.as_posix()) or ""),
         "resolves": sum(
@@ -1411,6 +1416,8 @@ SECONDS_RE = re.compile(r"^Seconds: (\d+(?:\.\d+)?)\s*$")
 WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
 # The heading the gate's output tail follows, each of its lines indented by four spaces.
 TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
+# A round check's attempt (321): the line after `Command:`; an attempt without it is full.
+SCOPE_RE = re.compile(r"^Scope: (round)\s*$")
 # The record, in the change's folder: beside the factory's round files, and matched by none of
 # their readers (`round-*`, `*.gate.md`).
 HAND_GATE = Path("build") / "gate.md"
@@ -1468,7 +1475,8 @@ def gate_attempts(path: Path) -> list[dict]:
 def read_gate_attempts(text: str) -> list[dict]:
     """A gate record's attempts, oldest first, each its verdict, build, exit, seconds and slot
     wait (`waited`, None for an attempt from before the `Waited:` line), the command it ran
-    (`command`, None before the `Command:` line) and its output's tail, unindented (`tail`, [] for
+    (`command`, None before the `Command:` line), its `scope` (`round` for a round check's
+    attempt, else `full`) and its output's tail, unindented (`tail`, [] for
     none), read by line as `factory.py`'s `read_gate_file()` reads one: the output is indented,
     so a line of it never reads as the record's."""
     attempts: list[dict] = []
@@ -1477,13 +1485,15 @@ def read_gate_attempts(text: str) -> list[dict]:
         if line.startswith("## Attempt "):
             attempts.append(
                 {"verdict": None, "build": None, "exit": None, "seconds": None, "waited": None,
-                 "command": None, "tail": []}
+                 "command": None, "scope": "full", "tail": []}
             )  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
             attempts[-1]["tail"].append(line[4:])
         elif attempts and line.startswith("Command: "):
             attempts[-1]["command"] = line[len("Command: ") :].strip()
+        elif attempts and (m := SCOPE_RE.match(line)):
+            attempts[-1]["scope"] = m.group(1)
         elif attempts and TAIL_RE.match(line):
             in_tail = True
         elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):

@@ -828,20 +828,24 @@ def _children(path: Path):
 
 
 def _given_child_env(call: ast.Call) -> ast.Call | None:
-    """The `child_env()` call `call` passes as `env=`, bare or as `factory.child_env()`; None
-    when its `env=` is built otherwise, or it passes none."""
+    """The `child_env()` call `call` passes as `env=`, bare or as `factory.child_env()`, or as the
+    first entry a dict unpacks, values over it (`{**child_env(jobs), **extra}`, 321); None when
+    its `env=` is built otherwise, or it passes none."""
     for keyword in call.keywords:
-        if keyword.arg == "env" and isinstance(keyword.value, ast.Call):
-            func = keyword.value.func
+        value = keyword.value
+        if isinstance(value, ast.Dict) and value.keys and value.keys[0] is None:
+            value = value.values[0]
+        if keyword.arg == "env" and isinstance(value, ast.Call):
+            func = value.func
             if isinstance(func, ast.Name) and func.id == "child_env":
-                return keyword.value
+                return value
             if (
                 isinstance(func, ast.Attribute)
                 and func.attr == "child_env"
                 and isinstance(func.value, ast.Name)
                 and func.value.id == "factory"
             ):
-                return keyword.value
+                return value
     return None
 
 
@@ -901,7 +905,7 @@ RECORD_NAMES = {
     "KEPT_RE", "DROPPED_RE", "STOPPED_RE", "NEXT_RE", "PROBLEM_RE", "STEP_RE", "AFTER_RE",
     "ROUND_RE", "UPGRADED_FILE_RE", "LIMIT_RE", "REVIEWERS_RE", "SINCE_RE", "STUCK_RE",
     "UNTESTABLE_RE", "MOVES_RE", "TRAIN_RE", "WAITS_RE", "GATE_FAIL_RE", "ATTEMPT_VERDICT_RE",
-    "BUILD_RE", "SECONDS_RE", "WAITED_RE", "DEPTH_RE", "TRAIN_GATE_RE",
+    "BUILD_RE", "SECONDS_RE", "WAITED_RE", "DEPTH_RE", "TRAIN_GATE_RE", "SCOPE_RE",
     # constants and paths
     "REASON_KINDS", "DECIDED", "SETTLED", "STOPPED", "STEP", "LAND_STEP", "LAND_STOPS",
     "LAND_STEPS", "AGENT_TIMEOUT", "RECONSIDER", "VERIFIED", "COSTS", "LAND_TIMES", "PAUSES",
@@ -1338,6 +1342,11 @@ GATE_RECORDS = [
     "GATE: PASS\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: make check\nExit: timeout\n\n"
     "Last 80 lines of its output:\n\n    (no output)\n\n## Attempt 2\n\nVerdict: PASS\n"
     "Command: make check\nExit: 0\n\nLast 80 lines of its output:\n\n    12 passed\n",
+    # 321: a round check's attempt, then a full one; a `Scope:` line in the tail is never read.
+    "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nCommand: ./round-check.sh\nScope: round\n"
+    "Exit: 0\n\nLast 80 lines of its output:\n\n    Scope: full\n\n## Attempt 2\n\n"
+    "Verdict: PASS\nCommand: ./check.sh\nExit: 0\n\nLast 80 lines of its output:\n\n"
+    "    Scope: round\n",
 ]
 
 
@@ -1408,15 +1417,16 @@ def test_both_park_caps_cut_a_record_alike(minutes) -> None:
 
 @pytest.mark.parametrize("text", GATE_RECORDS)
 def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> None:
-    """187 R19: `read_gate_attempts()` reads each attempt's command and output tail as
-    `factory.py`'s `read_gate_file()` does, so the board's badge says what the factory would."""
+    """187 R19: `read_gate_attempts()` reads each attempt's command, scope (321 R7) and output
+    tail as `factory.py`'s `read_gate_file()` does, so the board's badge says what the factory
+    would."""
     records = _load("factory_records_gate", RECORDS_PY)
     factory = _load("factory_records_gate_theirs", FACTORY_PY)
     path = tmp_path / "gate.md"
     path.write_text(text, encoding="utf-8", newline="\n")
     theirs = factory.read_gate_file(path)["attempts"]
     ours = records.read_gate_attempts(text)
-    keys = ("verdict", "build", "exit", "command", "tail")
+    keys = ("verdict", "build", "exit", "command", "scope", "tail")
     assert [{k: a[k] for k in keys} for a in ours] == theirs
     assert all("Exit: 7" not in str(a["exit"]) for a in ours), "a tail line is never the record's"
 

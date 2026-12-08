@@ -11,6 +11,7 @@
     "commands.close_cleanup",
     "commands.close_cleanup_runs",
     "commands.close_list",
+    "commands.round_check",
     "commands.scan",
     "commands.worktree_setup",
     "docs.context",

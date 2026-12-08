@@ -32,14 +32,17 @@ that landed since and aren't the change's.
 
 Read the tests before the code; they show what the builder meant.
 
-The repo's gate, the base branch's `[commands] check`, is the script's, not yours: `factory.py`
+The repo's gate is the script's, not yours. It is the base branch's `[commands] check`, or on a
+build round its `[commands] round_check` when it sets one, a narrower check whose attempt is
+marked `Scope: round` (a landing round always runs `check`). `factory.py`
 ran it on this build before any reviewer, and its record is
 `.sdlc/work/NNN-slug/build/round-N.gate.md` (a landing round's is `build/land-N.gate.md`), green or
 no review would have started. Read it for the gate's result and its test count; never run the
 gate yourself.
 
-The gate's record is the whole suite's result for this round, so never run the whole suite
-another way: not the gate's command, not the test runner with no test named, not `factory.py
+The gate's record is the suite's result for this round (with `Scope: round`, the tests the round
+check picked; the landing's gate runs the whole suite), so never run the whole suite another way:
+not the gate's command, not the test runner with no test named, not `factory.py
 check`; run only the named tests a finding rests on.
 
 Run nothing in the background. A background task's notice wakes your session after your

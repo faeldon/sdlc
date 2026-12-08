@@ -5,6 +5,9 @@
 # The whole gate: ruff, the formatter check, pytest (test_adoption's bare-repo run and
 # test_archive's fake `gh` included, so it stays offline) and `claude plugin validate --strict`.
 check = "./check.sh"
+# A factory build round's gate: check.sh narrowed to the tests the round's diff can affect, which
+# `.sdlc/round-tests.py` picks. The landing's tip gate, ship and CI still run check.sh in full.
+round_check = "./round-check.sh"
 
 [docs]
 # The invariants live in AGENTS.md under "Invariants the tests enforce". The root CLAUDE.md only
@@ -24,14 +27,16 @@ attribution = false
 
 [review]
 # Changes here get the deep review. The manifests decide what installs. The shared settings hold
-# the permissions and attribution. The trackers touch a host's GitHub. check.sh and the workflows
-# are the gates themselves, local and CI. Close, the push, the main lock and the factory's landing
+# the permissions and attribution. The trackers touch a host's GitHub. check.sh, the round check
+# and its selector, and the workflows are the gates themselves, local and CI. Close, the push, the main lock and the factory's landing
 # are where a mistake costs a host's work or history.
 sensitive = [
   ".claude-plugin/",
   ".claude/settings.json",
   "scripts/trackers/",
   "check.sh",
+  "round-check.sh",
+  ".sdlc/round-tests.py",
   ".github/workflows/",
   "scripts/closing.py",
   "plugins/factory/scripts/landing.py",

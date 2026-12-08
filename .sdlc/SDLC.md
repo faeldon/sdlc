@@ -66,7 +66,10 @@ Here the gate is `./check.sh`: ruff, the formatter check, pytest, and `claude pl
 --strict`. pytest includes `tests/test_adoption.py`, which runs a change from `new` to `close` in a
 bare scratch repo through `uv run --script`, and `tests/test_archive.py`, which drives GitHub
 through a fake `gh`, so it stays offline. There is no slow gate: nothing here needs a real
-service.
+service. A factory build round's gate is `./round-check.sh` instead: ruff and the formatter on the
+changed files, the tests `.sdlc/round-tests.py` picks from the names the diff changed and their
+callers, and the validates; any doubt runs every test. The landing's tip gate, ship and CI run
+`./check.sh` in full.
 
 #### Checks only a person runs
 

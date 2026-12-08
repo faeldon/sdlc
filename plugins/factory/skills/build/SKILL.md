@@ -122,7 +122,8 @@ the full depth, runs full, and a run never lightens. `verdicts` reports it each 
 
 **The gate is the script's, at either depth.** Before any reviewer reads a build, `factory.py gate`
 runs the base branch's `[commands] check` (never the change's own copy of the config) in the
-change's worktree, and a red one sends the builder back, at most twice a round; a third red gate
+change's worktree, or its `commands.round_check` when it names one, a check of what the round
+changed (the landing's gate still runs `check`), and a red one sends the builder back, at most twice a round; a third red gate
 stops the change. Gates from every worktree share the base branch's `gate_jobs` slots (`config`
 and `start` show it, default 1), so a gate may print that it is waiting for one; its wait is not
 in its time. `verdicts` reports it (`gate`: its command, this round's fails, and the verdict on

@@ -1667,8 +1667,11 @@ def test_the_builder_leaves_the_whole_suite_to_the_gate() -> None:
     flat = " ".join(builder.split())
     for phrase in (
         "then run the slice's own tests by name, not the whole suite",
-        "The script's gate runs the whole suite on your build before any reviewer reads it",
-        "a whole-suite run only for your report repeats it",
+        "The script's gate runs on your build before any reviewer reads it",
+        # 321: a build round's gate may be the narrower `round_check`; the landing's is `check`.
+        "or its `[commands] round_check` when it sets one",
+        "the landing's gate always runs the full `check`",
+        "a whole-suite run only for your report adds little",
         "use the `check` command your prompt names",
         "never a bare `[commands] check` or the test runner with no test named",
         "the named tests you ran and their counts",
@@ -1686,7 +1689,9 @@ def test_the_reviewers_read_the_gate_for_the_whole_suite() -> None:
     for role in ("code", "test", "behaviour"):
         text = (FACTORY / "agents" / f"reviewer-{role}.md").read_text(encoding="utf-8")
         flat = " ".join(text.split())
-        assert "The gate's record is the whole suite's result for this round" in flat, role
+        assert "The gate's record is the suite's result for this round" in flat, role
+        # 321: a round check's record is the picked tests', and the landing runs the whole suite.
+        assert "with `Scope: round`, the tests the round check picked" in flat, role
         assert (
             "never run the whole suite another way: not the gate's command, not the test runner "
             "with no test named, not `factory.py check`" in flat

@@ -28,6 +28,7 @@ than guessing. An unknown key is a warning, so a typo never passes for a setting
 ```toml
 [commands]
 check = "make check"                        # the gate /sdlc:ship runs on this diff; pass or fail
+round_check = "make quick"                  # the factory's build-round gate, in check's place
 build = "make integration"                  # the slow gate, run when a changed path matches:
 build_when = "^src/"                        #   a regex over `git diff --name-only`
 scan = "make scan"                          # drift across the whole repo; /sdlc:health runs it
@@ -269,8 +270,9 @@ found, and intent asks its question as it does without one.
 
 ### The machine's share: `SDLC_CPUS`
 
-The host's check and build as the factory runs them (the gate's `[commands] check`, `factory.py
-check`, a landing's `[commands] build`), every agent session it starts, and the hand gate's check
+The host's check and build as the factory runs them (the gate's `[commands] check`, or
+`round_check` in a build round, `factory.py check`, a landing's `[commands] build`), every agent
+session it starts, and the hand gate's check
 (`sdlc.py gate`) run with `SDLC_CPUS` set to their share of the machine: the usable cores divided
 by the base branch's `gate_jobs` (`.sdlc/factory.toml`, 1 by default), rounded down and never
 below 1. With
@@ -377,8 +379,14 @@ The process's own docs live in `.sdlc/`, beside its config, so `docs/` is left t
 - A missing doc is reported, never silently replaced (except the review).
 
 **Three commands, three questions.** `commands.check` is the gate `/sdlc:ship` runs on this diff:
-is it correct, pass or fail. `commands.build` is the slow gate, run when a changed path matches
-`build_when`. `commands.scan` looks for drift across the whole repo: `/sdlc:health` runs it,
+is it correct, pass or fail. `commands.round_check`, when you set it beside `check`, is the factory
+build round's gate in `check`'s place: a narrower check of what the round changed, run with the
+round's changed paths in `SDLC_CHANGED` (one a line) and the merge base in `SDLC_FORK`, falling
+back to `check` when a path holds a newline, the list passes 16 KB, or there is no merge base. It
+is read from the base branch alone, and the landing's gate, ship, the hand gate and
+`factory.py check` still run `check`, so nothing lands less checked. `commands.build` is the slow
+gate, run when a changed path matches `build_when`. `commands.scan` looks for drift across the
+whole repo: `/sdlc:health` runs it,
 and it produces findings rather than a pass or fail. A task of your own named `doctor` or `health`
 is usually your scan; setup proposes it for `commands.scan`. It is unrelated to the plugin's
 `sdlc.py readiness`, which only says whether the repo is set up for the plugin.
@@ -1656,8 +1664,13 @@ no other figure. Every figure carries `n`, and a rate, share, median or percenti
 `n` is 0. `gates.window` and `gates.previous` (the window before this one; null with no
 retrospective before it) give the `round` and `land` gates' attempts, each its `seconds` and
 `wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
-and nearest-rank `p85`; an attempt from before `Waited:` counts in `seconds` alone, and the hand
-gate's `build/gate.md` is in neither. `red_gate`: the round gate files (`builds`), those with any
+and nearest-rank `p85`, and `round_check` the same over the round attempts that ran
+`commands.round_check` (their `Scope: round` line); an attempt from before `Waited:` counts in
+`seconds` alone, and the hand gate's `build/gate.md` is in neither. `round_check`, over the landed
+changes whose round gate ran a round check (`changes`, `n`): those a landing's gate then ejected
+(`missed`), their gate ejections (`ejections`) and `rate`. It is an upper bound on the round
+check's misses: a train's prefix can fail on two changes meeting as well as on a test it skipped.
+`red_gate`: the round gate files (`builds`), those with any
 failed attempt (`red`), and `rate`. `landing` is over the factory changes a factory landing made
 (with a `runs/land-step.md`), its `coverage` and `missing_because` under `built by hand` or `no
 landing record`: the landing gates' attempts (`gates`, `total` and `per_change`); `ejections` by
@@ -1954,9 +1967,9 @@ edited after their stage, `revise` answers, failed gate runs, ship reruns, lines
 lines kept, and for the factory its rounds, verdicts and decisions, with an `Sdlc-Review` line per
 reviewer: its `CHANGES` verdicts, its requests and, from a run with an arbiter, how many of them
 the arbiter `dropped`; a run from before that has no `dropped`, read as unknown; and
-`gate_fail`, the red attempts of the factory's script gate, which runs `[commands] check` from the
-base branch's `.sdlc/config.toml` on each build before its review and on every change a landing
-gates, absent for a run with no gate
+`gate_fail`, the red attempts of the factory's script gate, which runs `[commands] check` (on a
+build round, `round_check` when set) from the base branch's `.sdlc/config.toml` on each build
+before its review, and `check` on every change a landing gates, absent for a run with no gate
 file and read as unknown). The spec edits are read from the session transcripts, so a spec that a
 factory agent or a landing fixed counts none there; `Sdlc-Spec` measures that from git. Exploration
 you mean to throw

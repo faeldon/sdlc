@@ -270,10 +270,31 @@ def test_the_record_is_the_factorys_shape_line_for_line(repo, capsys, monkeypatc
     assert "    at <path-to-clone> under <home>\n" in ours and str(repo) not in ours
 
 
+def test_check_and_the_hand_gate_stay_full(repo, capsys, tmp_path) -> None:
+    """321 R4: with `round_check` on the base branch, `factory.py check` and the hand gate both
+    run `check`, and the hand gate's record has no `Scope:` line."""
+    fast = tmp_path / "fast-ran"
+    _git(repo, "checkout", "-q", "main")
+    _write(
+        repo / ".sdlc" / "config.toml",
+        '[git]\nbase = "main"\n[commands]\ncheck = "echo full-ran"\n'
+        f"round_check = {json.dumps(f'touch {fast.as_posix()}')}\n",
+    )
+    _git(repo, "add", ".sdlc/config.toml")
+    _git(repo, "commit", "-q", "-m", "fast")
+    _git(repo, "checkout", "-q", NAME)
+    assert factory.cmd_check(repo, "008") == 0
+    assert sdlc.cmd_gate(repo, "008") == 0
+    capsys.readouterr()
+    record = _record(repo)
+    assert "Command: echo full-ran\n" in record and "Scope:" not in record, record
+    assert not fast.exists()
+
+
 @pytest.mark.portable
 def test_the_copies_are_the_factorys() -> None:
     """R3: the record's regexes and figures are `factory.py`'s."""
-    for name in ("ATTEMPT_VERDICT_RE", "BUILD_RE", "SECONDS_RE", "PATH_TOKEN_RE"):
+    for name in ("ATTEMPT_VERDICT_RE", "BUILD_RE", "SECONDS_RE", "PATH_TOKEN_RE", "SCOPE_RE"):
         assert getattr(sdlc.factory_records, name).pattern == getattr(factory, name).pattern, name
     for name in ("GATE_TAIL", "GATE_TIMEOUT"):
         assert getattr(sdlc, name) == getattr(factory, name), name

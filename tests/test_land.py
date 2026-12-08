@@ -1899,8 +1899,9 @@ def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
     record = folder / "build" / "land-accept.md"
     assert record.read_text(encoding="utf-8").startswith("ACCEPT: PASS\n")
     assert factory.read_gate_file(record)["attempts"] == [
-        {"verdict": "PASS", "build": build, "exit": None, "command": None, "tail": []}
-    ]
+        {"verdict": "PASS", "build": build, "exit": None, "command": None, "scope": "full",
+         "tail": []}
+    ]  # fmt: skip
     assert factory.accept_build(tree, folder) == build, "the record is outside what it records"
 
     (folder / "checks.md").write_text(CHECKS.replace("true", "pwd; false"), encoding="utf-8")
