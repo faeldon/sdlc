@@ -505,28 +505,99 @@ LEAD_RE = re.compile(r"^`?([^\s:`]*[./][^\s:`]*?)(?::(\d+(?:[-–]\d+)?))?`?:\s+
 CONFIG_FILE = Path(".sdlc") / "factory.toml"
 
 
+# What one train reading has asked git, while `git_memo()` holds it open (310), else None.
+_GIT_MEMO: dict | None = None
+# The git verbs whose answer depends on refs and objects alone, which a reading keeps
+# (`_git_class()`); and those that read the working tree or the index, which it never keeps.
+_GIT_KEPT = frozenset({"rev-parse", "show", "log", "merge-base", "rev-list", "cat-file"})
+_GIT_PASSED = frozenset({"status", "ls-files"})
+
+
+@contextmanager
+def git_memo():
+    """A memo of git's answers for one question's span (310): opened by `landing.cmd_train()`'s
+    plain reading and by one `load_config()` call, emptied on its way out, an exception included,
+    so nothing outlives the call that opened it. Opened again inside one already open, it is the
+    same memo."""
+    global _GIT_MEMO
+    if _GIT_MEMO is not None:
+        yield
+        return
+    _GIT_MEMO = {}
+    try:
+        yield
+    finally:
+        _GIT_MEMO = None
+
+
+def _git_class(args: tuple[str, ...] | list[str]) -> str:
+    """How the memo treats a git command's `args` (310): `keep`, a read of refs and objects
+    (`_GIT_KEPT`, `diff` naming two revisions, `branch --show-current`, `worktree list
+    --porcelain`); `pass`, a read of the working tree or the index (an index path, `:<path>`,
+    included), run every time; `write`,
+    anything else, an argv not recognised included, which empties the memo before it runs."""
+    if not args:
+        return "write"
+    verb, rest = args[0], list(args[1:])
+    if verb in ("show", "rev-parse", "cat-file") and any(a.startswith(":") for a in rest):
+        return "pass"  # `:<path>` and `:<n>:<path>` name the index's entry
+    if verb in _GIT_KEPT:
+        return "keep"
+    if verb in _GIT_PASSED:
+        return "pass"
+    if verb == "diff":
+        named = rest[: rest.index("--")] if "--" in rest else rest
+        revisions = [a for a in named if not a.startswith("-")]
+        two = len(revisions) == 2 and not any(".." in r for r in revisions)
+        return "keep" if two and "--cached" not in named else "pass"
+    if (verb, *rest) in (("branch", "--show-current"), ("worktree", "list", "--porcelain")):
+        return "keep"
+    return "write"
+
+
+def _git_forget() -> None:
+    """Empty the open memo, if one is: a command it can't see into may have moved a ref."""
+    if _GIT_MEMO is not None:
+        _GIT_MEMO.clear()
+
+
+def _git_call(root: Path, args: tuple[str, ...] | list[str], kind: str) -> tuple[int, str]:
+    """Every git command the factory reads through: its exit and stdout, run in `root`, UTF-8,
+    no shell; -1 and nothing when git is absent. While `git_memo()` is open, a `keep` command's
+    answer is kept under `(root, kind, args)` (`kind` is `text` for `_git()`, `z` for `_git_z()`,
+    so neither's reading reaches the other's, 246), a failure kept as one; a `write` empties
+    the memo before it runs. With no memo open, git runs every time."""
+    args = tuple(args)
+    cls = _git_class(args) if _GIT_MEMO is not None else "pass"
+    key = (str(root), kind, args)
+    if cls == "keep" and _GIT_MEMO is not None and key in _GIT_MEMO:
+        return _GIT_MEMO[key]
+    if cls == "write":
+        _git_forget()
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8"
+        )
+        answer = (done.returncode, done.stdout)
+    except FileNotFoundError:
+        answer = (-1, "")
+    if cls == "keep" and _GIT_MEMO is not None:
+        _GIT_MEMO[key] = answer
+    return answer
+
+
 def _git(root: Path, *args: str) -> str | None:
     """stdout of a git command run in `root`, or None if git is absent or the command fails."""
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return None
-    return out.stdout.strip()
+    code, out = _git_call(root, args, "text")
+    return out.strip() if code == 0 else None
 
 
 def _git_z(root: Path, *args: str) -> list[str] | None:
     """The `\\0`-separated fields a git listing run with `-z` prints in `root`, read as git printed
     them: never through `_git()`, whose strip takes a first path's leading space (246). None if git
     is absent or the command fails."""
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return None
-    return [f for f in out.stdout.split("\0") if f]
+    code, out = _git_call(root, args, "z")
+    return [f for f in out.split("\0") if f] if code == 0 else None
 
 
 def _utf8_streams() -> None:
@@ -630,7 +701,13 @@ def _all_checkouts(root: Path) -> list[Path]:
 def load_config(root: Path, text: str | None = None) -> tuple[dict, list[str]]:
     """`.sdlc/factory.toml` over the defaults, and what was wrong with it. A bad key is a warning,
     never quietly ignored: a reviewer spelled `secruity` would otherwise never run. With `text`,
-    that is the file's text, read in place of this checkout's (`_run_fields()`)."""
+    that is the file's text, read in place of this checkout's (`_run_fields()`). The base
+    branch's file is read once a call, each table's reader asking the same (`git_memo()`, 310)."""
+    with git_memo():
+        return _load_config(root, text)
+
+
+def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     light = DEFAULTS["light"]
     cfg = {
         "reviewers": list(DEFAULTS["reviewers"]),
@@ -8172,6 +8249,7 @@ def _sdlc(args: list[str], cwd: Path, *, pinned: bool = False) -> tuple[int, dic
     path, why = sdlc_path()
     if path is None:
         return 1, None, why or ""
+    _git_forget()  # what it runs may move a ref the open memo kept (310)
     uv = shutil.which("uv")
     argv = [uv, "run", "--quiet", "--script"] if uv else [sys.executable]
     env = {k: v for k, v in os.environ.items() if k not in UNSET_FOR_SDLC}

@@ -148,8 +148,20 @@ def test_a_host_with_only_the_check_rule_is_missing_the_vet_rule(tmp_path: Path,
 
 
 def test_the_allowlist_covers_only_subcommands_that_read() -> None:
-    for writer in ("new", "ship", "close", "release", "publish", "retro-commit", "accept"):
-        assert not any(f"sdlc.py {writer} " in r for r in sdlc.ALLOW_RULES)
+    """The allow rules name exactly the commands that only read, pinned here (310: a hand list of
+    writers went stale as commands were added), so a new rule is a question for the review; every
+    other command, each a writer or one that asks, has none."""
+    readers = {
+        "status", "vet", "config", "next", "undone", "checks", "context", "readiness",
+        "unreleased", "drift", "next-entry", "bugs", "intake", "closes", "preflight", "nits",
+        "findings", "groups",
+    }  # fmt: skip
+    allowed = {r.split("sdlc.py ", 1)[1].split(" ", 1)[0] for r in sdlc.ALLOW_RULES}
+    assert allowed == readers, allowed ^ readers
+    others = set(sdlc.COMMANDS) - readers
+    assert {"new", "ship", "close", "release", "publish", "retro-commit", "accept"} <= others
+    for writer in others:
+        assert not any(f"sdlc.py {writer} " in r for r in sdlc.ALLOW_RULES), writer
     # `retro` writes nothing, but it runs the host's `retro.evidence`: outside the skill, it asks.
     assert not any("sdlc.py retro" in r for r in sdlc.ALLOW_RULES)
 

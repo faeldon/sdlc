@@ -1040,7 +1040,11 @@ def test_landed_by_autopilot_is_its_own_value() -> None:
     first = metrics.happy(LANDED, s, None, 1, metrics.rework(LANDED, s, None, None, 1), 0,
                           "autopilot")  # fmt: skip
     assert (first["ship"], first["close"]) == ("autopilot", "autopilot")
-    assert first["first"] == first["of"] - 0 and "autopilot" not in ("yes", "fixed", "no")
+    # The same change landed by the person counts its ship and close; autopilot's counts neither.
+    by_person = metrics.happy(LANDED, s, None, 1, metrics.rework(LANDED, s, None, None, 1), 0,
+                              "person")  # fmt: skip
+    counted = sum(by_person[st] in ("yes", "fixed", "no") for st in ("ship", "close"))
+    assert counted and by_person["of"] - first["of"] == counted, (by_person, first)
 
 
 def test_sdlc_landed_reads_back_impact_and_proposed() -> None:

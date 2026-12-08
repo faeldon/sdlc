@@ -1343,7 +1343,7 @@ def test_retro_reads_rework_within_each_change_apart_from_follow_up_rework(tmp_p
     assert group["all_first"] == 0.5
     assert group["rework"]["revise"] == 1 and group["rework"]["rewrite"] == 200
     assert group["spike"] == {"changes": 1, "segments": 2, "agent": 12, "edits": 5}
-    assert "rework" in out, "retro's own rework, a later change fixing one, is still there"
+    assert out["rework"] == [], "a change's own revising is never a later change's fix of it"
     assert group["ship_fixed"] == 0.0
 
 
@@ -1829,6 +1829,7 @@ def test_the_tests_block_stays_small_however_large_the_suite(tmp_path: Path) -> 
     out = _retro(root)
     assert out["tests"]["times"]["tests"] == 5000
     assert "output" not in out["tests"]["times"]["commands"][0]
+    assert len(out["tests"]["times"]["slowest"]) == sdlc.retro.indicators.TOP
     assert len(json.dumps(out["tests"])) < 8000
 
 
@@ -2457,7 +2458,7 @@ def test_no_figure_folds_speed_and_stability_into_one() -> None:
 
 def test_retro_and_its_report_show_the_same_figures(tmp_path: Path, capsys) -> None:
     """R1, R5: `retro`'s `process` and `--report` come from one function over one window, and the
-    report runs none of the host's commands."""
+    report runs none of the host's commands but `retro.indicators` (177 R7)."""
     root = _repo(tmp_path)
     _close(root, "001-reopen-drafts", tier=2, trailers=(TOTALS.format(elapsed=76, agent=40),))
     _close(root, "002-draft-sync", closed="2026-10-03")
@@ -3979,8 +3980,8 @@ def _window_section(text: str) -> str:
 
 
 def test_the_report_greys_a_thin_headline(tmp_path: Path) -> None:
-    """170 R7: a *Coverage* line per headline after the window's sentence, in italics and
-    marked a hint under half its changes; the template is left as it is."""
+    """170 R7, 184 R2: a *Coverage* line per headline in the scorecard's Trust band, in italics
+    and marked a hint under half its changes."""
     root = _repo(tmp_path)
     _trust_window(root)
     text = sdlc.retro.retro_report(root, sdlc.load_config(root)[0], date(2026, 10, 24))
@@ -4428,8 +4429,9 @@ def test_hand_built_cost_compares_in_tokens_and_is_missing_in_dollars(tmp_path: 
 
 
 def test_the_report_compares_the_ways_of_building(tmp_path: Path) -> None:
-    """176 R8: the window ends with the *By way of building* table, after the value sentences,
-    every figure with its `n` and `–` for a null, never 0; throughput gains its two columns."""
+    """176 R8, 184 R2: the *By way of building* table is Speed's, the Window's sentence standing
+    alone, every figure with its `n` and `–` for a null, never 0; throughput gains its two
+    columns."""
     root = _repo(tmp_path)
     _close(root, "001-reopen-drafts", closed="2026-10-03", trailers=FACTORY)
     _by_hand(root, "002-draft-titles", (1000, 500, 100), closed="2026-10-10")

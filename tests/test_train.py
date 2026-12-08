@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from factory_helpers import _recorded, said_calls
+from factory_helpers import _recorded, git_calls, said_calls
 from train_driver import DRIVER_STEPS, asked, drive_train, fake_claude, verdict, verified
 from uv_run import uv_script
 
@@ -332,11 +332,11 @@ def _repo(tmp_path: Path, check: str | None = None) -> Path:
 def _ready(
     root: Path, slug: str, edit: dict[str, str], tier: int = 1, gone: tuple[str, ...] = ()
 ) -> Path:
-    """A change made by `sdlc.py new`, built (each path in `edit` written, each in `gone`
-    deleted), at `stage: test` with the approver's READY and a minor impact, one build round every
-    reviewer passed, as a factory run leaves one. Returns its worktree."""
-    code, _, said = factory._sdlc(["new", slug, "--tier", str(tier), "--worktree"], root)
-    assert code == 0, said
+    """A change made by `sdlc.py new`, in process (`uv`'s path is `test_adoption.py`'s and the
+    `train --run` tests'), built (each path in `edit` written, each in `gone` deleted), at `stage:
+    test` with the approver's READY and a minor impact, one build round every reviewer passed, as a
+    factory run leaves one. Returns its worktree."""
+    assert sdlc.cmd_new(root, slug, tier, None, worktree=True) == 0
     tree = next(p for p in (root / ".claude" / "worktrees").iterdir() if p.name.endswith(slug))
     folder = tree / ".sdlc" / "work" / tree.name
     intent = folder / "intent.md"
@@ -470,10 +470,11 @@ def _keeping(name: str):
     return review, arbitrate
 
 
-def _three(tmp_path: Path, check: str | None = None) -> tuple[Path, list[Path]]:
-    """A host with three ready changes, each editing a file of its own."""
+def _three(tmp_path: Path, check: str | None = None, n: int = 3) -> tuple[Path, list[Path]]:
+    """A host with three ready changes (or the first `n`), each editing a file of its own."""
     root = _repo(tmp_path, check)
-    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb", "cc")]
+    slugs = ("aa", "bb", "cc")[:n]
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in slugs]
     return root, trees
 
 
@@ -884,8 +885,9 @@ def test_a_change_landed_again_by_hand_on_the_base_is_reviewed_afresh(tmp_path, 
 def test_failing_acceptance_checks_as_stacked_eject_only_that_change(tmp_path, capsys) -> None:
     """R8: change 2's acceptance check passes on its own but fails once stacked on change 1
     (whose file it forbids): the check runs again on its stacked commit, and 2 alone is ejected,
-    with the check's record named; 1 and 3 land."""
-    root, trees = _three(tmp_path, check="true")
+    with the check's record named; 1 lands. (A change after the ejected one re-stacks and lands:
+    `test_a_kept_landing_change_ejects_only_its_change`, 310.)"""
+    root, trees = _three(tmp_path, check="true", n=2)
     (_folder(trees[1]) / "checks.md").write_text(
         "# Checks\n\n> Acceptance checks.\n\n## No aa.txt\n\n```sh\ntest ! -f aa.txt\n```\n",
         encoding="utf-8",
@@ -894,7 +896,7 @@ def test_failing_acceptance_checks_as_stacked_eject_only_that_change(tmp_path, c
     readings = drive_train(factory, root, capsys)
     last = readings[-1]
     assert last["next"] == "done", last
-    assert last["landed"] == [trees[0].name, trees[2].name]
+    assert last["landed"] == [trees[0].name]
     assert [e["change"] for e in last["ejected"]] == [trees[1].name]
     assert "acceptance checks failed" in last["ejected"][0]["reason"], last["ejected"]
     assert "build/land-accept.md" in last["ejected"][0]["reason"]
@@ -905,7 +907,7 @@ def test_failing_acceptance_checks_as_stacked_eject_only_that_change(tmp_path, c
     assert ("eject", trees[1].name) in steps
     record = _git(trees[1], "show", f"HEAD:.sdlc/work/{trees[1].name}/build/land-accept.md")
     assert record.startswith("ACCEPT: FAIL") and record.count("## Attempt") == 2, record
-    assert len([s for s in _first_parent(root) if s.startswith("Close ")]) == 2
+    assert len([s for s in _first_parent(root) if s.startswith("Close ")]) == 1
 
 
 @needs_uv
@@ -2531,43 +2533,45 @@ def test_train_run_never_runs_a_prompted_command(tmp_path, capsys, monkeypatch) 
 
 @needs_uv
 def test_train_run_stops_at_a_kept_change_and_resumes(tmp_path, capsys, monkeypatch) -> None:
-    """147 R4, R2: the landing reviewer of change two keeps a change: the loop exits naming
-    `eject`, cause `review`, change two, its reason and the way on, recorded as a `stop` in two's
-    `runs/land-step.md`; two is still at its stacked commit, and nothing is closed. Then it
-    resumes."""
-    root, trees = _three(tmp_path, check="true")
-    two = trees[1].name
+    """147 R4, R2: over a base that moved, the landing reviewer of change one keeps a change: the
+    loop exits naming `eject`, cause `review`, change one, its reason and the way on, recorded as
+    a `stop` in one's `runs/land-step.md`; one is still at its stacked commit, and nothing is
+    closed. Then it resumes, re-stacking two past one and landing it (two changes, 310)."""
+    root, trees = _three(tmp_path, check="true", n=2)
+    _move(root, 1)  # so change one moves, and its landing round is reviewed
+    one = trees[0].name
     fake_claude(
         tmp_path,
         monkeypatch,
         {
-            f"{two}:reviewer-behaviour": {"reply": KEEPS},
-            f"{two}:arbiter": {"reply": "- KEPT: behaviour: bb.txt:1: say more\n"},
+            f"{one}:reviewer-behaviour": {"reply": KEEPS.replace("bb.txt", "aa.txt")},
+            f"{one}:arbiter": {"reply": "- KEPT: behaviour: aa.txt:1: say more\n"},
         },
     )
     _begin(root, capsys)
     code, out, _ = _loop(root, capsys)
     assert code == 1, out
     stopped = out["stopped"]
-    assert (stopped["next"], stopped["cause"], stopped["change"]) == ("eject", "review", two), out
+    assert (stopped["next"], stopped["cause"], stopped["change"]) == ("eject", "review", one), out
     assert "kept 1 change" in stopped["reason"], stopped
     assert "/sdlc-factory:land" in stopped["way_on"] and "train --stop" in stopped["way_on"]
     reading = _run(capsys, factory.landing.cmd_train, root)[1]
-    assert _git(trees[1], "rev-parse", "HEAD") == reading["changes"][two]["stacked"]
+    assert _git(trees[0], "rev-parse", "HEAD") == reading["changes"][one]["stacked"]
     assert not [s for s in _first_parent(root) if s.startswith("Close ")], "nothing closed"
     step = factory.read_land_step(
-        (_folder(trees[1]) / factory.LAND_STEP).read_text(encoding="utf-8")
+        (_folder(trees[0]) / factory.LAND_STEP).read_text(encoding="utf-8")
     )
     assert step["step"] == "stop" and step["problems"] == [stopped["reason"], stopped["way_on"]]
 
-    # 147 R5, R16: the person's `train --eject <two>` keeps the cause, then `train --run` lands
-    # one and three, its exit listing two's ejection with that cause.
-    code, ejected = _run(capsys, factory.landing.cmd_train, root, eject=trees[1].name)
+    # 147 R5, R16: the person's `train --eject <one>` keeps the cause, then `train --run`
+    # re-stacks two past it and lands it, its exit listing one's ejection with that cause.
+    code, ejected = _run(capsys, factory.landing.cmd_train, root, eject=one)
     assert code == 0 and ejected["cause"] == "review", ejected
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
-    assert out["landed"] == [trees[0].name, trees[2].name]
-    assert [(e["change"], e["cause"]) for e in out["ejected"]] == [(trees[1].name, "review")]
+    assert out["landed"] == [trees[1].name]
+    assert [(e["change"], e["cause"]) for e in out["ejected"]] == [(one, "review")]
+    assert _first_parent(root)[0] == f"Close {trees[1].name}"
 
 
 @needs_uv
@@ -2648,21 +2652,23 @@ def test_train_run_stops_when_nothing_moves(tmp_path, capsys, monkeypatch) -> No
 
 @needs_uv
 def test_train_run_ejects_a_gate_fault_and_lands_the_rest(tmp_path, capsys, monkeypatch) -> None:
-    """147 R5: a check that fails whenever change two's file exists: one `train --run` ends
-    `done` with one and three landed; two is back at its pre-train commit, its committed
-    `runs/land-step.md` says `eject` and names its gate file, and the exit JSON lists it under
-    `ejected` with cause `gate` and the undo `--eject` printed."""
-    root, trees = _three(tmp_path, check="test ! -f bb.txt")
+    """147 R5: a check that fails whenever change one's file exists: one `train --run` ends
+    `done` with two re-stacked past it and landed; one is back at its pre-train commit, its
+    committed `runs/land-step.md` says `eject` and names its gate file, and the exit JSON lists it
+    under `ejected` with cause `gate` and the undo `--eject` printed (two changes, 310)."""
+    root, trees = _three(tmp_path, check="test ! -f aa.txt", n=2)
     base = _git(root, "rev-parse", "main")
+    _move(root, 1)  # so change one moves, and its ejection has an undo
     fake_claude(tmp_path, monkeypatch)
     _begin(root, capsys)
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
-    assert out["landed"] == [trees[0].name, trees[2].name]
+    assert out["landed"] == [trees[1].name]
     [ejected] = out["ejected"]
-    assert (ejected["change"], ejected["cause"]) == (trees[1].name, "gate"), ejected
+    assert (ejected["change"], ejected["cause"]) == (trees[0].name, "gate"), ejected
     assert out["undos"] and out["undos"][0]["undo"].startswith("git reset --keep "), out
-    tree = trees[1]
+    assert _first_parent(root)[0] == f"Close {trees[1].name}"
+    tree = trees[0]
     assert _git(tree, "rev-parse", "HEAD^") == base and _git(tree, "status", "--porcelain") == ""
     rel = f".sdlc/work/{tree.name}"
     step = factory.read_land_step(_git(tree, "show", f"HEAD:{rel}/{factory.LAND_STEP.as_posix()}"))
@@ -3060,7 +3066,9 @@ def _killed_at_its_gate(tmp_path: Path, capsys, popen: dict, kill) -> None:
     script, flag = tmp_path / "gate.py", tmp_path / "blocked"
     script.write_text(BLOCKING_CHECK, encoding="utf-8")
     py = Path(sys.executable).as_posix()
-    root, trees = _three(tmp_path, check=f'"{py}" "{script.as_posix()}" "{flag.as_posix()}"')
+    # Two changes are enough for "no `Close` carries another's folder" (310).
+    root = _repo(tmp_path, check=f'"{py}" "{script.as_posix()}" "{flag.as_posix()}"')
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
     _begin(root, capsys)
     loop = subprocess.Popen(
         [sys.executable, str(SCRIPT), "train", "--run"],
@@ -3136,11 +3144,10 @@ def test_a_killed_train_run_resumes_on_windows(tmp_path, capsys) -> None:
 
 @needs_uv
 def test_an_ejection_is_recorded_and_amended_in(tmp_path, capsys) -> None:
-    """174 R4: `--eject` and `--stop` each append one row to `runs/ejections.jsonl` in each change
-    they put back, its landing round and cause, amended into the change's commit; no row of
-    `costs.jsonl` is rewritten."""
-    (tmp_path / "eject").mkdir()
-    root, trees = _three(tmp_path / "eject", check="test ! -f bb.txt")
+    """174 R4: `--eject` appends one row to `runs/ejections.jsonl` in the change it puts back, its
+    landing round and cause, amended into the change's commit; no row of `costs.jsonl` is
+    rewritten. `--stop`'s rows: `test_a_stopped_trains_rows_name_it`."""
+    root, trees = _three(tmp_path, check="test ! -f bb.txt")
     tree = trees[1]
     rel = f".sdlc/work/{tree.name}"
     costs = '{"session": "s-1", "role": "builder", "cost_usd": 0.5, "purpose": "build"}\n'
@@ -3149,37 +3156,13 @@ def test_an_ejection_is_recorded_and_amended_in(tmp_path, capsys) -> None:
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys)
     assert [e["change"] for e in readings[-1]["ejected"]] == [tree.name]
+    assert readings[-1]["landed"] == [trees[0].name, trees[2].name], "the rest re-stack and land"
     assert _git(tree, "status", "--porcelain") == "", "the record is in its commit"
     shown = _git(tree, "show", f"HEAD:{rel}/runs/ejections.jsonl")
     rows = [json.loads(x) for x in shown.splitlines()]
     assert [(r["land"], r["cause"]) for r in rows] == [(1, "gate")], rows
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rows[0]["at"]), rows
     assert _git(tree, "show", f"HEAD:{rel}/runs/costs.jsonl") + "\n" == costs, "never rewritten"
-
-    (tmp_path / "stop").mkdir()
-    root, trees = _three(tmp_path / "stop")
-    _begin(root, capsys)
-    readings = drive_train(factory, root, capsys, until=lambda o: o["next"] == "close")
-    moved = [n for n, c in readings[-1]["changes"].items() if c.get("pre")]
-    assert moved, readings[-1]
-    code, out = _run(capsys, factory.landing.cmd_train, root, stop=True)
-    assert code == 0 and out["state"] == "stopped", out
-    for tree in trees:
-        rel = f".sdlc/work/{tree.name}"
-        found = subprocess.run(
-            ["git", "-C", str(tree), "show", f"HEAD:{rel}/runs/ejections.jsonl"],
-            capture_output=True,
-            encoding="utf-8",
-        ).stdout
-        if tree.name not in moved:
-            assert not found, "a change the train never moved has nothing to record"
-            continue
-        rows = [json.loads(x) for x in found.splitlines()]
-        # Nit 2026-11-19-38: a stop's row has the eject's keys, its time and the landing round
-        # the change had reached, which its commit still holds.
-        land = factory.land_round(_folder(tree))
-        assert [(r["land"], r["cause"]) for r in rows] == [(land, "stop")], (tree.name, rows)
-        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rows[0]["at"]), rows
 
 
 @pytest.mark.portable
@@ -3209,8 +3192,10 @@ def test_the_cores_train_gate_copy_reads_every_gate_line() -> None:
 
 @needs_uv
 def test_a_stopped_trains_rows_name_it(tmp_path, capsys) -> None:
-    """180 R4: a stopped train leaves a `stop` row in each committed change's commit, each naming
-    the train by its `began`, 174's three keys first and `train` last."""
+    """180 R4, 174 R4: a stopped train leaves one `stop` row in each committed change's commit,
+    each naming the train by its `began`, 174's three keys first (its time, and the landing round
+    the change had reached, which its commit still holds: nit 2026-11-19-38) and `train` last; a
+    change the train never moved records nothing."""
     root, trees = _three(tmp_path)
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys, until=lambda o: o["next"] == "close")
@@ -3219,11 +3204,20 @@ def test_a_stopped_trains_rows_name_it(tmp_path, capsys) -> None:
     began = factory.read_train(root)["began"]
     code, out = _run(capsys, factory.landing.cmd_train, root, stop=True)
     assert code == 0 and out["state"] == "stopped" and out["problems"] == [], out
-    for tree in (t for t in trees if t.name in moved):
-        shown = _git(tree, "show", f"HEAD:.sdlc/work/{tree.name}/runs/ejections.jsonl")
-        rows = [json.loads(x) for x in shown.splitlines()]
+    for tree in trees:
+        found = subprocess.run(
+            ["git", "-C", str(tree), "show", f"HEAD:.sdlc/work/{tree.name}/runs/ejections.jsonl"],
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout
+        if tree.name not in moved:
+            assert not found, "a change the train never moved has nothing to record"
+            continue
+        rows = [json.loads(x) for x in found.splitlines()]
         assert [(r["cause"], r["train"]) for r in rows] == [("stop", began)], rows
         assert list(rows[0]) == ["at", "land", "cause", "train"], rows
+        assert rows[0]["land"] == factory.land_round(_folder(tree)), (tree.name, rows)
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rows[0]["at"]), rows
 
 
 @needs_uv
@@ -3960,3 +3954,217 @@ def test_the_loop_reports_released_holds(tmp_path, capsys, monkeypatch) -> None:
     assert code == 0 and len(ran) == 2, (out, ran)
     assert sorted(r["change"] for r in out["released"]) == [
         "003-held", "004-plain", "005-first"], out["released"]  # fmt: skip
+
+
+# ---------------------------------------------------------------- one reading asks git once (310)
+
+# The git calls the plain readings of a driven train of three start, at most: under half the 743
+# the same readings started before the memo (310 R2, notes.md's `## Gate time`).
+READING_GIT_BOUND = 370
+
+
+def _counted_readings(monkeypatch, calls: list) -> list[tuple[int, int]]:
+    """Each plain reading's stretch of `calls` (`git_calls()`), as `(start, end)`: `cmd_train`
+    wrapped where the driver reaches it, its steps (`--eject`, `--stop`) left out."""
+    spans: list[tuple[int, int]] = []
+    real = factory.landing.cmd_train
+
+    def reading(root, **kwargs):
+        if kwargs:
+            return real(root, **kwargs)
+        start = len(calls)
+        try:
+            return real(root)
+        finally:
+            spans.append((start, len(calls)))
+
+    monkeypatch.setattr(factory.landing, "cmd_train", reading)
+    return spans
+
+
+@needs_uv
+def test_a_reading_asks_git_each_question_once(tmp_path, capsys, monkeypatch) -> None:
+    """310 R1: at a train of three's first `close`, one more reading asks git each question the
+    memo keeps once a checkout: no branch tip, `--git-path`, config at the base or intent at a
+    commit read twice."""
+    root, _ = _three(tmp_path)
+    _begin(root, capsys)
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") == "close")
+    calls = git_calls(monkeypatch)
+    code, out = _run(capsys, factory.landing.cmd_train, root)
+    assert (code, out["next"]) == (0, "close"), out
+    kept = [c for c in calls if factory._git_class(c[2:]) == "keep"]
+    assert any(c[2] == "rev-parse" for c in kept) and any(c[2] == "show" for c in kept), calls
+    twice = sorted({c for c in kept if kept.count(c) > 1})
+    assert not twice, f"asked git twice in one reading: {twice}"
+
+
+@needs_uv
+def test_a_driven_train_reads_git_within_its_bound(tmp_path, capsys, monkeypatch) -> None:
+    """310 R2: the plain readings of a train of three driven to `done` start no more git calls
+    than `READING_GIT_BOUND`, under half what they started before the memo."""
+    root, _ = _three(tmp_path, check="true")
+    _begin(root, capsys)
+    calls = git_calls(monkeypatch)
+    spans = _counted_readings(monkeypatch, calls)
+    readings = drive_train(factory, root, capsys, strict=True)
+    assert readings[-1]["next"] == "done", readings[-1]
+    counted = sum(end - start for start, end in spans)
+    assert counted <= READING_GIT_BOUND, f"{counted} git calls in {len(spans)} readings"
+
+
+@needs_uv
+def test_the_memo_changes_no_reading(tmp_path, capsys, monkeypatch) -> None:
+    """310 R3: through a train that stacks, gates, bisects and ejects, each reading taken with the
+    memo off and again with it on, the state file and every `runs/land-step.md` put back between
+    the two, prints the same JSON."""
+    root, trees = _three(tmp_path, check="test ! -f bb.txt")
+    _begin(root, capsys)
+    real, memo = factory.landing.cmd_train, factory.git_memo
+    state = _state_file(root)
+    steps = [_folder(t) / factory.LAND_STEP for t in trees]
+    compared: list[str] = []
+
+    def both(root_, **kwargs):
+        if kwargs:
+            return real(root_, **kwargs)
+        kept = {p: p.read_bytes() if p.exists() else None for p in [state, *steps]}
+        monkeypatch.setattr(factory, "git_memo", contextlib.nullcontext)
+        capsys.readouterr()
+        real(root_)
+        off = capsys.readouterr().out
+        for p, data in kept.items():
+            if data is None:
+                p.unlink(missing_ok=True)
+            else:
+                p.write_bytes(data)
+        monkeypatch.setattr(factory, "git_memo", memo)
+        code = real(root_)
+        on = capsys.readouterr().out
+        assert json.loads(off) == json.loads(on), (off, on)
+        compared.append(json.loads(on)["next"])
+        print(on, end="")
+        return code
+
+    monkeypatch.setattr(factory.landing, "cmd_train", both)
+    drive_train(factory, root, capsys, until=lambda o: bool(o.get("ejected")))
+    assert {"stack", "gate", "eject"} <= set(compared), compared
+    assert compared.count("gate") >= 3, f"a tip gate, then a bisected prefix or two: {compared}"
+
+
+def _a_landed_change(tmp_path: Path) -> tuple[Path, Path]:
+    """A repo with one change committed as its landing commits it (`Sdlc-Landed:`, its intent
+    shipped) and a train over it under way, its state written as `train --begin` writes it: git
+    and the scripts in process alone, no `uv`. Returns the main checkout and the worktree."""
+    root = _plain_repo(tmp_path)
+    tree, folder = _shipped(root, "reopen")
+    _git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--amend", "-q", "-m",
+         f"ship {tree.name}\n\n{factory.LANDED}: by=auto")  # fmt: skip
+    tip = _git(root, "rev-parse", "main")
+    mine = {"worktree": str(tree), "pre": None, "on": None, "stacked": None, "stacking": None,
+            "landed": None, "ejected": None, "failed": None, "fault": None,
+            "rounds_before": 0, "checks_sha": None, "checks": []}  # fmt: skip
+    factory.landing.write_train(root, {
+        "base": "main", "by": "auto", "order": [tree.name], "changes": {tree.name: mine},
+        "base_tip": tip, "expected": tip, "moves": 0, "register_moves": 0, "gates": [],
+        "ejections": [], "began": factory._utc_now(),
+    })  # fmt: skip
+    return root, tree
+
+
+@pytest.mark.portable
+def test_the_memo_lives_for_one_reading(tmp_path, capsys, monkeypatch) -> None:
+    """310 R4: nothing outlives a reading. A fix amended into the change between two readings is
+    the second's `stacked` tip, and once a reading returns the memo is gone, so a `_git` call
+    runs git again."""
+    root, tree = _a_landed_change(tmp_path)
+    code, first = _run(capsys, factory.landing.cmd_train, root)
+    assert (code, first["next"]) == (0, "close"), first
+    assert factory._GIT_MEMO is None, "the memo outlived its reading"
+    (tree / f"{tree.name}.txt").write_text("the change, fixed\n", encoding="utf-8")
+    _git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-a", "--amend",
+         "--no-edit")  # fmt: skip
+    fixed = _git(tree, "rev-parse", "HEAD")
+    assert fixed != first["changes"][tree.name]["stacked"]
+    code, second = _run(capsys, factory.landing.cmd_train, root)
+    assert second["changes"][tree.name]["stacked"] == fixed, second
+    calls = git_calls(monkeypatch)
+    for _ in range(2):
+        assert factory._git(tree, "rev-parse", f"refs/heads/{tree.name}") == fixed
+    assert len(calls) == 2, f"each call outside a reading runs git: {calls}"
+
+
+@pytest.mark.portable
+def test_a_git_write_empties_the_memo(tmp_path, monkeypatch) -> None:
+    """310 R5: inside one scope a branch tip is read once; a commit made through `_git` (a
+    command the memo doesn't know as a read) empties it, so the next read is git's new tip."""
+    root = _plain_repo(tmp_path)
+    calls = git_calls(monkeypatch)
+    with factory.git_memo():
+        old = factory._git(root, "rev-parse", "refs/heads/main")
+        assert factory._git(root, "rev-parse", "refs/heads/main") == old
+        assert len(calls) == 1, f"the second read is the memo's: {calls}"
+        assert factory._git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit",
+                            "--allow-empty", "-q", "-m", "moved") is not None  # fmt: skip
+        new = factory._git(root, "rev-parse", "refs/heads/main")
+    assert new and new != old, "the read after the write was the memo's"
+    assert new == _git(root, "rev-parse", "main")
+
+
+@pytest.mark.portable
+def test_the_memo_keeps_git_z_unstripped(tmp_path, monkeypatch) -> None:
+    """310 R6, 246: `_git()` and `_git_z()` are kept under keys of their own, so a listing whose
+    first path starts with a space keeps it, read through `_git_z()` after `_git()` asked the
+    same, and again from the memo."""
+    root = _plain_repo(tmp_path)
+    old = _git(root, "rev-parse", "HEAD")
+    (root / " lead.txt").write_text("x\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "lead")
+    args = ("diff", "--name-only", "-z", old, "HEAD")
+    calls = git_calls(monkeypatch)
+    with factory.git_memo():
+        assert factory._git(root, *args) == "lead.txt\0", "`_git()` strips, as ever"
+        assert factory._git_z(root, *args) == [" lead.txt"]
+        assert factory._git_z(root, *args) == [" lead.txt"]
+    assert len(calls) == 2, f"one call a kind, the second `_git_z()` the memo's: {calls}"
+
+
+@pytest.mark.portable
+def test_the_memo_never_keeps_a_working_tree_or_index_read(tmp_path) -> None:
+    """310: inside one open memo, `status`, `ls-files`, a one-revision `diff`, and `show`,
+    `rev-parse` and `cat-file` of an index path (`:<path>`) are asked of git each time: the tree
+    and the index changed with the test's own git, never through `factory._git()` (which would
+    empty the memo), each is read anew."""
+    root = _plain_repo(tmp_path)
+    reads = [
+        ("status", "--porcelain"),
+        ("ls-files",),
+        ("diff", "--name-only", "HEAD"),
+        ("show", ":.gitignore"),
+        ("rev-parse", ":.gitignore"),
+        ("cat-file", "blob", ":.gitignore"),
+    ]
+    with factory.git_memo():
+        before = [factory._git(root, *args) for args in reads]
+        (root / ".gitignore").write_text(".claude/worktrees/\nbuild/\n", encoding="utf-8")
+        (root / "new.txt").write_text("new\n", encoding="utf-8")
+        _git(root, "add", ".gitignore", "new.txt")
+        after = [factory._git(root, *args) for args in reads]
+    for args, old, new in zip(reads, before, after, strict=True):
+        assert old != new, f"{' '.join(args)} was the memo's answer: {new!r}"
+
+
+@needs_uv
+def test_a_run_of_sdlc_empties_the_memo(tmp_path) -> None:
+    """310: `_sdlc()` empties an open memo before it runs `sdlc.py`, which may move a ref: a tip
+    moved outside `factory._git()` is read anew after it."""
+    root = _plain_repo(tmp_path)
+    with factory.git_memo():
+        old = factory._git(root, "rev-parse", "refs/heads/main")
+        _git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-q",
+             "-m", "moved")  # fmt: skip
+        assert factory._git(root, "rev-parse", "refs/heads/main") == old, "the memo's, as yet"
+        factory._sdlc(["config"], root)
+        new = factory._git(root, "rev-parse", "refs/heads/main")
+    assert new == _git(root, "rev-parse", "main") != old

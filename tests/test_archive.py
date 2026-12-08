@@ -1343,10 +1343,13 @@ def test_config_says_whether_close_can_archive_and_who_numbers(tmp_path, gh, cap
 
 
 def test_last_id_lives_in_sdlc_and_survives_deleting_work(tmp_path, gh) -> None:
+    """The counter is `.sdlc/last-id`, outside `.sdlc/work/`, so deleting the work folder leaves
+    it as it was (310: the test read `next_id()` alone, which an open worktree answers too)."""
     root = _repo(tmp_path, github=False)
     tree = sdlc.checkout_of(_open(root, "first"))
     assert (_state_dir(tree) / "last-id").read_text(encoding="utf-8") == "001\n"
     shutil.rmtree(tree / ".sdlc" / "work")
+    assert (_state_dir(tree) / "last-id").read_text(encoding="utf-8") == "001\n"
     assert sdlc.next_id(root) == "002"
 
 
@@ -2440,7 +2443,8 @@ def test_new_writes_opened_under_github_numbering(tmp_path, gh) -> None:
 def test_close_times_a_factory_change_from_its_run_files(tmp_path, gh, capsys, monkeypatch):
     """162 R7, R8: first the earliest run, ready the last approver before the landing, the
     landing the earliest `since`; overlapping reviewers count once. The line comes after every
-    existing one, which stays as it was, and lands on the `Close` commit."""
+    existing one but `Sdlc-Runtime` (170 R3), each staying as it was, and lands on the `Close`
+    commit."""
     monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
     root = _repo(tmp_path)
@@ -2736,8 +2740,8 @@ RAN = [
 
 
 def test_close_writes_the_runtime_line(tmp_path, gh, capsys, monkeypatch) -> None:
-    """170 R3: after every other line, from the transcripts and the plugin's version; on a drop
-    too, `plugin=` alone with no transcripts."""
+    """170 R3: after every other line, from the transcripts and the plugin's version. A drop's,
+    `plugin=` alone: `test_a_drop_records_the_plugin_alone`."""
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(sdlc, "plugin_version", lambda: "9.0.1")

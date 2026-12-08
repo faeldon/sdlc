@@ -1,0 +1,9 @@
+- KEPT: code: C1: tests/test_train.py:2653: no `train --run` test now ejects a gate fault below another change and lands the one above; make the first of the two changes the faulty one, and update the assertions and docstring
+- KEPT: code: C2: tests/test_train.py:2535: the resumed `train --run` no longer re-stacks and lands a change above the one the person ejected; have the landing reviewer keep a change in the first of the two and assert the second lands
+- KEPT: test: C3: tests/test_train.py: no test fails if the memo keeps a working-tree or index read; add a `portable` test that rereads `status`, `ls-files`, a one-revision `diff` and `show :<path>` inside one `git_memo()` after changing them outside `factory._git`
+
+## Notes
+
+- **What I ran:** `git status` and `git diff`, reads of `intent.md`, `spec.md`, `plan.md`, `notes.md`, the tests and `_run_loop()`, a scan of `tests/test_train.py` for loop tests that mention an ejection, and a grep for tests that use the memo's internals. I ran no tests and not the gate.
+- **C1 and C2:** before this diff, both tests asserted that the first and third changes landed through `train --run`, so a change above the ejected one was re-stacked there. The successors named in the docstrings and `notes.md` run through `drive_train`, which takes the steps itself, not through the loop. The other loop tests I found that mention an ejection don't land a change above an ejected one. Both fixes keep two changes, so the speed gain should hold. Update the "slow train tests" lines in `notes.md` to match.
+- **C3:** `_git_class()` classes all four reads as `pass` today, so the code is right and only the test is missing. The once-per-question test counts only what `_git_class()` itself calls `keep`, so wrongly keeping one of these reads would not fail it. I judged by reading that the memo-on versus memo-off test is unlikely to catch it either; I did not try it with a deliberately broken classifier.

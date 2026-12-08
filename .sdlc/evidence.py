@@ -36,7 +36,7 @@ def tag_times(root: Path) -> list[tuple[str, datetime]]:
     out = subprocess.run(
         ["git", "for-each-ref", "refs/tags/v*", "--sort=creatordate",
          "--format=%(refname:short) %(creatordate:iso-strict)"],
-        cwd=root, capture_output=True, text=True, check=True,
+        cwd=root, capture_output=True, encoding="utf-8", check=True,
     ).stdout  # fmt: skip
     return [(name, _when(stamp)) for name, stamp in (row.split(" ", 1) for row in out.splitlines())]
 
@@ -46,7 +46,7 @@ def bug_issues(root: Path) -> list[dict]:
     out = subprocess.run(
         ["gh", "issue", "list", "--state", "all", "--label", "bug", "--limit", "1000",
          "--json", "labels,createdAt,state"],
-        cwd=root, capture_output=True, text=True, check=True,
+        cwd=root, capture_output=True, encoding="utf-8", check=True,
     ).stdout  # fmt: skip
     return json.loads(out)
 

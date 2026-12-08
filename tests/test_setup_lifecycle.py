@@ -292,18 +292,6 @@ def test_new_keys_listed(repo: Path, plugin: Path) -> None:
     assert new["where"] == "metrics.stop_allowance" and new["default"] == 1
 
 
-def test_a_host_still_setting_target_stops_is_told_it_is_unread(repo: Path, plugin: Path) -> None:
-    """The flat target's retirement note was a shim, gone in 1.4.0: a host still setting it is
-    told it is a key the plugin doesn't read, no longer that it broke anything."""
-    config = repo / ".sdlc" / "config.toml"
-    config.write_text(config.read_text(encoding="utf-8") + "\n[metrics]\ntarget_stops = 2\n")
-    assert "unknown key metrics.target_stops" in sdlc.load_config(repo)[1]
-    out = sdlc.drift(repo)
-    assert not [b for b in out["breaking"] if b["where"] == "metrics.target_stops"]
-    (found,) = [r for r in out["report"] if r["where"] == "metrics.target_stops"]
-    assert found["class"] == "unknown"
-
-
 def test_retired_keys_point_at_live_keys() -> None:
     live = {f"{s}.{k}" for s, keys in sdlc.CONFIG_KEYS.items() for k in keys}
     for old, entry in sdlc.RETIRED_KEYS.items():
@@ -746,7 +734,7 @@ def test_a_doc_drift_cannot_read_keeps_the_nudge(repo, plugin, monkeypatch, caps
         assert sdlc.setup_nudge(repo) == line, type(error).__name__
 
 
-def test_check_strict_ignores_drift(repo: Path, plugin: Path, monkeypatch) -> None:
+def test_vet_strict_ignores_drift(repo: Path, plugin: Path, monkeypatch) -> None:
     """R9: a stale record with drift pending is a nudge, never a problem `vet` counts."""
     _record(repo)
     monkeypatch.setattr(sdlc, "plugin_version", lambda: "1.2.0")

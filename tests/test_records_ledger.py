@@ -134,9 +134,9 @@ FORGED = "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nBuild: {build}\nExit: 0\n
 
 
 def test_no_writer_appends_to_an_unvouched_record(tmp_path, capsys) -> None:
-    """R7: `factory.py gate` refuses to append to a round's or a landing's record it didn't write:
-    nothing runs (the marker is never left), the record is unchanged and the ledger holds no line
-    for it."""
+    """R7: `factory.py gate` refuses to append to a round's record it didn't write: nothing runs
+    (the marker is never left), the record is unchanged and the ledger holds no line for it. A
+    landing's hand-written record is a stop: `test_land_verdict_stops_on_a_hand_written_record`."""
     root = _change(tmp_path)
     marker = tmp_path / "ran"
     _gate_config(root, f"touch {marker}")

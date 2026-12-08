@@ -1800,14 +1800,12 @@ def _status_entries(root: Path) -> list[tuple[str, str]] | None:
     two-letter `XY` code and its path, read as git printed it: never through `_git()`, whose strip
     takes the first entry's leading space (` M path`) and so a character of its path. A rename's
     old path is skipped. None when git fails."""
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all"],
-            capture_output=True, encoding="utf-8", check=True,
-        )  # fmt: skip
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    code, out = factory._git_call(
+        root, ("status", "--porcelain", "-z", "--untracked-files=all"), "z"
+    )
+    if code != 0:
         return None
-    entries, found = done.stdout.split("\0"), []
+    entries, found = out.split("\0"), []
     i = 0
     while i < len(entries):
         entry = entries[i]
@@ -1847,13 +1845,7 @@ def _stray(records: list[str], entries: list[tuple[str, str]]) -> list[str]:
 def _z_listing(root: Path, *args: str) -> list[str] | None:
     """The `\\0`-separated fields a git listing prints in `root`, read as git printed them: never
     through `_git()`, whose strip takes a leading space. None when git fails."""
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return None
-    return [f for f in done.stdout.split("\0") if f]
+    return factory._git_z(root, *args)
 
 
 def _replayed(root: Path) -> dict[str, str] | None:
@@ -2425,12 +2417,8 @@ def _tree_changed(root: Path, a: str, b: str) -> bool:
     """Whether commits `a` and `b` differ outside `.sdlc/work/`: a fix amended into a stacked
     change, which what is above it must re-stack on; never the records, nor the `Close` commits'
     removals, which a rebase past them brings."""
-    done = subprocess.run(
-        ["git", "-C", str(root), "diff", "--quiet", a, b, "--", ".",
-         f":(exclude){factory.work_rel(root)}"],
-        capture_output=True, encoding="utf-8",
-    )  # fmt: skip
-    return done.returncode == 1
+    args = ("diff", "--quiet", a, b, "--", ".", f":(exclude){factory.work_rel(root)}")
+    return factory._git_call(root, args, "text")[0] == 1
 
 
 def register_only(root: Path, old: str, new: str, live: list[dict]) -> bool:
@@ -2552,7 +2540,26 @@ def cmd_train(
     train (R11). `--run` takes the steps itself until `done` or a stop (`_run_loop()`), holding
     the run lock; `--cancel` asks a running loop to stop after the step in flight. While a loop
     runs, `--run`, `--begin`, `--eject` and `--stop` refuse and the plain reading says `running`,
-    writing nothing, but in the loop's own children (`TRAIN_RUN_ENV`)."""
+    writing nothing, but in the loop's own children (`TRAIN_RUN_ENV`). A plain reading keeps
+    git's answers for itself alone (`factory.git_memo()`, 310): each fact asked once, nothing kept
+    past its return."""
+    if begin or eject or stop or run or cancel:
+        return _train_command(root, begin, by, eject, stop, run, cancel, fix, impacts)
+    with factory.git_memo():
+        return _train_command(root)
+
+
+def _train_command(
+    root: Path,
+    begin: list[str] | None = None,
+    by: str | None = None,
+    eject: str | None = None,
+    stop: bool = False,
+    run: bool = False,
+    cancel: bool = False,
+    fix: list[str] | None = None,
+    impacts: list[str] | None = None,
+) -> int:
     trees = factory.worktrees(root)
     main = trees[0][0] if trees else root
     cfg, _ = factory.load_config(main)

@@ -39,9 +39,11 @@ SCRIPTS = [
     REPO / "plugins" / "factory" / "scripts" / "parking.py",
     REPO / "plugins" / "factory" / "scripts" / "run_state.py",
     REPO / "plugins" / "factory" / "scripts" / "autopilot.py",
-    # This repo's own retro indicator, which the retrospective runs on Windows as anywhere.
+    # This repo's own retro indicators and evidence, which the retrospective runs on Windows as
+    # anywhere.
     REPO / ".sdlc" / "function-heat.py",
     REPO / ".sdlc" / "comment-health.py",
+    REPO / ".sdlc" / "evidence.py",
 ]
 GIT_ID = {
     "GIT_AUTHOR_NAME": "t",
@@ -358,11 +360,13 @@ def test_an_unencoded_read_in_a_portable_test_is_caught() -> None:
 
 
 def test_every_script_is_a_windows_script() -> None:
-    """299: every Python script the plugin runs, core's and the factory's, is held to the Windows
-    rules, so a module split out later fails here until it is listed."""
+    """299: every Python script the plugin runs, core's and the factory's, and this repo's own
+    the retrospective runs (`.sdlc/*.py`, 310), is held to the Windows rules, so a module split
+    out later fails here until it is listed."""
     found = {
         *(REPO / "scripts").rglob("*.py"),
         *(REPO / "plugins" / "factory" / "scripts").rglob("*.py"),
+        *(REPO / ".sdlc").glob("*.py"),
     }
     assert not found - set(SCRIPTS), sorted(p.name for p in found - set(SCRIPTS))
 
