@@ -383,10 +383,11 @@ and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `
 `verdicts` decides from the rounds alone and reads no state file but `runs/mended`, the vouched
 `runs/parked.md`, the vouched `runs/edited.md`, which `agent` writes when a builder or resolver
 session changed `decisions.md`, `spec.md` or `runs/unrecorded`, a stop (`session_edits()`), the
-vouched `build/land-accept.md` and whether `checks.md` exists (`prechecked()`, so it names
-`precheck` before `handback`), and the vouched answered and directed round records
-(`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the clock only for a park
-(`now`, which its caller may give): a host's check exiting the base branch's
+vouched `runs/unrecorded`, a reply whose evidence record couldn't be written
+(`evidence_problems()`), the vouched `build/land-accept.md` and whether `checks.md` exists
+(`prechecked()`, so it names `precheck` before `handback`), and the vouched answered and directed
+round records (`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the clock only
+for a park (`now`, which its caller may give): a host's check exiting the base branch's
 `[park] exit` parks the change on the resource it names until a retry,
 with a deadline from the base branch alone, past which it stops, by the rules
 `plugins/factory/scripts/parking.py`'s docstring states, loaded and bound as `landing.py` is, with

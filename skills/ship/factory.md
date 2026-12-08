@@ -17,9 +17,11 @@ the default first, and why the agent chose it.
 Read the decision, the highest round's reviews, every `verified.md` and the ledger: they are
 evidence for Step 3, never a substitute for it. A dropped change your own passes confirm is a
 finding like any other. The builder's reports in `build/round-<N>.md` and the behaviour check's
-`reviews/round-<N>/behaviour.md` end with a `## Evidence` section, each command with its output and
-exit: what the agents say they ran. `build/round-<N>.gate.md`, where there is one, is the script's
-own record of the base branch's gate on each build before its review, every attempt with its exit.
+`reviews/round-<N>/behaviour.md` end with a `## Evidence` section citing the commands their claims
+rest on; each one's exit and output tail is in the reply's evidence record, `build/*.evidence.md`,
+which the script writes from the session's own calls. `build/round-<N>.gate.md`, where there is
+one, is the script's own record of the base branch's gate on each build before its review, every
+attempt with its exit.
 Step 1's gate and acceptance checks still run for themselves.
 
 ## Step 3

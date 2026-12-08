@@ -11,10 +11,11 @@ in `factory.py` can stay light.
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of those commands or their train's named state, or when only code here calls
 it; anything `factory.py` also calls stays there. So `factory.py` keeps `agent` (the landing tasks
-included, the one place the factory runs `claude`), `gate` and `check` (`_run_check()`, the only
-place it runs a host's command), the landing-step record (`_record_land()`, `read_land_step()`,
-which the board's copies follow) and the review's depth. A constant moves only when it is named or
-its whole commented block moves.
+included, the one place the factory runs `claude`), `gate` and `check` (`_run_check()`, the one
+function that runs a host's check and build; the host's other commands are `open-seed`'s worktree
+setup, `_run_setup()`, and `shots()`'s `[ui] serve` and `[ui] shoot`), the landing-step record
+(`_record_land()`, `read_land_step()`, which the board's copies follow) and the review's depth. A
+constant moves only when it is named or its whole commented block moves.
 
 `factory.py` loads this file by path and binds `factory` here to a live view of its own names right
 after (its own `_Names`: the factory never imports `sdlc.py`, and neither does this file). Every

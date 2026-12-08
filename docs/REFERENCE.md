@@ -226,13 +226,17 @@ found, and intent asks its question as it does without one.
 
 ### The machine's share: `SDLC_CPUS`
 
-Every host command the factory runs (the gate's `[commands] check`, `factory.py check`, a landing's
-`[commands] build`), every agent session it starts, and the hand gate's check (`sdlc.py gate`) run
-with `SDLC_CPUS` set to their share of the machine: the usable cores divided by the base branch's
-`gate_jobs` (`.sdlc/factory.toml`, 1 by default), rounded down and never below 1. With
+The host's check and build as the factory runs them (the gate's `[commands] check`, `factory.py
+check`, a landing's `[commands] build`), every agent session it starts, and the hand gate's check
+(`sdlc.py gate`) run with `SDLC_CPUS` set to their share of the machine: the usable cores divided
+by the base branch's `gate_jobs` (`.sdlc/factory.toml`, 1 by default), rounded down and never
+below 1. With
 `gate_jobs = 2` on 18 cores it is 9; with `gate_jobs = 1`, and for a hand gate without the
 factory, it is every core. The script sets it over any value already in the environment, and
-nothing else the plugin runs (ship's commands, `accept`, the retrospective's) is given it.
+nothing else the plugin runs is given it: not the factory's other host commands (`open-seed`'s
+`[commands] worktree_setup`, and `shots`' `[ui] serve` and `[ui] shoot`, which see `SDLC_CPUS` only
+as the factory's own environment has it), and not ship's commands, `accept` or the
+retrospective's.
 
 A check may ignore it and behave exactly as before. One that starts a worker per core can take
 its share instead, falling back to every core when run by hand:

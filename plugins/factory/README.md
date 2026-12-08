@@ -942,12 +942,13 @@ attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --
 `build/land-<n>.build.md`), and an agent's full run of the check that records nothing (`check`),
 through one function (`_run_check()`), the only places it runs a host's command (but for
 `open-seed`, which runs `[commands] worktree_setup` once after build's yes, the question naming it,
-and never under autopilot, `_run_setup()`), each gate holding one of `gate_jobs` slots,
-an OS lock on `sdlc-factory-gate-<k>.lock` in the git common dir that the OS frees however the gate
-ends, and that `sdlc.py gate`, the gate run by hand, takes too, through pinned copies; the change
-brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and `resolve`); a seed's
-private draft folder before its yes (`seed`, and `seed --discard`), and the change opened from it
-after (`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
+and never under autopilot, `_run_setup()`, and `shots`, which starts `[ui] serve` and runs
+`[ui] shoot` for a UI reviewer's screenshots, `shots()`), each gate holding one of `gate_jobs`
+slots, an OS lock on `sdlc-factory-gate-<k>.lock` in the git common dir that the OS frees
+however the gate ends, and that `sdlc.py gate`, the gate run by hand, takes too, through pinned
+copies; the change brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and
+`resolve`); a seed's private draft folder before its yes (`seed`, and `seed --discard`), and the
+change opened from it after (`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
 (`agent`, the one place it runs `claude`); an approved spec draft copied into `spec.md` byte for
 byte (`write-spec`); the screenshots a UI review reads, from `[ui]`'s own commands (`shots`, which

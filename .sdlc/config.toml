@@ -57,11 +57,12 @@ after_bump = "uv lock"
 # by `area: setup`, `area: new` and `area: close` (O1) and `lost-work` (O2). Stops (O3) are
 # already in retro's own metrics.
 evidence = ["uv run --quiet --script .sdlc/evidence.py"]
-# Function-level hotspots for the architecture pass: each top-level function in the four scripts,
-# with the commits since the last retrospective that rewrote some of it and its size, read from
-# the base branch. Then comment health for the Quality pillar, Cost its guardrail: each script's
-# comment density and the files outside 0.10-0.40, docstring coverage of long and hot functions,
-# the share of comments that narrate their line, and comments' share of the scripts' bytes.
+# Function-level hotspots for the architecture pass: each top-level function in the scripts
+# `function-heat.py`'s `FILES` lists, with the commits since the last retrospective that rewrote
+# some of it and its size, read from the base branch. Then comment health for the Quality pillar,
+# Cost its guardrail: each script's comment density and the files outside 0.10-0.40, docstring
+# coverage of long and hot functions, the share of comments that narrate their line, and
+# comments' share of the scripts' bytes.
 indicators = [
   "uv run --quiet --script .sdlc/function-heat.py",
   "uv run --quiet --script .sdlc/comment-health.py",
