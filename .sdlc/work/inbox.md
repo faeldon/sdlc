@@ -252,23 +252,6 @@ Cost: S
 Value: med
 Raised by: 314-docs-tell-the-truth (contract)
 
-## [2026-12-08-18] [bug] The evidence check rejects a cited "cd <path-to-clone> && cmd" that the session ran from its worktree
-
-The evidence check rejects a cited "cd <path-to-clone> && cmd" though the session ran cmd from its worktree. Agents write the placeholder because AGENTS.md forbids home paths, so a behaviour reviewer that works in a scratch host under /tmp and then cites its worktree commands this way fails its mend and its reask and goes to hand (313 round 3: every reviewer passed). Expected: a leading "cd <path-to-clone> &&", or the worktree's own path, matches the bare command run in the session's own checkout.
-
-Severity: high
-Paths: plugins/factory/scripts/evidence.py
-Theme: factory
-
-## [2026-12-08-19] [bug] A harness classifier "no verdict" on a cited command counts as a run with no exit and sends the change to hand
-
-The evidence check reads a harness classifier "no verdict" on a cited command (Claude Code's auto mode: "another call in this response was changed after auto mode reviewed it") as a run with no exit, so a transient refusal spends the round's mend, then its reask, and sends the change to hand although the command passed when it ran. Seen in a host on a builder's long test command sent alongside other calls. Expected: a run the classifier refused is transient and doesn't count, so the latest run with an exit counts; or the builder and behaviour prompts tell the agent to run each command it will cite alone in its own response.
-
-Severity: high
-Paths: plugins/factory/scripts/evidence.py, plugins/factory/agents/builder.md, plugins/factory/agents/reviewer-behaviour.md
-Theme: factory
-Origin: host
-
 ## [2026-12-08-20] [idea] Test that gate --land refuses an unvouched landing gate record
 
 No test drives `gate --land` into a landing gate record it didn't write (`factory.py`'s `_unvouched_refusal()` on `land_gate_path`); only the verdict's stop on one is pinned. Left for later in `.sdlc/work/310-gate-faster/notes.md`, in 310's commit.
