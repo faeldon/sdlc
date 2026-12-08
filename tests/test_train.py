@@ -3293,6 +3293,11 @@ READ_ONLY_PASSES = [
     "grep -r --no-dereference keep src",
     "grep --no-config -q keep README.md",
     "test -f README.md\ngrep -q one README.md",
+    # 320: ugrep named as itself reads `-O` as its extension filter, not BSD's follow.
+    "ugrep -r -O md keep src",
+    "ugrep -rnOmd keep src",
+    "ugrep -r --file-extension=md keep src",
+    "ugrep -q keep README.md",
 ]
 
 READ_ONLY_REFUSALS = [
@@ -3351,6 +3356,25 @@ READ_ONLY_REFUSALS = [
     ("grep --config keep README.md", "--config"),
     ("grep --config=.ugrep keep README.md", "--config=.ugrep"),
     ("grep ---my.cfg keep README.md", "---my.cfg"),
+    # 320: `-O` stays refused for any grep not named as ugrep, one that looks like it included;
+    # ugrep keeps every other refusal, and `ug`, which loads a `.ugrep` config, stays off the list.
+    ("grep -r -O md keep src", "-O"),
+    ("grep --no-config -rOmd keep src", "-rOmd"),
+    ("grep -r --file-extension=md -O md keep src", "-O"),
+    ("ugrep -R keep .", "-R"),
+    ("ugrep -rS keep .", "-rS"),
+    ("ugrep -rOmdS keep .", "-rOmdS"),
+    ("ugrep -r --dereference-files keep .", "--dereference-files"),
+    ("ugrep -d dereference-recurse keep .", "dereference-recurse"),
+    ("ugrep --filter='txt:touch ran' -q keep README.md", "--filter"),
+    ("ugrep ---my.cfg keep README.md", "---my.cfg"),
+    ("ugrep -r -O md keep /etc", "/etc"),
+    ("ug -r -O md keep src", "`ug`"),
+    # 320 round 1: ugrep's `--from` reads the names of the files to search from a file or stdin.
+    ("ugrep --from=names.txt keep", "--from=names.txt"),
+    ("cat names.txt | ugrep --from=- keep", "--from=-"),
+    ("ugrep --from names.txt keep", "--from"),
+    ("/usr/local/bin/ugrep -r -O md keep src", "/usr/local/bin/ugrep"),
     ("cat 'unclosed", "quote"),
     ("cat README.md &&", "empty"),
 ]
@@ -3386,7 +3410,8 @@ def test_read_only_command(tmp_path, command, named) -> None:
     assert why is not None and named in why, (command, why)
     if named == "--config":  # 298 R13 (2026-11-21-26): said of grep, as ugrep, never "makes ugrep"
         assert why == (
-            "`--config` makes grep (ugrep) run a program, write a file or read options from one"
+            "`--config` makes grep (ugrep) run a program, write a file, or read options or file "
+            "names from one"
         ), why
 
 

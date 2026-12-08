@@ -1182,13 +1182,19 @@ def drop_entries(root: Path, ids: list[str]) -> list[str]:
 # The programs a changed acceptance check may run unattended (185 R5), each read-only as called:
 # `git` only with `READ_ONLY_GIT`'s subcommands as its very next word, never with an option that
 # writes a file or runs a program (`READ_ONLY_GIT_REFUSED`). Everything else stops the train.
-READ_ONLY_PROGRAMS = frozenset({"grep", "cat", "head", "tail", "wc", "test", "[", "true", "false",
-                                "git"})  # fmt: skip
+READ_ONLY_PROGRAMS = frozenset({"grep", "ugrep", "cat", "head", "tail", "wc", "test", "[", "true",
+                                "false", "git"})  # fmt: skip
 READ_ONLY_GIT = frozenset({"log", "show", "diff"})
 READ_ONLY_GIT_REFUSED = ("--output", "--ext-diff", "--textconv")
 # grep's flags that follow a symlink while recursing (GNU `-R`, BSD `-S` and `-O`, ugrep `-R` and
 # `-S`), which the path rule can't see: a link inside the checkout read through to a file outside.
 GREP_FOLLOWS = frozenset("RSO")
+# The greps the flag rules below bind: `ugrep` named as itself is one, its `-O` read as ugrep's
+# extension filter (`UGREP_EXTENSION`), not BSD's follow, since its command word proves the binary
+# with nothing run (320). `ug` is not on the list: it loads a `.ugrep` config, which may run a
+# program. Any other grep, ugrep under the name `grep` included, keeps every flag refused.
+GREPS = frozenset({"grep", "ugrep"})
+UGREP_EXTENSION = frozenset("O")
 # GNU grep takes any unambiguous prefix of a long option, so every name with three or more
 # characters after its `--` (`GREP_FOLLOWS_MIN`) that begins one of these is refused (`--der` on,
 # ugrep's own `--dereference` among them), with `=value` or not.
@@ -1198,9 +1204,12 @@ GREP_FOLLOWS_MIN = 3
 # the option's value or the word after `-d`, a pattern of that text included.
 GREP_FOLLOWS_ACTION = "dereference-recurse"
 # ugrep's options that run a program (`--filter`, `--pager`, `--view`), write a file
-# (`--save-config`) or read options from one, which may sit outside the checkout (`--config`,
-# `---FILE`). ugrep takes no prefix of a long option, and GNU and BSD grep have none of these.
-GREP_REFUSED_LONG = frozenset({"--filter", "--pager", "--view", "--save-config", "--config"})
+# (`--save-config`), read options from one, which may sit outside the checkout (`--config`,
+# `---FILE`), or read the names of the files to search from a file or stdin (`--from`), names
+# the path rule never sees (320). ugrep takes no prefix of a long option, and GNU and BSD grep
+# have none of these.
+GREP_REFUSED_LONG = frozenset({"--filter", "--pager", "--view", "--save-config", "--config",
+                               "--from"})  # fmt: skip
 # Outside single quotes: a redirect, a substitution, an escape, a subshell or group.
 READ_ONLY_REFUSED = frozenset(">`$\\(){}<")
 GLOBS = frozenset("*?[")
@@ -1257,9 +1266,10 @@ def read_only_command(text: str, checkout: Path) -> str | None:
     """Why the shell command `text`, a changed acceptance check, isn't on the read-only list
     (185 R5), or None when it is: every simple command in it (`_simple_commands()`) starts with
     one of `READ_ONLY_PROGRAMS`, named bare, with no `VAR=value` before it; `git` takes one of
-    `READ_ONLY_GIT` as its very next word and none of `READ_ONLY_GIT_REFUSED`; `grep` none of the
-    flags that follow symlinks as it recurses (`GREP_FOLLOWS`, any prefix of one of
-    `GREP_FOLLOWS_LONG` grep would take for it, and `GREP_FOLLOWS_ACTION`) and none of ugrep's
+    `READ_ONLY_GIT` as its very next word and none of `READ_ONLY_GIT_REFUSED`; each of `GREPS`
+    none of the flags that follow symlinks as it recurses (`GREP_FOLLOWS`, but for `ugrep`'s
+    `UGREP_EXTENSION`, any prefix of one of `GREP_FOLLOWS_LONG` grep would take for it, and
+    `GREP_FOLLOWS_ACTION`) and none of ugrep's
     `GREP_REFUSED_LONG`, nor `---FILE`; and no word, nor an option's value (after `=`, or
     glued to a short option), is absolute, starts `~`, has a `..` component, or names an existing
     path that resolves outside `checkout`. That last rule sees only the paths the words name: a
@@ -1283,23 +1293,24 @@ def read_only_command(text: str, checkout: Path) -> str | None:
         if program == "git" and (len(words) < 2 or words[1] not in READ_ONLY_GIT):
             said = " ".join(words[:2])
             return f"`{said}`: git runs unattended only as git log, git show or git diff"
+        follows = GREP_FOLLOWS - (UGREP_EXTENSION if program == "ugrep" else frozenset())
         for word in words[1:]:
             if program == "git" and word.startswith(READ_ONLY_GIT_REFUSED):
                 return f"`{word}` makes git write a file or run a program"
             short = word.startswith("-") and not word.startswith("--")
             name = word.partition("=")[0] if word.startswith("--") else ""
             prefix = len(name) - 2 >= GREP_FOLLOWS_MIN
-            if program == "grep" and (
+            if program in GREPS and (
                 (prefix and any(long.startswith(name) for long in GREP_FOLLOWS_LONG))
-                or (short and GREP_FOLLOWS & set(word[1:]))
+                or (short and follows & set(word[1:]))
                 or (word.startswith("-") and GREP_FOLLOWS_ACTION in word)
                 or word == GREP_FOLLOWS_ACTION
             ):
                 return f"`{word}` makes grep follow symlinks, which can lead out of the checkout"
-            if program == "grep" and (name in GREP_REFUSED_LONG or word.startswith("---")):
+            if program in GREPS and (name in GREP_REFUSED_LONG or word.startswith("---")):
                 return (
-                    f"`{word}` makes grep (ugrep) run a program, write a file or read options "
-                    f"from one"
+                    f"`{word}` makes grep (ugrep) run a program, write a file, or read options "
+                    f"or file names from one"
                 )
             values = [word]
             if word.startswith("-"):
