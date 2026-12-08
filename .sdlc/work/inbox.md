@@ -321,3 +321,12 @@ The evidence check rejects a cited "cd <path-to-clone> && cmd" though the sessio
 Severity: high
 Paths: plugins/factory/scripts/evidence.py
 Theme: factory
+
+## [2026-12-08-19] [bug] A harness classifier "no verdict" on a cited command counts as a run with no exit and sends the change to hand
+
+The evidence check reads a harness classifier "no verdict" on a cited command (Claude Code's auto mode: "another call in this response was changed after auto mode reviewed it") as a run with no exit, so a transient refusal spends the round's mend, then its reask, and sends the change to hand although the command passed when it ran. Seen in a host on a builder's long test command sent alongside other calls. Expected: a run the classifier refused is transient and doesn't count, so the latest run with an exit counts; or the builder and behaviour prompts tell the agent to run each command it will cite alone in its own response.
+
+Severity: high
+Paths: plugins/factory/scripts/evidence.py, plugins/factory/agents/builder.md, plugins/factory/agents/reviewer-behaviour.md
+Theme: factory
+Origin: host
