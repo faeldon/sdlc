@@ -191,21 +191,6 @@ Paths: tests/test_sdlc.py
 Introduced by: 307-retro-figure-gaps
 Theme: tests
 
-## [2026-12-08-17] [idea] A build round's gate runs only what the round's diff can affect
-
-A build round's gate runs only what the round's diff can affect, so it finishes in under a
-minute; the full suite stays where it guards main. Today every round gate runs ./check.sh in
-full (ruff, 3,039 tests, two plugin validates): median 305s alone last window, 7-10 minutes
-under today's load, and a builder may pay it up to three times a round. Split the base
-branch's check in two: a fast round check (ruff on the changed files, the tests that import or
-exercise what the diff changed, from the import graph, plus a small always-run set such as
-test_skills and test_nothing_local, and the two validates) and the full check, which the
-landing train's tip gate and CI keep running unchanged, so nothing reaches main less checked
-than today. A test the map misses still fails at the landing tip, at a higher price; the
-change says how often that happened. Target: a round gate under 60s on this repo.
-Theme: gate
-Raised 2026-12-08.
-
 ## [2026-12-08-13] [bug] _run_check()'s docstring says it is the only place a host's command runs
 
 Found by the review of 314-docs-tell-the-truth.
@@ -343,3 +328,19 @@ Paths: scripts/board.py
 Cost: S
 Value: med
 Raised by: 319-designing-card-spec-step (context)
+
+## [2026-12-08-35] [idea] Narrow the round selector's run-a-script rule to tests that really run one
+
+Left undone by 321-fast-round-gate, carried forward when it landed: Rule (e) of `.sdlc/round-tests.py` (a test whose text holds `uv_run` or `--script`) adds 20 test files to any script change, several only because a docstring or a skill's literal says `--script`. Reading the test's code for a subprocess call would narrow it; the spec words it as text, so it stays.
+See .sdlc/work/321-fast-round-gate/notes.md in its commit.
+Raised 2026-12-08.
+
+## [2026-12-08-36] [nit] only `run_digest()` itself is tested with a `round_check`; no test sets one on the base branch and runs `start`, `hold` and the release, so dropping the argument at one of its four call sites would pass, and a held build would then read as a changed run
+
+Raised by the test review of 321-fast-round-gate, round 2: tests/test_factory.py:357: only `run_digest()` itself is tested with a `round_check`; no test sets one on the base branch and runs `start`, `hold` and the release, so dropping the argument at one of its four call sites would pass, and a held build would then read as a changed run
+
+Theme: tests
+Paths: tests/test_factory.py
+Cost: S
+Value: med
+Raised by: 321-fast-round-gate (correctness)
