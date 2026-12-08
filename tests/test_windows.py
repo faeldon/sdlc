@@ -222,22 +222,51 @@ def _keywords(call: ast.Call) -> set[str]:
     return {k.arg for k in call.keywords if k.arg}
 
 
+def _subprocess_calls(source: Path | str) -> list[ast.Call]:
+    """Every call that starts a process: `subprocess.run` and `subprocess.Popen`."""
+    return [c for name in ("run", "Popen") for c in _calls(source, name)]
+
+
+def _unencoded_text_calls(source: Path | str) -> list[int]:
+    """The lines of each text-mode process call that names no `encoding=`."""
+    return sorted(
+        c.lineno
+        for c in _subprocess_calls(source)
+        if {"text", "universal_newlines"} & _keywords(c) and "encoding" not in _keywords(c)
+    )
+
+
+def _shell_calls(source: Path | str) -> list[int]:
+    """The lines of each process call that names `shell=`."""
+    return sorted(c.lineno for c in _subprocess_calls(source) if "shell" in _keywords(c))
+
+
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
 def test_every_text_subprocess_names_its_encoding(script: Path) -> None:
     """R6: text mode without `encoding=` decodes with the locale's code page, cp1252 on Windows."""
-    bad = [
-        c.lineno
-        for c in _calls(script, "run")
-        if {"text", "universal_newlines"} & _keywords(c) and "encoding" not in _keywords(c)
-    ]
-    assert bad == [], f"{script.name}: text-mode subprocess.run without encoding at {bad}"
+    bad = _unencoded_text_calls(script)
+    assert bad == [], f"{script.name}: text-mode subprocess call without encoding at {bad}"
 
 
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
 def test_no_shell_true_anywhere(script: Path) -> None:
     """R7: a host's commands go through `_sh()`, never `shell=True`, which is `cmd.exe` there."""
-    bad = [c.lineno for c in _calls(script, "run") if "shell" in _keywords(c)]
+    bad = _shell_calls(script)
     assert bad == [], f"{script.name}: shell= at {bad}"
+
+
+def test_a_popen_breaking_a_rule_is_caught() -> None:
+    """Seed 2026-12-08-21: the encoding and `shell=` scans read `subprocess.Popen` as they read
+    `subprocess.run`, so a new `Popen` in text mode with no encoding, or with `shell=`, fails."""
+    source = (
+        "subprocess.Popen(argv, text=True)\n"
+        'subprocess.Popen(argv, text=True, encoding="utf-8")\n'
+        "subprocess.Popen(argv, stdout=out_f)\n"
+        'subprocess.Popen("echo hi", shell=True)\n'
+        "Popen(argv, universal_newlines=True)\n"
+    )
+    assert _unencoded_text_calls(source) == [1, 5]
+    assert _shell_calls(source) == [4]
 
 
 def _unlf_writes(source: Path | str) -> list[int]:

@@ -2293,6 +2293,31 @@ def test_an_unvouched_pass_is_not_passed(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_gate_land_refuses_a_landing_record_it_didnt_write(tmp_path, capsys) -> None:
+    """Seed 2026-12-08-20: `gate --land` beside a `build/land-1.gate.md` with no ledger line
+    refuses, naming the record: the check never runs, and the record is left as it was."""
+    root = _repo(tmp_path)
+    marker = tmp_path / "ran"
+    _config(root, f"[commands]\ncheck = {json.dumps(f'touch {marker.as_posix()}')}\n")
+    tree = _ready(root, "forged", "forged's one")
+    (root / "elsewhere.txt").write_text("moved on\n", encoding="utf-8")
+    _git(root, "add", "elsewhere.txt")
+    _git(root, "commit", "-q", "-m", "main moves on")
+    out = _stack(root, tree, capsys)
+    assert (out["state"], out["round"]) == ("stacked", 1), out
+    record = factory.land_gate_path(_folder(tree), 1)
+    _forge(record, "GATE", factory.landed_build(tree))
+    forged = record.read_bytes()
+    code, out = _run(capsys, factory.cmd_gate, tree, "001", True)
+    assert code == 1, out
+    assert "build/land-1.gate.md isn't a record the script wrote" in out["refusals"][0], out
+    assert not marker.exists(), "the check never ran"
+    assert record.read_bytes() == forged, "never appended to"
+    record.unlink()
+    assert _run(capsys, factory.cmd_gate, tree, "001", True)[0] == 0 and marker.exists()
+
+
+@needs_uv
 @pytest.mark.parametrize("how", ["failed", "held", "stale", "edited"])
 def test_a_failed_held_or_stale_precheck_lands_as_today(tmp_path, capsys, how) -> None:
     """308 R12: a `FAIL`, a held attempt, or a record on a build or a `checks.md` that changed
