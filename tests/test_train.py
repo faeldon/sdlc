@@ -4205,6 +4205,263 @@ def test_a_run_of_sdlc_empties_the_memo(tmp_path) -> None:
     assert new == _git(root, "rev-parse", "main") != old
 
 
+# ------------------------------------------------- each landing step asks git once (326)
+
+
+def _read_through_memo(root: Path, ref: str) -> str | None:
+    """`ref` read twice through `factory._git()` under the open memo: the second is the memo's."""
+    first = factory._git(root, "rev-parse", ref)
+    assert factory._git(root, "rev-parse", ref) == first
+    return first
+
+
+@pytest.mark.portable
+def test_the_landings_git_writes_empty_the_memo(tmp_path) -> None:
+    """326 R1: each kind of git write the landing makes (its commit, `rebase --onto`, `rebase
+    --continue`, `reset --keep`), run through `landing._git_run()` under an open memo, empties
+    it: the ref it moved, read through `factory._git()` before, is git's new value after."""
+    root = _plain_repo(tmp_path)
+    run = factory.landing._git_run
+    editor = {**os.environ, "GIT_EDITOR": "true"}
+    with factory.git_memo():
+        # The landing's commit.
+        (root / "a.txt").write_text("one\n", encoding="utf-8", newline="\n")
+        _git(root, "add", "a.txt")
+        old = _read_through_memo(root, "HEAD")
+        done = run(root, ["commit", "-q", "-F", "-"], input="the commit\n")
+        assert done.returncode == 0, done.stderr
+        assert factory._git(root, "rev-parse", "HEAD") == _git(root, "rev-parse", "HEAD") != old
+        # `reset --keep` back to where it was.
+        moved = _read_through_memo(root, "HEAD")
+        assert run(root, ["reset", "-q", "--keep", old]).returncode == 0
+        assert factory._git(root, "rev-parse", "HEAD") == old != moved
+        # `rebase --onto` a side branch: `a.txt` written one way on main, another on `side`.
+        _git(root, "checkout", "-q", "-b", "side")
+        (root / "a.txt").write_text("side\n", encoding="utf-8", newline="\n")
+        _git(root, "add", "a.txt")
+        _git(root, "commit", "-q", "-m", "side")
+        _git(root, "checkout", "-q", "main")
+        (root / "b.txt").write_text("b\n", encoding="utf-8", newline="\n")
+        _git(root, "add", "b.txt")
+        _git(root, "commit", "-q", "-m", "main moves")
+        _git(root, "checkout", "-q", "side")
+        before = _read_through_memo(root, "HEAD")
+        done = run(root, ["rebase", "-q", "--onto", "main", old], env=editor)
+        assert done.returncode == 0, done.stderr
+        assert factory._git(root, "rev-parse", "HEAD") == _git(root, "rev-parse", "HEAD") != before
+        # `rebase --continue` past a conflict the test's own git resolved.
+        _git(root, "checkout", "-q", "main")
+        (root / "a.txt").write_text("main\n", encoding="utf-8", newline="\n")
+        _git(root, "add", "a.txt")
+        _git(root, "commit", "-q", "-m", "main edits a")
+        _git(root, "checkout", "-q", "side")
+        base = _git(root, "merge-base", "side", "main")
+        assert run(root, ["rebase", "-q", "--onto", "main", base], env=editor).returncode != 0
+        stopped = _read_through_memo(root, "HEAD")
+        (root / "a.txt").write_text("both\n", encoding="utf-8", newline="\n")
+        _git(root, "add", "a.txt")
+        done = run(root, ["rebase", "--continue"], env=editor)
+        assert done.returncode == 0, done.stderr
+        assert factory._git(root, "rev-parse", "HEAD") == _git(root, "rev-parse", "HEAD") != stopped
+
+
+@pytest.mark.portable
+def test_landing_starts_git_only_through_its_runner() -> None:
+    """326 R2: no call in `landing.py` starts git but `_git_run()`'s own: a `subprocess` call whose
+    argv is a list starting with `"git"` anywhere else would read stale under a step's memo."""
+    import ast
+
+    path = ROOT / "plugins" / "factory" / "scripts" / "landing.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    runner = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_git_run"
+    )
+    inside = {id(n) for n in ast.walk(runner)}
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        owner = node.func.value
+        if not (isinstance(owner, ast.Name) and owner.id == "subprocess" and node.args):
+            continue
+        argv = node.args[0]
+        first = argv.elts[0] if isinstance(argv, ast.List) and argv.elts else None
+        if isinstance(first, ast.Constant) and first.value == "git" and id(node) not in inside:
+            found.append(node.lineno)
+    assert found == [], f"landing.py starts git outside _git_run() at lines {found}"
+
+
+def _tag_steps(monkeypatch) -> tuple[list[tuple[str, bool]], list[tuple[str, bool]]]:
+    """`land`, `gate` (`gate --land` with `land`), `land --close` and `land-verdicts` wrapped where
+    the driver reaches them: each `factory.emit` made inside one as `(step, memo open)`, and each
+    step's return as `(step, memo gone)`."""
+    emitted: list[tuple[str, bool]] = []
+    returned: list[tuple[str, bool]] = []
+    current: list[str] = []
+    real_emit = factory.emit
+
+    def emit(out: dict, code: int = 0) -> int:
+        if current:
+            emitted.append((current[-1], factory._GIT_MEMO is not None))
+        return real_emit(out, code)
+
+    def wrap(owner, name: str, label) -> None:
+        real = getattr(owner, name)
+
+        def step(*args, **kwargs):
+            tag = label(args, kwargs)
+            current.append(tag)
+            try:
+                return real(*args, **kwargs)
+            finally:
+                current.pop()
+                returned.append((tag, factory._GIT_MEMO is None))
+
+        monkeypatch.setattr(owner, name, step)
+
+    monkeypatch.setattr(factory, "emit", emit)
+    wrap(factory.landing, "cmd_land", lambda a, k: "land")
+    wrap(factory.landing, "cmd_land_close", lambda a, k: "land --close")
+    wrap(factory.landing, "cmd_land_verdicts", lambda a, k: "land-verdicts")
+    gate = lambda a, k: "gate --land" if (a[2] if len(a) > 2 else k.get("land")) else "gate"  # noqa: E731
+    wrap(factory, "cmd_gate", gate)
+    return emitted, returned
+
+
+@needs_uv
+def test_each_landing_step_opens_one_memo_for_its_call(tmp_path, capsys, monkeypatch) -> None:
+    """326 R3: `land`, `gate --land`, `land-verdicts` and `land --close` each emit with a memo
+    open and leave none once they return; a build round's `gate` opens none."""
+    root, trees = _three(tmp_path, check="true")
+    emitted, returned = _tag_steps(monkeypatch)
+    code, out = _run(capsys, factory.cmd_gate, trees[0], "001")
+    assert out.get("verdict") == "PASS", out
+    _begin(root, capsys)
+    first = drive_train(factory, root, capsys, strict=True, until=lambda o: o["next"] == "close")
+    tree, num = Path(first[-1]["worktree"]), first[-1]["change"].split("-")[0]
+    _run(capsys, factory.landing.cmd_land_verdicts, tree, num)
+    readings = drive_train(factory, root, capsys, strict=True)
+    assert readings[-1]["next"] == "done", readings[-1]
+    steps = {tag for tag, _ in emitted}
+    assert steps == {"gate", "land", "gate --land", "land-verdicts", "land --close"}, emitted
+    wrong = [(tag, open_) for tag, open_ in emitted if open_ != (tag != "gate")]
+    assert not wrong, f"a step emitted with the memo the wrong way: {wrong}"
+    assert all(gone for _, gone in returned), f"a memo outlived its step: {returned}"
+
+
+def test_a_hosts_check_empties_the_memo(tmp_path) -> None:
+    """326 R4: `_run_check()` empties an open memo before the host's command runs, which may move
+    a ref: a tip moved outside `factory._git()` is read anew after it."""
+    root = _plain_repo(tmp_path)
+    with factory.git_memo():
+        old = _read_through_memo(root, "HEAD")
+        _git(root, "commit", "--allow-empty", "-q", "-m", "moved")
+        assert factory._git(root, "rev-parse", "HEAD") == old, "the memo's, as yet"
+        assert factory._run_check(root, "true", True, 1).returncode == 0
+        new = factory._git(root, "rev-parse", "HEAD")
+    assert new == _git(root, "rev-parse", "HEAD") != old
+
+
+@needs_uv
+def test_a_landing_gate_keeps_nothing_across_its_slot_wait(tmp_path, capsys, monkeypatch) -> None:
+    """326 R4: a landing's gate asks git anew once its slot is taken: no answer its memo held as it
+    entered `gate_slot()` is still there when the host's check starts."""
+    root, _ = _three(tmp_path, check="true")
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "gate")
+    tree, num = Path(readings[-1]["worktree"]), readings[-1]["change"].split("-")[0]
+    real_slot, real_check = factory.gate_slot, factory._run_check
+    entered: list[dict] = []
+
+    @contextlib.contextmanager
+    def slot(*args, **kwargs):
+        entered.append(dict(factory._GIT_MEMO or {}))
+        with real_slot(*args, **kwargs) as held:
+            yield held
+
+    def check(*args, **kwargs):
+        memo = factory._GIT_MEMO or {}
+        stale = [key for key, kept in entered[-1].items() if memo.get(key) is kept]
+        assert not stale, f"kept across the slot wait: {stale}"
+        return real_check(*args, **kwargs)
+
+    monkeypatch.setattr(factory, "gate_slot", slot)
+    monkeypatch.setattr(factory, "_run_check", check)
+    code, out = _run(capsys, factory.cmd_gate, tree, num, True)
+    assert (code, out.get("verdict")) == (0, "PASS"), out
+    assert entered and entered[0], "the step's memo held answers as it entered its slot"
+
+
+# What R5 compares of every JSON a reading or a step prints.
+COMPARED = ("next", "change", "state", "verdict", "refusals")
+
+
+@needs_uv
+def test_the_step_memos_change_no_step(tmp_path, capsys, monkeypatch) -> None:
+    """326 R5: a train of three that stacks, gates, bisects and ejects, driven to `done` once with
+    `git_memo` stood out and once as shipped, in two scratch repos, prints the same readings and
+    the same `state`, `verdict` and `refusals` from every step."""
+    real_emit, memo = factory.emit, factory.git_memo
+    runs: dict[str, list] = {}
+    for name, opened in (("off", contextlib.nullcontext), ("on", memo)):
+        (tmp_path / name).mkdir()
+        root, _ = _three(tmp_path / name, check="test ! -f bb.txt")
+        seen: list = []
+
+        def emit(out: dict, code: int = 0, seen=seen, root=root) -> int:
+            text = json.dumps({k: out.get(k) for k in COMPARED})
+            for where in (str(root.resolve()), str(root)):
+                text = text.replace(where, "<root>")
+            seen.append(json.loads(text))
+            return real_emit(out, code)
+
+        monkeypatch.setattr(factory, "emit", emit)
+        monkeypatch.setattr(factory, "git_memo", opened)
+        _begin(root, capsys)
+        readings = drive_train(factory, root, capsys)
+        assert readings[-1]["next"] == "done", readings[-1]
+        assert any(r.get("next") == "eject" for r in readings), "the train ejects bb"
+        runs[name] = seen
+    steps = [o for o in runs["on"] if o["state"] or o["verdict"] in ("PASS", "FAIL")]
+    assert len(steps) >= 6, f"the steps printed too little to compare: {runs['on']}"
+    assert runs["off"] == runs["on"]
+
+
+# The git calls the steps a driven train of three takes (`land`, `gate --land`, `land --close`)
+# start in this process, at most: measured at 149 with the step memos (326 R6, notes.md), and at
+# 395 with `git_memo` stood out.
+STEP_GIT_BOUND = 175
+
+
+@needs_uv
+def test_a_driven_trains_steps_read_git_within_their_bound(tmp_path, capsys, monkeypatch) -> None:
+    """326 R6: the git calls `land`, `gate --land` and `land --close` start in process over a
+    train of three driven to `done` stay within `STEP_GIT_BOUND`."""
+    root, _ = _three(tmp_path, check="true")
+    _begin(root, capsys)
+    calls = git_calls(monkeypatch)
+    counted: list[int] = []
+
+    def wrap(owner, name: str) -> None:
+        real = getattr(owner, name)
+
+        def step(*args, **kwargs):
+            start = len(calls)
+            try:
+                return real(*args, **kwargs)
+            finally:
+                counted.append(len(calls) - start)
+
+        monkeypatch.setattr(owner, name, step)
+
+    wrap(factory.landing, "cmd_land")
+    wrap(factory.landing, "cmd_land_close")
+    wrap(factory, "cmd_gate")
+    readings = drive_train(factory, root, capsys, strict=True)
+    assert readings[-1]["next"] == "done", readings[-1]
+    assert sum(counted) <= STEP_GIT_BOUND, f"{sum(counted)} git calls in {len(counted)} steps"
+
+
 # ---------------------------------------------------------------- a kept change at landing (311)
 
 

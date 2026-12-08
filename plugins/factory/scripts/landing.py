@@ -1741,7 +1741,14 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
     (`_dispose()`). It stops there, `state: committed`, the commit the train's pre-train commit:
     bringing the change up to date is the train's (`cmd_train()`, `resolve --onto`), never a
     rebase here. A change landed before, its commit made, is `committed` again with nothing
-    written. Or `refused`, with why."""
+    written. Or `refused`, with why. git's answers are kept for this call alone
+    (`factory.git_memo()`, 326)."""
+    with factory.git_memo():
+        return _land_step(root, ident, by)
+
+
+def _land_step(root: Path, ident: str, by: str) -> int:
+    """`cmd_land()`'s body, under the memo it opens."""
     folder, refusal = factory.find_change(root, ident)
     out: dict = {"change": None, "state": "refused", "refusals": [], "filed_nits": []}
     refusal = factory.by_refusal(root, by) or refusal
@@ -1865,6 +1872,29 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
     return [f"--add={p}" for p in found], None, None
 
 
+def _git_run(
+    root: Path,
+    args: list[str],
+    *,
+    input: str | None = None,
+    env: dict | None = None,
+    binary: bool = False,
+) -> subprocess.CompletedProcess:
+    """The one way `landing.py` starts git (326): `git -C <root> <args>`, its output captured,
+    UTF-8 text unless `binary` (bytes, for a blob written back as it is), never `check`, never a
+    shell. A command `factory._git_class()` calls a `write` (the commit, an amend, a rebase, a
+    reset) empties an open memo first, so a read after it is git's; nothing it runs is kept.
+    Raises what `subprocess.run` raises."""
+    if factory._git_class(args) == "write":
+        factory._git_forget()
+    if binary:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, env=env)
+    return subprocess.run(
+        ["git", "-C", str(root), *args], input=input, capture_output=True, encoding="utf-8",
+        env=env,
+    )  # fmt: skip
+
+
 def _land_commit(
     root: Path,
     folder: Path,
@@ -1880,15 +1910,13 @@ def _land_commit(
     refs = ((cfg_out or {}).get("archive") or {}).get("ids_from") == "github"
     message = land_message(root, folder, by, refs, nits, unreviewed, persons, proposed)
     try:
-        subprocess.run(
-            ["git", "-C", str(root), "commit", "-q", "-F", "-"], input=message,
-            capture_output=True, encoding="utf-8", check=True,
-        )  # fmt: skip
-    except subprocess.CalledProcessError as e:
-        said = (e.stderr or "").strip() or (e.stdout or "").strip() or str(e)
-        return f"the commit failed: {said[-500:]}"
+        done = _git_run(root, ["commit", "-q", "-F", "-"], input=message)
     except OSError as e:
         return f"the commit failed: {e}"
+    if done.returncode:
+        said = (done.stderr or "").strip() or (done.stdout or "").strip()
+        said = said or f"git exited {done.returncode}"
+        return f"the commit failed: {said[-500:]}"
     return None
 
 
@@ -2060,7 +2088,14 @@ def cmd_land_close(root: Path, ident: str) -> int:
     its `runs/land-train.md` and record amended in, and after the close the train records it
     landed and the new tip it expects. Outside a train a base that moved is a stop: the train is
     what brings a change up to date. A change an earlier train committed, taken again by a train
-    the person began, is recorded as theirs first (`_relanded_by_person()`, 311 D2)."""
+    the person began, is recorded as theirs first (`_relanded_by_person()`, 311 D2). git's
+    answers are kept for this call alone (`factory.git_memo()`, 326)."""
+    with factory.git_memo():
+        return _land_close_step(root, ident)
+
+
+def _land_close_step(root: Path, ident: str) -> int:
+    """`cmd_land_close()`'s body, under the memo it opens."""
     folder, refusal = factory.find_change(root, ident)
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
@@ -2141,9 +2176,9 @@ def cmd_land_close(root: Path, ident: str) -> int:
             # alone: its own commits, replayed onto the base, whose tree differs from what it sat
             # on only under the change folders and the register.
             onto = f"refs/heads/{base}"
-            done = subprocess.run(
-                ["git", "-C", str(root), "rebase", "-q", "--onto", onto, mine["on"]],
-                capture_output=True, encoding="utf-8", env={**os.environ, "GIT_EDITOR": "true"},
+            done = _git_run(
+                root, ["rebase", "-q", "--onto", onto, mine["on"]],
+                env={**os.environ, "GIT_EDITOR": "true"},
             )  # fmt: skip
             if done.returncode:
                 factory._git(root, "rebase", "--abort")
@@ -2335,11 +2370,9 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     text = landed_by.sub(r"\1person", message.strip()) + "\n"
     # `--only` with no paths rewrites the message alone: whatever is staged stays out, for
     # `_amend_record()` to refuse as a stray, never landed unreviewed under `by=person`.
-    done = subprocess.run(
-        ["git", "-C", str(root), "commit", "-q", "--amend", "--only", "--cleanup=whitespace",
-         "-F", "-"],
-        input=text, capture_output=True, encoding="utf-8",
-    )  # fmt: skip
+    done = _git_run(
+        root, ["commit", "-q", "--amend", "--only", "--cleanup=whitespace", "-F", "-"], input=text
+    )
     if done.returncode:
         return f"the landing couldn't be recorded as the person's: {done.stderr.strip()[-300:]}"
     return None
@@ -2358,10 +2391,9 @@ def _say_fixed(root: Path, folder: Path, k: int, words: str) -> str | None:
     if said in paragraphs:
         return None
     text = "\n\n".join([*paragraphs[:-1], said, paragraphs[-1]]) + "\n"
-    done = subprocess.run(
-        ["git", "-C", str(root), "commit", "-q", "--amend", "--cleanup=whitespace", "-F", "-"],
-        input=text, capture_output=True, encoding="utf-8",
-    )  # fmt: skip
+    done = _git_run(
+        root, ["commit", "-q", "--amend", "--cleanup=whitespace", "-F", "-"], input=text
+    )
     if done.returncode:
         return f"the fix couldn't be said in the commit: {done.stderr.strip()[-300:]}"
     return None
@@ -2645,10 +2677,7 @@ def _put_back(tree: Path, folder: Path, mine: dict) -> tuple[str | None, str | N
         return None, None
     _amend_record(tree, folder)  # dirty records into the stacked commit, so the reset is clean
     kept = factory._git(tree, "rev-parse", "HEAD") or head
-    done = subprocess.run(
-        ["git", "-C", str(tree), "reset", "-q", "--keep", mine["pre"]],
-        capture_output=True, encoding="utf-8",
-    )  # fmt: skip
+    done = _git_run(tree, ["reset", "-q", "--keep", mine["pre"]])
     if done.returncode:
         return None, f"git reset --keep {mine['pre'][:12]} refused: {done.stderr.strip()[-300:]}"
     factory._git(tree, "checkout", "-q", kept, "--", folder.relative_to(tree).as_posix())
@@ -3697,15 +3726,13 @@ def _rebase_settling(
     `.sdlc/last-id` conflicts, it settles itself (`_settle_counter()`) and the rebase goes on, a
     commit at a time, up to `RESOLVE_STEPS`. Returns git's last result and the files left
     conflicted for the builder."""
-    done = subprocess.run(["git", "-C", str(root), "rebase", "-q", "--onto", onto, upstream],
-                          capture_output=True, encoding="utf-8", env=env)  # fmt: skip
+    done = _git_run(root, ["rebase", "-q", "--onto", onto, upstream], env=env)
     _settle_counter(root)
     files = factory._conflicted(root)
     for _ in range(factory.RESOLVE_STEPS):
         if not (done.returncode and not files and factory._rebasing(root)):
             break
-        done = subprocess.run(["git", "-C", str(root), "rebase", "--continue"],
-                              capture_output=True, encoding="utf-8", env=env)  # fmt: skip
+        done = _git_run(root, ["rebase", "--continue"], env=env)
         _settle_counter(root)
         files = factory._conflicted(root)
     return done, files
@@ -3773,7 +3800,7 @@ def _replay(root: Path, folder: Path, mine: dict) -> bool:
     if not kept or not pre:
         return False
     rel = folder.relative_to(root).as_posix() + "/" + LAND_RESOLUTION.as_posix()
-    shown = subprocess.run(["git", "-C", str(root), "show", f"{pre}:{rel}"], capture_output=True)
+    shown = _git_run(root, ["show", f"{pre}:{rel}"], binary=True)
     try:
         text = shown.stdout.decode("utf-8") if shown.returncode == 0 else ""
     except UnicodeDecodeError:
@@ -3793,7 +3820,7 @@ def _replay(root: Path, folder: Path, mine: dict) -> bool:
             return False
     blobs = {}
     for path, sha in results.items():
-        got = subprocess.run(["git", "-C", str(root), "cat-file", "blob", sha], capture_output=True)
+        got = _git_run(root, ["cat-file", "blob", sha], binary=True)
         if got.returncode:
             return False
         blobs[path] = got.stdout
@@ -4049,8 +4076,7 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     for record in own:
         if (folder / record).is_file():
             factory._git(root, "add", "--", (folder / record).relative_to(root).as_posix())
-    done = subprocess.run(["git", "-C", str(root), "rebase", "--continue"], capture_output=True,
-                          encoding="utf-8", env=env)  # fmt: skip
+    done = _git_run(root, ["rebase", "--continue"], env=env)
     if named is not None:
         named[1].pop("conflict", None)
         named[1].pop("replayed", None)
@@ -4092,7 +4118,14 @@ def cmd_land_verdicts(root: Path, ident: str, record: bool = False) -> int:
     change, a mendable problem beside one of those, or one still there after its mend and its
     reask, which names `/sdlc:ship`.
     It writes nothing but with `record`, which the land skill passes: then a `stop` is written to
-    `runs/land-step.md` with its problems, for the board."""
+    `runs/land-step.md` with its problems, for the board. git's answers are kept for this call
+    alone (`factory.git_memo()`, 326)."""
+    with factory.git_memo():
+        return _land_verdicts_step(root, ident, record)
+
+
+def _land_verdicts_step(root: Path, ident: str, record: bool) -> int:
+    """`cmd_land_verdicts()`'s body, under the memo it opens."""
     cfg, _ = factory.load_config(root)
     folder, refusal = factory.find_change(root, ident)
     if refusal:

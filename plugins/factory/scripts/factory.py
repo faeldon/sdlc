@@ -124,7 +124,7 @@ import time
 import tomllib
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from string import Template
@@ -512,7 +512,8 @@ LEAD_RE = re.compile(r"^`?([^\s:`]*[./][^\s:`]*?)(?::(\d+(?:[-–]\d+)?))?`?:\s+
 CONFIG_FILE = Path(".sdlc") / "factory.toml"
 
 
-# What one train reading has asked git, while `git_memo()` holds it open (310), else None.
+# What git has been asked in one question's span, while `git_memo()` holds it open (310), else
+# None.
 _GIT_MEMO: dict | None = None
 # The git verbs whose answer depends on refs and objects alone, which a reading keeps
 # (`_git_class()`); and those that read the working tree or the index, which it never keeps.
@@ -523,9 +524,11 @@ _GIT_PASSED = frozenset({"status", "ls-files"})
 @contextmanager
 def git_memo():
     """A memo of git's answers for one question's span (310): opened by `landing.cmd_train()`'s
-    plain reading and by one `load_config()` call, emptied on its way out, an exception included,
-    so nothing outlives the call that opened it. Opened again inside one already open, it is the
-    same memo."""
+    plain reading, by one `load_config()` call, and by each landing step for its own call (326):
+    `landing.cmd_land()`, `cmd_gate()` with `land`, `landing.cmd_land_verdicts()` and
+    `landing.cmd_land_close()`. Emptied on its way out, an exception included, so nothing
+    outlives the call that opened it. Opened again inside one already open, it is the same
+    memo."""
     global _GIT_MEMO
     if _GIT_MEMO is not None:
         yield
@@ -563,7 +566,9 @@ def _git_class(args: tuple[str, ...] | list[str]) -> str:
 
 
 def _git_forget() -> None:
-    """Empty the open memo, if one is: a command it can't see into may have moved a ref."""
+    """Empty the open memo, if one is: a command it can't see into may have moved a ref. Called
+    by `_git_call()` before a write, `_sdlc()`, `_run_check()` before a host's command,
+    `cmd_gate()` once its slot is taken, and `landing._git_run()` before a write (326)."""
     if _GIT_MEMO is not None:
         _GIT_MEMO.clear()
 
@@ -5669,7 +5674,9 @@ def _run_check(
     train's tip, and `[commands] round_check` for a build round's `gate` (321). The host's other
     commands are `open-seed`'s worktree setup, `_run_setup()`, and `shots()`'s `[ui] serve` and
     `[ui] shoot`. A check's environment is `child_env(jobs)`, with `extra` over it: a round check's
-    `ROUND_ENV`, given by `gate` alone. Raises what `subprocess.run` raises."""
+    `ROUND_ENV`, given by `gate` alone. An open memo is emptied first: the host's command, or a
+    git hook it fires, may move a ref (326). Raises what `subprocess.run` raises."""
+    _git_forget()
     if capture:
         return subprocess.run(
             _sh(command), cwd=root, capture_output=True, encoding="utf-8", errors="replace",
@@ -5780,17 +5787,8 @@ def cli_check(root: Path, args) -> int:
     return cmd_check(root, args.id)
 
 
-def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) -> int:
-    """Run the base branch's `[commands] check` in the change's worktree on its newest build, and
-    add the attempt to `build/round-<N>.gate.md`; with `land`, on the change as a landing rebased
-    it, into `build/land-<n>.gate.md`. With `land` and `build`, its `[commands] build` instead,
-    once at a landing train's tip (`landing._train_build()`), into `build/land-<n>.build.md`,
-    first line `BUILD:`; never in a build round. A build round runs `[commands] round_check` in
-    `check`'s place when the base branch names both (`_round_command()`, 321), its attempt marked
-    `Scope: round`, and the output names the `scope` (and `why`, when the round fell back to
-    `check`). PASS only on exit 0, within `GATE_TIMEOUT`, with
-    the tree as it found it. Writes only that file, its copy of the output holding no path of
-    this machine's (`_placeholders()`): the record is committed with the change."""
+def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
+    """`cmd_gate()`'s body, under the memo it opens for a landing's gate."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -5836,6 +5834,8 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
     level = "land" if land else "normal"
     try:
         with gate_slot(root, cfg["gate_jobs"], folder.name, level) as (slot, waited):
+            # Another worktree's close may have moved the base while this gate waited (326).
+            _git_forget()
             before = _tree_hashes(root, base)
             start = time.monotonic()
             try:
@@ -5905,6 +5905,22 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
         out["why"] = fallback
     out["to"] = path.relative_to(root).as_posix()
     return emit(out, 0 if verdict == "PASS" else 1)
+
+
+def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) -> int:
+    """Run the base branch's `[commands] check` in the change's worktree on its newest build, and
+    add the attempt to `build/round-<N>.gate.md`; with `land`, on the change as a landing rebased
+    it, into `build/land-<n>.gate.md`. With `land` and `build`, its `[commands] build` instead,
+    once at a landing train's tip (`landing._train_build()`), into `build/land-<n>.build.md`,
+    first line `BUILD:`; never in a build round. A build round runs `[commands] round_check` in
+    `check`'s place when the base branch names both (`_round_command()`, 321), its attempt marked
+    `Scope: round`, and the output names the `scope` (and `why`, when the round fell back to
+    `check`). PASS only on exit 0, within `GATE_TIMEOUT`, with
+    the tree as it found it. Writes only that file, its copy of the output holding no path of
+    this machine's (`_placeholders()`): the record is committed with the change. With `land`,
+    git's answers are kept for this call alone (`git_memo()`, 326)."""
+    with git_memo() if land else nullcontext():
+        return _gate_step(root, ident, land, build)
 
 
 @command(
