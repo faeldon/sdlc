@@ -234,46 +234,6 @@ Left undone by 299-module-tidy-up, carried forward when it landed: A park's `- N
 See .sdlc/work/299-module-tidy-up/notes.md in its commit.
 Raised 2026-12-07.
 
-## [2026-12-07-35] [bug] landing.py's docstring misses two places the factory runs a host command
-
-Found by the review of 299-module-tidy-up.
-pre-existing: [contract] plugins/factory/scripts/landing.py:15: the module docstring still calls `_run_check()` "the only place it runs a host's command", but `open-seed`'s `_run_setup()` and `shots` run host commands too
-
-Severity: low
-Paths: plugins/factory/scripts/landing.py
-
-## [2026-12-07-36] [bug] The factory README leaves shots out of where host commands run
-
-Found by the review of 299-module-tidy-up.
-pre-existing: [context] plugins/factory/README.md:876: says `gate`, `gate --land --build` and `check` are the only places the factory runs a host's command, except `open-seed`'s setup. `shots` also runs `[ui] serve` and `[ui] shoot`, as lines 886 and 916-917 of the same file say. This change fixes that sentence in `AGENTS.md` only.
-
-Severity: low
-Paths: plugins/factory/README.md
-
-## [2026-12-07-37] [bug] REFERENCE.md's list of the factory's host commands is incomplete
-
-Found by the review of 299-module-tidy-up.
-pre-existing: [context] docs/REFERENCE.md:228: "Every host command the factory runs (…)" lists only the check, `factory.py check` and the build, and says they run with `SDLC_CPUS`. The factory also runs `worktree_setup`, `[ui] serve` and `[ui] shoot`, which `plugins/factory/README.md:918-919` says are not given it.
-
-Severity: low
-Paths: docs/REFERENCE.md
-
-## [2026-12-07-38] [nit] the `retro.indicators` comment still says function heat reads "the four scripts", and `FILES` now holds eight; say "the scripts `function-heat.py` lists"
-
-Raised by the code review of 299-module-tidy-up, round 1: .sdlc/config.toml:60: the `retro.indicators` comment still says function heat reads "the four scripts", and `FILES` now holds eight; say "the scripts `function-heat.py` lists"
-
-Theme: docs
-Paths: .sdlc/config.toml
-Cost: S
-Value: med
-Raised by: 299-module-tidy-up (correctness)
-
-## [2026-12-08-1] [idea] AGENTS.md's list of state files `verdicts` reads leaves out runs/unrecorded
-
-Left undone by 298-landing-hardening, carried forward when it landed: pre-existing: [context] AGENTS.md:369: the list of state files `verdicts` reads ("reads no state file but …") leaves out `runs/unrecorded`. `run_state.py` already read it through `evidence_problems()` before this change.
-See .sdlc/work/298-landing-hardening/notes.md in its commit.
-Raised 2026-12-08.
-
 ## [2026-12-08-2] [nit] no case tampers with a note that still holds another reply's line, so loosening `bool(old) and not lines` in `_note_unrecorded()` to `bool(old)` would pass the tests while re-vouching a note with a line deleted; add a two-line note, delete one line, record a third reply's run and assert the note stays unvouched
 
 Raised by the test review of 298-landing-hardening, round 2: tests/test_evidence_record.py:446: no case tampers with a note that still holds another reply's line, so loosening `bool(old) and not lines` in `_note_unrecorded()` to `bool(old)` would pass the tests while re-vouching a note with a line deleted; add a two-line note, delete one line, record a third reply's run and assert the note stays unvouched
@@ -283,12 +243,6 @@ Paths: tests/test_evidence_record.py
 Cost: S
 Value: med
 Raised by: 298-landing-hardening (correctness)
-
-## [2026-12-08-3] [idea] Name the factory's landing in the checks.md template note
-
-Left undone by 304-docs-followups, carried forward when it landed: `plugins/factory/agents/builder.md` still quotes `templates/checks.md`'s note, which says `/sdlc:ship` reruns the checks; a factory change's checks are rerun by `/sdlc-factory:land`'s `factory.py accept`. The note is the template's own text, so a rewording belongs in the template (and the builder's copy beside it), not here.
-See .sdlc/work/304-docs-followups/notes.md in its commit.
-Raised 2026-12-08.
 
 ## [2026-12-08-6] [idea] A host declares its own skills' cases for ship and the landing
 
@@ -311,14 +265,6 @@ Raised 2026-12-08.
 Left undone by 305-evidence-leftovers, carried forward when it landed: behaviour: plugins/factory/scripts/factory.py:4383: `_through_links()` resolves the whole path, so it also follows symlinks inside the checkout. When the checkout is reached through a symlink and the file is itself a link out of it (as `.venv/bin/python` usually is), the path is left unmarked. Citing `<path-to-clone>/venv-python -V` after running `<link>/repo/venv-python -V` is refused with "the session never ran it", while the same citation after the direct run is accepted. Outcome 2 says the checkout is marked whether it is reached directly or through a symlink. Mark only the leading part of the path that resolves to the main checkout and keep the rest as written, in this and the copy in `scripts/factory_records.py:1410`, and test a linked path to an in-checkout symlink that points outside.
 See .sdlc/work/305-evidence-leftovers/notes.md in its commit.
 Raised 2026-12-08.
-
-## [2026-12-08-5] [bug] Ship's factory brief says agents' evidence holds output and exits, which it doesn't
-
-Found by the review of 305-evidence-leftovers.
-pre-existing: skills/ship/factory.md:20: it tells ship that a factory run's `## Evidence` holds "each command with its output and exit". The builder and behaviour reviewer are told to write neither (`plugins/factory/agents/builder.md:238`, `reviewer-behaviour.md:101`), so whoever ships may look for exits that aren't there, or treat their absence as a gap.
-
-Severity: low
-Paths: skills/ship/factory.md
 
 ## [2026-12-08-7] [idea] Make the POSIX unlock in closing.py and board.py a real LOCK_UN
 
@@ -386,3 +332,35 @@ than today. A test the map misses still fails at the landing tip, at a higher pr
 change says how often that happened. Target: a round gate under 60s on this repo.
 Theme: gate
 Raised 2026-12-08.
+
+## [2026-12-08-13] [bug] _run_check()'s docstring says it is the only place a host's command runs
+
+Found by the review of 314-docs-tell-the-truth.
+pre-existing: [correctness] plugins/factory/scripts/factory.py:5528: `_run_check()`'s docstring still calls it "the one place this script runs a host's command". `_run_setup()` and `shots()` in the same script also run host commands. It should say it is the one function for the check and the build.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py
+
+## [2026-12-08-14] [idea] Say in the process guide who reruns a factory change's checks, if it should
+
+Left undone by 314-docs-tell-the-truth, carried forward when it landed: pre-existing: guide/process.md:292: says `/sdlc:ship` reruns a change's `checks.md` check before it commits, and leaves out the factory landing's `factory.py accept`
+See .sdlc/work/314-docs-tell-the-truth/notes.md in its commit.
+Raised 2026-12-08.
+
+## [2026-12-08-15] [bug] the checks.md entry leaves out the factory landing's rerun
+
+Found by the review of 314-docs-tell-the-truth.
+pre-existing: [context] docs/FEATURES.md:166: the `checks.md` entry says each block is one "ship reruns before it commits". A factory change's checks are rerun by `factory.py accept` at its landing, which is the case the change adds to `templates/checks.md`'s note.
+
+Severity: low
+Paths: docs/FEATURES.md
+
+## [2026-12-08-16] [nit] reword `_run_check()`'s docstring the way `landing.py`'s now reads ("the one function that runs a host's check and build"), so all the host-command lists agree
+
+Raised by the security review of 314-docs-tell-the-truth, round 1: plugins/factory/scripts/factory.py:5528: reword `_run_check()`'s docstring the way `landing.py`'s now reads ("the one function that runs a host's check and build"), so all the host-command lists agree
+
+Theme: docs
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: med
+Raised by: 314-docs-tell-the-truth (contract)
