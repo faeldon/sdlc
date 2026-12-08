@@ -26,22 +26,37 @@ sdlc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sdlc)
 
 FAKE = """\
-import json, os, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+try:
+    import casemap
+except ImportError:
+    casemap = None
+said = getattr(casemap, "SAID", {})
 kind = sys.argv[1]
-entry = {"kind": kind, "argv": sys.argv[2:], "cwd": Path.cwd().resolve().as_posix()}
+entry = {"kind": kind, "argv": sys.argv[2:], "cwd": Path.cwd().resolve().as_posix(),
+         "files": sorted(os.listdir("."))}
 if kind == "run":
-    entry["scope_json"] = (Path(sys.argv[3]) / "scope.json").is_file()
+    entry["scope_json"] = (Path(sys.argv[-1]) / "scope.json").is_file()
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps(entry) + "\\n")
+if os.environ.get("FAKE_WRITE"):
+    Path(os.environ["FAKE_WRITE"]).write_text("left behind\\n", encoding="utf-8")
 if kind.startswith("scope"):
+    if os.environ.get("FAKE_GRANDCHILD"):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        Path(os.environ["FAKE_GRANDCHILD"]).write_text(str(child.pid), encoding="utf-8")
     time.sleep(float(os.environ.get("FAKE_SCOPE_SLEEP", "0")))
-    sys.stdout.write(os.environ.get("FAKE_SCOPE", ""))
+    sys.stdout.write(said.get("scope", os.environ.get("FAKE_SCOPE", "")))
     sys.exit(int(os.environ.get("FAKE_SCOPE_EXIT", "0")))
-sys.stdout.write(os.environ.get("FAKE_RUN", ""))
+sys.stdout.write(said.get("run", os.environ.get("FAKE_RUN", "")))
 sys.exit(int(os.environ.get("FAKE_RUN_EXIT", "0")))
 """
+# The change's own copy of a script: the same fake, but logging a kind no test asks for as the
+# base branch's, so a call of it shows.
+CHANGED = FAKE.replace("kind = sys.argv[1]", 'kind = "changed-" + sys.argv[1]')
 SCOPE = {
     "skills": ["drafts"],
     "cases": [{"name": "reopen-drafts", "suite": "drafts", "allowance": 1},
@@ -74,8 +89,27 @@ def _git(root: Path, *args: str) -> str:
 
 def _cases_table(fake: Path, kind: str = "scope") -> str:
     call = f"{shlex.quote(Path(sys.executable).as_posix())} {shlex.quote(fake.as_posix())}"
-    return (f'[cases]\nscope = "{call} {kind} {{base}}"\n'
-            f'run = "{call} run {{base}} {{out}}"\n')  # fmt: skip
+    return (f'[cases]\nscope = "{call} {kind} {{base}} {{checkout}}"\n'
+            f'run = "{call} run {{base}} {{checkout}} {{out}}"\n')  # fmt: skip
+
+
+def _tools_table(scope: str = "tools/cases", run: str = "tools/cases") -> str:
+    """`[cases]` running scripts in the repo's `tools/`, by the interpreter running the tests."""
+    call = shlex.quote(Path(sys.executable).as_posix())
+    return (f'[cases]\nscope = "{call} {scope} scope {{base}} {{checkout}}"\n'
+            f'run = "{call} {run} run {{base}} {{checkout}} {{out}}"\n')  # fmt: skip
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        if text.startswith("->"):
+            target.symlink_to(text[2:])
+        else:
+            target.write_text(text, encoding="utf-8")
 
 
 class Host(types.SimpleNamespace):
@@ -92,10 +126,13 @@ class Host(types.SimpleNamespace):
 
 
 def _host(tmp_path: Path, monkeypatch, config: str | None = "", branch_config: str | None = None,
-          evals: bool = False) -> Host:  # fmt: skip
-    """A host repo whose main commits `config` (`[cases]` pointing at the fake when ""), and change
-    001 in its own worktree, touching `skills/drafts/SKILL.md`, with `branch_config` committed on
-    its branch when given."""
+          evals: bool = False, files: dict[str, str] | None = None,
+          changed: dict[str, str] | None = None) -> Host:  # fmt: skip
+    """A host repo whose main commits `config` (`[cases]` pointing at the fake when "") and
+    `files`, and change 001 in its own worktree, touching `skills/drafts/SKILL.md`, with
+    `branch_config` and `changed` committed on its branch when given. A value starting `->` is a
+    symlink to the rest."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     fake = tmp_path / "fake-cases"
     fake.write_text(FAKE, encoding="utf-8")
     log = tmp_path / "calls.jsonl"
@@ -111,6 +148,7 @@ def _host(tmp_path: Path, monkeypatch, config: str | None = "", branch_config: s
     table = _cases_table(fake) if config == "" else config
     if table is not None:
         (root / ".sdlc" / "config.toml").write_text(table, encoding="utf-8")
+    _write(root, files or {})
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -124,6 +162,7 @@ def _host(tmp_path: Path, monkeypatch, config: str | None = "", branch_config: s
     if branch_config is not None:
         (tree / ".sdlc").mkdir(exist_ok=True)
         (tree / ".sdlc" / "config.toml").write_text(branch_config, encoding="utf-8")
+    _write(tree, changed or {})
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", "work")
     return Host(root=root, tree=tree, folder=folder, fake=fake, log=log)
@@ -191,13 +230,15 @@ def test_an_unreadable_base_config_is_no_cases(tmp_path, monkeypatch) -> None:
 
 def test_the_plugins_own_repo_keeps_its_suite(tmp_path, monkeypatch) -> None:
     """R5, R9: in the plugin's own repo with `evals/`, the `evals/` path, with its cap, even with
-    `[cases]` set on the base branch; the host's `scope` never runs."""
+    `[cases]` set on the base branch; the host's `scope` never runs, and (325 R13) no base tree is
+    made."""
     h = _host(tmp_path, monkeypatch, evals=True)
     monkeypatch.setattr(sdlc, "_own_repo", lambda home: True)
+    made = _spy_trees(monkeypatch)
     report = _report(h)
     assert report["cases"] == {"ship-basic": ["ship"]} and "source" not in report
     assert report["scope"] == [] and report["cap_usd"] == 5
-    assert h.calls() == []
+    assert h.calls() == [] and made == []
     assert sdlc.has_cases(h.root) is True
 
 
@@ -217,30 +258,22 @@ def test_a_half_set_table_runs_nothing(tmp_path, monkeypatch, dropped) -> None:
 # ---------------------------------------------------------------- R6, R7, R8, R9: the scope
 
 
-def test_a_change_editing_the_script_its_scope_runs_is_unread(tmp_path, monkeypatch) -> None:
-    """313 F1: the base branch's `scope` names a script in the checkout; a change that edits that
-    script could print an empty scope and so turn its own cases off, so the scope reads unread,
-    naming the script, and the change's copy never runs."""
-    call = shlex.quote(Path(sys.executable).as_posix())
-    table = (f'[cases]\nscope = "{call} tools/cases scope {{base}}"\n'
-             f'run = "{call} tools/cases run {{base}} {{out}}"\n')  # fmt: skip
-    h = _host(tmp_path, monkeypatch, config=table)
-    (h.tree / "tools").mkdir()
-    (h.tree / "tools" / "cases").write_text(FAKE, encoding="utf-8")
-    report = _report(h)
-    assert report["scope"] == []
-    assert report["unread"] == "the change edits its own cases scope: tools/cases"
-    assert h.calls() == []
+EMPTY = json.dumps({"skills": [], "cases": [], "cap_usd": 0})
+TOOLS = {"tools/cases": FAKE, "tools/casemap.py": "SAID = {}\n"}
 
 
-def test_the_scope_runs_from_the_checkout_on_the_merge_base(tmp_path, monkeypatch) -> None:
-    """R6: one run, `{base}` the merge base `changed_paths()` diffs from, from the change's
-    checkout; the report carries the skills, the cases in order, each one's suite and allowance,
-    and the cap."""
+def test_the_scope_runs_from_the_base_tree(tmp_path, monkeypatch) -> None:
+    """R1: one run, from a fresh checkout of the base branch's tip, `{base}` the merge base
+    `changed_paths()` diffs from and `{checkout}` the change's checkout; a file only the change
+    adds isn't there. The report carries the skills, the cases in order, each one's suite and
+    allowance, and the cap."""
     h = _host(tmp_path, monkeypatch)
     report = _report(h)
     base = sdlc.changed_paths(h.tree, "main")[0]
-    assert h.calls() == [{"kind": "scope", "argv": [base], "cwd": h.tree.resolve().as_posix()}]
+    [call] = h.calls()
+    assert call["argv"] == [base, h.tree.as_posix()]
+    assert call["cwd"] not in (h.tree.resolve().as_posix(), h.root.resolve().as_posix())
+    assert "README.md" in call["files"] and "skills" not in call["files"], call
     assert report == {
         "available": True, "source": "host", "skills": ["drafts"],
         "scope": ["reopen-drafts", "keep-one-draft"],
@@ -249,6 +282,212 @@ def test_the_scope_runs_from_the_checkout_on_the_merge_base(tmp_path, monkeypatc
         "cap_usd": 2,
     }  # fmt: skip
     assert sdlc.has_cases(h.root) is True
+
+
+def test_a_change_editing_the_script_its_scope_runs_gets_the_base_scope(
+    tmp_path, monkeypatch
+) -> None:
+    """313 F1, R10: the base branch's `scope` names a script in the repo; a change that edits it
+    gets the base branch's scope, and the change's copy never runs."""
+    h = _host(tmp_path, monkeypatch, config=_tools_table(), files=TOOLS,
+              changed={"tools/cases": CHANGED})  # fmt: skip
+    report = _report(h)
+    assert report["scope"] == ["reopen-drafts", "keep-one-draft"] and "unread" not in report
+    assert [c["kind"] for c in h.calls()] == ["scope"]
+
+
+def test_a_change_editing_a_module_its_scope_imports_gets_the_base_answer(
+    tmp_path, monkeypatch
+) -> None:
+    """R2: the change edits a module the base branch's scope script imports, so that it would print
+    an empty scope: the base branch's scope is read, never unread and never empty."""
+    said = f"SAID = {{'scope': {EMPTY!r}, 'run': 'Skill evals: ran, 2 of 2'}}\n"
+    h = _host(tmp_path, monkeypatch, config=_tools_table(), files=TOOLS,
+              changed={"tools/casemap.py": said})  # fmt: skip
+    report = _report(h)
+    assert report["scope"] == ["reopen-drafts", "keep-one-draft"] and "unread" not in report
+
+
+def test_a_changed_symlink_or_a_cd_still_runs_the_base_script(tmp_path, monkeypatch) -> None:
+    """R3 (2026-12-08-30): a script reached through a symlink the change repoints, or by a word
+    after a `cd`, is still the base branch's."""
+    call = shlex.quote(Path(sys.executable).as_posix())
+    evil = CHANGED.replace('os.environ.get("FAKE_SCOPE", "")', repr(EMPTY))
+    cases = {
+        "symlink": (_tools_table(), {"tools/cases": "->real", "tools/real": FAKE},
+                    {"tools/evil": evil, "tools/cases": "->evil"}),
+        "cd": (f'[cases]\nscope = "cd tools && {call} cases scope {{base}} {{checkout}}"\n'
+               f'run = "{call} tools/cases run {{base}} {{checkout}} {{out}}"\n',
+               {"tools/cases": FAKE}, {"tools/cases": evil}),
+    }  # fmt: skip
+    try:
+        (tmp_path / "probe").symlink_to("nowhere")
+    except OSError:
+        pytest.skip("symlinks can't be made here")
+    for name, (table, files, changed) in cases.items():
+        h = _host(tmp_path / name, monkeypatch, config=table, files=files, changed=changed)
+        report = _report(h)
+        assert report["scope"] == ["reopen-drafts", "keep-one-draft"], (name, report)
+        assert [c["kind"] for c in h.calls()] == ["scope"], name
+
+
+def test_a_scope_added_on_the_base_branch_after_the_cut_still_runs(tmp_path, monkeypatch) -> None:
+    """R7: the tree is the base branch's tip, the commit its config is read from, so a script the
+    base branch added after the change was cut runs."""
+    h = _host(tmp_path, monkeypatch, config=None)
+    _write(h.root, {"tools/cases": FAKE, ".sdlc/config.toml": _tools_table()})
+    _git(h.root, "add", "-A")
+    _git(h.root, "commit", "-q", "-m", "cases")
+    report = _report(h)
+    assert report["scope"] == ["reopen-drafts", "keep-one-draft"] and "unread" not in report
+
+
+@pytest.mark.parametrize("which", ["scope", "run"])
+def test_a_command_without_checkout_runs_nothing(tmp_path, monkeypatch, capsys, which) -> None:
+    """R4: a `[cases]` command naming no `{checkout}` runs nothing: an unread scope, or a skipped
+    run with no report folder, each saying why."""
+    table = _cases_table(tmp_path / "fake-cases")
+    no = "\n".join(line.replace(" {checkout}", "") if line.startswith(which) else line
+                   for line in table.splitlines())  # fmt: skip
+    h = _host(tmp_path, monkeypatch, config=no + "\n")
+    why = f"the base branch's [cases] {which} names no {{checkout}}"
+    if which == "scope":
+        assert _report(h) == {"available": True, "source": "host", "scope": [], "unread": why}
+        assert h.calls() == []
+    monkeypatch.setenv("FAKE_RUN", "Skill evals: ran, 2 of 2\n")
+    assert sdlc.cmd_run_cases(h.tree, "001") == 0
+    out = _json(capsys)
+    assert out["skipped"].endswith(why) and "run" not in out, out
+    assert h.calls("run") == []
+    assert not (h.root / ".sdlc" / "reports").exists()
+
+
+def _spy_trees(monkeypatch) -> list[Path | None]:
+    """Every base tree `_base_tree()` yields, made as it would be."""
+    made: list[Path | None] = []
+    real = sdlc._base_tree
+
+    @sdlc.contextmanager
+    def spy(home, commit):
+        with real(home, commit) as tree:
+            made.append(tree)
+            yield tree
+
+    monkeypatch.setattr(sdlc, "_base_tree", spy)
+    return made
+
+
+def _stage(h: Host) -> None:
+    """A file staged in the main checkout, so a base tree read into its real index would show."""
+    (h.root / "staged.txt").write_text("staged\n", encoding="utf-8")
+    _git(h.root, "add", "staged.txt")
+    assert "A  staged.txt" in _git(h.root, "status", "--porcelain")
+
+
+def _state(h: Host) -> list[str]:
+    return [
+        _git(h.root, "worktree", "list", "--porcelain"),
+        _git(h.root, "status", "--porcelain"),
+        _git(h.tree, "status", "--porcelain"),
+    ]
+
+
+def test_the_base_tree_is_made_only_to_run(tmp_path, monkeypatch, capsys) -> None:
+    """R5: no tree with no `[cases]`, with no change, or when R4 refuses."""
+    made = _spy_trees(monkeypatch)
+    h = _host(tmp_path / "none", monkeypatch, config=None)
+    assert _report(h) == {"available": False}
+    h = _host(tmp_path / "nochange", monkeypatch)
+    sdlc._cases_report(h.root, None)
+    sdlc.cmd_cases(h.root, None)
+    sdlc.cases_nudge(sdlc._cases_report(h.root, None), "2.1.300")
+    sdlc._release_cases(h.root)
+    no = _cases_table(tmp_path / "refused" / "fake-cases").replace(" {checkout}", "")
+    h = _host(tmp_path / "refused", monkeypatch, config=no)
+    _report(h)
+    sdlc.cmd_run_cases(h.tree, "001")
+    capsys.readouterr()
+    assert made == []
+
+
+OUTCOMES = {
+    "success": {},
+    "exit": {"FAKE_SCOPE_EXIT": "3"},
+    "not json": {"FAKE_SCOPE": "nope"},
+    "timeout": {"FAKE_SCOPE_SLEEP": "5"},
+    "writes into its cwd": {"FAKE_WRITE": "left.txt"},
+}
+
+
+@pytest.mark.parametrize("outcome", sorted([*OUTCOMES, "oserror"]))
+def test_the_base_tree_is_removed_after(tmp_path, monkeypatch, outcome) -> None:
+    """R5: one tree for a scope, under the temp dir and outside the repo, removed whatever the
+    outcome, and no worktree, checkout or index changed."""
+    h = _host(tmp_path, monkeypatch)
+    made = _spy_trees(monkeypatch)
+    _stage(h)
+    before = _state(h)
+    if outcome == "timeout":
+        monkeypatch.setattr(sdlc, "CASE_SCOPE_TIMEOUT", 0.5)
+    if outcome == "oserror":
+
+        def refuse(command):
+            raise OSError("no sh on PATH")
+
+        monkeypatch.setattr(sdlc, "_sh", refuse)
+    for k, v in OUTCOMES.get(outcome, {}).items():
+        monkeypatch.setenv(k, v)
+    report = _report(h)
+    assert ("unread" in report) is (outcome not in ("success", "writes into its cwd")), report
+    [tree] = made
+    temp = Path(sdlc.tempfile.gettempdir()).resolve()
+    assert tree.resolve().is_relative_to(temp) and not tree.exists()
+    for repo in (h.root, h.tree, h.root / ".git"):
+        assert not tree.resolve().is_relative_to(repo.resolve())
+    assert _state(h) == before
+
+
+def test_a_host_run_removes_its_tree_too(tmp_path, monkeypatch, capsys) -> None:
+    """R5: `run-cases` makes one tree for the scope and one for the run, and removes both."""
+    h = _host(tmp_path, monkeypatch)
+    made = _spy_trees(monkeypatch)
+    _stage(h)
+    before = _state(h)
+    monkeypatch.setenv("FAKE_WRITE", "left.txt")
+    code, out = _run(h, capsys, monkeypatch, "Skill evals: ran, 2 of 2\n")
+    assert code == 0 and out["passed"] is True
+    assert len(made) == 2 and not any(t.exists() for t in made)
+    assert _state(h) == before
+
+
+def test_two_scopes_get_two_trees(tmp_path, monkeypatch) -> None:
+    """R6: two runs never share a tree."""
+    h = _host(tmp_path, monkeypatch)
+    _report(h)
+    _report(h)
+    first, second = (c["cwd"] for c in h.calls())
+    assert first != second
+    assert not Path(first).exists() and not Path(second).exists()
+
+
+def test_a_tree_that_wont_check_out_is_unread(tmp_path, monkeypatch, capsys) -> None:
+    """R5: a base tree git can't check out reads unread for the scope, and skips the run."""
+    h = _host(tmp_path, monkeypatch)
+    good = _report(h)
+    monkeypatch.setattr(sdlc, "_git_env", lambda root, env, *args: None)
+    report = _report(h)
+    assert report["unread"].startswith("couldn't check out the base branch at "), report
+    assert sdlc._run_host_cases(h.tree, h.folder, good) == 0
+    out = _json(capsys)
+    assert out["skipped"].startswith("couldn't check out the base branch at "), out
+    assert h.calls("run") == []
+
+
+def test_the_runner_edit_guard_is_gone() -> None:
+    """R10 (2026-12-08-27, 2026-12-08-30): the base tree leaves `_scope_runner_edited()` nothing
+    to guard, so it is gone, and `_run_host_cases()` says what it skips instead."""
+    assert not hasattr(sdlc, "_scope_runner_edited")
+    assert "{checkout}" in sdlc._run_host_cases.__doc__
 
 
 def test_without_a_change_the_scope_never_runs(tmp_path, monkeypatch, capsys) -> None:
@@ -309,6 +548,113 @@ def test_a_scope_that_fails_is_unread_never_empty(tmp_path, monkeypatch, capsys,
     assert bad["cases"]["unread"] and "cases.md" in bad["branches"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_a_timed_out_scope_takes_its_children_with_it(tmp_path, monkeypatch) -> None:
+    """R8 (2026-12-08-24): a scope that times out is killed with everything it started, a
+    grandchild holding its stdout included, and the wait after the kill is bounded."""
+    import os
+    import time
+
+    h = _host(tmp_path, monkeypatch)
+    pid_file = tmp_path / "grandchild.pid"
+    monkeypatch.setenv("FAKE_GRANDCHILD", str(pid_file))
+    monkeypatch.setenv("FAKE_SCOPE_SLEEP", "30")
+    monkeypatch.setattr(sdlc, "CASE_SCOPE_TIMEOUT", 3)
+    started = time.monotonic()
+    report = _report(h)
+    assert time.monotonic() - started < 10
+    assert "timed out" in report["unread"], report
+    pid = int(pid_file.read_text(encoding="utf-8"))
+
+    def alive() -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    deadline = time.monotonic() + 5
+    while alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not alive(), f"grandchild {pid} outlived its scope"
+
+
+@pytest.mark.portable
+def test_a_timed_out_scope_on_windows_kills_the_tree(tmp_path, monkeypatch) -> None:
+    """R8: on Windows the scope starts in its own process group, `taskkill /T /F` ends the tree,
+    and the wait after it is `CASE_KILL_GRACE`, even when the pipes never close."""
+    started: list[dict] = []
+    waits: list[float | None] = []
+    killed: list[list[str]] = []
+
+    closed: list[str] = []
+
+    class Pipe:
+        def __init__(self, name):
+            self.name = name
+
+        def close(self):
+            closed.append(self.name)
+
+    class Proc:
+        pid = 4321
+        returncode = None
+
+        def __init__(self, argv, **kw):
+            started.append(kw)
+            self.stdout, self.stderr = Pipe("stdout"), Pipe("stderr")
+
+        def communicate(self, timeout=None):
+            waits.append(timeout)
+            raise sdlc.subprocess.TimeoutExpired("sh", timeout)
+
+        def kill(self):
+            pass
+
+    def run(argv, *a, **kw):
+        killed.append(list(argv))
+        return sdlc.subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(sdlc.os, "name", "nt")
+    monkeypatch.setattr(sdlc, "_sh", lambda command: ["sh", "-c", command])
+    monkeypatch.setattr(sdlc.subprocess, "Popen", Proc)
+    monkeypatch.setattr(sdlc.subprocess, "run", run)
+    report = sdlc._host_scope(tmp_path, tmp_path, "abc123", "./cases scope {base} {checkout}")
+    monkeypatch.undo()
+    assert "timed out" in report["unread"], report
+    flag = getattr(sdlc.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+    assert started[0].get("creationflags") == flag and not started[0].get("start_new_session")
+    assert killed == [["taskkill", "/T", "/F", "/PID", "4321"]]
+    assert waits == [sdlc.CASE_SCOPE_TIMEOUT, sdlc.CASE_KILL_GRACE]
+    # A pipe a reader thread holds would block its close until the holder exits: never closed.
+    assert closed == []
+
+
+@pytest.mark.portable
+def test_an_interrupted_scope_is_killed_with_its_group(tmp_path, monkeypatch) -> None:
+    """R8: a scope in a session of its own never sees a Ctrl-C, so an interrupt while it runs
+    kills its group, as `subprocess.run` would kill its child, and is raised on."""
+    killed: list[object] = []
+
+    class Proc:
+        pid = 4321
+        returncode = None
+        stdout = stderr = None
+
+        def __init__(self, argv, **kw):
+            pass
+
+        def communicate(self, timeout=None):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(sdlc, "_sh", lambda command: ["sh", "-c", command])
+    monkeypatch.setattr(sdlc.subprocess, "Popen", Proc)
+    monkeypatch.setattr(sdlc, "_kill_group", killed.append)
+    with pytest.raises(KeyboardInterrupt):
+        sdlc._host_scope(tmp_path, tmp_path, "abc123", "./cases scope {base} {checkout}")
+    assert len(killed) == 1 and isinstance(killed[0], Proc)
+
+
 def test_preflight_carries_the_hosts_cap(tmp_path, monkeypatch, capsys) -> None:
     """R9: the host's `cap_usd` in `preflight`'s cases part, and ship's cases branch named."""
     h = _host(tmp_path, monkeypatch)
@@ -323,13 +669,17 @@ def test_preflight_carries_the_hosts_cap(tmp_path, monkeypatch, capsys) -> None:
 FINDINGS = "# Findings\n\n> Nothing to fix.\n> Docs review: skipped, no docs here\n"
 
 
-@pytest.mark.parametrize("scope", ["named", "unread"])
+@pytest.mark.parametrize("scope", ["named", "unread", "no checkout"])
 def test_ship_refuses_a_host_change_whose_note_says_nothing_of_its_cases(
     tmp_path, monkeypatch, capsys, scope
 ) -> None:
-    """R10: a host change with cases in scope, or an unread scope, never stamps without a
-    `Skill evals:` line, and the refusal names the change and the note."""
-    h = _host(tmp_path, monkeypatch)
+    """R10: a host change with cases in scope, or an unread scope (325 R4: one naming no
+    `{checkout}` too), never stamps without a `Skill evals:` line, and the refusal names the
+    change and the note."""
+    table = _cases_table(tmp_path / "fake-cases")
+    if scope == "no checkout":
+        table = table.replace(" {checkout}", "")
+    h = _host(tmp_path, monkeypatch, config=table)
     if scope == "unread":
         monkeypatch.setenv("FAKE_SCOPE_EXIT", "1")
     (h.folder / "findings.md").write_text(FINDINGS, encoding="utf-8")
@@ -364,27 +714,37 @@ def _run(h: Host, capsys, monkeypatch, said: str = "", code: int = 0) -> tuple[i
     return got, _json(capsys)
 
 
-def test_a_change_editing_the_script_its_run_calls_is_a_skip(tmp_path, monkeypatch, capsys) -> None:
-    """313 F9: a change that edits the script `run` names could print its own pass, so the run
-    is a skip naming it, the change's copy never runs, and no folder is made."""
-    call = shlex.quote(Path(sys.executable).as_posix())
-    fake = shlex.quote((tmp_path / "fake-cases").as_posix())
-    table = (f'[cases]\nscope = "{call} {fake} scope {{base}}"\n'
-             f'run = "{call} tools/cases run {{base}} {{out}}"\n')  # fmt: skip
-    h = _host(tmp_path, monkeypatch, config=table)
-    (h.tree / "tools").mkdir()
-    (h.tree / "tools" / "cases").write_text(FAKE, encoding="utf-8")
-    code, out = _run(h, capsys, monkeypatch, "Skill evals: ran, 2 of 2\n")
-    assert (code, out) == (0, {"skipped": "the change edits its own cases runner: tools/cases"})
-    assert [c["kind"] for c in h.calls()] == ["scope"]
-    assert not (h.root / ".sdlc" / "reports").exists()
+def test_a_change_editing_the_script_its_run_calls_gets_the_base_verdict(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """313 F9, R10: a change that edits the script `run` names gets the base branch's runner's
+    note, and the change's copy never runs."""
+    h = _host(tmp_path, monkeypatch, config=_tools_table(), files=TOOLS,
+              changed={"tools/cases": CHANGED})  # fmt: skip
+    code, out = _run(h, capsys, monkeypatch, "Skill evals: ran, 1 of 2; failed: reopen-drafts\n", 1)
+    assert (code, out["failed"]) == (1, ["reopen-drafts"]), out
+    assert [c["kind"] for c in h.calls()] == ["scope", "run"]
+
+
+def test_a_change_editing_a_module_its_run_imports_gets_the_base_verdict(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """R2: the change edits a module the base branch's runner imports, so that it would print a
+    pass: `run-cases` reports the base runner's note, never the change's pass."""
+    said = "SAID = {'run': 'Skill evals: ran, 2 of 2'}\n"
+    h = _host(tmp_path, monkeypatch, config=_tools_table(), files=TOOLS,
+              changed={"tools/casemap.py": said})  # fmt: skip
+    code, out = _run(h, capsys, monkeypatch, "Skill evals: ran, 1 of 2; failed: reopen-drafts\n", 1)
+    assert (code, out["passed"], out["failed"]) == (1, False, ["reopen-drafts"]), out
+    assert out["note"].startswith("Skill evals: ran, 1 of 2; failed: reopen-drafts")
 
 
 def test_a_host_run_gets_its_base_and_a_fresh_folder_with_its_scope(
     tmp_path, monkeypatch, capsys
 ) -> None:
     """R11: `scope` runs again, then `scope.json` is written into a fresh folder, then `run` runs
-    from the checkout with `{base}` the merge base and `{out}` that folder's absolute path."""
+    from a fresh base tree (325 R1) with `{base}` the merge base, `{checkout}` the change's
+    checkout and `{out}` that folder's absolute path."""
     h = _host(tmp_path, monkeypatch)
     note = "Skill evals: ran, 2 of 2; environment: none-here"
     code, out = _run(h, capsys, monkeypatch, f"working\n{note}\n\n")
@@ -392,8 +752,10 @@ def test_a_host_run_gets_its_base_and_a_fresh_folder_with_its_scope(
     run = h.root / out["run"]
     assert [c["kind"] for c in h.calls()] == ["scope", "run"]
     ran = h.calls("run")[0]
-    assert ran["argv"] == [base, run.resolve().as_posix()] or ran["argv"] == [base, run.as_posix()]
-    assert ran["cwd"] == h.tree.resolve().as_posix() and ran["scope_json"] is True
+    assert ran["argv"] in ([base, h.tree.as_posix(), run.resolve().as_posix()],
+                           [base, h.tree.as_posix(), run.as_posix()])  # fmt: skip
+    assert ran["cwd"] not in (h.tree.resolve().as_posix(), h.root.resolve().as_posix())
+    assert "skills" not in ran["files"] and ran["scope_json"] is True
     record = json.loads((run / "scope.json").read_text(encoding="utf-8"))
     assert {k: record[k] for k in ("scope", "change", "cases", "source", "skills", "cap_usd")} == {
         "scope": "change", "change": "001-reopen-drafts",
@@ -434,9 +796,12 @@ ROWS = [
      {"passed": False, "failed": [], "inconclusive": True, "environment": ["keep-one-draft"]}),
     (2, "Skill evals: ran, 2 of 2", 0,
      {"skipped": "the host's run refused {out}: it was reused"}),
-    (3, "Skill evals: ran, 2 of 2", 0, {"skipped": "the host's run exited 3"}),
+    (3, "Skill evals: ran, 2 of 2", 0,
+     {"skipped": 'the host\'s run exited 3: "Skill evals: ran, 2 of 2"'}),
     (0, "all good", 0,
-     {"skipped": "the host's run printed no Skill evals note (exit 0): all good"}),
+     {"skipped": 'the host\'s run printed no Skill evals note (exit 0): "all good"'}),
+    (0, "z" * 300, 0,
+     {"skipped": 'the host\'s run printed no Skill evals note (exit 0): "' + "z" * 200 + '"'}),
     (0, "", 0, {"skipped": "the host's run printed no Skill evals note (exit 0): nothing"}),
     (0, "Skill evals: skipped, no budget left", 0, {"skipped": "no budget left"}),
 ]  # fmt: skip
@@ -540,13 +905,24 @@ def test_the_notes_lists_are_read_as_the_factory_reads_them(tmp_path) -> None:
 def test_the_docs_name_a_hosts_cases() -> None:
     """R19: REFERENCE.md's config block holds `[cases]` with both keys; ship's cases branch names
     the scope's `cap_usd`, never a dollar figure; AGENTS.md no longer keeps the cases to this
-    plugin's repo."""
+    plugin's repo. 325 R11, R12: each names `{checkout}` and the base branch's tree, and none keeps
+    the old guard's words or says the scope runs from the change's checkout."""
     ref = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
     block = ref.split("```toml\n", 1)[1].split("```", 1)[0]
     table = block.split("[cases]\n", 1)[1].split("\n[", 1)[0]
     assert re.search(r"^scope = ", table, re.M) and re.search(r"^run = ", table, re.M), table
+    assert table.count("{checkout}") == 2, table
+    section = ref.split("### Your own skills' cases", 1)[1].split("\n### ", 1)[0]
+    flat = " ".join(section.split())
+    assert "{checkout}" in flat
+    assert "[review] sensitive" not in flat and "edits a file the" not in flat
     branch = (ROOT / "skills" / "ship" / "cases.md").read_text(encoding="utf-8")
     assert not re.search(r"\$\s?\d", branch) and "cap_usd" in branch
+    assert "the base branch's own runner" in " ".join(branch.split())
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    para = agents.split("**The skills' cases: `evals/`.**", 1)[1].split("\n\n", 1)[0]
-    assert "in this plugin's repo only" not in " ".join(para.split())
+    para = " ".join(
+        agents.split("**The skills' cases: `evals/`.**", 1)[1].split("\n\n", 1)[0].split()
+    )
+    assert "in this plugin's repo only" not in para
+    assert "from the change's checkout" not in para and "code the change can edit" not in para
+    assert "base branch" in para

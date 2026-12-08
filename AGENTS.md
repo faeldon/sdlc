@@ -293,9 +293,10 @@ takes `evals/` first, `has_cases()`, 313). No command name holds `eval`, which t
 from a worktree session. Every run is a paid model call (by the host's contract, for a host's), so
 `run-cases`, the only caller of a host's `run`, is never in `ALLOW_RULES`, a skill's
 `allowed-tools`, `check.sh` or CI. A host's `scope`, offline and free by its contract, runs from
-the change's checkout inside `preflight` and the factory's `land-check`: the one host command a
-`READ_ONLY` command runs, and code the change can edit, with no prompt (REFERENCE.md, *Your own
-skills' cases*). A host's run is trusted for its last line alone, the `Skill evals:` note.
+a fresh checkout of the base branch inside `preflight` and the factory's `land-check`, the
+change's checkout given to it as `{checkout}`: the one host command a `READ_ONLY` command runs,
+with no prompt (`_base_tree()`, 325; REFERENCE.md, *Your own skills' cases*). A host's run is
+trusted for its last line alone, the `Skill evals:` note.
 `tests/test_evals.py` builds every fixture and runs `vet --strict` on it, so a script change that
 breaks one fails the gate, not a paid run.
 CONTRIBUTING.md, *The skills' cases*.

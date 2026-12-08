@@ -12,7 +12,7 @@ why) and that the run is paid and capped at the part's `cap_usd` (an unread scop
 say its cap is unknown), and only then run `sdlc.py
 run-cases <NNN>`, the same way as `accept`: no rule here, so the person answers the prompt it
 raises, and never a command line with `eval` in it, which the harness refuses from a worktree. A
-host's run is the host's own runner, and `run-cases` reads only its last line, the note; what
+host's run is the base branch's own runner, and `run-cases` reads only its last line, the note; what
 follows about reruns and the sandbox is this plugin's suite. There, a case that fails reruns alone,
 once, inside that run and under its cap, and fails only when its rerun fails too; a run whose trace
 shows the sandbox couldn't start git is `environment`, never rerun or counted against the skill. It

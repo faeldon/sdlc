@@ -4048,6 +4048,10 @@ CASE_TOOLS = ("Bash", "Write", "Edit")
 CASE_CAP = {"change": ("1", "5"), "full": ("3", "20")}  # runs per case, and the USD ceiling
 # How long a host's `[cases] scope` may run, offline and free by its contract (313 R6).
 CASE_SCOPE_TIMEOUT = 60
+# How long a timed-out scope's output is waited for once its process group is killed (325 R8).
+CASE_KILL_GRACE = 2
+# Why a host's `[cases]` command that can't reach the change runs nothing (325 R4).
+NO_CHECKOUT = "the base branch's [cases] {key} names no {{checkout}}"
 # What a tool's result says when the eval's macOS sandbox couldn't start git: `/usr/bin/git` is
 # xcrun's stub, which the sandbox refuses its Command Line Tools and its cache. Every run there
 # meets it, so a failed run is the environment's only when it never got past it (267).
@@ -4419,14 +4423,16 @@ def _full_history(runs: list[Path]) -> list[dict]:
 
 def _host_cases(home: Path, trunk: str | None) -> dict | None:
     """A host's `[cases]` `scope` and `run`, read from the base branch's config alone
-    (`_config_at()`), so a change can't add, drop or reword its own (313 R4); None when the
-    table names only one of them (R2), when there is no base branch, or when its config won't
-    parse."""
-    cfg = _config_at(home, trunk) if trunk else None
+    (`_config_at()`), so a change can't add, drop or reword its own (313 R4), and the `commit`
+    they were read at, the base branch's tip, whose tree they run from (`_base_tree()`, 325): one
+    commit for the config and the code, however the branch moves. None when the table names only
+    one of them (R2), when there is no base branch, or when its config won't parse."""
+    commit = _git(home, "rev-parse", "--verify", "-q", f"{trunk}^{{commit}}") if trunk else None
+    cfg = _config_at(home, commit) if commit else None
     table = (cfg or {}).get("cases") or {}
     if not (table.get("scope") and table.get("run")):
         return None
-    return {"scope": table["scope"], "run": table["run"]}
+    return {"scope": table["scope"], "run": table["run"], "commit": commit}
 
 
 def has_cases(home: Path) -> bool:
@@ -4444,57 +4450,124 @@ def _fill(command: str, **values: str) -> str:
     return command
 
 
-def _scope_runner_edited(checkout: Path, trunk: str, command: str) -> str | None:
-    """The first file a host's `scope` command names that the change itself changes, else None
-    (313): `scope` runs from the change's checkout, so its script is the change's own copy, and a
-    change that edits it could print an empty scope or a low cap and so turn its own cases off.
-    Each word of the command that names a file in the checkout counts (`./cases`, or the script
-    after an interpreter); the diff is `changed_paths()`'s, committed, uncommitted and untracked."""
+def _git_env(root: Path, env: dict[str, str], *args: str) -> str | None:
+    """`_git()` with `env` over this process's environment: for a git call on an index of its
+    own (`_base_tree()`)."""
     try:
-        words = shlex.split(command)
-    except ValueError:
-        words = command.split()
-    found = changed_paths(checkout, trunk)
-    changed = {p for _, p_, to in (found[1] if found else []) for p in (p_, to) if p}
-    top = checkout.resolve()
-    for word in words:
-        target = (checkout / word).resolve()
-        try:
-            rel = target.relative_to(top).as_posix()
-        except ValueError:
-            continue
-        if rel in changed and target.is_file():
-            return rel
-    return None
+        out = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True,
+            env={**os.environ, **env},
+        )  # fmt: skip
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return out.stdout.strip()
 
 
-def _host_scope(checkout: Path, merge_base: str, command: str) -> dict:
-    """Run a host's `scope` once, from the change's `checkout`, `{base}` the merge base, under
-    `CASE_SCOPE_TIMEOUT`, and read what it printed (313 R6): its `skills`, the cases in order as
-    `scope`, each one's `suite` and `allowance`, and `cap_usd`. A run that fails, or prints
-    anything but that shape, is `unread` with why and an empty `scope`, never an empty scope
-    alone (R8)."""
+@contextmanager
+def _base_tree(home: Path, commit: str) -> Iterator[Path | None]:
+    """A fresh checkout of `commit`'s tracked files, the base branch's tip, for a host's `[cases]`
+    command to run from (325): its code, and all it imports or reads, is then the base branch's,
+    which a change can't edit. Made under the system temp dir from a throwaway index
+    (`read-tree`, then `checkout-index`, LFS left unfetched so it stays offline), so nothing is
+    written into a checkout, an index, the git common dir or the worktree list, and each run has
+    its own. Removed when the block ends, whatever happened in it; one that won't remove is left
+    as `sdlc-cases-*` and changes no result. Yields None when git couldn't check it out."""
+    tmp = Path(tempfile.mkdtemp(prefix="sdlc-cases-"))
+    try:
+        tree = tmp / "tree"
+        tree.mkdir()
+        env = {"GIT_INDEX_FILE": str(tmp / "index"), "GIT_LFS_SKIP_SMUDGE": "1"}
+        made = _git_env(home, env, "read-tree", commit) is not None and _git_env(
+            home, env, "checkout-index", "-a", f"--prefix={tree.as_posix()}/"
+        ) is not None  # fmt: skip
+        yield tree if made else None
+    finally:
+        _remove_workspace(tmp)
+
+
+def _no_tree(commit: str) -> str:
+    return f"couldn't check out the base branch at {commit[:12]}"
+
+
+def _their_words(line: str) -> str:
+    """A host command's own last line, cut to 200 characters and quoted, so none poses as the
+    plugin's words in a question (313 F12, 325 R9)."""
+    return json.dumps(line.strip()[:200], ensure_ascii=False)
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """End a timed-out scope and everything it started (325 R8): its process group, by `killpg`
+    on POSIX, by `taskkill /T` on Windows; then wait at most `CASE_KILL_GRACE` for its output, and
+    stop waiting if a process outside the group still holds the pipes. POSIX closes them; Windows
+    leaves them to `communicate()`'s daemon reader threads, since closing a pipe another thread is
+    reading blocks until that read ends."""
+    if os.name == "nt":
+        with suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                timeout=CASE_KILL_GRACE,
+            )  # fmt: skip
+    else:
+        import signal
+
+        with suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    with suppress(OSError):
+        proc.kill()
+    try:
+        proc.communicate(timeout=CASE_KILL_GRACE)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            return
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                with suppress(OSError):
+                    pipe.close()
+
+
+def _host_scope(tree: Path, checkout: Path, merge_base: str, command: str) -> dict:
+    """Run a host's `scope` once, from the base branch's `tree` (`_base_tree()`, 325 R1),
+    `{base}` the merge base and `{checkout}` the change's checkout, in a process group of its own
+    that a timeout kills whole (`_kill_group()`) after `CASE_SCOPE_TIMEOUT`, and read what it
+    printed (313 R6): its `skills`, the cases in order as `scope`, each one's `suite` and
+    `allowance`, and `cap_usd`. A run that fails, or prints anything but that shape, is `unread`
+    with why and an empty `scope`, never an empty scope alone (R8)."""
 
     def unread(why: str) -> dict:
         return {"scope": [], "unread": why}
 
+    group = (
+        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
+    argv = _fill(command, base=merge_base, checkout=checkout.as_posix())
     try:
-        done = subprocess.run(
-            _sh(_fill(command, base=merge_base)), cwd=checkout, capture_output=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-            timeout=CASE_SCOPE_TIMEOUT,
+        proc = subprocess.Popen(
+            _sh(argv), cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, encoding="utf-8", errors="replace", **group,
         )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        return unread(f"timed out after {CASE_SCOPE_TIMEOUT}s")
     except OSError as e:
         return unread(f"didn't run: {e}")
-    if done.returncode != 0:
-        said = ((done.stderr or "").strip() or (done.stdout or "").strip()).splitlines()
-        # The script's own words, cut and quoted, so none poses as the plugin's (313 F12).
-        quoted = json.dumps(said[-1].strip()[:200], ensure_ascii=False) if said else ""
-        return unread(f"exit {done.returncode}" + (f", the scope said: {quoted}" if said else ""))
     try:
-        data = json.loads(done.stdout)
+        stdout, stderr = proc.communicate(timeout=CASE_SCOPE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        return unread(f"timed out after {CASE_SCOPE_TIMEOUT}s")
+    except BaseException:
+        # In a session of its own, a Ctrl-C never reaches the scope: end it here, as
+        # `subprocess.run` would, before `_base_tree()` removes its working directory.
+        _kill_group(proc)
+        raise
+    if proc.returncode != 0:
+        said = ((stderr or "").strip() or (stdout or "").strip()).splitlines()
+        return unread(
+            f"exit {proc.returncode}"
+            + (f", the scope said: {_their_words(said[-1])}" if said else "")
+        )
+    try:
+        data = json.loads(stdout)
     except ValueError:
         return unread("printed no JSON")
     if not isinstance(data, dict):
@@ -4540,10 +4613,14 @@ def _cases_report(root: Path, path: Path | None) -> dict:
         base = _git(checkout, "merge-base", trunk, "HEAD")
         if base is None:
             return out | {"scope": [], "unread": f"no merge base with {trunk!r}"}
-        edited = _scope_runner_edited(checkout, trunk, host["scope"])
-        if edited:
-            return out | {"scope": [], "unread": f"the change edits its own cases scope: {edited}"}
-        return out | _host_scope(checkout, base, host["scope"])
+        if "{checkout}" not in host["scope"]:
+            # Run from the base tree, a scope naming no `{checkout}` could never see the change
+            # (325 R4): unread, never an empty scope.
+            return out | {"scope": [], "unread": NO_CHECKOUT.format(key="scope")}
+        with _base_tree(home, host["commit"]) as tree:
+            if tree is None:
+                return out | {"scope": [], "unread": _no_tree(host["commit"])}
+            return out | _host_scope(tree, checkout.resolve(), base, host["scope"])
     tags = case_tags(evals)
     out: dict = {"available": True, "cases": tags}
     if path is not None:
@@ -4674,8 +4751,10 @@ def _cost(result: dict | None) -> float:
 def _run_host_cases(root: Path, path: Path | None, report: dict) -> int:
     """`run-cases` in a host with `[cases]` (313 R11 to R14): its `scope` has just run, fresh, in
     `report`; with cases in it, write `scope.json` into a fresh folder, then run the base branch's
-    `run` from the change's checkout, `{base}` the merge base and `{out}` the folder, and trust
-    only its last non-empty line, and only a `Skill evals:` note. The exit makes a verdict
+    `run` from a fresh checkout of the base branch (`_base_tree()`, 325), `{base}` the merge base,
+    `{checkout}` the change's checkout and `{out}` the folder, and trust only its last non-empty
+    line, and only a `Skill evals:` note. A `run` naming no `{checkout}` could never reach the
+    change's skills, so it is a skip before any folder is made (325 R4). The exit makes a verdict
     stricter, never a pass: 1 is failed, or `inconclusive` with no case failed; 2 is a reused
     `{out}`, a skip, since this folder is always fresh; anything else, or no note, a skip. The
     host's runner owns its reruns, traces and verdicts; a skip exits 0, a failure 1."""
@@ -4697,11 +4776,8 @@ def _run_host_cases(root: Path, path: Path | None, report: dict) -> int:
     base = _git(checkout, "merge-base", trunk, "HEAD") if host and trunk else None
     if host is None or base is None:
         return say({"skipped": f"no merge base with {trunk!r}"})
-    # A change that edits the script `run` names could print its own pass (313 F9): a skip,
-    # which the person approves as one, never a run.
-    edited = _scope_runner_edited(checkout, trunk, host["run"])
-    if edited:
-        return say({"skipped": f"the change edits its own cases runner: {edited}"})
+    if "{checkout}" not in host["run"]:
+        return say({"skipped": NO_CHECKOUT.format(key="run")})
     run = _case_run_dir(home)
     rel = run.relative_to(home).as_posix()
     record: dict = {"scope": "change", "change": path.name, "cases": report["scope"],
@@ -4713,23 +4789,30 @@ def _run_host_cases(root: Path, path: Path | None, report: dict) -> int:
                                         encoding="utf-8", newline="\n")  # fmt: skip
 
     write()
-    try:
-        done = subprocess.run(
-            _sh(_fill(host["run"], base=base, out=run.as_posix())), cwd=checkout,
-            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-        )  # fmt: skip
-        code, lines = done.returncode, [x.strip() for x in (done.stdout or "").splitlines()]
-    except OSError as e:
-        code, lines = None, [f"didn't run: {e}"]
+    command = _fill(host["run"], base=base, checkout=checkout.resolve().as_posix(),
+                    out=run.as_posix())  # fmt: skip
+    with _base_tree(home, host["commit"]) as tree:
+        if tree is None:
+            record["skipped"] = _no_tree(host["commit"])
+            write()
+            return say({"run": rel, **record})
+        try:
+            done = subprocess.run(
+                _sh(command), cwd=tree, capture_output=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL,
+            )  # fmt: skip
+            code, lines = done.returncode, [x.strip() for x in (done.stdout or "").splitlines()]
+        except OSError as e:
+            code, lines = None, [f"didn't run: {e}"]
     last = next((x for x in reversed(lines) if x), "")
     note = cases_note_lists(last)
     if code == 2:
         record["skipped"] = "the host's run refused {out}: it was reused"
     elif note is None:
         record["skipped"] = (f"the host's run printed no Skill evals note (exit {code}): "
-                             f"{last or 'nothing'}")  # fmt: skip
+                             f"{_their_words(last) if last else 'nothing'}")  # fmt: skip
     elif code not in (0, 1):
-        record["skipped"] = f"the host's run exited {code}: {last}"
+        record["skipped"] = f"the host's run exited {code}: {_their_words(last)}"
     elif not note["ran"]:
         record["skipped"] = note["skipped"]
     if record.get("skipped"):
@@ -10466,9 +10549,10 @@ def _task_names(root: Path) -> list[tuple[str, str]]:
 # is here: new, ship and close keep asking, and so does accept, which runs a change's own checks.
 # A state cache in the git common dir, in no checkout, is not a write here: `status` and
 # `preflight` keep the base's CI reading in `CI_CACHE`. One host command runs under them:
-# `preflight` runs a host's `[cases] scope` (313), offline and free by the host's contract, from
-# the change's checkout, so code the change can edit runs with no prompt; its paid `run` runs only
-# in `run-cases`, which keeps asking.
+# `preflight` runs a host's `[cases] scope` (313), offline and free by the host's contract, with no
+# prompt, from a fresh checkout of the base branch's tip (`_base_tree()`, 325), the change's
+# checkout passed as `{checkout}`, so the code it runs is the base branch's, never the change's;
+# its paid `run` runs only in `run-cases`, which keeps asking.
 READ_ONLY = (
     "status", "vet", "config", "next", "undone", "checks", "context", "readiness", "unreleased",
     "drift", "next-entry", "bugs", "intake", "closes", "preflight", "nits", "findings", "groups",
