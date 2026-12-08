@@ -163,12 +163,6 @@ After: 2026-11-22-45
 Theme: refactor
 Raised by the retrospective of 2026-11-22.
 
-## [2026-11-22-47] [idea] Run the security reviewer on Sonnet for one window
-
-The security reviewer is the only reviewer still on Opus: $10.92 over 26 runs, about $0.42 a run, against $0.13 to $0.16 for the Sonnet reviewers. The approver's move to Sonnet (203) caused no rise in escapes. Run the security reviewer on Sonnet for one window and compare its cost and findings per run with the Opus runs before keeping it. At this window's rates it saves about $7, around 4% of spend.
-Theme: factory
-Raised by the retrospective of 2026-11-22.
-
 ## [2026-11-22-48] [idea] Prune the slow and drifted tests
 
 The suite takes 2,899 seconds serially (median test 0.2 s), and the gate's round median rose to 261.5 seconds. Candidates to merge, rewrite, move or delete:
