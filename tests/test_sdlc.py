@@ -198,9 +198,9 @@ def test_is_unfilled_tolerates_one_stray_bracket(tmp_path: Path) -> None:
 def _change(root: Path, name: str, frontmatter_body: str, extra: dict[str, str] | None = None):
     d = root / ".sdlc" / "work" / name
     d.mkdir(parents=True)
-    (d / "intent.md").write_text(frontmatter_body, encoding="utf-8")
+    (d / "intent.md").write_text(frontmatter_body, encoding="utf-8", newline="\n")
     for fname, text in (extra or {}).items():
-        (d / fname).write_text(text, encoding="utf-8")
+        (d / fname).write_text(text, encoding="utf-8", newline="\n")
     return d
 
 
@@ -272,11 +272,11 @@ def _first_build(root: Path, **files: str) -> Path:
     d = _change(root, "001-x", _fm(tier=2, stage="build"),
                 {"spec.md": "# spec\n\nWritten.\n", "plan.md": plan})  # fmt: skip
     (d / "runs").mkdir()
-    (d / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    (d / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8", newline="\n")
     for rel, text in files.items():
         path = d / rel.replace("__", "/")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
     return d
 
 
@@ -338,7 +338,7 @@ def _upgraded_build(root: Path, **files: str) -> Path:
     for rel, text in files.items():
         path = d / rel.replace("__", "/")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
     old = time.time() - sdlc.factory_records.AGENT_TIMEOUT - 60
     os.utime(d / "runs" / "builder.sessions", (old, old))  # the session began in round 1
     return d
@@ -745,7 +745,8 @@ def _git(root: Path, *args: str) -> str:
     out = subprocess.run(
         ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     return out.stdout.strip()
@@ -756,11 +757,13 @@ def _repo(tmp_path: Path, trunk: str = "main") -> Path:
     trunk is named in its config, since a repo with no `main` and no remote has no base."""
     root = tmp_path / "repo"
     root.mkdir()
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
-    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
+    (root / "README.md").write_text("a repo\n", encoding="utf-8", newline="\n")
     if trunk != "main":
         (root / ".sdlc").mkdir(exist_ok=True)
-        (root / ".sdlc" / "config.toml").write_text(f'[git]\nbase = "{trunk}"\n', "utf-8")
+        (root / ".sdlc" / "config.toml").write_text(
+            f'[git]\nbase = "{trunk}"\n', "utf-8", newline="\n"
+        )
     _git(root, "init", "-q", "-b", trunk)
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -3276,7 +3279,9 @@ def test_mark_spec_records_the_blob_of_spec_md(tmp_path, capsys) -> None:
     assert after == before.replace("depends_on: [003]\n", f"depends_on: [003]\nspec_hash: {blob}\n")
     assert "id: 012\n" in after
 
-    (folder / "spec.md").write_text(MARKED_SPEC + "2. **R2.** So does this.\n", encoding="utf-8")
+    (folder / "spec.md").write_text(
+        MARKED_SPEC + "2. **R2.** So does this.\n", encoding="utf-8", newline="\n"
+    )
     code, out = _mark(root, capsys)
     again = _git(root, "hash-object", rel)
     assert code == 0 and out["spec_hash"] == again != blob

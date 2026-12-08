@@ -842,8 +842,12 @@ def _second_change(root: Path, tmp_path: Path) -> Path:
     folder = tree / ".sdlc" / "work" / "009-other"
     (folder / "build").mkdir(parents=True)
     text = INTENT.format(tier=2, stage="build").replace("008", "009")
-    (folder / "intent.md").write_text(text.replace("reopen-drafts", "other"), encoding="utf-8")
-    (folder / "build" / "round-1.md").write_text("Built.\n" + EVIDENCE, encoding="utf-8")
+    (folder / "intent.md").write_text(
+        text.replace("reopen-drafts", "other"), encoding="utf-8", newline="\n"
+    )
+    (folder / "build" / "round-1.md").write_text(
+        "Built.\n" + EVIDENCE, encoding="utf-8", newline="\n"
+    )
     return tree
 
 

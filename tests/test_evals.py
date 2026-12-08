@@ -523,7 +523,9 @@ def _run_cases(tmp_path: Path, monkeypatch, replies: list) -> list[list[str]]:
         calls.append(argv)
         code, result = replies[len(calls) - 1]
         if result is not None:
-            Path(argv[argv.index("--json") + 1]).write_text(json.dumps(result), encoding="utf-8")
+            Path(argv[argv.index("--json") + 1]).write_text(
+                json.dumps(result), encoding="utf-8", newline="\n"
+            )
         return subprocess.CompletedProcess(argv, code, "", "")
 
     monkeypatch.setattr(sdlc.subprocess, "run", eval_run)

@@ -93,7 +93,9 @@ def releases(tmp_path: Path) -> Path:
 def _manifest(where: Path, version: str, repository: str) -> None:
     (where / ".claude-plugin").mkdir(parents=True, exist_ok=True)
     data = {"name": "sdlc", "version": version, "repository": repository}
-    (where / ".claude-plugin" / "plugin.json").write_text(json.dumps(data), encoding="utf-8")
+    (where / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps(data), encoding="utf-8", newline="\n"
+    )
 
 
 @pytest.fixture

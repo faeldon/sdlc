@@ -74,8 +74,9 @@ def _land(root: Path, number: str, slug: str, rel: str) -> None:
     intent.write_text(
         intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
         encoding="utf-8",
+        newline="\n",
     )
-    (tree / f"{slug}.txt").write_text("the change itself\n", encoding="utf-8")
+    (tree / f"{slug}.txt").write_text("the change itself\n", encoding="utf-8", newline="\n")
     assert _run(tree, "ship", number, "--add", f"{slug}.txt").returncode == 0
     _git(tree, "commit", "-q", "-m", f"ship {number}")
     closed = _run(root, "close", number)
@@ -286,8 +287,8 @@ def test_a_bare_repo_runs_a_change_from_new_to_close(tmp_path: Path, trunk: str)
 def _bare(tmp_path: Path) -> Path:
     root = tmp_path / "bare"
     root.mkdir()
-    (root / "README.md").write_text("a repo with nothing set up\n", encoding="utf-8")
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    (root / "README.md").write_text("a repo with nothing set up\n", encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -473,7 +474,7 @@ def _probe(tree: Path, word: str) -> None:
     text = metrics.read_text(encoding="utf-8")
     assert text.count(BLOCKED) == 1
     probe = f'    lines.append("Sdlc-Probe: {word}")\n'
-    metrics.write_text(text.replace(BLOCKED, BLOCKED + probe), encoding="utf-8")
+    metrics.write_text(text.replace(BLOCKED, BLOCKED + probe), encoding="utf-8", newline="\n")
 
 
 def _by(script: Path, cwd: Path, *args: str, ran: str | None = None, env: dict | None = None):

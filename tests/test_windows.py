@@ -77,7 +77,7 @@ def _git(root: Path, *args: str) -> str:
 def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
-    (root / "README.md").write_text("# r\n", encoding="utf-8")
+    (root / "README.md").write_text("# r\n", encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -204,9 +204,13 @@ def test_status_prints_utf8_under_a_code_page_without_its_marks(tmp_path: Path) 
     assert "■" in ran.stdout.decode("utf-8")
 
 
-def _calls(path: Path | str, name: str) -> list[ast.Call]:
-    """Every call in `path` (or in source text) to a function or method named `name`."""
-    tree = ast.parse(path.read_text(encoding="utf-8") if isinstance(path, Path) else path)
+def _calls(path: Path | str | ast.AST, name: str) -> list[ast.Call]:
+    """Every call in `path` (or in source text, or under a parsed node) to a function or method
+    named `name`."""
+    if isinstance(path, ast.AST):
+        tree = path
+    else:
+        tree = ast.parse(path.read_text(encoding="utf-8") if isinstance(path, Path) else path)
     return [
         node
         for node in ast.walk(tree)
@@ -269,7 +273,7 @@ def test_a_popen_breaking_a_rule_is_caught() -> None:
     assert _shell_calls(source) == [4]
 
 
-def _unlf_writes(source: Path | str) -> list[int]:
+def _unlf_writes(source: Path | str | ast.AST) -> list[int]:
     """The lines of each text write that names no `newline=`: a `write_text`, or an `open` in a
     text mode that writes (`w`, `a`, `x` or `+`, no `b`), builtin or `Path.open`. `os.open` takes
     flags, never a mode string, so it is passed over."""
@@ -338,21 +342,88 @@ def _is_os_open(call: ast.Call) -> bool:
 def _unencoded(source: str) -> list[int]:
     """The lines where a portable test reads or writes text with no encoding named: a `read_text`
     (its encoding the first argument), a `write_text` (its second) or an `open` in a text mode,
-    never `os.open`. Only a test's own body: a helper it calls is the helper's to get right."""
+    never `os.open`. Only a test's own body: the helpers it calls are `_helper_findings()`'s."""
+    return sorted(line for fn in _portable_tests(ast.parse(source)) for line in _unencoded_in(fn))
+
+
+def _unencoded_in(node: ast.AST) -> list[int]:
+    """`_unencoded()`'s rule, under one parsed function."""
     bad = []
-    for fn in _portable_tests(ast.parse(source)):
-        for c in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
-            name = c.func.attr if isinstance(c.func, ast.Attribute) else getattr(c.func, "id", "")
-            if "encoding" in _keywords(c):
-                continue
-            if name == "read_text" and not c.args or name == "write_text" and len(c.args) < 2:
+    for c in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
+        name = c.func.attr if isinstance(c.func, ast.Attribute) else getattr(c.func, "id", "")
+        if "encoding" in _keywords(c):
+            continue
+        if name == "read_text" and not c.args or name == "write_text" and len(c.args) < 2:
+            bad.append(c.lineno)
+        elif name == "open" and not _is_os_open(c):
+            positional = c.args[1:2] if isinstance(c.func, ast.Name) else c.args[:1]
+            given = [k.value for k in c.keywords if k.arg == "mode"] or positional
+            mode = given[0].value if given and isinstance(given[0], ast.Constant) else "r"
+            if isinstance(mode, str) and "b" not in mode:
                 bad.append(c.lineno)
-            elif name == "open" and not _is_os_open(c):
-                positional = c.args[1:2] if isinstance(c.func, ast.Name) else c.args[:1]
-                given = [k.value for k in c.keywords if k.arg == "mode"] or positional
-                mode = given[0].value if given and isinstance(given[0], ast.Constant) else "r"
-                if isinstance(mode, str) and "b" not in mode:
-                    bad.append(c.lineno)
+    return bad
+
+
+def _module_functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
+    """The functions defined at the top of a module, by name."""
+    return {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+
+
+def _names_used(node: ast.AST) -> set[str]:
+    """Every bare name `node` reads: the functions it calls, or hands on to a call (`map(f, …)`)."""
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+def _params(fn: ast.FunctionDef) -> set[str]:
+    """The names `fn` takes, which pytest fills with the fixtures of those names."""
+    a = fn.args
+    return {arg.arg for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs)}
+
+
+def _fixture_of(fn: ast.FunctionDef) -> str:
+    """`fn`'s `@pytest.fixture` decorator as source (`autouse=True` shows in it), or "" when `fn`
+    is no fixture."""
+    found = [ast.unparse(d) for d in fn.decorator_list if "fixture" in ast.unparse(d)]
+    return found[0] if found else ""
+
+
+def _helper_findings(source: str, shared: str = "") -> list[str]:
+    """Each place, as `<helper>:<line>` (`conftest.py:<helper>:<line>` for one in `shared`, the
+    tests' `conftest.py`), where a module-level helper a portable test in `source` reaches, by
+    name and through the helpers it calls in turn, reads or writes text with no encoding
+    (`_unencoded()`'s rule), runs a text-mode subprocess with no `encoding=`, or writes text with
+    no `newline=` (`_unlf_writes()`'s rule). A fixture is reached as pytest reaches it: by a
+    parameter of a portable test or of a fixture reached, or by `autouse=True` once the file has a
+    portable test. A helper in `source` shadows one of the same name in `shared`, as Python's
+    lookup does."""
+    tree = ast.parse(source)
+    shared_fns = _module_functions(ast.parse(shared)) if shared else {}
+    helpers = {
+        **{name: ("conftest.py:", fn) for name, fn in shared_fns.items()},
+        **{name: ("", fn) for name, fn in _module_functions(tree).items()},
+    }
+    portable = _portable_tests(tree)
+    todo = [name for test in portable for name in _names_used(test) | _params(test)]
+    if portable:
+        todo += [name for name, (_, fn) in helpers.items() if "autouse=True" in _fixture_of(fn)]
+    reached: set[str] = set()
+    while todo:
+        name = todo.pop()
+        if name in helpers and name not in reached and not name.startswith("test_"):
+            reached.add(name)
+            fn = helpers[name][1]
+            todo.extend(_names_used(fn) | (_params(fn) if _fixture_of(fn) else set()))
+    bad = []
+    for name in reached:
+        where, fn = helpers[name]
+        lines = set(_unencoded_in(fn)) | set(_unlf_writes(fn))
+        lines |= {
+            c.lineno
+            for call in ("run", "check_output", "Popen")
+            for c in _calls(fn, call)
+            if {"text", "universal_newlines"} & _keywords(c) and "encoding" not in _keywords(c)
+        }
+        bad += [f"{where}{name}:{line}" for line in lines]
     return sorted(bad)
 
 
@@ -387,6 +458,76 @@ def test_an_unencoded_read_in_a_portable_test_is_caught() -> None:
     assert _unencoded("pytestmark = pytest.mark.portable\ndef test_c(p):\n    p.read_text()\n") == [
         3
     ]
+
+
+CONFTEST = REPO / "tests" / "conftest.py"
+
+
+@pytest.mark.parametrize("test_file", TESTS, ids=lambda p: p.name)
+def test_every_portable_test_s_helpers_name_their_encoding(test_file: Path) -> None:
+    """315: a helper a portable test calls runs on Windows too, so `_unencoded()`'s check, a
+    text-mode subprocess's `encoding=` and a write's `newline=` hold in its body as well: an
+    unencoded `_git()` is how a portable test's `—` came back from git as cp1252."""
+    bad = _helper_findings(
+        test_file.read_text(encoding="utf-8"), CONFTEST.read_text(encoding="utf-8")
+    )
+    assert bad == [], f"{test_file.name}: a portable test's helper names no encoding at {bad}"
+
+
+def test_an_unencoded_helper_of_a_portable_test_is_caught() -> None:
+    """315: the check follows a portable test into the helpers it calls and the fixtures it
+    requests, named in its body or not, in its own file and in `conftest.py`, and through them into
+    theirs, autouse fixtures included; a helper or fixture no portable test reaches is left
+    alone."""
+    source = (
+        "def _git(root):\n"
+        '    return subprocess.run(["git"], capture_output=True, text=True).stdout\n'
+        "def _write(p):\n"
+        '    p.write_text("x", encoding="utf-8")\n'
+        "    _read(p)\n"
+        "def _read(p):\n"
+        "    return p.read_text()\n"
+        "def _fine(p):\n"
+        '    subprocess.run(["git"], text=True, encoding="utf-8")\n'
+        '    p.write_text("x", encoding="utf-8", newline="\\n")\n'
+        "    subprocess.run(['git'], capture_output=True)\n"
+        "def _unreached(p):\n"
+        "    p.read_text()\n"
+        "@pytest.fixture\n"
+        "def plugin(base):\n"
+        '    base.write_text("x", encoding="utf-8")\n'
+        "@pytest.fixture\n"
+        "def base(tmp_path):\n"
+        "    return tmp_path.read_text()\n"
+        "@pytest.fixture\n"
+        "def unrequested(p):\n"
+        "    p.read_text()\n"
+        "@pytest.mark.portable\n"
+        "def test_a(p, plugin):\n"
+        "    _git(p)\n"
+        "    _write(p)\n"
+        "    _fine(p)\n"
+        "    _shared(p)\n"
+        "def test_b(p):\n"
+        "    _unreached(p)\n"
+    )
+    shared = (
+        "def _shared(p):\n"
+        '    open(p, "w", encoding="utf-8")\n'
+        "@pytest.fixture(autouse=True)\n"
+        "def env(p):\n"
+        "    p.read_text()\n"
+    )
+    assert _helper_findings(source, shared) == [
+        "_git:2",
+        "_read:7",
+        "_write:4",
+        "base:19",
+        "conftest.py:_shared:2",
+        "conftest.py:env:5",
+        "plugin:16",
+    ]
+    assert _helper_findings(source.replace("@pytest.mark.portable\n", ""), shared) == []
 
 
 def test_every_script_is_a_windows_script() -> None:

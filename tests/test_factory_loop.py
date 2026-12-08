@@ -1668,7 +1668,9 @@ def _move_run(tmp_path: Path, ledger: str | None = MOVE_LINE, spec: str = MOVE_S
     (folder / "spec.md").write_text(spec, encoding="utf-8", newline="\n")
     _build_report(root, 1, f"- DECISION: [blocking] {MOVE_Q}\n")
     if ledger is not None:
-        (folder / "decisions.md").write_text(f"# Decisions\n\n{ledger}", encoding="utf-8")
+        (folder / "decisions.md").write_text(
+            f"# Decisions\n\n{ledger}", encoding="utf-8", newline="\n"
+        )
     return root
 
 

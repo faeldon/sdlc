@@ -480,7 +480,7 @@ def fake_sdlc(monkeypatch):
 def _on_main(root: Path, text: str, name: str = "factory.toml") -> None:
     _git(root, "checkout", "-q", "main")
     (root / ".sdlc").mkdir(exist_ok=True)
-    (root / ".sdlc" / name).write_text(text, encoding="utf-8")
+    (root / ".sdlc" / name).write_text(text, encoding="utf-8", newline="\n")
     _git(root, "add", f".sdlc/{name}")
     _git(root, "commit", "-q", "-m", name)
     _git(root, "checkout", "-q", NAME)

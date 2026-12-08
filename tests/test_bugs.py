@@ -47,7 +47,11 @@ depends_on:
 
 def _git(root: Path, *args: str) -> str:
     out = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        encoding="utf-8",
     )
     return out.stdout.strip()
 
@@ -60,9 +64,9 @@ def _bug(entry_id: str, title: str, severity: str | None = "high", extra: str = 
 def _repo(tmp_path: Path, *entries: str) -> Path:
     root = tmp_path / "repo"
     (root / ".sdlc" / "work").mkdir(parents=True)
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     (root / ".sdlc" / "work" / "inbox.md").write_text(
-        "# Inbox\n\n" + "".join(entries), encoding="utf-8"
+        "# Inbox\n\n" + "".join(entries), encoding="utf-8", newline="\n"
     )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
@@ -490,7 +494,7 @@ def _tree(root: Path, name: str = "001-x") -> Path:
 
 def _tree_inbox(tree: Path, *entries: str) -> None:
     (tree / ".sdlc" / "work" / "inbox.md").write_text(
-        "# Inbox\n\n" + "".join(entries), encoding="utf-8"
+        "# Inbox\n\n" + "".join(entries), encoding="utf-8", newline="\n"
     )
 
 

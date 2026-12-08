@@ -1314,10 +1314,14 @@ def test_a_bad_upgrade_record_stops_the_run(tmp_path, capsys, record, problem) -
 
 def _approved(folder: Path) -> None:
     """Step 3 after the upgraded spec's yes: `write-spec`, then `stage design` and `stage build`."""
-    (folder / "spec.md").write_text("# 008 — spec\n\n1. **R1.** Written.\n", encoding="utf-8")
+    (folder / "spec.md").write_text(
+        "# 008 — spec\n\n1. **R1.** Written.\n", encoding="utf-8", newline="\n"
+    )
     intent = folder / "intent.md"
     intent.write_text(
-        intent.read_text(encoding="utf-8").replace("stage: plan", "stage: build"), encoding="utf-8"
+        intent.read_text(encoding="utf-8").replace("stage: plan", "stage: build"),
+        encoding="utf-8",
+        newline="\n",
     )
 
 

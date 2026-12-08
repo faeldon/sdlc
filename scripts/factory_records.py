@@ -464,24 +464,28 @@ def builder_started(folder: Path) -> float | None:
     return path.stat().st_mtime if path.is_file() else None
 
 
+def _text_or_empty(path: Path) -> str:
+    """`path`'s text, read as UTF-8 with a byte that won't decode replaced, or "" with no file. An
+    `OSError` is the caller's, each reader handling it its own way. A reader that must refuse an
+    undecodable file (`open_ledger()`) or agree with a strict copy in `factory.py` keeps its own
+    read, saying why."""
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
 def specifying(folder: Path) -> bool:
     """Whether a run's spec is under way: its draft waits for the person's yes
     (`runs/spec-draft.md`), an upgraded run's last reading named `spec` (`runs/step.md`), or the
     newest spec-writer session has no `runs/costs.jsonl` row yet, so it hasn't returned (a first
     draft records no step). A returned session whose draft is gone is none. Never raises."""
-
-    def text_of(path: Path) -> str:
-        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-
     try:
         if (folder / SPEC_DRAFT).is_file():
             return True
-        if (read_step(text_of(folder / STEP)) or {}).get("step") == "spec":
+        if (read_step(_text_or_empty(folder / STEP)) or {}).get("step") == "spec":
             return True
-        ids = text_of(folder / SPEC_SESSIONS).split()
+        ids = _text_or_empty(folder / SPEC_SESSIONS).split()
         if not ids:
             return False
-        text = text_of(folder / COSTS)
+        text = _text_or_empty(folder / COSTS)
     except OSError:
         return False
     return ids[-1] not in {row.get("session") for row in _json_rows(text)}
@@ -501,8 +505,7 @@ def spec_running(folder: Path, now: float) -> float | None:
             return None
         ids = path.read_text(encoding="utf-8", errors="replace").split()
         mtime = path.stat().st_mtime
-        costs = folder / COSTS
-        text = costs.read_text(encoding="utf-8", errors="replace") if costs.is_file() else ""
+        text = _text_or_empty(folder / COSTS)
         ledger, draft = folder / LEDGER_FILE, folder / SPEC_DRAFT
         revised = None
         if draft.is_file() and ledger.is_file():
@@ -574,15 +577,11 @@ def reading(folder: Path) -> dict:
     found = {"decision": None, "reconsider": False, "pending": [], "assumed": [],
              "ledger_lines": 0, "problems": [], "reasons": [], "looks": [],
              "specifying": False}  # fmt: skip
-    lines: list[str] = []
     try:
-        path = folder / DECISION_FILE
-        if path.is_file():
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-            answer = opening(lines, DECISION_RE)
-            found["decision"] = answer[1].group(1) if answer else None
-        path = folder / LEDGER_FILE
-        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        lines = _text_or_empty(folder / DECISION_FILE).splitlines()
+        answer = opening(lines, DECISION_RE)
+        found["decision"] = answer[1].group(1) if answer else None
+        text = _text_or_empty(folder / LEDGER_FILE)
     except OSError as e:
         found["problems"].append(str(e))
         return found
@@ -647,6 +646,8 @@ def open_ledger(folder: Path) -> dict:
     line: superseded, settled, decided or autopilot's. Empty with no ledger. Never raises."""
     found: dict = {"assumed": [], "blocking": [], "problems": []}
     path = folder / LEDGER_FILE
+    # Strict, not `_text_or_empty()`: ship's yes ticks defaults in this file, so a byte that
+    # won't decode is a problem it shows, never a line it reads past.
     try:
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     except (OSError, UnicodeDecodeError) as e:
@@ -676,10 +677,9 @@ def open_ledger(folder: Path) -> dict:
 def confirmed_defaults(folder: Path) -> set[str]:
     """The ids of the ledger's defaults ticked exactly as the landing ticks one, `DECIDED +
     CONFIRMED` (254 R8): what a rerun of ship's `--confirmed` may name again. Never raises."""
-    path = folder / LEDGER_FILE
     try:
-        text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    except (OSError, UnicodeDecodeError):
+        text = _text_or_empty(folder / LEDGER_FILE)
+    except OSError:
         return set()
     return {
         m.group(2)
@@ -732,8 +732,7 @@ def card_reading(folder: Path, problems: list[str]) -> dict:
         if not m:
             problems.append(NO_DECISION)
     pending, assumed, ledger_lines, garbled = [], [], 0, False
-    path = folder / LEDGER_FILE
-    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+    for line in _text_or_empty(folder / LEDGER_FILE).splitlines():
         m = LEDGER_RE.match(line)
         garbled = garbled or not m and line.startswith(OPEN_BOX)
         # A look line is the approver's reason, read with the decision (`reading()`).
@@ -1450,6 +1449,7 @@ def vouched_in(ledger: Path, change: str, record: str, text: str) -> bool:
     `vouched()` reads it: a missing or unreadable ledger vouches nothing, a garbled line is
     skipped."""
     want = json.loads(ledger_line(change, record, text))
+    # Strict, not `_text_or_empty()`: an undecodable ledger vouches nothing here as in `vouched()`.
     try:
         lines = ledger.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):

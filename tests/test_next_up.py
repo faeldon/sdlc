@@ -41,6 +41,7 @@ def _git(root: Path, *args: str) -> str:
         text=True,
         check=True,
         env=env,
+        encoding="utf-8",
     )
     return out.stdout.strip()
 
@@ -48,8 +49,8 @@ def _git(root: Path, *args: str) -> str:
 def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir(parents=True)
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
-    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
+    (root / "README.md").write_text("a repo\n", encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -59,7 +60,7 @@ def _repo(tmp_path: Path) -> Path:
 def _write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def _seed(day: str, title: str, tag: str = "idea", after: str = "") -> str:
@@ -873,9 +874,9 @@ def _draft(root: Path, *ids: str, opened: bool = False) -> None:
     folder = root / ".sdlc" / "reports" / "seeds" / ids[0]
     folder.mkdir(parents=True)
     text = "".join(f"## [{i}] [idea] Seed {i}\n\nIts text.\n\n" for i in ids)
-    (folder / "entry.md").write_text(text, encoding="utf-8")
+    (folder / "entry.md").write_text(text, encoding="utf-8", newline="\n")
     if opened:
-        (folder / "opened").write_text("", encoding="utf-8")
+        (folder / "opened").write_text("", encoding="utf-8", newline="\n")
 
 
 @pytest.mark.portable

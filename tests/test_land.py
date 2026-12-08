@@ -5243,14 +5243,18 @@ def _land_round(
     path = folder / "reviews" / f"land-{k}"
     path.mkdir(parents=True, exist_ok=True)
     says = "CHANGES" if asks else "PASS"
-    (path / "behaviour.md").write_text(_verdict("behaviour", says, asks), encoding="utf-8")
-    (path / "code.md").write_text(_verdict("code"), encoding="utf-8")
+    (path / "behaviour.md").write_text(
+        _verdict("behaviour", says, asks), encoding="utf-8", newline="\n"
+    )
+    (path / "code.md").write_text(_verdict("code"), encoding="utf-8", newline="\n")
     if kept or dropped:
         lines = [f"- KEPT: {c}" for c in kept] + [f"- DROPPED: {c} — not so" for c in dropped]
-        (path / factory.VERIFIED).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (path / factory.VERIFIED).write_text(
+            "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+        )
     if ask is not None:
         factory.land_ask_path(folder, k).parent.mkdir(parents=True, exist_ok=True)
-        factory.land_ask_path(folder, k).write_text(ask + "\n", encoding="utf-8")
+        factory.land_ask_path(folder, k).write_text(ask + "\n", encoding="utf-8", newline="\n")
     return path
 
 

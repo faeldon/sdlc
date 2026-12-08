@@ -53,6 +53,7 @@ def _git(root: Path, *args: str) -> str:
         capture_output=True,
         text=True,
         check=True,
+        encoding="utf-8",
     )
     return out.stdout.strip()
 
@@ -65,11 +66,11 @@ def plugin(tmp_path: Path, monkeypatch) -> Path:
     (where / "defaults").mkdir(parents=True)
     (where / "guide").mkdir()
     (where / "templates").mkdir()
-    (where / "guide" / "review.md").write_text(REVIEW, encoding="utf-8")
-    (where / "defaults" / "HEALTH.md").write_text(REVIEW, encoding="utf-8")
+    (where / "guide" / "review.md").write_text(REVIEW, encoding="utf-8", newline="\n")
+    (where / "defaults" / "HEALTH.md").write_text(REVIEW, encoding="utf-8", newline="\n")
     for name in ("intent.md", "issue.md"):
         text = (ROOT / "templates" / name).read_text(encoding="utf-8")
-        (where / "templates" / name).write_text(text, encoding="utf-8")
+        (where / "templates" / name).write_text(text, encoding="utf-8", newline="\n")
     monkeypatch.setattr(sdlc, "DEFAULTS_DIR", where / "defaults")
     monkeypatch.setattr(sdlc, "GUIDE_DIR", where / "guide")
     monkeypatch.setattr(sdlc, "TEMPLATE_DIR", where / "templates")
@@ -398,7 +399,9 @@ def _setup(root: Path, settings: dict | None = None, line: bool = True) -> None:
     data = settings or {}
     data.setdefault("permissions", {}).setdefault("allow", []).extend(sdlc.ALLOW_RULES)
     (root / ".claude").mkdir(exist_ok=True)
-    (root / ".claude" / "settings.json").write_text(json.dumps(data, indent=2) + "\n")
+    (root / ".claude" / "settings.json").write_text(
+        json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     assert sdlc.cmd_record(root, [".sdlc/config.toml", ".sdlc/HEALTH.md"], line) == 0
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "setup")
@@ -409,10 +412,12 @@ def bare(tmp_path: Path) -> Path:
     """A repo before setup: a README, its own settings and an ignore file without the line."""
     root = tmp_path / "bare"
     (root / ".claude").mkdir(parents=True)
-    (root / "README.md").write_text("a repo\n", encoding="utf-8")
-    (root / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+    (root / "README.md").write_text("a repo\n", encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text("node_modules/\n", encoding="utf-8", newline="\n")
     settings = {"model": "x", "permissions": {"allow": ["Bash(ls *)"], "deny": ["Bash(rm *)"]}}
-    (root / ".claude" / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
+    (root / ".claude" / "settings.json").write_text(
+        json.dumps(settings, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -421,11 +426,17 @@ def bare(tmp_path: Path) -> Path:
 
 def _set_up(root: Path) -> None:
     (root / ".sdlc").mkdir(exist_ok=True)
-    (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
-    (root / ".sdlc" / "HEALTH.md").write_text(REVIEW, encoding="utf-8")
-    (root / ".gitignore").write_text("node_modules/\n.claude/worktrees/\n", encoding="utf-8")
-    (root / "AGENTS.md").write_text("# Guide\n\nRun /sdlc:intent first.\n", encoding="utf-8")
-    settings = json.loads((root / ".claude" / "settings.json").read_text())
+    (root / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "true"\n', encoding="utf-8", newline="\n"
+    )
+    (root / ".sdlc" / "HEALTH.md").write_text(REVIEW, encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text(
+        "node_modules/\n.claude/worktrees/\n", encoding="utf-8", newline="\n"
+    )
+    (root / "AGENTS.md").write_text(
+        "# Guide\n\nRun /sdlc:intent first.\n", encoding="utf-8", newline="\n"
+    )
+    settings = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))
     _setup(root, settings)
 
 

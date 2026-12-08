@@ -1296,9 +1296,9 @@ def _answering(root: Path, monkeypatch) -> Path:
     on record, and a stand-in builder that answers with a short report."""
     folder = root / ".sdlc" / "work" / NAME
     _round(root, 1)
-    (folder / "decisions.md").write_text(ANSWERS, encoding="utf-8")
+    (folder / "decisions.md").write_text(ANSWERS, encoding="utf-8", newline="\n")
     (folder / "runs").mkdir(exist_ok=True)
-    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8", newline="\n")
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered it."], None, None))
     return folder
 
@@ -1437,15 +1437,19 @@ def _spent(root: Path, case: str) -> tuple[Path, str]:
         _round(root, 1, code="CHANGES" if case == "arbiter" else "PASS")
     reviews = folder / "reviews" / "round-1"
     if case == "behaviour":
-        (reviews / "behaviour.md").write_text("VERDICT: PASS\n\nIt ran fine.\n", encoding="utf-8")
+        (reviews / "behaviour.md").write_text(
+            "VERDICT: PASS\n\nIt ran fine.\n", encoding="utf-8", newline="\n"
+        )
     elif case == "code":
-        (reviews / "code.md").write_text(DISAGREEING, encoding="utf-8")
+        (reviews / "code.md").write_text(DISAGREEING, encoding="utf-8", newline="\n")
     elif case == "approver":
         (folder / "decision.md").write_text(
-            "So:\n\nDECISION: ESCALATE\nDECISION: READY\n", encoding="utf-8"
+            "So:\n\nDECISION: ESCALATE\nDECISION: READY\n", encoding="utf-8", newline="\n"
         )
     elif case == "arbiter":
-        (reviews / "verified.md").write_text("- **KEPT:** code: C1: code fix 1\n", "utf-8")
+        (reviews / "verified.md").write_text(
+            "- **KEPT:** code: C1: code fix 1\n", "utf-8", newline="\n"
+        )
     (folder / "runs").mkdir(exist_ok=True)
     with (folder / "runs" / "mended").open("a", encoding="utf-8", newline="\n") as f:
         f.write(f"{case} 1\n")
@@ -1636,7 +1640,9 @@ def _direct(folder: Path, n: int, words: str = WORDS) -> None:
     """The person's direction `R<n>`, as the build skill writes it: a line added to the ledger."""
     path = folder / "decisions.md"
     text = path.read_text(encoding="utf-8") if path.is_file() else "# Decisions\n\n"
-    path.write_text(text + f"- [x] R{n} (person, direction): {words}\n", encoding="utf-8")
+    path.write_text(
+        text + f"- [x] R{n} (person, direction): {words}\n", encoding="utf-8", newline="\n"
+    )
 
 
 def _prompts(monkeypatch, reply: str = "Built it.\n") -> list[str]:
@@ -1782,7 +1788,7 @@ def _cited(folder: Path, rel: str, cited: str, calls: list[dict]) -> Path:
     reply = folder / rel
     reply.parent.mkdir(parents=True, exist_ok=True)
     text = "VERDICT: PASS\n\nIt ran.\n" if rel.startswith("reviews/") else "Built it.\n"
-    reply.write_text(f"{text}\n## Evidence\n\n$ {cited}\n", encoding="utf-8")
+    reply.write_text(f"{text}\n## Evidence\n\n$ {cited}\n", encoding="utf-8", newline="\n")
     factory.evidence.write_evidence_record(
         folder.parents[2], folder, reply, "s-test", "build", calls
     )
@@ -1804,11 +1810,11 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
 
     if cause == "no-evidence":
         reply = _cited(folder, report, "true", [])
-        reply.write_text("Built it.\n", encoding="utf-8")
+        reply.write_text("Built it.\n", encoding="utf-8", newline="\n")
         return "builder", judged(report, "builder")
     if cause == "no-record":
         (folder / "build").mkdir(parents=True, exist_ok=True)
-        (folder / report).write_text("Built it.\n" + EVIDENCE, encoding="utf-8")
+        (folder / report).write_text("Built it.\n" + EVIDENCE, encoding="utf-8", newline="\n")
         return "builder", judged(report, "builder")
     if cause == "read-cited":
         # R4: the gate record read with Read, then cited as the brief once asked (2026-12-07-5).
@@ -1835,17 +1841,21 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
     if cause == "verdict-lines":
         return "code", [factory._no_verdict(1, "code")]
     if cause == "decision-lines":
-        (folder / "decision.md").write_text("So:\n\nDECISION: ESCALATE\nDECISION: READY\n", "utf-8")
+        (folder / "decision.md").write_text(
+            "So:\n\nDECISION: ESCALATE\nDECISION: READY\n", "utf-8", newline="\n"
+        )
         return "approver", [factory.read_decision(folder)[1]]
     if cause == "uncarried-default":
         return "approver", [factory.run_state.uncarried_text("D1", "no CONFIRM line names it")]
     if cause == "no-reason":
-        (folder / "decision.md").write_text("DECISION: ESCALATE\n\nIt's hard.\n", "utf-8")
+        (folder / "decision.md").write_text(
+            "DECISION: ESCALATE\n\nIt's hard.\n", "utf-8", newline="\n"
+        )
         return "approver", factory.run_state.unreasoned(folder, [], "ESCALATE")
     assert cause == "arbiter-answers", cause
     path = folder / "reviews" / "round-1" / "verified.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("- **KEPT:** code: C1: code fix 1\n", encoding="utf-8")
+    path.write_text("- **KEPT:** code: C1: code fix 1\n", encoding="utf-8", newline="\n")
     reviews = {"code": {"verdict": "CHANGES", "changes": ["code fix 1"]}}
     return "arbiter", factory.read_verified(path, 1, reviews)[1]
 

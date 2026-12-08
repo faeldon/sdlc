@@ -566,7 +566,7 @@ def _main_and_tree(tmp_path: Path) -> tuple[Path, Path]:
     _git(root, "checkout", "-q", "main")
     tree = root / ".claude" / "worktrees" / NAME
     _git(root, "worktree", "add", "-q", str(tree), NAME)
-    (root / ".gitignore").write_text(".claude/\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/\n", encoding="utf-8", newline="\n")
     _git(root, "add", ".gitignore")
     _git(root, "commit", "-q", "-m", "ignore worktrees")
     return root, tree

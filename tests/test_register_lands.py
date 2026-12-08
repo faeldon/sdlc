@@ -46,9 +46,9 @@ def _git(root: Path, *args: str) -> str:
 def _repo(tmp_path: Path, register: str = REGISTER) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     (root / ".sdlc" / "work").mkdir(parents=True)
-    (root / INBOX).write_text(register, encoding="utf-8")
+    (root / INBOX).write_text(register, encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "config", "user.name", "t")
     _git(root, "config", "user.email", "t@t")
@@ -66,7 +66,9 @@ def _open(root: Path, slug: str, idea: str = "", extra: str = "") -> tuple[Path,
     intent = folder / "intent.md"
     text = intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1)
     text = text.replace("idea:\n", f"idea: {idea}\n", 1) if idea else text
-    intent.write_text(text.replace("depends_on:\n", f"depends_on:\n{extra}", 1), "utf-8")
+    intent.write_text(
+        text.replace("depends_on:\n", f"depends_on:\n{extra}", 1), "utf-8", newline="\n"
+    )
     return tree, folder
 
 
@@ -74,7 +76,7 @@ def _held(folder: Path, *entries: str, retire: tuple[str, ...] = ()) -> None:
     lines = [f"# {folder.name} — entries", ""]
     lines += [f"Retire {i}: taken in by {folder.name}" for i in retire]
     text = "\n".join(lines) + ("\n\n" if retire else "\n")
-    (folder / sdlc.ENTRIES).write_text(text + "\n".join(entries), encoding="utf-8")
+    (folder / sdlc.ENTRIES).write_text(text + "\n".join(entries), encoding="utf-8", newline="\n")
 
 
 def _entry(entry_id: str, title: str, tag: str = "idea") -> str:
@@ -82,7 +84,7 @@ def _entry(entry_id: str, title: str, tag: str = "idea") -> str:
 
 
 def _ship(root: Path, tree: Path, folder: Path, capsys=None) -> None:
-    (tree / f"{folder.name}.txt").write_text("the change\n", encoding="utf-8")
+    (tree / f"{folder.name}.txt").write_text("the change\n", encoding="utf-8", newline="\n")
     assert sdlc.cmd_ship(tree, folder.name[:3], add=[f"{folder.name}.txt"]) == 0
     _git(tree, "commit", "-q", "-m", f"ship {folder.name}")
 

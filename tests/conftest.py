@@ -229,7 +229,7 @@ def gh(tmp_path: Path, monkeypatch):
     """The fake gh on PATH; returns a reader for its state."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8")
+    (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8", newline="\n")
     (bin_dir / "gh").chmod(0o755)
     state = tmp_path / "gh.json"
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -240,7 +240,11 @@ def gh(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("FAKE_GH_DEFAULT", raising=False)
     monkeypatch.delenv("FAKE_GH_NOAUTH", raising=False)
     monkeypatch.delenv("FAKE_GH_SLEEP", raising=False)
-    return lambda: json.loads(state.read_text()) if state.exists() else {"issues": [], "calls": []}
+    return lambda: (
+        json.loads(state.read_text(encoding="utf-8"))
+        if state.exists()
+        else {"issues": [], "calls": []}
+    )
 
 
 # Claude Code, as a fake `claude` on PATH that replies as each test sets, so the factory's tests

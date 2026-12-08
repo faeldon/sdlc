@@ -34,6 +34,7 @@ def _git(root: Path, *args: str) -> str:
         capture_output=True,
         text=True,
         check=True,
+        encoding="utf-8",
     )
     return out.stdout.strip()
 
@@ -41,7 +42,7 @@ def _git(root: Path, *args: str) -> str:
 def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
-    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    (root / "README.md").write_text("a repo\n", encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")

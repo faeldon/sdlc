@@ -70,9 +70,9 @@ def _plain_repo(tmp_path: Path) -> Path:
     """A repo with a register, its changes made by `sdlc.py new` in process: no `uv`."""
     root = tmp_path / "repo"
     root.mkdir()
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     (root / ".sdlc" / "work").mkdir(parents=True)
-    (root / INBOX).write_text(REGISTER, encoding="utf-8")
+    (root / INBOX).write_text(REGISTER, encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -89,11 +89,13 @@ def _shipped(root: Path, slug: str, counter: bool = True) -> tuple[Path, Path]:
     folder = tree / ".sdlc" / "work" / branch
     intent = folder / "intent.md"
     intent.write_text(
-        intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1), "utf-8"
+        intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
+        "utf-8",
+        newline="\n",
     )
     if not counter:
         (tree / ".sdlc" / "last-id").unlink()
-    (tree / f"{branch}.txt").write_text("the change\n", encoding="utf-8")
+    (tree / f"{branch}.txt").write_text("the change\n", encoding="utf-8", newline="\n")
     assert sdlc.cmd_ship(tree, branch.split("-")[0], add=[f"{branch}.txt"]) == 0
     _git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", f"ship {branch}")
     return tree, folder
@@ -315,13 +317,13 @@ def _repo(tmp_path: Path, check: str | None = None) -> Path:
     """A scratch host on `main`; with `check`, its base branch names that `[commands] check`."""
     root = tmp_path / "host"
     root.mkdir()
-    (root / "README.md").write_text("one\ntwo\nthree\n", encoding="utf-8")
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    (root / "README.md").write_text("one\ntwo\nthree\n", encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     (root / ".sdlc" / "work").mkdir(parents=True)
-    (root / INBOX).write_text(REGISTER, encoding="utf-8")
+    (root / INBOX).write_text(REGISTER, encoding="utf-8", newline="\n")
     if check is not None:
         (root / ".sdlc" / "config.toml").write_text(
-            f"[commands]\ncheck = {json.dumps(check)}\n", encoding="utf-8"
+            f"[commands]\ncheck = {json.dumps(check)}\n", encoding="utf-8", newline="\n"
         )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
@@ -341,31 +343,37 @@ def _ready(
     folder = tree / ".sdlc" / "work" / tree.name
     intent = folder / "intent.md"
     text = intent.read_text(encoding="utf-8").replace("stage: plan", "stage: test")
-    intent.write_text(text.replace("stage: design", "stage: test"), encoding="utf-8")
+    intent.write_text(text.replace("stage: design", "stage: test"), encoding="utf-8", newline="\n")
     if tier == 2:
         (folder / "spec.md").write_text(
             f"# {tree.name} — spec\n\n## Requirements\n\n1. R1. It does what {slug} says.\n",
             encoding="utf-8",
+            newline="\n",
         )
-        (folder / "plan.md").write_text("# plan\n\n## Files to change\n\n- README.md\n", "utf-8")
+        (folder / "plan.md").write_text(
+            "# plan\n\n## Files to change\n\n- README.md\n", "utf-8", newline="\n"
+        )
     (folder / "decision.md").write_text(
         "DECISION: READY\n\nIt does what it says.\n\n- IMPACT: minor — a test change\n",
         encoding="utf-8",
+        newline="\n",
     )
     for path, content in edit.items():
         (tree / path).parent.mkdir(parents=True, exist_ok=True)
-        (tree / path).write_text(content, encoding="utf-8")
+        (tree / path).write_text(content, encoding="utf-8", newline="\n")
     for path in gone:
         (tree / path).unlink()
     (folder / "build").mkdir()
-    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8", newline="\n")
     hashes = factory._tree_hashes(tree, "main")
     factory.snapshot_path(folder, 1).write_text(
-        "".join(f"{digest}  {p}\n" for p, digest in hashes.items()), encoding="utf-8"
+        "".join(f"{digest}  {p}\n" for p, digest in hashes.items()), encoding="utf-8", newline="\n"
     )
     (folder / "reviews" / "round-1").mkdir(parents=True)
     for role in REVIEWED:
-        (folder / "reviews" / "round-1" / f"{role}.md").write_text(verdict(factory, role), "utf-8")
+        (folder / "reviews" / "round-1" / f"{role}.md").write_text(
+            verdict(factory, role), "utf-8", newline="\n"
+        )
         _recorded(folder / "reviews" / "round-1" / f"{role}.md")
     return tree
 
@@ -1984,7 +1992,7 @@ def _title(root: Path, name: str) -> str:
 
 def _commit(root: Path, paths: dict[str, str], subject: str) -> str:
     for path, text in paths.items():
-        (root / path).write_text(text, encoding="utf-8")
+        (root / path).write_text(text, encoding="utf-8", newline="\n")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "--allow-empty", "-m", subject)
     return _git(root, "rev-parse", "HEAD")
@@ -3064,7 +3072,7 @@ def _killed_at_its_gate(tmp_path: Path, capsys, popen: dict, kill) -> None:
     closed once, and no `Close` commit carries another change's folder. The behaviour checks the
     stacked changes owe are written as the agent would reply, so no agent starts."""
     script, flag = tmp_path / "gate.py", tmp_path / "blocked"
-    script.write_text(BLOCKING_CHECK, encoding="utf-8")
+    script.write_text(BLOCKING_CHECK, encoding="utf-8", newline="\n")
     py = Path(sys.executable).as_posix()
     # Two changes are enough for "no `Close` carries another's folder" (310).
     root = _repo(tmp_path, check=f'"{py}" "{script.as_posix()}" "{flag.as_posix()}"')
@@ -3090,7 +3098,9 @@ def _killed_at_its_gate(tmp_path: Path, capsys, popen: dict, kill) -> None:
         flag.touch()
     for tree in trees:
         for land in (_folder(tree) / "reviews").glob("land-*"):
-            (land / "behaviour.md").write_text(verdict(factory, "behaviour"), encoding="utf-8")
+            (land / "behaviour.md").write_text(
+                verdict(factory, "behaviour"), encoding="utf-8", newline="\n"
+            )
             _recorded(land / "behaviour.md")
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
@@ -3547,7 +3557,7 @@ def _judging(tmp_path: Path, monkeypatch, current: list[dict]) -> tuple[Path, Pa
     tree = tmp_path / "002-bb"
     folder = tree / ".sdlc" / "work" / "002-bb"
     (folder / "reviews" / "land-1").mkdir(parents=True)
-    (tree / "bb.txt").write_text("bb\n", encoding="utf-8")
+    (tree / "bb.txt").write_text("bb\n", encoding="utf-8", newline="\n")
     _checks(tree, *((c["name"], c["command"]) for c in current))
     monkeypatch.setattr(
         factory.landing, "_preflight", lambda folder, tree: ({"checks": {"checks": current}}, "")
@@ -3559,7 +3569,7 @@ def _judged(folder: Path, reply: str, sha: str | None = None) -> None:
     sha = sha or factory.landing.checks_sha(folder)
     path = factory.land_checks_path(folder, 1)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"Judged: {sha[:16]}\n\n{reply}", encoding="utf-8")
+    path.write_text(f"Judged: {sha[:16]}\n\n{reply}", encoding="utf-8", newline="\n")
 
 
 @pytest.mark.portable

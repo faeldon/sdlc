@@ -60,14 +60,16 @@ def _manifest(folder: Path, repository: str | None) -> None:
     data = {"name": "sdlc", "version": "9.9.9"}
     if repository is not None:
         data["repository"] = repository
-    (folder / ".claude-plugin" / "plugin.json").write_text(json.dumps(data), encoding="utf-8")
+    (folder / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps(data), encoding="utf-8", newline="\n"
+    )
 
 
 def _repo(tmp_path: Path, name: str = "repo") -> Path:
     root = tmp_path / name
     (root / ".sdlc" / "work").mkdir(parents=True)
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
-    (root / ".sdlc" / "work" / "inbox.md").write_text("# Inbox\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
+    (root / ".sdlc" / "work" / "inbox.md").write_text("# Inbox\n", encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -193,18 +195,21 @@ def _sentinel_host(tmp_path: Path) -> Path:
     _git(root, "config", "user.email", "zq@zqmail.example")
     _git(root, "remote", "add", "origin", "git@github.com:zqowner/zqremote.git")
     (root / ".sdlc" / "config.toml").write_text(
-        '[commands]\ncheck = "./zqconfigvalue.sh"\n', encoding="utf-8"
+        '[commands]\ncheck = "./zqconfigvalue.sh"\n', encoding="utf-8", newline="\n"
     )
     (root / ".sdlc" / "work" / "inbox.md").write_text(
-        "# Inbox\n\n## [2026-10-02-7] [idea] Zqentrytitle\n\nWhat it asks.\n", encoding="utf-8"
+        "# Inbox\n\n## [2026-10-02-7] [idea] Zqentrytitle\n\nWhat it asks.\n",
+        encoding="utf-8",
+        newline="\n",
     )
     folder = root / ".sdlc" / "work" / "031-zqslug"
     folder.mkdir()
     (folder / "intent.md").write_text(
         "---\nid: 031\nslug: zqslug\ntier: 1\nstage: build\n---\n\n# 031 — Zqchangetitle\n",
         encoding="utf-8",
+        newline="\n",
     )
-    (root / "zqfile.txt").write_text("zqfilecontent\n", encoding="utf-8")
+    (root / "zqfile.txt").write_text("zqfilecontent\n", encoding="utf-8", newline="\n")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "x\n\nSdlc-Size: zqtrailervalue")
     _git(root, "branch", "zqbranch")

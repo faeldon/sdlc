@@ -75,8 +75,8 @@ def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     folder = root / ".sdlc" / "work" / NAME
     folder.mkdir(parents=True)
-    (folder / "intent.md").write_text(INTENT, encoding="utf-8")
-    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    (folder / "intent.md").write_text(INTENT, encoding="utf-8", newline="\n")
+    (root / "README.md").write_text("a repo\n", encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -84,7 +84,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _write(repo: Path, text: str) -> None:
-    (repo / ".sdlc" / "work" / NAME / "checks.md").write_text(text, encoding="utf-8")
+    (repo / ".sdlc" / "work" / NAME / "checks.md").write_text(text, encoding="utf-8", newline="\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "checks")
 

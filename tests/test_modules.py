@@ -1656,7 +1656,7 @@ def _wait_repo(tmp_path: Path):
 
     root = tmp_path / "repo"
     root.mkdir()
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     git(root, "init", "-q", "-b", "main")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "init")
@@ -1696,3 +1696,42 @@ def test_core_and_factory_agree_on_what_waits(tmp_path) -> None:
     ]
     rec = next(r for r in a["open"] if r["id"] == "008")
     assert sdlc.waiting_on(rec, open_names) == theirs == ["288", "289"]
+
+
+def test_a_stray_byte_in_the_ledger_reads_past_it(tmp_path) -> None:
+    """315: a ledger holding a byte UTF-8 can't decode (a `—` saved as cp1252's 0x97) reads as
+    the rest of its lines, as `reading()` reads it, in the board's card and in ship's rerun of
+    `--confirmed`, rather than raising or reading as empty."""
+    records = _load("factory_records_stray", RECORDS_PY)
+    folder = tmp_path / "001-x"
+    folder.mkdir()
+    (folder / records.LEDGER_FILE).write_bytes(
+        b"# Decisions \x97 a stray byte\n"
+        b"- [ ] D1 (builder, default): Page at 50?\n"
+        b"- [x] D2 (reviewer, default): Keep drafts 30 days?"
+        + (records.DECIDED + records.CONFIRMED).encode("utf-8")
+        + b"\n"
+    )
+    card = records.card_reading(folder, [])
+    assert [d["id"] for d in card["assumed"]] == ["D1"] and card["ledger_lines"] == 2
+    assert records.confirmed_defaults(folder) == {"D2"}
+    assert [d["id"] for d in records.reading(folder)["assumed"]] == ["D1"]
+
+
+def test_factory_records_reads_file_or_empty_through_one_helper() -> None:
+    """315: each `<path>.read_text(…) if <path>.is_file() else …` goes through `_text_or_empty()`,
+    so the file-or-empty reads are UTF-8 with `errors="replace"` in one place; only the strict
+    readers named here keep their own read, each saying why beside it."""
+    kept_apart = {"open_ledger", "_terms"}
+    tree = _tree(RECORDS_PY)
+    found = [
+        (fn.name, n.lineno)
+        for fn in tree.body
+        if isinstance(fn, ast.FunctionDef) and fn.name not in kept_apart | {"_text_or_empty"}
+        for n in ast.walk(fn)
+        if isinstance(n, ast.IfExp)
+        and "read_text" in ast.unparse(n.body)
+        and "is_file" in ast.unparse(n.test)
+    ]
+    assert not found, f"a file-or-empty read outside `_text_or_empty()`: {found}"
+    assert "_text_or_empty" in _named(tree)
