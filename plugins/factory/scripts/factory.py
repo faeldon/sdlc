@@ -5663,12 +5663,13 @@ def _run_check(
     root: Path, command: str, capture: bool, jobs: int, extra: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
     """Run the base branch's `[commands] check` in `root`, within `GATE_TIMEOUT`, with the share of
-    `jobs` in `SDLC_CPUS`: the one place this script runs a host's command, for `gate` (`capture`,
-    its output into the record) and `check` (its output straight through to the caller); and
-    `[commands] build` the same way for `gate --land --build`, once at a landing train's tip, and
-    `[commands] round_check` for a build round's `gate` (321). Its environment is
-    `child_env(jobs)`, with `extra` over it: a round check's `ROUND_ENV`, given by `gate` alone.
-    Raises what `subprocess.run` raises."""
+    `jobs` in `SDLC_CPUS`: the one function that runs a host's check and build, for `gate`
+    (`capture`, its output into the record) and `check` (its output straight through to the
+    caller); and `[commands] build` the same way for `gate --land --build`, once at a landing
+    train's tip, and `[commands] round_check` for a build round's `gate` (321). The host's other
+    commands are `open-seed`'s worktree setup, `_run_setup()`, and `shots()`'s `[ui] serve` and
+    `[ui] shoot`. A check's environment is `child_env(jobs)`, with `extra` over it: a round check's
+    `ROUND_ENV`, given by `gate` alone. Raises what `subprocess.run` raises."""
     if capture:
         return subprocess.run(
             _sh(command), cwd=root, capture_output=True, encoding="utf-8", errors="replace",

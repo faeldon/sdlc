@@ -289,7 +289,10 @@ then fix the code without editing the test.
   else in a comment; the test goes with the shim.
 - **Acceptance:** only a deliberate revert breaks it: a file moved, a key renamed, a section
   added. Write it as a `## ` section of the change's `checks.md`, one `sh` block that exits 0
-  while the outcome holds; `/sdlc:ship` reruns it before it commits. One that can't run, such as
+  while the outcome holds; `/sdlc:ship` reruns it before it commits, and for a factory change
+  the landing reruns it through `factory.py accept`, before its commit unless the build's
+  `precheck` already passed it on the change as it stands, and again once the train moves the
+  change onto those landing ahead of it. One that can't run, such as
   looking at a rendered page, is recorded in `notes.md`: what was done and what it showed. Either
   way it reaches history with the folder and stays out of the suite, where every later run would
   pay for a check nothing can break by accident.
