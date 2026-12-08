@@ -371,3 +371,18 @@ Severity: high
 Paths: tests/test_sdlc.py
 Introduced by: 307-retro-figure-gaps
 Theme: tests
+
+## [2026-12-08-17] [idea] A build round's gate runs only what the round's diff can affect
+
+A build round's gate runs only what the round's diff can affect, so it finishes in under a
+minute; the full suite stays where it guards main. Today every round gate runs ./check.sh in
+full (ruff, 3,039 tests, two plugin validates): median 305s alone last window, 7-10 minutes
+under today's load, and a builder may pay it up to three times a round. Split the base
+branch's check in two: a fast round check (ruff on the changed files, the tests that import or
+exercise what the diff changed, from the import graph, plus a small always-run set such as
+test_skills and test_nothing_local, and the two validates) and the full check, which the
+landing train's tip gate and CI keep running unchanged, so nothing reaches main less checked
+than today. A test the map misses still fails at the landing tip, at a higher price; the
+change says how often that happened. Target: a round gate under 60s on this repo.
+Theme: gate
+Raised 2026-12-08.
