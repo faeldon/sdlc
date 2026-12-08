@@ -259,8 +259,8 @@ def read_stop(folder: Path) -> dict | None:
 def read_park(text: str) -> dict | None:
     """`runs/parked.md`'s fields, or None when it doesn't open with `PARKED:` or lacks any key
     line: `step`, `round`, `resource`, `holder`, `since`, `retry`, `deadline` (stamps, as text),
-    `attempts` and its `notes`, its resource and holder with every C0 and C1 control character
-    dropped (299). A copy of `parking.py`'s `read_park()`, pinned to it."""
+    `attempts` and its `notes`, its resource, holder and notes with every C0 and C1 control
+    character dropped (299, 318). A copy of `parking.py`'s `read_park()`, pinned to it."""
     lines = text.splitlines()
     step = PARKED_RE.match(lines[0]) if lines else None
     if not step:
@@ -278,7 +278,7 @@ def read_park(text: str) -> dict | None:
     out.update(step=step.group(1), round=int(out["round"]), attempts=int(out["attempts"]))
     for key in ("resource", "holder"):
         out[key] = CONTROL_RE.sub("", out[key])
-    out["notes"] = [m.group(1) for m in map(NOTE_RE.match, lines) if m]
+    out["notes"] = [CONTROL_RE.sub("", m.group(1)) for m in map(NOTE_RE.match, lines) if m]
     return out
 
 
@@ -1516,8 +1516,11 @@ PATH_TOKEN_RE = re.compile(r"(?<![\w.<>~-])/[^\s'\"`,;:()<>|&*]+")
 def _through_links(text: str, main: Path) -> str:
     """`text` with each absolute path that resolves under the main checkout `main` written as
     `CLONE_MARK` and its place there (305): a path through a symlink, which git never names,
-    reads as the checkout it reaches, a trailing `/` kept. One that resolves elsewhere, or can't
-    be resolved, is left.
+    reads as the checkout it reaches, a trailing `/` kept. Only its leading part is resolved, the
+    shortest that reaches the checkout or a place under it, past which no `..` is written, and the
+    rest is kept as written, so a link inside the checkout that points out of it (`.venv/bin/
+    python`) reads as a direct citation of it does (318). One that resolves elsewhere, or can't be
+    resolved, is left.
     A copy of `factory.py`'s."""
     try:
         home = main.resolve()
@@ -1525,12 +1528,17 @@ def _through_links(text: str, main: Path) -> str:
         return text
 
     def mark(m: re.Match) -> str:
-        try:
-            rel = Path(m[0]).resolve().relative_to(home)
-        except (OSError, RuntimeError, ValueError):
-            return m[0]
-        slash = "/" if m[0].endswith("/") else ""
-        return CLONE_MARK + "".join(f"/{part}" for part in rel.parts) + slash
+        parts = Path(m[0]).parts
+        for i in range(1, len(parts) + 1):
+            if ".." in parts[i:]:
+                continue
+            try:
+                rel = Path(*parts[:i]).resolve().relative_to(home)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            slash = "/" if m[0].endswith("/") else ""
+            return CLONE_MARK + "".join(f"/{part}" for part in (*rel.parts, *parts[i:])) + slash
+        return m[0]
 
     return PATH_TOKEN_RE.sub(mark, text)
 

@@ -314,6 +314,30 @@ def test_a_main_checkout_through_a_symlink_is_marked(repo, monkeypatch) -> None:
     assert sdlc.factory_records.placeholders(linked_text, tree, sdlc._hand_main(tree)) == direct
 
 
+def test_a_linked_path_to_an_in_checkout_symlink_is_marked(repo, monkeypatch) -> None:
+    """318 (2026-12-08-4): a path that reaches the main checkout through a symlink is marked by
+    its leading part alone, the rest kept as written, so a file in the checkout that is itself a
+    link out of it (`.venv/bin/python`) reads as a direct citation of it does, in both copies; a
+    path that leaves the checkout through `..` still reads as today."""
+    monkeypatch.setenv("HOME", str(repo.parent / "home"))
+    outside = repo.parent / "venv-real"
+    (outside / "bin").mkdir(parents=True)
+    (outside / "bin" / "python").write_text("", encoding="utf-8")
+    (repo / ".venv").symlink_to(outside, target_is_directory=True)
+    link = repo.parent / "link"
+    link.symlink_to(repo.parent, target_is_directory=True)
+    main, linked = repo.resolve(), link / repo.name
+    shapes = "{}/.venv/bin/python -m pytest && ls {}/.venv/ && ls {}/../venv-real/bin"
+    direct = factory._placeholders(shapes.format(main, main, main), repo)
+    assert direct.startswith("<path-to-clone>/.venv/bin/python -m pytest && ls <path-to-clone>/"
+                             ".venv/ && "), direct  # fmt: skip
+    linked_text = shapes.format(linked, linked, linked)
+    ours = factory._placeholders(linked_text, repo)
+    assert ours.startswith(direct.split(" && ls <path-to-clone>/..")[0]), ours
+    assert ours.endswith("/venv-real/bin") and "<path-to-clone>/.." not in ours, ours
+    assert sdlc.factory_records.placeholders(linked_text, repo, sdlc._hand_main(repo)) == ours
+
+
 def test_the_placeholders_are_the_factorys(repo, monkeypatch) -> None:
     """R5: the main checkout, then the change's checkout, then home, then the temp directory and
     the login name inside a marked path, from inside a worktree; then the scan's shapes, and the

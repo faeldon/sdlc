@@ -4840,20 +4840,28 @@ PATH_TOKEN_RE = re.compile(r"(?<![\w.<>~-])/[^\s'\"`,;:()<>|&*]+")
 def _through_links(text: str, main: Path) -> str:
     """`text` with each absolute path that resolves under the main checkout `main` written as
     `CLONE_MARK` and its place there (305): a path through a symlink, which git never names,
-    reads as the checkout it reaches, a trailing `/` kept. One that resolves elsewhere, or can't
-    be resolved, is left."""
+    reads as the checkout it reaches, a trailing `/` kept. Only its leading part is resolved, the
+    shortest that reaches the checkout or a place under it, past which no `..` is written, and the
+    rest is kept as written, so a link inside the checkout that points out of it (`.venv/bin/
+    python`) reads as a direct citation of it does (318). One that resolves elsewhere, or can't be
+    resolved, is left."""
     try:
         home = main.resolve()
     except (OSError, RuntimeError):
         return text
 
     def mark(m: re.Match) -> str:
-        try:
-            rel = Path(m[0]).resolve().relative_to(home)
-        except (OSError, RuntimeError, ValueError):
-            return m[0]
-        slash = "/" if m[0].endswith("/") else ""
-        return CLONE_MARK + "".join(f"/{part}" for part in rel.parts) + slash
+        parts = Path(m[0]).parts
+        for i in range(1, len(parts) + 1):
+            if ".." in parts[i:]:
+                continue
+            try:
+                rel = Path(*parts[:i]).resolve().relative_to(home)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            slash = "/" if m[0].endswith("/") else ""
+            return CLONE_MARK + "".join(f"/{part}" for part in (*rel.parts, *parts[i:])) + slash
+        return m[0]
 
     return PATH_TOKEN_RE.sub(mark, text)
 

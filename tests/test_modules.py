@@ -1196,18 +1196,20 @@ PARK_RECORDS = [
     # 299: a hand-edited record with control characters in what it names.
     "PARKED: gate\nROUND: 1\nRESOURCE: db\x1b[2J\x07\nHOLDER: \x9b31mh\x7f\n"
     "SINCE: 2026-11-21T15:00:00Z\nRETRY: 2026-11-21T15:05:00Z\nDEADLINE: 2026-11-21T16:00:00Z\n"
-    "ATTEMPTS: 1\n",
+    "ATTEMPTS: 1\n\n- NOTE: busy\x1b[2J \x07until\x9b noon\n",
 ]
 
 
 def test_a_park_s_control_characters_reach_no_reader() -> None:
     """299: what a hand-edited `runs/parked.md` holds reaches `status` and the board on a
-    terminal, so neither reader keeps a C0 or C1 control character in its resource or holder."""
+    terminal, so neither reader keeps a C0 or C1 control character in its resource or holder,
+    nor in its notes (318, 2026-12-07-34)."""
     records = _load("factory_records_park_control", RECORDS_PY)
     factory = _load("factory_park_control", FACTORY_PY)
     for read in (records.read_park, factory.parking.read_park):
         park = read(PARK_RECORDS[-1])
         assert (park["resource"], park["holder"]) == ("db[2J", "31mh"), read.__module__
+        assert park["notes"] == ["busy[2J until noon"], read.__module__
 
 
 @pytest.mark.parametrize("text", PARK_RECORDS)

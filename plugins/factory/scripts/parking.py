@@ -177,7 +177,8 @@ def read_park(text: str) -> dict | None:
     """`runs/parked.md`'s fields, or None when it doesn't open with `PARKED:` or lacks any key
     line: `step`, `round`, `resource`, `holder`, `since`, `retry`, `deadline` (stamps, as text),
     `attempts` and its `notes`. The resource and holder reach a terminal, so a hand-edited
-    record's C0 and C1 control characters are dropped from them (299)."""
+    record's C0 and C1 control characters are dropped from them (299), and from each note, for
+    whatever shows one (318)."""
     lines = text.splitlines()
     step = factory.PARKED_RE.match(lines[0]) if lines else None
     if not step:
@@ -196,7 +197,9 @@ def read_park(text: str) -> dict | None:
     out.update(step=step.group(1), round=int(out["round"]), attempts=int(out["attempts"]))
     for key in ("resource", "holder"):
         out[key] = factory.CONTROL_RE.sub("", out[key])
-    out["notes"] = [m.group(1) for m in map(factory.NOTE_RE.match, lines) if m]
+    out["notes"] = [
+        factory.CONTROL_RE.sub("", m.group(1)) for m in map(factory.NOTE_RE.match, lines) if m
+    ]
     return out
 
 

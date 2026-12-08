@@ -469,6 +469,29 @@ def test_a_tampered_note_stays_a_stop_after_another_replys_run(tmp_path) -> None
     assert note.read_text(encoding="utf-8") == "" and factory.vouched(root, folder, note)
 
 
+def test_a_two_line_note_with_one_line_deleted_stays_unvouched(tmp_path) -> None:
+    """318 (nit 2026-12-08-2): a note holding two replies' lines, one deleted by hand, still
+    holds another reply's line, so a third reply's recorded run never vouches for it again: only
+    a note whose every line was the recorded reply's own is replaced whole."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    note = folder / factory.evidence.UNRECORDED
+    first, second, third = (folder / "build" / f"round-{n}.md" for n in (1, 2, 3))
+    for reply in (first, second, third):
+        reply.parent.mkdir(parents=True, exist_ok=True)
+        reply.write_text(CITES, encoding="utf-8")
+    factory.evidence._record_evidence(root, folder, first, "s-1", "build", None)
+    factory.evidence._record_evidence(root, folder, second, "s-2", "build", None)
+    lines = note.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and factory.vouched(root, folder, note), lines
+    note.write_text(f"{lines[1]}\n", encoding="utf-8", newline="\n")  # round-1's line deleted
+    calls = [{"command": "./check.sh", "exit": 0, "why": None, "output": "ok"}]
+    factory.evidence._record_evidence(root, folder, third, "s-3", "build", calls)
+    assert note.read_text(encoding="utf-8") == f"{lines[1]}\n"
+    assert not factory.vouched(root, folder, note), "a tampered note is never vouched again"
+    assert factory.evidence.unrecorded(root, folder, first) == factory.evidence.UNRECORDED_FORGED
+
+
 def test_a_note_the_script_rewrote_is_still_read(tmp_path, capsys, monkeypatch) -> None:
     """298 R5: a note the script wrote, then rewrote when a later run's record was written, stays
     vouched and reads as it does today: no line, judged on the record; a line, its stop."""
