@@ -116,12 +116,6 @@ See .sdlc/work/216-autopilot/notes.md in its commit.
 Raised 2026-11-21.
 Theme: autonomy
 
-## [2026-11-22-44] [idea] Review the six commands no record has used in three windows
-
-`sdlc.py groups`, `lookup` and `next-entry`, and `factory.py stage`, `start` and `write-spec`, have been on the retirement list for three windows running. Several may run only from skills outside a change's sessions, which `surface` can't see. So check each against the skills and code that call it, and retire or fold in only those nothing needs. Leave `resolve` and `fresh`, which run only on a conflict.
-Theme: refactor
-Raised by the retrospective of 2026-11-22.
-
 ## [2026-12-07-6] [idea] Read why this window's escapes got through the review
 
 20 escapes in 51 changes (0.39, against 0.09 over 34), 16 of them on factory changes. 216's and
