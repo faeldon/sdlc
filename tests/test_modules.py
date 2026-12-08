@@ -950,6 +950,8 @@ RECORD_NAMES = {
     "APPROVES_RE", "RELEASED_RE", "held_approves",
     # 308: what a ready change waited on, for close's split of `ready_wait`.
     "READY_WAITS", "TRAIN_LOG", "ready_waits", "train_spans", "PRECHECK_BY", "landing_accepts",
+    # 316: the lines of an accept attempt a loop ran unasked, which no stop counts.
+    "TRAIN_BY", "AUTOPILOT_BY",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -1284,7 +1286,7 @@ def test_the_ready_wait_records_names_stay_pinned() -> None:
     names and values."""
     records = _load("factory_records_wait_pins", RECORDS_PY)
     factory = _load("factory_wait_pins_theirs", FACTORY_PY)
-    for name in ("TRAIN_LOG", "READY_WAITS", "PRECHECK_BY"):
+    for name in ("TRAIN_LOG", "READY_WAITS", "PRECHECK_BY", "TRAIN_BY", "AUTOPILOT_BY"):
         assert _shape(getattr(records, name)) == _shape(getattr(factory, name)), name
 
 

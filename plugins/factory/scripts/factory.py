@@ -6468,6 +6468,12 @@ TRAIN_LOG = "sdlc-factory-trains.jsonl"
 # The line a `precheck` attempt carries in `build/land-accept.md` under its `Build:`, so the
 # retrospective's count of the landing's accept stops leaves it out: it stopped nobody.
 PRECHECK_BY = "By: precheck"
+# The lines an attempt `accept` ran unasked carries there, for the same count (316): the train
+# loop's, on a change as stacked (`landing.RUN_STEPS`), and autopilot's, before its train
+# (`autopilot.land_batch()`). A person's run, at the landing or behind a train's `accept` stop,
+# carries no `By:` line, and is the only stop counted.
+TRAIN_BY = "By: train"
+AUTOPILOT_BY = "By: autopilot"
 # The steps a landing records: `checks` and `cases` (its acceptance checks and skills' cases,
 # before its commit; after a rebase the checks run inside the gate's step), `ship` (its commit),
 # `rebase` (a landing again), `stack` (the train stacking it), `wait` (a train's change waiting its
@@ -8502,13 +8508,26 @@ def accept_build(root: Path, folder: Path) -> str:
     return digest.hexdigest()[:16]
 
 
+def _accept_by() -> str | None:
+    """The `By:` line for an attempt `cmd_accept()` records: `TRAIN_BY` for a `train --run`
+    child, `AUTOPILOT_BY` for an `autopilot --run` child (each told by its loop's marker,
+    `loop_marker()`), else None, a person's run."""
+    if loop_marker(landing.TRAIN_RUN_ENV):
+        return TRAIN_BY
+    if loop_marker(AUTOPILOT_RUN_ENV):
+        return AUTOPILOT_BY
+    return None
+
+
 def cmd_accept(root: Path, ident: str) -> int:
     """Run change `ident`'s acceptance checks through `sdlc.py accept`, in its worktree, and add
     the attempt to `build/land-accept.md`, in the gate file's shape: never reading or running
     `checks.md` itself. No skill's rule grants it, so the harness asks before a person's run; a
     landing train's loop runs it unasked only on a change as stacked whose checks
     `landing.checks_clearance()` clears: the commands the person's yes covered word for word, or
-    changed ones both the read-only list and the approver cleared. Before
+    changed ones both the read-only list and the approver cleared; and autopilot before its
+    train. A loop's attempt carries its `By:` line (`_accept_by()`), so only a person's is counted
+    as a stop. Before
     the landing's commit it records the landing step `checks` (`_record_land()`), for the board;
     after, `recheck`, its own step after the gate."""
     folder, refusal = find_change(root, ident)
@@ -8519,7 +8538,7 @@ def cmd_accept(root: Path, ident: str) -> int:
         return emit({"change": folder.name, "refusals": [why]}, 1)
     build = accept_build(root, folder)
     _record_land(root, folder, "checks" if _before_commit(folder) else "recheck")
-    out, why = _accept_attempt(root, folder, build)
+    out, why = _accept_attempt(root, folder, build, _accept_by())
     if why:
         return emit({"change": folder.name, "refusals": [why]}, 1)
     return emit(out, 0 if out["verdict"] == "PASS" else 1)
@@ -8576,8 +8595,8 @@ def _write_accept(
     """Add an attempt to `build/land-accept.md`, vouched before it is written: `ACCEPT: <head>`
     first, the latest, the attempts before it as they were, then `## Attempt <n>` with its `mark`
     line (`Verdict: PASS`, `Verdict: FAIL`, or a held attempt's `Held: <why>`, which no reader
-    takes for a verdict), its `Build:`, `by` (`PRECHECK_BY` for `precheck`'s) when given, and
-    `lines`. The attempt's number, or why nothing was written."""
+    takes for a verdict), its `Build:`, `by` (`PRECHECK_BY`, `TRAIN_BY` or `AUTOPILOT_BY`) when
+    given, and `lines`. The attempt's number, or why nothing was written."""
     path = accept_path(folder)
     attempt = len((read_gate_file(path) or {"attempts": []})["attempts"]) + 1
     by_line = f"{by}\n" if by else ""

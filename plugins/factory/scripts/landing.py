@@ -55,6 +55,11 @@ factory = None  # factory.py's own names, bound by factory.py right after it loa
 
 # What the board shows for a stop `sdlc.py ship` caused, whose own words are its stderr.
 SHIP_REFUSED = "sdlc.py ship refused to ship it: run /sdlc:ship {id} by hand to see why"
+# Why `land` refuses a change whose acceptance checks haven't passed on it as it stands: at
+# `stage: test`, and on the rerun after a refused commit (316).
+ACCEPT_FIRST = (
+    "its acceptance checks haven't passed on the change as it stands: run factory.py accept {id}"
+)
 # What `sdlc.py new` writes under `.sdlc/` beside a change's folder: `sdlc.py`'s `STATE_FILES`,
 # pinned by a test. A change's own, never an untracked file the landing has to place (246).
 STATE_FILES = ("last-id",)
@@ -1714,13 +1719,17 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
         return {**out, "refusal": f"ship it by hand: {'; '.join(excluded)}"}
     if by == "auto" and signals:
         return {**out, "refusal": f"the gate is the person's: {'; '.join(signals)}"}
-    if meta.get("stage") == "test":
-        if impact is None:
-            return {**out, "refusal": "no impact to set: decision.md has no - IMPACT:"}
-        if (pre.get("checks") or {}).get("checks") and _accept_state(root, folder) != "PASS":
-            out["before"].append("accept")
-        if _cases_due(pre) and not _note_says(folder, factory.CASES_RE):
-            out["before"].append("cases")
+    at_test = meta.get("stage") == "test"
+    if at_test and impact is None:
+        return {**out, "refusal": "no impact to set: decision.md has no - IMPACT:"}
+    # A change shipped whose commit was refused is still uncommitted: its checks must have passed
+    # on it as it stands before the rerun commits, as at `stage: test` (316).
+    uncommitted = at_test or factory._commit_failed(root, folder)
+    checks = (pre.get("checks") or {}).get("checks")
+    if uncommitted and checks and _accept_state(root, folder) != "PASS":
+        out["before"].append("accept")
+    if at_test and _cases_due(pre) and not _note_says(folder, factory.CASES_RE):
+        out["before"].append("cases")
     return out
 
 
@@ -1757,9 +1766,7 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
         # on the change as it stands.
         num = folder.name.split("-")[0]
         if "accept" in ready_["before"]:
-            why = (f"its acceptance checks haven't passed on the change as it stands: run "
-                   f"factory.py accept {num}")  # fmt: skip
-            return factory.emit({**out, "refusals": [why]}, 1)
+            return factory.emit({**out, "refusals": [ACCEPT_FIRST.format(id=num)]}, 1)
         if "cases" in ready_["before"]:
             why = f"its skills' cases haven't run: run factory.py cases {num}"
             return factory.emit({**out, "refusals": [why]}, 1)
@@ -1796,7 +1803,11 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
             return _land_refused(root, folder, out, why, plain)
     elif factory._commit_failed(root, folder):
         # Shipped, but its commit never made: ship again (a rerun is harmless) and commit what
-        # the first run would have. Its disposals, checks and impact ran before ship stamped it.
+        # the first run would have. Its disposals and impact ran before ship stamped it; its
+        # checks must have passed on it as it stands, an edit since included (316).
+        if "accept" in ready_["before"]:
+            refusal = ACCEPT_FIRST.format(id=folder.name.split("-")[0])
+            return factory.emit({**out, "refusals": [refusal]}, 1)
         flags, why, plain = _ship_args(root, folder)
         if why:
             return _land_refused(root, folder, out, why, plain)

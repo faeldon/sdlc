@@ -1665,12 +1665,13 @@ cause (`gate`, `review`, `refusal`, `stop`), with a `total` and the changes with
 the distinct red gates over a prefix of more than one change, which a train must bisect, counted
 once though every change in the prefix names it, with `per_change`; `base_moves`, each change's last
 `MOVES:` (a train change's is its train's: the moves seen while landing, not a train total), with
-`per_change` and the changes with any; `accept_stops`, the landing's attempts in
-`build/land-accept.md`, each a stop for the person, with `per_change` and the changes with any (an
-attempt the build's `precheck` ran or held, marked `By: precheck`, asked no one and isn't counted);
-and
-`conflicts`, the landing's resolved conflicts (`landing`) and the files ship's `conflicts.md`
-names (`ship`). `depth`: the runs whose last `runs/step.md` says `DEPTH: full` or `light`, with
+`per_change` and the changes with any; `accept_stops`, the attempts in `build/land-accept.md` a
+person ran (at the landing's Step 3, or behind a train's `accept` stop), each a stop for the
+person, with `per_change` and the changes with any (an attempt run unasked isn't counted: the
+build's `precheck`'s, run or held, marked `By: precheck`; the train loop's, on a change as stacked,
+`By: train`; autopilot's, before its train, `By: autopilot`; a loop's attempt recorded before its
+`By:` line existed can't be told from a person's, and is counted); and `conflicts`, the landing's
+resolved conflicts (`landing`) and the files ship's `conflicts.md` names (`ship`). `depth`: the runs whose last `runs/step.md` says `DEPTH: full` or `light`, with
 `share`, full over both; a run never lightens, so its last reading is its deepest, and a run from
 before the line is in `missing_because` as `depth not recorded`, never light. `unreviewed`: over
 the landings `Sdlc-Landed` says were the factory's (`auto`, `person` or `autopilot`), those whose

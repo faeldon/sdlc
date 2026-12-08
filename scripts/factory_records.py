@@ -196,6 +196,9 @@ READY_WAITS = Path("runs") / "ready-waits.jsonl"
 TRAIN_LOG = "sdlc-factory-trains.jsonl"
 # A `precheck` attempt's line in `LAND_ACCEPT`: run during the build, a stop for nobody.
 PRECHECK_BY = "By: precheck"
+# The lines of an attempt a loop's `accept` ran unasked (316): the train loop's and autopilot's.
+TRAIN_BY = "By: train"
+AUTOPILOT_BY = "By: autopilot"
 COSTS = Path("runs") / "costs.jsonl"
 # What each row of `COSTS` was for, the parts that bought nothing, and the record of a train's
 # ejection or stop: `factory.py`'s, read by `spend_rows()`.
@@ -1160,7 +1163,7 @@ def pipeline_counts(show, listing) -> dict | None:
     each round gate file with attempts, whether any failed; `landed`, whether `LAND_STEP` exists,
     and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause; `train_gates`, each
     `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`; `accepts`, the landing's
-    attempts in `LAND_ACCEPT` (`landing_accepts()`, never `precheck`'s); `resolves`, the
+    attempts in `LAND_ACCEPT` a person ran (`landing_accepts()`); `resolves`, the
     `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and `depth`,
     `STEP`'s `DEPTH:`. A figure no record holds is None or empty, never a zero made up. None for
     a change built by hand (no `decision.md`). Never raises."""
@@ -1346,12 +1349,13 @@ def land_sinces(text: str) -> list[datetime]:
 
 
 def landing_accepts(text: str) -> int:
-    """How many attempts in `LAND_ACCEPT`'s `text` the landing ran, each a stop for the person:
+    """How many attempts in `LAND_ACCEPT`'s `text` a person ran, each a stop for the person:
     every `## Attempt` section but those carrying `PRECHECK_BY` (308), which the build's `precheck`
-    ran, or held, with no one asked. The output under an attempt is indented, so a line of it never
-    reads as the marker."""
+    ran, or held, with no one asked, and `TRAIN_BY` or `AUTOPILOT_BY` (316), which a loop ran
+    unasked. The output under an attempt is indented, so a line of it never reads as a marker."""
+    unasked = {PRECHECK_BY, TRAIN_BY, AUTOPILOT_BY}
     sections = re.split(r"(?m)^## Attempt ", text)[1:]
-    return sum(1 for s in sections if PRECHECK_BY not in s.splitlines())
+    return sum(1 for s in sections if not unasked & set(s.splitlines()))
 
 
 def ready_waits(text: str) -> dict[str, list[tuple[datetime, datetime]]]:

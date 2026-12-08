@@ -2100,6 +2100,37 @@ def test_a_precheck_attempt_is_no_accept_stop(tmp_path, capsys, checks) -> None:
     assert sdlc.factory_records.pipeline_counts(show, listing)["accepts"] == 1
 
 
+@needs_uv
+def test_only_a_persons_accept_is_a_stop(tmp_path, capsys, monkeypatch) -> None:
+    """316: one `build/land-accept.md` holding a `precheck` attempt, one the train loop ran as
+    stacked (`By: train`), one autopilot ran before its train (`By: autopilot`) and a person's
+    (no `By:` line) is one accept stop: only the person's stopped anyone."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "stopped")
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    _staged(folder, "test")
+    for marker in (factory.landing.TRAIN_RUN_ENV, factory.AUTOPILOT_RUN_ENV, None):
+        monkeypatch.setattr(factory, "LOOP_MARKERS", {marker: "held"} if marker else {})
+        monkeypatch.delenv(factory.landing.TRAIN_RUN_ENV, raising=False)
+        monkeypatch.delenv(factory.AUTOPILOT_RUN_ENV, raising=False)
+        assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 0
+    record = folder / "build" / "land-accept.md"
+    sections = record.read_text(encoding="utf-8").split("## Attempt ")[1:]
+    bys = [[ln for ln in s.splitlines() if ln.startswith("By: ")] for s in sections]
+    assert bys == [[factory.PRECHECK_BY], [factory.TRAIN_BY], [factory.AUTOPILOT_BY], []], bys
+
+    def show(rel: str) -> str | None:
+        path = folder / rel
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    def listing(rel: str) -> str:
+        return "\n".join(
+            p.relative_to(folder).as_posix() for p in (folder / rel).rglob("*") if p.is_file()
+        )
+
+    assert sdlc.factory_records.pipeline_counts(show, listing)["accepts"] == 1
+
+
 def test_the_land_skill_runs_accept_only_for_checks_not_passed() -> None:
     """308 R11: the land skill's Step 3 runs `accept` only for a change whose checks aren't
     `passed`: the train runs a passed change's checks again as stacked."""
@@ -2218,6 +2249,30 @@ def test_an_edit_after_a_refused_commit_leaves_the_checks_unpassed(tmp_path, cap
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
     assert code == 1 and "acceptance checks to run: 1" in out["refusals"][0], out
     assert "Sdlc-Landed" not in _git(tree, "log", "-1", "--format=%B")
+
+
+@needs_uv
+def test_a_persons_rerun_after_a_refused_commit_asks_for_accept(tmp_path, capsys) -> None:
+    """316: shipped with its commit refused, then `checks.md` edited: a person's rerun is refused
+    asking for `accept`, as at `stage: test`, with nothing committed; once `accept` passes on the
+    change as it stands, the rerun commits."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "rechecked")
+    assert _run(capsys, factory.landing.cmd_precheck, tree, "001")[0] == 0
+    _staged(folder, "test")
+    before = _git(tree, "rev-parse", "HEAD")
+    _hook(root, "hook says no")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[0] == 1
+    _hook(root, None)
+    (folder / "checks.md").write_text(CHECKS.replace("true", "true || false"), encoding="utf-8")
+    assert factory.landing._land_readiness(tree, folder, "person")["before"] == ["accept"]
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "run factory.py accept 001" in out["refusals"][0], out
+    assert _git(tree, "rev-parse", "HEAD") == before, "nothing committed"
+    assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 0
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
 
 
 @needs_uv
