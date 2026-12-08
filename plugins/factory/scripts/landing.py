@@ -212,19 +212,35 @@ def cases_failures(record: dict | None) -> dict[str, list[str]]:
     return out
 
 
+def _case_record(root: Path, note: dict) -> dict | None:
+    """The `scope.json` of the run the note names, in the main checkout; None without one, or for
+    a `run:` that leads outside `.sdlc/reports/` (313 F3: the note is the change's own text)."""
+    if not note.get("run"):
+        return None
+    checkouts = factory._all_checkouts(root)
+    home = checkouts[0] if checkouts else root
+    reports = (home / ".sdlc" / "reports").resolve()
+    folder = (home / note["run"]).resolve()
+    if not folder.is_relative_to(reports):
+        return None
+    try:
+        record = json.loads((folder / "scope.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
 def _case_failures(root: Path, note: dict) -> list[dict]:
     """The note's failed cases, each with the graders that failed in its runs, read from the run's
     `scope.json` in the main checkout; with no readable record, the cases alone."""
-    record = None
-    if note.get("run"):
-        checkouts = factory._all_checkouts(root)
-        home = checkouts[0] if checkouts else root
-        try:
-            record = json.loads((home / note["run"] / "scope.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            record = None
-    graders = cases_failures(record if isinstance(record, dict) else None)
+    graders = cases_failures(_case_record(root, note))
     return [{"case": c, "graders": graders.get(c, [])} for c in note["failed"]]
+
+
+def _case_inconclusive(root: Path, note: dict) -> bool:
+    """Whether the note's run was a host's `inconclusive` one (its `run` exited 1 with no case
+    failed, 313), which only its `scope.json` says: its note reads like a pass."""
+    return (_case_record(root, note) or {}).get("inconclusive") is True
 
 
 def read_impact(folder: Path) -> str | None:
@@ -538,7 +554,6 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         else:
             part["seed" if kind == "seed" else "dropped"] = said[0]
         undone.append(part)
-    scope = (pre.get("cases") or {}).get("scope") or []
     found = nit_findings(root, folder, cfg) if root is not None and cfg is not None else []
     nits = [
         {**n, "shown": f"[nit] {n['title']} ({n['theme']}, {n['cost']}, {n['value']}; "
@@ -562,7 +577,8 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         "checks": [{"name": c["name"], "command": c["command"], "passed": passed}
                    for c in checks],
         "person": factory.person_steps(folder),
-        "cases": _cases_part(root or folder.parents[2], folder, scope) if scope else {},
+        "cases": _cases_part(root or folder.parents[2], folder, pre["cases"])
+        if _cases_due(pre) else {},
         "undone": undone,
         "assumed": [{"id": d["id"], "text": d["text"],
                      "default": d["options"][0]["option"] if d["options"] else None,
@@ -576,17 +592,37 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     }  # fmt: skip
 
 
-def _cases_part(root: Path, folder: Path, scope: list[str]) -> dict:
-    """A change's skills' cases as the landing shows them: the `scope` and `cap_usd`, whether its
-    note says anything yet (`noted`), and from it the cases that `failed` (each with its failing
-    graders), hit the `environment`, or why they were `skipped`, and the `run`."""
+def _cases_due(pre: dict) -> bool:
+    """Whether a change's skills' cases are due at the landing, from `preflight`'s cases part:
+    a scope that names a case, or a host's `[cases]` scope that failed to read (313 R16)."""
+    cases = pre.get("cases") or {}
+    return bool(cases.get("scope") or cases.get("unread"))
+
+
+def _cases_part(root: Path, folder: Path, cases: dict) -> dict:
+    """A change's skills' cases as the landing shows them: the `scope` and `cap_usd` from
+    `preflight`'s cases part (a host's own cap, else the plugin's, 313 R16), a host's scope that
+    failed to read (`unread`), whether its note says anything yet (`noted`), and from it the cases
+    that `failed` (each with its failing graders), hit the `environment`, or why they were
+    `skipped`, whether a host's run was `inconclusive` (from its record), and the `run`. An
+    unread host scope has no cap anyone knows: `cap_usd` is None, never the plugin's (313 F6)."""
     note = factory.read_cases_note(folder)
+    cap = cases.get("cap_usd")
+    if isinstance(cap, bool) or not isinstance(cap, int | float):
+        cap = None if cases.get("unread") else factory.CASE_CAP_USD
     return {
-        "scope": scope, "cap_usd": factory.CASE_CAP_USD, "noted": note is not None,
+        "scope": cases.get("scope") or [], "cap_usd": cap, "noted": note is not None,
+        **({"unread": cases["unread"]} if cases.get("unread") else {}),
         "failed": _case_failures(root, note) if note else [],
         "environment": note["environment"] if note else [],
+        "inconclusive": bool(note) and note["ran"] and _case_inconclusive(root, note),
         "skipped": note["skipped"] if note else None, "run": note["run"] if note else None,
     }  # fmt: skip
+
+
+def _usd(amount: float) -> str:
+    """A cap as the question shows it: `5`, `2.5`."""
+    return f"{amount:g}"
 
 
 def escalation_lines(root: Path, folder: Path, ledger: list[dict] | None = None) -> list[str]:
@@ -654,7 +690,9 @@ def land_shown(batch: list[dict]) -> str:
         lines += listed("Person's steps", c.get("person") or [])
         if c["cases"]:
             scope = ", ".join(c["cases"]["scope"])
-            lines.append(f"  Skills' cases (at most ${c['cases']['cap_usd']}): {scope}")
+            cap = c["cases"]["cap_usd"]
+            ceiling = f"at most ${_usd(cap)}" if cap is not None else "cap unknown: scope unread"
+            lines.append(f"  Skills' cases ({ceiling}): {scope}")
             lines += _cases_shown(c["cases"])
         disposed = [
             f"{u['text']} → {u['shown']}" if "bug" in u
@@ -687,14 +725,19 @@ def _assumed_shown(d: dict) -> str:
 
 def _cases_shown(cases: dict) -> list[str]:
     """The lines under a change's cases that its yes accepts: each failed case with its failing
-    graders and where its traces are, the cases the sandbox spoiled, and a skip with why."""
+    graders and where its traces are, the cases the sandbox spoiled, a host's run that was
+    inconclusive, a host's scope that didn't read, and a skip with why."""
     lines = []
     where = f", trace in {cases['run']}/traces" if cases.get("run") else ""
+    if cases.get("unread"):
+        lines.append(f"  - scope unread: {cases['unread']}")
     for f in cases.get("failed") or []:
         graders = f" ({', '.join(f['graders'])})" if f["graders"] else ""
         lines.append(f"  - failed: {f['case']}{graders}{where}")
     if cases.get("environment"):
         lines.append(f"  - hit the environment: {', '.join(cases['environment'])}")
+    if cases.get("inconclusive"):
+        lines.append(f"  - inconclusive: no case failed{_run_in(cases)}")
     if cases.get("skipped"):
         lines.append(f"  - skipped: {cases['skipped']}")
     return lines
@@ -857,8 +900,11 @@ def land_signals(
         add("checks", f"acceptance checks to run: {n}")
     if n := len(parts["person"]):
         add("person", f"person's steps to run or confirm: {n}")
-    if n := len((pre.get("cases") or {}).get("scope") or []):
-        add("cases", f"skills' cases in scope: {n}", *_cases_signals(parts["cases"]))
+    if _cases_due(pre):
+        n = len(pre["cases"].get("scope") or [])
+        said = (f"skills' cases' scope unread: {pre['cases']['unread']}"
+                if pre["cases"].get("unread") else f"skills' cases in scope: {n}")  # fmt: skip
+        add("cases", said, *_cases_signals(parts["cases"]))
     if n := len(parts["nits"]):
         past = sum(i["reason"] == factory.CAP_REASON for i in nit_findings(worktree, folder, cfg))
         add(
@@ -869,9 +915,15 @@ def land_signals(
     return signals, excluded
 
 
+def _run_in(cases: dict) -> str:
+    """`, run in <folder>` for a change's cases with a run, else nothing."""
+    return f", run in {cases['run']}" if cases.get("run") else ""
+
+
 def _cases_signals(cases: dict) -> list[str]:
     """What a change's note says its skills' cases did that only the person accepts: cases that
-    failed (with their graders, and the run), hit the environment, or were skipped."""
+    failed (with their graders, and the run), hit the environment, a host's run that was
+    inconclusive, or were skipped."""
     out = []
     if cases.get("failed"):
         each = [f["case"] + (f" ({', '.join(f['graders'])})" if f["graders"] else "")
@@ -880,6 +932,8 @@ def _cases_signals(cases: dict) -> list[str]:
         out.append(f"skills' cases failed: {', '.join(each)}{where}")
     if cases.get("environment"):
         out.append(f"skills' cases hit the environment: {', '.join(cases['environment'])}")
+    if cases.get("inconclusive"):
+        out.append(f"skills' cases inconclusive: no case failed{_run_in(cases)}")
     if cases.get("skipped"):
         out.append(f"skills' cases skipped: {cases['skipped']}")
     return out
@@ -893,10 +947,11 @@ def land_question(
     (passed as shown, and run again as stacked, when every change with checks has them `passed`,
     308 R11; else run as shown, and again as stacked), the person's steps (run or confirmed by
     the person), the cases, the base branch's build at the tip (a change
-    whose `build` is true, `build_due()`), for failed or skipped cases approved as shown, for the
+    whose `build` is true, `build_due()`), for failed, inconclusive or skipped cases approved as
+    shown, for the
     dispositions and confirmations, for the agents' nits to file, and for `How to recover:`, each
-    only when some change in the batch has one, and the cases' total ceiling, the cap per change
-    with any; what the train does (stacked in this order, gated once at the
+    only when some change in the batch has one, and the cases' total ceiling, the sum of each
+    change's own cap (313 R16); what the train does (stacked in this order, gated once at the
     tip, a red tip bisected and the change at fault left out, a conflict resolved by one landing
     agent and reviewed again, closed in order); the most times it follows `base` moving
     (`land.moves`, the default's when none is given), a move of the register alone aside (270);
@@ -908,7 +963,10 @@ def land_question(
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     parts = ["each shipped with its approver's impact as shown, or the one you give"]
-    with_cases = sum(1 for c in batch if c["cases"])
+    caps = [c["cases"]["cap_usd"] for c in batch if c["cases"]]
+    ceiling = sum(cap for cap in caps if cap is not None)
+    # An unread scope's cap is unknown (313 F6): the total says it doesn't cover it.
+    unknown = ", not counting an unread scope's unknown cap" if None in caps else ""
     checked = [c for c in batch if c["checks"]]
     if checked and all(k.get("passed") for c in checked for k in c["checks"]):
         # Passed before the landing (308 R11), and run again as stacked by the loop itself.
@@ -918,14 +976,14 @@ def land_question(
         parts.append("its acceptance checks run as shown, and again as stacked")
     if any(c.get("person") for c in batch):
         parts.append("its person's steps run or confirmed by you as shown")
-    if with_cases:
-        parts.append(
-            f"its skills' cases run as shown (at most ${factory.CASE_CAP_USD * with_cases})"
-        )
+    if any(c["cases"] for c in batch):
+        parts.append(f"its skills' cases run as shown (at most ${_usd(ceiling)}{unknown})")
     if any(c.get("build") for c in batch):
         parts.append("its slow gate run once at the tip")
-    if any((c["cases"] or {}).get("failed") or (c["cases"] or {}).get("skipped") for c in batch):
-        parts.append("its failed or skipped skills' cases approved as shown")
+    if any((c["cases"] or {}).get(k) for c in batch for k in ("failed", "inconclusive", "skipped")):
+        inconclusive = any((c["cases"] or {}).get("inconclusive") for c in batch)
+        parts.append(f"its failed{', inconclusive' if inconclusive else ''} or skipped skills' "
+                     "cases approved as shown")  # fmt: skip
     undone = any(c["undone"] for c in batch)
     assumed = any(c["assumed"] for c in batch)
     bugs = any("bug" in u for c in batch for u in c["undone"])
@@ -1633,7 +1691,7 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
             return {**out, "refusal": "no impact to set: decision.md has no - IMPACT:"}
         if (pre.get("checks") or {}).get("checks") and _accept_state(root, folder) != "PASS":
             out["before"].append("accept")
-        if (pre.get("cases") or {}).get("scope") and not _note_says(folder, factory.CASES_RE):
+        if _cases_due(pre) and not _note_says(folder, factory.CASES_RE):
             out["before"].append("cases")
     return out
 

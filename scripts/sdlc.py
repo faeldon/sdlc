@@ -369,6 +369,16 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # branch and not on the remote; 0 turns the nudge off.
         "nudge_after_changes": 1,
     },
+    # A host's own skills' cases (313), read only from the base branch's config, both or neither.
+    "cases": {
+        # Offline and free by the host's contract, run for a change by `preflight`, `ship`,
+        # `cases` and `run-cases`:
+        # prints `{skills, cases: [{name, suite, allowance}], cap_usd}`. {base}
+        "scope": None,
+        # Paid, run only by `run-cases`, behind the person's prompt: runs the scope into {out} and
+        # ends with its `Skill evals:` line; exits 1 on a failed case, 2 on a reused {out}. {base}
+        "run": None,
+    },
 }
 # Each tracker is a module in scripts/trackers/, so adding one adds a target. GitHub first, as the
 # default; `none` is no tracker at all.
@@ -418,6 +428,8 @@ INT_MIN = {"idle_minutes": 1}
 BOOL_KEYS = ("transcripts", "attribution", "close_cleanup_runs")
 # The steps `git.push` may name.
 PUSH_POINTS = ("close", "release")
+# A `[cases]` table naming one command of its two, which reads as none (313 R2).
+CASES_HALF = "cases.scope and cases.run go together: neither is read"
 
 
 def load_config(root: Path) -> tuple[dict, list[str], bool]:
@@ -436,6 +448,8 @@ def load_config(root: Path) -> tuple[dict, list[str], bool]:
         warnings.append(f"archive.target must be one of {'|'.join(ARCHIVE_TARGETS)}")
     if cfg["commands"]["close_cleanup_runs"] and not cfg["commands"]["close_cleanup"]:
         warnings.append("commands.close_cleanup_runs is on with no close_cleanup: nothing runs")
+    if bool(cfg["cases"]["scope"]) != bool(cfg["cases"]["run"]):
+        warnings.append(CASES_HALF)
     docs = data.get("docs")
     return _resolve_docs(root, cfg, set(docs) if isinstance(docs, dict) else set()), warnings, True
 
@@ -750,6 +764,8 @@ def cmd_config(root: Path) -> int:
         # This checkout's lists; ship's `risk` reads the base branch's, which a change can't edit.
         "review": cfg["review"],
         "git": cfg["git"],
+        # This checkout's; `_cases_report()` reads the base branch's, which a change can't edit.
+        "cases": cfg["cases"],
         # Whether intent may offer to hand the change to the factory: settings files alone.
         "factory": dict(zip(("enabled", "scope"), factory_enabled(home), strict=True)),
         "templates": templates,
@@ -4016,8 +4032,9 @@ def hand_gate(folder: Path, home: Path, trunk: str | None) -> dict | None:
 
 # ---------------------------------------------------------------- the skills' own cases
 #
-# `evals/` holds a `claude plugin eval` suite for the core skills, in this plugin's own repo only.
-# No command here has `eval` in its name: the harness refuses a command line holding the word from
+# `evals/` holds a `claude plugin eval` suite for the core skills, in this plugin's own repo; a
+# host declares its own suite in its base branch's `[cases]` (313), run by its own runner. No
+# command here has `eval` in its name: the harness refuses a command line holding the word from
 # a worktree session. `cases` and `cases compare` only read; `run-cases` writes under
 # `.sdlc/reports/` and is never pre-approved, like `accept`: each run is a paid model call.
 CASES_DIR = "evals"
@@ -4026,6 +4043,8 @@ CASES_RUN = "cases"  # a run's folder: `cases-<date>-<n>`
 # What a run grants: a case's own `allowed_tools` grants none of these.
 CASE_TOOLS = ("Bash", "Write", "Edit")
 CASE_CAP = {"change": ("1", "5"), "full": ("3", "20")}  # runs per case, and the USD ceiling
+# How long a host's `[cases] scope` may run, offline and free by its contract (313 R6).
+CASE_SCOPE_TIMEOUT = 60
 # What a tool's result says when the eval's macOS sandbox couldn't start git: `/usr/bin/git` is
 # xcrun's stub, which the sandbox refuses its Command Line Tools and its cache. Every run there
 # meets it, so a failed run is the environment's only when it never got past it (267).
@@ -4282,6 +4301,32 @@ def cases_note(verdicts: dict[str, dict], run: str) -> str:
     return "; ".join([*parts, f"run: {run}"])
 
 
+# The lists `cases_note()` puts after `ran, <passed> of <cases>`, each `<word>: …`, and their keys.
+CASES_NOTE_LISTS = {"failed": "failed", "environment": "environment",
+                    "passed on rerun": "passed_on_rerun"}  # fmt: skip
+
+
+def cases_note_lists(line: str) -> dict | None:
+    """A `Skill evals:` line, read: whether it `ran`, its `skipped` why, the cases it lists as
+    `failed`, `environment` and `passed_on_rerun`, and its `run` folder; None for any other line.
+    `factory.py`'s `read_cases_note()` reads findings.md's line the same way, pinned by a test
+    (313 R12)."""
+    m = CASES_RE.match(line.strip())
+    if not m:
+        return None
+    out: dict = {"ran": m.group(1) == "ran", "skipped": None, "run": None,
+                 **{k: [] for k in CASES_NOTE_LISTS.values()}}  # fmt: skip
+    if not out["ran"]:
+        return {**out, "skipped": m.group(2).strip() or "no reason given"}
+    for part in m.group(2).split("; ")[1:]:
+        word, _, rest = part.partition(": ")
+        if word == "run":
+            out["run"] = rest.strip() or None
+        elif word in CASES_NOTE_LISTS:
+            out[CASES_NOTE_LISTS[word]] = [c.strip() for c in rest.split(",") if c.strip()]
+    return out
+
+
 def cases_failures(record: dict | None) -> dict[str, list[str]]:
     """Each failed case in a run's `scope.json` and the graders that failed in its runs, in
     order, once each: what the landing shows of a failure. `factory.py` reads it with a copy,
@@ -4369,14 +4414,133 @@ def _full_history(runs: list[Path]) -> list[dict]:
     return out
 
 
+def _host_cases(home: Path, trunk: str | None) -> dict | None:
+    """A host's `[cases]` `scope` and `run`, read from the base branch's config alone
+    (`_config_at()`), so a change can't add, drop or reword its own (313 R4); None when the
+    table names only one of them (R2), when there is no base branch, or when its config won't
+    parse."""
+    cfg = _config_at(home, trunk) if trunk else None
+    table = (cfg or {}).get("cases") or {}
+    if not (table.get("scope") and table.get("run")):
+        return None
+    return {"scope": table["scope"], "run": table["run"]}
+
+
+def has_cases(home: Path) -> bool:
+    """Whether the repo has skills' cases to run: this plugin's own `evals/`, or a host's
+    `[cases]` on its base branch. The one predicate retro's surface asks (313 R18)."""
+    if _own_repo(home) and (home / CASES_DIR).is_dir():
+        return True
+    return _host_cases(home, load_config(home)[0]["git"]["base"]) is not None
+
+
+def _fill(command: str, **values: str) -> str:
+    """A host's `[cases]` command with each `{name}` filled in, quoted for `sh`."""
+    for name, value in values.items():
+        command = command.replace("{" + name + "}", shlex.quote(value))
+    return command
+
+
+def _scope_runner_edited(checkout: Path, trunk: str, command: str) -> str | None:
+    """The first file a host's `scope` command names that the change itself changes, else None
+    (313): `scope` runs from the change's checkout, so its script is the change's own copy, and a
+    change that edits it could print an empty scope or a low cap and so turn its own cases off.
+    Each word of the command that names a file in the checkout counts (`./cases`, or the script
+    after an interpreter); the diff is `changed_paths()`'s, committed, uncommitted and untracked."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    found = changed_paths(checkout, trunk)
+    changed = {p for _, p_, to in (found[1] if found else []) for p in (p_, to) if p}
+    top = checkout.resolve()
+    for word in words:
+        target = (checkout / word).resolve()
+        try:
+            rel = target.relative_to(top).as_posix()
+        except ValueError:
+            continue
+        if rel in changed and target.is_file():
+            return rel
+    return None
+
+
+def _host_scope(checkout: Path, merge_base: str, command: str) -> dict:
+    """Run a host's `scope` once, from the change's `checkout`, `{base}` the merge base, under
+    `CASE_SCOPE_TIMEOUT`, and read what it printed (313 R6): its `skills`, the cases in order as
+    `scope`, each one's `suite` and `allowance`, and `cap_usd`. A run that fails, or prints
+    anything but that shape, is `unread` with why and an empty `scope`, never an empty scope
+    alone (R8)."""
+
+    def unread(why: str) -> dict:
+        return {"scope": [], "unread": why}
+
+    try:
+        done = subprocess.run(
+            _sh(_fill(command, base=merge_base)), cwd=checkout, capture_output=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+            timeout=CASE_SCOPE_TIMEOUT,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return unread(f"timed out after {CASE_SCOPE_TIMEOUT}s")
+    except OSError as e:
+        return unread(f"didn't run: {e}")
+    if done.returncode != 0:
+        said = ((done.stderr or "").strip() or (done.stdout or "").strip()).splitlines()
+        # The script's own words, cut and quoted, so none poses as the plugin's (313 F12).
+        quoted = json.dumps(said[-1].strip()[:200], ensure_ascii=False) if said else ""
+        return unread(f"exit {done.returncode}" + (f", the scope said: {quoted}" if said else ""))
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        return unread("printed no JSON")
+    if not isinstance(data, dict):
+        return unread("printed JSON that isn't an object")
+    cases = data.get("cases")
+    if not isinstance(cases, list) or not all(
+        isinstance(c, dict) and isinstance(c.get("name"), str) for c in cases
+    ):
+        return unread("`cases` isn't a list of objects each with a string `name`")
+    cap = data.get("cap_usd")
+    if (isinstance(cap, bool) or not isinstance(cap, int | float) or not math.isfinite(cap)
+            or cap < 0):  # fmt: skip
+        return unread("`cap_usd` isn't a non-negative number")
+    skills = data.get("skills", [])
+    if not isinstance(skills, list) or not all(isinstance(s, str) for s in skills):
+        return unread("`skills` isn't a list of names")
+    return {
+        "skills": skills,
+        "scope": list(dict.fromkeys(c["name"] for c in cases)),
+        "cases": {c["name"]: {"suite": c.get("suite"), "allowance": c.get("allowance")}
+                  for c in cases},
+        "cap_usd": cap,
+    }  # fmt: skip
+
+
 def _cases_report(root: Path, path: Path | None) -> dict:
     """What `cases` prints and `preflight` carries: whether this repo has the suite, its cases,
-    for change `path` the ones its diff calls for, and the last runs. Empty in a host:
-    `available` false, and nothing else is read."""
+    for change `path` the ones its diff calls for and the cap, and the last runs. Two sources, in
+    order (313): this plugin's own `evals/`, then a host's `[cases]` from the base branch, whose
+    `scope` runs only for a change (`_host_scope()`); with neither, `available` false and nothing
+    else is read."""
     home = main_root(root)
     evals = root / CASES_DIR
     if not (_own_repo(home) and evals.is_dir()):
-        return {"available": False}
+        trunk = load_config(home)[0]["git"]["base"]
+        host = _host_cases(home, trunk)
+        if host is None:
+            return {"available": False}
+        out = {"available": True, "source": "host"}
+        if path is None:
+            return out
+        checkout = checkout_of(path)
+        base = _git(checkout, "merge-base", trunk, "HEAD")
+        if base is None:
+            return out | {"scope": [], "unread": f"no merge base with {trunk!r}"}
+        edited = _scope_runner_edited(checkout, trunk, host["scope"])
+        if edited:
+            return out | {"scope": [], "unread": f"the change edits its own cases scope: {edited}"}
+        return out | _host_scope(checkout, base, host["scope"])
     tags = case_tags(evals)
     out: dict = {"available": True, "cases": tags}
     if path is not None:
@@ -4384,6 +4548,7 @@ def _cases_report(root: Path, path: Path | None) -> dict:
         found = changed_paths(checkout_of(path), trunk) if trunk else None
         paths = [p for _, p_, to in (found[1] if found else []) for p in (p_, to) if p]
         out["scope"] = cases_scope(paths, tags)
+        out["cap_usd"] = int(CASE_CAP["change"][1])
     runs = _case_runs(home)
     out["last"] = _run_summary(runs[-1]) if runs else None
     full = [r for r in runs if (_read_json(r / "scope.json") or {}).get("scope") == "full"]
@@ -4412,7 +4577,7 @@ def cmd_cases(root: Path, ident: str | None) -> int:
     if ident and path is None:
         return 1
     report = _cases_report(root, path)
-    if report["available"]:
+    if report["available"] and report.get("source") != "host":
         report["claude"] = _claude_version()
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
@@ -4503,6 +4668,85 @@ def _cost(result: dict | None) -> float:
     return float(cost) if isinstance(cost, int | float) else 0.0
 
 
+def _run_host_cases(root: Path, path: Path | None, report: dict) -> int:
+    """`run-cases` in a host with `[cases]` (313 R11 to R14): its `scope` has just run, fresh, in
+    `report`; with cases in it, write `scope.json` into a fresh folder, then run the base branch's
+    `run` from the change's checkout, `{base}` the merge base and `{out}` the folder, and trust
+    only its last non-empty line, and only a `Skill evals:` note. The exit makes a verdict
+    stricter, never a pass: 1 is failed, or `inconclusive` with no case failed; 2 is a reused
+    `{out}`, a skip, since this folder is always fresh; anything else, or no note, a skip. The
+    host's runner owns its reruns, traces and verdicts; a skip exits 0, a failure 1."""
+
+    def say(out: dict, code: int = 0) -> int:
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return code
+
+    if path is None:
+        return say({"skipped": "a host's [cases] runs a change's scope only"})
+    if report.get("unread"):
+        return say({"skipped": f"the host's scope failed: {report['unread']}"})
+    if not report.get("scope"):
+        return say({"skipped": "no case covers the skills this diff touches"})
+    home = main_root(root)
+    trunk = load_config(home)[0]["git"]["base"]
+    host = _host_cases(home, trunk)
+    checkout = checkout_of(path)
+    base = _git(checkout, "merge-base", trunk, "HEAD") if host and trunk else None
+    if host is None or base is None:
+        return say({"skipped": f"no merge base with {trunk!r}"})
+    # A change that edits the script `run` names could print its own pass (313 F9): a skip,
+    # which the person approves as one, never a run.
+    edited = _scope_runner_edited(checkout, trunk, host["run"])
+    if edited:
+        return say({"skipped": f"the change edits its own cases runner: {edited}"})
+    run = _case_run_dir(home)
+    rel = run.relative_to(home).as_posix()
+    record: dict = {"scope": "change", "change": path.name, "cases": report["scope"],
+                    "source": "host", "skills": report["skills"],
+                    "cap_usd": report["cap_usd"]}  # fmt: skip
+
+    def write() -> None:
+        (run / "scope.json").write_text(json.dumps(record, indent=2, ensure_ascii=False),
+                                        encoding="utf-8", newline="\n")  # fmt: skip
+
+    write()
+    try:
+        done = subprocess.run(
+            _sh(_fill(host["run"], base=base, out=run.as_posix())), cwd=checkout,
+            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+        )  # fmt: skip
+        code, lines = done.returncode, [x.strip() for x in (done.stdout or "").splitlines()]
+    except OSError as e:
+        code, lines = None, [f"didn't run: {e}"]
+    last = next((x for x in reversed(lines) if x), "")
+    note = cases_note_lists(last)
+    if code == 2:
+        record["skipped"] = "the host's run refused {out}: it was reused"
+    elif note is None:
+        record["skipped"] = (f"the host's run printed no Skill evals note (exit {code}): "
+                             f"{last or 'nothing'}")  # fmt: skip
+    elif code not in (0, 1):
+        record["skipped"] = f"the host's run exited {code}: {last}"
+    elif not note["ran"]:
+        record["skipped"] = note["skipped"]
+    if record.get("skipped"):
+        write()
+        return say({"run": rel, **record})
+    said = CASES_RE.match(last)
+    line = said.group(0).lstrip("> ").strip() if said else last
+    lists = {k: note[k] for k in CASES_NOTE_LISTS.values()}
+    inconclusive = code == 1 and not lists["failed"]
+    # A note naming its own run is taken as it is, but for an inconclusive one: only this run's
+    # `scope.json` says so, and a reader takes the last `run:`, so this folder's goes last.
+    record |= {
+        **lists, "passed": code == 0 and not lists["failed"],
+        **({"inconclusive": True} if inconclusive else {}),
+        "note": line if note["run"] and not inconclusive else f"{line}; run: {rel}",
+    }  # fmt: skip
+    write()
+    return say({"run": rel, **record}, 1 if code == 1 or lists["failed"] else 0)
+
+
 def cmd_run_cases(root: Path, ident: str | None, keep: bool = False) -> int:
     """Run the skills' cases through `claude plugin eval`, a change's scope or the full suite, into
     a fresh folder under `.sdlc/reports/`, and print each case's verdict, the scores beside the
@@ -4519,6 +4763,8 @@ def cmd_run_cases(root: Path, ident: str | None, keep: bool = False) -> int:
     if not report["available"]:
         print(json.dumps({"skipped": "this repo has no skill cases"}, indent=2))
         return 0
+    if report.get("source") == "host":
+        return _run_host_cases(root, path, report)
     scope = "change" if path is not None else "full"
     cases = report.get("scope", []) if path is not None else sorted(report["cases"])
     if not cases:
@@ -4753,11 +4999,15 @@ def cmd_ship(
             file=sys.stderr,
         )
         return 1
-    # Nor, in this plugin's repo, does a diff reaching a skill with cases land with them silently
-    # unrun.
-    if _cases_report(root, path).get("scope") and found["cases"] is None:
+    # Nor does a diff reaching a skill with cases land with them silently unrun, in this plugin's
+    # repo or in a host with `[cases]`, whose scope that failed to read counts as one (313 R10).
+    # The note is read first: a host's `scope` runs only when it could refuse (313 F7).
+    cases = _cases_report(root, path) if found["cases"] is None else {}
+    if cases.get("scope") or cases.get("unread"):
+        what = (f"its [cases] scope didn't read ({cases['unread']})" if cases.get("unread")
+                else "touches a skill with cases")  # fmt: skip
         print(
-            f"⚠  {path.name} touches a skill with cases, and its {FINDINGS} doesn't say whether "
+            f"⚠  {path.name} {what}, and its {FINDINGS} doesn't say whether "
             "they ran: add `Skill evals: ran, <score>`, or `Skill evals: skipped, <why>`, to its "
             "note and re-run. Not stamping.",
             file=sys.stderr,
@@ -7318,6 +7568,17 @@ def cli_unreleased(root: Path, home: Path, args) -> int:
     return cmd_unreleased(root, args.metrics)
 
 
+def _release_cases(home: Path) -> dict | None:
+    """What release's question says of this plugin's own skills' cases: the last full run, the
+    Claude Code version now, and every full run. Advice, never a refusal; None in a host, whose
+    `[cases]` keeps no full runs (313 R7)."""
+    cases = _cases_report(home, None)
+    if not cases["available"] or cases.get("source") == "host":
+        return None
+    return {"last_full": cases["last_full"], "claude": _claude_version(),
+            "full_history": cases["full_history"]}  # fmt: skip
+
+
 def cmd_release(
     root: Path, check_only: bool = False, version: str | None = None, metrics: bool = False
 ) -> int:
@@ -7520,10 +7781,8 @@ def cmd_release(
     ]
     # In this plugin's repo, what release's question says of the skills' cases: advice, never a
     # refusal.
-    cases = _cases_report(home, None)
-    if cases["available"]:
-        report["cases"] = {"last_full": cases["last_full"], "claude": _claude_version(),
-                           "full_history": cases["full_history"]}  # fmt: skip
+    if (cases := _release_cases(home)) is not None:
+        report["cases"] = cases
     if check_only:
         report["skipped"] = [f"{name} (--check)" for name, _ in steps]
         return emit(0)
@@ -9435,7 +9694,8 @@ SHIP_BRANCHES = {
     "ui.md": lambda parts, path: _pass_applies(parts, "ui"),
     "docs.md": lambda parts, path: _pass_applies(parts, "docs"),
     "cases.md": lambda parts, path: bool(
-        parts["cases"].get("available") and parts["cases"].get("scope")
+        parts["cases"].get("available")
+        and (parts["cases"].get("scope") or parts["cases"].get("unread"))
     ),
     # Step 0 reads it on `base`'s `resolvable`; once a resolution is recorded, every later step.
     "conflict.md": lambda parts, path: (path / CONFLICTS).is_file(),
@@ -10202,7 +10462,10 @@ def _task_names(root: Path) -> list[tuple[str, str]]:
 # changes when it updates; a plugin can't ship permission rules of its own. Nothing that writes
 # is here: new, ship and close keep asking, and so does accept, which runs a change's own checks.
 # A state cache in the git common dir, in no checkout, is not a write here: `status` and
-# `preflight` keep the base's CI reading in `CI_CACHE`.
+# `preflight` keep the base's CI reading in `CI_CACHE`. One host command runs under them:
+# `preflight` runs a host's `[cases] scope` (313), offline and free by the host's contract, from
+# the change's checkout, so code the change can edit runs with no prompt; its paid `run` runs only
+# in `run-cases`, which keeps asking.
 READ_ONLY = (
     "status", "vet", "config", "next", "undone", "checks", "context", "readiness", "unreleased",
     "drift", "next-entry", "bugs", "intake", "closes", "preflight", "nits", "findings", "groups",

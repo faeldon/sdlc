@@ -483,3 +483,33 @@ def test_git_push_names_only_close_and_release(tmp_path: Path):
     (tmp_path / ".sdlc" / "config.toml").write_text('[git]\npush = ["ship"]\n')
     cfg, warnings, _ = sdlc.load_config(tmp_path)
     assert cfg["git"]["push"] == [] and "git.push must be a list of close and release" in warnings
+
+
+# ── 313: a host's own skills' cases ──────────────────────────────────────────────────────────
+
+
+def test_a_hosts_cases_table_is_read_with_no_warning(tmp_path: Path, capsys):
+    """313 R1: `[cases] scope` and `run` are known keys, shown by `config`; a value that isn't a
+    string warns as any string key does."""
+    (tmp_path / ".sdlc").mkdir()
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[cases]\nscope = "./cases scope {base}"\nrun = "./cases run {base} {out}"\n',
+        encoding="utf-8",
+    )
+    _, out = _config(tmp_path, capsys)
+    assert not [w for w in out["warnings"] if "cases" in w], out["warnings"]
+    assert out["cases"] == {"scope": "./cases scope {base}", "run": "./cases run {base} {out}"}
+    assert sdlc.CONFIG_KEYS["cases"] == {"scope": None, "run": None}
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[cases]\nscope = 1\nrun = "./cases run"\n', encoding="utf-8"
+    )
+    assert "cases.scope must be a string" in sdlc.load_config(tmp_path)[1]
+
+
+@pytest.mark.parametrize("table", ['scope = "./s"\n', 'run = "./r {out}"\n'])
+def test_a_half_set_cases_table_warns_and_is_unset(tmp_path: Path, table):
+    """313 R2: `scope` without `run`, or the other way, warns, and neither is read."""
+    (tmp_path / ".sdlc").mkdir()
+    (tmp_path / ".sdlc" / "config.toml").write_text(f"[cases]\n{table}", encoding="utf-8")
+    warnings = sdlc.load_config(tmp_path)[1]
+    assert "cases.scope and cases.run go together: neither is read" in warnings

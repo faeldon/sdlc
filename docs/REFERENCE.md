@@ -88,6 +88,10 @@ base = "master"                             # optional: the branch changes start
 attribution = false                         # unset until setup asks: false hides the agent's lines, true keeps them
 push = ["close", "release"]                 # optional: the steps that push main, inside their own approval; unset = both with archive.target github, else []
 nudge_after_changes = 1                     # the default: status says Unpushed once this many closed changes aren't on the remote; 0 = off
+
+[cases]
+scope = "./cases scope {base}"              # optional, with run: offline and free, the cases a change's diff calls for, as JSON
+run = "./cases run {base} {out}"            # optional, with scope: paid, behind run-cases' prompt; ends with its Skill evals note
 ```
 
 The placeholders:
@@ -100,12 +104,18 @@ The placeholders:
 - `commands.close_list`: `{suffix}` is the change's branch name with `-` as `_`.
 - `commands.close_cleanup`: `{id}` is the change's number. A leading `!`, the prompt's prefix for
   a command the human types, is dropped when close runs it, since `sh` would read it as "not".
+- `cases.scope` and `cases.run`: `{base}` is the merge base of the change's branch with the base
+  branch, the commit its diff is taken from, and `{out}` the absolute path of a fresh folder
+  under `.sdlc/reports/` that `run` writes into. It already holds `run-cases`' own `scope.json`
+  and nothing else, which `run` leaves in place and never counts as an earlier run. Both are
+  filled in quoted for `sh`.
 
 The commands `sdlc.py` runs itself (`release.after_bump`, `release.prepare`, `release.publish`,
 `retro.evidence`, `retro.indicators`, `retro.test_times`, a project field's `command` lookup,
-`archive.command`, `commands.close_cleanup` under `close_cleanup_runs`, and each acceptance check)
-run as `sh -c "<command>"` from the repo root on every platform: `/bin/sh` on macOS and
-Linux, and on Windows the `sh` on `PATH`, Git for Windows', never `cmd.exe`. So one config means
+`archive.command`, `commands.close_cleanup` under `close_cleanup_runs`, each acceptance check, and
+`cases.scope` and `cases.run`, from the change's checkout) run as `sh -c "<command>"` from the repo
+root on every platform: `/bin/sh` on macOS and Linux, and on Windows the `sh` on `PATH`, Git for
+Windows', never `cmd.exe`. So one config means
 the same thing in every session, and the same as the skills' own commands, which Claude Code runs
 in Git Bash there. With no `sh` on Windows the command is refused, saying so. Their output is read
 as UTF-8, with any byte that isn't UTF-8 replaced.
@@ -122,6 +132,39 @@ A version line is `"version": "1.2.0"` (JSON) or `version = "1.2.0"` (TOML). A f
 or more than one, is refused rather than guessed at.
 
 A `[docs]` path under `.sdlc/work/` is read like any other, from the checkout `config` runs in.
+
+### Your own skills' cases: `[cases]`
+
+A host whose own skills have an eval suite sets `[cases]`, both keys or neither (one alone warns
+and neither is read). Both are read from the base branch's config, never the change's, so a change
+can't add, drop or reword its own. With no `[cases]`, nothing below runs. In this plugin's own
+repo, its `evals/` suite runs as it always has, and `[cases]` is not read.
+
+- `scope` runs for a change, from its checkout, inside `sdlc.py preflight` (which setup allows
+  without a prompt) and the factory's `land-check`, and again in `ship`, `cases <NNN>` and
+  `run-cases`, so it must be offline and free: it costs nothing and reaches no model. It has 60
+  seconds. It prints one JSON object,
+  `{"skills": [...], "cases": [{"name": ..., "suite": ..., "allowance": ...}], "cap_usd": N}`:
+  the skills the diff touches, the cases they call for, in order, and the ceiling in dollars,
+  which ship and the landing show before the run and never enforce. A `scope` that exits non-zero,
+  times out or prints anything else is shown as unread, with why, and ship still asks for the note.
+  It runs from the change's checkout. A change that edits a file the command names (the script
+  itself, or the one an interpreter is given) reads as `unread`, and that copy never runs; but
+  code that script reaches in other files (a module it imports, a map it reads) is still the
+  change's own, and runs with no prompt at ship and at the landing, so it can still decide the
+  change's scope. List the runner and everything it loads under `[review] sensitive`, so a change
+  that edits them gets the deep review and never lands by itself.
+- `run` runs only inside `sdlc.py run-cases <NNN>`, never pre-approved: each run is paid, and the
+  harness asks first. Its last non-empty line on stdout must be the note ship writes,
+  `Skill evals: ran, <passed> of <cases>`, then each of `failed: a, b`, `environment: c` and
+  `passed on rerun: d` that has a case (an empty list is left out, never `none`), joined by `; `.
+  `run-cases` adds `; run: <its folder>` unless the note has a `run:` of its own, and always
+  after an inconclusive run, whose verdict only its folder records (the last `run:` is the one
+  read). A `Skill evals: skipped, <why>` line is a skip with that why. It exits 0 when every case
+  passed, 1 on a failed case (or, with none failed, an inconclusive run, which ship and the landing show as
+  its own finding and signal), and 2 when `{out}` already held an earlier run; any other exit,
+  or a last line that isn't the note, is a skip, never a pass. A change that edits a file the
+  `run` command names is a skip too, saying so, and its copy never runs.
 
 ### Risky paths: `[review]`
 
@@ -1419,8 +1462,9 @@ no `claude`.
 `process.window.factory` counts the window's changes with `Sdlc-Mode: factory`, and
 `mode_unknown` those with no `Sdlc-Mode`. With no factory change, `process.landing_catches` is
 null and the report says `No factory changes in this window.` in place of the catches line,
-naming the changes with no way recorded. In a host, neither `retro` nor its report mentions the
-skills' cases, which belong to this plugin's own repo; `prose` leaves out ship's branch for them.
+naming the changes with no way recorded. In a host without `[cases]`, neither `retro` nor its
+report mentions the skills' cases, which belong to a repo with a suite (this plugin's own, or a
+host's `[cases]`); `prose` leaves out ship's branch for them there.
 
 Its `surface` is how much of the plugin the window used, read-only like the rest. `items` lists
 every skill, every `sdlc.py` command and every config key, built from the code as it runs, never

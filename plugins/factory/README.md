@@ -192,7 +192,8 @@ reviewing, and deciding whether to escalate.
   decision, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
   has seen, a path no review read, a fix made while landing, acceptance checks not already
   passed on the build as it stands, skills' cases in
-  scope (and any that failed, hit the sandbox or were skipped), undone notes, nits to file, a
+  scope (and any that failed, hit the sandbox, were inconclusive or skipped, or a host scope
+  that didn't read), undone notes, nits to file, a
   hold autopilot recorded in its `runs/autopilot.md`),
   recorded as `Sdlc-Landed: by=auto` on the change's commit and never as your review. Otherwise
   its one question shows what your yes approves, for each change: each acceptance check's name
@@ -202,10 +203,12 @@ reviewing, and deciding whether to escalate.
   for the commands your yes showed, or, for one changed since, when every added or edited command
   passes the read-only list and the approver judges it harmless, its
   judgement filed in `build/land-<n>.checks.md`; the approver's word alone never runs one), and the
-  skills' cases with their cost cap, run before the question through `factory.py cases`, behind
+  skills' cases with their cost cap (a host's own, from its `[cases]` scope, or a scope that
+  failed to read), run before the question through `factory.py cases`, behind
   the same prompt, so it shows each case that failed (with its failing graders and its traces),
-  hit the sandbox, or was skipped (`cases --skip` when you decline the run), which your yes
-  accepts as shown, as ship's `wrong` does; each undone note carried to the
+  hit the sandbox, or was skipped (`cases --skip` when you decline the run), a host run that was
+  inconclusive, and a scope that didn't read (its cap unknown, left out of the question's total),
+  which your yes approves as shown, as ship's `wrong` does; each undone note carried to the
   register as a seed or dropped, as its approver proposed, and a `pre-existing:` one it proposed
   as a bug filed as a `[bug]` with its severity and paths (`filed as a bug, <severity>: <title>
   (<paths>)`); each nit its agents weighed to file, as a `[nit]` entry with its theme, paths,
@@ -955,7 +958,8 @@ session, its prompt, model and reply's file, and the session ids under `runs/` t
 (`agent`, the one place it runs `claude`); an approved spec draft copied into `spec.md` byte for
 byte (`write-spec`); the screenshots a UI review reads, from `[ui]`'s own commands (`shots`, which
 `agent` runs first); the changes ready to land and their order (`ready`); the landing's batch, its
-signals and its question (`land-check`), the train and its next step (`train`, with `--begin`, its
+signals and its question (`land-check`, whose `sdlc.py preflight` runs a host's `[cases] scope`, offline
+and free by the host's contract, inside `sdlc.py`, never `factory.py`), the train and its next step (`train`, with `--begin`, its
 `--fix`, once for each change, `--eject` and `--stop`; `train --run`, the loop that takes each step,
 under the run lock, and `--cancel`), each change's landing (`land`, `resolve --onto`, `land-fix`,
 `land-verdicts`), each landing step recorded as it starts in `runs/land-step.md` for the board's

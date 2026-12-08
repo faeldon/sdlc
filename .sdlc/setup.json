@@ -3,6 +3,8 @@
   "config_keys": [
     "archive.command",
     "archive.target",
+    "cases.run",
+    "cases.scope",
     "commands.build",
     "commands.build_when",
     "commands.check",

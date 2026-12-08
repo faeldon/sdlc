@@ -669,6 +669,7 @@ def test_prose_counts_each_of_the_plugins_skills(tmp_path: Path, monkeypatch) ->
     assert set(ship["branches"]) == beside - {"cases.md"}
     assert set(retro["branches"]) == {"insights.md"}, "189: the insights are retro's branch"
     monkeypatch.setattr(sdlc, "_own_repo", lambda home: True)
+    (root / "evals").mkdir()  # 313: the suite, which the plugin's own repo has
     assert set(_retro(root)["prose"]["skills"]["ship"]["branches"]) == beside
     setup = prose["skills"]["setup"]
     skill = (ROOT / "skills" / "setup" / "SKILL.md").read_text(encoding="utf-8")

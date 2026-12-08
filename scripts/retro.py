@@ -131,7 +131,8 @@ indicators = _load_indicators()
 
 
 # Side files a host's session never reads: ship's branch for the skills' cases, which
-# `SHIP_BRANCHES` names only where the suite is (`_cases_report()`), this plugin's own repo.
+# `SHIP_BRANCHES` names only where a suite is (`_cases_report()`): this plugin's own repo, or a
+# host whose base branch sets `[cases]` (`sdlc.has_cases()`, 313 R18).
 OWN_REPO_BRANCHES = {"ship": ("cases.md",)}
 
 
@@ -139,9 +140,10 @@ def prose_metrics(home: Path, cfg: dict) -> dict:
     """How much each skill is, the plugin's: what every session in a host reads and follows. A
     skill's size is its `SKILL.md`'s, which every run reads; the files beside it, read only when
     their branch applies, are its `branches`, and its commands are counted across them all. And
-    the host docs the skills read on top. Tokens are an estimate, bytes / 4. In a host, the
-    branches only this plugin's own repo reads (`OWN_REPO_BRANCHES`) are left out."""
-    own = sdlc._own_repo(home)
+    the host docs the skills read on top. Tokens are an estimate, bytes / 4. In a repo with no
+    skills' cases (`sdlc.has_cases()`), the branches only a suite calls for (`OWN_REPO_BRANCHES`)
+    are left out."""
+    own = sdlc.has_cases(home)
 
     def size(text: str) -> dict:
         n = len(text.encode("utf-8"))
@@ -2962,8 +2964,8 @@ SCRIPT_CALL_RE = re.compile(r"scripts/(sdlc\.py|factory\.py)['\"]?\s+([a-z][a-z0
 # A plugin script's call as `Sdlc-Tool` names it (`metrics._prompt_name()`).
 TOOL_CALL_RE = re.compile(r"^Bash:(sdlc\.py|factory\.py):([a-z][a-z0-9-]*)$")
 FACTORY_DIR = "plugins/factory"
-# The skills' cases' commands, this plugin's own like ship's branch for them (`OWN_REPO_BRANCHES`):
-# a host's surface never lists them.
+# The skills' cases' commands, like ship's branch for them (`OWN_REPO_BRANCHES`): a surface lists
+# them only in a repo with a suite, `sdlc.has_cases()`.
 OWN_REPO_COMMANDS = ("cases", "run-cases")
 OUTSIDE_WHY = "runs outside a change's sessions"
 NO_CALLER_WHY = "no skill runs it"
@@ -2998,7 +3000,7 @@ def _inventory(home: Path) -> list[dict]:
     """Every skill, script command and config key, from the code as it is now: `{kind, name,
     plugin}`, a command named as `Sdlc-Tool` names its call without the `Bash:`."""
     factory = _factory_in_play(home)
-    own = sdlc._own_repo(home)
+    cases = sdlc.has_cases(home)
     items = [
         {"kind": "skill", "name": name, "plugin": name.split(":")[0]}
         for name, _ in _skill_dirs(factory)
@@ -3006,7 +3008,7 @@ def _inventory(home: Path) -> list[dict]:
     items += [
         {"kind": "command", "name": f"sdlc.py:{c}", "plugin": "sdlc"}
         for c in sorted(sdlc.COMMANDS)
-        if own or c not in OWN_REPO_COMMANDS
+        if cases or c not in OWN_REPO_COMMANDS
     ]
     script = sdlc.PLUGIN_DIR / FACTORY_DIR / "scripts" / "factory.py"
     if factory and script.is_file():

@@ -553,7 +553,7 @@ def test_land_check_shows_each_changes_checks_cases_notes_decisions_and_recovery
     assert by[full.name]["checks"] == [{"name": "It runs", "command": "true", "passed": False}]
     assert by[full.name]["cases"] == {"scope": ["ship-basic"], "cap_usd": 5, "noted": False,
                                       "failed": [], "environment": [], "skipped": None,
-                                      "run": None}  # fmt: skip
+                                      "run": None, "inconclusive": False}  # fmt: skip
     assert by[full.name]["undone"] == [
         {"line": 3, "text": "Page the list", "seed": "Page the list"},
         {"line": 5, "text": "Rename the flag", "dropped": "the flag went away in round 2"},
@@ -2464,7 +2464,8 @@ def test_a_failed_case_is_a_signal_not_a_refusal(tmp_path, capsys, monkeypatch) 
     assert part == {"scope": ["ship-basic", "ship-risky"], "cap_usd": 5, "noted": True,
                     "failed": [{"case": "ship-basic",
                                 "graders": ["asks-the-question", "never-writes"]}],
-                    "environment": ["ship-risky"], "skipped": None, "run": run}  # fmt: skip
+                    "environment": ["ship-risky"], "skipped": None, "run": run,
+                    "inconclusive": False}  # fmt: skip
     assert "its failed or skipped skills' cases approved as shown" in batch["question"]
     assert (
         f"  - failed: ship-basic (asks-the-question, never-writes), trace in {run}/traces"
@@ -5031,3 +5032,118 @@ def test_a_close_reports_the_holds_it_released(tmp_path, capsys) -> None:
             "why": ["005 was dropped, not landed"],
         },
     ], out["released"]
+
+
+# ---------------------------------------------------------------- 313: a host's own skills' cases
+
+
+def _with_parts(monkeypatch, parts: dict[str, dict]) -> None:
+    """`sdlc.py` as it is, but for `preflight`'s cases part, given per change by its slug: a host's
+    `[cases]` whose `scope` printed a cap, or failed to read."""
+    real = factory._sdlc
+
+    def fake(args: list[str], cwd: Path, **kw):
+        code, data, out = real(args, cwd, **kw)
+        if args[0] == "preflight" and data is not None:
+            data["cases"] = next(p for slug, p in parts.items() if args[1].endswith(slug))
+        return code, data, out
+
+    monkeypatch.setattr(factory, "_sdlc", fake)
+
+
+@needs_uv
+def test_a_hosts_cases_show_its_cap_and_an_unread_scope_is_due(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """313 R16: a host's change shows the cap its `scope` printed, never the plugin's $5; one
+    whose `scope` failed to read is due its cases step, a signal, and never lands by `auto`."""
+    root = _repo(tmp_path)
+    capped = _ready(root, "capped", "capped's one")
+    unread = _ready(root, "unread", "unread's one")
+    _with_parts(monkeypatch, {
+        "capped": {"available": True, "source": "host", "skills": ["drafts"],
+                   "scope": ["reopen-drafts"], "cases": {}, "cap_usd": 2},
+        "unread": {"available": True, "source": "host", "scope": [], "unread": "exit 1"},
+    })  # fmt: skip
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    by = {c["change"]: c for c in batch["batch"]}
+    assert by[capped.name]["cases"]["cap_usd"] == 2
+    assert "Skills' cases (at most $2): reopen-drafts" in batch["shown"]
+    assert by[unread.name]["cases"]["unread"] == "exit 1"
+    assert "skills' cases' scope unread: exit 1" in by[unread.name]["signals"]
+    # 313 F6: an unread scope's cap is unknown, shown so, and left out of the question's total.
+    assert by[unread.name]["cases"]["cap_usd"] is None
+    assert "Skills' cases (cap unknown: scope unread): " in batch["shown"]
+    assert "(at most $2, not counting an unread scope's unknown cap)" in batch["question"]
+    assert factory.landing._land_readiness(unread, _folder(unread), "person")["before"] == ["cases"]
+    code, out = _run(capsys, factory.landing.cmd_land, unread, "002", "auto")
+    assert code == 1 and "the gate is the person's" in out["refusals"][0], out
+
+
+def test_the_questions_ceiling_sums_each_changes_cap() -> None:
+    """313 R16: two changes capped at $2 and $3 are at most $5 between them."""
+    asked = factory.landing.land_question(
+        [_entry("001-a", cases={"scope": ["a"], "cap_usd": 2}),
+         _entry("002-b", cases={"scope": ["b"], "cap_usd": 3})], "main",
+    )  # fmt: skip
+    assert "its skills' cases run as shown (at most $5)" in asked
+
+
+def test_a_hosts_run_record_without_verdicts_lists_the_notes_failures(tmp_path: Path) -> None:
+    """313 R17: a host run's `scope.json` holds no verdicts: its failed cases are the note's,
+    with no graders, never an exception."""
+    run = tmp_path / ".sdlc" / "reports" / "cases-2026-12-08-1"
+    run.mkdir(parents=True)
+    record = {"scope": "change", "source": "host", "cases": ["reopen-drafts"], "cap_usd": 2}
+    (run / "scope.json").write_text(json.dumps(record), encoding="utf-8")
+    note = {"failed": ["reopen-drafts"], "run": ".sdlc/reports/cases-2026-12-08-1"}
+    assert factory.landing._case_failures(tmp_path, note) == [
+        {"case": "reopen-drafts", "graders": []}
+    ]
+
+
+def test_an_inconclusive_host_run_is_shown_signalled_and_approved_as_shown(tmp_path: Path) -> None:
+    """313: a host's run that exited 1 with no case failed is `inconclusive` in its `scope.json`;
+    the note alone (`ran, 1 of 2`) reads as a pass, so the landing reads the record: the change's
+    cases show it with the run, its signals name it, and the question approves it as shown."""
+    root = tmp_path / "host"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    rel = ".sdlc/reports/cases-2026-12-08-1"
+    (root / rel).mkdir(parents=True)
+    record = {"scope": "change", "source": "host", "cases": ["a", "b"], "inconclusive": True}
+    (root / rel / "scope.json").write_text(json.dumps(record), encoding="utf-8")
+    folder = root / ".sdlc" / "work" / "001-a"
+    folder.mkdir(parents=True)
+    factory._note_line(folder, factory.CASES_RE, f"Skill evals: ran, 1 of 2; run: {rel}")
+    part = factory.landing._cases_part(root, folder, {"scope": ["a", "b"], "cap_usd": 2})
+    assert part["inconclusive"] is True and part["failed"] == []
+    assert f"skills' cases inconclusive: no case failed, run in {rel}" in (
+        factory.landing._cases_signals(part)
+    )
+    shown = factory.landing.land_shown([_entry("001-a", cases=part)])
+    assert f"  - inconclusive: no case failed, run in {rel}" in shown
+    asked = factory.landing.land_question([_entry("001-a", cases=part)], "main")
+    assert "its failed, inconclusive or skipped skills' cases approved as shown" in asked
+    # 313 F3: a note's `run:` leading outside `.sdlc/reports/` reads no record.
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "scope.json").write_text(json.dumps(record), encoding="utf-8")
+    factory._note_line(folder, factory.CASES_RE, "Skill evals: ran, 1 of 2; run: ../elsewhere")
+    outside = factory.landing._cases_part(root, folder, {"scope": ["a", "b"], "cap_usd": 2})
+    assert outside["inconclusive"] is False
+    factory._note_line(folder, factory.CASES_RE, f"Skill evals: ran, 1 of 2; run: {rel}")
+    (root / rel / "scope.json").write_text(json.dumps({"scope": "change"}), encoding="utf-8")
+    plain = factory.landing._cases_part(root, folder, {"scope": ["a"], "cap_usd": 2})
+    assert plain["inconclusive"] is False
+    assert "approved as shown" not in factory.landing.land_question(
+        [_entry("001-a", cases=plain)], "main"
+    )
+
+
+def test_an_unread_scope_is_shown_before_the_yes() -> None:
+    """313: the person reads why a host's scope didn't read under the change's cases."""
+    cases = {"scope": [], "cap_usd": 5, "unread": "exit 1", "failed": [], "environment": [],
+             "skipped": None, "run": None}  # fmt: skip
+    shown = factory.landing.land_shown([_entry("001-a", cases=cases)])
+    assert "Skills' cases (at most $5)" in shown
+    assert "  - scope unread: exit 1" in shown

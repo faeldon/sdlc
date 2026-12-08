@@ -1,0 +1,12 @@
+
+Resolved:
+- **The intent lists `defaults/config.toml` under Affected.** There's no such file. Setup writes the host's config, and the keys are documented in `docs/REFERENCE.md`, so this change touches no `[review] irreversible` path and needs no `sdlc.py record`.
+- **Q2: is `cap_usd` enforced or only shown?** Only shown. The proposed `run` gets `{base}` and `{out}` only, and sdlc can't measure a host runner's spend, so it has nothing to enforce with. The plugin's own cap is enforced through `plugin eval`'s `--max-cost-usd`. If you want a host's cap enforced, the way is a `{cap}` placeholder the host's runner honours: a change to the host's contract, not in this spec.
+- **Q3: do the key names stay `scope` and `run`?** Yes, as the host proposed: the host's config already uses them, and `[cases]` matches the `cases` and `run-cases` commands. Renaming would make that host's config warn until it's edited. This is still your call, and only R1 and R19 change if you choose other names.
+- **What `{base}` is.** The merge-base sha that `changed_paths()` diffs from (from the code), so the host's scope and the plugin's own diff from the same commit.
+- **What autopilot does with a host's cases.** It holds the change, needing no edit: `autopilot.py` already holds any change with a `cases` signal.
+
+Left for you:
+- **Q1: does `scope` run unprompted inside `preflight` and `land-check`?** The draft says yes, and flags it under *Contracts touched*. Yes means the shown scope and cap come before the prompt, autopilot holds only the changes with cases in scope, and `by=auto` still lands the rest. The cost is that code the change can edit runs without a prompt at ship. No means it runs only inside `run-cases`, behind the prompt: every ship and landing in a `[cases]` host prompts, and autopilot holds every change there. R6, R7 and R13 change if you choose no.
+- **R18, the retro surface counting a `[cases]` host's `cases`, `run-cases` and `cases.md`.** The intent doesn't name retro. The draft includes it because otherwise retro's surface never shows a feature the host now uses. Strike R18 if you want it kept to the intent's list.
+- **A host note that writes an empty list as `failed: none`.** It would read as a case named `none`. The draft documents in `REFERENCE.md` that a list is left out when empty, as `cases_note()` does, and doesn't rewrite the host's line. Say if sdlc should treat `none` as empty instead.

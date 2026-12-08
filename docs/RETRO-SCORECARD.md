@@ -482,6 +482,6 @@ This doc stays this repo's design reference. Two figures read differently in a h
 `intent.md`'s `created:` holds only a date, so `new` records `opened:`, to the minute, under
 either numbering.
 
-**What a host's scorecard leaves out.** The skills' cases are this repo's only, so nothing about
-them is in a host's scorecard. A host with no factory gets the by-hand view: the mode comparison
+**What a host's scorecard leaves out.** The skills' cases are in a repo's scorecard only when it
+has a suite: this repo's own `evals/`, or a host's `[cases]`. A host with no factory gets the by-hand view: the mode comparison
 and pipeline health say "no factory changes" rather than show zeros.

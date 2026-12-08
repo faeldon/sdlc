@@ -287,11 +287,17 @@ session running each command behind the person's prompt. Every core agent has `R
 run only through `accept`, and are never rerun by a later change. REFERENCE.md, *`.sdlc/work/` and
 worktrees* and *Risky paths*.
 
-**The skills' cases: `evals/`.** A `claude plugin eval` suite, in this plugin's repo only
-(`_cases_report()`). No command name holds `eval`, which the harness refuses from a worktree
-session. Every run is a paid model call, so `run-cases` is never in `ALLOW_RULES`, a skill's
-`allowed-tools`, `check.sh` or CI. `tests/test_evals.py` builds every fixture and runs `vet
---strict` on it, so a script change that breaks one fails the gate, not a paid run.
+**The skills' cases: `evals/`.** A `claude plugin eval` suite in this plugin's repo, or a host's
+own suite, declared by its base branch's `[cases]` `scope` and `run` (`_cases_report()`, which
+takes `evals/` first, `has_cases()`, 313). No command name holds `eval`, which the harness refuses
+from a worktree session. Every run is a paid model call (by the host's contract, for a host's), so
+`run-cases`, the only caller of a host's `run`, is never in `ALLOW_RULES`, a skill's
+`allowed-tools`, `check.sh` or CI. A host's `scope`, offline and free by its contract, runs from
+the change's checkout inside `preflight` and the factory's `land-check`: the one host command a
+`READ_ONLY` command runs, and code the change can edit, with no prompt (REFERENCE.md, *Your own
+skills' cases*). A host's run is trusted for its last line alone, the `Skill evals:` note.
+`tests/test_evals.py` builds every fixture and runs `vet --strict` on it, so a script change that
+breaks one fails the gate, not a paid run.
 CONTRIBUTING.md, *The skills' cases*.
 
 **The factory: `plugins/factory/`.** `sdlc-factory`, optional by being installed or not; its README

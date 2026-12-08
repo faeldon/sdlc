@@ -67,9 +67,9 @@ acceptance check's `name` and `command`, and `passed`, true when its acceptance 
 passed on the build as it stands, cleared by the build's `precheck`), `person` (each person's step its builder reports
 name, `- PERSON:`, for the person to run or confirm, never a check and never run by the loop),
 `cases` (the skills' cases in `scope`, with `cap_usd`,
-the ceiling of its own run, whether its note says anything of them yet, `noted`, and from that note
+the ceiling of its own run, `unread`, why a host's `[cases]` scope didn't read, when it didn't, whether its note says anything of them yet, `noted`, and from that note
 the cases that `failed`, each with its failing `graders`, those that hit the `environment`, why
-they were `skipped`, and the `run`), `undone` (each unticked `notes.md` item, with the `seed` title, the
+they were `skipped`, whether a host's run was `inconclusive`, and the `run`), `undone` (each unticked `notes.md` item, with the `seed` title, the
 `dropped` reason or, for a `pre-existing:` item, the `bug` its approver proposed, with its
 `shown` line), `assumed` (each assumed decision, by `id`), `recover` (the `How to recover:`
 lines its commit will carry) and `nits` (each agent nit `carry` recorded to file, at most five a
@@ -90,7 +90,8 @@ gives it, never summarised: its name and `title`, then its Problem and its Outco
 decision, its impact, the changes it overlaps (where a rebase may conflict), and each signal.
 Under each change, what the yes approves for it, each part only when it has one: each acceptance check's name and its command, as written, and that it passed on the build as it stands when `passed`; each person's step, as written,
 which the person runs or confirms before answering (a step they couldn't do is `leave one out`);
-the skills' cases in scope and their cap (`at most $<cap_usd>`, a paid run); each undone item and its
+the skills' cases in scope and their cap (`at most $<cap_usd>`, a paid run, or `cap unknown`
+when a host's scope is `unread` and its `cap_usd` null); each undone item and its
 disposition (`→ seed: <title>`, `→ dropped: <reason>`, or a bug's `shown` line, `filed as a bug,
 <severity>: <title> (<paths>)`); each assumed decision by id, with what the build assumed; each
 nit to file, its `shown` line, `[nit] <title> (<theme>, <cost>, <value>; <paths>)`; and the
@@ -99,9 +100,9 @@ worktree lands it, and any `over_limit`, which the next landing takes.
 With an empty batch, say why and stop.
 
 **Then each change's skills' cases, before the question,** so its yes approves what they did
-rather than what they might do. For each change in the batch whose `cases` has a `scope` and isn't
-`noted` (its `findings.md` says nothing of them yet), say its cases and that the run is paid and
-capped (at most $<cap_usd>), then run it, named here and in no rule, so the harness asks first:
+rather than what they might do. For each change in the batch whose `cases` has a `scope` or an `unread`
+and isn't `noted` (its `findings.md` says nothing of them yet), say its cases and that the run is paid and
+capped (at most $<cap_usd>, or that its cap is unknown when its scope is `unread`), then run it, named here and in no rule, so the harness asks first:
 `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases <NNN>`. It writes the
 `Skill evals:` line ship reads, the cases that failed included: a failed case (one that failed
 its rerun too), one the sandbox spoiled, or a skipped run is no stop here but a signal the question
@@ -112,8 +113,9 @@ these words, never theirs, behind its own prompt:
 <NNN> --skip "declined at landing"`. A change already `noted` is shown as it stands: the cases never
 run twice, each run being paid. Then run `land-check <NNN…>` again over the batch, so its signals,
 `shown` and question carry each result: under a change's cases, each that failed with its graders
-and where its traces are, each that hit the environment, and a skip with why; and the question,
-`its failed or skipped skills' cases approved as shown`, whose yes approves them as `/sdlc:ship`'s
+and where its traces are, each that hit the environment, an inconclusive host run, a host scope
+that didn't read (its cap unknown), and a skip with why; and the question,
+`its failed, inconclusive or skipped skills' cases approved as shown`, whose yes approves them as `/sdlc:ship`'s
 `wrong` answers one.
 
 **With `clear` true, the WAIT approves itself.** Say so, `the batch is clear: landing without
@@ -125,7 +127,7 @@ rebuilds it on today's base), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), a fix
 made while landing, acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
 skills' cases in scope (and any that failed, hit the
-environment or were skipped), undone notes, nits to file (and how many fell past the cap of 5), or
+environment, were inconclusive or skipped, or a host scope that didn't read), undone notes, nits to file (and how many fell past the cap of 5), or
 `land.auto` off. A
 change landed with paths no review read says so on its commit (`Sdlc-Landed: by=person
 unreviewed=<n>`). A conflict resolved while landing is seen once every reviewer at the run's depth
@@ -172,7 +174,8 @@ holds, so the harness asks before each run, for each change in the batch in orde
   run here: the train runs them again as stacked), its acceptance checks, through `sdlc.py
   accept`, the attempt recorded in `.sdlc/work/NNN-slug/build/land-accept.md`:
   `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py accept <NNN>`
-- for a change with skills' cases in scope whose `cases` still isn't `noted` (Step 1 runs them;
+- for a change with skills' cases in scope, or a host's scope `unread`, whose `cases` still
+  isn't `noted` (Step 1 runs them;
   this catches one that didn't), `sdlc.py run-cases <NNN>` under its own cap, which writes the
   `Skill evals:` line ship reads (a skipped run says why, and is no stop):
   `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases <NNN>`

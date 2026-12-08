@@ -168,8 +168,26 @@ def test_a_host_never_lists_the_skills_cases(tmp_path: Path, monkeypatch) -> Non
     names = {i["name"] for i in _surface(root)["items"]}
     assert not {"sdlc.py:cases", "sdlc.py:run-cases"} & names
     monkeypatch.setattr(sdlc, "_own_repo", lambda home: True)
+    (root / "evals").mkdir()  # the suite, which the plugin's own repo has
     names = {i["name"] for i in _surface(root)["items"]}
     assert {"sdlc.py:cases", "sdlc.py:run-cases"} <= names
+
+
+@pytest.mark.parametrize("table, listed", [
+    ('[cases]\nscope = "./cases scope {base}"\nrun = "./cases run {base} {out}"\n', True),
+    ('[cases]\nscope = "./cases scope {base}"\n', False),
+    ("", False),
+])  # fmt: skip
+def test_a_host_with_its_own_cases_lists_them(tmp_path: Path, table: str, listed: bool) -> None:
+    """313 R18: a host whose base branch sets `[cases]` (both keys) counts `cases`, `run-cases`
+    and ship's `cases.md` as the plugin's own repo does; one without, or half-set, lists none."""
+    root = _repo(tmp_path, table or '[git]\nbase = "main"\n')
+    assert sdlc.has_cases(root) is listed
+    names = {i["name"] for i in _surface(root)["items"]}
+    assert ({"sdlc.py:cases", "sdlc.py:run-cases"} <= names) is listed
+    assert not listed or not {"sdlc.py:cases", "sdlc.py:run-cases"} - names
+    ship = sdlc.retro.prose_metrics(root, sdlc.load_config(root)[0])["skills"]["ship"]
+    assert ("cases.md" in ship.get("branches", {})) is listed
 
 
 # ---------------------------------------------------------------- R4, R5, R6: use and state

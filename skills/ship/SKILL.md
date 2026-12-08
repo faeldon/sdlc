@@ -107,8 +107,8 @@ Keep its output in view; the steps below read its parts by name, and run none of
   deepens the review, nothing else. The script reads `[review]` from the base branch's checkout,
   so a change can't lighten its own review by editing it.
 - **`context`**: the docs the context pass weighs in Step 3.
-- **`cases`**: in this plugin's own repo, the skills' cases this diff calls for (`scope`), which
-  Step 1 runs; `available: false` everywhere else, and then nothing below mentions them.
+- **`cases`**: the cases this diff calls for (`scope`, or a host's `unread`), from `evals/` or a
+  host's `[cases]`, run when `branches` names `cases.md`; `available: false` when there's neither.
 - **`branches`**: the files beside this skill this change calls for: `factory.md` (a change built
   by agents, with a `decision.md`), `assumed.md` (an open line in `decisions`), `undone.md`,
   `closes.md`, `recover.md`, `fresh.md`, then `security.md`, `behaviour.md`, `ui.md` and `docs.md`
