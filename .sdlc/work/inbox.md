@@ -167,12 +167,6 @@ A change the landing review kept is pointed back to the factory, not to ship by 
 Theme: factory
 Raised 2026-11-22.
 
-## [2026-11-22-43] [idea] A READY change doesn't wait on its acceptance checks
-
-Waiting at ready is 26% of factory lead time (n=34), the largest share a change itself can act on. The landing ran 34 acceptance steps across 16 changes. Tier 1's median lead time (298 minutes) is above Tier 2's (185). Find which checks aren't cleared before the landing's yes and why, and clear them before the change reaches ready, so a READY change doesn't wait on them. Then see whether Tier 1 still waits longer.
-Theme: factory
-Raised by the retrospective of 2026-11-22.
-
 ## [2026-11-22-44] [idea] Review the six commands no record has used in three windows
 
 `sdlc.py groups`, `lookup` and `next-entry`, and `factory.py stage`, `start` and `write-spec`, have been on the retirement list for three windows running. Several may run only from skills outside a change's sessions, which `surface` can't see. So check each against the skills and code that call it, and retire or fold in only those nothing needs. Leave `resolve` and `fresh`, which run only on a conflict.
@@ -220,15 +214,6 @@ which on-path findings were answered recorded or minor, and whether fewer questi
 change, from 1.09) or the Claude Code and plugin versions that moved underneath explain the rise.
 Name a class for the review doc's "The ways this repo's code fails" where one recurs.
 Theme: retro
-Raised by the retrospective of 2026-12-07.
-
-## [2026-12-07-7] [idea] Measure what a ready change waits on before it lands
-
-"Ready and waiting" is 43% of a factory change's lead time (n=51), the largest share, against 5%
-for agents working. Record what a change at `stage: test` waits on until its landing begins (the
-person's yes, a train to form, a gate slot, another change's landing), so the next retrospective
-can name the wait to shorten.
-Theme: landing
 Raised by the retrospective of 2026-12-07.
 
 ## [2026-12-07-12] [idea] Split the factory's questions by stage and reason
@@ -379,3 +364,17 @@ Paths: plugins/factory/scripts/factory.py
 Cost: M
 Value: med
 Raised by: 309-gate-slot-queue (correctness)
+
+## [2026-12-08-10] [bug] The retrospective's accept stops count the train's own as-stacked accept runs, which stop nobody
+
+Found by the review of 308-ready-wait-cleared.
+pre-existing: [context] docs/REFERENCE.md:1581: it calls every counted attempt in `build/land-accept.md` "a stop for the person". The train loop also records an attempt there when it runs `accept` itself on a stacked change (`RUN_STEPS` in `landing.py`), and that stops nobody. This change only leaves `precheck`'s attempts out of the count.
+
+Severity: high
+Paths: scripts/factory_records.py, docs/REFERENCE.md
+
+## [2026-12-08-11] [idea] A person's landing rerun after a refused commit doesn't require unpassed checks to run
+
+Left undone by 308-ready-wait-cleared, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:1630: `_land_readiness()` asks for `accept` only at `stage: test`. So `land --by person` on a change shipped with its commit refused would commit even with its checks unpassed. This change leaves that condition as it was, and `auto` is refused by the signal. I found this by reading the code and did not run the `--by person` case.
+See .sdlc/work/308-ready-wait-cleared/notes.md in its commit.
+Raised 2026-12-08.
