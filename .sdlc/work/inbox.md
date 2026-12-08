@@ -98,13 +98,6 @@ See .sdlc/work/053-skill-evals/notes.md in 053's commit.
 Theme: tests
 Priority: low
 
-## [2026-11-18-99] [idea] Clear the eval workspaces left in /tmp by earlier case runs
-
-Left undone by 156-cases-that-tell, carried forward when it landed: 26 `e-*` workspaces from earlier case runs sit in `/private/tmp` (made before runs removed their own); a one-off `run-cases --prune` or a line in CONTRIBUTING could clear them, behind the same `_workspace_of()` guard
-See .sdlc/work/156-cases-that-tell/notes.md in its commit.
-Raised 2026-11-18.
-Theme: tests
-
 ## [2026-11-20-11] [idea] Show a spec step and its elapsed time on a Designing card
 
 Left undone by 195-designing-while-specified, carried forward when it landed: The board's step track (`_progress()`) shows nothing for a first spec draft, which records no `runs/step.md`; a card under Designing could show a `spec` step with its elapsed time.
