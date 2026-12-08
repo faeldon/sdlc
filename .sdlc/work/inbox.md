@@ -105,13 +105,6 @@ See .sdlc/work/195-designing-while-specified/notes.md in its commit.
 Raised 2026-11-20.
 Theme: board
 
-## [2026-11-20-50] [idea] The train's reading runs about 1,500 git calls for a driven train of three (723 `rev-parse`, 418 `show`), which is most of each train test's time and of a real landing's bookkeeping.
-
-Left undone by 200-tests-pruned-again, carried forward when it landed: The train's reading runs about 1,500 git calls for a driven train of three (723 `rev-parse`, 418 `show`), which is most of each train test's time and of a real landing's bookkeeping. Caching what doesn't change within one reading would speed both.
-See .sdlc/work/200-tests-pruned-again/notes.md in its commit.
-Raised 2026-11-20.
-Theme: landing
-
 ## [2026-11-21-24] [idea] Let ugrep's `-O EXT` pass the read-only grep check while BSD's `-O` stays refused
 
 Left undone by 212-landing-gaps, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:816: `GREP_FOLLOWS` refuses `-O` (BSD's follow-links flag) for every grep, so ugrep's harmless `-O EXT` (search by file extension) is refused too. This is overly strict, not a hole.
@@ -154,25 +147,6 @@ Raised 2026-11-22.
 
 `sdlc.py groups`, `lookup` and `next-entry`, and `factory.py stage`, `start` and `write-spec`, have been on the retirement list for three windows running. Several may run only from skills outside a change's sessions, which `surface` can't see. So check each against the skills and code that call it, and retire or fold in only those nothing needs. Leave `resolve` and `fresh`, which run only on a conflict.
 Theme: refactor
-Raised by the retrospective of 2026-11-22.
-
-## [2026-11-22-48] [idea] Prune the slow and drifted tests
-
-The suite takes 2,899 seconds serially (median test 0.2 s), and the gate's round median rose to 261.5 seconds. Candidates to merge, rewrite, move or delete:
-- Slow: the `test_train` tests at 28 to 35 seconds each, every one over 100× the median: `test_an_ejection_is_recorded_and_amended_in` (35 s), `test_train_run_stops_at_a_kept_change_and_resumes` (32.6 s), `test_train_run_ejects_a_gate_fault_and_lands_the_rest` (30.8 s), `test_failing_acceptance_checks_as_stacked_eject_only_that_change` (30.2 s), `test_a_train_run_killed_at_its_gate_resumes` (28.4 s), `test_unchanged_checks_run_as_stacked_without_a_stop` (28.2 s).
-- Drifted, where the code they load changed since:
-  - `tests/test_records_ledger.py` (last 199, 21 later changes);
-  - `tests/test_windows.py` (214, 14);
-  - `tests/test_retro_hosts.py` (208, 12);
-  - `tests/test_metrics.py` (216, 11);
-  - `tests/test_setup_lifecycle.py` and `tests/test_update.py` (213, 11);
-  - `tests/test_archive.py` (209, 10);
-  - `tests/test_readiness.py` and `tests/test_upstream.py` (214, 8);
-  - `tests/test_retro.py` (216, 7).
-
-Look at each again in one change, whose review decides.
-Theme: tests
-Priority: high
 Raised by the retrospective of 2026-11-22.
 
 ## [2026-12-07-6] [idea] Read why this window's escapes got through the review
@@ -330,3 +304,27 @@ Severity: high
 Paths: plugins/factory/scripts/evidence.py, plugins/factory/agents/builder.md, plugins/factory/agents/reviewer-behaviour.md
 Theme: factory
 Origin: host
+
+## [2026-12-08-20] [idea] Test that gate --land refuses an unvouched landing gate record
+
+No test drives `gate --land` into a landing gate record it didn't write (`factory.py`'s `_unvouched_refusal()` on `land_gate_path`); only the verdict's stop on one is pinned. Left for later in `.sdlc/work/310-gate-faster/notes.md`, in 310's commit.
+Theme: tests
+
+## [2026-12-08-21] [idea] Windows scans cover Popen calls too
+
+`test_windows.py`'s encoding and `shell=` scans read `subprocess.run` calls alone, never `Popen`; both `Popen` calls keep the rules today, but a new one wouldn't be checked. Left for later in `.sdlc/work/310-gate-faster/notes.md`, in 310's commit.
+Theme: tests
+
+## [2026-12-08-22] [idea] Weigh a git memo for each landing step
+
+The steps a train takes (`land`, `gate --land`, `land-verdicts`, `land --close`) still ask git the same questions within one call; 310's spec ruled a memo per step out of its scope ("no step of the landing opens one"). Weigh it, with 2026-12-08-23's fix first. Left for later in `.sdlc/work/310-gate-faster/notes.md`, in 310's commit.
+Theme: gate
+
+## [2026-12-08-23] [nit] landing.py's git writes bypass _git_call(), so they never empty an open memo
+
+The commit, `rebase --onto`, `reset --keep` and `rebase --continue` in `landing.py` run git directly; while only a plain reading and `load_config()` open a memo nothing reads stale, but a memo per landing step would. Call `factory._git_forget()` beside each, or route them through `_git_call()`.
+Theme: factory
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 310-gate-faster (correctness)
