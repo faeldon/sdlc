@@ -378,3 +378,19 @@ Paths: scripts/factory_records.py, docs/REFERENCE.md
 Left undone by 308-ready-wait-cleared, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:1630: `_land_readiness()` asks for `accept` only at `stage: test`. So `land --by person` on a change shipped with its commit refused would commit even with its checks unpassed. This change leaves that condition as it was, and `auto` is refused by the signal. I found this by reading the code and did not run the `--by person` case.
 See .sdlc/work/308-ready-wait-cleared/notes.md in its commit.
 Raised 2026-12-08.
+
+## [2026-12-08-12] [bug] The test helper `_git()` decodes git's output with the locale on Windows, so CI on main is red
+
+`tests/test_sdlc.py`'s `_git()` runs `subprocess.run(text=True)` with no `encoding="utf-8"`, so on
+Windows it decodes git's output with the locale's code page, against the repo's rule that every
+text-mode `subprocess.run` names `encoding="utf-8"`. `test_mark_spec_records_the_blob_of_spec_md`
+(portable) reads a spec holding "—" back through `git cat-file`, and on CI's Windows job the em
+dash's UTF-8 bytes decode as cp1252, so the comparison fails; it should read the bytes as written.
+`mark-spec` itself is right: the blob id matches. To see it: CI's Windows job on main, red since
+bddbcc16 (Close 307-retro-figure-gaps). Fix: `encoding="utf-8"`, `errors="replace"` in `_git()`;
+line 3256 also writes a spec without `newline="\n"`.
+
+Severity: high
+Paths: tests/test_sdlc.py
+Introduced by: 307-retro-figure-gaps
+Theme: tests
