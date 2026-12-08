@@ -162,20 +162,6 @@ whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 Theme: retro
 Raised 2026-12-07.
 
-## [2026-12-08-22] [idea] Weigh a git memo for each landing step
-
-The steps a train takes (`land`, `gate --land`, `land-verdicts`, `land --close`) still ask git the same questions within one call; 310's spec ruled a memo per step out of its scope ("no step of the landing opens one"). Weigh it, with 2026-12-08-23's fix first. Left for later in `.sdlc/work/310-gate-faster/notes.md`, in 310's commit.
-Theme: gate
-
-## [2026-12-08-23] [nit] landing.py's git writes bypass _git_call(), so they never empty an open memo
-
-The commit, `rebase --onto`, `reset --keep` and `rebase --continue` in `landing.py` run git directly; while only a plain reading and `load_config()` open a memo nothing reads stale, but a memo per landing step would. Call `factory._git_forget()` beside each, or route them through `_git_call()`.
-Theme: factory
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 310-gate-faster (correctness)
-
 ## [2026-12-08-31] [idea] A retried land-fix commit still adds the Fixed while landing paragraph
 
 Left undone by 311-kept-change-back-to-factory, carried forward when it landed: If `_say_fixed()` fails, or the process dies, after `_amend_record()` has amended the fix in, a rerun of `land-fix --commit` finds nothing changed and takes the already-made path, so the `Fixed while landing` paragraph is never added (the code and test reviewers' nit, round 1).
@@ -231,3 +217,13 @@ pre-existing: [correctness] templates/checks.md:4: "The landing reruns every one
 
 Severity: low
 Paths: templates/checks.md
+
+## [2026-12-08-38] [nit] the note says the 395 "before" figure is "a little above" what the steps started before this change, but with only the step memos removed (`load_config()`'s kept) the count is 225, not near 395; state 225 as the pre-change count here and in the `STEP_GIT_BOUND` comment in tests/test_train.py, beside the 395 the spec asks for
+
+Raised by the test review of 326-landing-step-memo, round 1: .sdlc/work/326-landing-step-memo/notes.md:12: the note says the 395 "before" figure is "a little above" what the steps started before this change, but with only the step memos removed (`load_config()`'s kept) the count is 225, not near 395; state 225 as the pre-change count here and in the `STEP_GIT_BOUND` comment in tests/test_train.py, beside the 395 the spec asks for
+
+Theme: docs
+Paths: .sdlc/work/326-landing-step-memo/notes.md
+Cost: S
+Value: med
+Raised by: 326-landing-step-memo (correctness)
