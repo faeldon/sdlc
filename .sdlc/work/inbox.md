@@ -313,3 +313,11 @@ Paths: plugins/factory/scripts/factory.py
 Cost: S
 Value: med
 Raised by: 314-docs-tell-the-truth (contract)
+
+## [2026-12-08-18] [bug] The evidence check rejects a cited "cd <path-to-clone> && cmd" that the session ran from its worktree
+
+The evidence check rejects a cited "cd <path-to-clone> && cmd" though the session ran cmd from its worktree. Agents write the placeholder because AGENTS.md forbids home paths, so a behaviour reviewer that works in a scratch host under /tmp and then cites its worktree commands this way fails its mend and its reask and goes to hand (313 round 3: every reviewer passed). Expected: a leading "cd <path-to-clone> &&", or the worktree's own path, matches the bare command run in the session's own checkout.
+
+Severity: high
+Paths: plugins/factory/scripts/evidence.py
+Theme: factory
