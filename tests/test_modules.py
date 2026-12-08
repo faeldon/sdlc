@@ -19,6 +19,9 @@ pytestmark = pytest.mark.portable
 ROOT = Path(__file__).resolve().parents[1]
 SDLC_PY = ROOT / "scripts" / "sdlc.py"
 CLOSING_PY = ROOT / "scripts" / "closing.py"
+UPDATES_PY = ROOT / "scripts" / "updates.py"
+CI_READING_PY = ROOT / "scripts" / "ci_reading.py"
+UPSTREAM_PY = ROOT / "scripts" / "upstream.py"
 FACTORY_PY = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
 LANDING_PY = ROOT / "plugins" / "factory" / "scripts" / "landing.py"
 RUN_STATE_PY = ROOT / "plugins" / "factory" / "scripts" / "run_state.py"
@@ -70,6 +73,54 @@ CLOSING_NAMES = {
     "_close_steps",
     "_run_close_steps",
 }
+
+# 312 R1: the update check. The readers of the plugin's installs, which `retro.py` and
+# `upstream.py` read too, stay in `sdlc.py` (`SHARED_UPDATE_NAMES`).
+UPDATES_NAMES = {
+    "cmd_update", "hook_line", "update_nudge", "update_line", "check_update", "read_update_cache",
+    "_update_cache_path", "installed_check", "update_report", "latest_release", "_stale",
+    "UPDATE_CACHE", "UPDATE_EVERY", "RELEASE_TAG_RE", "IN_PLACE_WHY",
+}  # fmt: skip
+SHARED_UPDATE_NAMES = {
+    "release_source", "in_place", "parse_installs", "plugin_installs", "most_specific",
+    "_scope_rank", "SCOPE_ORDER", "UPDATE_PLUGINS", "UPDATE_MARKETPLACE", "UPDATE_TIMEOUT",
+    "setup_nudge", "cli_update",
+}  # fmt: skip
+
+# 312 R2: the base branch's CI reading.
+CI_READING_NAMES = {
+    "base_ci", "ci_problem", "_ci_red_at", "_ci_cache_path", "_read_ci_cache", "_write_ci_cache",
+    "CI_CACHE", "CI_EVERY", "CI_FRESH", "CI_TIMEOUT", "CI_STATES", "CI_FAILED",
+}  # fmt: skip
+
+# 312 R3: upstream bugs; `cli_upstream` stays in `sdlc.py`.
+UPSTREAM_NAMES = {
+    "upstream_tracker", "_upstream_path", "upstream_info", "parse_upstream_input",
+    "host_specifics", "_layout", "_cut_path", "_cut_host", "_tool_version", "upstream_diagnostics",
+    "_fence", "upstream_body", "_upstream_record", "_write_upstream_record", "upstream_render",
+    "upstream_send",
+    "UPSTREAM_INPUT", "UPSTREAM_RECORD", "UPSTREAM_FIELDS", "UPSTREAM_MARKER", "UPSTREAM_TAIL",
+    "LEFT_OUT_NOTE", "UPSTREAM_COMMON", "UPSTREAM_GENERIC", "UPSTREAM_SHORT", "_URL_RE",
+    "_PATH_RE", "_SCP_RE", "_MENTION_RE", "_TRAILER_RE", "_SHA_RE", "_ISSUE_REF_RE", "_REMOTE_RE",
+    "_HELD",
+}  # fmt: skip
+
+# The modules bound to `sdlc.py`, each of whose `sdlc.<name>` calls counts as the script's own for
+# every other one's line.
+SDLC_BOUND = {
+    "retro": ROOT / "scripts" / "retro.py",
+    "board": ROOT / "scripts" / "board.py",
+    "closing": CLOSING_PY,
+    "updates": UPDATES_PY,
+    "ci_reading": CI_READING_PY,
+    "upstream": UPSTREAM_PY,
+}
+
+
+def _beside(name: str) -> list[Path]:
+    """The modules bound to `sdlc.py` but `name`."""
+    return [path for other, path in SDLC_BOUND.items() if other != name]
+
 
 # R2's named entries: land, land-check, train, resolve and land-verdicts, with the train's state.
 LANDING_NAMES = {
@@ -204,8 +255,23 @@ PAIRS = [
         "closing",
         "sdlc",
         CLOSING_NAMES,
-        [ROOT / "scripts" / "retro.py", ROOT / "scripts" / "board.py"],
+        _beside("closing"),
         id="closing",
+    ),
+    pytest.param(
+        SDLC_PY, UPDATES_PY, "updates", "sdlc", UPDATES_NAMES, _beside("updates"), id="updates"
+    ),
+    pytest.param(
+        SDLC_PY,
+        CI_READING_PY,
+        "ci_reading",
+        "sdlc",
+        CI_READING_NAMES,
+        _beside("ci_reading"),
+        id="ci_reading",
+    ),
+    pytest.param(
+        SDLC_PY, UPSTREAM_PY, "upstream", "sdlc", UPSTREAM_NAMES, _beside("upstream"), id="upstream"
     ),
     pytest.param(
         FACTORY_PY,
@@ -312,6 +378,9 @@ def _load(name: str, path: Path):
     "script, module, names",
     [
         pytest.param(SDLC_PY, CLOSING_PY, CLOSING_NAMES, id="closing"),
+        pytest.param(SDLC_PY, UPDATES_PY, UPDATES_NAMES, id="updates"),
+        pytest.param(SDLC_PY, CI_READING_PY, CI_READING_NAMES, id="ci_reading"),
+        pytest.param(SDLC_PY, UPSTREAM_PY, UPSTREAM_NAMES, id="upstream"),
         pytest.param(FACTORY_PY, LANDING_PY, LANDING_NAMES, id="landing"),
         pytest.param(FACTORY_PY, RUN_STATE_PY, RUN_STATE_NAMES, id="run_state"),
         pytest.param(FACTORY_PY, AUTOPILOT_PY, AUTOPILOT_NAMES, id="autopilot"),
@@ -332,6 +401,85 @@ def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: s
 def test_close_push_and_the_lock_live_in_closing() -> None:
     """R1, by its own name."""
     test_the_named_code_lives_in_its_module(SDLC_PY, CLOSING_PY, CLOSING_NAMES)
+
+
+def test_the_update_check_lives_in_updates() -> None:
+    """312 R1: the update check is `updates.py`'s, and the readers other modules share stay in
+    `sdlc.py`, none of them taken by the module."""
+    test_the_named_code_lives_in_its_module(SDLC_PY, UPDATES_PY, UPDATES_NAMES)
+    left = SHARED_UPDATE_NAMES - _defined(_tree(SDLC_PY))
+    assert not left, f"sdlc.py no longer defines {sorted(left)}"
+    taken = SHARED_UPDATE_NAMES & _defined(_tree(UPDATES_PY))
+    assert not taken, f"updates.py took {sorted(taken)}"
+
+
+def test_the_default_branch_is_still_a_common_name(tmp_path: Path) -> None:
+    """312 R4: `UPSTREAM_COMMON` can't read `DEFAULT_TRUNK` while `upstream.py` loads, so
+    `host_specifics()` joins it when it runs: a repo on `main` never has `main` cut."""
+    import subprocess
+
+    repo = tmp_path / "host"
+    repo.mkdir()
+    for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    sdlc = _load("sdlc_common_branch_test", SDLC_PY)
+    assert sdlc.DEFAULT_TRUNK not in sdlc.upstream.UPSTREAM_COMMON
+    names = sdlc.upstream.host_specifics(repo)["names"]
+    assert sdlc.DEFAULT_TRUNK not in names, names
+
+
+def _module_doc(path: Path) -> str:
+    """The module's docstring, its whitespace folded."""
+    return " ".join((ast.get_docstring(_tree(path)) or "").split())
+
+
+def _binding_said(doc: str) -> list[str]:
+    """What a bound module's docstring must say of its line and its binding."""
+    return [rule for rule in ("tests/test_modules.py", "live view") if rule not in doc]
+
+
+def test_the_updates_docstring_holds_the_rules() -> None:
+    """312 R11: `updates.py`'s docstring is the update check's contract."""
+    doc = _module_doc(UPDATES_PY)
+    rules = ("sdlc-update.json", "UPDATE_EVERY", "git ls-remote", "claude plugin list",
+             "hooks/hooks.json", "exit 0", "in place")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"updates.py's docstring lacks {missing}"
+
+
+def test_the_ci_reading_docstring_holds_the_rules() -> None:
+    """312 R11: `ci_reading.py`'s docstring is the CI reading's contract."""
+    doc = _module_doc(CI_READING_PY)
+    rules = ("sdlc-ci.json", "ci()", "unknown", "never red", "CI_EVERY", "CI_FRESH")
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"ci_reading.py's docstring lacks {missing}"
+
+
+def test_the_upstream_docstring_holds_the_rules() -> None:
+    """312 R11: `upstream.py`'s docstring is upstream bugs' contract."""
+    doc = _module_doc(UPSTREAM_PY)
+    rules = ("sdlc-upstream-input.md", "sdlc-upstream.json", "sdlc:host-bug:", "allowlist",
+             "--render", "--send", "recorded_issues()")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"upstream.py's docstring lacks {missing}"
+
+
+def test_the_docs_point_to_the_new_modules() -> None:
+    """312 R12: AGENTS.md's *Modules loaded by path* names the three modules, and AGENTS.md
+    names none of their functions but those `sdlc.py` calls into; CONTRIBUTING.md's Layout has a
+    row for each."""
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    para = agents[agents.index("**Modules loaded by path.**") :]
+    para = para[: para.index("\n\n")]
+    script = _tree(SDLC_PY)
+    layout = (ROOT / "docs" / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    for modvar, path in (("updates", UPDATES_PY), ("ci_reading", CI_READING_PY),
+                         ("upstream", UPSTREAM_PY)):  # fmt: skip
+        assert path.name in para, f"*Modules loaded by path* doesn't name {path.name}"
+        assert f"| `scripts/{path.name}` |" in layout, f"CONTRIBUTING.md has no row for {path.name}"
+        functions = set(_functions(_tree(path))) - _reached(script, modvar)
+        named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", agents))
+        assert not named, f"AGENTS.md names {named}: leave them to {path.name}'s docstring"
 
 
 def test_close_is_a_sequence_of_named_steps() -> None:
@@ -558,6 +706,9 @@ def test_the_modules_are_bound_live() -> None:
     a test's stand-in on the script reaches the moved code."""
     sdlc = _load("sdlc_modules_test", SDLC_PY)
     assert sdlc.closing.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.updates.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.ci_reading.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.upstream.sdlc.__dict__ is vars(sdlc)
     factory = _load("factory_modules_test", FACTORY_PY)
     assert factory.landing.factory.__dict__ is vars(factory)
     assert factory.run_state.factory.__dict__ is vars(factory)
@@ -585,6 +736,9 @@ def _at_load(tree: ast.Module):
     "module, binding",
     [
         pytest.param(CLOSING_PY, "sdlc", id="closing"),
+        pytest.param(UPDATES_PY, "sdlc", id="updates"),
+        pytest.param(CI_READING_PY, "sdlc", id="ci_reading"),
+        pytest.param(UPSTREAM_PY, "sdlc", id="upstream"),
         pytest.param(LANDING_PY, "factory", id="landing"),
         pytest.param(RUN_STATE_PY, "factory", id="run_state"),
         pytest.param(AUTOPILOT_PY, "factory", id="autopilot"),

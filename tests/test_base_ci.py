@@ -148,7 +148,7 @@ def test_a_hanging_gh_is_unknown(tmp_path, gh, monkeypatch) -> None:
 def test_core_reads_failures_by_the_trackers_words() -> None:
     """`CI_FAILED` in core names a red run as the GitHub tracker's `CI_RED` does: two copies, one
     meaning, since core never imports a tracker."""
-    assert set(sdlc.CI_FAILED) == set(github.CI_RED)
+    assert set(sdlc.ci_reading.CI_FAILED) == set(github.CI_RED)
 
 
 # ---------------------------------------------------------------- core's reading (R2, R3, R6)
@@ -171,17 +171,17 @@ def test_base_ci_never_calls_the_tracker_without_a_source(
 ) -> None:
     root = _repo(tmp_path, config, tracking, remote)
     _runs(_run(_git(root, "rev-parse", "HEAD"), conclusion="failure"))
-    got = sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)
+    got = sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)
     assert got["state"] == "unknown" and why in got["why"], got
     assert _run_calls(gh) == [], "nothing is called"
-    assert not (root / ".git" / sdlc.CI_CACHE).exists(), "nothing read, nothing cached"
+    assert not (root / ".git" / sdlc.ci_reading.CI_CACHE).exists(), "nothing read, nothing cached"
 
 
 def test_base_ci_without_a_base_branch_is_unknown(tmp_path, gh) -> None:
     root = _repo(tmp_path)
     cfg = _cfg(root)
     cfg["git"]["base"] = None
-    got = sdlc.base_ci(root, cfg, sdlc.CI_EVERY)
+    got = sdlc.ci_reading.base_ci(root, cfg, sdlc.ci_reading.CI_EVERY)
     assert got["state"] == "unknown" and "git.base" in got["why"]
     assert _run_calls(gh) == []
 
@@ -190,37 +190,39 @@ def test_base_ci_reuses_the_cache_for_the_same_tip(tmp_path, gh) -> None:
     root = _repo(tmp_path)
     sha = _tip(root)
     _runs(_run(sha, "check", conclusion="failure"), _run(sha, "docs"))
-    first = sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)
+    first = sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)
     assert (first["state"], first["branch"], first["sha"]) == ("red", "main", sha)
     assert first["failed"] == ["check"]
     assert first["url"] == "https://github.com/o/r/actions/runs/check"
     assert set(first) == {"state", "branch", "sha", "runs", "failed", "url", "why"}
-    cache = root / ".git" / sdlc.CI_CACHE
+    cache = root / ".git" / sdlc.ci_reading.CI_CACHE
     saved = json.loads(cache.read_text(encoding="utf-8"))
     assert (saved["branch"], saved["sha"], saved["reading"]["state"]) == ("main", sha, "red")
-    assert sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY) == first
+    assert sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY) == first
     assert len(_run_calls(gh)) == 1, "a second read inside max_age calls nothing"
     _git(root, "commit", "-q", "--allow-empty", "-m", "fix")
     _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     _runs(_run(_tip(root)))
-    moved = sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)
+    moved = sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)
     assert (moved["state"], moved["sha"]) == ("green", _tip(root))
     assert len(_run_calls(gh)) == 2, "a moved tip is read again"
 
 
-@pytest.mark.parametrize("age", [timedelta(seconds=sdlc.CI_EVERY + 1), timedelta(hours=-1)])
+@pytest.mark.parametrize(
+    "age", [timedelta(seconds=sdlc.ci_reading.CI_EVERY + 1), timedelta(hours=-1)]
+)
 def test_an_old_or_future_cache_is_read_again(tmp_path, gh, age) -> None:
     root = _repo(tmp_path)
     _runs(_run(_tip(root)))
-    sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)
-    cache = root / ".git" / sdlc.CI_CACHE
+    sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)
+    cache = root / ".git" / sdlc.ci_reading.CI_CACHE
     saved = json.loads(cache.read_text(encoding="utf-8"))
     saved["checked"] = (datetime.now(UTC) - age).isoformat()
     cache.write_text(json.dumps(saved), encoding="utf-8")
-    sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)
+    sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)
     assert len(_run_calls(gh)) == 2
     cache.write_text("{not json", encoding="utf-8")
-    assert sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)["state"] == "green"
+    assert sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)["state"] == "green"
     assert len(_run_calls(gh)) == 3, "a cache that won't read is read again"
 
 
@@ -232,9 +234,9 @@ def test_a_raising_tracker_reads_as_unknown(tmp_path, gh, monkeypatch, capsys) -
 
     mod = sdlc._tracker_module("github")
     monkeypatch.setattr(mod.Tracker, "ci", boom)
-    got = sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)
+    got = sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)
     assert got["state"] == "unknown" and "RuntimeError: the tracker broke" in got["why"]
-    assert not (root / ".git" / sdlc.CI_CACHE).exists(), "nothing is cached for it"
+    assert not (root / ".git" / sdlc.ci_reading.CI_CACHE).exists(), "nothing is cached for it"
     assert sdlc.cli_status(root, root, argparse.Namespace(all=False)) == 0
     assert "Traceback" not in capsys.readouterr().err
 
@@ -246,8 +248,8 @@ def test_the_tracker_is_given_ci_timeout(tmp_path, gh, monkeypatch) -> None:
     monkeypatch.setattr(
         mod.Tracker, "ci", lambda self, b, s, t: seen.append(t) or {"state": "green", "runs": []}
     )
-    sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)
-    assert seen == [sdlc.CI_TIMEOUT]
+    sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)
+    assert seen == [sdlc.ci_reading.CI_TIMEOUT]
 
 
 # ---------------------------------------------------------------- status (R4, R5)
@@ -292,9 +294,9 @@ def test_vet_strict_never_sees_ci(tmp_path, gh, capsys) -> None:
 def test_status_with_a_fresh_cache_calls_nothing(tmp_path, gh, capsys) -> None:
     root = _repo(tmp_path)
     _runs(_run(_tip(root), conclusion="failure"))
-    cache = root / ".git" / sdlc.CI_CACHE
+    cache = root / ".git" / sdlc.ci_reading.CI_CACHE
     reading = {"state": "green", "runs": [], "why": None}
-    checked = (datetime.now(UTC) - timedelta(seconds=sdlc.CI_EVERY - 30)).isoformat()
+    checked = (datetime.now(UTC) - timedelta(seconds=sdlc.ci_reading.CI_EVERY - 30)).isoformat()
     cache.write_text(
         json.dumps({"branch": "main", "sha": _tip(root), "checked": checked, "reading": reading}),
         encoding="utf-8",
@@ -360,10 +362,10 @@ def test_base_ci_outside_a_repo_is_unknown_and_writes_nothing(tmp_path, gh, monk
     plain = tmp_path / "plain"
     plain.mkdir()
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
-    got = sdlc.base_ci(plain, cfg, sdlc.CI_EVERY)
+    got = sdlc.ci_reading.base_ci(plain, cfg, sdlc.ci_reading.CI_EVERY)
     assert got["state"] == "unknown", got
     assert list(plain.iterdir()) == []
-    sdlc._write_ci_cache(plain, "main", "0" * 40, {"state": "green"})
+    sdlc.ci_reading._write_ci_cache(plain, "main", "0" * 40, {"state": "green"})
     assert list(plain.iterdir()) == []
     assert _run_calls(gh) == []
 
@@ -381,8 +383,10 @@ def test_the_cache_is_moved_into_place_whole(tmp_path, gh, monkeypatch) -> None:
         return real(src, dst)
 
     monkeypatch.setattr(sdlc.os, "replace", recording)
-    assert sdlc.base_ci(root, _cfg(root), sdlc.CI_EVERY)["state"] == "green"
-    cache = root / ".git" / sdlc.CI_CACHE
-    assert (f"{sdlc.CI_CACHE}.{os.getpid()}.tmp", sdlc.CI_CACHE) in moves, moves
+    assert sdlc.ci_reading.base_ci(root, _cfg(root), sdlc.ci_reading.CI_EVERY)["state"] == "green"
+    cache = root / ".git" / sdlc.ci_reading.CI_CACHE
+    assert (f"{sdlc.ci_reading.CI_CACHE}.{os.getpid()}.tmp", sdlc.ci_reading.CI_CACHE) in moves, (
+        moves
+    )
     assert list(cache.parent.glob("*.tmp")) == []
     assert b"\r\n" not in cache.read_bytes()

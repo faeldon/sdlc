@@ -162,7 +162,7 @@ def _network(argvs: list) -> list:
 
 
 def _hook(host: Path, capsys) -> str:
-    assert sdlc.cmd_update(host, sdlc.main_root(host), "hook") == 0
+    assert sdlc.updates.cmd_update(host, sdlc.main_root(host), "hook") == 0
     return capsys.readouterr().out
 
 
@@ -208,7 +208,7 @@ def test_the_line_says_the_session_runs_an_older_copy(tmp_path: Path) -> None:
     """R3, the first form, character for character."""
     repo = tmp_path / "host"
     repo.mkdir()
-    assert sdlc.update_line("1.10.0", _data(repo, tmp_path)) == LINE
+    assert sdlc.updates.update_line("1.10.0", _data(repo, tmp_path)) == LINE
 
 
 @pytest.mark.portable
@@ -216,7 +216,7 @@ def test_the_line_names_each_stale_install_when_the_session_is_current(tmp_path:
     """R3, the second form: the running copy is current, the installs here aren't."""
     repo = tmp_path / "host"
     repo.mkdir()
-    assert sdlc.update_line("1.11.0", _data(repo, tmp_path)) == (
+    assert sdlc.updates.update_line("1.11.0", _data(repo, tmp_path)) == (
         "sdlc 1.11.0 is out (sdlc 1.10.0 at user scope, sdlc 1.10.0 at project scope, "
         "sdlc-factory 1.10.0 at project scope): /sdlc:update"
     )
@@ -228,13 +228,16 @@ def test_the_line_is_silent_when_it_can_t_tell(tmp_path: Path) -> None:
     from a folder: no line."""
     repo = tmp_path / "host"
     repo.mkdir()
-    assert sdlc.update_line("1.10.0", _data(repo, tmp_path, latest=None)) is None
-    assert sdlc.update_line("1.10.0", _data(repo, tmp_path, installs_reason="no claude")) is None
-    assert sdlc.update_line("1.10.0", _data(repo, tmp_path, latest="1.10.0")) is None
-    assert sdlc.update_line("1.12.0", _data(repo, tmp_path, latest="1.9.0")) is None
+    assert sdlc.updates.update_line("1.10.0", _data(repo, tmp_path, latest=None)) is None
+    assert (
+        sdlc.updates.update_line("1.10.0", _data(repo, tmp_path, installs_reason="no claude"))
+        is None
+    )
+    assert sdlc.updates.update_line("1.10.0", _data(repo, tmp_path, latest="1.10.0")) is None
+    assert sdlc.updates.update_line("1.12.0", _data(repo, tmp_path, latest="1.9.0")) is None
     local = [{"plugin": "sdlc", "scope": "local", "version": "1.0.0", "project": None,
               "local_source": True, "applies": True}]  # fmt: skip
-    assert sdlc.update_line("1.0.0", {"latest": "1.11.0", "installs": local}) is None
+    assert sdlc.updates.update_line("1.0.0", {"latest": "1.11.0", "installs": local}) is None
 
 
 @pytest.mark.portable
@@ -250,11 +253,11 @@ def test_installed_says_restart_first_over_a_newer_project_install(
             "local_source": False, "applies": True}  # fmt: skip
     project = user | {"scope": "project", "version": "1.11.0"}
     monkeypatch.setattr(sdlc, "plugin_installs", lambda home: ([user, project], None))
-    found = sdlc.installed_check(repo)
+    found = sdlc.updates.installed_check(repo)
     assert found["restart_first"] is True
     assert (found["installed"], found["scope"], found["running"]) == ("1.11.0", "project", "1.10.0")
     monkeypatch.setattr(sdlc, "plugin_installs", lambda home: ([user], None))
-    assert sdlc.installed_check(repo)["restart_first"] is False
+    assert sdlc.updates.installed_check(repo)["restart_first"] is False
 
 
 @pytest.mark.portable
@@ -265,7 +268,7 @@ def test_installed_is_null_without_claude(tmp_path: Path, monkeypatch) -> None:
     _manifest(tmp_path / "plugin", "1.10.0", "x")
     monkeypatch.setattr(sdlc, "PLUGIN_DIR", tmp_path / "plugin")
     monkeypatch.setattr(sdlc.shutil, "which", lambda name: None)
-    found = sdlc.installed_check(repo)
+    found = sdlc.updates.installed_check(repo)
     assert found["restart_first"] is None and found["reason"] == "no claude on PATH"
 
 
@@ -303,7 +306,7 @@ def test_a_stale_cache_is_checked_again(
 ) -> None:
     """R4: a day old, the cache is checked again."""
     _hook(host, capsys)
-    path = sdlc._update_cache_path(host)
+    path = sdlc.updates._update_cache_path(host)
     data = json.loads(path.read_text(encoding="utf-8"))
     data["checked"] = (datetime.now(UTC) - timedelta(hours=25)).isoformat()
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -319,7 +322,7 @@ def test_a_failed_check_is_cached_as_null(
     the next session."""
     _manifest(plugin, "1.10.0", str(tmp_path / "nowhere.git"))
     assert _hook(host, capsys) == ""
-    data = json.loads(sdlc._update_cache_path(host).read_text(encoding="utf-8"))
+    data = json.loads(sdlc.updates._update_cache_path(host).read_text(encoding="utf-8"))
     assert data["latest"] is None and data["reason"].startswith("git ls-remote exited")
     argvs.clear()
     assert _hook(host, capsys) == ""
@@ -334,7 +337,7 @@ def test_hook_is_silent_when_it_can_t_tell(
     with monkeypatch.context() as m:
         m.setattr(sdlc.shutil, "which", lambda name: None)
         assert _hook(host, capsys) == ""
-    sdlc._update_cache_path(host).unlink()
+    sdlc.updates._update_cache_path(host).unlink()
     with monkeypatch.context() as m:
         _manifest(plugin, "1.10.0", str(tmp_path / "nowhere.git"))
         assert _hook(host, capsys) == ""
@@ -347,7 +350,7 @@ def test_hook_is_silent_when_it_can_t_tell(
     def broken(*a, **kw):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(sdlc, "check_update", broken)
+    monkeypatch.setattr(sdlc.updates, "check_update", broken)
     assert _hook(host, capsys) == ""
 
 
@@ -360,8 +363,8 @@ def test_in_place_is_never_told(
     (plugin / ".git").mkdir()
     argvs.clear()
     assert _hook(host, capsys) == ""
-    assert sdlc.update_nudge(host) is None
-    assert sdlc.cmd_update(host, host, None) == 0
+    assert sdlc.updates.update_nudge(host) is None
+    assert sdlc.updates.cmd_update(host, host, None) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["in_place"] is True and report["steps"] == []
     assert _network(argvs) == []
@@ -386,7 +389,7 @@ def test_steps_in_order(tmp_path: Path, host: Path, plugin: Path, claude: dict, 
     """R8: the marketplace, each stale install here (sdlc first, user before project), the
     restart, setup, the commit; another repo's install in `elsewhere`, never in a step, and this
     repo's worktrees in neither."""
-    assert sdlc.cmd_update(host, host, None) == 0
+    assert sdlc.updates.cmd_update(host, host, None) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["steps"] == STEPS
     assert report["running"] == "1.10.0" and report["latest"] == "1.11.0"
@@ -409,7 +412,7 @@ def test_no_steps_when_everything_is_current(
         row["version"] = "1.11.0"
     claude["rows"].write_text(json.dumps(rows), encoding="utf-8")
     _manifest(plugin, "1.11.0", str(plugin.parent / "releases.git"))
-    sdlc.cmd_update(host, host, None)
+    sdlc.updates.cmd_update(host, host, None)
     report = json.loads(capsys.readouterr().out)
     assert report["steps"] == [] and report["elsewhere"] == []
 
@@ -420,7 +423,7 @@ def test_update_refreshes_the_day_s_cache(
     """R8: with no flag it checks now, ignoring the day's cache, and writes it."""
     _hook(host, capsys)
     argvs.clear()
-    sdlc.cmd_update(host, host, None)
+    sdlc.updates.cmd_update(host, host, None)
     capsys.readouterr()
     assert len(_network(argvs)) == 2
 
@@ -429,11 +432,11 @@ def test_installed_runs_no_network_and_writes_no_cache(
     host: Path, plugin: Path, claude: dict, argvs: list, capsys
 ) -> None:
     """R9: `claude plugin list` only."""
-    assert sdlc.cmd_update(host, host, "installed") == 0
+    assert sdlc.updates.cmd_update(host, host, "installed") == 0
     found = json.loads(capsys.readouterr().out)
     assert found["restart_first"] is False and found["installed"] == "1.10.0"
     assert [a for a in argvs if "ls-remote" in a] == []
-    assert not sdlc._update_cache_path(host).exists()
+    assert not sdlc.updates._update_cache_path(host).exists()
 
 
 def test_status_reads_the_cache_alone(
@@ -446,15 +449,15 @@ def test_status_reads_the_cache_alone(
     assert sdlc.cli_status(host, host, argparse.Namespace(all=False)) == 0
     assert f"■ Update: {LINE}" in capsys.readouterr().out
     assert _network(argvs) == []
-    path = sdlc._update_cache_path(host)
+    path = sdlc.updates._update_cache_path(host)
     data = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps(data | {"latest": None}), encoding="utf-8")
-    assert sdlc.update_nudge(host) is None
+    assert sdlc.updates.update_nudge(host) is None
     old = (datetime.now(UTC) - timedelta(days=2)).isoformat()
     path.write_text(json.dumps(data | {"checked": old}), encoding="utf-8")
-    assert sdlc.update_nudge(host) is None
+    assert sdlc.updates.update_nudge(host) is None
     path.unlink()
-    assert sdlc.update_nudge(host) is None
+    assert sdlc.updates.update_nudge(host) is None
 
 
 # ---------------------------------------------------------------- setup's line (213)
@@ -484,7 +487,7 @@ def _no_release(host: Path) -> None:
         "installs": [],
         "installs_reason": None,
     }
-    sdlc._update_cache_path(host).write_text(json.dumps(data), encoding="utf-8")
+    sdlc.updates._update_cache_path(host).write_text(json.dumps(data), encoding="utf-8")
 
 
 SETUP_LINE = "sdlc setup: set up with 1.9.0, the plugin is 1.10.0  /sdlc:setup"

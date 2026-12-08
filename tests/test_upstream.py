@@ -76,7 +76,7 @@ def _repo(tmp_path: Path, name: str = "repo") -> Path:
 
 def _input(root: Path, **sections: str) -> Path:
     """The scratch file the skill writes, each keyword a `## ` section (underscores as spaces)."""
-    path = sdlc._ledger_dir(root) / sdlc.UPSTREAM_INPUT
+    path = sdlc._ledger_dir(root) / sdlc.upstream.UPSTREAM_INPUT
     text = "".join(f"## {k.replace('_', ' ')}\n\n{v}\n\n" for k, v in sections.items())
     path.write_text(text, encoding="utf-8", newline="\n")
     return path
@@ -119,15 +119,15 @@ def test_upstream_repo_comes_from_the_manifest(tmp_path: Path, plugin: Path, mon
     _logged_in(monkeypatch)
     root = _repo(tmp_path)
     _git(root, "remote", "add", "origin", "https://github.com/hostowner/hostrepo.git")
-    info = sdlc.upstream_info(root)
+    info = sdlc.upstream.upstream_info(root)
     assert info["repo"] == "someone/upstream" and info["available"], info
     assert info["new_issue_url"] == "https://github.com/someone/upstream/issues/new"
     assert info["login"] == "me" and info["own_repo"] is False
     _manifest(plugin, "https://github.com/afork/sdlc.git")
-    assert sdlc.upstream_info(root)["repo"] == "afork/sdlc"
+    assert sdlc.upstream.upstream_info(root)["repo"] == "afork/sdlc"
     for bad in ("https://gitlab.com/someone/upstream", None, "https://github.com/someone"):
         _manifest(plugin, bad)
-        info = sdlc.upstream_info(root)
+        info = sdlc.upstream.upstream_info(root)
         assert info["available"] is False and info["repo"] is None, bad
         assert "repository" in info["why"], bad
 
@@ -142,7 +142,7 @@ def test_upstream_is_unavailable_in_the_plugins_own_repo(tmp_path: Path, gh) -> 
     (root / ".claude-plugin" / "plugin.json").write_text('{"name": "sdlc"}', encoding="utf-8")
     (root / "scripts").mkdir()
     (root / "scripts" / "sdlc.py").write_text("", encoding="utf-8")
-    info = sdlc.upstream_info(root)
+    info = sdlc.upstream.upstream_info(root)
     assert info["own_repo"] is True and info["available"] is False
     assert "own repo" in info["why"]
 
@@ -154,10 +154,10 @@ def test_upstream_without_gh_files_nothing(tmp_path: Path, monkeypatch, gh, caps
     root = _repo(tmp_path)
     _input(root, **BUG)
     _hide(monkeypatch, "claude", "uv", "gh")
-    info = sdlc.upstream_info(root)
+    info = sdlc.upstream.upstream_info(root)
     assert info["available"] is False and info["why"] == "gh isn't installed"
-    key = sdlc.upstream_render(root)["key"]
-    out, code = sdlc.upstream_send(root, key)
+    key = sdlc.upstream.upstream_render(root)["key"]
+    out, code = sdlc.upstream.upstream_send(root, key)
     assert code == 0 and out["filed"] is None and out["why"] == "gh isn't installed"
     assert out["new_issue_url"] == "https://github.com/someone/upstream/issues/new"
     assert gh()["calls"] == []
@@ -170,9 +170,9 @@ def test_upstream_without_a_login_files_nothing(tmp_path: Path, monkeypatch, gh)
     root = _repo(tmp_path)
     _input(root, **BUG)
     monkeypatch.setenv("FAKE_GH_NOAUTH", "1")
-    info = sdlc.upstream_info(root)
+    info = sdlc.upstream.upstream_info(root)
     assert info["available"] is False and info["why"] == "run `gh auth login`"
-    out, code = sdlc.upstream_send(root, sdlc.upstream_render(root)["key"])
+    out, code = sdlc.upstream.upstream_send(root, sdlc.upstream.upstream_render(root)["key"])
     assert code == 0 and out["filed"] is None
     assert not [c for c in gh()["calls"] if c[:2] == ["issue", "create"]]
 
@@ -231,7 +231,7 @@ def test_upstream_body_holds_only_the_allowlist(tmp_path: Path, gh) -> None:
         Output=every + "\n" + every,
         Files="zqfilecontent",
     )
-    shown = sdlc.upstream_render(root)
+    shown = sdlc.upstream.upstream_render(root)
     text = (shown["title"] + "\n" + shown["body"]).casefold()
     assert [s for s in (*SENTINELS, sha[:7], "#12") if s.casefold() in text] == []
     assert shown["left_out"] == ["Files"]
@@ -254,7 +254,7 @@ def test_upstream_diagnostics_name_keys_never_values(tmp_path: Path, monkeypatch
         '[made]\nup = "madevalue"\n',
         encoding="utf-8",
     )
-    lines = sdlc.upstream_diagnostics(root)
+    lines = sdlc.upstream.upstream_diagnostics(root)
     text = "\n".join(lines)
     assert "Claude Code: unknown" in text and "uv: unknown" in text
     assert "sdlc-factory: unknown" in text
@@ -276,13 +276,13 @@ def test_upstream_diagnostics_name_keys_never_values(tmp_path: Path, monkeypatch
     _tool(bin_dir, "uv", "print('uv 0.9.9 (abc 2026-01-01)')")
     monkeypatch.setattr(shutil, "which", REAL_WHICH)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    text = "\n".join(sdlc.upstream_diagnostics(root))
+    text = "\n".join(sdlc.upstream.upstream_diagnostics(root))
     assert "- sdlc: 9.9.9 (user scope)" in text
     assert "- sdlc-factory: 9.9.8 (project scope)" in text
     assert "Claude Code: 2.1.3" in text and "uv: 0.9.9" in text
     rows.pop()
     _tool(bin_dir, "claude", f"print({json.dumps(json.dumps(rows))})")
-    assert "- sdlc-factory: not installed" in sdlc.upstream_diagnostics(root)
+    assert "- sdlc-factory: not installed" in sdlc.upstream.upstream_diagnostics(root)
 
 
 # R6. Host specifics are cut, and text that stays unsafe is left out.
@@ -293,8 +293,8 @@ def test_upstream_cut_places_paths_by_where_they_are(tmp_path: Path, plugin: Pat
     root = _repo(tmp_path)
     (plugin / "scripts").mkdir()
     (plugin / "scripts" / "sdlc.py").write_text("", encoding="utf-8")
-    specifics = sdlc.host_specifics(root)
-    cut = lambda t: sdlc._cut_host(t, specifics)[0]  # noqa: E731
+    specifics = sdlc.upstream.host_specifics(root)
+    cut = lambda t: sdlc.upstream._cut_host(t, specifics)[0]  # noqa: E731
     assert cut(f"{plugin.as_posix()}/scripts/sdlc.py") == "${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py"
     assert cut(f"{root.as_posix()}/.sdlc/work/031-keep-drafts/intent.md") == (
         "<repo>/.sdlc/work/<change>/intent.md"
@@ -320,13 +320,13 @@ def test_upstream_cut_leaves_out_what_it_cannot_make_safe(tmp_path: Path) -> Non
         What_happens="the keepdraftsx branch is refused",
         Output="\n".join(f"line {n}" for n in range(1, 61)),
     )
-    shown = sdlc.upstream_render(root)
+    shown = sdlc.upstream.upstream_render(root)
     assert "keepdrafts" not in shown["body"]
     assert "*Left out: it named the host.*" in shown["body"]
     assert "What happens: it named the host" in shown["left_out"]
     assert "line 21\n" in shown["body"] and "line 20\n" not in shown["body"]
     assert "Kept the last 40 lines of 60" in shown["body"]
-    title_cut = sdlc._cut_host("the keepdrafts branch", sdlc.host_specifics(root))
+    title_cut = sdlc.upstream._cut_host("the keepdrafts branch", sdlc.upstream.host_specifics(root))
     assert title_cut == ("the <branch> branch", True)
 
 
@@ -336,12 +336,12 @@ def test_upstream_cut_leaves_out_what_it_cannot_make_safe(tmp_path: Path) -> Non
 def test_upstream_send_refuses_a_body_not_previewed(tmp_path: Path, gh) -> None:
     root = _repo(tmp_path)
     _input(root, **BUG)
-    old = sdlc.upstream_render(root)["key"]
+    old = sdlc.upstream.upstream_render(root)["key"]
     _input(root, **{**BUG, "What_happens": "something else"})
-    out, code = sdlc.upstream_send(root, old)
+    out, code = sdlc.upstream.upstream_send(root, old)
     assert code == 1 and out["refusals"]
     assert not [c for c in gh()["calls"] if c[:2] == ["issue", "create"]]
-    shown = sdlc.upstream_render(root)
+    shown = sdlc.upstream.upstream_render(root)
     assert shown["key"] != old and shown["body"].startswith(
         f"<!-- sdlc:host-bug:{shown['key']} -->"
     )
@@ -352,7 +352,7 @@ def test_upstream_send_refuses_a_body_not_previewed(tmp_path: Path, gh) -> None:
 
 def test_github_file_issue_names_the_repo_and_sets_nothing_else(tmp_path: Path, gh) -> None:
     root = _repo(tmp_path)
-    number, url, why = sdlc.upstream_tracker(root).file_issue("someone/upstream", "t", "b")
+    number, url, why = sdlc.upstream.upstream_tracker(root).file_issue("someone/upstream", "t", "b")
     assert why is None and number == 1 and url.endswith("/issues/1")
     (create,) = [c for c in gh()["calls"] if c[:2] == ["issue", "create"]]
     assert create == [
@@ -367,14 +367,14 @@ def test_github_file_issue_names_the_repo_and_sets_nothing_else(tmp_path: Path, 
 def test_upstream_send_never_files_twice(tmp_path: Path, gh) -> None:
     root = _repo(tmp_path)
     path = _input(root, **BUG)
-    shown = sdlc.upstream_render(root)
-    out, code = sdlc.upstream_send(root, shown["key"])
+    shown = sdlc.upstream.upstream_render(root)
+    out, code = sdlc.upstream.upstream_send(root, shown["key"])
     assert code == 0 and out["filed"] == 1 and out["already"] is False
     assert not path.exists()
     _input(root, **BUG)
-    again = sdlc.upstream_render(root)
+    again = sdlc.upstream.upstream_render(root)
     assert again["key"] == shown["key"] and again["already"]["number"] == 1
-    out, code = sdlc.upstream_send(root, shown["key"])
+    out, code = sdlc.upstream.upstream_send(root, shown["key"])
     assert code == 0 and out["filed"] == 1 and out["already"] is True
     assert len([c for c in gh()["calls"] if c[:2] == ["issue", "create"]]) == 1
     record = json.loads((sdlc._ledger_dir(root) / "sdlc-upstream.json").read_text("utf-8"))
@@ -385,15 +385,17 @@ def test_upstream_send_never_files_twice(tmp_path: Path, gh) -> None:
 def test_upstream_send_after_a_stopped_send_finds_the_issue_first(tmp_path: Path, gh) -> None:
     root = _repo(tmp_path)
     _input(root, **BUG)
-    shown = sdlc.upstream_render(root)
+    shown = sdlc.upstream.upstream_render(root)
     # A send that died after GitHub made the issue: the record says `sending`, the issue is there.
     record = sdlc._ledger_dir(root) / "sdlc-upstream.json"
     record.write_text(
         json.dumps({shown["key"]: {"repo": "someone/upstream", "state": "sending"}}),
         encoding="utf-8",
     )
-    sdlc.upstream_tracker(root).file_issue("someone/upstream", shown["title"], shown["body"])
-    out, code = sdlc.upstream_send(root, shown["key"])
+    sdlc.upstream.upstream_tracker(root).file_issue(
+        "someone/upstream", shown["title"], shown["body"]
+    )
+    out, code = sdlc.upstream.upstream_send(root, shown["key"])
     assert code == 0 and out["filed"] == 1
     assert len([c for c in gh()["calls"] if c[:2] == ["issue", "create"]]) == 1
     (listed,) = [c for c in gh()["calls"] if c[:2] == ["issue", "list"]]
@@ -404,13 +406,13 @@ def test_upstream_send_after_a_stopped_send_finds_the_issue_first(tmp_path: Path
 def test_a_stopped_send_with_no_issue_files_it(tmp_path: Path, gh) -> None:
     root = _repo(tmp_path)
     _input(root, **BUG)
-    shown = sdlc.upstream_render(root)
+    shown = sdlc.upstream.upstream_render(root)
     record = sdlc._ledger_dir(root) / "sdlc-upstream.json"
     record.write_text(
         json.dumps({shown["key"]: {"repo": "someone/upstream", "state": "sending"}}),
         encoding="utf-8",
     )
-    out, code = sdlc.upstream_send(root, shown["key"])
+    out, code = sdlc.upstream.upstream_send(root, shown["key"])
     assert code == 0 and out["filed"] == 1 and out["already"] is False
 
 
@@ -426,7 +428,7 @@ def test_an_upstream_send_changes_nothing_recorded_issues_reads(tmp_path: Path, 
     _git(root, "commit", "-qam", "File 2026-10-01-1")
     before = sdlc.recorded_issues(root)
     _input(root, **BUG)
-    out, code = sdlc.upstream_send(root, sdlc.upstream_render(root)["key"])
+    out, code = sdlc.upstream.upstream_send(root, sdlc.upstream.upstream_render(root)["key"])
     assert code == 0 and out["filed"]
     assert sdlc.recorded_issues(root) == before
     assert _git(root, "status", "--porcelain") == ""
@@ -437,17 +439,23 @@ def test_upstream_cut_places_a_path_after_a_colon_and_an_scp_remote(tmp_path: Pa
     """Round 1, C1: a path after `:` and a `user@host:path` remote no configured remote names
     are cut too, never sent as they are."""
     root = _repo(tmp_path)
-    specifics = sdlc.host_specifics(root)
-    assert sdlc._cut_host("host:/srv/drafts/x/y", specifics) == ("host:<path>", True)
-    assert sdlc._cut_host("cloned git@example.test:me/secret.git", specifics) == (
+    specifics = sdlc.upstream.host_specifics(root)
+    assert sdlc.upstream._cut_host("host:/srv/drafts/x/y", specifics) == ("host:<path>", True)
+    assert sdlc.upstream._cut_host("cloned git@example.test:me/secret.git", specifics) == (
         "cloned <remote>",
         True,
     )
     # Nit 2026-11-21-21: a host with no dot is a host too.
-    assert sdlc._cut_host("cloned git@localhost:x/y", specifics) == ("cloned <remote>", True)
-    assert sdlc._cut_host("see https://example.test/a/b", specifics) == ("see <url>", True)
-    assert sdlc._cut_host("run /sdlc:close now", specifics) == ("run /sdlc:close now", True)
-    assert sdlc._cut_host(r"at C:\Users\someone\x.py", specifics) == ("at <path>", True)
+    assert sdlc.upstream._cut_host("cloned git@localhost:x/y", specifics) == (
+        "cloned <remote>",
+        True,
+    )
+    assert sdlc.upstream._cut_host("see https://example.test/a/b", specifics) == ("see <url>", True)
+    assert sdlc.upstream._cut_host("run /sdlc:close now", specifics) == (
+        "run /sdlc:close now",
+        True,
+    )
+    assert sdlc.upstream._cut_host(r"at C:\Users\someone\x.py", specifics) == ("at <path>", True)
 
 
 @pytest.mark.portable
@@ -456,7 +464,7 @@ def test_upstream_body_pings_no_one(tmp_path: Path) -> None:
     is filed, so the prose holds it in backticks; an email is left alone."""
     root = _repo(tmp_path)
     _input(root, Title="ask @someone", What_happens="I asked @someone-else, and a@b.example.")
-    body = sdlc.upstream_render(root)["body"]
+    body = sdlc.upstream.upstream_render(root)["body"]
     assert "I asked `@someone-else`, and a@b.example." in body
 
 
@@ -467,15 +475,17 @@ def test_upstream_cut_places_short_and_common_names_the_host_holds(tmp_path: Pat
     root = _repo(tmp_path, "qz")
     _git(root, "remote", "add", "origin", "git@example.test:xo/origin.git")
     _git(root, "config", "user.name", "jb")
-    specifics = sdlc.host_specifics(root)
-    assert sdlc._cut_host("qz by jb, from xo/origin", specifics) == (
+    specifics = sdlc.upstream.host_specifics(root)
+    assert sdlc.upstream._cut_host("qz by jb, from xo/origin", specifics) == (
         "<repo> by <user>, from <path>",
         True,
     )
-    assert sdlc._cut_host("xo and origin", specifics) == ("<owner> and <repo>", True)
+    assert sdlc.upstream._cut_host("xo and origin", specifics) == ("<owner> and <repo>", True)
     # A short name is never matched inside a longer word, and never leaves that word out.
-    assert sdlc._cut_host("quiz the jobs", specifics) == ("quiz the jobs", True)
-    assert sdlc._cut_host("on main", specifics) == ("on main", True), "a branch every repo has"
+    assert sdlc.upstream._cut_host("quiz the jobs", specifics) == ("quiz the jobs", True)
+    assert sdlc.upstream._cut_host("on main", specifics) == ("on main", True), (
+        "a branch every repo has"
+    )
 
 
 @pytest.mark.portable
@@ -487,6 +497,6 @@ def test_upstream_cut_never_keeps_a_relative_path_that_climbs(tmp_path: Path, pl
     (plugin / "scripts" / "sdlc.py").write_text("", encoding="utf-8")
     (tmp_path / "secret").mkdir()
     (tmp_path / "secret" / "notes.txt").write_text("", encoding="utf-8")
-    specifics = sdlc.host_specifics(root)
-    assert sdlc._cut_host("scripts/../../secret/notes.txt", specifics) == ("<path>", True)
-    assert sdlc._cut_host("scripts/sdlc.py", specifics) == ("scripts/sdlc.py", True)
+    specifics = sdlc.upstream.host_specifics(root)
+    assert sdlc.upstream._cut_host("scripts/../../secret/notes.txt", specifics) == ("<path>", True)
+    assert sdlc.upstream._cut_host("scripts/sdlc.py", specifics) == ("scripts/sdlc.py", True)

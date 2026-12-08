@@ -30,7 +30,14 @@ REPO = Path(__file__).resolve().parents[1]
 SDLC_PY = REPO / "scripts" / "sdlc.py"
 # The core's code, which the guards that read source scan: retro.py and closing.py beside the
 # script loading them.
-CORE = [SDLC_PY, REPO / "scripts" / "retro.py", REPO / "scripts" / "closing.py"]
+CORE = [
+    SDLC_PY,
+    REPO / "scripts" / "retro.py",
+    REPO / "scripts" / "closing.py",
+    REPO / "scripts" / "updates.py",
+    REPO / "scripts" / "ci_reading.py",
+    REPO / "scripts" / "upstream.py",
+]
 
 
 def _load():
@@ -1997,6 +2004,22 @@ def test_the_source_guards_reach_closing_py() -> None:
     assert not _main_refs(closing) and not _gh_calls(closing)
     assert _main_refs(closing + '\nREF = "refs/heads/main"\n')
     assert _gh_calls(closing + '\nRUN = ["gh", "issue"]\n')
+
+
+def test_the_source_guards_reach_the_new_modules() -> None:
+    """312 R10: the `main` guard, the `gh` guard and the work-path guard each read the modules
+    split out of `sdlc.py`: a bad line planted in each is found, not passed over."""
+    from test_work_folder import CORE as WORK_CORE
+    from test_work_folder import _work_paths
+
+    for name in ("updates.py", "ci_reading.py", "upstream.py"):
+        path = REPO / "scripts" / name
+        assert path in CORE and path in WORK_CORE, f"{name} is outside a guard's reach"
+        text = path.read_text(encoding="utf-8")
+        assert not _main_refs(text) and not _gh_calls(text) and not _work_paths(text), name
+        assert _main_refs(text + '\nREF = "refs/heads/main"\n'), name
+        assert _gh_calls(text + '\nRUN = ["gh", "issue"]\n'), name
+        assert _work_paths(text + '\nPATH = "work/x"\n'), name
 
 
 def test_archive_targets_are_the_tracker_modules() -> None:

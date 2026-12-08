@@ -7861,6 +7861,50 @@ def _load_closing():
 closing = _load_closing()
 
 
+def _load_updates():
+    """`scripts/updates.py`, the update check, bound like closing: apart so a change to it reads
+    that file alone."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_updates", PLUGIN_DIR / "scripts" / "updates.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+updates = _load_updates()
+
+
+def _load_ci_reading():
+    """`scripts/ci_reading.py`, the base branch's CI reading, bound like closing. Not `ci.py`:
+    `ci` is a local name where `status` and ship's question read it."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_ci_reading", PLUGIN_DIR / "scripts" / "ci_reading.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+ci_reading = _load_ci_reading()
+
+
+def _load_upstream():
+    """`scripts/upstream.py`, a bug in the plugin filed on its own repo, bound like closing."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_upstream", PLUGIN_DIR / "scripts" / "upstream.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+upstream = _load_upstream()
+
+
 def _load_board():
     """`scripts/board.py`, the dashboard's server, bound like retro but loaded only when `board`
     runs: no other command pays for it."""
@@ -9203,7 +9247,7 @@ def cmd_intake(root: Path) -> int:
             "filed": (records.get(i["number"]) or {}).get("filed"),
             "uncommitted": i["number"] in records and i["number"] not in committed,
             # Filed upstream by a host's `/sdlc:bug`: triage writes `Origin: host` on its entry.
-            "from_host": (i.get("body") or "").lstrip().startswith(UPSTREAM_MARKER),
+            "from_host": (i.get("body") or "").lstrip().startswith(upstream.UPSTREAM_MARKER),
         }
         for i in issues
     ]
@@ -9440,7 +9484,9 @@ def cmd_preflight(root: Path, ident: str) -> int:
     # After the problems: an untracked file is a question for Step 0, never a refusal here.
     tree = Path(_git(path, "rev-parse", "--show-toplevel") or checkout)
     parts["untracked"] = _own_untracked(tree, path)[1]
-    parts["ci"] = base_ci(home, cfg, CI_FRESH)  # after the problems: a red base never refuses
+    parts["ci"] = ci_reading.base_ci(
+        home, cfg, ci_reading.CI_FRESH
+    )  # after the problems: a red base never refuses
     for name in ("nits", "checks", "findings", "decisions"):
         problems += [f"{name}: {p}" for p in (parts[name] or {}).get("problems") or []]
     out = {"change": path.name, "tier": rec["tier"], "stage": rec["stage"],
@@ -9583,7 +9629,8 @@ def ship_question(
         clauses.append(f"touching sensitive path{'s' if len(sensitive) > 1 else ''} {_and(names)}")
     if ci and ci["state"] == "red":
         clauses.append(
-            f"on a base whose {_ci_red_at(ci)}" + (f" ({ci['url']})" if ci["url"] else "")
+            f"on a base whose {ci_reading._ci_red_at(ci)}"
+            + (f" ({ci['url']})" if ci["url"] else "")
         )
     if conflicts:
         shown = conflicts[:RISK_SHOWN]
@@ -9655,7 +9702,8 @@ def cmd_ship_question(root: Path, ident: str, context: bool, nits: bool,
         f"{rel}/{path.name}", load_change(path, home).get("closes") or [],
         cfg["archive"]["target"], context, nits, closing, split, f"{rel}/inbox.md", bugs,
         risk["sensitive"], bool(risk["irreversible"]), found["fresh"], found["entries"],
-        found["cases"], conflicts_resolved(path), passes, base_ci(home, cfg, CI_FRESH),
+        found["cases"], conflicts_resolved(path), passes,
+        ci_reading.base_ci(home, cfg, ci_reading.CI_FRESH),
         question_rounds(review_rounds_of(root, path.name), found["entries"]),
         [d["id"] for d in factory_records.open_ledger(path)["assumed"]], changed,
     )  # fmt: skip
@@ -10941,26 +10989,17 @@ def setup_nudge(root: Path) -> str | None:
         return line
 
 
-# ---------------------------------------------------------------- updates
+# ---------------------------------------------------------------- the plugin's installs
 #
-# Whether a newer release is out, and what this host runs to take it. The SessionStart hook in
-# `hooks/hooks.json` runs `update --hook`, which only advises: it prints one line or nothing, never
-# updates, and exits 0 whatever happens. The check is a `git ls-remote` on the running manifest's
-# `repository` and one `claude plugin list --json`, at most once a day: the answer is cached in the
-# git common dir (`UPDATE_CACHE`), state like the main lock, never in a tree. A plugin read in place
-# from a clone (its root has `.git`) is never told to update, and is never checked.
-UPDATE_CACHE = "sdlc-update.json"
-UPDATE_EVERY = 24 * 3600  # seconds between two network checks
+# Where releases are tagged, whether the running copy is read in place, and the installs
+# `claude plugin list` reports: read by the update check (`scripts/updates.py`), upstream bugs
+# (`scripts/upstream.py`) and the retrospective, so they stay here, where each reads them.
 UPDATE_TIMEOUT = 10  # seconds, for `git ls-remote` and for `claude plugin list`, each
 # The plugins one release carries, in the order their steps run, and the marketplace they're from.
 UPDATE_PLUGINS = ("sdlc", "sdlc-factory")
 UPDATE_MARKETPLACE = "sdlc"
 # Least specific first: the order steps run in, and the reverse of which install wins.
 SCOPE_ORDER = ("user", "project", "local")
-RELEASE_TAG_RE = re.compile(r"^refs/tags/v?(\d+\.\d+\.\d+)$")
-IN_PLACE_WHY = (
-    "the plugin is read in place from a clone: its version is whatever the checkout holds"
-)
 
 
 def release_source() -> str | None:
@@ -10987,31 +11026,6 @@ def in_place() -> bool:
     except OSError:
         return True
     return True
-
-
-def latest_release(source: str | None) -> tuple[str | None, str | None]:
-    """(the newest `v?X.Y.Z` tag at `source`, why there is none). One `git ls-remote`, which never
-    prompts for credentials and gives up after `UPDATE_TIMEOUT`."""
-    if not source:
-        return None, "the plugin's manifest names no repository"
-    try:
-        out = subprocess.run(
-            ["git", "ls-remote", "--tags", "--refs", source],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-            timeout=UPDATE_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return None, f"git ls-remote failed: {e}"
-    if out.returncode:
-        said = (out.stderr.strip().splitlines() or [""])[-1]
-        return None, f"git ls-remote exited {out.returncode}" + (f": {said}" if said else "")
-    tags = [m[1] for ln in out.stdout.splitlines() if (m := RELEASE_TAG_RE.match(ln.split()[-1]))]
-    if not tags:
-        return None, f"no X.Y.Z tag at {source}"
-    return max(tags, key=_semver), None
 
 
 def _scope_rank(scope: str | None) -> int:
@@ -11090,200 +11104,10 @@ def most_specific(installs: list[dict], plugin: str) -> dict | None:
     return max(here, key=rank)
 
 
-def _stale(installs: list[dict], latest: str | None) -> list[dict]:
-    """The installs that apply here and are older than `latest`, one per plugin and scope, in
-    the order their updates run. One read from a folder is never stale."""
-    seen: dict[tuple, dict] = {}
-    for i in installs:
-        if i["applies"] and not i["local_source"] and _older(i["version"], latest):
-            seen.setdefault((i["plugin"], i["scope"]), i)
-    return list(seen.values())
-
-
-def update_line(running: str | None, data: dict) -> str | None:
-    """The one line the hook and `status` print from a check's `data`, or None: a newer release
-    than the running copy, else the installs here older than it. None whenever it can't tell: no
-    release found, no installs read, or sdlc here read from a folder."""
-    latest = data.get("latest")
-    installs = data.get("installs") or []
-    if not latest or data.get("installs_reason"):
-        return None
-    top = most_specific(installs, "sdlc")
-    if top is None or top["local_source"]:
-        return None
-    # This form also fires when the install is already updated and only the restart is missing:
-    # /sdlc:update handles that through `update`'s `restart_first`.
-    if _older(running, latest):
-        return f"sdlc {latest} is out (this session runs {running}): /sdlc:update"
-    stale = _stale(installs, latest)
-    if not stale:
-        return None
-    named = ", ".join(f"{i['plugin']} {i['version']} at {i['scope']} scope" for i in stale)
-    return f"sdlc {latest} is out ({named}): /sdlc:update"
-
-
 def _checked_now() -> str:
     """The time a cache is written, as the update and CI caches' `checked` hold it: UTC, to the
     second, with its offset, which `datetime.fromisoformat()` reads back."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
-
-
-def _update_cache_path(root: Path) -> Path | None:
-    where = _ledger_dir(root)
-    return where / UPDATE_CACHE if where else None
-
-
-def read_update_cache(root: Path) -> dict | None:
-    """The day's check, from the git common dir; None when there is none, it won't read, it is
-    older than `UPDATE_EVERY` (or dated ahead of now), or it checked another repository."""
-    path = _update_cache_path(root)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8")) if path else None
-        checked = datetime.fromisoformat(data["checked"]).timestamp()
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return None
-    age = datetime.now(UTC).timestamp() - checked
-    if not 0 <= age < UPDATE_EVERY or data.get("source") != release_source():
-        return None
-    return data
-
-
-def check_update(root: Path, home: Path, fresh: bool) -> dict:
-    """The check: the day's cache unless `fresh`, else one `git ls-remote` and one
-    `claude plugin list`, written to the cache (a failure cached as `latest: null` with its
-    reason, so it is retried tomorrow, not at every session). Writes nothing outside a repo."""
-    if not fresh and (cached := read_update_cache(root)) is not None:
-        return cached
-    source = release_source()
-    latest, why = latest_release(source)
-    installs, installs_why = plugin_installs(home)
-    data = {
-        "checked": _checked_now(),
-        "source": source,
-        "latest": latest,
-        "reason": why,
-        "installs": installs,
-        "installs_reason": installs_why,
-    }
-    path = _update_cache_path(root)
-    if path is not None:
-        with suppress(OSError):
-            tmp = path.with_name(f"{UPDATE_CACHE}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
-            os.replace(tmp, path)
-    return data
-
-
-def update_nudge(root: Path) -> str | None:
-    """Status's update line, from the day's cache alone: it runs nothing, and says nothing when
-    there is no fresh check or the plugin is read in place."""
-    if in_place():
-        return None
-    data = read_update_cache(root)
-    return update_line(plugin_version(), data) if data else None
-
-
-def installed_check(home: Path) -> dict:
-    """Whether this session runs an older copy than is installed here: `restart_first` true when
-    the sdlc install that applies at the most specific scope is newer than the running copy, None
-    with a reason when it can't tell. Runs `claude plugin list`; no network, no cache."""
-    out = {"running": plugin_version(), "installed": None, "scope": None}
-    out |= {"restart_first": None, "reason": None}
-    if in_place():
-        return out | {"reason": IN_PLACE_WHY}
-    installs, why = plugin_installs(home)
-    if why:
-        return out | {"reason": why}
-    top = most_specific(installs, "sdlc")
-    if top is None:
-        return out | {"reason": "no sdlc install applies to this repo"}
-    out |= {"installed": top["version"], "scope": top["scope"]}
-    if top["local_source"]:
-        return out | {"reason": "the install here is read from a folder"}
-    if not (SEMVER_RE.match(out["running"] or "") and SEMVER_RE.match(top["version"] or "")):
-        return out | {"reason": "a version isn't X.Y.Z"}
-    return out | {"restart_first": _older(out["running"], top["version"])}
-
-
-def update_report(root: Path, home: Path) -> dict:
-    """`update`'s JSON: the check made now (and cached), every install found, the ones in other
-    repos (`elsewhere`), whether to restart first, and this host's steps, in the order they run.
-    No steps while everything here is current, or the plugin is read in place."""
-    running = plugin_version()
-    report = {
-        "running": running,
-        "latest": None,
-        "checked": None,
-        "in_place": in_place(),
-        "installs": [],
-        "elsewhere": [],
-        "restart_first": None,
-        "steps": [],
-        "cwd": home.as_posix(),
-        "reason": None,
-    }
-    if report["in_place"]:
-        return report | {"reason": IN_PLACE_WHY}
-    data = check_update(root, home, fresh=True)
-    installs = data["installs"]
-    report |= {"latest": data["latest"], "checked": data["checked"], "installs": installs}
-    report["reason"] = "; ".join(r for r in (data["reason"], data["installs_reason"]) if r) or None
-    here = home.resolve()
-    report["elsewhere"] = [
-        i
-        for i in installs
-        if not i["applies"]
-        and i["project"]
-        and not i["local_source"]
-        and not Path(i["project"]).is_relative_to(here)  # this repo's own worktrees
-        and _older(i["version"], data["latest"])
-    ]
-    top = most_specific(installs, "sdlc")
-    if top and not top["local_source"] and SEMVER_RE.match(running or ""):
-        report["restart_first"] = _older(running, top["version"])
-    stale = _stale(installs, data["latest"])
-    if stale:
-        report["steps"] = [
-            f"claude plugin marketplace update {UPDATE_MARKETPLACE}",
-            *(f"claude plugin update {i['plugin']}@{UPDATE_MARKETPLACE} --scope {i['scope']}"
-              for i in stale),
-            "restart Claude Code",
-            "/sdlc:setup",
-            "commit what setup names",
-        ]  # fmt: skip
-    return report
-
-
-def hook_line(root: Path, home: Path) -> str | None:
-    """The hook's one line, or None: the release's line, else setup's (`setup_nudge()`), worked
-    out only when there is no release line, since `/sdlc:update`'s steps already run setup.
-    Nothing checked or told in place or outside a repo; a setup half that fails says nothing."""
-    if in_place() or _ledger_dir(root) is None:
-        return None
-    line = update_line(plugin_version(), check_update(root, home, fresh=False))
-    if line:
-        return line
-    try:
-        nudge = setup_nudge(root)
-    except Exception:  # the hook only advises: a broken setup half says nothing
-        return None
-    return f"sdlc setup: {nudge}" if nudge else None
-
-
-def cmd_update(root: Path, home: Path, mode: str | None) -> int:
-    """`--hook`: the SessionStart hook's one line as `{"systemMessage": …}`, or nothing, always
-    exit 0, a broken check included. `--installed`: setup's restart check. No flag: the steps."""
-    if mode == "hook":
-        try:
-            line = hook_line(root, home)
-        except Exception:  # the hook only advises: a broken check says nothing at session start
-            return 0
-        if line:
-            print(json.dumps({"systemMessage": line}, ensure_ascii=False))
-        return 0
-    found = installed_check(home) if mode == "installed" else update_report(root, home)
-    print(json.dumps(found, indent=2, ensure_ascii=False))
-    return 0
 
 
 @command(
@@ -11297,577 +11121,9 @@ def cmd_update(root: Path, home: Path, mode: str | None) -> int:
     ),
 )
 def cli_update(root: Path, home: Path, args) -> int:
-    return cmd_update(root, home, "hook" if args.hook else "installed" if args.installed else None)
-
-
-# ---------------------------------------------------------------- CI on the base branch
-#
-# Whether CI on the base branch's tip is red, read through the tracker's optional `ci()`, never by
-# core calling a service. The tip is the remote-tracking ref (`refs/remotes/<release.remote>/
-# <git.base>`), the commit CI ran on. `status` names a red one under Problems (`ci_problem()`),
-# ship's question says it, and the factory's landing makes it a signal. Each reading is cached in
-# the git common dir (`CI_CACHE`), state like the update cache, never in a tree, keyed by the
-# tip's branch and sha: `status` reaches the network at most once in `CI_EVERY` per tip, a landing
-# once in `CI_FRESH`. A CI the tracker can't read is `unknown`, never red.
-CI_CACHE = "sdlc-ci.json"
-CI_EVERY = 600  # seconds a reading serves `status`
-CI_FRESH = 60  # seconds a reading serves ship's preflight and question, one landing's worth
-CI_TIMEOUT = 10  # seconds the tracker's call is given
-CI_STATES = ("red", "green", "pending", "unknown")
-# A run's conclusions that make it a failure, as the tracker interface words them: a copy of the
-# GitHub tracker's `CI_RED`, pinned by `tests/test_base_ci.py`.
-CI_FAILED = ("failure", "timed_out", "startup_failure")
-
-
-def _ci_cache_path(root: Path) -> Path | None:
-    where = _ledger_dir(root)
-    return where / CI_CACHE if where else None
-
-
-def _read_ci_cache(root: Path, branch: str, sha: str, max_age: float) -> dict | None:
-    """The cached reading of `branch` at `sha`, or None when there is none, it won't read, it is
-    of another branch or commit, or it is `max_age` seconds old or more (or dated ahead of now)."""
-    path = _ci_cache_path(root)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8")) if path else None
-        checked = datetime.fromisoformat(data["checked"]).timestamp()
-        reading = data["reading"]
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return None
-    age = datetime.now(UTC).timestamp() - checked
-    if not 0 <= age < max_age or (data.get("branch"), data.get("sha")) != (branch, sha):
-        return None
-    return reading if isinstance(reading, dict) else None
-
-
-def _write_ci_cache(root: Path, branch: str, sha: str, reading: dict) -> None:
-    path = _ci_cache_path(root)
-    if path is None:
-        return
-    data = {"branch": branch, "sha": sha, "checked": _checked_now(), "reading": reading}
-    with suppress(OSError):
-        tmp = path.with_name(f"{CI_CACHE}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
-        os.replace(tmp, path)
-
-
-def base_ci(home: Path, cfg: dict, max_age: float) -> dict:
-    """CI on the base branch's tip: `{"state", "branch", "sha", "runs", "failed", "url", "why"}`,
-    `failed` the red runs' names and `url` the first one's. A reading under `max_age` seconds old
-    for the same tip comes from `CI_CACHE`; else the tracker's `ci()` is called, given
-    `CI_TIMEOUT`, and its reading cached. `unknown`, with why, and nothing called, without a base
-    branch, its tracking ref, a tracker, a tracker that reads CI, or one that can run here. A
-    tracker that raises is `unknown` too, and nothing is cached for it."""
-    trunk, remote = cfg["git"]["base"], cfg["release"]["remote"]
-    out = {"state": "unknown", "branch": trunk, "sha": None, "runs": [], "failed": [],
-           "url": None, "why": None}  # fmt: skip
-    if not trunk:
-        return out | {"why": "no git.base"}
-    sha = _git(home, "rev-parse", "-q", "--verify", f"refs/remotes/{remote}/{trunk}^{{commit}}")
-    if not sha:
-        return out | {"why": f"no {remote}/{trunk} tracking ref"}
-    out["sha"] = sha
-    target = cfg["archive"]["target"]
-    if target == "none":
-        return out | {"why": "archive.target is none"}
-    t = tracker(home, cfg)
-    read = getattr(t, "ci", None)
-    if read is None:
-        return out | {"why": f"the {target} tracker reads no CI"}
-    reading = _read_ci_cache(home, trunk, sha, max_age)
-    if reading is None:
-        if why := t.unavailable():
-            return out | {"why": why}
-        try:
-            reading = read(trunk, sha, CI_TIMEOUT)
-        except Exception as e:  # a tracker's bug is unknown CI, never a crash in status
-            return out | {"why": f"the tracker's ci() raised {type(e).__name__}: {e}"}
-        if not isinstance(reading, dict) or reading.get("state") not in CI_STATES:
-            return out | {"why": "the tracker's ci() gave no reading"}
-        _write_ci_cache(home, trunk, sha, reading)
-    runs = [r for r in reading.get("runs") or [] if isinstance(r, dict)]
-    failed = (
-        [r for r in runs if r.get("conclusion") in CI_FAILED] if reading["state"] == "red" else []
+    return updates.cmd_update(
+        root, home, "hook" if args.hook else "installed" if args.installed else None
     )
-    return out | {
-        "state": reading["state"],
-        "runs": runs,
-        "failed": [str(r.get("name") or "a workflow") for r in failed],
-        "url": next((r["url"] for r in failed if r.get("url")), None),
-        "why": reading.get("why"),
-    }
-
-
-def _ci_red_at(reading: dict) -> str:
-    return f"CI is red at {(reading['sha'] or '')[:7]}"
-
-
-def ci_problem(reading: dict, remote: str) -> dict | None:
-    """Status's Problems entry for a red `base_ci()` reading, or None for any other state."""
-    if reading["state"] != "red":
-        return None
-    detail = _ci_red_at(reading)
-    detail += f" ({', '.join(reading['failed'])})" if reading["failed"] else ""
-    detail += f": {reading['url']}" if reading["url"] else ""
-    return {"dir": f"{remote}/{reading['branch']}", "detail": detail}
-
-
-# A bug in the plugin, filed from a host on the plugin's own repo, the one its running manifest's
-# `repository` names (`sdlc.py upstream`). The body is built from an allowlist alone: the sections
-# `UPSTREAM_FIELDS` names, each cut of the host's specifics (`_cut_host()`), and the diagnostics,
-# versions and key names, laid out by `upstream_body()`, never a template a host could override.
-# The person sees the exact body before `/sdlc:bug`'s WAIT; `--send` files it only under the key
-# that body was shown with. The skill writes the person's words to `UPSTREAM_INPUT`, and the
-# record of what was filed is `UPSTREAM_RECORD`, both in the git common dir, state like the main
-# lock, so neither dirties a checkout. An upstream number is never one of the host's own issue
-# records (`recorded_issues()`): it is about an issue on another repo.
-UPSTREAM_INPUT = "sdlc-upstream-input.md"
-UPSTREAM_RECORD = "sdlc-upstream.json"
-# The input's sections the body may hold, in the order the person tells them.
-UPSTREAM_FIELDS = (
-    "Title", "What happens", "What should happen", "How to see it", "Command", "Exit", "Output",
-)  # fmt: skip
-# The body's first line opens with this, and `intake` flags an issue holding it `from_host`.
-UPSTREAM_MARKER = "<!-- sdlc:host-bug:"
-UPSTREAM_TAIL = 40  # lines of a command's output the body keeps, the last ones
-LEFT_OUT_NOTE = "*Left out: it named the host.*"
-# Names every host has, which say nothing about this one: skipped as a branch or a config value,
-# never as the host's own folder, remote, owner or user.
-UPSTREAM_COMMON = {DEFAULT_TRUNK, "master", "origin", "head", "none", "github", "local", "command"}
-UPSTREAM_GENERIC = ("<branch>", "<config>")  # the placeholders `UPSTREAM_COMMON` is skipped for
-# A name shorter than this is cut, and checked for, as a whole word alone: inside a longer word it
-# is a coincidence, not the host. Shorter still (one character) is never cut.
-UPSTREAM_SHORT = 3
-_URL_RE = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"`<>)]+")
-# One pass over a text's paths, left to right: the plugin's root as a skill writes it, kept; an
-# absolute path (POSIX, `~/`, or a Windows drive); a relative path of two parts or more. Either
-# may follow a `:` (`host:/home/x`, `a:b/c`): URLs are held before this pass runs.
-_PATH_RE = re.compile(
-    r"(?P<root>\$\{CLAUDE_PLUGIN_ROOT\}\"?(?:/[^\s'\"`<>()]*)?)"
-    r"|(?P<abs>(?<![\w./\\$}<>@-])(?:[A-Za-z]:[/\\]|~[/\\]|/)[^\s'\"`<>(),;]*)"
-    r"|(?P<rel>(?<![\w./\\$}<>@-])[\w.-]+(?:[/\\][\w.-]+)+[/\\]?)"
-)
-# An scp-style remote, `user@host:path`, which names a host and a repo whether or not it is one
-# of this repo's remotes; the host dotted or not (`git@localhost:x/y`).
-_SCP_RE = re.compile(r"(?<![\w.-])[\w.-]+@[\w-]+(?:\.[\w-]+)*:[^\s'\"`<>(),;]*")
-# An `@name` in prose, which GitHub would turn into a notification; an email's `@` follows a word.
-_MENTION_RE = re.compile(r"(?<![\w`])@[A-Za-z0-9](?:[\w-]*[A-Za-z0-9])?")
-_TRAILER_RE = re.compile(r"\b(Sdlc-[A-Za-z-]+):[^\n]*")
-_SHA_RE = re.compile(r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
-_ISSUE_REF_RE = re.compile(r"(?<![\w&])#\d+\b")
-_REMOTE_RE = re.compile(r"[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")
-
-
-def upstream_tracker(home: Path):
-    """The GitHub tracker, by path, whatever `archive.target` says: the plugin's repo is on
-    GitHub however the host archives its own changes."""
-    return _tracker_module("github").make(home, load_config(home)[0])
-
-
-def _upstream_path(root: Path, name: str) -> Path | None:
-    where = _ledger_dir(root)
-    return where / name if where else None
-
-
-def upstream_info(root: Path) -> dict:
-    """`upstream`'s JSON: whether a bug can be filed upstream from here, why not, whether this is
-    the plugin's own repo, the repo (from the manifest alone), the `gh` login, the input file the
-    skill writes, and the repo's new-issue page, for a bug pasted by hand."""
-    home = main_root(root)
-    found = _upstream_path(root, UPSTREAM_INPUT)
-    out = {"available": False, "why": None, "own_repo": _own_repo(home), "repo": None}
-    out |= {"login": None, "input": found.as_posix() if found else None, "new_issue_url": None}
-    github = upstream_tracker(home)
-    out["repo"] = github.repo_of(release_source())
-    if out["repo"]:
-        out["new_issue_url"] = github.new_issue_url(out["repo"])
-    if out["own_repo"]:
-        return out | {"why": "this is the plugin's own repo: file the bug here, with /sdlc:bug"}
-    if not out["repo"]:
-        return out | {"why": "the plugin's manifest names no repository on GitHub"}
-    if found is None:
-        return out | {"why": "not in a git repo"}
-    if why := github.upstream_unavailable():
-        return out | {"why": why}
-    out["login"] = github.login()
-    if not out["login"]:
-        return out | {"why": "couldn't read the gh login: run `gh auth status`"}
-    return out | {"available": True}
-
-
-def parse_upstream_input(text: str) -> tuple[dict[str, str], list[str]]:
-    """The input's `## ` sections `UPSTREAM_FIELDS` names, by name, and the names of the rest,
-    which the body never holds. Text before the first heading is one of the rest."""
-    fields: dict[str, str] = {}
-    left: list[str] = []
-    parts = re.split(r"(?m)^## +(.+?)\s*$", text)
-    if parts[0].strip():
-        left.append("(text before the first heading)")
-    for name, body in zip(parts[1::2], parts[2::2], strict=True):
-        if name in UPSTREAM_FIELDS and name not in fields:
-            fields[name] = body.strip("\n").rstrip()
-        else:
-            left.append(name)
-    return fields, left
-
-
-def host_specifics(root: Path) -> dict:
-    """What would name this host, for `_cut_host()`: its checkouts' paths (`roots`), the plugin's
-    (`plugin`), and each name with the placeholder it becomes (`names`): the main checkout's
-    folder name, the change folders' names, slugs and titles, the register's ids and titles, the
-    branches, each remote's URL, owner and name, git's user and email, and the string values the
-    host's config sets that aren't the plugin's defaults."""
-    home = main_root(root)
-    names: dict[str, str] = {}
-
-    def add(text: object, placeholder: str) -> None:
-        text = str(text or "").strip()
-        common = placeholder in UPSTREAM_GENERIC and text.casefold() in UPSTREAM_COMMON
-        if len(text) >= 2 and not common:
-            names.setdefault(text, placeholder)
-
-    add(home.name, "<repo>")
-    for path in change_dirs(home):
-        add(path.name, "<change>")
-        if m := DIR_RE.match(path.name):
-            add(m[2], "<slug>")
-        title = load_change(path, home).get("title") or ""
-        add(re.sub(r"^\d{3,}\s*[—-]\s*", "", title), "<change title>")
-    for e in inbox_entries(home):
-        add(e.get("id"), "<entry>")
-        add(e.get("title"), "<entry title>")
-    for line in (_git(home, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").split(
-        "\n"
-    ):
-        add(line, "<branch>")
-    for line in (_git(home, "config", "--get-regexp", r"^remote\..*\.url$") or "").splitlines():
-        url = line.split(" ", 1)[-1]
-        add(url, "<remote>")
-        if m := _REMOTE_RE.search(url):
-            add(m[1], "<owner>")
-            add(m[2], "<repo>")
-    add(_git(home, "config", "user.name"), "<user>")
-    add(_git(home, "config", "user.email"), "<email>")
-    data, _ = _config_data(home)
-    for section, values in (data or {}).items():
-        for key, value in (values if isinstance(values, dict) else {}).items():
-            default = CONFIG_KEYS.get(section, {}).get(key)
-            for v in value if isinstance(value, list) else [value]:
-                if (
-                    isinstance(v, str)
-                    and v != default
-                    and not (isinstance(default, list) and v in default)
-                ):
-                    add(v, "<config>")
-    roots = {root, home, *(p for p, _ in worktrees(home))}
-    plugin = {PLUGIN_DIR, PLUGIN_DIR.resolve()}
-    every = {p.as_posix() for p in roots} | {p.resolve().as_posix() for p in roots}
-    return {
-        "roots": sorted(every, key=len, reverse=True),
-        "plugin": sorted({p.as_posix() for p in plugin}, key=len, reverse=True),
-        "names": dict(sorted(names.items(), key=lambda kv: -len(kv[0]))),
-    }
-
-
-def _layout(rel: str, names: dict[str, str]) -> str:
-    """A repo-relative path, kept only under the plugin's own layout (`.sdlc/`,
-    `.claude/worktrees/`) with each change folder shown as `<change>`, else `<path>`."""
-    parts = rel.replace("\\", "/").split("/")
-    if parts[0] == HOST_DIR or parts[:2] == [".claude", "worktrees"]:
-        return "/".join(
-            "<change>" if DIR_RE.match(p) or names.get(p) == "<change>" else p for p in parts
-        )
-    return "<path>"
-
-
-def _cut_path(found: str, specifics: dict) -> tuple[str, str]:
-    """One path `_PATH_RE` found, placed by where it points: (its placeholder, the rest kept
-    after it), or (`""`, `found`) when it isn't a path, a skill's `/sdlc:close` say."""
-    trail = re.search(r"[.,:;]+$", found)
-    end = trail.group(0) if trail else ""
-    path = found[: len(found) - len(end)].replace("\\", "/")
-    if path.startswith("~/"):
-        path = Path.home().as_posix() + path[1:]
-    if not re.match(r"[A-Za-z]:/", path) and len([p for p in path.split("/") if p]) < 2:
-        return "", found
-    low = path.casefold()
-    for base in specifics["plugin"]:
-        if low == base.casefold() or low.startswith(base.casefold() + "/"):
-            return "${CLAUDE_PLUGIN_ROOT}", path[len(base) :] + end
-    for base in specifics["roots"]:
-        if low == base.casefold():
-            return "<repo>", end
-        if low.startswith(base.casefold() + "/"):
-            return "<repo>/" + _layout(path[len(base) + 1 :], specifics["names"]), end
-    return "<path>", end
-
-
-# A placeholder while `_cut_host()` runs: a private-use character no host's text holds, so no
-# later pass matches inside one, and the final check reads around it.
-_HELD = "\ue000"
-
-
-def _cut_host(text: str, specifics: dict) -> tuple[str, bool]:
-    """`text` with the host's specifics cut, and whether it is safe to send: URLs become `<url>`,
-    paths are placed (`_cut_path()`, `_layout()`), `Sdlc-*` values, commit SHAs and `#N` refs
-    their placeholders, then each of `specifics`' names, longest first. Unsafe when a name or a
-    checkout's path is still there after that, inside a longer word say: the field is then left
-    out, never sent."""
-    names = specifics["names"]
-    held: list[str] = []
-
-    def hold(placeholder: str) -> str:
-        held.append(placeholder)
-        return f"{_HELD}{chr(0xE100 + len(held) - 1)}"
-
-    def path(m: re.Match) -> str:
-        if m["root"]:
-            return hold(m["root"])
-        if m["abs"]:
-            placed, rest = _cut_path(m["abs"], specifics)
-            return hold(placed) + rest if placed else rest
-        rel = m["rel"]
-        posix = rel.replace("\\", "/").rstrip("/")
-        if ".." not in posix.split("/") and (PLUGIN_DIR / posix).exists():
-            return hold(rel)
-        return hold(_layout(rel, names))
-
-    out = _URL_RE.sub(lambda m: hold("<url>"), text)
-    out = _SCP_RE.sub(lambda m: hold("<remote>"), out)
-    out = _PATH_RE.sub(path, out)
-    out = _TRAILER_RE.sub(lambda m: f"{m[1]}: {hold('<trailer>')}", out)
-    for name, placeholder in names.items():
-        out = re.sub(
-            rf"(?<![\w-]){re.escape(name)}(?![\w-])",
-            lambda m, p=placeholder: hold(p),
-            out,
-            flags=re.I,
-        )
-    out = _SHA_RE.sub(lambda m: hold("<sha>"), out)
-    out = _ISSUE_REF_RE.sub(lambda m: hold("#<n>"), out)
-    rest = re.sub(f"{_HELD}.", " ", out).casefold()
-    safe = not any(n.casefold() in rest for n in specifics["roots"]) and not any(
-        n.casefold() in rest
-        if len(n) >= UPSTREAM_SHORT
-        else re.search(rf"(?<![a-z0-9]){re.escape(n.casefold())}(?![a-z0-9])", rest)
-        for n in names
-    )
-    return re.sub(f"{_HELD}(.)", lambda m: held[ord(m[1]) - 0xE100], out), safe
-
-
-def _tool_version(name: str) -> str:
-    """The first version-looking word `<name> --version` prints, or `unknown`."""
-    found = shutil.which(name)
-    if not found:
-        return "unknown"
-    try:
-        out = subprocess.run(
-            [found, "--version"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=UPDATE_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return "unknown"
-    m = re.search(r"\d+\.\d+(?:\.\d+)?", out.stdout or "")
-    return m.group(0) if m and out.returncode == 0 else "unknown"
-
-
-def upstream_diagnostics(root: Path) -> list[str]:
-    """The body's diagnostics, as its lines: sdlc's version and scope, sdlc-factory's, Claude
-    Code's, the OS, `uv`'s, and the names of the keys the host's config sets, never their
-    values. A key the plugin doesn't know is counted, not named. Anything unread is `unknown`."""
-    import platform
-
-    home = main_root(root)
-    installs, why = plugin_installs(home)
-
-    def scope(plugin: str) -> tuple[str | None, str]:
-        top = None if why else most_specific(installs, plugin)
-        if top is None:
-            return None, "unknown" if why else "not installed"
-        return top["version"], f"{top['scope']} scope"
-
-    sdlc_version, sdlc_scope = scope("sdlc")
-    where = "read in place" if in_place() else sdlc_scope
-    if where == "not installed":
-        where = "unknown scope"
-    factory_version, factory_scope = scope("sdlc-factory")
-    factory = f"{factory_version} ({factory_scope})" if factory_version else factory_scope
-    data, _ = _config_data(home)
-    known, other = [], 0
-    for section, values in (data or {}).items():
-        for key in values if isinstance(values, dict) else {"": None}:
-            if section in CONFIG_KEYS and key in CONFIG_KEYS[section]:
-                known.append(f"{section}.{key}")
-            else:
-                other += 1
-    keys = ", ".join(sorted(known)) or "none"
-    if other:
-        keys += f" (and {other} not the plugin's)"
-    return [
-        f"- sdlc: {plugin_version() or sdlc_version or 'unknown'} ({where})",
-        f"- sdlc-factory: {factory}",
-        f"- Claude Code: {_tool_version('claude')}",
-        f"- OS: {platform.system() or 'unknown'} {platform.release()}".rstrip(),
-        f"- uv: {_tool_version('uv')}",
-        f"- Config keys set: {keys}",
-    ]
-
-
-def _fence(text: str) -> str:
-    """A code fence longer than any run of backticks in `text`."""
-    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
-    return "`" * max(3, longest + 1)
-
-
-def upstream_body(root: Path, fields: dict[str, str]) -> tuple[str, str, list[str]]:
-    """(title, body without its marker line, the fields left out because they named the host),
-    from the allowlisted `fields` alone. A field the person left empty is omitted, heading and
-    all; one still naming the host after the cut is left out, saying so. The output keeps its
-    last `UPSTREAM_TAIL` lines, fewer when the body would be over `ISSUE_LIMIT`."""
-    specifics = host_specifics(root)
-    left: list[str] = []
-
-    def cut(name: str, text: str) -> str | None:
-        text = text.strip("\n").rstrip()
-        if not text.strip():
-            return None
-        text, safe = _cut_host(text, specifics)
-        if safe:
-            return text
-        left.append(f"{name}: it named the host")
-        return LEFT_OUT_NOTE
-
-    said = {n: cut(n, fields.get(n) or "") for n in UPSTREAM_FIELDS if n != "Output"}
-    # The prose is the only text outside a code block, where GitHub would notify an `@name`.
-    for name in ("What happens", "What should happen", "How to see it", "Exit"):
-        if said[name] not in (None, LEFT_OUT_NOTE):
-            said[name] = _MENTION_RE.sub(lambda m: f"`{m[0]}`", said[name])
-    lines = (fields.get("Output") or "").strip("\n").rstrip().splitlines()
-    diagnostics = "\n".join(upstream_diagnostics(root))
-
-    def block(text: str) -> str:
-        fence = _fence(text)
-        return text if text == LEFT_OUT_NOTE else f"{fence}text\n{text}\n{fence}"
-
-    def render(output: str | None, kept: int) -> str:
-        parts = ["Filed from a host by `/sdlc:bug`, from the fields it allows and nothing else."]
-        for name in ("What happens", "What should happen", "How to see it"):
-            if said[name] is not None:
-                parts.append(f"### {name}\n\n{said[name]}")
-        command = []
-        if said["Command"] is not None:
-            command.append(block(said["Command"]))
-        if said["Exit"] is not None:
-            command.append(f"Exit: {said['Exit']}")
-        if output is not None:
-            command.append(block(output))
-            if kept < len(lines):
-                command.append(f"*Kept the last {kept} lines of {len(lines)}.*")
-        if command:
-            parts.append("### The command\n\n" + "\n\n".join(command))
-        parts.append(f"### Diagnostics\n\n{diagnostics}")
-        return "\n\n".join(parts) + "\n"
-
-    tail = min(UPSTREAM_TAIL, len(lines))
-    while True:
-        kept = lines[-tail:] if tail else []
-        output, safe = _cut_host("\n".join(kept), specifics) if kept else ("", True)
-        output = None if not output.strip() else output if safe else LEFT_OUT_NOTE
-        body = render(output, len(kept))
-        if len(body) <= ISSUE_LIMIT or tail <= 1:
-            break
-        tail //= 2
-    if output == LEFT_OUT_NOTE:
-        left.append("Output: it named the host")
-    title = said["Title"] if said["Title"] not in (None, LEFT_OUT_NOTE) else None
-    return f"sdlc: {' '.join((title or 'a bug filed from a host').split())}", body, left
-
-
-def _upstream_record(root: Path) -> dict:
-    path = _upstream_path(root, UPSTREAM_RECORD)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8")) if path else {}
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write_upstream_record(root: Path, record: dict) -> None:
-    path = _upstream_path(root, UPSTREAM_RECORD)
-    tmp = path.with_name(f"{UPSTREAM_RECORD}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
-
-
-def upstream_render(root: Path) -> dict:
-    """`upstream --render`'s JSON: the title and body built from the input file, the key they
-    are filed under (a hash of both, the marker aside), the input's sections and fields left out,
-    and `already`, the issue a send filed under that key; or `refusals`."""
-    path = _upstream_path(root, UPSTREAM_INPUT)
-    try:
-        text = path.read_text(encoding="utf-8") if path else ""
-    except (OSError, UnicodeDecodeError):
-        text = ""
-    if not text.strip():
-        where = path.as_posix() if path else "the git common dir"
-        return {"refusals": [f"no bug to render: write it to {where} first"]}
-    fields, dropped = parse_upstream_input(text)
-    title, body, cut_out = upstream_body(root, fields)
-    key = hashlib.sha256(f"{title}\n{body}".encode()).hexdigest()[:12]
-    had = _upstream_record(root).get(key) or {}
-    already = {"number": had.get("number"), "url": had.get("url")}
-    return {
-        "title": title,
-        "body": f"{UPSTREAM_MARKER}{key} -->\n{body}",
-        "key": key,
-        "left_out": dropped + cut_out,
-        "already": already if had.get("state") == "filed" else None,
-    }
-
-
-def upstream_send(root: Path, key: str) -> tuple[dict, int]:
-    """`upstream --send`: file the body `upstream --render` showed under `key`, once. Refuses a
-    key the input no longer renders to. Files nothing, exit 0, where `upstream_info()` says it
-    can't. Under the main lock, records `sending` before `gh` runs and `filed` after, so a rerun
-    prints the issue a send already filed, and one after a stopped send looks for its marker
-    among the login's own issues before it files."""
-    shown = upstream_render(root)
-    if "refusals" in shown:
-        return shown, 1
-    if shown["key"] != key:
-        why = f"the bug renders as {shown['key']}, not {key}: render it again and show it first"
-        return {"refusals": [why]}, 1
-    info = upstream_info(root)
-    if not info["available"]:
-        return {"filed": None, "why": info["why"], "new_issue_url": info["new_issue_url"]}, 0
-    repo, home = info["repo"], main_root(root)
-    github = upstream_tracker(home)
-    with closing._main_lock(home):
-        record = _upstream_record(root)
-        had = record.get(key) or {}
-        if had.get("state") == "filed":
-            return {"filed": had.get("number"), "url": had.get("url"), "already": True}, 0
-        found = None
-        if had.get("state") == "sending":
-            found, why = github.find_issue(had.get("repo") or repo, f"{UPSTREAM_MARKER}{key} -->")
-            if why:
-                return {"refusals": [f"couldn't tell whether a stopped send filed it: {why}"]}, 1
-        if found:
-            number, url = found["number"], found["url"]
-        else:
-            record[key] = {"repo": repo, "state": "sending"}
-            _write_upstream_record(root, record)
-            number, url, why = github.file_issue(repo, shown["title"], shown["body"])
-            if why:
-                return {"refusals": [why]}, 1
-        record[key] = {"repo": repo, "state": "filed", "number": number, "url": url}
-        _write_upstream_record(root, record)
-    with suppress(OSError):
-        _upstream_path(root, UPSTREAM_INPUT).unlink()
-    return {"filed": number, "url": url, "already": False}, 0
 
 
 @command(
@@ -11883,12 +11139,12 @@ def cli_upstream(root: Path, home: Path, args) -> int:
     if args.send and not args.key:
         return _refused("--send files only the body --render showed: pass its --key")
     if args.send:
-        out, code = upstream_send(root, args.key)
+        out, code = upstream.upstream_send(root, args.key)
     elif args.render:
-        out = upstream_render(root)
+        out = upstream.upstream_render(root)
         code = 1 if "refusals" in out else 0
     else:
-        out, code = upstream_info(root), 0
+        out, code = upstream.upstream_info(root), 0
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return code
 
@@ -12493,7 +11749,9 @@ def cli_status(root: Path, home: Path, args) -> int:
     if not a["trunk"]:
         a["problems"].append({"dir": "git.base", "detail": trunk_refusal(home, None)})
     # And a red CI on its tip, read through the tracker at most once in `CI_EVERY`.
-    if ci := ci_problem(base_ci(home, cfg, CI_EVERY), cfg["release"]["remote"]):
+    if ci := ci_reading.ci_problem(
+        ci_reading.base_ci(home, cfg, ci_reading.CI_EVERY), cfg["release"]["remote"]
+    ):
         a["problems"].append(ci)
     # Here, not in `analyze()`: a stale base is a nudge, and `vet --strict` refuses on any problem.
     for rec in a["open"] + a["ready"]:
@@ -12587,7 +11845,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     bugs = [b for b in bug_entries(home, words)[0] if b["id"] not in fixing]
     a["bugs"] = bugs_summary(bugs, words, date.fromisoformat(a["today"]))
     a["setup"] = setup_nudge(root)
-    a["update"] = update_nudge(root)
+    a["update"] = updates.update_nudge(root)
     a["gate_queue"] = gate_queue(home)
     print_status(a)
     return 0

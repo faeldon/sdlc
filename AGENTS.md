@@ -65,11 +65,13 @@ writes itself, overridable in `.sdlc/templates/`. A host's process and review do
 answers to the guides, read block by block (`doc_units()`). REFERENCE.md, *The docs* and
 *Templates*.
 
-**Modules loaded by path.** `retro.py`, `board.py`, `closing.py`, `metrics.py`, `indicators.py`,
-`factory_records.py` and the trackers are loaded by path, never imported: `uv run --script` and the
-tests put different directories on `sys.path`. `retro.py`, `board.py` and `closing.py` are bound to
-a live view of `sdlc.py`'s globals and call what they share as `sdlc.<name>`, so a test's stand-in
-reaches them; `board.py` loads only when `board` runs. The factory's `landing.py` is bound the same
+**Modules loaded by path.** `retro.py`, `board.py`, `closing.py`, `updates.py`, `ci_reading.py`,
+`upstream.py`, `metrics.py`, `indicators.py`, `factory_records.py` and the trackers are loaded by
+path, never imported: `uv run --script` and the tests put different directories on `sys.path`.
+`retro.py`, `board.py`, `closing.py`, `updates.py` (the update check), `ci_reading.py` (the base
+branch's CI) and `upstream.py` (a bug filed on the plugin's repo) are bound to a live view of
+`sdlc.py`'s globals and call what they share as `sdlc.<name>`, so a test's stand-in reaches them;
+`board.py` loads only when `board` runs. The factory's `landing.py` is bound the same
 way to `factory.py`'s, as `factory.<name>`. `metrics.py`, `indicators.py` and `factory_records.py`
 are pure: no subprocess and no import of `sdlc.py`; the board, close and retro reach
 `factory_records.py` through their binding, as `sdlc.factory_records`. `closing.py` and `landing.py`
@@ -106,7 +108,7 @@ lock in the git common dir that every worktree shares, never in a tree, and `new
 `names_change()`, never by prefix or `[:3]`.
 
 **Trackers: `tracker()`.** Each is `scripts/trackers/<name>.py`, loaded only when `archive.target`
-names it, or, the GitHub one alone, by `upstream` (`upstream_tracker()`), to file a host's bug in
+names it, or, the GitHub one alone, by `upstream` (`scripts/upstream.py`), to file a host's bug in
 the plugin on the plugin's repo, the running manifest's `repository`. Core renders the issue
 (`render_issue()`) and hands the tracker a dict; a tracker never reads `.sdlc/` (the change folder
 included), and core never calls `gh`. `sync` mirrors an open change and never creates an issue. The
@@ -248,7 +250,7 @@ refuses. REFERENCE.md, *After an update*; `cmd_record()`, `cmd_readiness()`.
 **Updates: `cmd_update()` and the one hook.** The plugin's only hook, `hooks/hooks.json`, runs
 `sdlc.py update --hook` at a session's `startup` (`test_sdlc_loads_nothing_from_plugins` pins it
 as the one). It only advises: one line or nothing, exit 0 always, never an update; the line is
-the release's, else setup's (`setup_nudge()`). The check (`check_update()`) is one
+the release's, else setup's (`setup_nudge()`). The check (`scripts/updates.py`) is one
 `git ls-remote` on the running manifest's `repository` and one `claude plugin list --json`
 (`plugin_installs()`, its one reader), at most once a day: the answer is cached in
 `sdlc-update.json` in the git common dir (`UPDATE_CACHE`). That cache and the base branch's CI
