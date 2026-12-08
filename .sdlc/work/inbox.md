@@ -228,22 +228,6 @@ Left undone by 299-module-tidy-up, carried forward when it landed: `factory_reco
 See .sdlc/work/299-module-tidy-up/notes.md in its commit.
 Raised 2026-12-07.
 
-## [2026-12-07-34] [idea] Drop control characters from a park's NOTE lines on read
-
-Left undone by 299-module-tidy-up, carried forward when it landed: A park's `- NOTE:` lines keep their control characters in both readers; nothing in core shows them today, but whatever does later should drop them as `read_park()` now does for the resource and holder.
-See .sdlc/work/299-module-tidy-up/notes.md in its commit.
-Raised 2026-12-07.
-
-## [2026-12-08-2] [nit] no case tampers with a note that still holds another reply's line, so loosening `bool(old) and not lines` in `_note_unrecorded()` to `bool(old)` would pass the tests while re-vouching a note with a line deleted; add a two-line note, delete one line, record a third reply's run and assert the note stays unvouched
-
-Raised by the test review of 298-landing-hardening, round 2: tests/test_evidence_record.py:446: no case tampers with a note that still holds another reply's line, so loosening `bool(old) and not lines` in `_note_unrecorded()` to `bool(old)` would pass the tests while re-vouching a note with a line deleted; add a two-line note, delete one line, record a third reply's run and assert the note stays unvouched
-
-Theme: tests
-Paths: tests/test_evidence_record.py
-Cost: S
-Value: med
-Raised by: 298-landing-hardening (correctness)
-
 ## [2026-12-08-6] [idea] A host declares its own skills' cases for ship and the landing
 
 Today the skills' cases exist only in the plugin's own repo. A host with skills of its own
@@ -258,12 +242,6 @@ can't have `run-cases`, ship or the factory's landing run them. A host can decla
 about an unknown `[cases]` section. The key names are the host's proposal, waiting on sdlc.
 Theme: tests
 Origin: host
-Raised 2026-12-08.
-
-## [2026-12-08-4] [idea] Mark only the leading part of a path that reaches the checkout through a symlink
-
-Left undone by 305-evidence-leftovers, carried forward when it landed: behaviour: plugins/factory/scripts/factory.py:4383: `_through_links()` resolves the whole path, so it also follows symlinks inside the checkout. When the checkout is reached through a symlink and the file is itself a link out of it (as `.venv/bin/python` usually is), the path is left unmarked. Citing `<path-to-clone>/venv-python -V` after running `<link>/repo/venv-python -V` is refused with "the session never ran it", while the same citation after the direct run is accepted. Outcome 2 says the checkout is marked whether it is reached directly or through a symlink. Mark only the leading part of the path that resolves to the main checkout and keep the rest as written, in this and the copy in `scripts/factory_records.py:1410`, and test a linked path to an in-checkout symlink that points outside.
-See .sdlc/work/305-evidence-leftovers/notes.md in its commit.
 Raised 2026-12-08.
 
 ## [2026-12-08-10] [bug] The retrospective's accept stops count the train's own as-stacked accept runs, which stop nobody
