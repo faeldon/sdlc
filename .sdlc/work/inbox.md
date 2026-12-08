@@ -109,13 +109,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-11-21-37] [idea] Scan the helpers portable tests call for unencoded reads and writes
-
-Left undone by 214-ci-green, carried forward when it landed: 275 `read_text`/`write_text` calls in non-portable tests and helpers name no encoding. They don't run on Windows today; a test moved into `portable` gets caught by the new check, but a helper it calls doesn't.
-See .sdlc/work/214-ci-green/notes.md in its commit.
-Raised 2026-11-21.
-Theme: tests
-
 ## [2026-11-21-47] [idea] Let autopilot take `next_up`'s cheap-nits lines
 
 Left undone by 216-autopilot, carried forward when it landed: `next_up`'s cheap-nits lines (`rule: nits`) carry no seed id, so autopilot never takes them, though `READY_RULES` lists them.
@@ -168,28 +161,6 @@ whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 .sdlc/reports/harness-audit-2026-12-07.md.
 Theme: retro
 Raised 2026-12-07.
-
-## [2026-12-07-33] [idea] One read-if-file helper for factory_records.py's readers
-
-Left undone by 299-module-tidy-up, carried forward when it landed: `factory_records.py` reads a file-or-empty in five more places (`reading()`, and the readers at lines ~587, ~617, ~672, ~1410), some without `errors="replace"`; one module-level helper could serve them all, but they differ in error handling, so it's left out of this change.
-See .sdlc/work/299-module-tidy-up/notes.md in its commit.
-Raised 2026-12-07.
-
-## [2026-12-08-12] [bug] The test helper `_git()` decodes git's output with the locale on Windows, so CI on main is red
-
-`tests/test_sdlc.py`'s `_git()` runs `subprocess.run(text=True)` with no `encoding="utf-8"`, so on
-Windows it decodes git's output with the locale's code page, against the repo's rule that every
-text-mode `subprocess.run` names `encoding="utf-8"`. `test_mark_spec_records_the_blob_of_spec_md`
-(portable) reads a spec holding "—" back through `git cat-file`, and on CI's Windows job the em
-dash's UTF-8 bytes decode as cp1252, so the comparison fails; it should read the bytes as written.
-`mark-spec` itself is right: the blob id matches. To see it: CI's Windows job on main, red since
-bddbcc16 (Close 307-retro-figure-gaps). Fix: `encoding="utf-8"`, `errors="replace"` in `_git()`;
-line 3256 also writes a spec without `newline="\n"`.
-
-Severity: high
-Paths: tests/test_sdlc.py
-Introduced by: 307-retro-figure-gaps
-Theme: tests
 
 ## [2026-12-08-13] [bug] _run_check()'s docstring says it is the only place a host's command runs
 
@@ -334,3 +305,11 @@ Paths: tests/test_factory.py
 Cost: S
 Value: med
 Raised by: 321-fast-round-gate (correctness)
+
+## [2026-12-08-32] [bug] A byte that won't decode in runs/costs.jsonl raises out of card_reading()
+
+Found by the review of 315-encoding-on-windows.
+pre-existing: [correctness] scripts/factory_records.py:824: `cost()` reads `runs/costs.jsonl` strictly with no `try`, so a byte that won't decode raises `UnicodeDecodeError` out of `card_reading()`. The build's `notes.md` records it too.
+
+Severity: low
+Paths: scripts/factory_records.py
