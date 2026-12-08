@@ -105,16 +105,6 @@ See .sdlc/work/195-designing-while-specified/notes.md in its commit.
 Raised 2026-11-20.
 Theme: board
 
-## [2026-11-20-37] [idea] See whether fewer changes at once shortens lead time
-
-A factory change's lead time (median 166 minutes, n=33) is a quarter queued (0.25) and a fifth
-waiting at ready (0.22), against 0.21 in agents. A median of 3.5 changes ran at once (most 6), and
-the 32 that ran beside three or more others took a median 68.5 minutes elapsed, against 20 for the
-4 that ran alone. Four is anecdote. Try one wave built with at most three changes open, and compare
-its queued and ready-wait shares with this window's. Raised by the retrospective of 2026-11-20.
-Theme: autonomy
-Priority: low
-
 ## [2026-11-20-50] [idea] The train's reading runs about 1,500 git calls for a driven train of three (723 `rev-parse`, 418 `show`), which is most of each train test's time and of a real landing's bookkeeping.
 
 Left undone by 200-tests-pruned-again, carried forward when it landed: The train's reading runs about 1,500 git calls for a driven train of three (723 `rev-parse`, 418 `show`), which is most of each train test's time and of a real landing's bookkeeping. Caching what doesn't change within one reading would speed both.
