@@ -1913,6 +1913,28 @@ def test_land_runs_the_train_unattended() -> None:
             assert word in text, (doc.name, word)
 
 
+def test_land_sends_a_kept_change_back_to_its_builder() -> None:
+    """311 R9, R10: a change its landing review kept is shown with its kept lines and offer
+    (Step 1), the offer shown for the person to accept or edit under `yes, with a change`
+    (Step 2), and its way on is `/sdlc-factory:land <NNN>` answered `yes, with a change` (Step 3's
+    *Resuming* and Step 4), `/sdlc:ship` only where the reason says `ship it by hand`. One WAIT
+    still; the README says the same."""
+    land = frontmatter.load(BY_ID["sdlc-factory:land"]).content
+    step = {
+        k: " ".join(land.split(f"## Step {k}")[1].split("\n## ")[0].split()) for k in (1, 2, 3, 4)
+    }
+    assert "`kept`" in step[1] and "`offer`" in step[1], step[1]
+    assert "its `offer`" in step[2] and "accept as written or edit" in step[2], step[2]
+    resuming = step[3].split("### Resuming")[1]
+    for text in (resuming, step[4]):
+        assert "`/sdlc-factory:land <NNN>`, answered `yes, with a change`" in text, text
+        assert "only where the reason says `ship it by hand`" in text, text
+    assert sum("WAIT" in ln for ln in land.splitlines() if ln.startswith("#")) == 1
+    readme = " ".join((ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").split())
+    assert "offered as the fix" in readme
+    assert "kept again after that fix is shipped by hand" in readme
+
+
 def test_land_reports_an_ungated_landing() -> None:
     """217 R8: Step 3 names the loop's `ungated` key, and Step 4 reports it, in the script's
     words, beside how many times the tip was gated."""

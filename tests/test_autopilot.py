@@ -273,6 +273,11 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     )
     (folder / "build").mkdir()
     (folder / "build" / "land-1.ask.md").write_text("Rename it.\n", encoding="utf-8")
+    # 311 R3: landing round 2 kept a change, no fix asked for in it.
+    kept = folder / "reviews" / "land-2"
+    kept.mkdir(parents=True)
+    (kept / "behaviour.md").write_text("VERDICT: CHANGES\n- CHANGE: a.py:1: say more\n", "utf-8")
+    (kept / "verified.md").write_text("- KEPT: behaviour: a.py:1: say more\n", encoding="utf-8")
     (folder / "runs").mkdir(exist_ok=True)
     (folder / "runs" / "autopilot.md").write_text(
         "# Autopilot\n\n- 2026-12-04T07:40:31Z held: touches guarded paths: src/a.py\n", "utf-8"

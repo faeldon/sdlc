@@ -4168,3 +4168,118 @@ def test_a_run_of_sdlc_empties_the_memo(tmp_path) -> None:
         factory._sdlc(["config"], root)
         new = factory._git(root, "rev-parse", "refs/heads/main")
     assert new == _git(root, "rev-parse", "main") != old
+
+
+# ---------------------------------------------------------------- a kept change at landing (311)
+
+
+@needs_uv
+def test_a_kept_change_lands_through_a_fix_at_its_next_landing(tmp_path, capsys) -> None:
+    """311 R7: change two's landing review keeps a change, and two is ejected naming the
+    factory's way on; `land-check 2` shows what was kept and signals it; the person's
+    `yes, with a change` takes the offer as the fix, which its builder makes, the tip is gated,
+    every reviewer at the run's depth reads a new round, and two lands, its commit saying so.
+    The first train passed itself: the person's rerun records two's landing as theirs,
+    `Sdlc-Landed: by=person`, so `land --close` takes the fix (D2)."""
+    root, trees = _three(tmp_path, check="true")
+    two, folder = trees[1].name, _folder(trees[1])
+    _begin(root, capsys, "auto")
+    review, arbitrate = _keeping(two)
+    first = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)[-1]
+    assert [e["change"] for e in first["ejected"]] == [two], first
+    reason = first["ejected"][0]["reason"]
+    assert "rerun /sdlc-factory:land 002 and answer yes, with a change" in reason, reason
+    assert "ship it by hand" not in reason, reason
+    kept_round = factory.land_round(folder)
+
+    code, checked = _run(capsys, factory.landing.cmd_land_check, root, ["002"])
+    entry = checked["batch"][0]
+    assert entry["kept"]["round"] == kept_round and not entry["kept"]["tried"], entry["kept"]
+    assert "kept" in entry["signal_kinds"] and checked["clear"] is False, checked
+    assert "Offered as the fix: " in checked["shown"], checked["shown"]
+    offer = entry["kept"]["offer"]
+    decisions = folder / "decisions.md"
+    decisions.write_text(f"# Decisions\n\n- [x] R1 (person, fix): {offer}\n", encoding="utf-8")
+
+    def fix(tree: Path) -> None:
+        (tree / "bb.txt").write_text("bb, and more\n", encoding="utf-8")
+
+    code, out = _run(
+        capsys, factory.landing.cmd_train, root, begin=["2"], by="person", fix=["2=R1"]
+    )
+    assert code == 0 and out["fixes"] == [{"change": two, "ask": "R1"}], out
+    readings = drive_train(factory, root, capsys, fix=fix)
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == [two] and not last["ejected"], last
+    steps = [(r["next"], r.get("change")) for r in readings]
+    at = steps.index(("fix", two))
+    assert ("gate", two) in steps[at:], steps
+    reviews = [r["verdict"] for r in readings if r.get("next") == "review"]
+    assert {v["round"] for v in reviews} == {kept_round + 1}, "a new round, never the ejected one"
+    assert reviews[0]["fixed"] and set(reviews[0]["missing"]) == set(REVIEWED), reviews[0]
+    close = next(c for c in _git(root, "log", "--format=%H %s", "main").splitlines()
+                 if c.endswith(f"Close {two}"))  # fmt: skip
+    landed = _git(root, "log", "-1", "--format=%B", close.split()[0] + "^")
+    assert f"Fixed while landing (land-{kept_round + 1}): {offer}" in landed, landed
+    assert re.search(r"^Sdlc-Landed: by=person\b", landed, re.M), landed
+    assert "by=auto" not in landed, "the person's rerun, never the first train's word"
+    assert _git(root, "show", f"{close.split()[0]}^:bb.txt") == "bb, and more"
+
+
+def _landed_alone(tmp_path: Path, line: str) -> tuple[Path, Path]:
+    """A repo whose `HEAD` is a landing commit ending in `line`, and change `001-alone`'s folder."""
+    tmp_path.mkdir(parents=True)
+    root = _plain_repo(tmp_path)
+    folder = root / ".sdlc" / "work" / "001-alone"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text("---\nid: 001\nstage: shipped\n---\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", f"Alone\n\nIt does.\n\nRefs #1\n{line}")
+    return root, folder
+
+
+def _train_of(root: Path, folder: Path, by: str, relanded: bool) -> None:
+    state = {"by": by, "order": [folder.name], "base": "main",
+             "changes": {folder.name: {"worktree": str(root), "relanded": relanded}}}  # fmt: skip
+    factory.landing.write_train(root, state)
+
+
+def test_only_the_persons_train_records_a_relanded_landing_as_theirs(tmp_path) -> None:
+    """311 D2: `_relanded_by_person()` rewrites `by=` alone, and only for a change already
+    committed when a train the person began took it: never under an `auto` or `autopilot` train,
+    nor for a change that train committed itself."""
+    L = factory.landing
+    for n, (by, relanded) in enumerate((("auto", True), ("autopilot", True), ("person", False))):
+        root, folder = _landed_alone(tmp_path / str(n), "Sdlc-Landed: by=auto")
+        _train_of(root, folder, by, relanded)
+        before = _git(root, "log", "-1", "--format=%B")
+        assert L._relanded_by_person(root, folder) is None
+        assert _git(root, "log", "-1", "--format=%B") == before, (by, relanded)
+    line = "Sdlc-Landed: by=autopilot impact=minor proposed=patch unreviewed=2"
+    root, folder = _landed_alone(tmp_path / "person", line)
+    _train_of(root, folder, "person", True)
+    before = _git(root, "log", "-1", "--format=%B")
+    assert L._relanded_by_person(root, folder) is None
+    after = _git(root, "log", "-1", "--format=%B")
+    assert after == before.replace("by=autopilot", "by=person"), after
+    assert L._relanded_by_person(root, folder) is None
+    assert _git(root, "log", "-1", "--format=%B") == after, "once"
+
+
+@needs_uv
+def test_a_relanded_close_never_commits_a_staged_stray(tmp_path, capsys) -> None:
+    """311 D2: a file staged outside the change's folder before `land --close` of a relanded
+    change stays out of its commit: the rewrite of `by=` amends the message alone, and close
+    refuses the stray."""
+    root = _repo(tmp_path, check="true")
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    _begin(root, capsys, "person", "001")
+    assert factory.read_train(root)["changes"][tree.name]["relanded"] is True
+    (tree / "stray.txt").write_text("unreviewed\n", encoding="utf-8")
+    _git(tree, "add", "stray.txt")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 1, out
+    assert "stray.txt" not in _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "stray.txt" not in _git(root, "ls-tree", "-r", "--name-only", "main").splitlines()

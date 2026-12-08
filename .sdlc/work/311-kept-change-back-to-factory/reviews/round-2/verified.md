@@ -1,0 +1,9 @@
+- KEPT: code: C1: plugins/factory/scripts/landing.py:2264: `_relanded_by_person()` amends without `--only`, before `_amend_record()` checks for stray files, so a file staged outside the change's folder would be committed and landed as `by=person`. Add `--only` and a test that stages such a file and expects close to refuse, with `HEAD` not holding it.
+- KEPT: test: C2: tests/test_train.py: no test covers the `by != "person"` guard of `_relanded_by_person()`, so an `auto` or `autopilot` train relanding a change could record it as the person's. Add the direct cases: `auto` and `autopilot` trains with `relanded` true leave the message unchanged, `person` without `relanded` does too, and `person` with `relanded` changes only `by=`.
+
+## Notes
+
+- **C1:** I settled this by reading the code. `cmd_land_close()` calls `_record_land`, then `_relanded_by_person()`, and only later `_amend_record()`. The amend at line 2264 takes the whole index, so `_amend_record()` would no longer see the staged file as dirty. `_say_fixed()` uses the same amend form, but it runs after `_amend_record()` has refused stray files. I did not reproduce the stray-file case.
+- **C2:** the claim is only partly right. The `not relanded` guard already has cover: in `tests/test_land.py::test_a_fix_already_made_is_still_a_signal`, a `person` train holds a `by=auto` commit that was not relanded, and close must refuse it. Without that guard the line would be rewritten and the refusal lost. The `by != "person"` guard has no such test that I found, so the change is kept. The `person` without `relanded` case in the requested test is optional.
+- **Mutation check:** I did not remove either guard and rerun, because that means editing a file. The coverage judgement comes from reading the tests.
+- **What I ran:** `tests/test_land.py::test_a_fix_already_made_is_still_a_signal`, which passed. The round 2 gate record reads PASS, and I did not rerun the gate.

@@ -669,7 +669,9 @@ def land_shown(batch: list[dict]) -> str:
     each undone note with its disposition, each assumed decision with what the build assumed and
     the approver's reason (`_assumed_shown()`), each
     default the approver settled with its reason, its `How to recover:` lines, the agents' nits
-    to file, by their `shown` line, and for an escalation how each of its reasons was cleared."""
+    to file, by their `shown` line, what its last landing review kept, with the offer of them as
+    the fix (`kept_at_landing()`, 311 R4), and for an escalation how each of its reasons was
+    cleared."""
 
     def listed(head: str, items: list[str]) -> list[str]:
         return [f"  {head}:", *(f"  - {i}".replace("\n", "\n  ") for i in items)] if items else []
@@ -707,6 +709,9 @@ def land_shown(batch: list[dict]) -> str:
                          for d in c.get("settled") or []])  # fmt: skip
         lines += listed("How to recover", c["recover"])
         lines += listed("Agents' nits to file", [n["shown"] for n in c.get("nits") or []])
+        if kept := c.get("kept"):
+            lines += listed(f"Kept by the landing review (land-{kept['round']})", kept["lines"])
+            lines.append(f"  Offered as the fix: {kept['offer']}")
         lines += listed("Escalated", c.get("escalations") or [])
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
@@ -766,8 +771,8 @@ UNREVIEWED_UNKNOWN = "no snapshot of its last review"
 # `unread` is a preflight that couldn't be read, so nothing else is known.
 SIGNAL_KINDS = (
     "sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open", "assumed",
-    "settled", "resolved", "fixed", "unreviewed", "auto_off", "undone", "checks", "person",
-    "cases", "nits", "held", "unread",
+    "settled", "resolved", "fixed", "kept", "unreviewed", "auto_off", "undone", "checks",
+    "person", "cases", "nits", "held", "unread",
 )  # fmt: skip
 
 
@@ -801,10 +806,11 @@ def land_signals(
     a resolved conflict no reviewer has seen among it (`resolution_signals()`), its acceptance
     checks only when they haven't passed on the build as it stands (`land_parts()`, 308 D3),
     each hold autopilot recorded on it (`autopilot_holds()`), and a red CI on
-    the base branch's tip (preflight's `ci`). The exclusions
-    are an irreversible path the approver proposed no way back for, and a bug it proposed that
-    `bad_bugs()` refuses. A nit to file is a signal, so no agent's nit is filed without the
-    person's yes. `unreviewed` is
+    the base branch's tip (preflight's `ci`), and the changes its last landing review kept
+    (`kept_at_landing()`, 311 R3). The exclusions
+    are an irreversible path the approver proposed no way back for, a bug it proposed that
+    `bad_bugs()` refuses, and changes a landing review kept again after a fix (`_fix_tried()`).
+    A nit to file is a signal, so no agent's nit is filed without the person's yes. `unreviewed` is
     `land_unreviewed()` as the caller read it at `stage: test`: paths, or None for no snapshot.
     `kinds`, when given, gets each signal's kind (`SIGNAL_KINDS`) added, one for each string, in
     the same order (216 R25). `behind` is how far the change's branch is behind the base branch
@@ -886,6 +892,15 @@ def land_signals(
     add("resolved", *resolution_signals(worktree, folder, cfg))
     if list(folder.glob("build/land-*.ask.md")):
         add("fixed", LANDING_FIXED)
+    # What a landing review kept goes back to its builder at the next landing, the person's
+    # `yes, with a change` (311 R3); kept again after that fix, it is shipped by hand.
+    if kept := kept_at_landing(folder):
+        said = f"the landing review kept {len(kept['lines'])} change(s) in land-{kept['round']}"
+        if kept["tried"]:
+            j = _fix_tried(folder, kept["round"])
+            excluded.append(f"{said} after a fix asked for those of land-{j}: ship it by hand")
+        else:
+            add("kept", f"{said}: answer yes, with a change to send them to its builder")
     if unreviewed is None:
         add("unreviewed", UNREVIEWED_UNKNOWN)
     elif unreviewed:
@@ -1035,8 +1050,9 @@ def _behind_base(worktree: Path, base: str) -> tuple[int, list[str]]:
 def cmd_land_check(root: Path, idents: list[str]) -> int:
     """The batch: the ready changes in `ready`'s order (or those named), at most `land.batch`, each
     with its signals, what it is (`intent_parts()`), what the yes approves for it (`land_parts()`),
-    whether it calls for the base branch's build (`build`, `build_due()`) and why any is left
-    out, the question to ask (`land_question()`), the text the dialog shows beside it
+    what its last landing review kept and the offer of it as the fix (`kept`, 311 R4), whether
+    it calls for the base branch's build (`build`, `build_due()`) and why any is left out, the
+    question to ask (`land_question()`), the text the dialog shows beside it
     (`land_shown()`), and `clear`: true when no change in it has a signal, so
     the gate passes itself. Read-only."""
     cfg, warnings = factory.load_config(root)
@@ -1071,6 +1087,7 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
             "impact": read_impact(folder), "signals": signals, "signal_kinds": kinds,
             "overlaps": r["overlaps"],
             "intent": intent_parts(folder), **land_parts(folder, pre or {}, worktree, cfg),
+            "kept": kept_at_landing(folder),
             "build": bool(base) and build_due(worktree, base),
         }  # fmt: skip
         if excluded:
@@ -2020,7 +2037,8 @@ def cmd_land_close(root: Path, ident: str) -> int:
     `register_only`, and the next reading closes the same change),
     its `runs/land-train.md` and record amended in, and after the close the train records it
     landed and the new tip it expects. Outside a train a base that moved is a stop: the train is
-    what brings a change up to date."""
+    what brings a change up to date. A change an earlier train committed, taken again by a train
+    the person began, is recorded as theirs first (`_relanded_by_person()`, 311 D2)."""
     folder, refusal = factory.find_change(root, ident)
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
@@ -2031,6 +2049,8 @@ def cmd_land_close(root: Path, ident: str) -> int:
     # the landing's signal: `land` read the rest before it committed, and its own rebase can move
     # the files `conflicts.md` names with nothing resolved.
     num = folder.name.split("-")[0]
+    if why := _relanded_by_person(root, folder):
+        return _close_stopped(root, folder, why)
     # Autopilot's landings are held to the same rule as a batch that passed itself (216): no one
     # read the resolution or the fix.
     said = factory._git(root, "log", "-1", "--format=%B") or ""
@@ -2192,7 +2212,8 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     changed outside the folder (`fixed`) into the change's commit through `_amend_record()`, so
     the new `HEAD` is gated again before its review: every tracked path, and each untracked one
     `--ask` didn't list in `build/land-<round>.untracked` (`_untracked_outside()`, written once,
-    vouched first, read only while the records ledger vouches for it, 298 R3). An untracked path
+    vouched first, read only while the records ledger vouches for it, 298 R3), its message then
+    saying the fix (`_say_fixed()`, 311 R8). An untracked path
     it listed, or any with no vouched list, is a stray, not the builder's: refused, named, nothing
     amended (252). With nothing changed, it goes on only when the
     builder's report answers `FIX: ALREADY MADE` with its evidence (`_not_already_made()`), and
@@ -2229,7 +2250,9 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
         if not fixed:
             if refusals := _not_already_made(root, folder, n):
                 return factory.emit({**out, "refusals": refusals}, 1)
-        elif why := _amend_record(root, folder, also=fixed):
+        elif why := _amend_record(root, folder, also=fixed) or _say_fixed(
+            root, folder, n, factory.land_ask(folder, n) or ""
+        ):
             return factory.emit({**out, "refusals": [why]}, 1)
         _train_fix(root, folder, done=True)
         head = factory._git(root, "rev-parse", "--short", "HEAD")
@@ -2272,6 +2295,54 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
             listed.write_text(found, encoding="utf-8", newline="\n")
     _train_fix(root, folder, opened=k)
     return factory.emit({**out, "round": k, "ask": path.relative_to(root).as_posix()})
+
+
+def _relanded_by_person(root: Path, folder: Path) -> str | None:
+    """A change already committed for landing when a train the person began took it again (its
+    entry's `relanded`, an earlier train having ejected it) lands as the person's: its commit's
+    `Sdlc-Landed: by=auto` (or `autopilot`) is rewritten `by=person`, the line's other keys as
+    they were, since this train's yes is the one that passed it (311 D2). Nothing else in the
+    message moves; once rewritten, a rerun finds nothing to do. Why not, or None."""
+    named = train_names(root, folder)
+    if not named or named[0].get("by") != "person" or not named[1].get("relanded"):
+        return None
+    landed_by = re.compile(rf"^({re.escape(factory.LANDED)}: by=)(auto|autopilot)\b", re.M)
+    message = factory._git(root, "log", "-1", "--format=%B")
+    if message is None or not landed_by.search(message):
+        return None
+    text = landed_by.sub(r"\1person", message.strip()) + "\n"
+    # `--only` with no paths rewrites the message alone: whatever is staged stays out, for
+    # `_amend_record()` to refuse as a stray, never landed unreviewed under `by=person`.
+    done = subprocess.run(
+        ["git", "-C", str(root), "commit", "-q", "--amend", "--only", "--cleanup=whitespace",
+         "-F", "-"],
+        input=text, capture_output=True, encoding="utf-8",
+    )  # fmt: skip
+    if done.returncode:
+        return f"the landing couldn't be recorded as the person's: {done.stderr.strip()[-300:]}"
+    return None
+
+
+def _say_fixed(root: Path, folder: Path, k: int, words: str) -> str | None:
+    """The change's landing commit says the fix amended into it (311 R8): `Fixed while landing
+    (land-<k>): <words>`, a paragraph of its own just before the last, which holds `Refs #N` and
+    `Sdlc-Landed:` and stays as it was. Once: a rerun finds it there. The message goes on stdin,
+    never as an argument. Why not, or None."""
+    message = factory._git(root, "log", "-1", "--format=%B")
+    if message is None:
+        return "the landing's commit message couldn't be read"
+    said = f"Fixed while landing (land-{k}): {' '.join(words.split())}"
+    paragraphs = message.strip().split("\n\n")
+    if said in paragraphs:
+        return None
+    text = "\n\n".join([*paragraphs[:-1], said, paragraphs[-1]]) + "\n"
+    done = subprocess.run(
+        ["git", "-C", str(root), "commit", "-q", "--amend", "--cleanup=whitespace", "-F", "-"],
+        input=text, capture_output=True, encoding="utf-8",
+    )  # fmt: skip
+    if done.returncode:
+        return f"the fix couldn't be said in the commit: {done.stderr.strip()[-300:]}"
+    return None
 
 
 def _fix_untracked_path(folder: Path, n: int) -> Path:
@@ -2699,6 +2770,7 @@ def _train_begin(
             r["change"]: {"worktree": r["worktree"], "pre": None, "on": None, "stacked": None,
                           "stacking": None, "landed": None, "ejected": None, "failed": None,
                           "fault": None, "rounds_before": before[r["change"]],
+                          "relanded": _landing_commit(Path(r["worktree"]), r["change"]) is not None,
                           **approved[r["change"]],
                           **({"impact": given[r["change"]]} if r["change"] in given else {}),
                           **({"fix": stored[r["change"]]} if r["change"] in stored else {})}
@@ -4021,28 +4093,22 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     fixed = factory.land_ask(folder, n) is not None
     rounds, _, run = factory._rounds_at_depth(root, folder, cfg)
     wanted = list(run["reviewers"]) if resolved or fixed else ["behaviour"]
-    reviews, problems = {}, []
+    problems = []
     # Kept apart as they're added, by the role that mends each, as `loop_state()` keeps them: a
     # missing `## Evidence`, no verdict read (lines that disagree, or none at all, 301), the
     # arbiter's unread answers.
     mendable: dict[str, list[str]] = {}
+    reviews = land_reviews(path, wanted)
     for role in wanted:
         file = path / f"{role}.md"
         if not file.is_file():
             continue
-        lines = file.read_text(encoding="utf-8").splitlines()
-        found = factory.opening(lines, factory.VERDICT_RE)
-        if not found:
+        if role not in reviews:
             problem = factory._no_verdict(n, role, "land")
             problems.append(problem)
             if factory.verdict_unread(file):
                 mendable.setdefault(role, []).append(problem)
             continue
-        at, m = found
-        reviews[role] = {
-            "verdict": m.group(1),
-            "changes": [c.group(1) for c in map(factory.CHANGE_RE.match, lines[at + 1 :]) if c],
-        }
         if role in factory.evidence.RUNS_THE_CHANGE:
             found = factory.evidence.evidence_problems(root, folder, file, role)
             problems += found
@@ -4114,10 +4180,73 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     elif asks and verified is None:
         out["next"] = "arbitrate"
     elif verified and verified["kept"]:
-        out["next"], out["problems"] = (
-            "stop",
-            [f"the landing review kept {len(verified['kept'])} change(s): ship it by hand"],
+        num, kept = folder.name.split("-", 1)[0], len(verified["kept"])
+        # Back to the factory: the next landing offers the kept lines as the fix (311), unless a
+        # fix already followed a kept round, the one try a kept change gets.
+        why = (
+            f"the landing review kept {kept} change(s) again after a fix: ship it by hand with "
+            f"/sdlc:ship {num}"
+            if _fix_tried(folder, n) is not None
+            else f"the landing review kept {kept} change(s): rerun /sdlc-factory:land {num} and "
+            "answer yes, with a change, which offers them as the fix"
         )
+        out["next"], out["problems"] = "stop", [why]
     else:
         out["next"] = "pass"
     return out
+
+
+def land_reviews(path: Path, roles: list[str]) -> dict[str, dict]:
+    """The replies in landing round folder `path` of each of `roles` whose verdict reads
+    (`opening()`), `{role: {verdict, changes}}`: a role with no file, or none read, is left out."""
+    reviews = {}
+    for role in roles:
+        file = path / f"{role}.md"
+        if not file.is_file():
+            continue
+        lines = file.read_text(encoding="utf-8").splitlines()
+        if found := factory.opening(lines, factory.VERDICT_RE):
+            at, m = found
+            reviews[role] = {
+                "verdict": m.group(1),
+                "changes": [c.group(1) for c in map(factory.CHANGE_RE.match, lines[at + 1 :]) if c],
+            }
+    return reviews
+
+
+def _fix_tried(folder: Path, k: int) -> int | None:
+    """The earlier landing round whose kept changes a fix in round `land-<k>` followed: the
+    newest `land-<j>`, j < k, whose `verified.md` keeps one, when round k has its own ask; else
+    None. Any fix after a kept round is its one try, never matched by text: reviewers reword
+    (311 R2)."""
+    if factory.land_ask(folder, k) is None:
+        return None
+    for j in range(k - 1, 0, -1):
+        path = folder / "reviews" / f"land-{j}" / factory.VERIFIED
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if any(factory.KEPT_RE.match(line) for line in text.splitlines()):
+            return j
+    return None
+
+
+def kept_at_landing(folder: Path) -> dict | None:
+    """What the newest landing round with a reply kept, for the next landing to offer as the fix
+    (311 R1): `{round, lines, offer, tried}`, each line `<role>: <change>` as the reviewer asked
+    it (`read_verified()`), `offer` the lines on one line, joined by `; `, and `tried` whether a fix
+    already followed a kept round (`_fix_tried()`). None when that round kept nothing, or its
+    `verified.md` is missing or doesn't read (the mend's business, never an offer). An empty
+    round a stack opened is passed over."""
+    found = [p for p in (folder / "reviews").glob("land-*") if p.is_dir() and p.name[5:].isdigit()]
+    for path in sorted(found, key=lambda p: int(p.name[5:]), reverse=True):
+        roles = sorted(p.stem for p in path.glob("*.md") if p.name != factory.VERIFIED)
+        if not roles:
+            continue
+        k = int(path.name[5:])
+        reviews = land_reviews(path, roles)
+        verified, wrong = factory.read_verified(path / factory.VERIFIED, k, reviews)
+        if wrong or not verified or not verified["kept"]:
+            return None
+        lines = [" ".join(f"{a['role']}: {a['change']}".split()) for a in verified["kept"]]
+        tried = _fix_tried(folder, k) is not None
+        return {"round": k, "lines": lines, "offer": "; ".join(lines), "tried": tried}
+    return None

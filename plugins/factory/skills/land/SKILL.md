@@ -94,8 +94,10 @@ the skills' cases in scope and their cap (`at most $<cap_usd>`, a paid run, or `
 when a host's scope is `unread` and its `cap_usd` null); each undone item and its
 disposition (`→ seed: <title>`, `→ dropped: <reason>`, or a bug's `shown` line, `filed as a bug,
 <severity>: <title> (<paths>)`); each assumed decision by id, with what the build assumed; each
-nit to file, its `shown` line, `[nit] <title> (<theme>, <cost>, <value>; <paths>)`; and the
-`How to recover:` lines. Then the changes `excluded`, each with why and that `/sdlc:ship` from its
+nit to file, its `shown` line, `[nit] <title> (<theme>, <cost>, <value>; <paths>)`; the
+`How to recover:` lines; and, for a change with `kept` (its last landing review kept changes, which
+ejected it), each of its `lines` and its `offer`, the words `yes, with a change` sends to its
+builder as the fix. Then the changes `excluded`, each with why and that `/sdlc:ship` from its
 worktree lands it, and any `over_limit`, which the next landing takes.
 With an empty batch, say why and stop.
 
@@ -125,7 +127,7 @@ decision still open or assumed, an issue someone filed (`closes:`), a branch at 
 behind` commits behind the base branch (`behind`, with the paths both changed: `leave one out`
 rebuilds it on today's base), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), a fix
-made while landing, acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
+made while landing, changes its last landing review kept (`kept`), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
 skills' cases in scope (and any that failed, hit the
 environment, were inconclusive or skipped, or a host scope that didn't read), undone notes, nits to file (and how many fell past the cap of 5), or
 `land.auto` off. A
@@ -159,7 +161,10 @@ the person naming which: run Step 0 again with the rest, and ask again. To chang
 disposition, leave that change out and ship it with `/sdlc:ship`. `yes, with a change` approves
 the batch too, and asks for a fix for one or more changes in it before they are gated, another
 impact for one or more changes than its approver's, or both. For each fix, take the change and the
-person's words for it from what they typed in Other, or else ask for both as plain text. For an impact, take each
+person's words for it from what they typed in Other, or else ask for both as plain text. A change
+with `kept` is one to name here: when the person names it without words of their own, show its
+`offer` as plain text, for them to accept as written or edit, and take what they settle on as the
+fix's words. For an impact, take each
 change and its impact from what they typed, each impact one of `major`, `minor`, `patch` or
 `none`; when a change or its impact is unclear, or what they typed isn't one of the four, ask for
 it as plain text. That is not a second approval, and nothing is written until Step 3. Then Step 3,
@@ -325,8 +330,11 @@ for, and this skill runs that one command, then the loop again in the background
   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --eject <NNN>
   ```
 
-  Its branch goes back to its pre-train commit with the reason amended in; the person lands it
-  later, `/sdlc-factory:land <NNN>` once fixed, or `/sdlc:ship` from its worktree.
+  Its branch goes back to its pre-train commit with the reason amended in. A change ejected for
+  changes its landing review kept lands through `/sdlc-factory:land <NNN>`, answered `yes, with a
+  change`, which offers them as the fix for its builder; otherwise the person lands it later with
+  `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship` from its worktree only where the reason
+  says `ship it by hand`.
 - `stop`: every change not landed goes back to its pre-train commit, and the train ends; then
   Step 4, without the loop:
 
@@ -358,8 +366,10 @@ Then `train --run` with `run_in_background`, as above.
 Say whether the WAIT approved itself or the person approved it, how many times the tip was gated
 and the base branch moved. When `ungated` is set, say that no gate ran and why, in its words. Then each change: landed (its `Close` commit and where it was
 archived), ejected (why, in the script's words; whether the loop made it on a gate fault, its
-`cause` `gate`, with its undo, or the person resumed past it; and what the person does next:
-`/sdlc-factory:land NNN` once fixed, or `/sdlc:ship NNN` from its worktree), put back by a stop,
+`cause` `gate`, with its undo, or the person resumed past it; and what the person does next: for
+changes its landing review kept, `/sdlc-factory:land <NNN>`, answered `yes, with a change`, which
+offers them as the fix; otherwise `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship <NNN>`
+from its worktree only where the reason says `ship it by hand`), put back by a stop,
 excluded, or not reached. For a landed change, each acceptance check and its result (and again as stacked), the
 cases' score or why they were skipped (run before any stack), each undone item's disposition and
 where it went (the seed's id, in the register once it closed), and each decision confirmed. Say

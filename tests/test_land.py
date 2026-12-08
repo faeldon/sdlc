@@ -5147,3 +5147,271 @@ def test_an_unread_scope_is_shown_before_the_yes() -> None:
     shown = factory.landing.land_shown([_entry("001-a", cases=cases)])
     assert "Skills' cases (at most $5)" in shown
     assert "  - scope unread: exit 1" in shown
+
+
+# ---------------------------------------------------------------- a kept change at landing (311)
+
+
+def _land_round(
+    folder: Path, k: int, asks: tuple[str, ...] = (), kept=(), dropped=(), ask: str | None = None
+) -> Path:
+    """Landing round `land-<k>` as its reviewers and arbiter leave it: the behaviour check asking
+    for `asks` (passing without any), the code reviewer passing, the arbiter keeping `kept` and
+    dropping `dropped` (each `<role>: <change>`; no `verified.md` without either), and with `ask`,
+    the person's fix for the round in `build/land-<k>.ask.md`."""
+    path = folder / "reviews" / f"land-{k}"
+    path.mkdir(parents=True, exist_ok=True)
+    says = "CHANGES" if asks else "PASS"
+    (path / "behaviour.md").write_text(_verdict("behaviour", says, asks), encoding="utf-8")
+    (path / "code.md").write_text(_verdict("code"), encoding="utf-8")
+    if kept or dropped:
+        lines = [f"- KEPT: {c}" for c in kept] + [f"- DROPPED: {c} — not so" for c in dropped]
+        (path / factory.VERIFIED).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if ask is not None:
+        factory.land_ask_path(folder, k).parent.mkdir(parents=True, exist_ok=True)
+        factory.land_ask_path(folder, k).write_text(ask + "\n", encoding="utf-8")
+    return path
+
+
+KEPT_ONE, KEPT_TWO = "README.md:1: say more", "README.md:2: and why"
+
+
+@pytest.mark.portable
+def test_kept_at_landing_reads_the_newest_answered_round(tmp_path) -> None:
+    """311 R1: the newest landing round with a reply, its kept changes as `<role>: <change>`, and
+    the offer, one line that reads back through `read_fix_words()` exactly."""
+    L, folder = factory.landing, tmp_path / "001-kept"
+    folder.mkdir()
+    assert L.kept_at_landing(folder) is None, "no landing round"
+    _land_round(folder, 1, (KEPT_ONE, KEPT_TWO), kept=(f"behaviour: {KEPT_ONE}",),
+                dropped=(f"behaviour: {KEPT_TWO}",))  # fmt: skip
+    got = L.kept_at_landing(folder)
+    assert got == {
+        "round": 1,
+        "lines": [f"behaviour: {KEPT_ONE}"],
+        "offer": f"behaviour: {KEPT_ONE}",
+        "tried": False,
+    }, got
+    _land_round(folder, 1, (KEPT_ONE, KEPT_TWO), kept=(f"behaviour: {KEPT_ONE}",
+                                                       f"behaviour: {KEPT_TWO}"))  # fmt: skip
+    got = L.kept_at_landing(folder)
+    assert got["offer"] == f"behaviour: {KEPT_ONE}; behaviour: {KEPT_TWO}", got
+    (folder / "decisions.md").write_text(
+        f"# Decisions\n\n- [x] R1 (person, fix): {got['offer']}\n", encoding="utf-8"
+    )
+    assert L.read_fix_words(folder, "R1") == got["offer"], "the offer reads back exactly"
+    (folder / "reviews" / "land-2").mkdir()
+    assert L.kept_at_landing(folder)["round"] == 1, "an empty round a stack opened is skipped"
+    _land_round(folder, 2)
+    assert L.kept_at_landing(folder) is None, "a later round that passed"
+    drops = tmp_path / "002-drops"
+    _land_round(drops, 1, (KEPT_ONE,), dropped=(f"behaviour: {KEPT_ONE}",))
+    assert L.kept_at_landing(drops) is None, "a round that only drops"
+    unread = tmp_path / "003-unread"
+    _land_round(unread, 1, (KEPT_ONE,), kept=("behaviour: nothing it asked",))
+    assert L.kept_at_landing(unread) is None, "an arbitration the script can't read"
+
+
+@pytest.mark.portable
+def test_a_fix_after_a_kept_round_counts_as_tried(tmp_path) -> None:
+    """311 R2: a kept round is tried only when it has its own ask and an earlier landing round
+    kept a change."""
+    L, folder = factory.landing, tmp_path / "001-tried"
+    _land_round(folder, 1, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",))
+    assert L.kept_at_landing(folder)["tried"] is False, "no ask"
+    _land_round(folder, 2, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
+    assert L.kept_at_landing(folder)["tried"] is True, "a fix after a kept round"
+    fresh = tmp_path / "002-fresh"
+    _land_round(fresh, 1, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
+    assert L.kept_at_landing(fresh)["tried"] is False, "an ask with no kept round before it"
+    passed = tmp_path / "003-passed"
+    _land_round(passed, 1)
+    _land_round(passed, 2, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
+    assert L.kept_at_landing(passed)["tried"] is False, "the round before it kept nothing"
+
+
+def _verdict_alone(monkeypatch) -> None:
+    """`land_verdict()` read on a bare folder: every reviewer at depth is behaviour and code, no
+    gate, no agent's edit, and every reply's evidence holds."""
+    run = {"reviewers": ["behaviour", "code"]}
+    monkeypatch.setattr(factory, "_rounds_at_depth", lambda root, folder, cfg: ([], [], run))
+    monkeypatch.setattr(factory, "edit_problems", lambda root, folder: [])
+    monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a: [])
+    monkeypatch.setattr(factory.landing, "_land_gate_state", lambda *a, **k: None)
+
+
+@pytest.mark.portable
+def test_a_kept_landing_round_points_back_to_the_factory(tmp_path, monkeypatch) -> None:
+    """311 R5: a kept landing round names `/sdlc-factory:land <NNN>` and `yes, with a change`,
+    never `ship it by hand`; kept again after a fix, it is shipped by hand."""
+    _verdict_alone(monkeypatch)
+    L, folder = factory.landing, tmp_path / "007-kept"
+    _land_round(folder, 1, (KEPT_ONE, KEPT_TWO), kept=(f"behaviour: {KEPT_ONE}",
+                                                       f"behaviour: {KEPT_TWO}"))  # fmt: skip
+    out = L.land_verdict(tmp_path, folder, {}, 1)
+    assert out["next"] == "stop" and out["problems"] == [
+        "the landing review kept 2 change(s): rerun /sdlc-factory:land 007 and answer yes, with "
+        "a change, which offers them as the fix"
+    ], out
+    _land_round(folder, 2, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
+    out = L.land_verdict(tmp_path, folder, {}, 2)
+    assert out["next"] == "stop" and out["problems"] == [
+        "the landing review kept 1 change(s) again after a fix: ship it by hand with /sdlc:ship 007"
+    ], out
+
+
+def _checked_alone(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    """A ready change `001-kept` in a bare folder, which `land-check` reads with nothing else to
+    signal: its preflight empty, its parts none, its conflicts none, its impact minor."""
+    L, root = factory.landing, tmp_path / "host"
+    folder = root / ".sdlc" / "work" / "001-kept"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        "---\nid: 001\nstage: test\n---\n\n# 001 — Kept\n\n## Problem\n\nIt.\n\n## Outcome\n\n"
+        "- Done.\n",
+        encoding="utf-8",
+    )
+    (folder / "decision.md").write_text(
+        "DECISION: READY\n\nIt does.\n\n- IMPACT: minor — a test\n", encoding="utf-8"
+    )
+    ready = [{"change": folder.name, "worktree": str(root), "decision": "READY", "overlaps": []}]
+    monkeypatch.setattr(factory.parking, "ready", lambda root: ready)
+    monkeypatch.setattr(L, "_preflight", lambda folder, tree: ({}, ""))
+    monkeypatch.setattr(L, "_unreviewed_at_test", lambda root, folder, cfg: [])
+    monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: [])
+    parts = {"checks": [], "person": [], "cases": {}, "undone": [], "assumed": [], "recover": [],
+             "nits": []}  # fmt: skip
+    monkeypatch.setattr(L, "land_parts", lambda folder, pre, root=None, cfg=None: parts)
+    return root, folder
+
+
+def test_land_check_signals_or_excludes_a_kept_change(tmp_path, capsys, monkeypatch) -> None:
+    """311 R3: a change whose landing review kept changes, no fix tried, is a `kept` signal, so
+    the batch is never clear; one kept again after a fix is excluded, for a ship by hand."""
+    L = factory.landing
+    root, folder = _checked_alone(tmp_path, monkeypatch)
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    assert code == 0 and out["clear"] is True, "nothing else signals"
+    _land_round(folder, 1, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",))
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    entry = out["batch"][0]
+    said = ("the landing review kept 1 change(s) in land-1: answer yes, with a change to send "
+            "them to its builder")  # fmt: skip
+    assert entry["signals"] == [said] and entry["signal_kinds"] == ["kept"], entry
+    assert out["clear"] is False and not out["excluded"], out
+    _land_round(folder, 2, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    assert out["batch"] == [], out
+    assert out["excluded"][0]["excluded"] == [
+        "the landing review kept 1 change(s) in land-2 after a fix asked for those of land-1: "
+        "ship it by hand"
+    ], out["excluded"]
+    assert "kept" not in out["excluded"][0]["signal_kinds"], "excluded, never a signal too"
+
+
+def test_land_shown_offers_the_kept_lines(tmp_path, capsys, monkeypatch) -> None:
+    """311 R4: each entry carries `kept`, and the preview lists the kept lines and the offer
+    under that change alone."""
+    L = factory.landing
+    root, folder = _checked_alone(tmp_path, monkeypatch)
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    assert out["batch"][0]["kept"] is None and "Kept by" not in out["shown"], out["shown"]
+    _land_round(folder, 1, (KEPT_ONE, KEPT_TWO), kept=(f"behaviour: {KEPT_ONE}",
+                                                       f"behaviour: {KEPT_TWO}"))  # fmt: skip
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    assert out["batch"][0]["kept"] == L.kept_at_landing(folder), out["batch"][0]
+    assert (
+        "  Kept by the landing review (land-1):\n"
+        f"  - behaviour: {KEPT_ONE}\n"
+        f"  - behaviour: {KEPT_TWO}\n"
+        f"  Offered as the fix: behaviour: {KEPT_ONE}; behaviour: {KEPT_TWO}"
+    ) in out["shown"], out["shown"]
+    plain = L.land_shown([{**out["batch"][0], "change": "002-plain", "kept": None}])
+    assert "Kept by" not in plain and "Offered as the fix" not in plain, plain
+
+
+def test_only_a_kept_change_goes_back_to_the_factory(tmp_path, capsys, monkeypatch) -> None:
+    """311 R6: every other landing stop still ships by hand, worded as before: a red gate as
+    rebased, acceptance checks failing as stacked, a record the ledger doesn't vouch for, a reply
+    unread after its mend and reask, a second conflict, and land-check's exclusions. None names
+    `yes, with a change`."""
+    import inspect
+
+    L = factory.landing
+    _verdict_alone(monkeypatch)
+
+    def stop(folder: Path) -> str:
+        out = L.land_verdict(tmp_path, folder, {}, 1)
+        assert out["next"] == "stop", out
+        return "; ".join(out["problems"])
+
+    said = {}
+    red = tmp_path / "001-red"
+    _land_round(red, 1)
+    monkeypatch.setattr(L, "_land_gate_state", lambda *a, **k: {"current": "FAIL", "exit": 2})
+    said["gate"] = stop(red)
+    monkeypatch.setattr(L, "_land_gate_state", lambda *a, **k: None)
+    checks = tmp_path / "002-checks"
+    _land_round(checks, 1)
+    (checks / "checks.md").write_text("# Checks\n", encoding="utf-8")
+    monkeypatch.setattr(L, "_accept_state", lambda *a, **k: "FAIL")
+    said["accept"] = stop(checks)
+    forged = tmp_path / "003-forged"
+    _land_round(forged, 1)
+    factory.land_gate_path(forged, 1).parent.mkdir(parents=True)
+    factory.land_gate_path(forged, 1).write_text("GATE: PASS\n", encoding="utf-8")
+    monkeypatch.setattr(factory, "vouched", lambda *a: False)
+    said["unvouched"] = stop(forged)
+    unread = tmp_path / "004-unread"
+    _land_round(unread, 1)
+    (unread / "reviews" / "land-1" / "behaviour.md").write_text("I ran it.\n", encoding="utf-8")
+    monkeypatch.setattr(factory, "verdict_unread", lambda path: True)
+    monkeypatch.setattr(L, "land_mended", lambda folder, n: {"behaviour"})
+    monkeypatch.setattr(L, "land_reasked", lambda folder, n: {"behaviour"})
+    said["reask"] = stop(unread)
+    # A second conflict aborts its rebase in `cmd_resolve()`, worded there alone.
+    said["conflict"] = next(
+        ln for ln in inspect.getsource(L.cmd_resolve).splitlines() if '"a second conflict' in ln
+    )
+    root, folder = _checked_alone(tmp_path / "check", monkeypatch)
+    monkeypatch.setattr(
+        L, "_preflight", lambda f, t: ({"risk": {"irreversible": ["db/1.sql"]}}, "")
+    )
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    said["excluded"] = "; ".join(out["excluded"][0]["excluded"])
+    for why, text in said.items():
+        assert "ship it by hand" in text, (why, text)
+        assert "yes, with a change" not in text and "/sdlc-factory:land" not in text, (why, text)
+
+
+@needs_uv
+def test_a_landing_fix_is_said_in_the_commit(tmp_path, capsys) -> None:
+    """311 R8: `land-fix --commit` says the fix in the change's commit, `Fixed while landing
+    (land-<k>): <the ask>`, just before the paragraph holding `Sdlc-Landed:`, which stays last and
+    reads as before; never twice, and not at all for a fix already made."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    tree = _ready(root, "said", "said's one")
+    folder = _folder(tree)
+    assert _run(capsys, L.cmd_land, tree, "001", "person")[0] == 0
+    before = _git(tree, "log", "-1", "--format=%B")
+    assert _run(capsys, L.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
+    (tree / "README.md").write_text("said's one\nTWO\nthree\n", encoding="utf-8")
+    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
+    assert (code, out["fixed"]) == (0, ["README.md"]), out
+    said = f"Fixed while landing (land-1): {FIX_WORDS}"
+    message = _git(tree, "log", "-1", "--format=%B")
+    paragraphs = message.split("\n\n")
+    assert paragraphs[-2] == said and paragraphs[-1] == before.split("\n\n")[-1], message
+    assert paragraphs[:-2] == before.split("\n\n")[:-1], "the rest as it was"
+    assert sdlc.metrics.parse_trailers(message) == sdlc.metrics.parse_trailers(before)
+    assert L._say_fixed(tree, folder, 1, FIX_WORDS) is None
+    assert _git(tree, "log", "-1", "--format=%B") == message, "never twice"
+    assert _git(tree, "status", "--porcelain") == "" and _git(tree, "rev-list", "--count",
+                                                               "main..HEAD") == "1"  # fmt: skip
+    (tmp_path / "made").mkdir()
+    made_root = _repo(tmp_path / "made")
+    made, _, _ = _already_made(made_root, capsys, "made")
+    code, out = _run(capsys, L.cmd_land_fix, made, "001", None, True)
+    assert (code, out["already_made"]) == (0, True), out
+    assert "Fixed while landing" not in _git(made, "log", "-1", "--format=%B"), "nothing amended"

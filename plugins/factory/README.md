@@ -181,7 +181,14 @@ reviewing, and deciding whether to escalate.
   and every reviewer at its depth reads it before it lands; a builder that finds it already made
   edits nothing, answers `FIX: ALREADY MADE` with its evidence, and the train goes on to the gate
   and that review all the same. Your words for it go into the change's
-  `decisions.md` as a ticked `(person, fix)` line, never on a command line. Answer
+  `decisions.md` as a ticked `(person, fix)` line, never on a command line, and a fix that
+  changed something is said in its commit, `Fixed while landing (land-<n>): <the words>`. A
+  change ejected because its landing review kept changes isn't shipped by hand: its next landing
+  shows the kept lines, offered as the fix, and is never clear; `yes, with a change` sends them,
+  as written or as you edit them, to its builder. Its commit, made by the landing that ejected
+  it, is recorded as yours (`Sdlc-Landed: by=person`) when it closes, even if that first landing
+  passed itself, since your yes passed the fix. A change kept again after that fix is shipped by
+  hand. Answer
   `yes, with a change` and name a change and one of `major`, `minor`, `patch` or `none`, and it
   ships with that impact in place of its approver's (`train --begin --impact <NNN>=<part>`), its
   commit saying whose it is (`Sdlc-Landed: by=person impact=<yours> proposed=<theirs>`); an
@@ -190,7 +197,8 @@ reviewing, and deciding whether to escalate.
   One approval covers the batch, and it **passes itself when no change in it carries a risk
   signal** (a sensitive or irreversible path, `impact: major`, an ESCALATE, an open or assumed
   decision, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
-  has seen, a path no review read, a fix made while landing, acceptance checks not already
+  has seen, a path no review read, a fix made while landing, changes the last landing review
+  kept, acceptance checks not already
   passed on the build as it stands, skills' cases in
   scope (and any that failed, hit the sandbox, were inconclusive or skipped, or a host scope
   that didn't read), undone notes, nits to file, a
