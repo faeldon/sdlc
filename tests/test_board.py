@@ -3825,6 +3825,22 @@ def _costs(folder: Path, usd: float) -> None:
            json.dumps({"session": "s-1", "role": "builder", "cost_usd": usd}) + "\n")  # fmt: skip
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the flock path; Windows unlocks its byte")
+def test_the_boards_release_lets_go_with_the_descriptor_still_open(tmp_path) -> None:
+    """317: `_release()` releases a flock itself, never leaving it to the descriptor's close: once
+    it returns, another descriptor takes the lock without waiting."""
+    path = tmp_path / "lock"
+    held = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    other = os.open(path, os.O_RDWR)
+    try:
+        assert sdlc._try_lock(held) and not sdlc._try_lock(other), "the lock wasn't taken"
+        board._release(held)
+        assert sdlc._try_lock(other), "the lock was kept past `_release()`"
+    finally:
+        os.close(other)
+        os.close(held)
+
+
 @pytest.mark.portable
 def test_reading_autopilot_creates_nothing_and_holds_nothing(repo) -> None:
     """245 R11: with no state file the band is None and nothing is made; with one, the run lock

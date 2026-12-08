@@ -333,13 +333,17 @@ def autopilot_file(root: Path, name: str) -> Path | None:
 
 
 def _release(fd: int) -> None:
-    """The factory's `_unlock()`: Windows unlocks the byte; elsewhere closing the descriptor
-    drops the flock."""
+    """The factory's `_unlock()`: Windows unlocks the byte; elsewhere the flock is let go here,
+    never left to the descriptor's close (317)."""
     if os.name == "nt":
         import msvcrt
 
         os.lseek(fd, 0, os.SEEK_SET)
         msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def _repo_id(home: Path) -> str:

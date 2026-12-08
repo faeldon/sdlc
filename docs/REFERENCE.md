@@ -252,7 +252,8 @@ takes a free slot it also reads the machine's memory pressure (macOS's kernel pr
 warn or worse, Linux's PSI `some avg10` of 10 or more, else `MemAvailable` under a tenth of
 `MemTotal`, Windows' memory load of 90% or more): while the machine reports pressure it lets the
 slot go, prints `NNN-slug: waiting for memory (the machine reports memory pressure)` once, and
-reads again every 5 seconds. The slot wait and the memory wait share one clock, at most
+reads again every 5 seconds. A gate behind the head of the gate queue that finds a slot free
+reads it too, and waits on memory rather than on a slot. The slot wait and the memory wait share one clock, at most
 `SLOT_WAIT` (an hour): past it a build round's gate parks the change on `memory` (held by `other
 processes`), a landing's gate stops the train naming memory, and `factory.py check` exits 1 with
 `no memory came free in …`. A platform with no reading, or a reading that fails, never waits.

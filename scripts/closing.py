@@ -86,7 +86,11 @@ def _flock_lock(fd: int) -> None:
 
 
 def _flock_unlock(fd: int) -> None:
-    pass  # closing the descriptor releases a flock
+    """Let go of the flock on `fd` here, never leaving it to the descriptor's close (317), as
+    `factory.py`'s `_unlock()` does: a lock held past its use is the trap 309 hit."""
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 # Each module is imported only where it exists: neither is at the top of the file.
@@ -145,7 +149,7 @@ def _main_lock(home: Path) -> Iterator[None]:
             depth[key] = 0
             _unlock(fd)
     finally:
-        os.close(fd)  # and with it a flock
+        os.close(fd)
 
 
 def _inherit_lock(home: Path, held: str | None) -> bool:

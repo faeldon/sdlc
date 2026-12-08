@@ -166,6 +166,23 @@ def test_the_lock_is_a_file_in_the_git_dir_that_git_status_never_shows(tmp_path:
     assert sdlc.closing._lock_path(bare) == bare / ".sdlc" / "lock"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the flock pair; Windows has its own")
+def test_the_main_locks_unlock_lets_go_with_the_descriptor_still_open(tmp_path: Path) -> None:
+    """317: `closing._unlock()` releases a flock itself, never leaving it to the descriptor's
+    close: once it returns, another descriptor takes the lock without waiting."""
+    path = tmp_path / "lock"
+    held = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    other = os.open(path, os.O_RDWR)
+    try:
+        sdlc.closing._lock(held)
+        assert not sdlc._try_lock(other), "the lock wasn't taken"
+        sdlc.closing._unlock(held)
+        assert sdlc._try_lock(other), "the lock was kept past `_unlock()`"
+    finally:
+        os.close(other)
+        os.close(held)
+
+
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv, as the skills do")
 def test_status_prints_utf8_under_a_code_page_without_its_marks(tmp_path: Path) -> None:
     """R5: a console in cp1252 has no `■`; the script writes UTF-8 anyway, and exits 0."""

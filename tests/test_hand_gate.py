@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -1238,3 +1239,60 @@ def test_the_hand_gate_takes_its_ticket_away_on_every_way_out(repo, tmp_path, mo
     with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, 1, NAME, 0.5):
         pass
     assert _ticket_count(repo) == 0, "a memory timeout, or the dead ticket, left a file"
+
+
+def test_the_hand_gates_grace_keeps_a_gate_ahead_that_has_just_gone_from_counting_as_a_wait(
+    repo, capsys, monkeypatch
+) -> None:
+    """317, for 309 R12: `_hand_slot()` as `gate_slot()`: two slots, one held, a live ticket ahead
+    dropped just after the hand gate's own appears. Within `SLOT_GRACE` it takes the free slot
+    with no wait and says nothing; with no grace it would say it waits."""
+    monkeypatch.setattr(sdlc, "SLOT_GRACE", 5.0)
+    where = _common(repo)
+    taken = os.open(where / sdlc.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
+    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+
+    def drop() -> None:
+        _until(lambda: _tickets_in(repo) == 2)
+        factory._drop_ticket(where, token, fd)
+
+    thread = threading.Thread(target=drop)
+    try:
+        assert sdlc._try_lock(taken)
+        thread.start()
+        with sdlc._hand_slot(repo, 2, NAME, 60) as (slot, waited):
+            assert (slot, waited) == (1, 0.0)
+    finally:
+        thread.join(timeout=30)
+        os.close(taken)
+    assert capsys.readouterr().err == ""
+    assert _ticket_count(repo) == 0
+
+
+def test_a_hand_gate_behind_the_head_waits_on_memory(repo, capsys, monkeypatch) -> None:
+    """317: `_hand_slot()` as `gate_slot()`: under pressure, behind the head with a slot free, it
+    says, and gives up on, memory (`MemoryTimeout`), never a busy slot; with every slot held it
+    still waits on the slot."""
+    monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(sdlc, "memory_pressure", lambda: True)
+    where = _common(repo)
+    slot_line = f"{NAME}: waiting for a gate slot (1 of 1 in use), up to 0.5 seconds"
+    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+    try:
+        with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, 1, NAME, 0.5):
+            pass
+        err = capsys.readouterr().err.splitlines()
+        assert err == [HAND_MEMORY_LINE + "0.5 seconds"], err
+        taken = os.open(where / sdlc.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            assert sdlc._try_lock(taken)
+            with pytest.raises(sdlc.SlotTimeout) as raised, sdlc._hand_slot(repo, 1, NAME, 0.5):
+                pass
+        finally:
+            os.close(taken)
+        assert not isinstance(raised.value, sdlc.MemoryTimeout)
+        err = capsys.readouterr().err.splitlines()
+        assert err[0] == slot_line and not any("memory" in line for line in err), err
+    finally:
+        factory._drop_ticket(where, token, fd)
+    assert _ticket_count(repo) == 0

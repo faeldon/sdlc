@@ -3690,8 +3690,9 @@ def _take_ticket(common: Path, change: str, dependents: int) -> tuple[str, int]:
     return token, fd
 
 
-def _take_place(fds: list[int], place: int) -> int | None:
-    """`factory.py`'s `_take_place()`: one slot when at least `place + 1` are free now."""
+def _take_place(fds: list[int], place: int) -> tuple[int | None, int]:
+    """`factory.py`'s `_take_place()`: one slot when at least `place + 1` are free now, and how
+    many it found free, up to `place + 1`."""
     got = []
     for k, fd in enumerate(fds):
         if len(got) > place:
@@ -3702,7 +3703,7 @@ def _take_place(fds: list[int], place: int) -> int | None:
     for k in got:
         if k != keep:
             _slot_unlock(fds[k])
-    return keep
+    return keep, len(got)
 
 
 @contextmanager
@@ -3714,7 +3715,8 @@ def _hand_slot(
     queue (309 R14): a ticket at `normal` with its dependents (`_hand_dependents()`), a slot taken
     only when its place, from 0, is less than the slots free, its ticket gone once it holds one
     and on every other way out, and a dead ticket ahead removed. A slot found free while the
-    machine reports memory pressure is let go and memory read again every `MEMORY_POLL`. Each
+    machine reports memory pressure is let go and memory read again every `MEMORY_POLL`, behind
+    the head as at it (317); with every slot held, memory is not read. Each
     wait says so once on stderr, naming its limit, and its place again when it changes; the two
     share one clock: past `wait` with no slot, `SlotTimeout`, or `MemoryTimeout` when a slot was
     free but memory short, every descriptor closed. Outside a git repo there are no slots:
@@ -3734,10 +3736,15 @@ def _hand_slot(
         while held is None:
             queue = _queue_at(where, token, clear=True)
             place = next(i for i, t in enumerate(queue) if t["token"] == token)
-            held = _take_place(fds, place)
-            if held is not None and _short_of_memory():
-                _slot_unlock(fds[held])
-                held = None
+            held, free = _take_place(fds, place)
+            if held is None and not said and time.monotonic() - start < SLOT_GRACE:
+                time.sleep(SLOT_GRACE_POLL)
+                continue
+            # Behind the head, a free slot means memory is read too (317), as `gate_slot()` does.
+            if (held is not None or free) and _short_of_memory():
+                if held is not None:
+                    _slot_unlock(fds[held])
+                    held = None
                 if time.monotonic() - start >= wait:
                     raise MemoryTimeout
                 if not short_said:
@@ -3745,9 +3752,6 @@ def _hand_slot(
                           f"up to {_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
                     short_said = True
                 time.sleep(MEMORY_POLL)
-                continue
-            if held is None and not said and time.monotonic() - start < SLOT_GRACE:
-                time.sleep(SLOT_GRACE_POLL)
                 continue
             if held is None:
                 if time.monotonic() - start >= wait:

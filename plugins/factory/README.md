@@ -295,7 +295,9 @@ spec.
   change more open changes wait on (by `depends_on:` or a hold) goes first, then whoever has waited
   longest. A `normal` gate that has waited 30 minutes counts as `urgent`, ahead of fresher build
   gates however many changes wait on them, and still behind every landing's gate. Nothing pre-empts a gate already running, a gate gone (its ticket's lock free) is
-  skipped and cleared, and memory pressure holds the head of the line as it holds any gate. A
+  skipped and cleared, and memory pressure holds the head of the line as it holds any gate; a
+  gate behind the head that finds a slot free reads memory too, and waits on memory, not on a
+  slot, while the machine reports pressure. A
   waiting gate prints its place after its waiting line, and again when the place or the level
   changes: `NNN-slug: place 2 in line for a gate slot (normal; 1 open changes wait on it; waited
   40s)`. `sdlc.py status` lists the line under `Gate queue`, and the board shows it as a strip.

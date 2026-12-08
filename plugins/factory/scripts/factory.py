@@ -5311,10 +5311,11 @@ def _place_line(change: str, place: int, ticket: dict, waited: float) -> str:
     )
 
 
-def _take_place(fds: list[int], place: int) -> int | None:
-    """One slot, when at least `place + 1` are free now: the slots are tried in turn, each one
-    taken held until enough are, then all but the first let go. Too few, and every one taken is
-    let go: a ticket ahead of this one is owed it."""
+def _take_place(fds: list[int], place: int) -> tuple[int | None, int]:
+    """One slot, when at least `place + 1` are free now, and how many it found free, up to
+    `place + 1`: the slots are tried in turn, each one taken held until enough are, then all but
+    the first let go. Too few, and every one taken is let go: a ticket ahead of this one is owed
+    it."""
     got = []
     for k, fd in enumerate(fds):
         if len(got) > place:
@@ -5325,7 +5326,7 @@ def _take_place(fds: list[int], place: int) -> int | None:
     for k in got:
         if k != keep:
             _unlock(fds[k])
-    return keep
+    return keep, len(got)
 
 
 @contextmanager
@@ -5338,7 +5339,8 @@ def gate_slot(
     with the dependents `gate_dependents()` counts once, and takes a slot only when its place in
     `gate_queue_at()`, from 0, is less than the slots it finds free; the ticket goes once it holds
     a slot, and on every other way out. A slot found free under pressure is let go at once and
-    memory read again every `MEMORY_POLL` (237 R8). Each wait says so once, on stderr, and the
+    memory read again every `MEMORY_POLL` (237 R8), by the head and by a gate behind it alike
+    (317): with every slot held, memory is not read. Each wait says so once, on stderr, and the
     place line again when the place or the level changes; the waits share one clock of at most
     `SLOT_WAIT` seconds: past it, `SlotWaitExpired` (`MemoryWaitExpired` when a slot was free but
     memory short) is raised as the block is entered, holding nothing. Outside a git repo there are
@@ -5357,10 +5359,16 @@ def gate_slot(
         while held is None:
             queue = gate_queue_at(where, token)
             place = next(i for i, t in enumerate(queue) if t["token"] == token)
-            held = _take_place(fds, place)
-            if held is not None and _short_of_memory():
-                _unlock(fds[held])
-                held = None
+            held, free = _take_place(fds, place)
+            if held is None and not said and time.monotonic() - start < SLOT_GRACE:
+                time.sleep(SLOT_GRACE_POLL)
+                continue
+            # A gate behind the head reads memory too while a slot is free (317): under
+            # pressure the head lets its slot go, and the true reason to wait is memory.
+            if (held is not None or free) and _short_of_memory():
+                if held is not None:
+                    _unlock(fds[held])
+                    held = None
                 if not short_said:
                     print(f"{change}: waiting for memory (the machine reports memory pressure)",
                           file=sys.stderr, flush=True)  # fmt: skip
@@ -5368,9 +5376,6 @@ def gate_slot(
                 if time.monotonic() - start >= SLOT_WAIT:
                     raise MemoryWaitExpired(round(time.monotonic() - start, 1))
                 time.sleep(MEMORY_POLL)
-                continue
-            if held is None and not said and time.monotonic() - start < SLOT_GRACE:
-                time.sleep(SLOT_GRACE_POLL)
                 continue
             if held is None:
                 if not said:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -436,6 +437,70 @@ def test_an_uncontested_gate_starts_as_before(tmp_path, capsys) -> None:
     finally:
         factory._drop_ticket(where, token, fd)
     assert capsys.readouterr().err == ""
+    assert _tickets(root) == []
+
+
+def test_the_grace_keeps_a_gate_ahead_that_has_just_gone_from_counting_as_a_wait(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """317, for R12: two slots, one held; a live ticket ahead, dropped just after the gate's own
+    appears, as a gate ahead that has taken its slot drops its ticket a moment later. Within
+    `SLOT_GRACE` the gate takes the free slot with no wait and says nothing; with no grace it would
+    say it waits."""
+    monkeypatch.setattr(factory, "SLOT_GRACE", 5.0)
+    root = _repo(tmp_path)
+    where = _common(root)
+    taken = os.open(where / factory.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
+    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+
+    def drop() -> None:
+        _until(lambda: _jsons(root) == 2)
+        factory._drop_ticket(where, token, fd)
+
+    thread = threading.Thread(target=drop)
+    try:
+        assert factory._try_lock(taken)
+        thread.start()
+        with factory.gate_slot(root, 2, NAME) as (slot, waited):
+            assert (slot, waited) == (1, 0.0)
+    finally:
+        thread.join(timeout=30)
+        os.close(taken)
+    assert capsys.readouterr().err == ""
+    assert _tickets(root) == []
+
+
+SLOT_LINE = f"{NAME}: waiting for a gate slot (1 of 1 in use)"
+MEMORY_LINE = f"{NAME}: waiting for memory (the machine reports memory pressure)"
+
+
+def test_a_gate_behind_the_head_waits_on_memory(tmp_path, capsys, monkeypatch) -> None:
+    """317: under pressure, a gate behind the head with a slot free says, and gives up on, memory
+    (`MemoryWaitExpired`, which a build round parks on as `memory`), never a busy slot. With every
+    slot held it still waits on the slot, as before."""
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.5)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(factory, "memory_pressure", lambda: True)
+    root = _repo(tmp_path)
+    where = _common(root)
+    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+    try:
+        with pytest.raises(factory.MemoryWaitExpired), factory.gate_slot(root, 1, NAME):
+            pass
+        err = capsys.readouterr().err.splitlines()
+        assert err == [MEMORY_LINE], err
+        taken = os.open(where / factory.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            assert factory._try_lock(taken)
+            with pytest.raises(factory.SlotWaitExpired) as raised, factory.gate_slot(root, 1, NAME):
+                pass
+        finally:
+            os.close(taken)
+        assert not isinstance(raised.value, factory.MemoryWaitExpired)
+        err = capsys.readouterr().err.splitlines()
+        assert err[0] == SLOT_LINE and MEMORY_LINE not in err, err
+    finally:
+        factory._drop_ticket(where, token, fd)
     assert _tickets(root) == []
 
 
