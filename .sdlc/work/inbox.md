@@ -156,13 +156,6 @@ Raised 2026-11-22.
 Theme: refactor
 Raised by the retrospective of 2026-11-22.
 
-## [2026-11-22-46] [idea] Split sdlc.py where it grew back
-
-`sdlc.py` grew from 9,884 to 11,322 lines this window, undoing most of the last split, and it changed together with `docs/REFERENCE.md` in 15 of its 16 changes. Find the jobs it took on this window (among them the update check, CI on the base branch and upstream bugs) and move each that stands alone into a module loaded by path, as `closing.py` and `retro.py` are.
-After: 2026-11-22-45
-Theme: refactor
-Raised by the retrospective of 2026-11-22.
-
 ## [2026-11-22-48] [idea] Prune the slow and drifted tests
 
 The suite takes 2,899 seconds serially (median test 0.2 s), and the gate's round median rose to 261.5 seconds. Candidates to merge, rewrite, move or delete:
