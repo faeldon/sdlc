@@ -60,7 +60,8 @@ MENDED = Path("runs") / "mended"
 MEND_CAUSES = Path("runs") / "mend-causes"
 MEND_CAUSE_NAMES = (
     "no-evidence", "no-record", "read-cited", "never-run", "no-exit", "red-run", "part-run",
-    "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers", "other",
+    "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers",
+    "refused", "other",
 )  # fmt: skip
 BUILDER_SESSIONS = Path("runs") / "builder.sessions"
 SESSIONS = ".sessions"

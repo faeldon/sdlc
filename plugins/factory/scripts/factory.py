@@ -6591,7 +6591,8 @@ REASK = "reask"
 MEND_CAUSES = Path("runs") / "mend-causes"
 MEND_CAUSE_NAMES = (
     "no-evidence", "no-record", "read-cited", "never-run", "no-exit", "red-run", "part-run",
-    "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers", "other",
+    "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers",
+    "refused", "other",
 )  # fmt: skip
 # The names a record from before the verifier became the arbiter holds, each read as the name it
 # has now: a role (`costs.jsonl`'s `role`, `runs/<role>.sessions`, `runs/mended`), a build step
@@ -7503,9 +7504,9 @@ MEND_MARKERS = (
     (NO_DECISION, "decision-lines"), (UNCARRIED, "uncarried-default"), (NO_REASON, "no-reason"),
     ("holds no VERDICT", "verdict-lines"), (evidence.EVIDENCE_NO_SECTION, "no-evidence"),
     (evidence.EVIDENCE_CITES_NOTHING, "no-evidence"), (evidence.EVIDENCE_NO_RECORD, "no-record"),
-    (evidence.READ_NOT_RUN, "read-cited"), (evidence.CITED_NEVER_RAN, "never-run"),
-    (evidence.CITED_NO_EXIT, "no-exit"), (evidence.CITED_PART_RUN, "part-run"),
-    (evidence.CITED_RED_RUN, "red-run"),
+    (evidence.READ_NOT_RUN, "read-cited"), (evidence.CITED_REFUSED, "refused"),
+    (evidence.CITED_NEVER_RAN, "never-run"), (evidence.CITED_NO_EXIT, "no-exit"),
+    (evidence.CITED_PART_RUN, "part-run"), (evidence.CITED_RED_RUN, "red-run"),
 )  # fmt: skip
 
 

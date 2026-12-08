@@ -103,9 +103,11 @@ variable as you ran it (`$S`, `"$PWD"`), never the value it held. A file you rea
 Read tool is no command: name it in prose, never as a `$ ` line (the gate record, a review, a
 source file). Write each with no `exit:` line and no copied output: the script reads each
 one's exit and output from your session itself, so run a cited command unpiped (a pipe's exit is
-its last stage's). Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran,
-every line of it, or put the script in a file and cite that file's run. A cited command that failed
-is your evidence for a CHANGE, never a stop; one you never ran, or whose last run has no exit, is. A
-command a hook refused never ran, so it is no `$ ` line: list it under `## Notes`, as one you
-couldn't run, with the hook's message. A result without its `$` line is a claim, and the skill's
+its last stage's), and in a response of its own, with no other tool call beside it: auto mode can
+refuse a call sent alongside others before it starts. Cite a command that spans lines (a
+`python3 -c "…"`, a heredoc) as it ran, every line of it, or put the script in a file and cite
+that file's run. A cited command that failed is your evidence for a CHANGE, never a stop; one you
+never ran, or whose last run has no exit, is. A run the harness refused before it started is no
+run: run that command again in a response of its own. A command a hook refused never ran, so it
+is no `$ ` line: list it under `## Notes`, as one you couldn't run, with the hook's message. A result without its `$` line is a claim, and the skill's
 script stops the run on a reply without this section.

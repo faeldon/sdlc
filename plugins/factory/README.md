@@ -428,7 +428,8 @@ spec.
   each citation against that record (`evidence_problems()`), never the reply's own lines. A
   citation the check refuses is a stop, and its mend names each one; a behaviour check's failing
   command is its finding instead. The rules the check applies (a chain's parts,
-  `set -o pipefail`, a `! ` citation, a record never written) are `scripts/evidence.py`'s
+  `set -o pipefail`, a `! ` citation, a run the harness refused before it started, a `cd` home
+  after a trip elsewhere, a record never written) are `scripts/evidence.py`'s
   docstring. A verdict or decision that follows prose is read where it stands (`opening()`). A reply
   without its evidence, or holding answers the script can't read (verdict or decision lines that
   disagree, none of them first, a reply with no verdict or decision line at all, or an arbiter's

@@ -19,7 +19,8 @@ it would be in history for good. Each version of the record is vouched for in th
 before it is written (`factory._vouch()`), and a record the script didn't write is never added to.
 
 The judgement (`evidence_problems()`, the one judge). Each citation is checked against the
-record's latest run of that exact command, runs of whitespace aside, an echoed exit
+record's latest run that started of that exact command (refused runs below), runs of whitespace
+aside, an echoed exit
 (`; echo "exit: $?"`) dropped and a credential redacted as the record redacts it: one never run,
 one whose last run has no exit, and, for the builder and the resolver, one that exited non-zero, is
 a problem naming the command, and its mend names each. A `$ ` line no call ran but a call printed
@@ -33,12 +34,22 @@ cited raw or as `<path-to-clone>` names the same run. One way only (`_cloned()`)
 `.claude/worktrees/`, while a citation that spells out a worktree names only that worktree's runs,
 so it never borrows a run in the main checkout or another change's worktree.
 
-A `cd` home (305). A citation no call ran as written, led by `cd <dir> && ` with `<dir>` the
-session's own checkout (`_own_checkout()`: its path as the record writes it, or a bare
-`<path-to-clone>`), is judged as the rest of its chain (`_home_cd()`), since the session already
-ran there: but only while no call it ran moved elsewhere (`_stayed()`), where a recorded bare
-`<path-to-clone>` is the main checkout alone, so a worktree's session that ran there left home.
-A `cd` into any other directory still has to have run.
+A `cd` home (305, 322). A citation no call ran as written, led by `cd <dir> && ` with `<dir>`
+the session's own checkout (`_own_checkout()`: its path as the record writes it, or a bare
+`<path-to-clone>`), is judged as the rest of its chain (`_home_cd()`) against the calls that ran
+at home (`_home_calls()`): each `## Run` starts there, a call that moves elsewhere leaves it, where
+a recorded bare `<path-to-clone>` is the main checkout alone, so a worktree's session that ran
+there left home, and the harness's `Shell cwd was reset to <own>` as a call's last line of output
+(`CWD_RESET`), or a move only home, brings it back. A move with no reset line keeps it away. A
+`cd` into any other directory still has to have run.
+
+Refused runs (322). A call the harness refused before its command started, an auto mode
+classifier's denial or its no-verdict for a call sent beside others, known only by those words
+starting its `why` (`REFUSED_BEFORE_RUN`, `_refused()`), is no run: every judgement reads the
+calls that started, so an earlier run decides. A citation whose every run was refused is still a
+problem (`CITED_REFUSED`), naming the latest refusal and saying to run it again in a response of
+its own. A run that started and gave no exit (no result, a timeout) still counts. Which calls are
+left out is decided as the record is read; the record itself is never rewritten.
 
 Parts of a call (249, 263). A citation no call ran whole counts as run when it is one stage of a
 `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that ran (`command_parts()`,
@@ -384,16 +395,34 @@ def _home_cd(key: str, own: set[str]) -> str | None:
     return (NEGATED if negated else "") + body[m.end() :]
 
 
-def _stayed(calls: list[dict], own: str) -> bool:
-    """Whether the session's commands all ran from its own checkout `own`, as the record writes
-    it (305): no call it ran moved elsewhere with a `cd`, `pushd` or `popd` (`CD_MOVES_RE`), one
-    into the main checkout included when the session ran in a worktree. Conservative: a `cd`
-    elsewhere in a subshell or a brace group counts as a move too."""
-    return not any(
-        not _home(m.group(1), {own})
-        for call in calls
-        for m in CD_MOVES_RE.finditer(call["command"])
-    )
+# The harness's last line of a call's result after a `cd` out of the session's working
+# directories, which the next call doesn't inherit (322 R6), as 313's round-3 behaviour record
+# holds it: `Shell cwd was reset to <dir>`.
+CWD_RESET = "Shell cwd was reset to "
+
+
+def _home_calls(calls: list[dict], own: str) -> list[dict]:
+    """The calls of `calls` (refused ones already left out) that ran from the session's own
+    checkout `own`, as the record writes it (305, 322 R6). Each `## Run` starts at home. A call ran
+    there when the session was at home before it and every `cd`, `pushd` or `popd` it runs
+    (`CD_MOVES_RE`) names `own`, one into the main checkout a move when the session ran in a
+    worktree. After a call, the session is home again when its output's last line is
+    `CWD_RESET` naming `own`, or it moved only home; else a move elsewhere leaves it away.
+    Conservative: a `cd` elsewhere in a subshell or a brace group counts as a move too, and a
+    move with no reset line keeps the session away, the harness's rule not guessed."""
+    home, run, at_home = [], None, True
+    for call in calls:
+        if call["run"] != run:
+            run, at_home = call["run"], True
+        moves = [_home(m.group(1), {own}) for m in CD_MOVES_RE.finditer(call["command"])]
+        if at_home and all(moves):
+            home.append(call)
+        lines = [line for line in call["output"].splitlines() if line.strip()]
+        if lines and lines[-1].strip() == f"{CWD_RESET}{own}":
+            at_home = True
+        elif moves:
+            at_home = all(moves)
+    return home
 
 
 HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
@@ -650,6 +679,23 @@ CITED_NEVER_RAN = "the session never ran it"
 CITED_NO_EXIT = "its last run has no exit"
 CITED_PART_RUN = "it ran only as part of"
 CITED_RED_RUN = "its last run exited"
+CITED_REFUSED = "the harness refused every run of it before it started"
+
+
+# The harness's words for a Bash call it refused before the command started (322 R1), each the
+# start of the call's `why` as a record writes it: an auto mode classifier's denial
+# (`tests/fixtures/stream-bash-calls.jsonl`) and its no-verdict for a call sent beside others
+# (2026-12-08-19). Only these: an unknown wording stays a run with no exit (`CITED_NO_EXIT`).
+REFUSED_BEFORE_RUN = (
+    "Permission for this action was denied by the Claude Code auto mode classifier",
+    "The server-side auto mode classifier gave no verdict",
+)
+
+
+def _refused(call: dict) -> bool:
+    """Whether the harness refused `call` before its command started (322 R1): no exit, and a
+    `why` in `REFUSED_BEFORE_RUN`'s words. Such a call is no run for judging."""
+    return call["exit"] is None and (call["why"] or "").startswith(REFUSED_BEFORE_RUN)
 
 
 FILE_READERS = ("cat", "head", "tail")
@@ -671,6 +717,19 @@ def _reads_a_file(command: str) -> bool:
         return False
     operands = [w for w in words[1:] if not w.startswith("-") and not w.isdigit()]
     return len(operands) > (words[0] == "sed")
+
+
+def _refused_why(refusals: list[dict], key: str, rest: str | None, name: str) -> str | None:
+    """The `why` of the latest refused call (`_refused()`) that ran citation `key`, or, for one
+    led by a `cd` home, the `rest` after it (`_home_cd()`), whole or as a part, as
+    `_expected_run()` finds it (322 R3); None when no refused call did."""
+    for cited in (key, rest):
+        if cited is None:
+            continue
+        call, part, _ = _expected_run(refusals, cited, name)
+        if call is not None or part is not None:
+            return (call or part[0])["why"]
+    return None
 
 
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
@@ -701,12 +760,14 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         return [
             f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: {unchecked}"
         ]
-    calls = read_evidence_record(record.read_text(encoding="utf-8"))
+    recorded = read_evidence_record(record.read_text(encoding="utf-8"))
+    calls = [call for call in recorded if not _refused(call)]
+    refusals = [call for call in recorded if _refused(call)]
     cited = cited_commands(factory._placeholders(text, root))
     if cited is None:
         return [f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
                 "`$ <command>`"]  # fmt: skip
-    printed = {_command_key(line) for call in calls for line in call["output"].splitlines()}
+    printed = {_command_key(line) for call in recorded for line in call["output"].splitlines()}
     last = {_command_key(call["command"]): call for call in calls}
     own = _own_checkout(root)
     problems, citing, cited_home = [], 0, {own, BARE_CLONE}
@@ -714,14 +775,20 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         key = _command_key(command)
         call, part, flip = _expected_run(calls, key, folder.name)
         rest = _home_cd(key, cited_home) if call is None and part is None else None
-        if rest is not None and _stayed(calls, own):
-            found = _expected_run(calls, rest, folder.name)
+        if rest is not None:
+            found = _expected_run(_home_calls(calls, own), rest, folder.name)
             if found[0] is not None or found[1] is not None:
                 key, (call, part, flip) = rest, found
-        if call is None and part is None and _command_key(f"$ {command}") in printed:
+        unrun = call is None and part is None
+        why = _refused_why(refusals, key, rest, folder.name) if unrun else None
+        if unrun and why is None and _command_key(f"$ {command}") in printed:
             continue
         citing += 1
         shown = " ".join(command.split())
+        if why is not None:
+            problems.append(f"{where}: `{shown}`: {CITED_REFUSED} ({why}): run it again in a "
+                            "response of its own, with no other call beside it")  # fmt: skip
+            continue
         if part is not None:
             call, known, piped = part
             whole = " ".join(call["command"].split())

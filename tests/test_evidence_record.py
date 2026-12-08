@@ -1257,8 +1257,196 @@ def test_the_mend_markers_are_the_evidence_wordings() -> None:
     object."""
     names = ("EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
              "READ_NOT_RUN", "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN",
-             "CITED_RED_RUN")  # fmt: skip
+             "CITED_RED_RUN", "CITED_REFUSED")  # fmt: skip
     markers = [marker for marker, _ in factory.MEND_MARKERS]
     for name in names:
         wording = getattr(factory.evidence, name)
         assert any(marker is wording for marker in markers), name
+
+
+# ---------------------------------------------------------------- 322: a run refused before it ran
+
+NO_VERDICT = (
+    "The server-side auto mode classifier gave no verdict for Bash: another call in this response "
+    "was changed after auto mode reviewed it, or could not be confirmed unchanged"
+)
+DENIED = "Permission for this action was denied by the Claude Code auto mode classifier. Reason: x"
+TIMED_OUT = "Command timed out after 2m 0.0s"
+
+
+@pytest.mark.portable
+def test_a_refusal_is_only_the_harness_s_words() -> None:
+    """322 R1: a call with no exit whose why starts with one of the harness's refusal wordings is
+    refused before it ran; any other call with no exit, and any call with an exit whatever it
+    printed, is not."""
+    refused = factory.evidence._refused
+    for why in (NO_VERDICT, DENIED):
+        assert refused(_call(PYTEST, None, why=why)), why
+    for why in ("no result came", "it ran in the background",
+                "its echoed exit isn't in its output", "its result didn't say whether it failed",
+                TIMED_OUT, "Error: boom", None):  # fmt: skip
+        assert not refused(_call(PYTEST, None, why=why)), why
+    for exit in (0, 1):
+        assert not refused(_call(PYTEST, exit, output=f"{NO_VERDICT}\n{DENIED}", why=NO_VERDICT))
+
+
+def _streamed(tmp_path, reply: str, *streams: str, role: str = "builder") -> tuple[list, Path]:
+    """`evidence_problems()` on `reply` as `role`'s, its record written from each stream in turn
+    through `session_calls()`, one `## Run` each; and the record's path."""
+    root = tmp_path / "repo"
+    if not root.exists():
+        root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    rel = "build/round-1.md" if role == "builder" else "reviews/round-1/behaviour.md"
+    path = folder / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(reply, encoding="utf-8")
+    record = factory.evidence.evidence_record(folder, path)
+    if record.exists():
+        record.unlink()
+    for k, stream in enumerate(streams, 1):
+        calls = factory.evidence.session_calls(stream)
+        factory.evidence.write_evidence_record(root, folder, path, f"s-{k}", "build", calls)
+    return factory.evidence.evidence_problems(root, folder, path, role), record
+
+
+def test_a_refused_run_is_no_run_for_judging(tmp_path) -> None:
+    """322 R2: 2026-12-08-19's shape: the cited command ran green, then the harness refused it
+    in the same run and again in the mend's run; it is judged by the green run. Red, it is red
+    for the builder and no stop for the behaviour check."""
+    reply = f"Built.\n\n## Evidence\n\n$ {PYTEST}\n"
+    for exit, want in ((0, []), (1, [f"build/round-1.md: `{PYTEST}`: its last run exited 1"])):
+        ran = ("58 passed", False) if exit == 0 else ("Exit code 1\n1 failed", True)
+        first = _stream(("git status", "", False), (PYTEST, *ran), (PYTEST, NO_VERDICT, True))
+        mend = _stream((PYTEST, NO_VERDICT, True), ("ls", "a", False))
+        found, _ = _streamed(tmp_path, reply, first, mend)
+        assert found == want, (exit, found)
+        found, _ = _streamed(tmp_path, reply, first, mend, role="behaviour")
+        assert found == [], (exit, found)
+
+
+def test_a_citation_only_refused_says_to_rerun_it_alone(tmp_path) -> None:
+    """322 R3: a citation whose every run the harness refused is still a problem, in its own
+    words: the latest refusal's why, and to run it again in a response of its own."""
+    reply = f"Built.\n\n## Evidence\n\n$ {PYTEST}\n"
+    for role in ("builder", "behaviour"):
+        found, _ = _streamed(
+            tmp_path,
+            reply,
+            _stream((PYTEST, DENIED, True)),
+            _stream((PYTEST, NO_VERDICT, True)),
+            role=role,
+        )
+        assert len(found) == 1, found
+        [problem] = found
+        assert factory.evidence.CITED_REFUSED in problem, problem
+        assert NO_VERDICT[:60] in problem and DENIED[:40] not in problem, "the latest refusal"
+        assert "in a response of its own" in problem, problem
+        for other in (factory.evidence.CITED_NEVER_RAN, factory.evidence.CITED_NO_EXIT):
+            assert other not in problem, problem
+    # Round 1, code: a call printing the citation's `$ ` line never hides a refusal-only one.
+    both = f"Built.\n\n## Evidence\n\n$ {PYTEST}\n$ ./check.sh\n"
+    printed = _stream(
+        ("cat build/round-0.md", f"## Evidence\n\n$ {PYTEST}", False),
+        ("./check.sh", "ok", False),
+        (PYTEST, NO_VERDICT, True),
+    )
+    found, _ = _streamed(tmp_path, both, printed)
+    assert len(found) == 1 and factory.evidence.CITED_REFUSED in found[0], found
+    assert f"`{PYTEST}`" in found[0], found
+
+
+def test_a_run_that_started_with_no_exit_still_counts(tmp_path) -> None:
+    """322 R4: a run that started and gave no exit (no result came, a timeout) is still the
+    latest run, and its citation still has no exit."""
+    reply = f"Built.\n\n## Evidence\n\n$ {PYTEST}\n"
+    for after in (_stream((PYTEST, None, None)), _stream((PYTEST, TIMED_OUT, True))):
+        found, _ = _streamed(tmp_path, reply, _stream((PYTEST, "58 passed", False)), after)
+        assert len(found) == 1 and factory.evidence.CITED_NO_EXIT in found[0], found
+
+
+def test_judging_never_rewrites_a_record(tmp_path) -> None:
+    """322 R5: judging a record that holds refused calls leaves its bytes as they were, and a
+    refusal is written as `Exit: none (<its first line>)`, as before."""
+    reply = f"Built.\n\n## Evidence\n\n$ {PYTEST}\n"
+    stream = _stream((PYTEST, "58 passed", False), (PYTEST, f"{NO_VERDICT}\nmore", True))
+    _, record = _streamed(tmp_path, reply, stream)
+    before = record.read_bytes()
+    assert f"Exit: none ({NO_VERDICT})\n" in before.decode("utf-8")
+    folder = record.parents[1]
+    root = folder.parents[2]
+    found = factory.evidence.evidence_problems(root, folder, folder / "build/round-1.md", "builder")
+    assert found == [] and record.read_bytes() == before, found
+
+
+# ---------------------------------------------------------------- 322: a `cd` home after a trip
+
+
+def _tree_runs(tmp_path, cited: str, *runs: list[dict]) -> list[str]:
+    """`evidence_problems()` on a builder reply citing `cited`, filed in a real worktree of the
+    repo, its record holding one `## Run` per `runs`, each run's calls made there."""
+    _in_tree(tmp_path, "true", [_call("true", 0)])
+    tree = tmp_path / "repo" / ".claude" / "worktrees" / NAME
+    folder = tree / ".sdlc" / "work" / NAME
+    path = folder / "build" / "round-1.md"
+    path.write_text(f"Done.\n\n## Evidence\n\n$ {cited}\n", encoding="utf-8")
+    record = factory.evidence.evidence_record(folder, path)
+    record.unlink()
+    for k, calls in enumerate(runs, 1):
+        factory.evidence.write_evidence_record(tree, folder, path, f"s-{k}", "build", calls)
+    return factory.evidence.evidence_problems(tree, folder, path, "builder")
+
+
+def test_a_cd_home_after_a_trip_elsewhere(tmp_path) -> None:
+    """322 R6: 313's round-3 shape. A call that moved to a scratch folder and whose output ends
+    with the harness's `Shell cwd was reset to <own>` brings the session home, so a home-led
+    citation of a command run bare after it is satisfied; with no reset line, a reset to any other
+    directory, or the line anywhere but last, the session stayed away. A later `## Run` starts at
+    home, and a home-led citation is judged by its run at home, a bare one by its latest run."""
+    tree = tmp_path / "repo" / ".claude" / "worktrees" / NAME
+    main = tmp_path / "repo"
+    trip = f"cd /opt/scratch/host && {ABSENT}"
+    home = f"cd <path-to-clone> && {PYTEST}"
+    spelled = f"cd <path-to-clone>/.claude/worktrees/{NAME} && {PYTEST}"
+    reset = f"some output\nShell cwd was reset to {tree}"
+    # (a)
+    for cited in (home, spelled):
+        found = _tree_runs(tmp_path, cited, [_call(trip, 0, reset), _call(PYTEST, 0)])
+        assert found == [], (cited, found)
+    # (b), (c)
+    for output in ("some output", f"some output\nShell cwd was reset to {main}",
+                   f"Shell cwd was reset to {tree}\nsome output"):  # fmt: skip
+        found = _tree_runs(tmp_path, home, [_call(trip, 0, output), _call(PYTEST, 0)])
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], (output, found)
+    # (d)
+    found = _tree_runs(tmp_path, home, [_call(trip, 0)], [_call(PYTEST, 0)])
+    assert found == [], found
+    # (e)
+    calls = [_call(PYTEST, 0), _call(trip, 0), _call(PYTEST, 1)]
+    assert _tree_runs(tmp_path, home, calls) == [], "judged by its run at home"
+    assert _tree_runs(tmp_path, PYTEST, calls) == [
+        f"build/round-1.md: `{PYTEST}`: its last run exited 1"
+    ], "a bare citation by its latest run anywhere"
+    # Round 1, test: a move only home brings the session back.
+    back = [_call(trip, 0), _call(f"cd {tree} && ls", 0), _call(PYTEST, 0)]
+    assert _tree_runs(tmp_path, home, back) == [], "a cd home after a trip"
+    # Round 1, test: refused calls are skipped, a refused trip moving nothing.
+    refused = [_call(PYTEST, 0), _call(PYTEST, None, why=NO_VERDICT),
+               _call(trip, None, why=NO_VERDICT)]  # fmt: skip
+    assert _tree_runs(tmp_path, home, refused) == [], "refusals left out of the walk"
+    after = [_call(trip, None, why=NO_VERDICT), _call(PYTEST, 0)]
+    assert _tree_runs(tmp_path, home, after) == [], "a refused trip never left home"
+    # Round 1, test: R3 for a citation led by a `cd` home.
+    found = _tree_runs(tmp_path, home, [_call(PYTEST, None, why=NO_VERDICT)])
+    assert len(found) == 1 and factory.evidence.CITED_REFUSED in found[0], found
+    assert factory.evidence.CITED_NEVER_RAN not in found[0], found
+
+
+@pytest.mark.portable
+def test_the_evidence_prompts_ask_for_a_response_of_its_own() -> None:
+    """322 R8: the builder's and the behaviour check's prompts each say to run a command they
+    will cite in a response of its own, and to run a refused one again that way."""
+    for name in ("builder.md", "reviewer-behaviour.md"):
+        text = " ".join((AGENTS / name).read_text(encoding="utf-8").split())
+        assert "in a response of its own" in text, name
+        assert "refused before it started" in text, name

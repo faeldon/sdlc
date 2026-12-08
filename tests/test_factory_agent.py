@@ -1821,6 +1821,11 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
     if cause == "no-exit":
         _cited(folder, report, "./check.sh", [_call("./check.sh", None)])
         return "builder", judged(report, "builder")
+    if cause == "refused":
+        # 322 R7: every run of it refused by the harness before it started (2026-12-08-19).
+        why = "The server-side auto mode classifier gave no verdict for Bash: another call"
+        _cited(folder, report, "./check.sh", [{**_call("./check.sh", None), "why": why}])
+        return "builder", judged(report, "builder")
     if cause == "red-run":
         _cited(folder, report, "./check.sh", [_call("./check.sh", 1)])
         return "builder", judged(report, "builder")
@@ -1866,6 +1871,11 @@ def test_a_mend_cause_of_no_known_shape_is_other() -> None:
     exit_ = "build/round-1.md: `a`: its last run has no exit (x)"
     never = "build/round-1.md: `b`: the session never ran it"
     assert factory.mend_causes("builder", [exit_, never, exit_]) == ["never-run", "no-exit"]
+    refused = (
+        f"build/round-1.md: `c`: {factory.evidence.CITED_REFUSED} (Permission for this action was "
+        "denied): run it again in a response of its own, with no other call beside it"
+    )
+    assert factory.mend_causes("builder", [refused]) == ["refused"], "322 R7"
 
 
 @pytest.mark.portable

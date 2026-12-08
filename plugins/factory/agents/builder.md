@@ -241,9 +241,11 @@ you say passed), each on a `$ ` line, written exactly as you ran it, with no `ex
 copied output. The script reads each command's exit and output from your session itself, and
 keeps its output's tail beside your report, so run a cited command unpiped: a pipe's exit is its
 last stage's. Run each command you'll cite as its own call, or join them with `&&`, never `;`
-(a `;` chain's exit is its last command's alone), and cite each exactly as it ran. Cite a
-command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every line of it, or put the
-script in a file and cite that file's run.
+(a `;` chain's exit is its last command's alone), and cite each exactly as it ran. Send each
+command you'll cite in a response of its own, with no other tool call beside it: auto mode can
+refuse a call sent alongside others before it starts. Cite a command that spans lines (a
+`python3 -c "…"`, a heredoc) as it ran, every line of it, or put the script in a file and cite
+that file's run.
 
 ```
 ## Evidence
@@ -255,9 +257,11 @@ $ uv run ruff check src/drafts.py
 Claim no result this section doesn't cite: "the suite passes" with no `$` line for it is a claim,
 not a result. The script checks each cited command against your session's last run of it, and
 stops the run on one you never ran, one whose last run has no exit (run in the background, or
-refused) and one whose last run failed; so cite what your claims rest on, and say a failure you
-meant to see (a test red before its fix) in the report above. A check whose success is a non-zero
-exit, as a check that something is gone, you run and cite negated,
+no result came) and one whose last run failed. A run the harness refused before it started is no
+run: the command is judged by its last run that started, and one it refused every time is a stop
+until you run it again in a response of its own. So cite what your claims rest on, and say a
+failure you meant to see (a test red before its fix) in the report above. A check whose success
+is a non-zero exit, as a check that something is gone, you run and cite negated,
 `! git grep -n "<old name>" -- docs`: it passes when nothing matches and fails while a match
 remains. A command a hook refused never ran, so it is no `$ ` line: say so in the report above,
 with the hook's message. A report without this section stops the run too.
