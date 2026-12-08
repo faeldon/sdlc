@@ -98,13 +98,6 @@ See .sdlc/work/053-skill-evals/notes.md in 053's commit.
 Theme: tests
 Priority: low
 
-## [2026-11-21-24] [idea] Let ugrep's `-O EXT` pass the read-only grep check while BSD's `-O` stays refused
-
-Left undone by 212-landing-gaps, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:816: `GREP_FOLLOWS` refuses `-O` (BSD's follow-links flag) for every grep, so ugrep's harmless `-O EXT` (search by file extension) is refused too. This is overly strict, not a hole.
-See .sdlc/work/212-landing-gaps/notes.md in its commit.
-Raised 2026-11-21.
-Theme: permissions
-
 ## [2026-11-21-33] [idea] Autopilot levels 2–4: releases, retrospectives, direction
 
 Beyond building (level 1): level 2 plans and cuts releases and files new seeds from what the
