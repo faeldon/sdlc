@@ -98,13 +98,6 @@ See .sdlc/work/053-skill-evals/notes.md in 053's commit.
 Theme: tests
 Priority: low
 
-## [2026-11-20-11] [idea] Show a spec step and its elapsed time on a Designing card
-
-Left undone by 195-designing-while-specified, carried forward when it landed: The board's step track (`_progress()`) shows nothing for a first spec draft, which records no `runs/step.md`; a card under Designing could show a `spec` step with its elapsed time.
-See .sdlc/work/195-designing-while-specified/notes.md in its commit.
-Raised 2026-11-20.
-Theme: board
-
 ## [2026-11-21-24] [idea] Let ugrep's `-O EXT` pass the read-only grep check while BSD's `-O` stays refused
 
 Left undone by 212-landing-gaps, carried forward when it landed: pre-existing: plugins/factory/scripts/landing.py:816: `GREP_FOLLOWS` refuses `-O` (BSD's follow-links flag) for every grep, so ugrep's harmless `-O EXT` (search by file extension) is refused too. This is overly strict, not a hole.
@@ -370,3 +363,21 @@ Raised by: 313-host-skill-cases (contract)
 Left undone by 311-kept-change-back-to-factory, carried forward when it landed: If `_say_fixed()` fails, or the process dies, after `_amend_record()` has amended the fix in, a rerun of `land-fix --commit` finds nothing changed and takes the already-made path, so the `Fixed while landing` paragraph is never added (the code and test reviewers' nit, round 1).
 See .sdlc/work/311-kept-change-back-to-factory/notes.md in its commit.
 Raised 2026-12-08.
+
+## [2026-12-08-33] [bug] An upgraded factory run's card says next: /sdlc:spec while the factory drafts the spec
+
+Found by the review of 319-designing-card-spec-step.
+pre-existing: scripts/board.py:1009: an upgraded factory run at `stage: plan` (`STEP: spec`, paused build track) still says `next: /sdlc:spec`, which points the person to draft the spec by hand although the factory run is the one drafting it
+
+Severity: low
+Paths: scripts/board.py
+
+## [2026-12-08-34] [nit] D1's default assumes the `--recheck` gap is "stated in `_spec_progress()`'s docstring", and it isn't.
+
+Raised by the docs review of 319-designing-card-spec-step, round 2: scripts/board.py:659: D1's default assumes the `--recheck` gap is "stated in `_spec_progress()`'s docstring", and it isn't. The docstring names a first draft and a revision as running, but doesn't say that a recheck reads `waiting on you: spec draft` while it runs. One sentence there would make D1's assumption true.
+
+Theme: docs
+Paths: scripts/board.py
+Cost: S
+Value: med
+Raised by: 319-designing-card-spec-step (context)
