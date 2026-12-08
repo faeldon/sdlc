@@ -162,38 +162,6 @@ whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 Theme: retro
 Raised 2026-12-07.
 
-## [2026-12-08-13] [bug] _run_check()'s docstring says it is the only place a host's command runs
-
-Found by the review of 314-docs-tell-the-truth.
-pre-existing: [correctness] plugins/factory/scripts/factory.py:5528: `_run_check()`'s docstring still calls it "the one place this script runs a host's command". `_run_setup()` and `shots()` in the same script also run host commands. It should say it is the one function for the check and the build.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py
-
-## [2026-12-08-14] [idea] Say in the process guide who reruns a factory change's checks, if it should
-
-Left undone by 314-docs-tell-the-truth, carried forward when it landed: pre-existing: guide/process.md:292: says `/sdlc:ship` reruns a change's `checks.md` check before it commits, and leaves out the factory landing's `factory.py accept`
-See .sdlc/work/314-docs-tell-the-truth/notes.md in its commit.
-Raised 2026-12-08.
-
-## [2026-12-08-15] [bug] the checks.md entry leaves out the factory landing's rerun
-
-Found by the review of 314-docs-tell-the-truth.
-pre-existing: [context] docs/FEATURES.md:166: the `checks.md` entry says each block is one "ship reruns before it commits". A factory change's checks are rerun by `factory.py accept` at its landing, which is the case the change adds to `templates/checks.md`'s note.
-
-Severity: low
-Paths: docs/FEATURES.md
-
-## [2026-12-08-16] [nit] reword `_run_check()`'s docstring the way `landing.py`'s now reads ("the one function that runs a host's check and build"), so all the host-command lists agree
-
-Raised by the security review of 314-docs-tell-the-truth, round 1: plugins/factory/scripts/factory.py:5528: reword `_run_check()`'s docstring the way `landing.py`'s now reads ("the one function that runs a host's check and build"), so all the host-command lists agree
-
-Theme: docs
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: med
-Raised by: 314-docs-tell-the-truth (contract)
-
 ## [2026-12-08-22] [idea] Weigh a git memo for each landing step
 
 The steps a train takes (`land`, `gate --land`, `land-verdicts`, `land --close`) still ask git the same questions within one call; 310's spec ruled a memo per step out of its scope ("no step of the landing opens one"). Weigh it, with 2026-12-08-23's fix first. Left for later in `.sdlc/work/310-gate-faster/notes.md`, in 310's commit.
@@ -216,14 +184,6 @@ Paths: scripts/sdlc.py
 Cost: S
 Value: low
 Raised by: 313-host-skill-cases (contract)
-
-## [2026-12-08-25] [bug] The land skill's fullest question says "its build check" where the script says "its slow gate"
-
-Found by the review of 313-host-skill-cases. plugins/factory/skills/land/SKILL.md:142's template is out of date with `land_question()` (also missing its failed/skipped cases clause); the skill asks the printed question, so nothing is asked wrong.
-
-Severity: low
-Paths: plugins/factory/skills/land/SKILL.md
-Theme: docs
 
 ## [2026-12-08-26] [idea] Run a host's cases scope and runner from the base branch's own tree
 
@@ -313,3 +273,11 @@ pre-existing: [correctness] scripts/factory_records.py:824: `cost()` reads `runs
 
 Severity: low
 Paths: scripts/factory_records.py
+
+## [2026-12-08-37] [bug] The checks.md note doesn't say when a factory landing reruns the checks
+
+Found by the review of 323-checks-rerun-docs.
+pre-existing: [correctness] templates/checks.md:4: "The landing reruns every one from the checkout root before it commits (… `factory.py accept` for a factory change)" also leaves out that a factory landing skips the pre-commit run for checks `precheck` already passed, and that it runs them again as stacked.
+
+Severity: low
+Paths: templates/checks.md
