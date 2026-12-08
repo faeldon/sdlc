@@ -483,6 +483,38 @@ def specifying(folder: Path) -> bool:
     return ids[-1] not in {row.get("session") for row in _json_rows(text)}
 
 
+def spec_running(folder: Path, now: float) -> float | None:
+    """When the running spec-writer session of a change's or a seed's `folder` started (319), or
+    None when none runs or a file won't read. A first draft: the newest id in
+    `runs/spec-writer.sessions` has no `runs/costs.jsonl` row, so it hasn't returned, and the file
+    is younger than `AGENT_TIMEOUT` at `now`, timed from its mtime. A revision resumes that
+    session and appends no id, so its row is already there: it runs while `decisions.md` holds a
+    `(person, revise)` line (`REVISION_RE`) and is newer than `runs/spec-draft.md`, which the
+    revised draft rewrites, and younger than `AGENT_TIMEOUT`, timed from its mtime."""
+    try:
+        path = folder / SPEC_SESSIONS
+        if not path.is_file():
+            return None
+        ids = path.read_text(encoding="utf-8", errors="replace").split()
+        mtime = path.stat().st_mtime
+        costs = folder / COSTS
+        text = costs.read_text(encoding="utf-8", errors="replace") if costs.is_file() else ""
+        ledger, draft = folder / LEDGER_FILE, folder / SPEC_DRAFT
+        revised = None
+        if draft.is_file() and ledger.is_file():
+            lines = ledger.read_text(encoding="utf-8", errors="replace").splitlines()
+            asked = ledger.stat().st_mtime
+            if any(map(REVISION_RE.match, lines)) and asked > draft.stat().st_mtime:
+                revised = asked
+    except OSError:
+        return None
+    if not ids:
+        return None
+    if now - mtime < AGENT_TIMEOUT and ids[-1] not in {r.get("session") for r in _json_rows(text)}:
+        return mtime
+    return revised if revised is not None and now - revised < AGENT_TIMEOUT else None
+
+
 def newest_round(folder: Path) -> int:
     """The newest round built or reviewed: a copy of `factory.py`'s `newest_round()` (and its
     `build_round()`), pinned to it by a test."""
@@ -1801,9 +1833,9 @@ def seed_draft(folder: Path, now: float) -> dict | None:
     `ids` (`entry.md`'s, in order), `title` (the draft's `# NNN — <title>`, else the lead entry's
     heading title), `tier` (the draft's `tier:` line, as text), `state` and `since`, and
     `problems`, one line for each file that won't read. `state` is one of SEED_STATES, by the rule
-    `specifying()` applies to a change: `intent` with no draft; `specifying` while the newest
-    spec-writer session has no `runs/costs.jsonl` row and its sessions file is younger than
-    AGENT_TIMEOUT at `now` (`since` that file's mtime); `waits` for a Tier 1's draft, or a Tier 2's
+    `specifying()` applies to a change: `intent` with no draft; `specifying` while a spec-writer
+    session runs, a first draft or a revision, by `spec_running()` (`since` when it started);
+    `waits` for a Tier 1's draft, or a Tier 2's
     `runs/spec-draft.md`; else `undrafted`. A draft whose tier won't read follows a Tier 2's rule.
     Never raises on a file's contents."""
     if not (folder / SEED_ENTRY).is_file() or (folder / SEED_OPENED).exists():
@@ -1832,20 +1864,11 @@ def seed_draft(folder: Path, now: float) -> dict | None:
     elif tier is not None and tier != "2":
         state = "waits"
     else:
-        sessions = read(SPEC_SESSIONS.as_posix())
-        ids = (sessions or "").split()
-        rows = _json_rows(read(COSTS.as_posix()) or "") if ids else []
-        try:
-            mtime = (folder / SPEC_SESSIONS).stat().st_mtime if ids else None
-        except OSError:
-            mtime = None
-        if (
-            ids
-            and mtime is not None
-            and ids[-1] not in {row.get("session") for row in rows}
-            and now - mtime < AGENT_TIMEOUT
-        ):
-            state, since = "specifying", mtime
+        # Read through `read()` too, so a file that won't decode is still a problem on the card.
+        if (read(SPEC_SESSIONS.as_posix()) or "").split():
+            read(COSTS.as_posix())
+        if (started := spec_running(folder, now)) is not None:
+            state, since = "specifying", started
         elif (folder / SPEC_DRAFT).is_file():
             state = "waits"
         else:

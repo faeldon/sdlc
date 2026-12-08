@@ -957,12 +957,117 @@ def test_a_first_build_runs_from_its_builder_session(repo) -> None:
 
 @pytest.mark.portable
 def test_a_run_without_a_record_has_no_track(repo) -> None:
-    """R6: a Tier 2 whose spec is still being drafted, or a run from before the record."""
+    """R6: a Tier 2 whose spec-writer returned no draft, or a run from before the record."""
     folder = _change(repo, "018-draft-spec", 2, "plan", "Draft spec")
     _write(folder / "runs" / "spec-writer.sessions", "s-1\n")
+    _write(folder / "runs" / "costs.jsonl", '{"session": "s-1", "role": "spec-writer"}\n')
     cards = _cards(repo)
     assert cards["018-draft-spec"]["progress"] is None
     assert cards["001-reopen-drafts"].get("progress", "absent") == "absent", "by hand: no key"
+
+
+@pytest.mark.portable
+def test_a_designing_card_shows_its_spec_step(repo) -> None:
+    """319: a change whose first spec is being drafted shows a `spec` step, read from the records
+    the run already writes: running, timed from its spec-writer session's start, while that
+    session hasn't returned; waiting on the person once `runs/spec-draft.md` is in. A returned
+    session with no draft, a session past `AGENT_TIMEOUT`, a written spec and a card at `build`
+    read as before."""
+    sessions = Path("runs") / "spec-writer.sessions"
+    returned = '{"session": "s-1", "role": "spec-writer"}\n'
+    scaffold = "# spec\n\n<Numbered requirements.>\n<Design.>\n"
+
+    def at(name: str, stage: str = "plan", files: dict | None = None, ago: float = 120) -> Path:
+        folder = _change(repo, name, 2, stage, name)
+        _write(folder / "spec.md", scaffold)
+        _write(folder / sessions, "s-1\n")
+        for rel, text in (files or {}).items():
+            _write(folder / rel, text)
+        then = time.time() - ago
+        os.utime(folder / sessions, (then, then))
+        return folder
+
+    at("020-spec-running")
+    at("021-spec-waits", files={"runs/costs.jsonl": returned, "runs/spec-draft.md": "# d\n"})
+    # A revision resumes the one session, which already has its cost row, over the old draft:
+    # the person's `(person, revise)` line, written after the draft, marks it running from then.
+    revising = at("022-spec-revising", "design", {"runs/costs.jsonl": returned,
+                                                  "runs/spec-draft.md": "# d\n"})  # fmt: skip
+    drafted = time.time() - 600
+    os.utime(revising / "runs" / "spec-draft.md", (drafted, drafted))
+    _write(revising / "decisions.md", "# Decisions\n\n- [x] R1 (person, revise): name R2 first\n")
+    asked = time.time() - 300
+    os.utime(revising / "decisions.md", (asked, asked))
+    # The revised draft returned after the line: waiting on the person again.
+    revised = at("027-spec-revised", files={"runs/costs.jsonl": returned,
+                                            "runs/spec-draft.md": "# d\n"})  # fmt: skip
+    _write(revised / "decisions.md", "# Decisions\n\n- [x] R1 (person, revise): name R2 first\n")
+    os.utime(revised / "decisions.md", (asked, asked))
+    # A revise line older than `AGENT_TIMEOUT` is no running session.
+    stale = at("028-spec-revise-stale", files={"runs/costs.jsonl": returned,
+                                               "runs/spec-draft.md": "# d\n"})  # fmt: skip
+    _write(stale / "decisions.md", "# Decisions\n\n- [x] R1 (person, revise): name R2 first\n")
+    gone = time.time() - sdlc.factory_records.AGENT_TIMEOUT - 60
+    os.utime(stale / "runs" / "spec-draft.md", (gone - 60, gone - 60))
+    os.utime(stale / "decisions.md", (gone, gone))
+    at("023-spec-returned", files={"runs/costs.jsonl": returned})
+    at("024-spec-stale", ago=sdlc.factory_records.AGENT_TIMEOUT + 60)
+    filled = at("025-spec-written", "design")
+    _write(filled / "spec.md", "# spec\n\n## Requirements\n\n- R1. Written.\n")
+    at("026-spec-built", "build")
+    cards = _cards(repo)
+
+    running = cards["020-spec-running"]["progress"]
+    assert running["kind"] == "spec" and running["step"] == "spec"
+    assert running["steps"] == [{"name": "spec", "state": "current", "label": "spec"}]
+    assert running["running"] and not running["paused"]
+    assert 120 <= running["elapsed"] < 600, running["elapsed"]
+    assert running["fraction"] is None and running["round"] is None
+    assert cards["020-spec-running"]["column"] == "designing"
+
+    waits = cards["021-spec-waits"]["progress"]
+    assert waits["steps"] == [{"name": "spec", "state": "paused", "label": "spec draft"}]
+    assert waits["paused"] and not waits["running"] and waits["elapsed"] is None
+    assert cards["021-spec-waits"]["column"] == "designing"
+
+    revision = cards["022-spec-revising"]["progress"]
+    assert revision["steps"][0]["state"] == "current" and revision["running"]
+    assert 300 <= revision["elapsed"] < 600, revision["elapsed"]
+    for name in ("027-spec-revised", "028-spec-revise-stale"):
+        assert cards[name]["progress"]["steps"][0]["state"] == "paused", name
+    for name in ("023-spec-returned", "024-spec-stale", "025-spec-written", "026-spec-built"):
+        assert cards[name]["progress"] is None, name
+
+    # The card's next step follows the track: wait while it runs, answer once the draft is in.
+    assert cards["020-spec-running"]["next"] == (
+        "the factory is drafting its spec: wait for it, or /sdlc-factory:spec 020 if its "
+        "session ended"
+    )
+    assert cards["021-spec-waits"]["next"] == (
+        "answer the spec draft's question in the session running /sdlc-factory:spec 021 (rerun "
+        "it if that session ended)"
+    )
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("drafted", [False, True])
+def test_an_upgraded_runs_spec_keeps_its_paused_track(repo, drafted) -> None:
+    """319: only a first draft records no step. An upgraded run at `plan`, its scaffold spec
+    being drafted (`STEP: spec`), keeps the paused build track 112 R13 shows, its spec-writer
+    running or its draft in."""
+    folder = _change(repo, "029-spec-upgraded", 2, "plan", "Upgraded")
+    _write(folder / "spec.md", "# spec\n\n<Numbered requirements.>\n<Design.>\n")
+    _write(folder / "runs" / "builder.sessions", "s-0\n")
+    out = {"next": "spec", "round": 2, "limit": 3, "reviewers": FULL}
+    _write(folder / factory.STEP, factory.step_text(out, "2026-11-17T10:00:00Z", "review"))
+    before = _cards(repo)["029-spec-upgraded"]["progress"]
+    assert before["kind"] == "build" and before["step"] == "spec" and before["paused"]
+    assert before["round"] == 2 and [s["state"] for s in before["steps"]] == TRACKS["decide"]
+    _write(folder / "runs" / "spec-writer.sessions", "s-1\n")
+    if drafted:
+        _write(folder / "runs" / "costs.jsonl", '{"session": "s-1", "role": "spec-writer"}\n')
+        _write(folder / "runs" / "spec-draft.md", "# d\n")
+    assert _cards(repo)["029-spec-upgraded"]["progress"] == before
 
 
 @pytest.mark.portable
@@ -1404,6 +1509,15 @@ PRECEDENCE = [
      "/sdlc:ship, or /sdlc-factory:land with the others ready"),
     ("factory building", {"stage": "build", "mode": "factory", "built": [1]},
      "the factory is building it: wait for its decision"),
+    # 319: a spec the factory drafts, running and waiting on the person's yes.
+    ("spec running",
+     {"stage": "plan", "mode": "factory", "progress": {"kind": "spec", "paused": False}},
+     "the factory is drafting its spec: wait for it, or /sdlc-factory:spec 016 if its session "
+     "ended"),
+    ("spec waits",
+     {"stage": "plan", "mode": "factory", "progress": {"kind": "spec", "paused": True}},
+     "answer the spec draft's question in the session running /sdlc-factory:spec 016 (rerun it "
+     "if that session ended)"),
     ("red gate", {"gate": {"current": True, "verdict": "FAIL"}},
      "the gate is red: read build/gate.md, fix it, then sdlc.py gate 016"),
     # 291 R13: a change held until what it waits on lands.
@@ -1765,6 +1879,13 @@ def test_the_board_fixture_shows_every_card_state(tmp_path: Path, monkeypatch) -
     assert columns == {"planned", "designing", "building", "ready", "landing", "needs-you"}, columns
     factory_cards = [c for c in cards.values() if c["mode"] == "factory"]
     assert any(c.get("progress") and c["progress"]["steps"] for c in factory_cards), "a step track"
+    # 319: a card under Designing whose spec-writer runs, and one whose draft waits on the person.
+    specs = {
+        c["progress"]["steps"][0]["state"]
+        for c in factory_cards
+        if (c.get("progress") or {}).get("kind") == "spec" and c["column"] == "designing"
+    }
+    assert specs == {"current", "paused"}, specs
     assert any(c.get("stopped") for c in factory_cards), "a stopped run"
     # 260: a stop the supervisor is mending, and one waiting on the person, each with long
     # problems, so the shots show the one-line state and the fold.

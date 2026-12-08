@@ -15,7 +15,10 @@ it, but for a `mend` stop its supervisor is mending (`factory_records.mending()`
 `sdlc.mend_running()`), which stays Building, its track at the mended role's step. Its card's step
 track is the step the
 supervisor's last reading named (`runs/step.md`), timed against the median of that step in closed
-factory runs, read from history once per base-branch tip and kept in memory. A change landing (at
+factory runs, read from history once per base-branch tip and kept in memory. A first spec draft
+records no step: a card at `plan` or `design` whose spec is still a scaffold shows a `spec` step,
+running while its newest spec-writer session hasn't returned, else waiting on the person once its
+draft is in (`_spec_progress()`, 319). A change landing (at
 `test` or `shipped` with a `runs/land-step.md`) shows the landing's track instead, from the step
 its last landing command recorded, a stop with its problems; a train card that isn't stopped says
 it runs unattended only while another process holds the train's run lock (`TRAIN_RUN_LOCK`, in
@@ -584,6 +587,8 @@ def _progress(
         and (folder / sdlc.factory_records.LAND_STEP).is_file()
     ):
         return _land_progress(entry, folder, problems, history, now)
+    if spec := _spec_progress(entry, folder, now):
+        return spec
     path = folder / sdlc.factory_records.STEP
     # The approver's decision is the run's end only at the stages it belongs to, as in `column()`:
     # a change put back to `build` is building again, whatever `decision.md` still says.
@@ -652,6 +657,34 @@ def _progress(
         "elapsed": elapsed, "typical": typical if fraction is not None else None,
         "fraction": fraction, "samples": found["samples"] if fraction is not None else None,
         "plan": None,
+    }  # fmt: skip
+
+
+def _spec_progress(entry: dict, folder: Path, now: float) -> dict | None:
+    """A card under Designing whose spec is being drafted (319): at `plan` or `design`, its
+    `spec.md` missing or a scaffold, a one-step `spec` track from the records the run already
+    writes, none written for it. `current`, timed from the session's start and `running`, while
+    a spec-writer session runs, a first draft or a revision (`factory_records.spec_running()`);
+    `paused`,
+    the page's `waiting on you:`, once its draft waits for the person's yes
+    (`runs/spec-draft.md`). None otherwise, so the card reads as it did, and always once
+    `runs/step.md` exists: only a first draft records no step, and an upgraded run's spec keeps
+    its paused build track (112 R13)."""
+    if entry["stage"] not in ("plan", "design") or (folder / sdlc.factory_records.STEP).exists():
+        return None
+    if "spec.md" in entry["artifacts"] and "spec.md" not in entry["unfilled"]:
+        return None
+    started = sdlc.factory_records.spec_running(folder, now)
+    waits = started is None and (folder / sdlc.factory_records.SPEC_DRAFT).is_file()
+    if started is None and not waits:
+        return None
+    step = {"name": "spec", "state": "paused" if waits else "current",
+            "label": "spec draft" if waits else "spec"}  # fmt: skip
+    return {
+        "kind": "spec", "steps": [step], "round": None, "limit": None, "step": "spec",
+        "paused": waits, "stopped": False, "problems": [], "moves": None, "early": None,
+        "elapsed": None if waits else max(0, round(now - started)), "typical": None,
+        "fraction": None, "samples": None, "plan": None, "running": not waits,
     }  # fmt: skip
 
 
@@ -959,6 +992,17 @@ def next_action(entry: dict) -> str:
         return "/sdlc:ship, or /sdlc-factory:land with the others ready"
     if entry["mode"] == "factory" and stage in ("design", "build") and entry.get("built"):
         return "the factory is building it: wait for its decision"
+    # A spec the factory is drafting (319): never a second one by hand.
+    if landing.get("kind") == "spec":
+        if landing.get("paused"):
+            return (
+                "answer the spec draft's question in the session running /sdlc-factory:spec "
+                f"{entry['id']} (rerun it if that session ended)"
+            )
+        return (
+            "the factory is drafting its spec: wait for it, or "
+            f"/sdlc-factory:spec {entry['id']} if its session ended"
+        )
     gate = entry.get("gate")
     if gate and gate["current"] and gate["verdict"] == "FAIL":
         return f"the gate is red: read build/gate.md, fix it, then sdlc.py gate {entry['id']}"
