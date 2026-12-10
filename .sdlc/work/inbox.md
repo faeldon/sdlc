@@ -291,3 +291,23 @@ Paths: tests/test_factory_agent.py
 Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
+
+## [2026-12-11-1] [bug] Host commands run with the plugin's own uv environment on PATH
+
+The scripts run under `uv run --script`, which puts their own environment's `bin`/`Scripts`
+directory first on `PATH` and sets `VIRTUAL_ENV`. Every host command they start inherits both:
+`factory.py`'s `child_env()` drops only the loops' markers and `ROUND_ENV`, and `sdlc.py` passes
+`os.environ` on. So a host's `[commands] check` that calls a bare `python` gets the plugin's
+interpreter, with none of the host's packages, and fails at once on a sound build ("No module
+named pytest" in 0.8 s); `verdicts` then names `fix`, a paid builder run that can't help, and a
+third red gate stops the change. Seen on Windows; true wherever a host command calls a bare
+`python`/`python3`. The same goes for worktree setup, `[ui] serve`/`shoot`, agent sessions, and
+`sdlc.py`'s `accept`, cases, `close_cleanup`, `after_bump` and `prepare`. Expected: a host's
+commands run in the environment the person's shell gives them, without `VIRTUAL_ENV` or the
+plugin environment's entries on `PATH`; a gate that fails this way reads as an environment
+problem rather than a red build; and `start` can warn first.
+
+Severity: high
+Paths: plugins/factory/scripts/factory.py, scripts/sdlc.py
+Issue: #331
+Theme: factory
