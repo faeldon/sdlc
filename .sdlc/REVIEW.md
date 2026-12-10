@@ -66,6 +66,33 @@
 - **A doc's claim the change made false.** A sentence in `AGENTS.md`, `docs/REFERENCE.md`,
   `docs/CONTRIBUTING.md` or a README that names the function, the command or the rule this diff
   changed, and still says what it did before. Grep the docs for each name the diff touches.
+- **A reader of what an agent writes, built for one shape.** Code in `plugins/factory/scripts/`
+  (`evidence.py`, `factory.py`, `landing.py`) that judges or parses an agent's reply (the evidence
+  check's citations, an approver's `- RECOVER:` and `- ESCALATED:` lines, a spec draft's split)
+  matches the shape the spec imagined, one line at a time, and an agent writes another: a `;`
+  chain or a pipe, a command over several lines, an expected non-zero exit, a line in backticks,
+  an item with indented steps, a fence inside notes. The reply is refused, so the run spends its
+  one mend and stops, or the part is dropped without a word. Look for tests built from real replies
+  in several shapes, not one, and for each refusal saying how to fix the reply in one try. A fault
+  the mend can't fix stops the run: raise it as a CHANGE, never as a nit. The most frequent escape
+  of 2026-11-22 to 2026-12-07: nine, from `244-evidence-from-transcript`,
+  `249-cited-part-of-a-command` and three earlier factory changes.
+- **A state an off-path end leaves that no step clears.** A run that ends off its main path (held
+  by autopilot, stopped before the approver, escalated then answered, marked failed in a train)
+  leaves a stage, a `Needs you` reason or an unticked default that only the main path's next step
+  would clear, so `status`, the board or ship goes on showing or skipping it. For each new stop,
+  hold or escalation, find the step that clears it on every way out, and the test that takes that
+  way.
+- **A commit that stages what the change didn't write.** Ship, land or close stages a file or the
+  tree whole (everything uncommitted, untracked files included; the register as the main checkout
+  holds it), and takes what another session or a tool left there: an untracked lock file, another
+  session's half-filed seed. Stage only what the change or the step itself wrote, and refuse
+  naming the rest.
+- **Two versions of the plugin's code in one run.** A long-lived process (autopilot's loop, a
+  landing run from the base branch) keeps one version in memory while the steps it starts load
+  another from disk: a change's own `sdlc.py` called by the base branch's `landing.py`, or a
+  landed edit to `factory.py` run by the next step of the loop that landed it. Look for each
+  process that outlives a landing, and what it calls by path afterwards.
 
 ## Pass 2 — Contract
 
