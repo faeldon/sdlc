@@ -48,7 +48,10 @@ TESTS = {
     "tests/test_caller.py": "def test_it():\n    assert caller\n",
     "tests/test_other.py": "def test_it():\n    assert other\n",
     "tests/test_by_file.py": 'SCRIPT = "scripts/app.py"\n',
-    "tests/test_whole.py": 'ARGS = ["uv", "run", "--script"]\n',
+    "tests/test_whole.py": (
+        "import subprocess\n\n\ndef test_it():\n"
+        '    subprocess.run(["uv", "run", "--script", "x.py"])\n'
+    ),
     "tests/test_guide.py": 'DOC = "guide.md"\n',
     "tests/test_skills.py": "def test_it():\n    pass\n",
 }
@@ -225,6 +228,142 @@ def test_a_test_that_runs_a_script_whole_follows_every_script(repo) -> None:
     assert "tests/test_whole.py" in picked and "tests/test_uv.py" in picked
     _write(repo, "docs/guide.md", "# Guide, again\n")
     assert "tests/test_whole.py" not in _picked(repo, "docs/guide.md")
+
+
+RUNNERS = {
+    # Each starts a script as a process, so each runs on any script change.
+    "tests/test_imports_uv.py": "import uv_run\n",
+    "tests/test_from_uv.py": "from uv_run import uv_script as run\n",
+    "tests/test_popen.py": (
+        "from subprocess import Popen\n\n\ndef test_it():\n"
+        '    Popen(args=("uv", "run", "--quiet", "--script", "x.py"))\n'
+    ),
+    "tests/test_by_path.py": (
+        "import subprocess\nimport sys\nfrom pathlib import Path\n\n"
+        'ROOT = Path(__file__).parents[1]\nSCRIPT = ROOT / "scripts" / "app.py"\n\n\n'
+        'def test_it():\n    subprocess.check_output([sys.executable, str(SCRIPT), "go"])\n'
+    ),
+    "tests/test_fstring.py": (
+        "import subprocess\n\n\ndef test_it(root):\n"
+        '    subprocess.run(["sh", "-c", f"python {root}/scripts/app.py go"])\n'
+    ),
+    "tests/test_via_runner.py": ("import runners\n\n\ndef test_it():\n    runners.start_app()\n"),
+    "tests/test_helper_path.py": (
+        "import subprocess\nimport sys\n\nfrom runners import APP\n\n\ndef test_it():\n"
+        "    subprocess.run([sys.executable, APP])\n"
+    ),
+    "tests/test_broken.py": "def test_it(:\n    pass\n",
+    "tests/test_check_call.py": (
+        "import subprocess\n\n\ndef test_it():\n"
+        '    subprocess.check_call(["uv", "run", "--script", "x.py"])\n'
+    ),
+    "tests/test_call.py": (
+        "import sys\nfrom subprocess import call\n\n\ndef test_it():\n"
+        '    call([sys.executable, "scripts/app.py"])\n'
+    ),
+    "tests/test_as_posix.py": (
+        "import subprocess\nimport sys\nfrom pathlib import Path\n\n"
+        'SCRIPT = Path("scripts") / "app.py"\n\n\n'
+        "def test_it():\n    subprocess.run([sys.executable, SCRIPT.as_posix()])\n"
+    ),
+    "tests/test_sdlc_tool.py": (
+        "import subprocess\nimport sys\n\n\ndef test_it():\n"
+        '    subprocess.run([sys.executable, ".sdlc/tool.py"])\n'
+    ),
+    "tests/test_path_args.py": (
+        "import subprocess\nimport sys\nfrom pathlib import Path\n\n\ndef test_it():\n"
+        '    subprocess.run([sys.executable, str(Path("root", "scripts", "app.py"))])\n'
+    ),
+    "tests/test_joinpath.py": (
+        "import subprocess\nimport sys\nfrom pathlib import Path\n\n\ndef test_it():\n"
+        '    subprocess.run([sys.executable, Path("root").joinpath("scripts", "app.py")])\n'
+    ),
+    "tests/test_module_file.py": (
+        "import subprocess\nimport sys\n\ntool = load()\n\n\ndef test_it():\n"
+        "    subprocess.Popen([sys.executable, tool.__file__])\n"
+    ),
+    "tests/test_module_self.py": (
+        "import subprocess\n\ntool = load()\n\n\ndef test_it():\n"
+        '    subprocess.run([tool.sys.executable, str(tool.TOOL_SCRIPT), "go"])\n'
+    ),
+    "tests/test_as_fixture.py": "def test_it(start_app):\n    pass\n",
+    "tests/test_loop.py": (
+        "import subprocess\nimport sys\n\napp = load()\n\n\ndef test_it():\n"
+        '    writers = [(app.__file__, "a")]\n'
+        "    kids = [subprocess.Popen([sys.executable, str(path), mark])\n"
+        "            for path, mark in writers]\n"
+    ),
+}
+QUIET = {
+    # Each says `--script` or names a script, but never starts one as a process.
+    "tests/test_docstring.py": (
+        '"""Runs nothing: the skills call `uv run --script scripts/app.py`."""\n\n\n'
+        "def test_it():\n"
+        '    """`uv run --script` is what the rule says."""\n'
+        '    rule = "Bash(uv run --quiet --script scripts/app.py *)"\n'
+        '    assert rule == "Bash(uv run --quiet --script scripts/app.py *)"  # --script\n'
+    ),
+    "tests/test_git_only.py": (
+        "import subprocess\n\n\ndef test_it():\n"
+        '    subprocess.run(["git", "log", "--", "scripts/"])\n'
+    ),
+    "tests/test_other_scope.py": (
+        "import subprocess\n\n\ndef test_reads():\n"
+        '    path = "scripts/app.py"\n    assert path\n\n\n'
+        "def test_git(path):\n"
+        '    subprocess.run(["git", "-C", path, "status"])\n'
+    ),
+    "tests/test_loaded.py": (
+        "import subprocess\n\n"
+        'app = load("scripts/app.py")\n\n\ndef test_it():\n'
+        '    subprocess.run(["git", "-C", str(app.where()), "status"])\n'
+    ),
+    "tests/test_quiet_helper.py": ("import runners\n\n\ndef test_it():\n    runners.list_tags()\n"),
+    "tests/test_module_dir.py": (
+        "import subprocess\n\ntool = load()\n\n\ndef test_it():\n"
+        '    subprocess.run(["git", "-C", str(tool.TOOL_DIR), "status"])\n'
+    ),
+}
+TOOL = """\
+from pathlib import Path
+
+TOOL_SCRIPT = Path(__file__).resolve()
+TOOL_DIR = Path(__file__).resolve().parent
+"""
+HELPER = """\
+import subprocess
+import sys
+
+APP = "scripts/app.py"
+
+
+def _start(*args):
+    return subprocess.run([sys.executable, APP, *args])
+
+
+def start_app():
+    return _start("go")
+
+
+def list_tags():
+    return subprocess.run(["git", "tag"])
+"""
+
+
+def test_only_a_test_starting_a_script_follows_every_script(repo) -> None:
+    """R11e, as 327 reads it: a test file runs on any script change only when its code starts a
+    script as a process (imports `uv_run`, or calls a subprocess whose argv names `--script` or a
+    script's path, itself or through a `tests/` helper it calls, takes as a fixture, or a path a
+    helper assigns, joined by `/`, `Path(...)` or `joinpath()`, a loop's name, or a loaded
+    script's `__file__` or own-path constant); a file that won't parse counts. `--script` in a
+    docstring, a comment or an asserted string, a subprocess that starts no script, a script's
+    path assigned only in another function's scope, or a script's folder held on its module
+    (`TOOL_DIR`), selects nothing."""
+    _commit(repo, {**RUNNERS, **QUIET, "tests/runners.py": HELPER, "scripts/tool.py": TOOL})
+    _edit(repo, "    return os.sep\n", "    return os.linesep\n")
+    picked = set(_picked(repo, "scripts/app.py"))
+    assert set(RUNNERS) <= picked, set(RUNNERS) - picked
+    assert not set(QUIET) & picked, set(QUIET) & picked
 
 
 def test_a_text_path_selects_the_tests_naming_it(repo) -> None:
