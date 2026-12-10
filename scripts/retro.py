@@ -2983,8 +2983,9 @@ SKILL_RUNS = {
 COMMAND_RE = re.compile(r'@command\(\s*"([a-z][a-z0-9-]*)"')
 # A plugin script's command in a skill's bash, `…/scripts/sdlc.py" ship 179`.
 SCRIPT_CALL_RE = re.compile(r"scripts/(sdlc\.py|factory\.py)['\"]?\s+([a-z][a-z0-9-]*)")
-# A plugin script's call as `Sdlc-Tool` names it (`metrics._prompt_name()`).
-TOOL_CALL_RE = re.compile(r"^Bash:(sdlc\.py|factory\.py):([a-z][a-z0-9-]*)$")
+# A plugin script's call as `Sdlc-Tool` names it (`metrics._prompt_name()`), through either shell
+# (330): `Bash:sdlc.py:vet` and `PowerShell:sdlc.py:vet` are the same command.
+TOOL_CALL_RE = re.compile(r"^(?:Bash|PowerShell):(sdlc\.py|factory\.py):([a-z][a-z0-9-]*)$")
 FACTORY_DIR = "plugins/factory"
 # The skills' cases' commands, like ship's branch for them (`OWN_REPO_BRANCHES`): a surface lists
 # them only in a repo with a suite, `sdlc.has_cases()`.
@@ -3020,7 +3021,8 @@ def _factory_in_play(home: Path) -> bool:
 
 def _inventory(home: Path) -> list[dict]:
     """Every skill, script command and config key, from the code as it is now: `{kind, name,
-    plugin}`, a command named as `Sdlc-Tool` names its call without the `Bash:`."""
+    plugin}`, a command named as `Sdlc-Tool` names its call without its shell's prefix (`Bash:` or
+    `PowerShell:`)."""
     factory = _factory_in_play(home)
     cases = sdlc.has_cases(home)
     items = [

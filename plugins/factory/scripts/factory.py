@@ -1591,6 +1591,21 @@ def _preview_cut(text: str, path: str | None) -> str:
     return "\n".join([*lines[:PREVIEW_LINES], closing])
 
 
+# What `start --for build` says on Windows (330 R8), where Claude Code may give a headless session
+# `PowerShell` and no `Bash`: a warning and the preview's last line, never a refusal.
+SHELL_UNKNOWN = (
+    "Shell: on Windows a headless agent session gets the Bash or the PowerShell tool by Claude "
+    "Code's own settings, which the script can't read without a paid run; every factory agent "
+    "that runs commands lists both, and a session given neither stops at its first evidence check"
+)
+
+
+def shell_note(platform: str) -> str | None:
+    """`SHELL_UNKNOWN` on Windows (`win32`), else None: which shell a session gets is Claude Code's
+    choice, read by nothing here, and `claude` is never run to learn it (330 R8)."""
+    return SHELL_UNKNOWN if platform == "win32" else None
+
+
 # What the build question and its preview add after the light depth's rounds where a light run
 # can take its docs round (271).
 DOCS_ROUND_CLAUSE = ", plus one docs-only round"
@@ -1838,7 +1853,7 @@ def held_question(
 
 def build_preview(
     start: dict, check: str | None, spec: str | None = None, sensitive: list[str] = (),
-    waits: list[dict] | None = None,
+    waits: list[dict] | None = None, note: str | None = None,
 ) -> str:  # fmt: skip
     """The build gate's dialog preview (210), from the same `start` output and base-branch check
     `build_question()` words the question from, so the two never disagree: the gate, each depth's
@@ -1846,7 +1861,7 @@ def build_preview(
     archive and the round, or, with `upgraded`, its record and `spec`, the spec.md it wrote. The
     docs round is named where the question names it (`_docs_round_can()`), with a `sensitive`
     list; with a hold, a `Waits on:` line first for each of `waits`. Cut to `PREVIEW_LINES`: the
-    skill shows all of it above."""
+    skill shows all of it above; a `note` (`shell_note()`) is its last line, after the cut."""
     gate = (
         f"Gate: {check}, on each build before any reviewer (up to 2 fixes a round)"
         if check
@@ -1879,7 +1894,8 @@ def build_preview(
             f"{upgraded['answer']}"
         )
         lines += (spec or "").splitlines()
-    return _preview_cut("\n".join(lines), None)
+    cut = _preview_cut("\n".join(lines), None)
+    return f"{cut}\n{note}" if note else cut
 
 
 def reask_roles(reask: dict) -> list[str]:
@@ -2527,7 +2543,11 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
             )
         waits = out["waits_on"] if out["hold"] else None
         spec = _upgraded_spec(root, folder) if out["upgraded"] else None
-        out["preview"] = build_preview(out, check, spec, _sensitive(root, base), waits=waits)
+        note = shell_note(sys.platform)
+        out["warnings"] += [note] if note else []
+        out["preview"] = build_preview(
+            out, check, spec, _sensitive(root, base), waits=waits, note=note
+        )
         # An approving hold, read only where a hold may stand; a spent one approves nothing.
         if (tier, stage) in HOLDS and held_approves(folder):
             out["released"] = release_state(root, folder, out)

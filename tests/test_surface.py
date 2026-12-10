@@ -209,6 +209,16 @@ def test_a_call_counts_once(tmp_path: Path) -> None:
     assert _item(s, "command", "sdlc.py:ship")["state"] == "unused"
 
 
+def test_a_powershell_tool_name_is_its_command(tmp_path: Path) -> None:
+    """330 R7: a call run through `PowerShell` names the same command as its `Bash` form."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", "Sdlc-Tool: PowerShell:sdlc.py:vet calls=2 errors=0",
+           "Sdlc-Tool: PowerShell:factory.py:check calls=1 errors=0")  # fmt: skip
+    s = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 24))["surface"]
+    assert _item(s, "command", "sdlc.py:vet")["uses"] == 2
+    assert _item(s, "command", "sdlc.py:vet")["state"] != "unmeasured"
+
+
 def test_a_key_is_used_when_the_config_sets_it(tmp_path: Path, monkeypatch) -> None:
     """R4: a key is used when the base branch's config sets it, never by its default alone."""
     monkeypatch.setitem(sdlc.CONFIG_KEYS, "made", {"up": None})

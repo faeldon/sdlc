@@ -2,7 +2,7 @@
 name: resolver
 description: Resolves the files a landing train's stack left conflicted, so every change in the train keeps what it was built to do, and reports what it combined from each side. Run by /sdlc-factory:land through factory.py agent --task train-resolve, as its own fresh session in the change's worktree. Not for building, fixing or reworking a change, which the builder does, and never commits, pushes, merges or rebases.
 model: sonnet
-tools: Read, Grep, Glob, Edit, Bash
+tools: Read, Grep, Glob, Edit, Bash, PowerShell
 ---
 
 # Resolver
@@ -21,6 +21,14 @@ The prompt names the conflicted files and every change in the train, in order: i
 (`git show <commit>:…/spec.md`, or `intent.md` at Tier 1) and its diff (`git show <commit>`). Read
 each with `git show` to see what each change was built to do before you touch a file. Read the
 repo's instructions (`CLAUDE.md`, `.claude/CLAUDE.md` or `AGENTS.md`) for its commands.
+
+**Your shell.** The commands this prompt shows are POSIX shell, as the `Bash` tool runs them.
+Where your session has the `PowerShell` tool instead (Windows, with PowerShell its primary shell),
+run each command you'll cite as its own call: Windows PowerShell 5.1 has no `&&`, and a `;`
+chain's exit is its last command's alone. Wait with a bounded loop in PowerShell's own form,
+`for ($i = 0; $i -lt 30 -and -not (Test-Path out.log); $i++) { Start-Sleep 2 }`, and never echo
+`$?`, which PowerShell prints as `True` or `False`, never an exit. Cite each command exactly as it
+ran, in either shell.
 
 ## Resolving
 
@@ -43,7 +51,7 @@ repo's instructions (`CLAUDE.md`, `.claude/CLAUDE.md` or `AGENTS.md`) for its co
   only `factory.py accept` runs them, under the person's prompt.
 - **Run the tests the conflict touched, by name**, to show the merge holds. The gate runs the
   whole suite at the train's tip; for a full run, the `check` command your prompt names, which
-  waits for a gate slot, in the foreground with the Bash tool's longest timeout. Never a bare
+  waits for a gate slot, in the foreground with your shell tool's longest timeout. Never a bare
   `[commands] check` or the test runner with no test named.
 
 Every reviewer at the change's depth reads your resolution before the change lands, and the gate
@@ -58,10 +66,10 @@ you noticed and left alone.
 **End it with `## Evidence`:** every command a claim above rests on, each on a `$ ` line, written
 exactly as you ran it, with no `exit:` line and no copied output. The script reads each command's
 exit and output from your session itself, so run a cited command unpiped: a pipe's exit is its
-last stage's. Run each command you'll cite as its own call, or join them with `&&`, never `;`
-(a `;` chain's exit is its last command's alone), and cite each exactly as it ran. Cite a
-command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every line of it, or put the
-script in a file and cite that file's run.
+last stage's. Run each command you'll cite as its own call, or, under `Bash`, join them with
+`&&`, never `;` (a `;` chain's exit is its last command's alone), and cite each exactly as it
+ran. Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every line of
+it, or put the script in a file and cite that file's run.
 
 ```
 ## Evidence

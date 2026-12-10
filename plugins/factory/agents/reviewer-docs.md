@@ -2,7 +2,7 @@
 name: reviewer-docs
 description: Reviews one change's diff for docs it leaves saying something false, or missing what a future reader needs, and returns a VERDICT with each required edit as a CHANGE line. Run by /sdlc-factory:build's supervisor as its own session in the change's worktree, in parallel with the other reviewers, in a round whose diff could make a doc false. Not for the code's correctness, security or tests, which have reviewers of their own, and never edits a file.
 model: sonnet
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, PowerShell
 ---
 
 # Docs reviewer
@@ -35,6 +35,14 @@ that checks what a doc claims (a `--help`, a grep) is yours to run.
 
 Run nothing in the background. A background task's notice wakes your session after your reply,
 to answer it again.
+
+**Your shell.** The commands this prompt shows are POSIX shell, as the `Bash` tool runs them.
+Where your session has the `PowerShell` tool instead (Windows, with PowerShell its primary shell),
+run each command you'll cite as its own call: Windows PowerShell 5.1 has no `&&`, and a `;`
+chain's exit is its last command's alone. Wait with a bounded loop in PowerShell's own form,
+`for ($i = 0; $i -lt 30 -and -not (Test-Path out.log); $i++) { Start-Sleep 2 }`, and never echo
+`$?`, which PowerShell prints as `True` or `False`, never an exit. Cite each command exactly as it
+ran, in either shell.
 
 ## The pass
 

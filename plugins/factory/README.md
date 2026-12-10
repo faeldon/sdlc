@@ -426,7 +426,7 @@ spec.
   hand. A change is upgraded once and never back, and `fresh` holds an upgraded run where it is.
 - **Shown, not said.** Every builder report, resolver report and behaviour check ends with
   `## Evidence`: each command its claims rest on, cited as `$ <command>`, exactly as it ran it.
-  The agent never copies an exit or output: after each run, `agent` writes every Bash call the
+  The agent never copies an exit or output: after each run, `agent` writes every shell call the
   session ran, from its own stream, into the reply's evidence record (`build/round-<N>.evidence.md`
   and its kin), credentials redacted and vouched for in the records ledger, and the script checks
   each citation against that record (`evidence_problems()`), never the reply's own lines. A
@@ -434,7 +434,10 @@ spec.
   command is its finding instead. The rules the check applies (a chain's parts,
   `set -o pipefail`, a `! ` citation, a run the harness refused before it started, a `cd` home
   after a trip elsewhere, a record never written) are `scripts/evidence.py`'s
-  docstring. A verdict or decision that follows prose is read where it stands (`opening()`). A reply
+  docstring. A shell call is a `Bash` one, or a `PowerShell` one where Windows gives a session
+  that tool instead: each agent that runs commands lists both, the check reads both alike, and
+  close counts each by its own name (`Bash:git:push`, `PowerShell:git:push`). A verdict or
+  decision that follows prose is read where it stands (`opening()`). A reply
   without its evidence, or holding answers the script can't read (verdict or decision lines that
   disagree, none of them first, a reply with no verdict or decision line at all, or an arbiter's
   answers in another shape), goes back to the agent that wrote it once a round, a
@@ -598,7 +601,7 @@ round.
 .sdlc/work/NNN-slug/
   build/round-<N>.md            the builder's reports, each ending with its ## Evidence
   build/round-<N>.evidence.md   what each builder session ran, from its own stream: a ## Run
-                                section a run, each Bash call's command, exit and output's tail;
+                                section a run, each shell call's command, exit and output's tail;
                                 build/round-<N>.behaviour.evidence.md and build/land-<n>…
                                 likewise for the behaviour check's and the landing's replies,
                                 each read only while the records ledger vouches for it

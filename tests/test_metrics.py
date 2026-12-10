@@ -1789,6 +1789,42 @@ def test_a_role_s_tools_are_listed_by_name(tmp_path: Path) -> None:
     assert back["calls"]["builder"] == {"Bash:sed": 2, "Edit": 1}
 
 
+def test_a_powershell_call_is_counted_as_a_bash_one(tmp_path: Path) -> None:
+    """330 R6: a `PowerShell` call is named `PowerShell:<program>[:<subcommand>]`, its writes,
+    background runs and test runs counted by `_shell()` as a `Bash` call's, and its run of the
+    host's check is a `check` event, as `stream-powershell-calls.jsonl`'s calls are shaped."""
+    factory_check = "uv run --quiet --script /x/plugins/factory/scripts/factory.py check 012"
+    builder = [
+        user(0, "Build it."),
+        asst(1, "m1", [tool("PowerShell", "p1", command="git push -q origin main")]),
+        result(2, "p1"),
+        asst(3, "m2", [tool("PowerShell", "p2", command="./check.sh")]),
+        said(4, "p2", "Exit code 1\n1 failed", error=True),
+        asst(5, "m3", [tool("PowerShell", "p3", command="echo x > a.py")]),
+        result(6, "p3"),
+        asst(7, "m4", [tool("PowerShell", "p4", command=factory_check)]),
+        result(8, "p4"),
+        asst(9, "m5", [tool("Bash", "b1", command="git status --short")]),
+        result(10, "b1"),
+    ]
+    events = _role_events(tmp_path, {"sess-b": builder}, {"sess-b": "builder"},
+                          check="./check.sh")  # fmt: skip
+    lines = metrics.trailers(_summary(events, way="factory"))
+    assert "Sdlc-Calls: builder Bash:git:status=1 PowerShell:check.sh=1 PowerShell:echo=1 " \
+           "PowerShell:factory.py:check=1 PowerShell:git:push=1" in lines, lines  # fmt: skip
+    line = _role_line(events)
+    assert (line["test_runs"], line["shell_edits"], line["tool_errors"]) == (2, 1, 1), line
+    events = _events(tmp_path / "ship", [
+        cmd(0, "sdlc:ship"),
+        asst(1, "m1", [tool("PowerShell", "g1", command="./check.sh")]),
+        result(2, "g1", error=True),
+        asst(3, "m2", [tool("PowerShell", "g2", command=factory_check)]),
+        result(4, "g2"),
+    ], check="./check.sh")  # fmt: skip
+    ship = _summary(events)["stages"]["ship"]
+    assert (ship["checks"], ship["checks_failed"]) == (2, 1)
+
+
 @pytest.mark.parametrize(
     "models, want",
     [

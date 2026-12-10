@@ -39,8 +39,9 @@ You need [Claude Code](https://claude.com/claude-code), git, and
 [`uv`](https://docs.astral.sh/uv/): every skill runs the plugin's script through
 `uv run --script`, which brings its own dependencies, so your repo needs no Python setup of its
 own. For GitHub issues (optional, below), the `gh` CLI, logged in. It runs on macOS, Linux and
-Windows; on Windows through [Git for Windows](https://gitforwindows.org/), whose Git Bash Claude
-Code needs there anyway, and whose `sh` runs the commands you configure.
+Windows; on Windows through [Git for Windows](https://gitforwindows.org/), whose `sh` runs the
+commands you configure. Claude Code may run its own commands there in PowerShell or in Git Bash;
+the commands you configure still run through Git for Windows' `sh` either way.
 
 The plugin's marketplace is this repo, `faeldon/sdlc`, holding two plugins: `sdlc`, and
 the optional `sdlc-factory`.

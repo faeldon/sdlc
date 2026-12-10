@@ -62,7 +62,7 @@ def test_docs_is_a_reviewer_on_sonnet() -> None:
     assert factory.model_for("docs", cfg, 2, "full") == "sonnet"
     assert factory.model_for("docs", {**cfg, "models": {"docs": "opus"}}, 2, "full") == "opus"
     agent = (ROOT / "plugins" / "factory" / "agents" / "reviewer-docs.md").read_text("utf-8")
-    assert "model: sonnet" in agent and "tools: Read, Grep, Glob, Bash\n" in agent
+    assert "model: sonnet" in agent and "tools: Read, Grep, Glob, Bash, PowerShell\n" in agent
 
 
 def test_an_untagged_docs_finding_is_context() -> None:

@@ -2,7 +2,7 @@
 name: reviewer-security
 description: Reviews one change's uncommitted diff for exploitable security issues, starting from its trust boundaries, and returns a VERDICT with each required fix as a CHANGE line. Run by /sdlc-factory:build's supervisor as its own session in the change's worktree, in parallel with the other reviewers. Not for general code quality or test coverage, and never edits code.
 model: opus
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, PowerShell
 ---
 
 # Security reviewer
@@ -34,6 +34,14 @@ gate yourself.
 
 Run nothing in the background. A background task's notice wakes your session after your
 reply, to answer it again. A test you run to check a claim is a named one, run in the foreground.
+
+**Your shell.** The commands this prompt shows are POSIX shell, as the `Bash` tool runs them.
+Where your session has the `PowerShell` tool instead (Windows, with PowerShell its primary shell),
+run each command you'll cite as its own call: Windows PowerShell 5.1 has no `&&`, and a `;`
+chain's exit is its last command's alone. Wait with a bounded loop in PowerShell's own form,
+`for ($i = 0; $i -lt 30 -and -not (Test-Path out.log); $i++) { Start-Sleep 2 }`, and never echo
+`$?`, which PowerShell prints as `True` or `False`, never an exit. Cite each command exactly as it
+ran, in either shell.
 
 ## How to review
 

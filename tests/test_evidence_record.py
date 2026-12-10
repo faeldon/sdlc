@@ -118,6 +118,49 @@ def test_session_calls_reads_text_blocks() -> None:
     assert (call["exit"], call["output"]) == (1, "")
 
 
+POWERSHELL = Path(__file__).resolve().parent / "fixtures" / "stream-powershell-calls.jsonl"
+
+
+@pytest.mark.portable
+def test_session_calls_read_powershell_as_bash() -> None:
+    """330 R3: a `PowerShell` call is read as a `Bash` one, by the same rules, in stream order
+    with the `Bash` call after it; the sub-agent's call and the Agent call are left out. The
+    fixture's `PowerShell` shape is assumed from the `Bash` one, not captured from a Windows
+    session (spec, Verification)."""
+    calls = factory.evidence.session_calls(POWERSHELL.read_text(encoding="utf-8"))
+    assert [c["command"] for c in calls] == [
+        "uv run --group dev pytest -q tests/test_drafts.py",
+        "uv run --group dev pytest -q tests/test_reopen.py",
+        "Start-Sleep 5; Write-Output done",
+        "git status --short",
+    ]
+    assert [c["exit"] for c in calls] == [0, 1, None, 0]
+    green, red, background, _ = calls
+    assert green["output"].endswith("4 passed in 0.31s")
+    assert red["output"].startswith("F.\nFAILED") and "Exit code" not in red["output"]
+    assert background["why"] == "it ran in the background"
+
+
+def test_a_powershell_run_is_judged_as_a_bash_run(tmp_path) -> None:
+    """330 R4: a record written from a `PowerShell` session is judged by the same rules: its
+    green call passes, and a command never run, its red call and its background call are each
+    refused as a `Bash` one would be."""
+    calls = factory.evidence.session_calls(POWERSHELL.read_text(encoding="utf-8"))
+    cases = {
+        "uv run --group dev pytest -q tests/test_drafts.py": None,
+        "uv run --group dev pytest -q tests/test_other.py": factory.evidence.CITED_NEVER_RAN,
+        "uv run --group dev pytest -q tests/test_reopen.py": factory.evidence.CITED_RED_RUN,
+        "Start-Sleep 5; Write-Output done": factory.evidence.CITED_NO_EXIT,
+    }
+    for cited, want in cases.items():
+        reply = f"Built.\n\n## Evidence\n\n$ {cited}\n"
+        found = _judged(tmp_path, "build/round-1.md", reply, calls)
+        if want is None:
+            assert found == [], found
+        else:
+            assert len(found) == 1 and want in found[0], (cited, found)
+
+
 @pytest.mark.portable
 def test_session_calls_without_a_stream_is_none() -> None:
     """R2: no line that parses as an event is no stream at all, never a session that ran nothing."""

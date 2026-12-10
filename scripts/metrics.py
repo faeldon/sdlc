@@ -65,9 +65,10 @@ or measured from history alone: unrecorded, never none.
 How an agent worked is counted in the same pass over its run's entries (`_run()`, `_behaviour()`),
 never a second: a `subagent` event's `behaviour` holds `BEHAVIOURS` as counts and `calls` its tool
 calls by `_prompt_name()`, both None when counting raised. `edits=` is its `EDIT_TOOLS` calls,
-`shell_edits=` its `Bash` commands that write a file by a named shape (`_shell()`), `bg=` those that
-went to the background (a result's `toolUseResult.backgroundTaskId`, or a lone `&` anywhere
-outside quotes and heredoc bodies; before 168, only one ending the whole command),
+`shell_edits=` its shell commands (`SHELL_TOOLS`: `Bash`, or `PowerShell`, 330) that write a file
+by a named shape (`_shell()`), `bg=` those that went to the background (a result's
+`toolUseResult.backgroundTaskId`, or a lone `&` anywhere outside quotes and heredoc bodies; before
+168, only one ending the whole command),
 `tool_errors=` its results with `is_error`, `test_runs=` its runs of the host's check, the hand
 gate, the factory's `check` or a `TEST_RUNNERS` program, and `broke=` the test runs whose output
 matches `BROKE_RE` with an edit since the run before. `read_events(models=)` maps a factory
@@ -87,9 +88,10 @@ rule as a typed reply; one not picked, or never answered (dismissed, timed out, 
 
 A `permission` is a tool prompt the person answered (`_prompts()`): never their own questions or
 plan gates, which are `question` and `plan`, and never a `config` decision. Its `name` is the
-tool, and for `Bash` the program, from `_prompt_name()`: `Bash:git:push`. It is written as an
-`Sdlc-Prompt` line and `prompts=`; a `Close` commit from before that carries `permission=`,
-which counted questions and plan approvals, and is never read as prompts.
+tool, and for a shell the program, led by the shell's name, from `_prompt_name()`:
+`Bash:git:push`, `PowerShell:git:push`. It is written as an `Sdlc-Prompt` line and `prompts=`; a
+`Close` commit from before that carries `permission=`, which counted questions and plan
+approvals, and is never read as prompts.
 
 `edit.role` is set on an edit a sub-agent made, and absent on the session's own. `artifact()` is
 the classifier, public so a reader of the change's diff names its files the same way. A session
@@ -228,6 +230,9 @@ REVISE_RE = re.compile(r"\b(revise|edit|change|fix|rethink|no|not yet|instead|ra
 # "fix F1"): the review working, not the change reworked, so it is never a `revise`.
 FIX_RE = re.compile(r"^\s*fix\s+(all\b|F\d)", re.I)
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+# The shell tools a session may be given (330): `Bash`, or `PowerShell` where it is the primary
+# shell on Windows. Each is read by the same rules, and named by its own tool.
+SHELL_TOOLS = ("Bash", "PowerShell")
 # Why an extra stop happened, read from its shape alone (`summarize()`).
 EXTRA_KINDS = ("after_gate", "revise", "asked", "unprompted", "interrupt", "fix")
 COMMAND_RE = re.compile(r"^\s*<command-name>/")
@@ -580,7 +585,7 @@ def _behaviour(state: dict, entry: dict, msg: dict, check: str | None) -> None:
             if name in EDIT_TOOLS:
                 count["edits"] += 1
                 state["dirty"] = True
-            if name != "Bash":
+            if name not in SHELL_TOOLS:
                 continue
             writes, bg, test = _shell(str(inp.get("command") or ""), check)
             if writes:
@@ -707,19 +712,20 @@ def _prompts(entry: dict, content: object, uses: dict[str, tuple[str, dict]]) ->
 
 
 def _prompt_name(tool: str, inp: dict) -> str:
-    """What a prompt was for, as names only: the tool, and for `Bash` the program's basename, with
-    the subcommand for `git`, `gh` and the plugin's own scripts. Never an argument, a path or a
-    flag: `Bash:git:push`, `Bash:sdlc.py:accept`, `Edit`, or `unknown` for what can't be read."""
+    """What a prompt was for, as names only: the tool, and for a shell (`SHELL_TOOLS`) the
+    program's basename, with the subcommand for `git`, `gh` and the plugin's own scripts, led by
+    the shell's own name. Never an argument, a path or a flag: `Bash:git:push`,
+    `PowerShell:sdlc.py:accept`, `Edit`, or `unknown` for what can't be read."""
     if not tool:
         return "unknown"
-    if tool != "Bash":
+    if tool not in SHELL_TOOLS:
         return _word(tool)
     segments = _segments(str(inp.get("command") or ""))
     segment = next((s for s in segments if s and s[0] != "cd"), [])
     while segment and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", segment[0]):
         segment = segment[1:]
     if not segment:
-        return "Bash:unknown"
+        return f"{tool}:unknown"
     program, rest = Path(segment[0]).name, segment[1:]
     parts = [program]
     if program in SUBCOMMANDS:
@@ -729,7 +735,7 @@ def _prompt_name(tool: str, inp: dict) -> str:
         script = Path(after[0]).name if after else "unknown"
         if script in PLUGIN_SCRIPTS:  # the plugin's own script is what ran, not uv
             parts = [script, _subcommand(after[1:])]
-    return "Bash:" + ":".join(_word(p) or "unknown" for p in parts)
+    return f"{tool}:" + ":".join(_word(p) or "unknown" for p in parts)
 
 
 def _segments(command: str) -> list[list[str]]:
@@ -794,11 +800,12 @@ def _program(words: list[str]) -> list[str]:
 
 
 def _shell(command: str, check: str | None) -> tuple[bool, bool, bool]:
-    """What a `Bash` command did, by its shape alone: whether it wrote a file (a redirect outside
-    `SCRATCH`, `tee`, `sed -i`, `perl -i`, `patch`, `git apply`, or an inline interpreter script
-    that writes), whether it went to the background (a lone `&`), and whether it ran tests (the
-    host's check, the hand gate, the factory's `check`, or `TEST_RUNNERS`). Each is a lower bound:
-    a shape not named is missed."""
+    """What a shell command did (`Bash` or `PowerShell`), by its shape alone: whether it wrote a
+    file (a redirect outside `SCRATCH`, `tee`, `sed -i`, `perl -i`, `patch`, `git apply`, or an
+    inline interpreter script that writes), whether it went to the background (a lone `&`), and
+    whether it ran tests (the host's check, the hand gate, the factory's `check`, or
+    `TEST_RUNNERS`). Each is a lower bound: a shape not named is missed, PowerShell's own cmdlets
+    that write (`Set-Content`, `Out-File`) among them."""
     line = command.strip()
     test = bool(check and line.startswith(check)) or bool(HAND_GATE_RE.search(line))
     test = test or bool(FACTORY_CHECK_RE.search(line))
@@ -1055,7 +1062,7 @@ def read_events(
                         elif name == "AskUserQuestion":
                             events.append({"ts": ts, "kind": "question"})
                             dialogs[str(block.get("id"))] = ts
-                        elif name == "Bash":
+                        elif name in SHELL_TOOLS:
                             # The gate, alone or piped on (`./check.sh 2>&1 | tail`), or run
                             # through `sdlc.py gate` or `factory.py check`, which run the base
                             # branch's.

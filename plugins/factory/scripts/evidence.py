@@ -5,7 +5,8 @@ run the change being `RUNS_THE_CHANGE`) ends with `## Evidence`: each command it
 cited as `$ <command>`, exactly as it ran it (`cited_commands()`). The agent never copies an exit
 or output, and the reply's own `exit:` lines and copied output are never read (244).
 
-The record. After each run, `agent` reads every Bash call the session ran itself from its own
+The record. After each run, `agent` reads every shell call (`Bash` or `PowerShell`, `SHELL_TOOLS`,
+330) the session ran itself from its own
 `stream-json` stream (`session_calls()`, the only reader of its `tool_use` and `tool_result`
 entries; a sub-agent's calls left out) into the reply's evidence record,
 `build/<kind>-<n>.evidence.md` or `build/<kind>-<n>.<role>.evidence.md` (`evidence_record()`): one
@@ -125,7 +126,8 @@ EVIDENCE_TAIL = 20
 EVIDENCE_WIDTH = 240
 EVIDENCE_INDENT = "    "
 EVIDENCE_NOTE = (
-    "> Written by factory.py from each agent session's own stream: every Bash call it ran, its "
+    "> Written by factory.py from each agent session's own stream: every shell call (`Bash` or "
+    "`PowerShell`) it ran, its "
     "exit and its output's last lines. A reply's `## Evidence` cites commands; the script checks "
     "each against this record's last run of it. Never edited: `land` refuses a record it didn't "
     "write."
@@ -851,7 +853,10 @@ def write_evidence_record(
     return path
 
 
-# A Bash call's failure as Claude Code's stream gives it: its result's first line, when the
+# The shell tools a session may be given (330): `Bash`, or `PowerShell` where it is the primary
+# shell on Windows. Each call of either is read by the same rules, and a record never says which.
+SHELL_TOOLS = ("Bash", "PowerShell")
+# A shell call's failure as Claude Code's stream gives it: its result's first line, when the
 # result is an error (`tests/fixtures/stream-bash-calls.jsonl`, `eval-trace-no-git.jsonl`).
 EXIT_CODE_RE = re.compile(r"^Exit code (-?\d+)$")
 # The habit of echoing a command's exit (`; echo "exit: $?"`, either quote, any spacing), which
@@ -873,9 +878,10 @@ def _result_text(content: object) -> str:
 
 
 def session_calls(stdout: str) -> list[dict] | None:
-    """Each Bash call a session ran itself, in order, from its `--output-format stream-json
-    --verbose` stream: the only reader of its `tool_use` and `tool_result` entries (244 R2). Each
-    is `{"command", "exit", "why", "output"}`: exit 0 only for a result with `is_error: false`,
+    """Each shell call (`Bash` or `PowerShell`, `SHELL_TOOLS`, 330) a session ran itself, in
+    order, from its `--output-format stream-json --verbose` stream: the only reader of its
+    `tool_use` and `tool_result` entries (244 R2). Each is `{"command", "exit", "why",
+    "output"}`: exit 0 only for a result with `is_error: false`,
     `<n>` for an error whose first line is `Exit code <n>` (dropped from `output`), else None
     with `why` saying why (an error's first line, a background run, no result). A call ending in
     `ECHO_EXIT_RE` takes the last `exit:` line of its output (R3). A sub-agent's calls (a
@@ -902,7 +908,8 @@ def session_calls(stdout: str) -> list[dict] | None:
                 continue
             if event["type"] == "assistant" and block.get("type") == "tool_use":
                 given = block.get("input") if isinstance(block.get("input"), dict) else {}
-                if block.get("name") != "Bash" or not isinstance(given.get("command"), str):
+                shell = block.get("name") in SHELL_TOOLS
+                if not shell or not isinstance(given.get("command"), str):
                     continue
                 background = given.get("run_in_background") is True
                 why = "it ran in the background" if background else "no result came"

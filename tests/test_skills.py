@@ -1439,26 +1439,28 @@ def test_the_factory_depends_on_sdlc_and_shares_its_version() -> None:
 # files a conflict names. A reviewer or the approver that could Edit or Write would be a second
 # builder nobody asked for, and the spec-writer's draft must reach the person before anything is
 # written.
+# 330: every agent with a shell lists `Bash` and `PowerShell`, whichever the harness gives it.
+SHELLS = {"Bash", "PowerShell"}
 AGENT_TOOLS = {
     "spec-writer": {"Read", "Grep", "Glob"},
     # The one that builds; its sub-agents may only be the read-only kinds, so they never edit.
-    "builder": {"Read", "Grep", "Glob", "Edit", "Write", "Bash", "Agent(Explore, Plan)"},
+    "builder": {"Read", "Grep", "Glob", "Edit", "Write", "Agent(Explore, Plan)", *SHELLS},
     # It edits only a train's conflicted files, which `resolve --continue` checks: no Write, so no
     # new file through its own tools, and no sub-agent.
-    "resolver": {"Read", "Grep", "Glob", "Edit", "Bash"},
-    "reviewer-code": {"Read", "Grep", "Glob", "Bash"},
-    "reviewer-security": {"Read", "Grep", "Glob", "Bash"},
+    "resolver": {"Read", "Grep", "Glob", "Edit", *SHELLS},
+    "reviewer-code": {"Read", "Grep", "Glob", *SHELLS},
+    "reviewer-security": {"Read", "Grep", "Glob", *SHELLS},
     # It runs the suite; never checks.md, which it reads like a test.
-    "reviewer-test": {"Read", "Grep", "Glob", "Bash"},
+    "reviewer-test": {"Read", "Grep", "Glob", *SHELLS},
     # It runs the gate and the spec's path; never checks.md (`accept` does, under a prompt).
-    "reviewer-behaviour": {"Read", "Grep", "Glob", "Bash"},
+    "reviewer-behaviour": {"Read", "Grep", "Glob", *SHELLS},
     # They judge the screenshots `factory.py shots` took: nothing to run, so no Bash at all.
     "reviewer-ui": {"Read", "Grep", "Glob"},
     "reviewer-ux": {"Read", "Grep", "Glob"},
     # 227: it reads the docs and greps the code; never edits a doc.
-    "reviewer-docs": {"Read", "Grep", "Glob", "Bash"},
+    "reviewer-docs": {"Read", "Grep", "Glob", *SHELLS},
     # It runs tests to settle a claim, like the reviewers; no Write or Edit, like every judge.
-    "arbiter": {"Read", "Grep", "Glob", "Bash"},
+    "arbiter": {"Read", "Grep", "Glob", *SHELLS},
     "approver": {"Read", "Grep", "Glob"},
     # 216: autopilot's two judges, whose replies the script files and checks.
     "autopilot-planner": {"Read", "Grep", "Glob"},
@@ -1493,6 +1495,39 @@ def test_agents_have_their_tools_and_nothing_more() -> None:
         tools = {t.strip() for t in re.split(r",(?![^()]*\))", str(post["tools"]))}
         assert tools == AGENT_TOOLS[name], f"{name}: {sorted(tools)}"
         assert "never" in post.content.lower() and "commit" in post.content, f"{name}: no rule"
+
+
+SHELL_AGENTS = {n for n, tools in AGENT_TOOLS.items() if "Bash" in tools}
+SHELL_PARAGRAPH = "**Your shell.**"
+
+
+def test_an_agent_with_a_shell_has_both() -> None:
+    """330 R1: an agent's frontmatter lists `Bash` and `PowerShell` together or neither, so a
+    session on Windows whose primary shell is PowerShell still has one."""
+    assert len(SHELL_AGENTS) == 8, sorted(SHELL_AGENTS)
+    for path in sorted((FACTORY / "agents").glob("*.md")):
+        post = frontmatter.load(path)
+        tools = {t.strip() for t in re.split(r",(?![^()]*\))", str(post["tools"]))}
+        assert ("Bash" in tools) == ("PowerShell" in tools), path.name
+
+
+def test_agents_with_a_shell_say_which_it_assumes() -> None:
+    """330 R9: each agent with a shell says its commands are POSIX and how to run them under
+    `PowerShell`, in the same paragraph; none names "the Bash tool"; the docs name both tools and
+    the `PowerShell:` form of a call's name."""
+    paragraphs = set()
+    for name in sorted(SHELL_AGENTS):
+        text = (FACTORY / "agents" / f"{name}.md").read_text(encoding="utf-8")
+        assert "the Bash tool" not in text, name
+        [para] = [p for p in text.split("\n\n") if p.startswith(SHELL_PARAGRAPH)] or [""]
+        assert para, f"{name} has no {SHELL_PARAGRAPH} paragraph"
+        paragraphs.add(para)
+    [para] = paragraphs
+    flat = " ".join(para.split())
+    for words in ("POSIX", "PowerShell", "own call", "&&", "$?", "Start-Sleep"):
+        assert words in flat, words
+    for doc in (FACTORY / "README.md", ROOT / "docs" / "REFERENCE.md"):
+        assert "PowerShell:" in doc.read_text(encoding="utf-8"), doc.name
 
 
 def test_sdlc_s_reviewer_reads_and_nothing_more() -> None:

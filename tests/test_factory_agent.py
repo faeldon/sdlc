@@ -8,6 +8,7 @@ on a change branch with its folder, as `/sdlc:intent` leaves one, so nothing her
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1628,6 +1629,33 @@ def test_start_names_a_reask_in_its_question(tmp_path, capsys) -> None:
         assert "the behaviour reviewer" in text and "the code reviewer" in text, text
         assert "fresh" in text and "paid" in text, text
     assert out["question"].startswith(plain["question"].split(":")[0]), out["question"]
+
+
+def test_start_says_it_cannot_tell_the_shell_on_windows(tmp_path, capsys, monkeypatch) -> None:
+    """330 R8: on Windows, `start --for build` warns, in one fixed line that also ends its
+    preview, that it can't tell which shell a session gets; elsewhere neither says it, and the
+    refusals are the same. `claude` is never run to find out."""
+    root = _change(tmp_path, stage="build")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ran = tmp_path / "claude-ran"
+    fake = bin_dir / "claude"
+    fake.write_text(f"#!/bin/sh\ntouch '{ran}'\nexit 1\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(factory.sys, "platform", "darwin")
+    code, plain = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert code == 0 and plain["preview"], plain
+    assert factory.SHELL_UNKNOWN not in plain["warnings"]
+    assert factory.SHELL_UNKNOWN not in plain["preview"]
+    monkeypatch.setattr(factory.sys, "platform", "win32")
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert code == 0 and out["warnings"].count(factory.SHELL_UNKNOWN) == 1, out
+    assert out["preview"].splitlines()[-1] == factory.SHELL_UNKNOWN
+    assert out["refusals"] == plain["refusals"]
+    for words in ("Bash", "PowerShell", "paid run", "lists both", "evidence check"):
+        assert words in factory.SHELL_UNKNOWN, words
+    assert not ran.exists(), "start ran claude"
 
 
 # ---------------------------------------------------------------- a person's direction (273)

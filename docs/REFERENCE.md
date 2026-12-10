@@ -122,8 +122,10 @@ The commands `sdlc.py` runs itself (`release.after_bump`, `release.prepare`, `re
 `archive.command`, `commands.close_cleanup` under `close_cleanup_runs`, each acceptance check, and
 `cases.scope` and `cases.run`, from a checkout of the base branch) run as `sh -c "<command>"` from
 the repo root on every platform: `/bin/sh` on macOS and Linux, and on Windows the `sh` on `PATH`,
-Git for Windows', never `cmd.exe`. So one config means the same thing in every session, and the same as the skills' own commands, which Claude Code runs
-in Git Bash there. With no `sh` on Windows the command is refused, saying so. Their output is read
+Git for Windows', never `cmd.exe`. So one config means the same thing in every session, whichever
+shell Claude Code runs its own commands in there, PowerShell or Git Bash: the commands a host
+configures still run through Git for Windows' `sh`. With no `sh` on Windows the command is
+refused, saying so. Their output is read
 as UTF-8, with any byte that isn't UTF-8 replaced.
 
 With `commands.close_cleanup_runs = true`, `/sdlc:close` names the cleanup in its question, and a
@@ -1490,7 +1492,8 @@ with its `why`, where none could: a skill that runs outside a change's sessions 
 `/sdlc:status`, `/sdlc:release` and the rest, whose sessions no `Close` commit measures), a
 command no skill's bash runs, or a skill or command when no change in the window recorded its
 kind of line. A skill's use is the runs on its `Sdlc-Skill` lines, a command's the calls on the
-`Sdlc-Tool` lines naming it (`Bash:sdlc.py:<command>`), never `Sdlc-Calls` on top. A key's use is
+`Sdlc-Tool` lines naming it (`Bash:sdlc.py:<command>`, or `PowerShell:sdlc.py:<command>` where
+Windows gave a session that shell), never `Sdlc-Calls` on top. A key's use is
 the base branch's `.sdlc/config.toml` setting it, a default alone being no setting, and its
 readers' uses: each `sdlc.py` command that reads it by name, through every function it calls
 (`load_config()` included, so `git.base` and `git.push` are read by every command that loads the
@@ -1923,8 +1926,9 @@ counts the `after_gate` stops of a commit without the lines, closed before them,
 Beside the stops, never among them, it records the tool prompts the person answered: a tool use
 they were asked to allow and allowed or rejected, never their own questions or plan approvals
 (counted as stops already), and never one the rules, the mode or the classifier decided. Each is
-named by the tool, and for `Bash` by the program it ran, with the subcommand for `git`, `gh` and
-the plugin's scripts (`Bash:git:push`, `Bash:sdlc.py:accept`, `Edit`), never an argument or a
+named by the tool, and for a shell (`Bash`, or `PowerShell` where Windows gives a session that
+tool) by the program it ran, with the subcommand for `git`, `gh` and the plugin's scripts
+(`Bash:git:push`, `PowerShell:git:push`, `Bash:sdlc.py:accept`, `Edit`), never an argument or a
 path: one `Sdlc-Prompt: <name> asked=<n> rejected=<n>` line each, `prompts=` on `Sdlc-Totals` and
 each `Sdlc-Stage`, and `prompt_modes=` on `Sdlc-Totals`, the permission modes the change ran in
 (`auto` asks no one, so its zero says nothing about a skill's rules). An older `Close` commit

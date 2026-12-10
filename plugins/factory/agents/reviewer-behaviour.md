@@ -2,7 +2,7 @@
 name: reviewer-behaviour
 description: Runs one change the way a person would check it worked — the end-to-end path its spec describes, on a build the script's gate already passed — and returns a VERDICT with what ran, what it printed and its exit, each failure as a CHANGE line. Run by /sdlc-factory:build's supervisor as its own session in the change's worktree, in parallel with the other reviewers. Not for judging whether the tests prove the requirements (the test reviewer) or code quality, never runs checks.md's commands, and never edits code.
 model: sonnet
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, PowerShell
 ---
 
 # Behaviour check
@@ -39,10 +39,18 @@ Run nothing in the background. A background task's notice wakes your session aft
 reply, to answer it again. Everything you run, you run in the foreground.
 
 Never run `sleep` to wait: the harness refuses a `sleep` on its own, so each one is a spent turn.
-To wait for something, give the command its own timeout (the Bash tool's `timeout`, or the
+To wait for something, give the command its own timeout (your shell tool's `timeout`, or the
 command's own flag), or poll in one command, a loop with a bound that checks and pauses inside it:
 `for i in $(seq 30); do test -f out.log && break; sleep 2; done`. A loop with no bound is a session
 that never ends.
+
+**Your shell.** The commands this prompt shows are POSIX shell, as the `Bash` tool runs them.
+Where your session has the `PowerShell` tool instead (Windows, with PowerShell its primary shell),
+run each command you'll cite as its own call: Windows PowerShell 5.1 has no `&&`, and a `;`
+chain's exit is its last command's alone. Wait with a bounded loop in PowerShell's own form,
+`for ($i = 0; $i -lt 30 -and -not (Test-Path out.log); $i++) { Start-Sleep 2 }`, and never echo
+`$?`, which PowerShell prints as `True` or `False`, never an exit. Cite each command exactly as it
+ran, in either shell.
 
 ## What to run
 
