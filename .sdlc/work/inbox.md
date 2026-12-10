@@ -269,3 +269,22 @@ Paths: .sdlc/work/327-round-selector-runs-script/notes.md
 Cost: S
 Value: low
 Raised by: 327-round-selector-runs-script (context)
+
+## [2026-12-10-11] [bug] Factory agents get no shell on Windows when PowerShell is the primary shell
+
+On Windows with PowerShell as the primary shell, a headless `claude -p` session gets the
+`PowerShell` tool and no `Bash` tool. The factory's agents allow only `Bash` (builder, arbiter,
+resolver, and the code, security, test, docs and behaviour reviewers), so each runs with no shell:
+the builder runs nothing, its `## Evidence` cites no command, and the run goes mend → reask → hand,
+a reask unable to help since a fresh session has the same tools. The evidence record reads only
+`Bash` tool calls (`evidence.py`), so a command run in PowerShell wouldn't count either. Expected:
+an agent that needs a shell gets one on Windows (`PowerShell` beside `Bash` in its tools, with the
+evidence check reading both), and `factory.py start` or `config` finds a session with no shell
+tool before a paid run, refusing with the reason. To see it: on such a machine,
+`claude -p --agent sdlc-factory:builder "Reply with only the exact names of the tools available to
+you"` lists no shell tool.
+
+Severity: high
+Paths: plugins/factory/agents/builder.md, plugins/factory/agents/arbiter.md, plugins/factory/agents/resolver.md, plugins/factory/agents/reviewer-behaviour.md, plugins/factory/agents/reviewer-code.md, plugins/factory/agents/reviewer-docs.md, plugins/factory/agents/reviewer-security.md, plugins/factory/agents/reviewer-test.md, plugins/factory/scripts/evidence.py
+Issue: #329
+Theme: factory
