@@ -1852,6 +1852,15 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
     if cause == "never-run":
         _cited(folder, report, "uv run pytest -q tests/test_a.py", [_call("./check.sh")])
         return "builder", judged(report, "builder")
+    if cause == "copied":
+        # 337 R7: a fresh reask that ran one read and repeated the reply it replaced.
+        cited = "uv run pytest -q tests/test_a.py"
+        reply = _cited(folder, check, cited, [_call("git diff")])
+        digest = factory.replaced_digest(reply)
+        factory.evidence.write_evidence_record(
+            root, folder, reply, "s-reask", "reask", [_call("cat intent.md", 1)], digest
+        )
+        return "behaviour", judged(check, "behaviour")
     if cause == "no-exit":
         _cited(folder, report, "./check.sh", [_call("./check.sh", None)])
         return "builder", judged(report, "builder")
@@ -1945,6 +1954,52 @@ def test_a_mend_records_its_cause_beside_its_line(tmp_path, capsys, monkeypatch)
     ]  # fmt: skip
     assert mended.read_text(encoding="utf-8") == "builder 1\nbuilder 1 reask\n"
     assert not set(factory.MEND_CAUSE_NAMES) & set(mended.read_text(encoding="utf-8").split())
+
+
+def _run_headers(record: Path) -> list[list[str]]:
+    """Each `## Run`'s header lines in `record`, up to its first call or its end."""
+    runs: list[list[str]] = []
+    for line in record.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## Run "):
+            runs.append([])
+        elif runs and line.startswith(("### Call", "The session ran no command.")):
+            runs[-1].append("|")
+        elif runs and line and "|" not in runs[-1]:
+            runs[-1].append(line)
+    return [[h for h in run if h != "|"] for run in runs]
+
+
+@pytest.mark.portable
+def test_a_mending_session_records_what_it_replaced(tmp_path, capsys, monkeypatch) -> None:
+    """337 R6: a mend or reask that writes over a reply holding `## Evidence` adds `Replaced:
+    <digest>` after `Task:` in its run's header, the digest of that earlier reply's citations,
+    taken before the overwrite; a first reply, and one that replaces a reply with no `## Evidence`,
+    get no such line."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    record = folder / "build" / "round-1.evidence.md"
+    cites = "Built it.\n\n## Evidence\n\n$ ./check.sh\n$ uv run pytest -q tests/test_a.py\n"
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [cites], None, None, []))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    assert [h[1:] for h in _run_headers(record)] == [["Task: build"]], "a first reply: no line"
+    # A reply with no `## Evidence` replaced: no line.
+    _report(root, 1, "Built it. The gate passed.\n")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
+    assert code == 0, out
+    assert _run_headers(record)[-1][1:] == ["Task: mend"], "nothing cited was replaced"
+    # The mend's reply cites what its session never ran, so the reask replaces it.
+    digest = factory.evidence.citations_digest(["uv run pytest -q tests/test_a.py", "./check.sh"])
+    assert len(digest) == 16 and int(digest, 16) >= 0
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "builder", None)
+    assert code == 0, out
+    assert _run_headers(record)[-1][1:] == ["Task: reask", f"Replaced: {digest}"]
+    calls = factory.evidence.read_evidence_record(record.read_text(encoding="utf-8"))
+    runs = factory.evidence.record_runs(record.read_text(encoding="utf-8"))
+    assert [(r["task"], r["replaced"]) for r in runs] == [
+        ("build", None), ("mend", None), ("reask", digest)
+    ]  # fmt: skip
+    assert calls == [], "no run made a call"
 
 
 @pytest.mark.portable

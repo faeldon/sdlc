@@ -288,6 +288,28 @@ def test_the_record_round_trips() -> None:
     assert tail[0] == "line 11" and tail[-1] == "x" * factory.evidence.EVIDENCE_WIDTH == "x" * 240
 
 
+@pytest.mark.portable
+def test_a_replaced_line_changes_no_call_read() -> None:
+    """337 R6: a run's `Replaced:` header line leaves `read_evidence_record()`'s calls as they
+    are, and `record_runs()` reads each run's session, task and digest, a run with no call
+    included; the digest is of the distinct citations as `_command_key()` reads them, in any
+    order."""
+    calls = [_call("./check.sh", 0, "12 passed"), _call("git diff", 1, "x")]
+    plain = factory.evidence.evidence_run_text(1, "s-1", "review", calls)
+    plain += factory.evidence.evidence_run_text(2, "s-2", "reask", [])
+    marked = factory.evidence.evidence_run_text(1, "s-1", "review", calls)
+    marked += factory.evidence.evidence_run_text(2, "s-2", "reask", [], replaced="0123456789abcdef")
+    assert "Task: reask\nReplaced: 0123456789abcdef\n" in marked
+    read = factory.evidence.read_evidence_record
+    assert read(plain) == read(marked) and len(read(marked)) == 2
+    assert factory.evidence.record_runs(marked) == [
+        {"run": 1, "session": "s-1", "task": "review", "replaced": None},
+        {"run": 2, "session": "s-2", "task": "reask", "replaced": "0123456789abcdef"},
+    ]
+    digest = factory.evidence.citations_digest
+    assert digest(["a  b", "c"]) == digest(["c", "a b", "c"]) != digest(["a b"])
+
+
 # Secret shapes, each built from parts so this file holds none of them whole.
 SECRETS = {
     "github": "gh" + "p_" + "A1b2C3d4" * 5,
@@ -1493,3 +1515,201 @@ def test_the_evidence_prompts_ask_for_a_response_of_its_own() -> None:
         text = " ".join((AGENTS / name).read_text(encoding="utf-8").split())
         assert "in a response of its own" in text, name
         assert "refused before it started" in text, name
+
+
+# ---------------------------------------------------------------- 337: a copied reply
+
+DIFF = "git diff"
+READ = f"cd <path-to-clone>/.sdlc/work/{NAME} && cat intent.md; ls spec.md"
+
+
+def _replied(
+    tmp_path, cited: list[str], runs: list[tuple[str, str, list[dict]]], replaced: list[str] | None
+) -> list[str]:
+    """`evidence_problems()` on a behaviour check citing `cited`, its record holding one run per
+    `(session, task, calls)` in `runs`, the last one's `Replaced:` the digest of `replaced`'s
+    citations (none when None)."""
+    root = tmp_path / "repo"
+    if not root.exists():
+        root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    path = folder / "reviews" / "round-1" / "behaviour.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = "".join(f"$ {c}\n" for c in cited)
+    path.write_text(f"VERDICT: PASS\n\nIt ran.\n\n## Evidence\n\n{lines}", encoding="utf-8")
+    record = factory.evidence.evidence_record(folder, path)
+    if record.exists():
+        record.unlink()
+    digest = factory.evidence.citations_digest(replaced) if replaced is not None else None
+    for k, (session, task, calls) in enumerate(runs, 1):
+        mark = digest if k == len(runs) else None
+        factory.evidence.write_evidence_record(root, folder, path, session, task, calls, mark)
+    return factory.evidence.evidence_problems(root, folder, path, "behaviour")
+
+
+def test_a_copied_reply_is_named_copied(tmp_path) -> None:
+    """337 R7: 327's reask shape. A fresh session ran one read of the change's folder and returned
+    its predecessor's `## Evidence` unchanged, citing commands it never ran: each citation no run
+    holds is named as copied, in words of its own, never as never ran."""
+    cited = [f"cd <path-to-clone> && {PYTEST}", "uv run python3 .sdlc/round-tests.py"]
+    review = ("s-1", "review", [_call(READ, 1), _call(DIFF, 0)])
+    reask = ("s-2", "reask", [_call(READ, 1)])
+    found = _replied(tmp_path, cited, [review, reask], cited)
+    assert len(found) == 2, found
+    for problem, command in zip(found, cited, strict=True):
+        assert problem == (
+            f"reviews/round-1/behaviour.md: `{command}`: {factory.evidence.CITED_COPIED}"
+        ), problem
+        assert factory.evidence.CITED_NEVER_RAN not in problem, problem
+    words = factory.evidence.CITED_COPIED
+    assert "ran none" in words and "replaced" in words and "this session" in words, words
+
+
+def test_a_reply_is_copied_only_when_its_session_ran_none_of_it(tmp_path) -> None:
+    """337 R8: a reply is judged as today, never named copied, when its session ran a cited
+    command itself, when its citations differ from the reply it replaced, when its record holds
+    no `Replaced:` line, and when the runs holding its citations are its own session's (a resumed
+    builder mend)."""
+    never = factory.evidence.CITED_NEVER_RAN
+    cited = [PYTEST, "uv run python3 .sdlc/round-tests.py"]
+    review = ("s-1", "review", [_call(DIFF, 0)])
+
+    def today(runs: list, replaced: list[str] | None) -> None:
+        found = _replied(tmp_path, cited, runs, replaced)
+        assert found == _replied(tmp_path, cited, runs, None), "judged as with no line"
+        assert len(found) == 1 and found[0].startswith(
+            f"reviews/round-1/behaviour.md: `{cited[1]}`: {never}"
+        ), found
+
+    # The session ran one cited command itself: an honest reply, the same twice.
+    today([review, ("s-2", "reask", [_call(READ, 1), _call(PYTEST, 0)])], cited)
+    # Its citations differ from the reply it replaced.
+    ran = ("s-1", "review", [_call(DIFF, 0), _call(PYTEST, 0)])
+    reask = ("s-2", "reask", [_call(READ, 1)])
+    today([ran, reask], [*cited, DIFF])
+    # A record from before this change: no `Replaced:` line.
+    today([ran, reask], None)
+    # A resumed builder mend: the run that ran a citation is the latest run's own session.
+    today([ran, ("s-1", "mend", [_call(READ, 1)])], cited)
+    # Round 1, test: the session ran a cited command only as a part of a chain, or only bare
+    # where the reply cites it led by a `cd` home: it ran it, so the reply isn't copied.
+    for cites, reasked in (
+        (cited, f"{PYTEST} && git status"),
+        ([f"cd <path-to-clone> && {PYTEST}", cited[1]], PYTEST),
+    ):
+        reask = ("s-2", "reask", [_call(READ, 1), _call(reasked, 0)])
+        found = _replied(tmp_path, cites, [review, reask], cites)
+        assert len(found) == 1 and never in found[0], (reasked, found)
+        assert factory.evidence.CITED_COPIED not in found[0], (reasked, found)
+
+
+def test_a_copied_reply_keeps_every_problem(tmp_path) -> None:
+    """337 R9: being copied excuses nothing. A copied reply mixing a command no run holds, one run
+    with no exit and one run red: the never-ran one reads as copied, the no-exit one as today, and
+    the red one, a behaviour check's finding, stays no problem; a copied reply whose citations
+    all ran in an earlier session passes as today."""
+    red, background = "./check.sh", "uv run pytest -q tests/test_b.py"
+    cited = [PYTEST, red, background]
+    why = "it ran in the background"
+    review = ("s-1", "review", [_call(red, 1), _call(background, None, why=why)])
+    reask = ("s-2", "reask", [_call(READ, 1)])
+    found = _replied(tmp_path, cited, [review, reask], cited)
+    assert found == [
+        f"reviews/round-1/behaviour.md: `{PYTEST}`: {factory.evidence.CITED_COPIED}",
+        f"reviews/round-1/behaviour.md: `{background}`: {factory.evidence.CITED_NO_EXIT} "
+        "(it ran in the background)",
+    ], found
+    ran = ("s-1", "review", [_call(PYTEST, 0), _call(red, 0)])
+    assert _replied(tmp_path, [PYTEST, red], [ran, reask], [PYTEST, red]) == []
+
+
+# ---------------------------------------------------------- 337 D1: a failed call moves nothing
+
+
+def test_a_failed_call_s_move_inside_the_checkout_moves_nothing(tmp_path) -> None:
+    """337 R1, R2 (D1): a call that moved into a folder inside the session's own checkout and
+    exited non-zero leaves the session at home, in a worktree's session and in the main
+    checkout's; the same move exiting 0 still takes it away, as 305 and 322 read it; and the call
+    that moved still didn't run at home, so citing its own command led by a `cd` home is refused."""
+    tree = tmp_path / "repo" / ".claude" / "worktrees" / NAME
+    home = f"cd <path-to-clone> && {PYTEST}"
+    for into in (f"{tree}/.sdlc/work/{NAME}", f"<path-to-clone>/.claude/worktrees/{NAME}/plugins",
+                 f".sdlc/work/{NAME}", "plugins/factory"):  # fmt: skip
+        moving = f"cd {into} && cat intent.md; ls spec.md"
+        assert _tree_runs(tmp_path, home, [_call(moving, 1), _call(PYTEST, 0)]) == [], into
+        found = _tree_runs(tmp_path, home, [_call(moving, 0), _call(PYTEST, 0)])
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], (into, found)
+    # Round 1, code: an echoed exit is the command's, the shell call itself exited 0, so the
+    # move carried; round 1, test: a call with no exit is read as one that moved.
+    echoed = 'cd plugins/factory && false; echo "exit: $?"'
+    background = _call(f"cd plugins/factory && {ABSENT}", None, why="it ran in the background")
+    for ran in (_call(echoed, 1, "exit: 1"), background):
+        found = _tree_runs(tmp_path, home, [ran, _call(PYTEST, 0)])
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], (ran, found)
+    moving = f"cd {tree}/.sdlc/work/{NAME} && cat intent.md; ls spec.md"
+    found = _tree_runs(tmp_path, "cd <path-to-clone> && cat intent.md", [_call(moving, 1)])
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], "R2"
+    # The main checkout's own session.
+    root = tmp_path / "repo"
+    moving = f"cd {root}/.sdlc/work/{NAME} && cat intent.md; ls spec.md"
+    assert _judged(tmp_path, "build/round-1.md", f"Done.\n\n## Evidence\n\n$ {home}\n",
+                   [_call(moving, 1), _call(PYTEST, 0)]) == []  # fmt: skip
+
+
+def test_a_failed_call_s_move_away_still_leaves(tmp_path) -> None:
+    """337 R3 (D1): a failed call's move that isn't plainly inside the checkout still takes the
+    session away: a `..`, `~`, `-`, a `$` expansion, a bare `cd` or `popd`, the main checkout
+    from a worktree, and a relative move made while already away."""
+    main = tmp_path / "repo"
+    home = f"cd <path-to-clone> && {PYTEST}"
+    _tree_runs(tmp_path, "true", [_call("true", 0)])
+    for moving in ("cd .. && false", "cd ../x && false", "cd ~ && false", "cd - && false",
+                   "cd $HOME/x && false", "cd && false", "pushd /opt/x && false",
+                   "popd && false", f"cd {main} && false", f"cd {main}/.sdlc && false",
+                   "cd `pwd`/x && false", "cd /opt/x && false",
+                   "cd ..\\.. && false", "cd ..\\..\\x && false", "cd sub\\x && false",
+                   "cd C:/other && false", "cd C:\\other && false",
+                   "cd Env:/x && false"):  # fmt: skip
+        found = _tree_runs(tmp_path, home, [_call(moving, 1), _call(PYTEST, 0)])
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], (moving, found)
+    away = [_call("cd /opt/x", 0), _call("cd sub && false", 1), _call(PYTEST, 0)]
+    found = _tree_runs(tmp_path, home, away)
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], "already away"
+    # From the main checkout, a worktree under it is another checkout.
+    tree = f"<path-to-clone>/.claude/worktrees/{NAME}"
+    for into in (tree, ".claude/worktrees/x"):
+        found = _judged(tmp_path, "build/round-1.md", f"Done.\n\n## Evidence\n\n$ {home}\n",
+                        [_call(f"cd {into} && false", 1), _call(PYTEST, 0)])  # fmt: skip
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], into
+
+
+REAL = "327-round-selector-runs-script"
+
+
+def test_327_s_behaviour_check_reads_as_run(tmp_path) -> None:
+    """337 R4: 327's committed behaviour record and reply, read again: every citation whose
+    command, after its leading `cd <own> && `, ran bare at the checkout is judged as run."""
+    root = _change(tmp_path)
+    tree = root / ".claude" / "worktrees" / REAL
+    _git(root, "worktree", "add", "-q", "-b", REAL, str(tree), "main")
+    folder = tree / ".sdlc" / "work" / REAL
+    reply = folder / "reviews" / "round-1" / "behaviour.md"
+    record = folder / "build" / "round-1.behaviour.evidence.md"
+    for path, name in ((reply, "evidence-327-behaviour.md"),
+                       (record, "evidence-327-behaviour.evidence.md")):  # fmt: skip
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = (FIXTURES / name).read_text(encoding="utf-8")
+        if path == record:
+            factory._vouch(tree, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    own = f"cd <path-to-clone>/.claude/worktrees/{REAL} && "
+    calls = factory.evidence.read_evidence_record(record.read_text(encoding="utf-8"))
+    bare = {" ".join(c["command"].split()) for c in calls}
+    cited = factory.evidence.cited_commands(reply.read_text(encoding="utf-8"))
+    ran = [c for c in cited if " ".join(c.removeprefix(own).split()) in bare]
+    assert len(ran) >= 2, ran
+    found = factory.evidence.evidence_problems(tree, folder, reply, "behaviour")
+    for command in ran:
+        shown = " ".join(command.split())
+        assert not [p for p in found if f"`{shown}`" in p], (command, found)
+    assert not [p for p in found if factory.evidence.EVIDENCE_NO_RECORD in p], found

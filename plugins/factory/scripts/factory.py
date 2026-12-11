@@ -6763,7 +6763,7 @@ MEND_CAUSES = Path("runs") / "mend-causes"
 MEND_CAUSE_NAMES = (
     "no-evidence", "no-record", "read-cited", "never-run", "no-exit", "red-run", "part-run",
     "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers",
-    "refused", "other",
+    "refused", "copied", "other",
 )  # fmt: skip
 # The names a record from before the verifier became the arbiter holds, each read as the name it
 # has now: a role (`costs.jsonl`'s `role`, `runs/<role>.sessions`, `runs/mended`), a build step
@@ -7676,9 +7676,22 @@ MEND_MARKERS = (
     ("holds no VERDICT", "verdict-lines"), (evidence.EVIDENCE_NO_SECTION, "no-evidence"),
     (evidence.EVIDENCE_CITES_NOTHING, "no-evidence"), (evidence.EVIDENCE_NO_RECORD, "no-record"),
     (evidence.READ_NOT_RUN, "read-cited"), (evidence.CITED_REFUSED, "refused"),
-    (evidence.CITED_NEVER_RAN, "never-run"), (evidence.CITED_NO_EXIT, "no-exit"),
-    (evidence.CITED_PART_RUN, "part-run"), (evidence.CITED_RED_RUN, "red-run"),
+    (evidence.CITED_COPIED, "copied"), (evidence.CITED_NEVER_RAN, "never-run"),
+    (evidence.CITED_NO_EXIT, "no-exit"), (evidence.CITED_PART_RUN, "part-run"),
+    (evidence.CITED_RED_RUN, "red-run"),
 )  # fmt: skip
+
+
+def replaced_digest(target: Path) -> str | None:
+    """The digest of the citations of the reply at `target` (`evidence.citations_digest()`),
+    which a mending session is about to write over (337 R6); None when it has no `## Evidence`
+    or can't be read. The reply was filed through `_placeholders()`, so its keys are the ones the
+    judge computes."""
+    try:
+        cited = evidence.cited_commands(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    return evidence.citations_digest(cited) if cited is not None else None
 
 
 def mend_causes(role: str, problems: list[str]) -> list[str]:
@@ -8027,6 +8040,9 @@ def cmd_agent(
     prompt, target, append = planned
     # A mend's causes are the stop it answers, read before its session changes the reply (290).
     mending = task in ("mend", "land-mend", REASK, "land-reask")
+    # And what it writes over, known by its citations' digest before it is gone, so the judge can
+    # tell a reply that repeats it (337 R6).
+    replaced = replaced_digest(target) if mending else None
     if mending:
         causes = mend_causes(role, mend_problems(root, folder, cfg, state, task, target))
     # Under autopilot alone, the spec-writer, builder and approver are asked to name a contract
@@ -8159,7 +8175,9 @@ def cmd_agent(
     # What the session ran, from its own stream, beside the reply that owes evidence for it: a
     # record that can't be written is noted in `runs/unrecorded`, and the reply stops (280).
     if role in evidence.EVIDENCE_ROLES and evidence.evidence_record(folder, target) is not None:
-        out["evidence"] = evidence._record_evidence(root, folder, target, session, task, calls)
+        out["evidence"] = evidence._record_evidence(
+            root, folder, target, session, task, calls, replaced
+        )
     if mending:
         landed = task in LAND_TASKS
         rnd = f"land-{land_round(folder)}" if landed else mend_round(state, role)

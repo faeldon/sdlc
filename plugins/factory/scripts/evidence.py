@@ -44,6 +44,27 @@ there left home, and the harness's `Shell cwd was reset to <own>` as a call's la
 (`CWD_RESET`), or a move only home, brings it back. A move with no reset line keeps it away. A
 `cd` into any other directory still has to have run.
 
+A move inside the checkout (337, D1). A call that exited non-zero, made at home, whose every move
+is home or plainly inside the checkout (`_inside()`: a path under it, or a relative one with no
+`..` part, no leading `~` or `-`, no `$`, backtick, backslash or `:` drive, and no other
+checkout's `.claude/worktrees/`), leaves the session at home: every committed record shows such a
+call's move never carrying into the next, as 327's `cd <own>/.sdlc/work/<name> && cat …; ls
+spec.md` didn't. The call itself still didn't run at home. The same move in a call that exited 0,
+or with no exit, or whose non-zero exit is only an echoed one (`; echo "exit: $?"`, the shell call
+itself exiting 0), takes the session away as before:
+the records show it carrying as often as not, and a failed move outside the checkout is read as
+before too.
+
+A copied reply (337). A mending session (`mend`, `reask`, `land-mend`, `land-reask`) writes its
+reply over the one it answers, so before it does, `agent` keeps that reply's citations as a
+digest (`citations_digest()`) on the new run's header line, `Replaced: <digest>` after `Task:`,
+which every reader of calls skips (`record_runs()` reads it). A reply whose citations have that
+very digest, none of which any run of the latest run's session ran (whole, as a part, or as the
+rest of a `cd` home, `_copied()`), repeats the reply it replaced: each citation that would be
+refused as never ran is refused in the copied words instead (`CITED_COPIED`), and every other
+problem reads as before. A record with no `Replaced:` line, a session that ran any citation itself
+(a resumed builder's mend included) and citations that differ are judged as ever.
+
 Refused runs (322). A call the harness refused before its command started, an auto mode
 classifier's denial or its no-verdict for a call sent beside others, known only by those words
 starting its `why` (`REFUSED_BEFORE_RUN`, `_refused()`), is no run: every judgement reads the
@@ -87,6 +108,7 @@ one implementation there. The mend, its prompts and its causes stay in `factory.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import shlex
@@ -197,14 +219,21 @@ def redacted_calls(calls: list[dict]) -> list[dict]:
 
 
 def _record_evidence(
-    root: Path, folder: Path, target: Path, session: str, task: str, calls: list[dict] | None
+    root: Path,
+    folder: Path,
+    target: Path,
+    session: str,
+    task: str,
+    calls: list[dict] | None,
+    replaced: str | None = None,
 ) -> dict:
     """`write_evidence_record()` for one agent run, as `agent` reports it: the record's path, or
-    why there is none, never raising. Either way `UNRECORDED` is told (`_note_unrecorded()`)."""
+    why there is none, never raising. Either way `UNRECORDED` is told (`_note_unrecorded()`).
+    `replaced` is the digest of the reply this run wrote over (`citations_digest()`, 337 R6)."""
     problem = "the session gave no stream to read its calls from"
     if calls is not None:
         try:
-            path = write_evidence_record(root, folder, target, session, task, calls)
+            path = write_evidence_record(root, folder, target, session, task, calls, replaced)
         except OSError as e:
             problem = f"no evidence record: {e}"
         else:
@@ -287,11 +316,15 @@ def _indented(text: str) -> list[str]:
     return [EVIDENCE_INDENT + line if line else "" for line in text.splitlines()]
 
 
-def evidence_run_text(k: int, session: str, task: str, calls: list[dict]) -> str:
-    """Run `k`'s section of an evidence record: the session, the task, and each call's command,
-    its exit (`Exit: none (<why>)` when it has none) and its output's last `EVIDENCE_TAIL` lines,
-    each cut at `EVIDENCE_WIDTH` characters."""
-    lines = [f"## Run {k}", "", f"Session: {session}", f"Task: {task}", ""]
+def evidence_run_text(
+    k: int, session: str, task: str, calls: list[dict], replaced: str | None = None
+) -> str:
+    """Run `k`'s section of an evidence record: the session, the task, the digest of the reply
+    it wrote over when it has one (`Replaced:`, 337 R6), and each call's command, its exit
+    (`Exit: none (<why>)` when it has none) and its output's last `EVIDENCE_TAIL` lines, each cut
+    at `EVIDENCE_WIDTH` characters."""
+    lines = [f"## Run {k}", "", f"Session: {session}", f"Task: {task}"]
+    lines += [f"{REPLACED}{replaced}", ""] if replaced else [""]
     if not calls:
         lines += ["The session ran no command.", ""]
     for i, call in enumerate(calls, 1):
@@ -336,6 +369,38 @@ def read_evidence_record(text: str) -> list[dict]:
         for key in ("command", "output"):
             call[key] = "\n".join(call[key]).strip("\n")
     return calls
+
+
+# A run's header line naming the reply it wrote over by its citations' digest (337 R6): written
+# only by a mending task over a reply that had `## Evidence`. `read_evidence_record()` skips it, as
+# every line before a run's first call.
+REPLACED = "Replaced: "
+RUN_FIELD_RE = re.compile(r"^(Session|Task|Replaced): (.*)$")
+
+
+def record_runs(text: str) -> list[dict]:
+    """Each `## Run` of an evidence record, oldest first, as `{"run", "session", "task",
+    "replaced"}`, a run with no call included: its header read back (337 R6), `replaced` None
+    when it has no `Replaced:` line."""
+    runs: list[dict] = []
+    header = False
+    for line in text.splitlines():
+        if line.startswith("## Run "):
+            runs.append({"run": len(runs) + 1, "session": None, "task": None, "replaced": None})
+            header = True
+        elif line.startswith("### Call "):
+            header = False
+        elif header and (m := RUN_FIELD_RE.match(line)):
+            runs[-1][m.group(1).lower()] = m.group(2).strip()
+    return runs
+
+
+def citations_digest(cited: list[str]) -> str:
+    """The digest a reply's citations are known by (337 R6): the first 16 hex characters of a
+    sha256 over its distinct `_command_key()`s, sorted and newline-joined, so order, repeats and
+    runs of whitespace aside, the same citations give the same digest."""
+    keys = sorted({_command_key(command) for command in cited})
+    return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
 
 
 def _command_key(command: str) -> str:
@@ -403,25 +468,64 @@ def _home_cd(key: str, own: set[str]) -> str | None:
 CWD_RESET = "Shell cwd was reset to "
 
 
+def _inside(arg: str, own: str) -> bool:
+    """Whether `arg`, the text after a `cd`, `pushd` or `popd` made at home, plainly names a
+    folder inside the session's own checkout `own` (337 R1, R3): one word, either a path under
+    `own` as the record writes it or a relative path with no `..` part, no leading `/`, `~`, `-`
+    or `<`, and no `$` or backtick, neither ever under another checkout's `.claude/worktrees/`. A
+    bare move, one `shlex` can't split, and a `PowerShell` path (a backslash, which POSIX `shlex`
+    reads away, or a `:` drive or provider outside `own/`) are never inside."""
+    if "\\" in arg:
+        return False
+    try:
+        words = shlex.split(arg)
+    except ValueError:
+        return False
+    if len(words) != 1:
+        return False
+    path = words[0].rstrip("/")
+    if path.startswith(f"{own}/"):
+        rest = path[len(own) + 1 :]
+    elif path and not path.startswith(("/", "~", "-", "<")) and ":" not in path:
+        rest = path
+    else:
+        return False
+    parts = rest.split("/")
+    worktree = any(parts[i : i + 2] == [".claude", "worktrees"] for i in range(len(parts)))
+    return not (worktree or ".." in parts or "$" in rest or "`" in rest)
+
+
 def _home_calls(calls: list[dict], own: str) -> list[dict]:
     """The calls of `calls` (refused ones already left out) that ran from the session's own
     checkout `own`, as the record writes it (305, 322 R6). Each `## Run` starts at home. A call ran
     there when the session was at home before it and every `cd`, `pushd` or `popd` it runs
     (`CD_MOVES_RE`) names `own`, one into the main checkout a move when the session ran in a
     worktree. After a call, the session is home again when its output's last line is
-    `CWD_RESET` naming `own`, or it moved only home; else a move elsewhere leaves it away.
-    Conservative: a `cd` elsewhere in a subshell or a brace group counts as a move too, and a
-    move with no reset line keeps the session away, the harness's rule not guessed."""
+    `CWD_RESET` naming `own`, or it moved only home; it stays home when it was there and the call
+    exited non-zero with every move home or inside the checkout (`_inside()`, 337 D1: the
+    committed records show a failed call's move never carrying); else a move elsewhere leaves it
+    away. Conservative: a `cd` elsewhere in a subshell or a brace group counts as a move too, a
+    call with no exit is read as one that moved, and a move with no reset line keeps the session
+    away, the harness's rule not guessed."""
     home, run, at_home = [], None, True
     for call in calls:
         if call["run"] != run:
             run, at_home = call["run"], True
-        moves = [_home(m.group(1), {own}) for m in CD_MOVES_RE.finditer(call["command"])]
+        args = [m.group(1) for m in CD_MOVES_RE.finditer(call["command"])]
+        moves = [_home(arg, {own}) for arg in args]
         if at_home and all(moves):
             home.append(call)
         lines = [line for line in call["output"].splitlines() if line.strip()]
+        # An echoed exit is the command's: the shell call itself exited 0, so its move carried.
+        failed = call["exit"] not in (None, 0) and not ECHO_EXIT_RE.search(call["command"])
         if lines and lines[-1].strip() == f"{CWD_RESET}{own}":
             at_home = True
+        elif (
+            at_home
+            and failed
+            and all(h or _inside(a, own) for h, a in zip(moves, args, strict=True))
+        ):
+            pass
         elif moves:
             at_home = all(moves)
     return home
@@ -682,6 +786,11 @@ CITED_NO_EXIT = "its last run has no exit"
 CITED_PART_RUN = "it ran only as part of"
 CITED_RED_RUN = "its last run exited"
 CITED_REFUSED = "the harness refused every run of it before it started"
+# A never-ran citation of a copied reply (337 R7, `_copied()`), said in words of its own.
+CITED_COPIED = (
+    "the session ran none of what it cites, and the reply repeats the one it replaced: run each "
+    "command in this session and cite those runs"
+)
 
 
 # The harness's words for a Bash call it refused before the command started (322 R1), each the
@@ -734,6 +843,33 @@ def _refused_why(refusals: list[dict], key: str, rest: str | None, name: str) ->
     return None
 
 
+def _ran_in(calls: list[dict], key: str, own: str, name: str) -> bool:
+    """Whether `calls` ran citation `key`, whole, as a part, or, for one led by a `cd` home, as
+    the rest of it at home (`_home_cd()`, `_home_calls()`)."""
+    call, part, _ = _expected_run(calls, key, name)
+    if call is not None or part is not None:
+        return True
+    rest = _home_cd(key, {own, BARE_CLONE})
+    if rest is None:
+        return False
+    call, part, _ = _expected_run(_home_calls(calls, own), rest, name)
+    return call is not None or part is not None
+
+
+def _copied(text: str, calls: list[dict], cited: list[str], own: str, name: str) -> bool:
+    """Whether a reply citing `cited`, its record's `text` and its started `calls`, is copied
+    (337 R7, R8): the record's latest run names, by `Replaced:`, the digest of these very
+    citations (`citations_digest()`), and no call of a run of that run's session ran any of them.
+    A record with no such line, from before 337 included, is never copied."""
+    runs = record_runs(text)
+    if not cited or not runs or runs[-1]["replaced"] != citations_digest(cited):
+        return False
+    session = runs[-1]["session"]
+    sessions = {run["run"] for run in runs if run["session"] == session}
+    own_calls = [call for call in calls if call["run"] in sessions]
+    return not any(_ran_in(own_calls, _command_key(c), own, name) for c in cited)
+
+
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
     """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge.
     With the reply's record there and vouched for
@@ -762,7 +898,8 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         return [
             f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: {unchecked}"
         ]
-    recorded = read_evidence_record(record.read_text(encoding="utf-8"))
+    record_text = record.read_text(encoding="utf-8")
+    recorded = read_evidence_record(record_text)
     calls = [call for call in recorded if not _refused(call)]
     refusals = [call for call in recorded if _refused(call)]
     cited = cited_commands(factory._placeholders(text, root))
@@ -773,6 +910,7 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     last = {_command_key(call["command"]): call for call in calls}
     own = _own_checkout(root)
     problems, citing, cited_home = [], 0, {own, BARE_CLONE}
+    copied = _copied(record_text, calls, cited, own, folder.name)
     for command in cited:
         key = _command_key(command)
         call, part, flip = _expected_run(calls, key, folder.name)
@@ -810,7 +948,9 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             elif wrong := _flipped(known, flip):
                 problems.append(f"{where}: `{shown}`: {wrong}")
             continue
-        if call is None:
+        if call is None and copied:
+            problems.append(f"{where}: `{shown}`: {CITED_COPIED}")
+        elif call is None:
             first = key.removeprefix(NEGATED).split()[:1]
             alike = [k for k in dict.fromkeys(reversed(last))
                      if k.removeprefix(NEGATED).split()[:1] == first]  # fmt: skip
@@ -827,11 +967,17 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
 
 
 def write_evidence_record(
-    root: Path, folder: Path, target: Path, session: str, task: str, calls: list[dict]
+    root: Path,
+    folder: Path,
+    target: Path,
+    session: str,
+    task: str,
+    calls: list[dict],
+    replaced: str | None = None,
 ) -> Path:
     """Append run `k`'s section to the record of the reply at `target`, through `_own_folder()`
     and `_placeholders()`, each credential redacted (`redacted_calls()`), vouched for before it is
-    written. Raises OSError when it can't: no
+    written, with `replaced`'s line when given (337 R6). Raises OSError when it can't: no
     record for that reply, or one already there the script didn't write, which it never vouches
     for by adding to it."""
     path = evidence_record(folder, target)
@@ -844,7 +990,7 @@ def write_evidence_record(
         name = target.relative_to(folder).as_posix()
         before = f"# Evidence: {name}\n\n{EVIDENCE_NOTE}\n\n"
     k = sum(1 for line in before.splitlines() if line.startswith("## Run ")) + 1
-    told = evidence_run_text(k, session, task, redacted_calls(calls))
+    told = evidence_run_text(k, session, task, redacted_calls(calls), replaced)
     run = factory._placeholders(factory._own_folder(told, folder.name), root)
     text = before + run
     factory._vouch(root, folder, path, text)

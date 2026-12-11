@@ -1640,8 +1640,9 @@ apart as `autopilot` in each of the ledger's counts, never as asked, kept or cha
 `spurious_stops`: the mends, the one stop a run clears
 without the person, a build's (`build`) apart from a landing's (`landing`), the changes with any,
 and `per_change`; then `by_cause`, the mends by the cause the factory recorded for each in
-`runs/mend-causes` (a missing `## Evidence`, a citation never run, a file read with Read cited as
-run, verdict or decision lines, an arbiter's unread answers and the rest), a mend with two causes
+`runs/mend-causes` (a missing `## Evidence`, a citation never run, a copied reply, `copied`,
+whose session ran none of what it repeats from the reply it replaced, a file read with Read cited
+as run, verdict or decision lines, an arbiter's unread answers and the rest), a mend with two causes
 counted under each and a mend recorded before causes were (no line) as `unknown`, and `by_role`,
 the same mends by the role mended; each commonest first. `looks`: `seen` (answered `seen`),
 `checked` (any other answer) and `open`, with

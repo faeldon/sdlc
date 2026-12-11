@@ -3672,8 +3672,9 @@ def test_a_landing_mend_records_its_cause_beside_its_line(tmp_path, capsys, monk
     assert out["next"] == "reask", out
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
     assert code == 0, out
+    # 337 R7: the mend's fresh session ran nothing and repeated the reply it replaced: copied.
     assert causes.read_text(encoding="utf-8").splitlines() == [
-        "behaviour land-1 no-record", "behaviour land-1 reask never-run"
+        "behaviour land-1 no-record", "behaviour land-1 reask copied"
     ]  # fmt: skip
     assert mended.read_text(encoding="utf-8") == "behaviour land-1\nbehaviour land-1 reask\n"
 

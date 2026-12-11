@@ -217,7 +217,7 @@ EVIDENCE_NAMES = {
     "REPLY_RE", "RECORD_EXIT_RE", "REDACTED", "SECRET_NAME", "SECRET_SHAPES",
     "_redacted", "redacted_calls", "_record_evidence", "_note_unrecorded", "unrecorded",
     "evidence_record", "_indented", "evidence_run_text", "read_evidence_record",
-    "write_evidence_record",
+    "write_evidence_record", "REPLACED", "RUN_FIELD_RE", "record_runs", "citations_digest",
     "_command_key", "BARE_CLONE", "BARE_CLONE_RE", "_cloned", "LEADING_CD_RE", "CD_MOVES_RE",
     "_home", "_own_checkout", "_home_cd", "CWD_RESET", "_home_calls", "HEREDOC_RE", "_still_open",
     "cited_commands",
@@ -225,7 +225,8 @@ EVIDENCE_NAMES = {
     "_pipefail", "_piped", "_part_exit", "_part_run", "NEGATED", "_expected_run", "_flipped",
     "EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
     "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN", "CITED_RED_RUN",
-    "CITED_REFUSED", "REFUSED_BEFORE_RUN", "_refused", "_refused_why",
+    "CITED_REFUSED", "CITED_COPIED", "REFUSED_BEFORE_RUN", "_refused", "_refused_why",
+    "_ran_in", "_copied",
     "FILE_READERS", "READ_NOT_RUN", "_reads_a_file", "evidence_problems",
     "EXIT_CODE_RE", "ECHO_EXIT_RE", "_result_text", "session_calls", "_read_result",
 }  # fmt: skip
