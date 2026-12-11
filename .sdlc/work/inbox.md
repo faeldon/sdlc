@@ -306,18 +306,6 @@ Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
 
-## [2026-12-11-6] [idea] The evidence check reads a cd-prefixed citation as the command it ran, and a reask that ran nothing as such
-
-41 of the window's 54 spurious stops were "never ran" (27 of them the behaviour reviewer's, 25 the
-builder's). One cause seen in 327: a reviewer cites `cd <its own checkout> && <command>` when its
-session ran `<command>` from that checkout, and the citation is refused; and a fresh reask session
-that ran one `cat` returned its predecessor's citations unchanged, which the check read the same
-way. Read a leading `cd` into the session's own checkout as no part of the command, and name a
-reply whose citations none of the session's own calls ran as a copied reply, not a mend. Raised by
-the retrospective of 2026-12-11, and by its Autonomy insight.
-Theme: autonomy
-Priority: high
-
 ## [2026-12-11-7] [idea] Prune the slow and drifted tests
 
 The pruning pass: six tests take 25 to 38 seconds against a median of 0.1 (5,514 tests, 4,983
