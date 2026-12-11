@@ -150,6 +150,7 @@ Raised 2026-12-07.
 Left undone by 311-kept-change-back-to-factory, carried forward when it landed: If `_say_fixed()` fails, or the process dies, after `_amend_record()` has amended the fix in, a rerun of `land-fix --commit` finds nothing changed and takes the already-made path, so the `Fixed while landing` paragraph is never added (the code and test reviewers' nit, round 1).
 See .sdlc/work/311-kept-change-back-to-factory/notes.md in its commit.
 Raised 2026-12-08.
+Theme: landing
 
 ## [2026-12-08-33] [bug] An upgraded factory run's card says next: /sdlc:spec while the factory drafts the spec
 
@@ -158,6 +159,7 @@ pre-existing: scripts/board.py:1009: an upgraded factory run at `stage: plan` (`
 
 Severity: low
 Paths: scripts/board.py
+Theme: factory
 
 ## [2026-12-08-34] [nit] D1's default assumes the `--recheck` gap is "stated in `_spec_progress()`'s docstring", and it isn't.
 
@@ -186,6 +188,7 @@ pre-existing: [correctness] scripts/factory_records.py:824: `cost()` reads `runs
 
 Severity: low
 Paths: scripts/factory_records.py
+Theme: robustness
 
 ## [2026-12-08-37] [bug] The checks.md note doesn't say when a factory landing reruns the checks
 
@@ -194,48 +197,56 @@ pre-existing: [correctness] templates/checks.md:4: "The landing reruns every one
 
 Severity: low
 Paths: templates/checks.md
+Theme: docs
 
 ## [2026-12-10-1] [idea] Retro shows escapes by the window the introducing change closed in
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: report the escape rate by the window the introducing change closed in, beside the window the bug was reported in, and how many escapes came from changes older than the window. The 0.39 counted 13 escapes from changes closed before it, and read as a fourfold rise.
 See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
+Theme: retro
 
 ## [2026-12-10-2] [idea] Retro compares versions' escape rates over an equal horizon
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: give the escape rate by plugin version over an equal horizon past each change's close, shown only once every version's row has had it, so a version's rate is never its changes' first days against another's weeks (answer 3 could not set age aside).
 See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
+Theme: retro
 
 ## [2026-12-10-3] [idea] Retro counts a finding against an escape only when it names it
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: count a finding "on an escape's paths" only when it names the bug or its rule, not when it shares a file; 216's 7 and 244's 5 such findings named 1 of their 6 escapes.
 See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
+Theme: retro
 
 ## [2026-12-10-4] [idea] A nit that predicts a stopped run is never answered minor
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Approver or arbiter rule: a nit that says the run would stop on it (a mend that can't fix the reply) is not `minor`. Carry it as a seed at least. 2026-12-04-40 was named twice that way.
 See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
+Theme: factory
 
 ## [2026-12-10-5] [idea] Code and test reviewers ask for real-reply tests of agent-text readers
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Reviewer prompt (code, test): a change that adds or narrows a reader of agent-written text (evidence, a decision's lines, a draft's split) needs tests built from real replies, several shapes each, and every refusal it adds says how to fix the reply in one mend.
 See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
+Theme: tests
 
 ## [2026-12-10-6] [idea] Ask before building on a default that leaves agents untold of a refusal
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Question rule: a builder default that declines to tell agents of a new refusal they must satisfy (249's D2) is asked before the build goes on, not left to the landing's yes.
 See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
+Theme: autonomy
 
 ## [2026-12-10-7] [idea] Weigh the next retro's question figures before changing question rules
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Questions: this reading gives no case for restoring questions as such (the changes that escaped were asked more); weigh the next retrospective's figures against it before any question rule changes on escape grounds.
 See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
+Theme: autonomy
 
 ## [2026-12-10-8] [idea] Skip a docstring-only or comment-only diff to a script in the round selector
 
@@ -245,6 +256,7 @@ definitions' callers reach. 327's measurement shows the name graph (rule b), not
 sets a script round's size: a function-docstring edit to `factory.py` selects 51 of 73 files.
 See .sdlc/work/327-round-selector-runs-script/notes.md in its commit.
 Theme: gate
+Priority: high
 
 ## [2026-12-10-9] [nit] `_joined()`'s guard can still lose a path no single part of which names a script
 
@@ -275,12 +287,14 @@ Raised by: 327-round-selector-runs-script (context)
 Left undone by 330-agents-shell-on-windows, carried forward when it landed: `metrics._shell()` misses PowerShell's own cmdlets that write a file (`Set-Content`, `Out-File`, `New-Item`, `Add-Content`): `shell_edits=` stays a lower bound on a Windows host. Worth teaching it once a retrospective shows `PowerShell:` calls on hosts (spec, Alternatives).
 See .sdlc/work/330-agents-shell-on-windows/notes.md in its commit.
 Raised 2026-12-10.
+Theme: factory
 
 ## [2026-12-10-13] [idea] Replace the assumed PowerShell stream fixture with a real Windows capture
 
 Left undone by 330-agents-shell-on-windows, carried forward when it landed: `tests/fixtures/stream-powershell-calls.jsonl` is the assumed shape; replace it with a real Windows capture when the person runs the spec's Verification.
 See .sdlc/work/330-agents-shell-on-windows/notes.md in its commit.
 Raised 2026-12-10.
+Theme: tests
 
 ## [2026-12-10-14] [nit] R8's test uses only a short preview, so it would still pass if the note went in before the 40-line cut, which would drop it from a long upgraded preview; call `build_preview(..., note=SHELL_UNKNOWN)` with a spec over `PREVIEW_LINES` and assert the last line is the note
 
@@ -291,3 +305,96 @@ Paths: tests/test_factory_agent.py
 Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
+
+## [2026-12-11-5] [idea] Narrow the round selector's caller reach for a change to a shared script
+
+The round check (321) runs at a median 317 seconds (n=15) and a build round at 383 (n=92), against
+M24's 160: a change to `scripts/sdlc.py` or `plugins/factory/scripts/factory.py` still selects most
+of the suite, because rule (b) in `.sdlc/round-tests.py` follows every caller of a changed
+definition to a fixed point, and nearly every test reaches those two files. 327 measured 51 of 73
+test files for a one-function docstring edit. Bound the reach (direct callers and the tests naming
+them, say, or a depth limit), with the full check still at the landing tip, and measure the
+selection before and after.
+Theme: gate
+Priority: high
+Raised by the retrospective of 2026-12-11.
+
+## [2026-12-11-6] [idea] The evidence check reads a cd-prefixed citation as the command it ran, and a reask that ran nothing as such
+
+41 of the window's 54 spurious stops were "never ran" (27 of them the behaviour reviewer's, 25 the
+builder's). One cause seen in 327: a reviewer cites `cd <its own checkout> && <command>` when its
+session ran `<command>` from that checkout, and the citation is refused; and a fresh reask session
+that ran one `cat` returned its predecessor's citations unchanged, which the check read the same
+way. Read a leading `cd` into the session's own checkout as no part of the command, and name a
+reply whose citations none of the session's own calls ran as a copied reply, not a mend. Raised by
+the retrospective of 2026-12-11, and by its Autonomy insight.
+Theme: autonomy
+Priority: high
+
+## [2026-12-11-7] [idea] Prune the slow and drifted tests
+
+The pruning pass: six tests take 25 to 38 seconds against a median of 0.1 (5,514 tests, 4,983
+seconds): `test_train::test_the_step_memos_change_no_step` (38 s),
+`test_train_run_cancels_between_steps` (30 s), `test_retro::test_the_architecture_block_stays_small_however_large_the_repo`
+(28 s), `test_unchanged_checks_run_as_stacked_without_a_stop` (27 s),
+`test_a_register_only_move_lands_with_no_new_gate` (26.5 s) and
+`test_each_landing_step_opens_one_memo_for_its_call` (25 s). Ten test files have drifted from the
+code they load: `test_findings.py` (since 305, 19 later changes), `test_factory_seed.py` (303, 17),
+`test_factory_depth.py` (308, 15), `test_board_browser.py` (305, 11), `factory_helpers.py`,
+`test_archive.py` and `test_records_ledger.py` (310, 8), `test_factory.py` (321, 7),
+`test_base_ci.py` and `test_work_folder.py` (312, 6). Look again at each (merge, rewrite, move or
+delete); the change's review decides. Raised by the retrospective of 2026-12-11.
+Theme: tests
+
+## [2026-12-11-8] [idea] Record the intent titles a retrospective proposes
+
+The retrospective's follow-through counts its seeds and milestones but not the intent titles it
+proposes: nothing records them, so whether they were opened is unmeasured. Write them where
+`retro` can read them back next time (a section of the direction doc, say). Raised by the
+retrospective of 2026-12-11, from its Value insight.
+Theme: retro
+
+## [2026-12-11-9] [idea] Name the causes of a factory change's idle time and ready wait
+
+Idle is 56% of a factory change's lead time (n=46) and "rest", no named cause, is 95% of its ready
+wait (n=23): the figures can't say whether it is overnight gaps, waits on the person or a step the
+factory could take itself. Split idle and the ready wait's rest into named causes, as `ready_causes`
+names checks, asked, train and slot. Raised by the retrospective of 2026-12-11, from its Speed
+insight.
+Theme: retro
+
+## [2026-12-11-10] [idea] Move the factory's hold and wait code into its own module
+
+`factory.py` is the hotspot (10,784 lines, +885, touched by 15 of the last 30 changes), and the hold,
+wait and release code from 291, 294, 302 and 303 is where follow-ups keep landing (blame matched 291
+in 294, 302, 303, 309, 315 and 330). Move it into a module loaded and bound as `parking.py` and
+`evidence.py` are, then split its cases out of `test_train.py` and `test_land.py` along the same
+seam. Raised by the retrospective of 2026-12-11, from its Quality insight.
+Theme: refactor
+
+## [2026-12-11-11] [idea] Split a factory change's rework spend by what sent the build back
+
+Rework is $80 of the window's $102 of waste (213 runs), and few builds pass first time (29% at
+Tier 1, 9% at Tier 2), but the figures show the total, not which reviewer's finding, red gate or
+behaviour check sent each build back. Split rework spend by cause so the next retrospective can cut
+the round that repeats most. Raised by the retrospective of 2026-12-11, from its Cost insight.
+Theme: retro
+
+## [2026-12-11-12] [idea] The retrospective counts a command a skill runs from the supervisor's session as used
+
+`surface` puts `sdlc.py groups`, `lookup`, `mark-spec`, `factory.py write-spec` and
+`sdlc-factory:spec` on the retire list for three windows, but the skills run them from the
+supervisor's or the person's session, outside any change's recorded sessions (2026-11-22-44 found
+every one called). Read those sessions too, or mark such a command `unmeasured`, never unused, so
+the list holds only what nothing runs. Raised by the retrospective of 2026-12-11, from its
+Simplicity insight.
+Theme: retro
+
+## [2026-12-11-13] [idea] The retrospective shows each tier's cost per change by plugin version
+
+The median cost per change rose from $2.57 to $4.64 at Tier 1 (n=22) and from $7.84 to $9.70 at
+Tier 2 (n=24) while the plugin moved from 1.12.0 to 1.13.0 and 1.14.x; whether the rise came with a
+version or with the process can't be read. Show each tier's median dollars per plugin version, so a
+version's cost reads apart from the trend. Raised by the retrospective of 2026-12-11, from its
+Tradeoffs insight.
+Theme: retro
