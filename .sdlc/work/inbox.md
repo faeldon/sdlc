@@ -411,3 +411,15 @@ Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
 Introduced by: 303-held-build-continues
 Theme: factory
+
+## [2026-12-12-1] [bug] A wrapped `- UNDONE:` line loses the approver's disposition, so the landing files it as a seed
+
+`landing.read_proposals()` matches `decision.md` one line at a time against `factory.UNDONE_RE`, which needs the item's text, `→` and its disposition on the same line. An approver that wraps a long item across lines (the `→ seed:`, `→ dropped:` or `→ bug:` on an indented continuation line) has no proposal read for it. `land_parts()` then falls back to the default disposition, a seed titled with the note's whole first sentence, and the landing's question shows and files that instead of what the approver proposed. `read_recover()` already joins a `- RECOVER:` item's indented continuation lines; `- UNDONE:` items need the same.
+
+Seen in a host: an approver proposed `→ dropped: <reason>` for a note on a wrapped line. The landing showed it as a seed, the person approved the batch as shown, and close filed a seed that had to be retired as a duplicate. Both of that change's undone items were wrapped, and both fell back.
+
+To see it: in a change's `decision.md`, write a `- UNDONE:` item over two lines with `→ dropped: x` on the second, then run `factory.py land-check <NNN>`. The item reads as `→ seed: <its first sentence>`.
+
+Severity: med
+Paths: plugins/factory/scripts/landing.py, plugins/factory/scripts/factory.py
+Origin: host
