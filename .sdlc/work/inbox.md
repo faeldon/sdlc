@@ -291,23 +291,3 @@ Paths: tests/test_factory_agent.py
 Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
-
-## [2026-12-11-4] [bug] A host ignore rule that matches a change folder's runs/ silently drops the factory's run records
-
-A host's `.gitignore` with a bare `runs/` (or any pattern matching inside
-`.sdlc/work/NNN-slug/`) makes ship and the factory's landing stage the change folder without
-`runs/`: git skips ignored files, and nothing refuses or warns. The landed commit then has no
-`runs/*.sessions`, `costs.jsonl` or `step.md`. At close, `measure` reads no factory roles from the
-branch, writes no `Sdlc-Role:` or `Sdlc-Calls:` lines, and counts the agents' sessions as the
-person's (the builder's `factory.py check` appears under `Sdlc-Tool:`); anything else that reads a
-landed change's `runs/` from history gets nothing either. To see it: in a host with `runs/` in
-`.gitignore`, `git check-ignore -v .sdlc/work/x/runs/builder.sessions` prints the rule, and a
-factory change landed there has no `runs/` in its commit. Expected: `config` (as it does for
-`work.ignored`), `vet` or `new` checks with `git check-ignore` whether the paths a change folder
-holds (`runs/x`, `build/x`) are ignored, and refuses or warns naming the rule and its line; and
-ship and the landing refuse to stage a change folder with ignored files rather than drop them.
-
-Severity: med
-Paths: scripts/sdlc.py, plugins/factory/scripts/landing.py
-Theme: setup
-Origin: host
