@@ -391,3 +391,23 @@ Raised 2026-12-11.
 Left undone by 336-round-selector-reach, carried forward when it landed: No round gate record in the window holds a `Verdict: FAIL`, though rounds did go red; if a fixed round's record keeps only its last attempt, R6's corpus can grow only from land gates.
 See .sdlc/work/336-round-selector-reach/notes.md in its commit.
 Raised 2026-12-11.
+
+## [2026-12-11-17] [bug] Reading a held change with start spends its approving hold while it still waits
+
+`factory.py start <NNN> --for build` on a change held by an approving hold (`hold --approves`)
+spends the hold's yes whenever `released.starts` is false, even when the only reason is
+`still waits on <n>`, the hold's own condition. It stamps `RELEASED:` into `runs/held.md`, so the
+build no longer starts by itself when the changes it waits on land, and the next
+`/sdlc-factory:build NNN` asks again. Spending the yes is right when something changed since it was
+given (the run, the base branch's factory config or gate, a new wait, a dropped dependency), as
+303's D5 meant. It should not happen for "not yet". The build skill's Step 0 also says `start`
+"writes nothing", which led a supervisor to run it as a read-only check of a held change.
+
+To see it: hold a change with `hold <NNN> --on <open change> --approves build --run <digest>`,
+run `start <NNN> --for build` while that change is still open, and `runs/held.md` gains
+`RELEASED:`, with `released.voided` set and `why` holding only `still waits on <n>`.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
+Introduced by: 303-held-build-continues
+Theme: factory
