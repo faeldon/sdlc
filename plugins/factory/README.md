@@ -1010,6 +1010,11 @@ The park (the host's busy answer, `runs/parked.md`, `park --wait` and `park --cl
 list live in `scripts/parking.py`, loaded and bound the same way. Its docstring is the park's
 rules and what `ready` lists: change a rule there, not here.
 
+What a build waits on (`depends_on:` and the open changes that touch what it names, with each
+overlap's measure) and the hold (`runs/held.md`, `hold`, `hold --release` and `hold --wait`) live
+in `scripts/holding.py`, loaded and bound the same way. Its docstring is the hold's rules: change
+a rule there, not here.
+
 Every host command and agent session the factory starts (the check and the build, the worktree
 setup, the UI server, the screenshot command, and `claude`) gets its environment from one helper,
 `child_env()`: this one without the loops' markers, and with `SDLC_CPUS` for the check, the build

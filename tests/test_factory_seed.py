@@ -1150,13 +1150,13 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     for step in (
         (factory.cmd_write_spec, tree, number),
         (factory.cmd_stage, tree, number, "design"),
-        (factory.cmd_hold, tree, number, "007"),
+        (factory.holding.cmd_hold, tree, number, "007"),
     ):
         code, out = _run(capsys, *step)
         assert code == 0, out
     meta = factory.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
     assert (meta["stage"], meta["depends_on"]) == ("design", "[007]"), meta
-    assert factory.held(change) == ["007"]
+    assert factory.holding.held(change) == ["007"]
     assert not (change / "runs" / "builder.sessions").exists()
 
 
@@ -1535,7 +1535,7 @@ def test_seed_start_offers_the_hold_alone_to_a_tier_2_with_no_spec(tmp_path, cap
     (folder / "intent.md").write_text(_draft(2) + "\nIt edits `src/drafts.py`.\n",
                                       encoding="utf-8", newline="\n")  # fmt: skip
     text = (folder / "intent.md").read_text(encoding="utf-8")
-    waits, _ = factory.waits_on(root, "main", factory.depends_ids(text), None, [text])
+    waits, _ = factory.holding.waits_on(root, "main", factory.depends_ids(text), None, [text])
     assert [(w["change"], w["why"]) for w in waits] == [
         ("009-keep-drafts", "edits src/drafts.py")
     ], waits
@@ -1578,9 +1578,13 @@ def test_a_held_seed_opens_at_plan_with_no_spec_and_holds(tmp_path, capsys) -> N
     assert not (change / "runs" / "spec-draft.md").exists()
     # 303 R2, R3: the seed's run is the opened change's, so its approving hold is taken.
     assert seed_hold["approves"] == "spec", seed_hold
-    code, out = _run(capsys, factory.cmd_hold, tree, number, "009", "spec", seed_hold["run"])
+    code, out = _run(
+        capsys, factory.holding.cmd_hold, tree, number, "009", "spec", seed_hold["run"]
+    )
     assert code == 0, out
-    assert factory.held(change) == ["009"] and factory.held_approves(change) == "spec"
+    assert (
+        factory.holding.held(change) == ["009"] and factory.holding.held_approves(change) == "spec"
+    )
     code, out = _run(capsys, factory.cmd_start, tree, number, "build")
     assert out["hold"] and out["hold"]["on"] == ["009"] and out["spec"] is True, out
     assert out["hold"]["run"] == seed_hold["run"], "a seed and its change read one run"

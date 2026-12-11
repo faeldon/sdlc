@@ -193,7 +193,7 @@ def test_named_paths_keeps_only_tracked_paths_and_never_the_change_folders() -> 
         "`factory.py` and docs/guide.md, `docs/`, README.md, and/or e.g. `intent.md`, "
         ".sdlc/work/007-x/intent.md, `nothing.py`."
     )
-    assert factory.named_paths(tracked, [text]) == ({SCRIPT, "docs/guide.md"}, {"docs"})
+    assert factory.holding.named_paths(tracked, [text]) == ({SCRIPT, "docs/guide.md"}, {"docs"})
 
 
 # ---------------------------------------------------------------- R3 to R5: the question
@@ -274,7 +274,7 @@ def test_a_held_question_approves_the_run(tmp_path, capsys) -> None:
                               (1, "change the tier", "no")):  # fmt: skip
         start = _seed_start(tier)
         plain = factory.seed_question(start, None, [], None, "self", "local")
-        question, hold = factory.held_question(
+        question, hold = factory.holding.held_question(
             plain, WAITS, "NNN-keep-drafts", seed=True, run="abc"
         )
         assert question.startswith(
@@ -296,7 +296,7 @@ def test_a_held_question_approves_the_run(tmp_path, capsys) -> None:
                         "first": True, "approves": "build", "run": "abc"}  # fmt: skip
 
     plain = factory.seed_question(_seed_start(2), None, [], None, "self", "local")
-    question, hold = factory.held_question(
+    question, hold = factory.holding.held_question(
         plain, WAITS[:1], "NNN-keep-drafts", seed=True, spec_on_release=True, run="abc"
     )
     assert (
@@ -311,7 +311,7 @@ def test_a_held_question_approves_the_run(tmp_path, capsys) -> None:
     assert hold["typed"] == ["hold until 288 land, then ask me"], hold
 
     # No wait in the same code: the hold is typed only, the plain hold after it.
-    question, hold = factory.held_question(
+    question, hold = factory.holding.held_question(
         plain, [{"change": "290-edits-script", "why": "edits x", "hold": False}],
         "NNN-keep-drafts", seed=True, run="abc",
     )  # fmt: skip
@@ -446,25 +446,25 @@ def test_hold_writes_depends_on_in_place_and_starts_nothing(tmp_path, capsys) ->
     folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
     intent = folder / "intent.md"
     before, head = intent.read_text(encoding="utf-8"), _git(tree, "rev-parse", "HEAD")
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288")
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288")
     assert code == 0 and out["depends_on"] == ["288", "290"], out
     after = intent.read_text(encoding="utf-8")
     assert after == before.replace("depends_on: [290]\n", "depends_on: [288, 290]\n")
     assert after.startswith("---\nid: 008\n") and "stage: design\n" in after
     record = (folder / "runs" / "held.md").read_text(encoding="utf-8")
     assert record.startswith("HELD: 288, 290\nSINCE: 20"), record
-    assert factory.held(folder) == ["288", "290"]
+    assert factory.holding.held(folder) == ["288", "290"]
     assert not list(folder.glob("runs/*.sessions"))
     assert _git(tree, "rev-parse", "HEAD") == head
     files = _files(folder)
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288,290")
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288,290")
     assert code == 0 and _files(folder) == files, "a rerun with the same ids changes nothing"
 
     tree = _held_tree(tmp_path / "none", depends="")
     intent = tree / ".sdlc" / "work" / "008-reopen-drafts" / "intent.md"
     text = intent.read_text(encoding="utf-8").replace("depends_on: \n", "")
     intent.write_text(text, encoding="utf-8", newline="\n")
-    code, out = _run(capsys, factory.cmd_hold, tree, "8", "290")
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "8", "290")
     assert code == 0, out
     assert intent.read_text(encoding="utf-8") == text.replace(
         "updated: 2026-12-07\n---\n", "updated: 2026-12-07\ndepends_on: [290]\n---\n"
@@ -519,7 +519,7 @@ def test_hold_refuses(tmp_path, capsys, monkeypatch, case) -> None:
     elif case == "unknown":
         on = "777"
     files = _files(folder)
-    code, out = _run(capsys, lambda *a: factory.cmd_hold(*a, **kw), tree, ident, on)
+    code, out = _run(capsys, lambda *a: factory.holding.cmd_hold(*a, **kw), tree, ident, on)
     assert code == 1 and out["refusals"], out
     assert _files(folder) == files, "a refusal writes nothing"
     if case in ("closed", "dropped", "unknown", "run changed"):
@@ -535,7 +535,9 @@ def _approved(tmp_path: Path, capsys, on: str = "288", stage: str = "design") ->
     change's checkout and folder, and `start`'s `hold`."""
     tree = _held_tree(tmp_path, depends=f"[{on}]", stage=stage)
     hold = _waits(capsys, tree)["hold"]
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", on, hold["approves"], hold["run"])
+    code, out = _run(
+        capsys, factory.holding.cmd_hold, tree, "008", on, hold["approves"], hold["run"]
+    )
     assert code == 0, out
     return tmp_path / "host", tree, tree / ".sdlc" / "work" / "008-reopen-drafts", hold
 
@@ -549,21 +551,23 @@ def test_an_approving_hold_records_its_run_and_is_vouched(tmp_path, capsys, monk
     assert lines[0] == "HELD: 288" and lines[1].startswith("SINCE: 20"), lines
     assert lines[2:] == ["APPROVES: build", f"RUN: {hold['run']}"], lines
     assert factory.vouched(tree, folder, folder / "runs" / "held.md")
-    assert factory.held(folder) == ["288"] and factory.held_approves(folder) == "build"
+    assert (
+        factory.holding.held(folder) == ["288"] and factory.holding.held_approves(folder) == "build"
+    )
     files = _files(folder)
     # An hour on, so a record written again would carry another `SINCE:`.
     later = factory._clock() + timedelta(hours=1)
     monkeypatch.setattr(factory, "_clock", lambda: later)
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", hold["run"])
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", hold["run"])
     assert code == 0 and _files(folder) == files, "a rerun changes no byte"
 
     tree = _held_tree(tmp_path / "plain")
     folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288")
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288")
     assert code == 0, out
     lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2 and lines[0] == "HELD: 288", lines
-    assert factory.held_approves(folder) is None
+    assert factory.holding.held_approves(folder) is None
 
 
 def test_a_hold_from_before_asks_again(tmp_path, capsys) -> None:
@@ -591,10 +595,10 @@ def test_named_symbols_reads_spans_and_never_a_path() -> None:
     path, nor bold."""
     tracked = [SCRIPT, "docs/guide.md"]
     text = (
-        "`waits_on()` reads `factory.held`, and `## Requirements` says so; see *Writing a "
+        "`waits_on()` reads `factory.holding.held`, and `## Requirements` says so; see *Writing a "
         "tracker* in `factory.py` and `docs/guide.md`, never **Bold** or `a b`, nor `*` or `*`."
     )
-    found = factory.named_symbols([text], tracked)
+    found = factory.holding.named_symbols([text], tracked)
     assert found == {"waits_on", "held", "Requirements", "Writing a tracker"}, found
     # An italic wrapped across one line, and one holding a code span, its backticks dropped; a
     # `*` inside code opens nothing, and a blank line ends an italic.
@@ -602,7 +606,7 @@ def test_named_symbols_reads_spans_and_never_a_path() -> None:
         "It edits *Writing a\nguide* and *`.sdlc/work/` and worktrees*, and *The `held` "
         "record*, with `a*b` and `c*d`.\n\n*Not\n\nan italic*"
     )
-    found = factory.named_symbols([wrapped], tracked)
+    found = factory.holding.named_symbols([wrapped], tracked)
     assert found == {"Writing a guide", ".sdlc/work/ and worktrees", "The held record",
                      "held"}, found  # fmt: skip
 
@@ -664,7 +668,7 @@ def test_symbol_spans_cover_defs_assignments_and_sections() -> None:
     """302 R3: a def, class or function runs to the line before the next line no deeper; a
     top-level assignment covers its multi-line literal; a `##` section covers the `###` under it
     and ends before the next `##`; a fenced `#` is no heading."""
-    spans = {name: (a, b) for name, a, b in factory.symbol_spans("src/x.py", PY)}
+    spans = {name: (a, b) for name, a, b in factory.holding.symbol_spans("src/x.py", PY)}
     assert spans["FILES"] == (3, 6), spans
     assert spans["LIMIT"] == (7, 9), spans
     assert spans["outer"] == (10, 17), spans
@@ -673,14 +677,14 @@ def test_symbol_spans_cover_defs_assignments_and_sections() -> None:
     assert spans["Kept"] == (23, 28), spans
     assert spans["method"] == (24, 28), spans
     assert "os" not in spans and "TEXT" not in spans, spans
-    md = {name: (a, b) for name, a, b in factory.symbol_spans("docs/guide.md", MD)}
+    md = {name: (a, b) for name, a, b in factory.holding.symbol_spans("docs/guide.md", MD)}
     assert md == {"Guide": (1, 17), "Writing a tracker": (5, 12), "A detail": (9, 12),
                   "Next section": (13, 17)}, md  # fmt: skip
-    assert factory.symbol_spans("x.toml", "name = 1\n") == [], "a data file has no spans"
+    assert factory.holding.symbol_spans("x.toml", "name = 1\n") == [], "a data file has no spans"
     js = "export function heat() {\n  return 1;\n}\n\nfunction cool() {}\n"
-    assert factory.symbol_spans("x.js", js) == [("heat", 1, 4), ("cool", 5, 5)]
+    assert factory.holding.symbol_spans("x.js", js) == [("heat", 1, 4), ("cool", 5, 5)]
     quoted = "QUOTE = r\"'''\"\n\n\ndef after():  # a ''' here\n    return 1\n"
-    assert [s[0] for s in factory.symbol_spans("q.py", quoted)] == ["QUOTE", "after"], (
+    assert [s[0] for s in factory.holding.symbol_spans("q.py", quoted)] == ["QUOTE", "after"], (
         "a triple quote inside a one-line string or a comment opens nothing"
     )
 
@@ -689,7 +693,7 @@ def test_symbol_spans_cover_defs_assignments_and_sections() -> None:
 def test_a_heading_matches_a_section_or_a_whole_word() -> None:
     """302 R3: a heading matches a named section with case aside and `` ` `` and `*` dropped, or
     holds a named symbol as a whole word, never as part of one; code matches by name alone."""
-    names = factory._names_span
+    names = factory.holding._names_span
     assert names({"writing a tracker"}, "Writing A `Tracker`", "docs/guide.md")
     assert names({"Writing a tracker"}, "*Writing* a tracker", "docs/guide.md")
     assert names({"waits_on"}, "How `waits_on()` decides", "docs/guide.md")
@@ -702,7 +706,7 @@ def test_a_heading_matches_a_section_or_a_whole_word() -> None:
 def test_a_hunk_is_read_at_its_old_lines() -> None:
     """302 R4: a hunk's old side, an insertion (`-a,0`) at old line `a`, a bare `-a` one line."""
     diff = "@@ -5,0 +6,2 @@ def f\n+x\n@@ -3 +3 @@\n-a\n+b\n@@ -12,3 +12 @@\n"
-    assert factory._hunks(diff) == [(5, 5), (3, 3), (12, 14)]
+    assert factory.holding._hunks(diff) == [(5, 5), (3, 3), (12, 14)]
 
 
 RUN_STATE = "def named_fn(x):\n    return x + 1\n\n\ndef other_fn(y):\n    return y * 2\n"
@@ -855,7 +859,7 @@ def test_a_deleted_or_unread_path_holds(tmp_path, capsys) -> None:
     [wait] = _wait(tmp_path / "unread", capsys, "It edits `src/latin.py`.",
                    {"src/latin.py": b"def caf\xe9():\n    return 2\n"}, extra=latin)  # fmt: skip
     assert wait["overlap"][0]["unread"] is True and wait["hold"] is True, wait
-    measure = factory.overlap_of(tmp_path, None, "src/run_state.py", {"named_fn"}, [])
+    measure = factory.holding.overlap_of(tmp_path, None, "src/run_state.py", {"named_fn"}, [])
     assert measure["unread"] is True, measure
 
 
@@ -876,18 +880,18 @@ def test_each_wait_is_shown_with_its_measure(tmp_path, capsys) -> None:
         (_measure(named=["named_fn", "other_fn"]), "names named_fn and other_fn, untouched"),
     ]
     for measure, kind in cases:
-        text = factory.wait_text({"change": "288-x", "why": why, "overlap": [measure]})
+        text = factory.holding.wait_text({"change": "288-x", "why": why, "overlap": [measure]})
         assert text == f"{why}: src/run_state.py +1 -1 of 6 lines, {kind}", text
     overlap = [_measure("a.py", sensitive=True), _measure("b.py", unread=True)]
     two = {"change": "288-x", "why": "depends_on; edits a.py, b.py", "overlap": overlap}
-    assert factory.wait_text(two) == (
+    assert factory.holding.wait_text(two) == (
         "depends_on; edits a.py, b.py: a.py +1 -1 of 6 lines, mentioned only; sensitive | "
         "b.py unread"
     )
-    assert factory.wait_text({"change": "288-x", "why": "depends_on"}) == "depends_on"
+    assert factory.holding.wait_text({"change": "288-x", "why": "depends_on"}) == "depends_on"
     [wait] = _wait(tmp_path, capsys, SAME, EDIT_OTHER, sensitive="src/*")
     assert wait["overlap"][0]["sensitive"] is True and wait["hold"] is False, "never decides"
-    assert factory.wait_lines([wait]) == [
+    assert factory.holding.wait_lines([wait]) == [
         f"Waits on: 288-open-one ({why}: src/run_state.py +1 -1 of 6 lines, names named_fn, "
         "untouched; sensitive)"
     ]
@@ -936,7 +940,7 @@ def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsy
     plain = factory.build_question(out, None, [])
     assert _answers(out["question"]) == _answers(plain) and _answers(plain)[0] == "yes"
     assert out["question"].endswith(plain), out["question"]
-    measure = factory.wait_text(wait)
+    measure = factory.holding.wait_text(wait)
     assert out["question"].startswith(
         f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, but not in the "
         "same code: the landing train absorbs that. Typed, `yes, build once 288 land` holds it "
@@ -945,7 +949,7 @@ def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsy
     assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
 
     seed_plain = factory.seed_question(_seed_start(1), None, [], None, "self", "local")
-    question, hold = factory.held_question(seed_plain, [wait], "NNN-keep-drafts", seed=True)
+    question, hold = factory.holding.held_question(seed_plain, [wait], "NNN-keep-drafts", seed=True)
     assert _answers(question) == _answers(seed_plain) and _answers(question)[0] == "yes"
     assert hold["typed"] == [hold["answer"], hold["plain"]] and hold["first"] is False, hold
     assert "the hold still opens the change" in question, question
@@ -962,7 +966,7 @@ def test_the_hold_rule_is_stated_where_it_is_read() -> None:
     root = Path(__file__).resolve().parents[1] / "plugins" / "factory"
     skill = (root / "skills" / "build" / "SKILL.md").read_text(encoding="utf-8")
     readme = (root / "README.md").read_text(encoding="utf-8")
-    doc = " ".join(factory.waits_on.__doc__.split())
+    doc = " ".join(factory.holding.waits_on.__doc__.split())
     for name in ("named_symbols()", "symbol_spans()", "layout_only", "same code"):
         assert name in doc, name
     flat = " ".join(skill.split())
@@ -1015,7 +1019,7 @@ def test_a_released_hold_starts_only_when_nothing_changed(tmp_path, capsys, case
         record.write_text(record.read_text(encoding="utf-8").replace("SINCE: 20", "SINCE: 19"),
                           encoding="utf-8", newline="\n")  # fmt: skip
     elif case == "released":
-        code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+        code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
         assert code == 0, out
     out = _waits(capsys, tree)
     state = out["released"]
@@ -1038,18 +1042,18 @@ def test_a_release_is_spent_once(tmp_path, capsys) -> None:
     plain hold."""
     root, tree, folder, _ = _approved(tmp_path, capsys)
     files = _files(folder)
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
     assert code == 1 and "still waits on 288" in out["refusals"], out
     assert _files(folder) == files, "a refused release writes nothing"
     _close(root, "288-open-one")
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
     assert code == 0 and out["approves"] == "build" and out["released"], out
     record = folder / "runs" / "held.md"
     assert record.read_text(encoding="utf-8").endswith(f"RELEASED: {out['released']}\n")
     assert factory.vouched(tree, folder, record)
-    assert factory.held_approves(folder) is None
+    assert factory.holding.held_approves(folder) is None
     files = _files(folder)
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
     assert code == 1 and _files(folder) == files, out
     assert _waits(capsys, tree)["released"] is None
 
@@ -1075,7 +1079,7 @@ def test_a_stop_that_asks_spends_the_yes(tmp_path, capsys, monkeypatch) -> None:
     state = _waits(capsys, tree)["released"]
     assert state["starts"] is False and state["voided"], state
     assert record.read_text(encoding="utf-8") == text + f"RELEASED: {state['voided']}\n"
-    assert factory.vouched(tree, folder, record) and factory.held_approves(folder) is None
+    assert factory.vouched(tree, folder, record) and factory.holding.held_approves(folder) is None
     _git(root, "rm", "-q", ".sdlc/factory.toml")
     _git(root, "commit", "-qm", "rounds as they were")
     assert _waits(capsys, tree)["released"] is None, "the cause cleared, and nothing starts"
@@ -1092,12 +1096,12 @@ def _pauses(monkeypatch, then=None, most: int = 3) -> list[float]:
         if then is not None:
             then(len(pauses))
 
-    monkeypatch.setattr(factory, "_pause", pause)
+    monkeypatch.setattr(factory.holding, "_pause", pause)
     return pauses
 
 
 def _wait_on(capsys, tree: Path) -> tuple[int, dict]:
-    return _run(capsys, factory.cmd_hold, tree, "008", None, None, None, False, True)
+    return _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, False, True)
 
 
 def test_hold_wait_returns_when_the_last_wait_closes(tmp_path, capsys, monkeypatch) -> None:
@@ -1198,8 +1202,11 @@ def test_the_docs_name_the_approving_hold() -> None:
     for name in ("yes, build once", "APPROVES:", "hold <NNN> --wait", "RELEASED:", "RUN:"):
         assert name in readme, name
     assert "starts its approved run" in _flat("docs/REFERENCE.md")
-    assert "approves" in factory.cmd_hold.__doc__ and "run_digest()" in factory.cmd_hold.__doc__
-    assert "yes, build once" in " ".join(factory.held_question.__doc__.split())
+    assert (
+        "approves" in factory.holding.cmd_hold.__doc__
+        and "run_digest()" in factory.holding.cmd_hold.__doc__
+    )
+    assert "yes, build once" in " ".join(factory.holding.held_question.__doc__.split())
 
 
 # ---------------------------------------------------------------- 303, round 1
@@ -1218,7 +1225,7 @@ def test_seen_names_only_what_the_train_absorbs(tmp_path, capsys) -> None:
     folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
     hold = _waits(capsys, tree)["hold"]
     _write(_open(root, "291-open-four") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", hold["run"])
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", hold["run"])
     assert code == 0, out
     record = (folder / "runs" / "held.md").read_text(encoding="utf-8")
     assert "SEEN: 289\n" in record, record
@@ -1241,7 +1248,7 @@ def test_a_mixed_wait_releases_once_the_holding_change_closes(tmp_path, capsys) 
     folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
     hold = _waits(capsys, tree)["hold"]
     assert hold["on"] == ["288"] and hold["first"] is True, hold
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", hold["run"])
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", hold["run"])
     assert code == 0, out
     assert "SEEN: 289\n" in (folder / "runs" / "held.md").read_text(encoding="utf-8")
     assert factory.vouched(tree, folder, folder / "runs" / "held.md")
@@ -1297,12 +1304,12 @@ def test_the_run_fields_are_the_run_start_names(tmp_path, capsys) -> None:
     assert fields["models_at"]["full"]["builder"] == "sonnet", fields["models_at"]
     run = out["hold"]["run"]
     assert run == factory.run_digest(fields, "make check", ["docs/"])
-    code, held = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", run)
+    code, held = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", run)
     assert code == 0 and held["approves"] == "build", held
     _write(root / ".sdlc" / "config.toml", gate + '[review]\nsensitive = ["scripts/"]\n')
     _git(root, "commit", "-qam", "another sensitive list")
     assert _waits(capsys, tree)["hold"]["run"] != run
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", "288", "build", run)
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", run)
     assert code == 1 and "the run changed since it was shown" in out["refusals"][0], out
 
 
@@ -1316,14 +1323,14 @@ def test_a_hold_past_where_it_stands_never_releases(tmp_path, capsys) -> None:
     for key, value in (("restart", {"archive": "decision-1.md", "round": 2}),
                        ("upgraded", {"round": 2, "decision": "D1", "answer": "upgrade"}),
                        (factory.REASK, {"round": 1, "roles": ["code"]})):  # fmt: skip
-        state = factory.release_state(tree, folder, {**start, key: value})
+        state = factory.holding.release_state(tree, folder, {**start, key: value})
         assert state["starts"] is False, key
         assert "a restart, an upgrade or a reask under way" in " | ".join(state["why"]), key
     intent = folder / "intent.md"
     intent.write_text(intent.read_text(encoding="utf-8").replace(
         "stage: design", "stage: build"), encoding="utf-8", newline="\n")  # fmt: skip
     files = _files(folder)
-    code, out = _run(capsys, factory.cmd_hold, tree, "008", None, None, None, True)
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
     assert code == 1 and _files(folder) == files, out
     assert any("past where a hold stands" in r for r in out["refusals"]), out
 

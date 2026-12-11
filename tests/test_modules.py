@@ -28,6 +28,7 @@ RUN_STATE_PY = ROOT / "plugins" / "factory" / "scripts" / "run_state.py"
 AUTOPILOT_PY = ROOT / "plugins" / "factory" / "scripts" / "autopilot.py"
 EVIDENCE_PY = ROOT / "plugins" / "factory" / "scripts" / "evidence.py"
 PARKING_PY = ROOT / "plugins" / "factory" / "scripts" / "parking.py"
+HOLDING_PY = ROOT / "plugins" / "factory" / "scripts" / "holding.py"
 
 # R1's named entries: the lock family, close and its own helpers, and the push.
 CLOSING_NAMES = {
@@ -238,6 +239,24 @@ PARKING_NAMES = {
     "cmd_ready", "ready",
 }  # fmt: skip
 
+# 338 R1: what a change waits on, the overlap measure, the hold's record and question, and its
+# release and command.
+HOLDING_NAMES = {
+    "waits_on", "dep_states", "_change_trees", "change_texts",
+    "named_paths", "named_symbols", "symbol_spans", "_md_spans", "_string_after", "_code_spans",
+    "_hunks", "overlap_of", "_names_span", "_tracked",
+    "held", "held_record", "held_approves", "held_question", "wait_text", "_measure_text",
+    "wait_lines",
+    "release_state", "spend_hold", "hold_release", "_pause", "hold_wait", "cmd_hold",
+    "set_depends", "_id_key",
+}  # fmt: skip
+
+# 338 R3: the hold's neighbours that stay in `factory.py`, each called from outside the seam.
+HOLD_STAYS = {
+    "cli_hold", "depends_ids", "cmd_start", "_start_out", "run_digest", "gate_dependents",
+    "build_preview",
+}  # fmt: skip
+
 # 171 R7: `verdicts` and the records it writes, which the board's copies follow, stay.
 VERDICTS_NAMES = {
     "cmd_verdicts",
@@ -283,7 +302,7 @@ PAIRS = [
         "landing",
         "factory",
         LANDING_NAMES,
-        [RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY],
+        [RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
         id="landing",
     ),
     pytest.param(
@@ -292,7 +311,7 @@ PAIRS = [
         "run_state",
         "factory",
         RUN_STATE_NAMES,
-        [LANDING_PY, EVIDENCE_PY, PARKING_PY],
+        [LANDING_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
         id="run_state",
     ),
     pytest.param(
@@ -301,7 +320,7 @@ PAIRS = [
         "autopilot",
         "factory",
         AUTOPILOT_NAMES,
-        [LANDING_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY],
+        [LANDING_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
         id="autopilot",
     ),
     pytest.param(
@@ -310,7 +329,7 @@ PAIRS = [
         "evidence",
         "factory",
         EVIDENCE_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, PARKING_PY],
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, PARKING_PY, HOLDING_PY],
         id="evidence",
     ),
     pytest.param(
@@ -319,8 +338,17 @@ PAIRS = [
         "parking",
         "factory",
         PARKING_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY],
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, HOLDING_PY],
         id="parking",
+    ),
+    pytest.param(
+        FACTORY_PY,
+        HOLDING_PY,
+        "holding",
+        "factory",
+        HOLDING_NAMES,
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY],
+        id="holding",
     ),
 ]
 
@@ -390,6 +418,7 @@ def _load(name: str, path: Path):
         pytest.param(FACTORY_PY, AUTOPILOT_PY, AUTOPILOT_NAMES, id="autopilot"),
         pytest.param(FACTORY_PY, EVIDENCE_PY, EVIDENCE_NAMES, id="evidence"),
         pytest.param(FACTORY_PY, PARKING_PY, PARKING_NAMES, id="parking"),
+        pytest.param(FACTORY_PY, HOLDING_PY, HOLDING_NAMES, id="holding"),
     ],
 )
 def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: set[str]) -> None:
@@ -630,6 +659,72 @@ def test_the_docs_point_to_the_parking_module() -> None:
     assert "git_env()" in (ROOT / "AGENTS.md").read_text(encoding="utf-8"), "333 R9"
 
 
+def test_the_hold_lives_in_holding() -> None:
+    """338 R1, R6, by its own name: every hold and wait name is `holding.py`'s, `factory.py`
+    keeps none of them, and the hold's tests are one file, `tests/test_holding.py`, renamed from
+    `tests/test_factory.py`, which is gone."""
+    test_the_named_code_lives_in_its_module(FACTORY_PY, HOLDING_PY, HOLDING_NAMES)
+    assert not (ROOT / "tests" / "test_factory.py").exists(), "tests/test_factory.py is back"
+    assert (ROOT / "tests" / "test_holding.py").is_file(), "tests/test_holding.py is missing"
+
+
+def test_holding_defines_no_constant() -> None:
+    """338 R4: every constant, regex and path the hold reads stays in `factory.py`, where
+    `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
+    one top-level assignment is its binding."""
+    assigned = [
+        ast.unparse(node)
+        for node in _tree(HOLDING_PY).body
+        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign)
+    ]
+    assert assigned == ["factory = None"], assigned
+
+
+def test_the_hold_command_stays_a_factory_command() -> None:
+    """338 R3: `hold`'s adapter, `depends_ids()` and the callers outside the seam stay in
+    `factory.py`, none in `holding.py`, and `hold` stays in the registry with its help line and
+    arguments, so the retrospective's `surface` still reads it."""
+    left = HOLD_STAYS - _defined(_tree(FACTORY_PY))
+    assert not left, f"factory.py no longer defines {sorted(left)}"
+    taken = HOLD_STAYS & _defined(_tree(HOLDING_PY))
+    assert not taken, f"holding.py took {sorted(taken)}"
+    factory = _load("factory_hold_command", FACTORY_PY)
+    hold = factory.COMMANDS["hold"]
+    assert hold.run is factory.cli_hold
+    assert hold.about == (
+        "hold a change until what it waits on lands: its depends_on:, and no agent until then"
+    )
+    assert [spec[1] for spec in hold.specs] == [
+        ("id",),
+        ("--on",),
+        ("--approves",),
+        ("--run",),
+        ("--release",),
+        ("--wait",),
+    ]
+
+
+def test_the_holding_docstring_holds_the_rules() -> None:
+    """338 R8: the module's docstring is the hold's contract."""
+    doc = " ".join((ast.get_docstring(_tree(HOLDING_PY)) or "").split())
+    rules = ("runs/held.md", "depends_on:", "HOLDS", "APPROVES:", "RUN:", "SEEN:", "RELEASED:",
+             "hold --release", "hold --wait", "same code", "waits_on()", "release_state()",
+             "tests/test_modules.py", "live view")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc]
+    assert not missing, f"holding.py's docstring lacks {missing}"
+
+
+def test_the_docs_point_to_the_holding_module() -> None:
+    """338 R9: the factory README and AGENTS.md name `holding.py` and leave the hold's rules to
+    its docstring: neither names a function it defines but `waits_on()` and `spend_hold()`."""
+    functions = set(_functions(_tree(HOLDING_PY))) - {"waits_on", "spend_hold"}
+    for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "holding.py" in text, f"{path.name} doesn't name holding.py"
+        named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
+        assert not named, f"{path.name} names {named}: leave them to holding.py's docstring"
+
+
 def test_run_state_defines_no_constant() -> None:
     """171 R4: every constant, regex and path the run's reading uses stays in `factory.py`, where
     `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
@@ -722,6 +817,7 @@ def test_the_modules_are_bound_live() -> None:
     assert factory.autopilot.factory.__dict__ is vars(factory)
     assert factory.evidence.factory.__dict__ is vars(factory)
     assert factory.parking.factory.__dict__ is vars(factory)
+    assert factory.holding.factory.__dict__ is vars(factory)
 
 
 def _at_load(tree: ast.Module):
@@ -751,6 +847,7 @@ def _at_load(tree: ast.Module):
         pytest.param(AUTOPILOT_PY, "factory", id="autopilot"),
         pytest.param(EVIDENCE_PY, "factory", id="evidence"),
         pytest.param(PARKING_PY, "factory", id="parking"),
+        pytest.param(HOLDING_PY, "factory", id="holding"),
     ],
 )
 def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> None:
@@ -774,7 +871,7 @@ def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> N
 
 @pytest.mark.parametrize(
     "path",
-    [FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY],
+    [FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
     ids=lambda p: p.name,
 )
 def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
@@ -806,7 +903,9 @@ def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
 # 293 R9: the factory's scripts, and the functions in them that start a child of their own kind:
 # a fixed tool, the plugin's own `sdlc.py`, or a loop's own `factory.py` child, which carries a
 # marker on purpose. Every other child is git's, or is given `child_env()`.
-FACTORY_SCRIPTS = [FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY]
+FACTORY_SCRIPTS = [
+    FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
+]  # fmt: skip
 OWN_ENV = {"memory_pressure", "_stop", "_sdlc", "run_step", "_run_one", "_run_group"}
 # The host's commands and `claude`, each of which must take `child_env()`: the check, the build
 # and `claude` with the share of `gate_jobs` (one argument), the setup and the UI commands with no
@@ -1611,6 +1710,20 @@ def test_the_park_records_names_stay_pinned() -> None:
     assert park <= shared, f"no longer pinned: {sorted(park - shared)}"
 
 
+def test_the_hold_records_names_stay_pinned() -> None:
+    """338 R4: the hold record's names stay among those `test_every_shared_name_is_the_factorys`
+    compares, so none of `factory_records.py`'s copies drops out of its pin."""
+    records = _load("factory_records_hold_pins", RECORDS_PY)
+    factory = _load("factory_hold_pins_theirs", FACTORY_PY)
+    shared = {
+        name
+        for name in set(vars(records)) & set(vars(factory))
+        if not name.startswith("__") and _comparable(getattr(records, name))
+    }
+    hold = {"HELD", "HELD_RE", "APPROVES_RE", "RELEASED_RE"}
+    assert hold <= shared, f"no longer pinned: {sorted(hold - shared)}"
+
+
 def test_the_ready_wait_records_names_stay_pinned() -> None:
     """308 R4: the train log's and `precheck`'s rows' names are among those
     `test_every_shared_name_is_the_factorys` compares, so core reads them under the factory's
@@ -1942,14 +2055,14 @@ def test_the_held_record_is_one_name(tmp_path, text) -> None:
     records = _load("factory_records_held", RECORDS_PY)
     factory = _load("factory_held", FACTORY_PY)
     assert records.HELD == factory.HELD and records.HELD.as_posix() == "runs/held.md"
-    assert records.held(tmp_path) is None and factory.held(tmp_path) is None
+    assert records.held(tmp_path) is None and factory.holding.held(tmp_path) is None
     (tmp_path / "runs").mkdir()
     (tmp_path / "runs" / "held.md").write_text(text, encoding="utf-8", newline="\n")
-    assert records.held(tmp_path) == factory.held(tmp_path)
+    assert records.held(tmp_path) == factory.holding.held(tmp_path)
     # 303 R9: what an unspent hold approves, read alike.
-    assert records.held_approves(tmp_path) == factory.held_approves(tmp_path)
+    assert records.held_approves(tmp_path) == factory.holding.held_approves(tmp_path)
     want = {2: None, 6: "build", 7: "spec"}.get(HELD_TEXTS.index(text))
-    assert factory.held_approves(tmp_path) == want, text
+    assert factory.holding.held_approves(tmp_path) == want, text
 
 
 @pytest.mark.portable
@@ -2015,7 +2128,8 @@ def test_core_and_factory_agree_on_what_waits(tmp_path) -> None:
 
     root = _wait_repo(tmp_path)
     ids = ["288", "289", "290", "291", "777"]
-    theirs = [i for i, state, _ in factory.dep_states(root, "main", ids, "008-reopen-drafts")
+    theirs = [i for i, state, _ in factory.holding.dep_states(root, "main", ids,
+                                                              "008-reopen-drafts")
               if state == "waits"]  # fmt: skip
     a = sdlc.analyze(root)
     open_names = [f"{r['id']}-{r['slug']}" for r in a["open"]] + [

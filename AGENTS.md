@@ -401,7 +401,9 @@ for a park (`now`, which its caller may give): a host's check exiting the base b
 `[park] exit` parks the change on the resource it names until a retry,
 with a deadline from the base branch alone, past which it stops, by the rules
 `plugins/factory/scripts/parking.py`'s docstring states, loaded and bound as `landing.py` is, with
-`ready`'s list; every host command and agent session the factory starts gets its environment
+`ready`'s list; what a build waits on and the hold (`runs/held.md`, `hold`) live in
+`plugins/factory/scripts/holding.py`, its docstring their rules, loaded and bound the same way;
+every host command and agent session the factory starts gets its environment
 from `child_env()`, which leaves out the loops' markers and starts from `host_env()`, the
 environment without the plugin's own virtual environment that core's host commands get too (332),
 and every git call either script makes gets `git_env()`, `host_env()` with the call's own values

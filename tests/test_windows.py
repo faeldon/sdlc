@@ -37,6 +37,7 @@ SCRIPTS = [
     REPO / "plugins" / "factory" / "scripts" / "landing.py",
     REPO / "plugins" / "factory" / "scripts" / "evidence.py",
     REPO / "plugins" / "factory" / "scripts" / "parking.py",
+    REPO / "plugins" / "factory" / "scripts" / "holding.py",
     REPO / "plugins" / "factory" / "scripts" / "run_state.py",
     REPO / "plugins" / "factory" / "scripts" / "autopilot.py",
     # This repo's own retro indicators and evidence, which the retrospective runs on Windows as

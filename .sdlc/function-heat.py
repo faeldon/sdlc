@@ -37,12 +37,13 @@ FILES = [
     "plugins/factory/scripts/landing.py",
     "plugins/factory/scripts/evidence.py",
     "plugins/factory/scripts/parking.py",
+    "plugins/factory/scripts/holding.py",
     "plugins/factory/scripts/run_state.py",
     "plugins/factory/scripts/autopilot.py",
 ]
 # Each file's top, cut so every file's rows at their widest stay under the retrospective's
 # `EVIDENCE_LIMIT` (pinned by `tests/test_function_heat.py`).
-TOP = 12
+TOP = 11
 DEFAULT_BASE = "main"
 RETRO_RE = re.compile(r"^Retrospective (\d{4}-\d{2}-\d{2})$")
 # A `--line-porcelain` header: the commit, its line in that commit, and the line in the file.

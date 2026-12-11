@@ -5117,7 +5117,7 @@ def test_a_close_reports_the_holds_it_released(tmp_path, capsys) -> None:
     for slug, ident, on, kw in (("held", "002", "001", ("build", run)), ("plain", "003", "001", ()),
                                 ("both", "004", "001,003", ("build", run)),
                                 ("dropwait", "006", "001,005", ("build", run))):  # fmt: skip
-        code, out = _run(capsys, factory.cmd_hold, held[slug], ident, on, *kw)
+        code, out = _run(capsys, factory.holding.cmd_hold, held[slug], ident, on, *kw)
         assert code == 0, out
     gone = held["gone"] / ".sdlc" / "work" / held["gone"].name / "intent.md"
     gone.write_text(gone.read_text(encoding="utf-8").replace("stage: plan", "stage: dropped"),

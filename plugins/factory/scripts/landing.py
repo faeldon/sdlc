@@ -2232,22 +2232,26 @@ def released_by(root: Path, closed: str) -> list[dict]:
     Reads only, and starts nothing: the supervisor waiting on the hold, or the person, starts it."""
     base = factory._base(root)
     found = []
-    for name, t in sorted(factory._change_trees(root).items()):
+    for name, t in sorted(factory.holding._change_trees(root).items()):
         folder = t["tree"] / factory.work_rel(t["tree"]) / name
-        record = factory.held_record(folder)
+        record = factory.holding.held_record(folder)
         if base is None or t["stage"] == "dropped" or record is None:
             continue
         if not any(factory.names_change(closed, i) for i in record["on"]):
             continue
-        states = factory.dep_states(root, base, record["on"], name)
+        states = factory.holding.dep_states(root, base, record["on"], name)
         if any(s == "waits" for _, s, _ in states):
             continue
-        approves = factory.held_approves(folder)
+        approves = factory.holding.held_approves(folder)
         item: dict = {"change": name, "approves": approves}
         if approves:
             ident = factory.DIR_RE.match(name).group(1)
             start, _ = factory._start_out(t["tree"], ident, "build")
-            state = None if start["refusals"] else factory.release_state(t["tree"], folder, start)
+            state = (
+                None
+                if start["refusals"]
+                else factory.holding.release_state(t["tree"], folder, start)
+            )
             item["starts"] = bool(state and state["starts"])
             item["why"] = state["why"] if state else start["refusals"]
         found.append(item)
