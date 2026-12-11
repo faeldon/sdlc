@@ -615,13 +615,15 @@ def test_the_parking_docstring_holds_the_rules() -> None:
 
 
 def test_the_docs_point_to_the_parking_module() -> None:
-    """293 R12: the factory README and AGENTS.md name `parking.py` and `child_env()`, and leave
-    the park's rules to the module's docstring: neither names a function it defines."""
+    """293 R12, 332 R10: the factory README and AGENTS.md name `parking.py`, `child_env()` and
+    `host_env()`, and leave the park's rules to the module's docstring: neither names a function
+    it defines."""
     functions = set(_functions(_tree(PARKING_PY)))
     for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
         text = path.read_text(encoding="utf-8")
         assert "parking.py" in text, f"{path.name} doesn't name parking.py"
         assert "child_env()" in text, f"{path.name} doesn't name child_env()"
+        assert "host_env()" in text, f"{path.name} doesn't name host_env() (332 R10)"
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
         assert not named, f"{path.name} names {named}: leave them to parking.py's docstring"
 
@@ -881,6 +883,82 @@ def test_every_host_command_gets_child_env() -> None:
     unshared = sorted(f for f in UNSHARED_CHILDREN if set(shares[f]) != {0})
     assert not shared, f"child_env() is given no jobs in {shared}: they take the share"
     assert not unshared, f"child_env() is given jobs in {unshared}: they take no SDLC_CPUS"
+
+
+# 332 R4: the core's host commands today, each a `_sh(...)` child, by the function it is in.
+CORE_HOST_CHILDREN = {
+    "cmd_lookup", "cmd_accept", "cmd_gate", "_host_scope", "_run_host_cases", "cmd_release",
+    "cmd_publish", "_evidence", "_step_cleanup", "archive",
+}  # fmt: skip
+# R5: the script's re-runs of itself, each building its child's environment from `host_env()`.
+CORE_RERUNS = {"_handoff", "_run_own"}
+
+
+def _given_host_env(call: ast.Call) -> bool:
+    """Whether `call` passes as `env=` a `host_env()` call, bare or as `sdlc.host_env()`, or as
+    the first entry a dict unpacks, its own values over it."""
+    for keyword in call.keywords:
+        value = keyword.value
+        if isinstance(value, ast.Dict) and value.keys and value.keys[0] is None:
+            value = value.values[0]
+        if keyword.arg == "env" and isinstance(value, ast.Call):
+            func = value.func
+            if isinstance(func, ast.Name) and func.id == "host_env":
+                return True
+            if isinstance(func, ast.Attribute) and func.attr == "host_env":
+                return isinstance(func.value, ast.Name) and func.value.id == "sdlc"
+    return False
+
+
+def _shell_child(call: ast.Call) -> bool:
+    """Whether `call`'s argv is `_sh(...)` or `sdlc._sh(...)`: a host's command."""
+    first = call.args[0] if call.args else None
+    if not isinstance(first, ast.Call):
+        return False
+    func = first.func
+    return (isinstance(func, ast.Name) and func.id == "_sh") or (
+        isinstance(func, ast.Attribute) and func.attr == "_sh"
+    )
+
+
+def _methods_too(path: Path):
+    """`_children()`, naming a method by its own name rather than its class's."""
+    for top in _tree(path).body:
+        tops = top.body if isinstance(top, ast.ClassDef) else [top]
+        for fn in tops:
+            for node in ast.walk(fn):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ("run", "Popen")
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "subprocess"
+                ):
+                    yield getattr(fn, "name", "<module>"), node
+
+
+def test_every_core_host_command_gets_host_env() -> None:
+    """332 R4, R5: every child of `scripts/` whose argv is `_sh(...)` is given `host_env()`, and
+    so are the script's re-runs of itself, `_handoff()` and `_run_own()`; fewer host commands
+    than `CORE_HOST_CHILDREN` names means the check lost sight of one."""
+    paths = [
+        *sorted((ROOT / "scripts").glob("*.py")),
+        *sorted((ROOT / "scripts" / "trackers").glob("*.py")),
+    ]
+    wrong, found, reruns = [], set(), set()
+    for path in paths:
+        for function, call in _methods_too(path):
+            if _shell_child(call):
+                found.add(function)
+                if not _given_host_env(call):
+                    wrong.append(f"{path.name}:{call.lineno} in {function}")
+            elif function in CORE_RERUNS:
+                reruns.add(function)
+                if not _given_host_env(call):
+                    wrong.append(f"{path.name}:{call.lineno} in {function}")
+    assert not wrong, f"these start a host command without host_env(): {wrong}"
+    assert found >= CORE_HOST_CHILDREN, f"no host command in {sorted(CORE_HOST_CHILDREN - found)}"
+    assert reruns == CORE_RERUNS, reruns
 
 
 def test_one_env_builder() -> None:

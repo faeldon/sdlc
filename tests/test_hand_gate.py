@@ -270,6 +270,54 @@ def test_the_record_is_the_factorys_shape_line_for_line(repo, capsys, monkeypatc
     assert "    at <path-to-clone> under <home>\n" in ours and str(repo) not in ours
 
 
+def test_the_record_names_the_python_the_check_finds(repo, capsys, monkeypatch, tmp_path) -> None:
+    """332 R9: each attempt, the factory's and the hand gate's, says after `Exit:` which `python`
+    the check's `PATH` finds first, written as the record's other paths are: from the environment
+    given to the check, so with this process as if started in a plugin environment whose `python`
+    is first on `PATH`, the person's, behind it, is the one named."""
+    exe = "python.exe" if os.name == "nt" else "python"
+    env = tmp_path / "env"
+    own = env / ("Scripts" if os.name == "nt" else "bin")
+    bin_dir = tmp_path / "fakebin"
+    for folder in (own, bin_dir):
+        folder.mkdir(parents=True)
+        (folder / exe).write_text("#!/bin/sh\n", encoding="utf-8")
+        (folder / exe).chmod(0o755)
+    fake = bin_dir / exe
+    monkeypatch.setattr(sys, "prefix", str(env))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    monkeypatch.setenv("VIRTUAL_ENV", str(env))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(own), str(bin_dir), os.environ["PATH"]]))
+    _base_check(repo, "echo ran")
+    _write(_folder(repo) / "build" / "round-1.md", "Built slice 1.\n")
+    assert factory.cmd_gate(repo, "008") == 0
+    assert sdlc.cmd_gate(repo, "008") == 0
+    capsys.readouterr()
+    shown = factory._placeholders(f"Python: {fake}", repo)
+    for record in (_record(repo), (_folder(repo) / "build" / "round-1.gate.md").read_text("utf-8")):
+        lines = record.splitlines()
+        assert shown in lines, record
+        assert lines[lines.index(shown) - 1].startswith("Exit: "), record
+
+
+@pytest.mark.portable
+def test_a_path_with_only_python3_names_it(tmp_path) -> None:
+    """332 R9: with no `python` on the check's `PATH`, the first `python3` is the one named."""
+    found = tmp_path / ("python3.exe" if os.name == "nt" else "python3")
+    found.write_text("#!/bin/sh\n", encoding="utf-8")
+    found.chmod(0o755)
+    for copy in (sdlc, factory):
+        assert Path(copy.python_found({"PATH": str(tmp_path)})) == found, copy.__name__
+
+
+@pytest.mark.portable
+def test_a_path_with_no_python_says_so(tmp_path) -> None:
+    """332 R9: with no `python` or `python3` on the check's `PATH`, the line says so."""
+    for copy in (sdlc, factory):
+        assert copy.python_found({"PATH": str(tmp_path)}) == "none on PATH"
+        assert copy.python_found({}) == "none on PATH"
+
+
 def test_check_and_the_hand_gate_stay_full(repo, capsys, tmp_path) -> None:
     """321 R4: with `round_check` on the base branch, `factory.py check` and the hand gate both
     run `check`, and the hand gate's record has no `Scope:` line."""

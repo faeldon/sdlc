@@ -10,6 +10,7 @@ tests drive it in process.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -1846,6 +1847,51 @@ def test_child_env_drops_the_markers_and_sets_the_share(monkeypatch) -> None:
     assert all(n in factory.os.environ for n in MARKERS), "it never edits this environment"
     monkeypatch.delenv("SDLC_CPUS")
     assert "SDLC_CPUS" not in factory.child_env()
+
+
+def _fake_env(monkeypatch, tmp_path) -> tuple[str, str]:
+    """This process as if `uv run --script` started it in `<tmp>/env`: that env's `bin` first on
+    `PATH`, `VIRTUAL_ENV` naming it. The env's `bin` and the person's, as text."""
+    env, person = tmp_path / "env", tmp_path / "person-bin"
+    own = str(env / ("Scripts" if os.name == "nt" else "bin"))
+    monkeypatch.setattr(factory.sys, "prefix", str(env))
+    monkeypatch.setattr(factory.sys, "base_prefix", str(tmp_path / "base"))
+    monkeypatch.setenv("PATH", os.pathsep.join([own, str(person)]))
+    monkeypatch.setenv("VIRTUAL_ENV", str(env))
+    return own, str(person)
+
+
+def test_child_env_leaves_out_the_plugins_environment(monkeypatch, tmp_path) -> None:
+    """332 R6: `child_env()` starts from `host_env()`: neither it nor `child_env(2)` holds the
+    running environment's `bin` or its `VIRTUAL_ENV`, while the person's `PATH` entry, and what
+    `test_child_env_drops_the_markers_and_sets_the_share` asserts, still hold."""
+    own, person = _fake_env(monkeypatch, tmp_path)
+    for name in MARKERS:
+        monkeypatch.setenv(name, f"{name}-value")
+    monkeypatch.setattr(factory.os, "process_cpu_count", lambda: 18, raising=False)
+    for env in (factory.child_env(), factory.child_env(2)):
+        assert env["PATH"] == person and "VIRTUAL_ENV" not in env, env
+        assert not [n for n in MARKERS if n in env], env
+    assert factory.child_env(2)["SDLC_CPUS"] == "9"
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_sdlc_runs_without_the_factorys_environment(monkeypatch, tmp_path, pinned) -> None:
+    """332 R7: `_sdlc()` starts from `host_env()`, then drops `UNSET_FOR_SDLC`: `sdlc.py` sees no
+    trace of the factory's environment on `PATH`, and `SDLC_OWN_SCRIPT` only when pinned."""
+    own, person = _fake_env(monkeypatch, tmp_path)
+    monkeypatch.setenv(factory.OWN_SCRIPT_ENV, "ran")
+    monkeypatch.setattr(factory, "sdlc_path", lambda: (tmp_path / "sdlc.py", None))
+    seen = {}
+
+    def run(argv, **kw):
+        seen.update(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    factory._sdlc(["status"], tmp_path, pinned=pinned)
+    assert seen["PATH"] == person and "VIRTUAL_ENV" not in seen, seen
+    assert seen.get(factory.OWN_SCRIPT_ENV) == ("factory" if pinned else None)
 
 
 @pytest.mark.portable

@@ -454,6 +454,37 @@ def test_with_no_tracker_a_change_runs_where_gh_doesnt_exist(tmp_path: Path) -> 
     assert json.loads(closed.stdout)["archive"]["kept_because"] == "archive.target is none"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the fake python is a shebang script")
+def test_a_host_command_finds_the_persons_python(tmp_path: Path) -> None:
+    """332 R8: started as the skills start it, `uv run --script`, which puts its own environment's
+    `bin` first on `PATH`, the script runs a host's check calling a bare `python` with the
+    person's `PATH`: the person's `python` answers, never the plugin's."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "python"
+    fake.write_text("#!/bin/sh\necho the-persons-python\n", encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+    root = tmp_path / "host"
+    root.mkdir()
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    path = os.pathsep.join([str(bin_dir), os.environ["PATH"]])
+    made = _run(root, "new", "check-python", "--tier", "1", "--worktree", path=path)
+    assert made.returncode == 0, made.stderr
+    folder = root / ".claude" / "worktrees" / "001-check-python" / ".sdlc" / "work"
+    (folder / "001-check-python" / "checks.md").write_text(
+        "# Checks\n\n> The change's checks.\n\n## A bare python is the person's\n\n"
+        "Only a revert fails it.\n\n```sh\npython\n```\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    ran = _run(root, "accept", "001", path=path)
+    out = json.loads(ran.stdout)
+    assert out["checks"][0]["output"] == "the-persons-python", out
+
+
 # ---------------------------------------------------------------- the plugin closing its own
 
 PLUGIN = Path(__file__).resolve().parents[1]

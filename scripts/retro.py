@@ -207,7 +207,7 @@ def _evidence(
             # Output that isn't UTF-8 (a binary export, a stray byte) is replaced, not raised.
             ran = subprocess.run(
                 sdlc._sh(command), cwd=home, capture_output=True, encoding="utf-8",
-                errors="replace", timeout=timeout,
+                errors="replace", timeout=timeout, env=sdlc.host_env(),
             )  # fmt: skip
         except subprocess.TimeoutExpired:
             row["error"] = f"timed out after {timeout}s"

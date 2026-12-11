@@ -50,7 +50,9 @@ import hashlib
 import importlib.util
 import json
 import math
+import ntpath
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -833,6 +835,60 @@ def _sh(command: str) -> list[str]:
     if found is None:
         raise OSError("no sh on PATH: install Git for Windows, whose sh runs a host's commands")
     return [found, "-c", command]
+
+
+def host_env(
+    env: dict[str, str] | None = None,
+    prefix: str | None = None,
+    base_prefix: str | None = None,
+    platform: str | None = None,
+) -> dict[str, str]:
+    """A copy of `env` (`os.environ`) for a host's command, without the plugin's own environment
+    (332): when this interpreter runs in a virtual environment, as `uv run --script` starts it,
+    every `PATH` entry inside that environment's folder (`prefix`, `sys.prefix`) and a
+    `VIRTUAL_ENV` naming it are left out, so a bare `python` is the person's. Everything else is
+    kept as it was: the other entries in their order, empty ones too, a `VIRTUAL_ENV` naming
+    anything else, and every other variable. Paths are compared whole, after `normpath` and
+    `normcase` for `platform` (`os.name`), so on Windows in any case or slash direction, and a
+    variable's name in any case. `factory.py` and `trackers/command.py` keep copies, pinned."""
+    out = dict(os.environ if env is None else env)
+    prefix = sys.prefix if prefix is None else prefix
+    base_prefix = sys.base_prefix if base_prefix is None else base_prefix
+    if prefix == base_prefix:
+        return out
+    flavour = ntpath if (os.name if platform is None else platform) == "nt" else posixpath
+
+    def norm(path: str) -> str:
+        return flavour.normcase(flavour.normpath(path))
+
+    own = norm(prefix)
+    under = own.rstrip(flavour.sep) + flavour.sep
+
+    def named(name: str) -> list[str]:
+        if flavour is ntpath:
+            return [k for k in out if k.upper() == name]
+        return [name] if name in out else []
+
+    for key in named("VIRTUAL_ENV"):
+        if out[key] and norm(out[key]) == own:
+            del out[key]
+    for key in named("PATH"):
+        kept = [
+            p
+            for p in out[key].split(flavour.pathsep)
+            if not p or (norm(p) != own and not norm(p).startswith(under))
+        ]
+        out[key] = flavour.pathsep.join(kept)
+    return out
+
+
+def python_found(env: dict[str, str]) -> str:
+    """The gate record's `Python:` (332 R9): the first `python`, else `python3`, that `env`'s
+    `PATH` finds, or `none on PATH`. What this `PATH` finds first, never proof of what a check ran:
+    on Windows, Git's `sh` searches its own translation of it. `factory.py` keeps a copy, pinned."""
+    path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
+    found = path and (shutil.which("python", path=path) or shutil.which("python3", path=path))
+    return found or "none on PATH"
 
 
 _MAIN_ROOTS: dict[Path, Path] = {}
@@ -2751,6 +2807,7 @@ def cmd_lookup(root: Path, names: list[str]) -> int:
                 ran = subprocess.run(
                     _sh(field["command"].replace("{field}", name)),
                     cwd=home, capture_output=True, encoding="utf-8", errors="replace",
+                    env=host_env(),
                 )  # fmt: skip
             except OSError as e:
                 row["error"] = f"the lookup command didn't run: {e}"
@@ -3170,6 +3227,7 @@ def cmd_accept(root: Path, ident: str) -> int:
                 errors="replace",
                 timeout=CHECK_TIMEOUT,
                 stdin=subprocess.DEVNULL,
+                env=host_env(),
             )
             code, output = run.returncode, run.stdout + run.stderr
         except subprocess.TimeoutExpired as e:
@@ -3906,7 +3964,7 @@ def cmd_gate(root: Path, ident: str) -> int:
                 done = subprocess.run(
                     _sh(command), cwd=checkout, capture_output=True, encoding="utf-8",
                     errors="replace", stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
-                    env={**os.environ, SDLC_CPUS: str(cpu_share(jobs or 1))},
+                    env={**host_env(), SDLC_CPUS: str(cpu_share(jobs or 1))},
                 )  # fmt: skip
                 code, output = done.returncode, done.stdout + done.stderr
                 exit_text = str(code)
@@ -3941,12 +3999,15 @@ def cmd_gate(root: Path, ident: str) -> int:
         )
     attempt = len(factory_records.gate_attempts(path)) + 1
     output = factory_records.placeholders(output, checkout, _hand_main(checkout))
+    # The `python` the check's `PATH` finds first, as `factory.py gate` records it (332).
+    python = factory_records.placeholders(python_found(host_env()), checkout, _hand_main(checkout))
     tail = "".join(f"    {line}\n" for line in output.rstrip().splitlines()[-GATE_TAIL:])
     tail = tail or "    (no output)\n"
     tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
     section = (
         f"## Attempt {attempt}\n\nVerdict: {verdict}\nCommand: {command}\n"
-        f"Build: {build}\nExit: {exit_text}\nSeconds: {seconds}\nWaited: {waited}\n"
+        f"Build: {build}\nExit: {exit_text}\nPython: {python}\nSeconds: {seconds}\n"
+        f"Waited: {waited}\n"
         f"Tree: {tree}\n\n"
         f"Last {GATE_TAIL} lines of its output:\n\n{tail}"
     )
@@ -4546,7 +4607,7 @@ def _host_scope(tree: Path, checkout: Path, merge_base: str, command: str) -> di
     try:
         proc = subprocess.Popen(
             _sh(argv), cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, encoding="utf-8", errors="replace", **group,
+            stderr=subprocess.PIPE, encoding="utf-8", errors="replace", env=host_env(), **group,
         )  # fmt: skip
     except OSError as e:
         return unread(f"didn't run: {e}")
@@ -4799,7 +4860,7 @@ def _run_host_cases(root: Path, path: Path | None, report: dict) -> int:
         try:
             done = subprocess.run(
                 _sh(command), cwd=tree, capture_output=True, encoding="utf-8", errors="replace",
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL, env=host_env(),
             )  # fmt: skip
             code, lines = done.returncode, [x.strip() for x in (done.stdout or "").splitlines()]
         except OSError as e:
@@ -6792,7 +6853,7 @@ def _run_own(script: Path, argv: list[str]) -> int | None:
         [*_script_cmd(), str(script), *argv],
         capture_output=True,
         encoding="utf-8",
-        env=os.environ | {OWN_SCRIPT_ENV: "ran"},
+        env={**host_env(), OWN_SCRIPT_ENV: "ran"},
     )
     voiced = made.stdout.strip() or any(
         ln.lstrip().startswith("⚠") for ln in made.stderr.splitlines()
@@ -7784,6 +7845,7 @@ def cmd_release(
             ran = subprocess.run(
                 _sh(report["after_bump"]), cwd=home, capture_output=True, encoding="utf-8",
                 errors="replace", timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL,
+                env=host_env(),
             )  # fmt: skip
             if ran.returncode != 0:
                 why = ran.stderr.strip()[:500] or "no output"
@@ -7815,6 +7877,7 @@ def cmd_release(
             ran = subprocess.run(
                 _sh(report["prepare"]), cwd=home, capture_output=True, encoding="utf-8",
                 errors="replace", timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL,
+                env=host_env(),
             )  # fmt: skip
             if ran.returncode != 0:
                 why = ran.stderr.strip()[:500] or "no output"
@@ -8069,7 +8132,7 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
         try:
             ran = subprocess.run(
                 _sh(report["command"]), cwd=home, capture_output=True, encoding="utf-8",
-                errors="replace", stdin=subprocess.DEVNULL,
+                errors="replace", stdin=subprocess.DEVNULL, env=host_env(),
             )  # fmt: skip
         except OSError as e:
             return f"release.publish didn't run: {e}"

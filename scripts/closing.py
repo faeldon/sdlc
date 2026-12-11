@@ -818,7 +818,7 @@ def _handoff(main: Path, argv: list[str], ran: str, report: dict) -> int:
         [*sdlc._script_cmd(), str(script), "close", *argv],
         capture_output=True,
         encoding="utf-8",
-        env=os.environ | {HANDOFF_ENV: ran} | passed,
+        env={**sdlc.host_env(), HANDOFF_ENV: ran, **passed},
     )
     try:
         out = json.loads(made.stdout)
@@ -1328,6 +1328,7 @@ def _step_cleanup(c: _Close) -> None:
         ran = subprocess.run(
             sdlc._sh(c.wipe["command"]), cwd=c.main, capture_output=True, encoding="utf-8",
             errors="replace", timeout=CLEANUP_TIMEOUT, stdin=subprocess.DEVNULL,
+            env=sdlc.host_env(),
         )  # fmt: skip
         if ran.returncode != 0:
             said = (ran.stderr.strip() or ran.stdout.strip())[-500:] or "no output"

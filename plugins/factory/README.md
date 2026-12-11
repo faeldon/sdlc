@@ -1012,7 +1012,9 @@ rules and what `ready` lists: change a rule there, not here.
 Every host command and agent session the factory starts (the check and the build, the worktree
 setup, the UI server, the screenshot command, and `claude`) gets its environment from one helper,
 `child_env()`: this one without the loops' markers, and with `SDLC_CPUS` for the check, the build
-and `claude` alone.
+and `claude` alone. It starts from `host_env()`, which leaves out the plugin's own virtual
+environment (its `VIRTUAL_ENV` and its `PATH` entries), so a bare `python` in a host's command is
+the person's; each gate attempt's `Python:` line names the one its `PATH` finds first.
 
 The landing's own code (`land`, `land-check`, `train`, `resolve` and `land-verdicts`, the one place
 the factory commits) lives in `scripts/landing.py` beside it, which `factory.py` loads by path and

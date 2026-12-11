@@ -617,3 +617,91 @@ def test_paths_shown_are_posix(tmp_path: Path) -> None:
     """R9: a repo path is what git prints, forward slashes, whatever the platform's separator."""
     root = tmp_path / "r"
     assert sdlc._shown(root / "scripts" / "ci.sh", root) == "scripts/ci.sh"
+
+
+# 332: a host's commands run without the plugin's own environment.
+ENV = "/x/env"
+ENV_BIN = "/x/env/bin"
+
+
+def _host_env(env: dict, prefix: str = ENV, base: str = "/usr", platform: str = "posix") -> dict:
+    return sdlc.host_env(env, prefix=prefix, base_prefix=base, platform=platform)
+
+
+def test_host_env_takes_the_plugin_s_environment_off_path() -> None:
+    """332 R1: the running environment's `bin`, first on `PATH` and again deeper, and the
+    `VIRTUAL_ENV` naming it, are left out; every other entry stays, in its order, empty ones
+    included, and so does every other variable."""
+    given = {
+        "PATH": f"{ENV_BIN}:/opt/p/bin::/usr/bin:{ENV}/bin/../bin:/x/env-other/bin:{ENV}",
+        "VIRTUAL_ENV": ENV,
+        "UV_CACHE_DIR": "/c",
+        "PYTHONPATH": "/p",
+        "SDLC_CPUS": "3",
+    }
+    out = _host_env(given)
+    assert out["PATH"] == "/opt/p/bin::/usr/bin:/x/env-other/bin"
+    assert "VIRTUAL_ENV" not in out
+    assert {k: out[k] for k in ("UV_CACHE_DIR", "PYTHONPATH", "SDLC_CPUS")} == {
+        "UV_CACHE_DIR": "/c", "PYTHONPATH": "/p", "SDLC_CPUS": "3"}  # fmt: skip
+    assert given["VIRTUAL_ENV"] == ENV, "it never edits what it was given"
+
+
+def test_host_env_keeps_a_person_s_own_venv() -> None:
+    """332 R1: a person's own venv, its `bin` on `PATH` and a `VIRTUAL_ENV` naming it, is kept."""
+    given = {"PATH": f"{ENV_BIN}:/opt/p/venv/bin:/usr/bin", "VIRTUAL_ENV": "/opt/p/venv"}
+    out = _host_env(given)
+    assert out == {"PATH": "/opt/p/venv/bin:/usr/bin", "VIRTUAL_ENV": "/opt/p/venv"}
+
+
+def test_host_env_outside_a_venv_changes_nothing() -> None:
+    """332 R1: with `sys.prefix` equal to `sys.base_prefix`, the copy is what it was given, and a
+    `PATH` that is absent stays absent."""
+    given = {"PATH": f"{ENV_BIN}:/usr/bin", "VIRTUAL_ENV": ENV}
+    assert _host_env(given, prefix="/usr", base="/usr") == given
+    assert _host_env({"HOME": "/h"}) == {"HOME": "/h"}
+
+
+def test_host_env_reads_this_process_by_default(monkeypatch) -> None:
+    """332 R1: with nothing given, it reads `os.environ`, `sys.prefix` and `sys.base_prefix`."""
+    monkeypatch.setattr(sdlc.sys, "prefix", ENV)
+    monkeypatch.setattr(sdlc.sys, "base_prefix", "/usr")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(Path(ENV) / "bin"), str(Path("/usr/bin"))]))
+    monkeypatch.setenv("VIRTUAL_ENV", ENV)
+    out = sdlc.host_env()
+    assert out["PATH"] == str(Path("/usr/bin")) and "VIRTUAL_ENV" not in out
+
+
+def test_host_env_on_windows_shapes() -> None:
+    """332 R2: on Windows, `PATH` splits on `;`, the env's `Scripts` goes in any case or slash
+    direction, and the variable is found however its name is cased, and kept under that name."""
+    env = r"D:\Cache\uv\cache\environments-v2\sdlc-abc"
+    scripts = env + r"\Scripts"
+    given = {
+        "Path": ";".join(
+            [
+                scripts,
+                r"D:\Tools",
+                scripts.upper().replace("\\", "/"),
+                r"D:\Cache\uv\cache\environments-v2\sdlc-abcd\Scripts",
+                r"C:\Windows",
+            ]
+        ),
+        "virtual_env": env.lower().replace("\\", "/"),
+    }
+    out = _host_env(given, prefix=env, base=r"C:\Python313", platform="nt")
+    assert out == {"Path": ";".join([
+        r"D:\Tools",
+        r"D:\Cache\uv\cache\environments-v2\sdlc-abcd\Scripts",
+        r"C:\Windows",
+    ])}  # fmt: skip
+
+
+def test_the_copies_of_host_env_are_sdlc_s() -> None:
+    """332 R3: `factory.py` and `trackers/command.py` can't import `sdlc.py`, so each keeps a copy
+    of `host_env`, pinned here; the factory's `python_found` too, for the gate's record."""
+    factory = REPO / "plugins" / "factory" / "scripts" / "factory.py"
+    tracker = REPO / "scripts" / "trackers" / "command.py"
+    for copy in (factory, tracker):
+        assert _function(copy, "host_env") == _function(SDLC_PY, "host_env"), copy.name
+    assert _function(factory, "python_found") == _function(SDLC_PY, "python_found")

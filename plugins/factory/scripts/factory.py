@@ -111,7 +111,9 @@ import hashlib
 import importlib.util
 import json
 import keyword
+import ntpath
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -631,6 +633,54 @@ def _sh(command: str) -> list[str]:
     if found is None:
         raise OSError("no sh on PATH: install Git for Windows, whose sh runs a host's commands")
     return [found, "-c", command]
+
+
+def host_env(
+    env: dict[str, str] | None = None,
+    prefix: str | None = None,
+    base_prefix: str | None = None,
+    platform: str | None = None,
+) -> dict[str, str]:
+    """A copy of `sdlc.py`'s `host_env()`, pinned by a test: `env` (`os.environ`) without the
+    running script's own virtual environment, its `PATH` entries and a `VIRTUAL_ENV` naming it,
+    which `child_env()` and `_sdlc()` start from (332)."""
+    out = dict(os.environ if env is None else env)
+    prefix = sys.prefix if prefix is None else prefix
+    base_prefix = sys.base_prefix if base_prefix is None else base_prefix
+    if prefix == base_prefix:
+        return out
+    flavour = ntpath if (os.name if platform is None else platform) == "nt" else posixpath
+
+    def norm(path: str) -> str:
+        return flavour.normcase(flavour.normpath(path))
+
+    own = norm(prefix)
+    under = own.rstrip(flavour.sep) + flavour.sep
+
+    def named(name: str) -> list[str]:
+        if flavour is ntpath:
+            return [k for k in out if k.upper() == name]
+        return [name] if name in out else []
+
+    for key in named("VIRTUAL_ENV"):
+        if out[key] and norm(out[key]) == own:
+            del out[key]
+    for key in named("PATH"):
+        kept = [
+            p
+            for p in out[key].split(flavour.pathsep)
+            if not p or (norm(p) != own and not norm(p).startswith(under))
+        ]
+        out[key] = flavour.pathsep.join(kept)
+    return out
+
+
+def python_found(env: dict[str, str]) -> str:
+    """A copy of `sdlc.py`'s `python_found()`, pinned by a test: the gate record's `Python:`, the
+    first `python`, else `python3`, `env`'s `PATH` finds, or `none on PATH` (332 R9)."""
+    path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
+    found = path and (shutil.which("python", path=path) or shutil.which("python3", path=path))
+    return found or "none on PATH"
 
 
 def repo_root() -> Path:
@@ -5676,9 +5726,10 @@ def child_env(jobs: int | None = None) -> dict[str, str]:
     own children (216 R2); with `jobs`, `SDLC_CPUS` set to its share over any value already set
     (237 R3), and without, `SDLC_CPUS` as this process has it. `take_markers()` still guards what
     this doesn't reach: git and its hooks, and `sdlc.py`. Never `ROUND_ENV` either, which only
-    `_run_check()` sets, for a round check (321 R5)."""
+    `_run_check()` sets, for a round check (321 R5). It starts from `host_env()`, so none of
+    them finds the plugin's own virtual environment on `PATH` (332)."""
     markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV)
-    env = {k: v for k, v in os.environ.items() if k not in markers}
+    env = {k: v for k, v in host_env().items() if k not in markers}
     if jobs is not None:
         env[SDLC_CPUS] = str(cpu_share(jobs))
     return env
@@ -5891,6 +5942,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
         return emit({"change": folder.name, "refusals": [why]}, 1)
     attempt = len((read_gate_file(path) or {"attempts": []})["attempts"]) + 1
     output = _placeholders(output, root)
+    # The `python` the check's `PATH` finds first, so an interpreter not the host's shows (332).
+    python = _placeholders(python_found(child_env()), root)
     tail = "".join(f"    {line}\n" for line in output.rstrip().splitlines()[-GATE_TAIL:])
     tail = tail or "    (no output)\n"
     tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
@@ -5898,7 +5951,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
     said = "Scope: round\n" if scope == "round" else ""
     section = (
         f"## Attempt {attempt}\n\nVerdict: {verdict}\nCommand: {command}\n{said}"
-        f"Build: {built}\nExit: {exit_text}\nSeconds: {seconds}\nWaited: {waited}\n"
+        f"Build: {built}\nExit: {exit_text}\nPython: {python}\nSeconds: {seconds}\n"
+        f"Waited: {waited}\n"
         f"Tree: {tree}\n\n"
         f"Last {GATE_TAIL} lines of its output:\n\n{tail}"
     )
@@ -8260,9 +8314,11 @@ SDLC_TIMEOUT = 3600
 OWN_SCRIPT_ENV = "SDLC_OWN_SCRIPT"
 # The environment a landing step runs `sdlc.py` in: without a flag that would stop close handing
 # itself to the main checkout's script and then the merged one, and without this session's
-# virtualenv, so `uv` builds the script's own. The landing's `ship` and `preflight` are pinned
-# (`_sdlc(..., pinned=True)`) to this factory's own version, never the change's, so the half of a
-# landing that calls them and the half that answers always come from one tree (269).
+# virtualenv, so `uv` builds the script's own, and from `host_env()`, so nothing `sdlc.py` runs
+# finds this script's environment on `PATH` behind its own (332). The landing's `ship` and
+# `preflight` are pinned (`_sdlc(..., pinned=True)`) to this factory's own version, never the
+# change's, so the half of a landing that calls them and the half that answers always come from
+# one tree (269).
 UNSET_FOR_SDLC = ("SDLC_CLOSE_RAN", OWN_SCRIPT_ENV, "VIRTUAL_ENV")
 # What the approver proposes as the change's release impact, read by land.
 # The release impacts, a copy of `sdlc.py`'s `IMPACTS`, pinned by `tests/test_train.py`: what a
@@ -8359,7 +8415,7 @@ def _sdlc(args: list[str], cwd: Path, *, pinned: bool = False) -> tuple[int, dic
     _git_forget()  # what it runs may move a ref the open memo kept (310)
     uv = shutil.which("uv")
     argv = [uv, "run", "--quiet", "--script"] if uv else [sys.executable]
-    env = {k: v for k, v in os.environ.items() if k not in UNSET_FOR_SDLC}
+    env = {k: v for k, v in host_env().items() if k not in UNSET_FOR_SDLC}
     if pinned:
         env[OWN_SCRIPT_ENV] = "factory"
     try:

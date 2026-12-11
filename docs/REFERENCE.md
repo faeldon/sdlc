@@ -277,6 +277,21 @@ says. A missing file, one that won't parse, or no file naming the factory reads 
 nothing to find it. A factory loaded with `claude --plugin-dir` writes no settings, so it isn't
 found, and intent asks its question as it does without one.
 
+### The environment a host's command gets
+
+Every host command the plugin runs (the gate's check and build, `accept`'s checks, the cases'
+`scope` and `run`, `close_cleanup`, release's `after_bump`, `prepare` and `publish`, the lookup and
+`archive.command`, the worktree setup and `[ui]`'s commands) and every agent session the factory
+starts gets the environment the plugin was started in, minus the plugin's own virtual
+environment: the `VIRTUAL_ENV` naming it and every `PATH` entry inside it. `uv run --script` puts
+that environment first on `PATH`, so without this a bare `python` in a host's command would be the
+plugin's, with none of the host's packages. Everything else reaches the command as it was: your
+`PATH` in its order, your own virtualenv's folder on it, and every other variable. One case can't
+be undone: `uv` sets `VIRTUAL_ENV` before the plugin's first line runs, so a `VIRTUAL_ENV` you had
+set yourself is gone by then, though your venv's folder on `PATH` stays. Each gate attempt's record
+says, on its `Python:` line after `Exit:`, the `python` (else `python3`) that the check's `PATH`
+finds first, or `none on PATH`: an interpreter that isn't the host's shows there at a glance.
+
 ### The machine's share: `SDLC_CPUS`
 
 The host's check and build as the factory runs them (the gate's `[commands] check`, or
@@ -971,8 +986,8 @@ the board isn't answering), with the time of the last poll beside it.
 checkout's, so a change can't edit the gate that judges it) from the change's checkout, for up to
 30 minutes, and adds the attempt to `.sdlc/work/NNN-slug/build/gate.md` in the factory's gate
 record's shape: a first line `GATE: PASS` or `GATE: FAIL` for the latest attempt, then one
-`## Attempt <k>` section each with its `Verdict:`, `Command:`, `Build:`, `Exit:`, `Seconds:` and
-`Tree:` lines and the last 80 lines of its output, the main checkout and the change's checkout
+`## Attempt <k>` section each with its `Verdict:`, `Command:`, `Build:`, `Exit:`, `Python:`,
+`Seconds:`, `Waited:` and `Tree:` lines and the last 80 lines of its output, the main checkout and the change's checkout
 written `<path-to-clone>`, the home directory `<home>` and the temp directory `<tmp>`, and the login
 name `<user>` inside any such path (pytest's `<tmp>/pytest-of-<user>/…`), never in prose. PASS only
 on exit 0, in time, with every path
