@@ -615,9 +615,9 @@ def test_the_parking_docstring_holds_the_rules() -> None:
 
 
 def test_the_docs_point_to_the_parking_module() -> None:
-    """293 R12, 332 R10: the factory README and AGENTS.md name `parking.py`, `child_env()` and
-    `host_env()`, and leave the park's rules to the module's docstring: neither names a function
-    it defines."""
+    """293 R12, 332 R10, 333 R9: the factory README and AGENTS.md name `parking.py`, `child_env()`
+    and `host_env()`, AGENTS.md `git_env()` too, and leave the park's rules to the module's
+    docstring: neither names a function it defines."""
     functions = set(_functions(_tree(PARKING_PY)))
     for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
         text = path.read_text(encoding="utf-8")
@@ -626,6 +626,7 @@ def test_the_docs_point_to_the_parking_module() -> None:
         assert "host_env()" in text, f"{path.name} doesn't name host_env() (332 R10)"
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
         assert not named, f"{path.name} names {named}: leave them to parking.py's docstring"
+    assert "git_env()" in (ROOT / "AGENTS.md").read_text(encoding="utf-8"), "333 R9"
 
 
 def test_run_state_defines_no_constant() -> None:
@@ -959,6 +960,155 @@ def test_every_core_host_command_gets_host_env() -> None:
     assert not wrong, f"these start a host command without host_env(): {wrong}"
     assert found >= CORE_HOST_CHILDREN, f"no host command in {sorted(CORE_HOST_CHILDREN - found)}"
     assert reruns == CORE_RERUNS, reruns
+
+
+# 333 R3: every git child either script starts, counted when the change was built; fewer found
+# means the check lost sight of some.
+GIT_CHILDREN_FLOOR = 31
+# The one git call left with the environment it inherits: a tracker never imports `sdlc.py`, and
+# `remote -v` reads config alone, firing no hook (333's spec, Design).
+GIT_EXEMPT = {("github.py", "remote")}
+GIT_ENV_OWNERS = {"sdlc", "factory"}
+
+
+def _git_argv(node: ast.AST) -> bool:
+    """Whether `node` is a list literal starting `"git"`."""
+    return (
+        isinstance(node, ast.List)
+        and bool(node.elts)
+        and isinstance(node.elts[0], ast.Constant)
+        and node.elts[0].value == "git"
+    )
+
+
+def _given_git_env(call: ast.Call) -> bool:
+    """Whether `call` passes as `env=` a `git_env(...)` call, bare or as `sdlc.git_env(...)` or
+    `factory.git_env(...)`."""
+    for keyword in call.keywords:
+        value = keyword.value
+        if keyword.arg == "env" and isinstance(value, ast.Call):
+            func = value.func
+            if isinstance(func, ast.Name) and func.id == "git_env":
+                return True
+            if isinstance(func, ast.Attribute) and func.attr == "git_env":
+                return isinstance(func.value, ast.Name) and func.value.id in GIT_ENV_OWNERS
+    return False
+
+
+def test_every_git_call_gets_git_env() -> None:
+    """333 R3, R4, R8: every `subprocess` child of `scripts/` and the factory's scripts whose argv
+    is a list literal starting `"git"` is given `git_env()` (or `sdlc.`/`factory.git_env()`),
+    whose overrides carry what the call sets, never a spread of `os.environ`; no such list is
+    anything but a child's argv, so an argv built elsewhere is caught; `--no-verify` appears only
+    in `cmd_resolve()`'s two aside commits. `GIT_EXEMPT` is the one call left as it was."""
+    paths = [
+        *sorted((ROOT / "scripts").glob("*.py")),
+        *sorted((ROOT / "scripts" / "trackers").glob("*.py")),
+        *sorted((ROOT / "plugins" / "factory" / "scripts").glob("*.py")),
+    ]
+    wrong, environ, stray, exempt, found, skips = [], [], [], set(), 0, []
+    for path in paths:
+        argvs = set()
+        for function, call in _methods_too(path):
+            first = call.args[0] if call.args else None
+            if first is None or not _git_argv(first):
+                continue
+            argvs.add((first.lineno, first.col_offset))
+            where = f"{path.name}:{call.lineno} in {function}"
+            verb = next(
+                (e.value for e in first.elts[1:]
+                 if isinstance(e, ast.Constant) and not str(e.value).startswith("-")),
+                None,
+            )  # fmt: skip
+            if (path.name, verb) in GIT_EXEMPT:
+                exempt.add((path.name, verb))
+                continue
+            found += 1
+            if not _given_git_env(call):
+                wrong.append(where)
+            env = next((k.value for k in call.keywords if k.arg == "env"), None)
+            if env is not None and "os.environ" in ast.unparse(env):
+                environ.append(where)
+        tree = _tree(path)
+        for top in tree.body:
+            for fn in top.body if isinstance(top, ast.ClassDef) else [top]:
+                for node in ast.walk(fn):
+                    if _git_argv(node) and (node.lineno, node.col_offset) not in argvs:
+                        stray.append(f"{path.name}:{node.lineno}")
+                    if isinstance(node, ast.Constant) and node.value == "--no-verify":
+                        skips.append((path.name, getattr(fn, "name", "<module>")))
+    assert not wrong, f"these start git without git_env(): {wrong}"
+    assert not environ, f"these give git os.environ: {environ}"
+    assert not stray, f"a git argv not run where it is written: {stray}"
+    assert exempt == GIT_EXEMPT, exempt
+    assert found >= GIT_CHILDREN_FLOOR, f"only {found} git children found"
+    assert skips == [("sdlc.py", "cmd_resolve")] * 2, skips
+
+
+# 333 R4: what each git call sets over `git_env()`, by the function that sets it: every dict
+# literal holding a `GIT_*` key, as written, so a value dropped, changed or spread over
+# `os.environ` again changes the text; and every `git_env(...)` given anything, so an override
+# lost on its way to git does too.
+GIT_OVERRIDES = {
+    ("sdlc.py", "cmd_resolve"): ["{'GIT_EDITOR': 'true'}"],
+    ("sdlc.py", "_base_tree"): [
+        "{'GIT_INDEX_FILE': str(tmp / 'index'), 'GIT_LFS_SKIP_SMUDGE': '1'}"
+    ],
+    ("sdlc.py", "_fetch_notes"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    ("closing.py", "_push"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    ("landing.py", "_land_close_step"): ["{'GIT_EDITOR': 'true'}"],
+    ("landing.py", "cmd_resolve"): ["{'GIT_EDITOR': 'true'}"],
+}
+GIT_ENV_GIVEN = {
+    ("sdlc.py", "_git_env"): ["git_env(env)"],
+    ("sdlc.py", "_go_on"): ["git_env(over)"],
+    ("sdlc.py", "_fetch_notes"): ["git_env({'GIT_TERMINAL_PROMPT': '0'})"],
+    ("closing.py", "_push"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
+    ("updates.py", "latest_release"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
+    ("landing.py", "_git_run"): ["factory.git_env(env)"] * 2,
+}
+# The wrappers that take a caller's overrides and hand them to `git_env()`.
+GIT_FORWARDERS = {"_git_env", "_go_on", "_git_run", "_rebase_settling"}
+
+
+def test_each_git_call_keeps_its_overrides() -> None:
+    """333 R4: `GIT_EDITOR` for resolve's and the landing's rebases, `GIT_TERMINAL_PROMPT` for
+    the push, the notes fetch and the update check, `GIT_INDEX_FILE` and `GIT_LFS_SKIP_SMUDGE`
+    for `_base_tree()`: each is set where `GIT_OVERRIDES` says, as it says, and reaches
+    `git_env()` as `GIT_ENV_GIVEN` says; and no function that hands overrides to a wrapper in
+    `GIT_FORWARDERS` reads `os.environ`, so none lays the plugin's `PATH` back over them."""
+    paths = [
+        *sorted((ROOT / "scripts").glob("*.py")),
+        *sorted((ROOT / "scripts" / "trackers").glob("*.py")),
+        *sorted((ROOT / "plugins" / "factory" / "scripts").glob("*.py")),
+    ]
+    overrides, given, environ = {}, {}, []
+    for path in paths:
+        for top in _tree(path).body:
+            for fn in top.body if isinstance(top, ast.ClassDef) else [top]:
+                if not isinstance(fn, ast.FunctionDef):
+                    continue
+                key, forwards = (path.name, fn.name), False
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Dict) and any(
+                        isinstance(k, ast.Constant) and str(k.value).startswith("GIT_")
+                        for k in node.keys
+                    ):
+                        overrides.setdefault(key, []).append(ast.unparse(node))
+                    if not isinstance(node, ast.Call):
+                        continue
+                    func = node.func
+                    name = getattr(func, "id", None) or getattr(func, "attr", None)
+                    if name == "git_env" and (node.args or node.keywords):
+                        given.setdefault(key, []).append(ast.unparse(node))
+                    if name in GIT_FORWARDERS and fn.name not in GIT_FORWARDERS:
+                        forwards = True
+                if forwards and "os.environ" in ast.unparse(fn):
+                    environ.append(f"{path.name} in {fn.name}")
+    assert overrides == GIT_OVERRIDES, overrides
+    assert given == GIT_ENV_GIVEN, given
+    assert not environ, f"these read os.environ beside a git call's overrides: {environ}"
 
 
 def test_one_env_builder() -> None:

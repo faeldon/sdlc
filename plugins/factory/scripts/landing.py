@@ -1882,16 +1882,19 @@ def _git_run(
 ) -> subprocess.CompletedProcess:
     """The one way `landing.py` starts git (326): `git -C <root> <args>`, its output captured,
     UTF-8 text unless `binary` (bytes, for a blob written back as it is), never `check`, never a
-    shell. A command `factory._git_class()` calls a `write` (the commit, an amend, a rebase, a
-    reset) empties an open memo first, so a read after it is git's; nothing it runs is kept.
-    Raises what `subprocess.run` raises."""
+    shell, in `factory.git_env()`'s environment with `env`'s values over it (333). A command
+    `factory._git_class()` calls a `write` (the commit, an amend, a rebase, a reset) empties an
+    open memo first, so a read after it is git's; nothing it runs is kept. Raises what
+    `subprocess.run` raises."""
     if factory._git_class(args) == "write":
         factory._git_forget()
     if binary:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, env=env)
+        return subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, env=factory.git_env(env)
+        )
     return subprocess.run(
         ["git", "-C", str(root), *args], input=input, capture_output=True, encoding="utf-8",
-        env=env,
+        env=factory.git_env(env),
     )  # fmt: skip
 
 
@@ -2178,7 +2181,7 @@ def _land_close_step(root: Path, ident: str) -> int:
             onto = f"refs/heads/{base}"
             done = _git_run(
                 root, ["rebase", "-q", "--onto", onto, mine["on"]],
-                env={**os.environ, "GIT_EDITOR": "true"},
+                env={"GIT_EDITOR": "true"},
             )  # fmt: skip
             if done.returncode:
                 factory._git(root, "rebase", "--abort")
@@ -3870,7 +3873,7 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     if base is None:
         why = "no base branch: set [git] base in .sdlc/config.toml"
         return _land_refused(root, folder, {}, why)
-    env = {**os.environ, "GIT_EDITOR": "true"}
+    env = {"GIT_EDITOR": "true"}
     named = train_names(root, folder)
     if onto is not None and named is None:
         tip = factory._git(root, "rev-parse", f"refs/heads/{base}") or ""

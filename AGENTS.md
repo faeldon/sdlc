@@ -403,7 +403,9 @@ with a deadline from the base branch alone, past which it stops, by the rules
 `plugins/factory/scripts/parking.py`'s docstring states, loaded and bound as `landing.py` is, with
 `ready`'s list; every host command and agent session the factory starts gets its environment
 from `child_env()`, which leaves out the loops' markers and starts from `host_env()`, the
-environment without the plugin's own virtual environment that core's host commands get too (332);
+environment without the plugin's own virtual environment that core's host commands get too (332),
+and every git call either script makes gets `git_env()`, `host_env()` with the call's own values
+over it, so a hook git fires finds the person's `python` (333);
 `STEPS` and the factory README's
 table bound every step. A builder report and a behaviour check end with `## Evidence`, citing
 the commands their claims rest on, which `evidence_problems()` alone judges against the record

@@ -705,3 +705,30 @@ def test_the_copies_of_host_env_are_sdlc_s() -> None:
     for copy in (factory, tracker):
         assert _function(copy, "host_env") == _function(SDLC_PY, "host_env"), copy.name
     assert _function(factory, "python_found") == _function(SDLC_PY, "python_found")
+    assert _function(factory, "git_env") == _function(SDLC_PY, "git_env"), "333 R2"
+
+
+def test_git_env_is_host_env_with_its_overrides(monkeypatch) -> None:
+    """333 R1: `git_env()` is `host_env()` with its caller's values over it, a new dict each call,
+    never `os.environ` itself: the plugin's own `bin` and `VIRTUAL_ENV` are gone, and `GIT_DIR`,
+    `HOME`, a person's own venv and the order of the other `PATH` entries are as given."""
+    own = str(Path(ENV) / "bin")
+    person = [str(Path("/opt/p/venv/bin")), str(Path("/usr/bin")), str(Path("/bin"))]
+    monkeypatch.setattr(sdlc.sys, "prefix", ENV)
+    monkeypatch.setattr(sdlc.sys, "base_prefix", "/usr")
+    monkeypatch.setenv("PATH", os.pathsep.join([own, *person]))
+    monkeypatch.setenv("VIRTUAL_ENV", ENV)
+    monkeypatch.setenv("GIT_DIR", "/r/.git")
+    monkeypatch.setenv("HOME", "/h")
+    monkeypatch.setenv("GIT_EDITOR", "vi")
+    before = dict(os.environ)
+    plain = sdlc.git_env()
+    assert plain == sdlc.host_env()
+    assert plain["PATH"] == os.pathsep.join(person) and "VIRTUAL_ENV" not in plain
+    assert (plain["GIT_DIR"], plain["HOME"], plain["GIT_EDITOR"]) == ("/r/.git", "/h", "vi")
+    assert sdlc.git_env() is not plain
+    over = sdlc.git_env({"GIT_EDITOR": "true"})
+    assert over["GIT_EDITOR"] == "true" and over["PATH"] == plain["PATH"]
+    assert dict(os.environ) == before, "it never edits os.environ"
+    monkeypatch.setenv("VIRTUAL_ENV", "/opt/p/venv")
+    assert sdlc.git_env()["VIRTUAL_ENV"] == "/opt/p/venv", "a person's own venv is kept"

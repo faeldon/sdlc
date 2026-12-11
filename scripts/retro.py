@@ -281,7 +281,7 @@ def _reader(home: Path, ref: str):
     def read(path: str) -> str | None:
         shown = subprocess.run(
             ["git", "-C", str(home), "show", f"{ref}:{path}"],
-            capture_output=True, encoding="utf-8", errors="replace",
+            capture_output=True, encoding="utf-8", errors="replace", env=sdlc.git_env(),
         )  # fmt: skip
         return shown.stdout if shown.returncode == 0 else None
 
@@ -5413,8 +5413,9 @@ def cmd_retro_commit(root: Path, today: date | None = None) -> int:
     report["paths"] = changed
     for args in (["add", "--", *changed], ["commit", "-q", "-m", report["commit"], "--", *changed]):
         made = subprocess.run(
-            ["git", "-C", str(home), *args], capture_output=True, encoding="utf-8"
-        )
+            ["git", "-C", str(home), *args], capture_output=True, encoding="utf-8",
+            env=sdlc.git_env(),
+        )  # fmt: skip
         if made.returncode != 0:
             refusals.append(f"git {args[0]} failed: {made.stderr.strip()}")
             path.unlink(missing_ok=True)

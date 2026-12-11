@@ -485,6 +485,54 @@ def test_a_host_command_finds_the_persons_python(tmp_path: Path) -> None:
     assert out["checks"][0]["output"] == "the-persons-python", out
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the fake python and the hooks are shebang scripts")
+def test_a_git_hook_finds_the_persons_python(tmp_path: Path) -> None:
+    """333 R5: started as the skills start it, `uv run --script`, the script's own git calls fire
+    the host's hooks with the person's `PATH`: a hook calling a bare `python` gets the person's,
+    from `new`'s `worktree add` (`post-checkout`) and close's `Close` commit (`pre-commit`)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "python"
+    fake.write_text("#!/bin/sh\necho the-persons-python\n", encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+    log = tmp_path / "hooks.log"
+    root = tmp_path / "host"
+    root.mkdir()
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+
+    def hook(name: str) -> None:
+        made = root / ".git" / "hooks" / name
+        made.write_text(
+            f"#!/bin/sh\npython -c 'import sys; print(sys.prefix)' >> '{log}'\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        made.chmod(0o755)
+
+    path = os.pathsep.join([str(bin_dir), os.environ["PATH"]])
+    hook("post-checkout")
+    made = _run(root, "new", "hooked", "--tier", "1", "--worktree", path=path)
+    assert made.returncode == 0, made.stderr
+    tree = root / ".claude" / "worktrees" / "001-hooked"
+    intent = tree / ".sdlc" / "work" / "001-hooked" / "intent.md"
+    intent.write_text(
+        intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
+        encoding="utf-8",
+        newline="\n",
+    )
+    (tree / "hooked.txt").write_text("the change itself\n", encoding="utf-8", newline="\n")
+    assert _run(tree, "ship", "001", "--add", "hooked.txt", path=path).returncode == 0
+    _git(tree, "commit", "-q", "-m", "ship 001")
+    hook("pre-commit")
+    closed = _run(root, "close", "001", path=path)
+    assert closed.returncode == 0, closed.stdout + closed.stderr
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert len(lines) >= 2 and set(lines) == {"the-persons-python"}, lines
+
+
 # ---------------------------------------------------------------- the plugin closing its own
 
 PLUGIN = Path(__file__).resolve().parents[1]

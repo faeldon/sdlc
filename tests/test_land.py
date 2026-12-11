@@ -12,6 +12,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -5500,3 +5501,37 @@ def test_a_landing_fix_is_said_in_the_commit(tmp_path, capsys) -> None:
     code, out = _run(capsys, L.cmd_land_fix, made, "001", None, True)
     assert (code, out["already_made"]) == (0, True), out
     assert "Fixed while landing" not in _git(made, "log", "-1", "--format=%B"), "nothing amended"
+
+
+@pytest.mark.portable
+def test_the_factory_s_git_calls_get_git_env(monkeypatch, tmp_path) -> None:
+    """333 R6, R7: with the plugin's own environment on `PATH`, `factory._git()`, with and without
+    a memo, and `landing._git_run()`, text and binary, hand git `factory.git_env()`'s environment,
+    the call's overrides over it; a `keep` read made twice under one memo still runs once."""
+    env_dir = str(tmp_path / "plugin-env")
+    own = str(Path(env_dir) / "bin")
+    monkeypatch.setattr(factory.sys, "prefix", env_dir)
+    monkeypatch.setattr(factory.sys, "base_prefix", str(tmp_path / "base"))
+    monkeypatch.setenv("PATH", os.pathsep.join([own, str(Path("/usr/bin"))]))
+    monkeypatch.setenv("VIRTUAL_ENV", env_dir)
+    seen: list[tuple[list[str], object]] = []
+
+    def run(argv, **kwargs):
+        seen.append((argv, kwargs.get("env")))
+        return subprocess.CompletedProcess(argv, 0, b"" if "encoding" not in kwargs else "x\n", "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    plain = factory.git_env()
+    assert own not in plain["PATH"].split(os.pathsep) and "VIRTUAL_ENV" not in plain
+    factory._git(tmp_path, "status")
+    with factory.git_memo():
+        factory._git(tmp_path, "rev-parse", "HEAD")
+        factory._git(tmp_path, "rev-parse", "HEAD")
+    assert [argv[3:] for argv, _ in seen] == [["status"], ["rev-parse", "HEAD"]], "kept once"
+    assert all(env == plain for _, env in seen), seen
+    seen.clear()
+    editor = {"GIT_EDITOR": "true"}
+    factory.landing._git_run(tmp_path, ["rebase", "--continue"], env=editor)
+    factory.landing._git_run(tmp_path, ["cat-file", "blob", "abc"], binary=True)
+    assert [env for _, env in seen] == [factory.git_env(editor), plain], seen
+    assert seen[0][1]["GIT_EDITOR"] == "true"

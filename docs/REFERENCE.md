@@ -288,7 +288,9 @@ that environment first on `PATH`, so without this a bare `python` in a host's co
 plugin's, with none of the host's packages. Everything else reaches the command as it was: your
 `PATH` in its order, your own virtualenv's folder on it, and every other variable. One case can't
 be undone: `uv` sets `VIRTUAL_ENV` before the plugin's first line runs, so a `VIRTUAL_ENV` you had
-set yourself is gone by then, though your venv's folder on `PATH` stays. Each gate attempt's record
+set yourself is gone by then, though your venv's folder on `PATH` stays. Every git command the
+plugin runs gets the same environment, so a hook git fires (`pre-commit`, `post-checkout`,
+`pre-push` and the rest) finds your `python` as it does in your shell. Each gate attempt's record
 says, on its `Python:` line after `Exit:`, the `python` (else `python3`) that the check's `PATH`
 finds first, or `none on PATH`: an interpreter that isn't the host's shows there at a glance.
 

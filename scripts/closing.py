@@ -724,7 +724,8 @@ def _close_commit(
 
     def git(*args: str, data: bytes | None = None) -> subprocess.CompletedProcess:
         # Bytes in and out where a blob is read or written, so no newline is translated.
-        return subprocess.run(["git", "-C", str(main), *args], input=data, capture_output=True)
+        return subprocess.run(["git", "-C", str(main), *args], input=data, capture_output=True,
+                              env=sdlc.git_env())  # fmt: skip
 
     def read() -> str | None:
         return register.read_text(encoding="utf-8") if register.is_file() else None
@@ -788,9 +789,8 @@ def _close_commit(
             ],
         ]  # fmt: skip
         for args in steps:
-            made = subprocess.run(
-                ["git", "-C", str(main), *args], capture_output=True, encoding="utf-8"
-            )
+            made = subprocess.run(["git", "-C", str(main), *args], capture_output=True,
+                                  encoding="utf-8", env=sdlc.git_env())  # fmt: skip
             if made.returncode != 0:
                 return undo(args[0], made.stderr.strip() or made.stdout.strip())
     return None
@@ -1378,6 +1378,7 @@ def _ff_deletions(main: Path, tree: Path, trunk: str, branch: str) -> dict:
             made = subprocess.run(
                 ["git", "-C", str(tree), "check-ignore", "--no-index", "-z", "--stdin"],
                 input="\0".join(paths), capture_output=True, encoding="utf-8",
+                env=sdlc.git_env(),
             )  # fmt: skip
             if made.returncode not in (0, 1):
                 said = made.stderr.strip().splitlines()[-1:] or [f"exited {made.returncode}"]
@@ -1411,7 +1412,7 @@ def _push(home: Path, remote: str, ref: str) -> str | None:
     remote that wants a password fails at once and is reported, rather than waiting on nobody."""
     made = subprocess.run(
         ["git", "-C", str(home), "push", "-q", remote, ref], capture_output=True, encoding="utf-8",
-        errors="replace", stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        errors="replace", stdin=subprocess.DEVNULL, env=sdlc.git_env({"GIT_TERMINAL_PROMPT": "0"}),
     )  # fmt: skip
     if made.returncode == 0:
         return None

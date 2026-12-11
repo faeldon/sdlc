@@ -797,6 +797,7 @@ def repo_root() -> Path:
             capture_output=True,
             encoding="utf-8",
             check=True,
+            env=git_env(),
         )
         return Path(out.stdout.strip())
     except (subprocess.CalledProcessError, FileNotFoundError):
@@ -809,8 +810,9 @@ def _git(root: Path, *args: str) -> str | None:
     """stdout of a git command run in `root`, or None if git is absent or the command fails."""
     try:
         out = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
-        )
+            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True,
+            env=git_env(),
+        )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
     return out.stdout.strip()
@@ -850,7 +852,9 @@ def host_env(
     kept as it was: the other entries in their order, empty ones too, a `VIRTUAL_ENV` naming
     anything else, and every other variable. Paths are compared whole, after `normpath` and
     `normcase` for `platform` (`os.name`), so on Windows in any case or slash direction, and a
-    variable's name in any case. `factory.py` and `trackers/command.py` keep copies, pinned."""
+    variable's name in any case. Every git call takes it too, through `git_env()` (333), so a
+    hook git fires finds the same `python`. `factory.py` and `trackers/command.py` keep copies,
+    pinned."""
     out = dict(os.environ if env is None else env)
     prefix = sys.prefix if prefix is None else prefix
     base_prefix = sys.base_prefix if base_prefix is None else base_prefix
@@ -880,6 +884,14 @@ def host_env(
         ]
         out[key] = flavour.pathsep.join(kept)
     return out
+
+
+def git_env(over: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment for every git call the scripts make (333): `host_env()`, so a hook git
+    fires finds the person's `python`, never the plugin's, with `over` (a call's own
+    `GIT_EDITOR`, `GIT_TERMINAL_PROMPT`, `GIT_INDEX_FILE`) laid on top. A new dict each call,
+    read then, never cached. `factory.py` keeps a copy, pinned."""
+    return {**host_env(), **(over or {})}
 
 
 def python_found(env: dict[str, str]) -> str:
@@ -925,6 +937,7 @@ def work_ignored(home: Path) -> bool | None:
         code = subprocess.run(
             ["git", "-C", str(home), "check-ignore", "-q", f"{work_rel(home)}/"],
             capture_output=True,
+            env=git_env(),
         ).returncode
     except FileNotFoundError:
         return None
@@ -2264,6 +2277,7 @@ def _add_worktree(home: Path, name: str, base: str) -> tuple[Path | None, str | 
         ["git", "-C", str(home), "worktree", "add", "-b", name, str(tree), base],
         capture_output=True,
         encoding="utf-8",
+        env=git_env(),
     )
     return (tree, None) if made.returncode == 0 else (None, made.stderr.strip())
 
@@ -3304,6 +3318,7 @@ def _hand_digests(checkout: Path, paths: list[str]) -> dict[str, str]:
     out = subprocess.run(
         ["git", "-C", str(checkout), "hash-object", "--stdin-paths"],
         input="".join(f"{p}\n" for p in listed), capture_output=True, encoding="utf-8",
+        env=git_env(),
     )  # fmt: skip
     # A failed `hash-object` (its stderr unread) falls back to raw bytes below. That is safe: a
     # digest of another kind never matches a record's, so the worst it does is read a record as
@@ -4512,12 +4527,12 @@ def _fill(command: str, **values: str) -> str:
 
 
 def _git_env(root: Path, env: dict[str, str], *args: str) -> str | None:
-    """`_git()` with `env` over this process's environment: for a git call on an index of its
-    own (`_base_tree()`)."""
+    """`_git()` with `env` over `git_env()`'s: for a git call on an index of its own
+    (`_base_tree()`)."""
     try:
         out = subprocess.run(
             ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True,
-            env={**os.environ, **env},
+            env=git_env(env),
         )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
@@ -5523,6 +5538,7 @@ def _status_entries(tree: Path) -> list[tuple[str, str]]:
         ["git", "-C", str(tree), "status", "--porcelain", "-z", "--untracked-files=all"],
         capture_output=True,
         encoding="utf-8",
+        env=git_env(),
     )
     entries = made.stdout.split("\0") if made.returncode == 0 else []
     paths, i = [], 0
@@ -5915,7 +5931,7 @@ def _unmerged(tree: Path) -> list[str]:
     try:
         done = subprocess.run(
             ["git", "-C", str(tree), "diff", "--name-only", "--diff-filter=U", "-z"],
-            capture_output=True, encoding="utf-8", check=True,
+            capture_output=True, encoding="utf-8", check=True, env=git_env(),
         )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
@@ -5930,7 +5946,7 @@ def _unstaged(tree: Path) -> list[str]:
     try:
         done = subprocess.run(
             ["git", "-C", str(tree), "diff", "--name-only", "-z"],
-            capture_output=True, encoding="utf-8", check=True,
+            capture_output=True, encoding="utf-8", check=True, env=git_env(),
         )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
@@ -5944,7 +5960,7 @@ def _blocking(tree: Path) -> list[str]:
     try:
         done = subprocess.run(
             ["git", "-C", str(tree), "status", "--porcelain", "-z"],
-            capture_output=True, encoding="utf-8", check=True,
+            capture_output=True, encoding="utf-8", check=True, env=git_env(),
         )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
@@ -5990,11 +6006,12 @@ def _set_pending(tree: Path, branch: str, files: list[str]) -> None:
     made = subprocess.run(
         ["git", "-C", str(tree), "hash-object", "-w", "--stdin"],
         input="".join(f"{f}\n" for f in files), capture_output=True, encoding="utf-8",
+        env=git_env(),
     )  # fmt: skip
     _git(tree, "update-ref", _resolve_ref("pending", branch), made.stdout.strip())
 
 
-def _go_on(tree: Path, env: dict) -> subprocess.CompletedProcess:
+def _go_on(tree: Path, over: dict) -> subprocess.CompletedProcess:
     """`git rebase --continue`, and when git won't go on because the step has nothing of its own
     left (nothing unmerged, the index and the tracked files as `HEAD` holds them: a conflict
     resolved to what the base already has), `git rebase --skip`, which drops only that empty step.
@@ -6003,7 +6020,7 @@ def _go_on(tree: Path, env: dict) -> subprocess.CompletedProcess:
 
     def git(*args: str) -> subprocess.CompletedProcess:
         return subprocess.run(["git", "-C", str(tree), *args],
-                              capture_output=True, encoding="utf-8", env=env)  # fmt: skip
+                              capture_output=True, encoding="utf-8", env=git_env(over))  # fmt: skip
 
     done = git("rebase", "--continue")
     if done.returncode and _rebasing(tree) and not _unmerged(tree):
@@ -6057,7 +6074,7 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
     report["undo"] = f"sdlc.py resolve {branch} --abort" + (
         f" (the work as it was is commit {aside[:12]}, {ref['aside']})" if aside else ""
     )
-    env = {**os.environ, "GIT_EDITOR": "true"}
+    env = {"GIT_EDITOR": "true"}
 
     def finish() -> int:
         if aside and _git(tree, "log", "-1", "--format=%s") == ASIDE_MESSAGE:
@@ -6320,7 +6337,7 @@ def _git_input(root: Path, text: str, *args: str) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(root), *args], input=text, capture_output=True,
-            encoding="utf-8", check=True,
+            encoding="utf-8", check=True, env=git_env(),
         )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
@@ -6399,7 +6416,7 @@ def _fix_diff(checkout: Path, paths: list[str], blobs: dict) -> str:
             with suppress(subprocess.CalledProcessError, FileNotFoundError):
                 old = subprocess.run(
                     ["git", "-C", str(checkout), "cat-file", "blob", blobs[p]],
-                    capture_output=True, check=True,
+                    capture_output=True, check=True, env=git_env(),
                 ).stdout  # fmt: skip
         file = checkout / p
         new = file.read_bytes() if file.is_file() else b""
@@ -7645,7 +7662,9 @@ def with_changelog(text: str, section: str) -> str:
 def _git_err(root: Path, *args: str) -> str | None:
     """None when the git command succeeds, else what it said: never empty, since a hook can fail
     a command without a word."""
-    made = subprocess.run(["git", "-C", str(root), *args], capture_output=True, encoding="utf-8")
+    made = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", env=git_env()
+    )
     if made.returncode == 0:
         return None
     return made.stderr.strip() or made.stdout.strip() or f"exited {made.returncode}"
@@ -7989,7 +8008,7 @@ def _fetch_notes(home: Path, remote: str) -> str | None:
     made = subprocess.run(
         ["git", "-C", str(home), "fetch", "-q", remote, f"{NOTES_REF}:{NOTES_MIRROR}"],
         capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        env=git_env({"GIT_TERMINAL_PROMPT": "0"}),
     )  # fmt: skip
     if made.returncode != 0:
         return made.stderr.strip() or made.stdout.strip() or f"exited {made.returncode}"
@@ -9475,7 +9494,7 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
         register.write_text(new_text, encoding="utf-8", newline="\n")
     for args in steps:
         made = subprocess.run(
-            ["git", "-C", str(home), *args], capture_output=True, encoding="utf-8"
+            ["git", "-C", str(home), *args], capture_output=True, encoding="utf-8", env=git_env()
         )
         if made.returncode != 0:
             refusals.append(f"git {args[0]} failed: {made.stderr.strip()}")

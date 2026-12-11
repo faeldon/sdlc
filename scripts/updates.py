@@ -61,7 +61,7 @@ def latest_release(source: str | None) -> tuple[str | None, str | None]:
             capture_output=True,
             encoding="utf-8",
             errors="replace",
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            env=sdlc.git_env({"GIT_TERMINAL_PROMPT": "0"}),
             timeout=sdlc.UPDATE_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired) as e:

@@ -1335,7 +1335,7 @@ def pushed(main: Path, name: str) -> bool:
         return False
     done = subprocess.run(
         ["git", "-C", str(main), "merge-base", "--is-ancestor", sha, upstream],
-        capture_output=True, encoding="utf-8",
+        capture_output=True, encoding="utf-8", env=factory.git_env(),
     )  # fmt: skip
     return done.returncode == 0
 

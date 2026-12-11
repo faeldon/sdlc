@@ -590,8 +590,9 @@ def _git_call(root: Path, args: tuple[str, ...] | list[str], kind: str) -> tuple
         _git_forget()
     try:
         done = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8"
-        )
+            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8",
+            env=git_env(),
+        )  # fmt: skip
         answer = (done.returncode, done.stdout)
     except FileNotFoundError:
         answer = (-1, "")
@@ -673,6 +674,14 @@ def host_env(
         ]
         out[key] = flavour.pathsep.join(kept)
     return out
+
+
+def git_env(over: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment for every git call the scripts make (333): `host_env()`, so a hook git
+    fires finds the person's `python`, never the plugin's, with `over` (a call's own
+    `GIT_EDITOR`, `GIT_TERMINAL_PROMPT`, `GIT_INDEX_FILE`) laid on top. A new dict each call,
+    read then, never cached. `factory.py` keeps a copy, pinned."""
+    return {**host_env(), **(over or {})}
 
 
 def python_found(env: dict[str, str]) -> str:
@@ -4924,6 +4933,7 @@ def _hand_digests(checkout: Path, paths: list[str]) -> dict[str, str]:
     out = subprocess.run(
         ["git", "-C", str(checkout), "hash-object", "--stdin-paths"],
         input="".join(f"{p}\n" for p in listed), capture_output=True, encoding="utf-8",
+        env=git_env(),
     )  # fmt: skip
     ids = out.stdout.split() if out.returncode == 0 else []
     if len(ids) == len(listed):
@@ -5725,9 +5735,10 @@ def child_env(jobs: int | None = None) -> dict[str, str]:
     they are set here, so no host command or agent, nor anything it runs, is ever one of a loop's
     own children (216 R2); with `jobs`, `SDLC_CPUS` set to its share over any value already set
     (237 R3), and without, `SDLC_CPUS` as this process has it. `take_markers()` still guards what
-    this doesn't reach: git and its hooks, and `sdlc.py`. Never `ROUND_ENV` either, which only
-    `_run_check()` sets, for a round check (321 R5). It starts from `host_env()`, so none of
-    them finds the plugin's own virtual environment on `PATH` (332)."""
+    this doesn't reach: git and its hooks, which get `git_env()` (333), and `sdlc.py`. Never
+    `ROUND_ENV` either, which only `_run_check()` sets, for a round check (321 R5). It starts
+    from `host_env()`, so none of them finds the plugin's own virtual environment on `PATH`
+    (332)."""
     markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV)
     env = {k: v for k, v in host_env().items() if k not in markers}
     if jobs is not None:
@@ -8909,7 +8920,7 @@ def _conflicted(root: Path) -> list[str]:
     try:
         done = subprocess.run(
             ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=U", "-z"],
-            capture_output=True, encoding="utf-8", check=True,
+            capture_output=True, encoding="utf-8", check=True, env=git_env(),
         )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
@@ -8949,7 +8960,7 @@ def deleted_sides(root: Path) -> list[dict]:
     try:
         done = subprocess.run(
             ["git", "-C", str(root), "ls-files", "--stage", "-z"],
-            capture_output=True, encoding="utf-8", check=True,
+            capture_output=True, encoding="utf-8", check=True, env=git_env(),
         )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
