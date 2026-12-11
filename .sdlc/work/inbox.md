@@ -338,15 +338,6 @@ names checks, asked, train and slot. Raised by the retrospective of 2026-12-11, 
 insight.
 Theme: retro
 
-## [2026-12-11-10] [idea] Move the factory's hold and wait code into its own module
-
-`factory.py` is the hotspot (10,784 lines, +885, touched by 15 of the last 30 changes), and the hold,
-wait and release code from 291, 294, 302 and 303 is where follow-ups keep landing (blame matched 291
-in 294, 302, 303, 309, 315 and 330). Move it into a module loaded and bound as `parking.py` and
-`evidence.py` are, then split its cases out of `test_train.py` and `test_land.py` along the same
-seam. Raised by the retrospective of 2026-12-11, from its Quality insight.
-Theme: refactor
-
 ## [2026-12-11-11] [idea] Split a factory change's rework spend by what sent the build back
 
 Rework is $80 of the window's $102 of waste (213 runs), and few builds pass first time (29% at
@@ -423,3 +414,9 @@ To see it: in a change's `decision.md`, write a `- UNDONE:` item over two lines 
 Severity: med
 Paths: plugins/factory/scripts/landing.py, plugins/factory/scripts/factory.py
 Origin: host
+
+## [2026-12-12-2] [idea] Remove the duplicate SINCE_RE and FENCE_RE bindings in factory.py
+
+Left undone by 338-holding-module, carried forward when it landed: `factory.py` binds `SINCE_RE` and `FENCE_RE` twice each; the later binding is the one in force, which `held_record()` and `_md_spans()` read as `factory.<name>`. Unchanged here (spec, *Never*); worth a seed of its own.
+See .sdlc/work/338-holding-module/notes.md in its commit.
+Raised 2026-12-12.
