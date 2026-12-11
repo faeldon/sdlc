@@ -1,0 +1,6 @@
+{"step": "cases", "round": null, "seconds": 108.0, "since": "2026-12-11T07:53:11Z"}
+{"step": "ship", "round": null, "seconds": 1.0, "since": "2026-12-11T07:54:59Z"}
+{"step": "stack", "round": 1, "seconds": 0.0, "since": "2026-12-11T07:55:00Z"}
+{"step": "gate", "round": 1, "seconds": 375.0, "since": "2026-12-11T07:55:00Z"}
+{"step": "review", "round": 1, "seconds": 95.0, "since": "2026-12-11T08:01:15Z"}
+{"step": "wait", "round": 1, "seconds": 22.0, "since": "2026-12-11T08:02:50Z"}

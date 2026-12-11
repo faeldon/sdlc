@@ -741,6 +741,9 @@ def cmd_config(root: Path) -> int:
     ignored = work_ignored(root)
     if ignored:
         warnings.append(ignored_message(root))
+    ignores = folder_ignores(root)
+    if ignores:
+        warnings.append(ignores_message(ignores))
     if not cfg["git"]["base"]:
         warnings.append(f"git.base: {trunk_refusal(home, None)}")
     cfg_file = root / HOST_DIR / "config.toml"
@@ -753,6 +756,8 @@ def cmd_config(root: Path) -> int:
             "dir": str(work_dir(root)),
             "rel": work_rel(root),
             "ignored": ignored,
+            # Each rule that ignores part of a change's folder, `folder_ignores()`'s hits (335).
+            "ignores": ignores,
             "register": str(register_path(work_dir(root))),
         },
         "commands": cfg["commands"],
@@ -942,6 +947,81 @@ def work_ignored(home: Path) -> bool | None:
     except FileNotFoundError:
         return None
     return {0: True, 1: False}.get(code)
+
+
+def _ours(rel: str) -> bool:
+    """Whether `rel`, a path in a change's folder relative to it, is a file the plugin writes
+    there: a top-level name `PROBE_PATHS` holds, or anything under one of its folders, never a
+    path with a dotted part (a host's `.DS_Store`, an editor's swap file). Ship asks git about
+    these alone, so a host's own ignored file never refuses it (335 R10)."""
+    parts = rel.split("/")
+    if any(p.startswith(".") for p in parts):
+        return False
+    probes = [p.split("/") for p in PROBE_PATHS]
+    if len(parts) == 1:
+        return any(p == parts for p in probes)
+    return any(len(p) > 1 and p[0] == parts[0] for p in probes)
+
+
+def folder_ignores(
+    home: Path, folder: Path | None = None, errors: list[str] | None = None
+) -> list[dict] | None:
+    """Each path of a change's folder git would ignore in `home`'s checkout, as
+    `{path, source, line, pattern}` from `git check-ignore -v` (335 R1). With no `folder`,
+    `PROBE_PATHS` under a folder no change holds, which is the repo's setup; with one, the
+    plugin's files in it (`_ours()`) and `PROBE_PATHS` under it, which is what ship stages and the
+    landing amends in later. A negation (`!…`) ignores nothing, and git never reports a tracked
+    path, which `git add` stages whatever the rules say (R2). `[]` when nothing is ignored; None
+    when git can't say, its words appended to `errors` when given. One git call, no write."""
+    if folder is None:
+        base, found = f"{work_rel(home)}/000-probe", []
+    else:
+        base = folder.resolve().relative_to(home.resolve()).as_posix()
+        files = (p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+        found = [rel for rel in files if _ours(rel)]
+    paths = list(dict.fromkeys(f"{base}/{rel}" for rel in (*found, *PROBE_PATHS)))
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(home), "check-ignore", "-v", "-z", "--stdin"],
+            input="\0".join(paths) + "\0",
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=git_env(),
+        )
+    except FileNotFoundError as e:
+        if errors is not None:
+            errors.append(str(e))
+        return None
+    if done.returncode not in (0, 1):
+        if errors is not None:
+            errors.append(done.stderr.strip() or f"git check-ignore exited {done.returncode}")
+        return None
+    fields = done.stdout.split("\0")
+    rows = [fields[i : i + 4] for i in range(0, len(fields) - 3, 4)]
+    return [
+        {"path": path, "source": source, "line": line, "pattern": pattern}
+        for source, line, pattern, path in rows
+        if not pattern.startswith("!")
+    ]
+
+
+def ignores_message(hits: list[dict], every: bool = False) -> str:
+    """`folder_ignores()`'s hits as one sentence (335): each rule once, by its file, line and
+    pattern, with the first path it catches (`every`: each one, as ship's refusal names real
+    files), then the fix. What `new`, `config`, `vet` and `readiness` say alike."""
+    rules: dict[tuple[str, str, str], list[str]] = {}
+    for h in hits:
+        rules.setdefault((h["source"], h["line"], h["pattern"]), []).append(h["path"])
+    said = []
+    for (source, line, pattern), paths in rules.items():
+        caught = ", ".join(paths) if every else paths[0]
+        more = f" and {len(paths) - 1} more" if len(paths) > 1 and not every else ""
+        said.append(f"{source}:{line} `{pattern}` ignores {caught}{more}")
+    return (
+        f"{'; '.join(said)}: remove or narrow that line. A change's records are committed on its "
+        "branch, and `git add` skips an ignored file"
+    )
 
 
 def _used(root: Path) -> list[tuple[str, str]]:
@@ -2141,6 +2221,8 @@ def analyze(root: Path, today: date | None = None) -> dict:
                                  f"{b['introduced_by']!r} names no change"})  # fmt: skip
     if work_ignored(root):
         problems.append({"dir": f"{rel}/", "kind": "ignored", "detail": ignored_message(root)})
+    elif hits := folder_ignores(root):
+        problems.append({"dir": f"{rel}/", "kind": "ignored", "detail": ignores_message(hits)})
     # A counter behind the folders is normal: main's committed one only moves when a change
     # merges, and allocation counts the open folders and worktrees itself. Only an unreadable one
     # is a problem. A missing file is fine; numbered by GitHub, there is none.
@@ -2348,6 +2430,10 @@ def cmd_new(
     # would never reach its commit.
     if work_ignored(home):
         print(f"⚠  {ignored_message(home)}", file=sys.stderr)
+        return 1
+    # Nor while a rule ignores part of one: the change would land with that part missing (335).
+    if hits := folder_ignores(home):
+        print(f"⚠  {ignores_message(hits)}", file=sys.stderr)
         return 1
     # Before any number is claimed: a GitHub issue opened for a worktree git then can't branch
     # is a change half made.
@@ -5226,7 +5312,8 @@ def cmd_ship(
                 file=sys.stderr,
             )
             return 1
-    tree = Path(_git(path, "rev-parse", "--show-toplevel") or checkout_of(path))
+    top = _git(path, "rev-parse", "--show-toplevel")
+    tree = Path(top or checkout_of(path))
     staged = (_git(tree, "diff", "--cached", "--name-only", "-z") or "").split("\0")
     dirty = _dirty_paths(tree)
     unmatched = [p for p in leave if p not in dirty]
@@ -5281,6 +5368,21 @@ def cmd_ship(
             "re-run. Not stamping.",
             file=sys.stderr,
         )
+        return 1
+    # Nor is the folder staged with a part git would skip: a record lost to a host's ignore rule
+    # can't be had back once the worktree is gone (335). Outside git there is no commit to lose
+    # a file from, so nothing to ask.
+    unread: list[str] = []
+    hits = folder_ignores(tree, path, unread) if top else []
+    if hits is None:
+        print(
+            f"⚠  git couldn't say which of {path.name}'s files it ignores, so some may never "
+            f"reach the commit: {'; '.join(unread) or 'no reason given'}. Not stamping.",
+            file=sys.stderr,
+        )
+        return 1
+    if hits:
+        print(f"⚠  {ignores_message(hits, every=True)}. Not stamping.", file=sys.stderr)
         return 1
 
     stamp = date.today().isoformat()
@@ -8249,6 +8351,17 @@ def _load_factory_records():
 
 
 factory_records = _load_factory_records()
+# What `folder_ignores()` asks git about, relative to a change's folder, `/`-separated (335): the
+# files core writes there and a factory run's records, so a host's rule on any part of a folder is
+# named before a change opens. Its top-level names and its folders are a plugin file's (`_ours()`).
+PROBE_PATHS = (
+    *TIER_ARTIFACTS[2],
+    "notes.md",
+    FINDINGS,
+    ENTRIES,
+    CHECKS,
+    *factory_records.RECORD_PROBES,
+)
 # Bound here so `retro` reads them, and its tests can stand in for them, by these names.
 _project_dirs = metrics._project_dirs
 
@@ -8894,7 +9007,9 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
         unmet = {t for t in dangling if not any(same_ref(s, t) for s in shipped)}
 
     # Whether build may be named, and whether nothing can open at all, read once (284).
-    factory, ignored = factory_enabled(home)[0], work_ignored(home)
+    # An ignored part of a change's folder too: `new` refuses on either (335).
+    factory = factory_enabled(home)[0]
+    ignored = work_ignored(home) or bool(folder_ignores(home))
     # Each seed draft's lead to the ids it holds, and the ids no theme's group may take: a draft's
     # and a nit an open change takes in (306).
     drafts = {d["seed"]: d["ids"] for d in factory_records.seed_drafts(home, time.time())}
@@ -10748,10 +10863,12 @@ def cmd_readiness(root: Path) -> int:
     ignored = work_ignored(home)
     if ignored is None:
         item("work", "n/a", "not a git repo")
-    elif not ignored:
-        item("work", "ok", f"{work_rel(home)}/ is committed", required=True)
-    else:
+    elif ignored:
         item("work", "missing", ignored_message(home), required=True)
+    elif hits := folder_ignores(home):
+        item("work", "missing", ignores_message(hits), required=True)
+    else:
+        item("work", "ok", f"{work_rel(home)}/ is committed", required=True)
     cfg_file = root / HOST_DIR / "config.toml"
     if not cfg_file.is_file():
         item("config", "missing", f"no {HOST_DIR}/config.toml: every setting is its default")

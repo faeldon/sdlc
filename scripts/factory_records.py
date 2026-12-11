@@ -1420,6 +1420,20 @@ SCOPE_RE = re.compile(r"^Scope: (round)\s*$")
 # The record, in the change's folder: beside the factory's round files, and matched by none of
 # their readers (`round-*`, `*.gate.md`).
 HAND_GATE = Path("build") / "gate.md"
+# A run's records by the paths a host's ignore rule could catch (335): `sdlc.py`'s `PROBE_PATHS`
+# asks git about each, so a rule on `runs/`, `build/`, `reviews/` or one record is named before
+# a change opens, and ship refuses a folder that would land without it. Relative to the change's
+# folder, `/`-separated; a round's files by round 1's names, which every run writes first.
+RECORD_PROBES = (
+    DECISION_FILE,
+    LEDGER_FILE,
+    BUILDER_SESSIONS.as_posix(),
+    COSTS.as_posix(),
+    STEP.as_posix(),
+    HAND_GATE.as_posix(),
+    (HAND_GATE.parent / "round-1.md").as_posix(),
+    (Path("reviews") / "round-1" / VERIFIED).as_posix(),
+)
 
 
 # The factory's records ledger, in the git common dir: one line for each version of a gate,

@@ -130,7 +130,9 @@ edit to an existing file as a diff. A doc drafted from a default keeps the `>` n
 title: it says what the plugin reads from the doc, which whoever edits it later needs.
 
 - **`.gitignore`**: a `.claude/worktrees/` line, where each change's worktree lives. Never `.sdlc/work/`:
-  a change's artifacts are committed with it, and `readiness` reports an ignored `.sdlc/work/`.
+  a change's artifacts are committed with it, and `readiness` reports an ignored `.sdlc/work/`. A
+  rule `readiness` names for ignoring part of a change's folder (a bare `runs/` or `build/`) is
+  the host's to narrow, to the folder it was meant for: propose that edit, never a `!` line.
 - **`.sdlc/config.toml`**: only the keys that differ from their defaults, each with a comment
   saying why. Include `[archive] target`, either way. Include `[git] base` when the base branch
   isn't `main`: the branch Step 2 was given, or the one `config` detected (`git.base_source` is

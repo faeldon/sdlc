@@ -1786,8 +1786,10 @@ def test_close_removes_a_worktree_holding_only_ignored_files(
     `git worktree remove` without --force must still take it, and the precondition must not call
     it dirty."""
     root = _repo(tmp_path)
+    # `/build/`, anchored: a bare `build/` would catch every change folder's too, which `new`
+    # refuses (335).
     (root / ".gitignore").write_text(
-        ".claude/worktrees/\n.venv\nlocal.toml\nbuild/\n", encoding="utf-8"
+        ".claude/worktrees/\n.venv\nlocal.toml\n/build/\n", encoding="utf-8"
     )
     _git(root, "add", ".gitignore")
     _git(root, "commit", "-q", "-m", "ignore")

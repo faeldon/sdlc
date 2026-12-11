@@ -100,6 +100,7 @@ READS_CONFIG = {
         "git.base",
         "work.register",
         "factory.enabled",
+        "work.ignores",
     ],
     "sdlc:spec": [
         "docs.policy",

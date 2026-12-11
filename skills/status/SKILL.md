@@ -102,7 +102,8 @@ The open-questions count keys on this repo's convention for closing one: strike 
 how it went (`- ~~Question?~~ Resolved: ...`), as the intent template prompts. A question closed in
 prose without the strikethrough still counts, so read the number as a ceiling.
 
-If `check` reports `.sdlc/work/ is gitignored`, the repo isn't set up for the plugin: recommend
+If `check` reports `.sdlc/work/ is gitignored`, or an `ignored` problem naming a rule that ignores
+part of a change's folder, the repo isn't set up for the plugin: recommend
 `/sdlc:setup`, which says what else is missing, and stop. `/sdlc:intent` would be refused.
 
 If `.sdlc/work/` doesn't exist or `status` reports nothing open, say so plainly, skip Step 2, and pick

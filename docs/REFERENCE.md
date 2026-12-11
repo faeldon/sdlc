@@ -743,7 +743,7 @@ plugin in another repo, never naming which; `/sdlc:intent` proposes it as the ch
 Each line's command is the one that starts it: `/sdlc-factory:build <id>` when the factory is
 enabled (`factory_enabled()`, the settings files alone), which opens and builds it behind one
 question, else `/sdlc:intent <id>`; a seed neither can open names its fix instead, `/sdlc:setup`
-while `.sdlc/work/` is ignored and the entry to fix while its `Issue:` line isn't `#N`, and a nits
+while `.sdlc/work/`, or part of a change's folder, is ignored, and the entry to fix while its `Issue:` line isn't `#N`, and a nits
 line stays `/sdlc:intent pay down the [<theme>] nits`. A seed another lead's draft folder holds
 (under `.sdlc/reports/seeds/`, where `/sdlc-factory:build <id> …` drafts a group before the change
 exists) names that draft, `held by seed <lead>'s draft`, never a command build would refuse, and
@@ -1119,7 +1119,13 @@ cut past 40 lines. It writes nothing, and refuses a `findings.md` that won't
 read as `--question` does.
 
 `.claude/worktrees/` belongs in `.gitignore`, and `.sdlc/work/` must not be in it: `sdlc.py new`
-refuses an ignored `.sdlc/work/`, and `sdlc.py vet` flags it. The main checkout stays on `main`:
+refuses an ignored `.sdlc/work/`, and `sdlc.py vet` flags it. Nor may any rule ignore part of a
+change's folder (a bare `runs/` or `build/` meant for a folder of the host's own matches every
+change's too): `new` refuses, and `config` (`work.ignores`), `vet`, `status` and `readiness` name
+each such rule by its file, line and pattern, from `git check-ignore -v`. `sdlc.py ship`, and so
+the factory's landing, refuses to stage a folder holding a plugin file git would skip, or one a
+rule would catch later, naming each; a host's own dotfile there (`.DS_Store`) is never asked
+about. The fix is the host's: narrow the rule. The main checkout stays on `main`:
 close fast-forwards it there, and refuses while it is on another branch or has uncommitted changes.
 
 ## Numbering

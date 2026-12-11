@@ -425,6 +425,27 @@ def test_a_refused_step_lands_nothing_of_that_change(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_land_refuses_a_folder_with_an_ignored_record(tmp_path, capsys) -> None:
+    """335 R12: a host rule ignoring the run's `runs/` refuses the landing through ship's own
+    refusal, naming the rule, with nothing committed and the change still at `stage: test`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "kept", "kept's one")
+    folder = _folder(tree)
+    ignore = tree / ".gitignore"
+    ignore.write_text("runs/\n" + ignore.read_text(encoding="utf-8"), encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s1\n", encoding="utf-8")
+    _resnap(tree)
+    head = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and out["state"] == "refused", out
+    said = " ".join(out["refusals"])
+    assert ".gitignore:1 `runs/`" in said and "runs/builder.sessions" in said, out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing committed"
+    assert "stage: test" in (folder / "intent.md").read_text(encoding="utf-8")
+
+
+@needs_uv
 def test_a_landing_commits_the_agents_findings_and_no_trailer(tmp_path, capsys) -> None:
     """114 R10: the agents' findings.md, written by `carry`, lands with the folder, and the
     commit still carries no `Sdlc-Findings`: a factory review is never counted as the person's."""

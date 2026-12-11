@@ -76,9 +76,10 @@ When `status` printed `■ Setup`, say that line once, as printed, before Step 1
 nudge never stops this skill.
 
 **`.sdlc/work/` is committed**: each change's folder lives on its own branch, in its own worktree, and
-open changes in other worktrees are listed by `status`. If `config` says `work.ignored: true`, stop
-here and say why: `new` refuses while `.sdlc/work/` is in `.gitignore`, and better now than after the
-human has approved a draft.
+open changes in other worktrees are listed by `status`. If `config` says `work.ignored: true`, or
+lists any rule in `work.ignores`, stop here and say why, naming each rule's file, line and pattern:
+`new` refuses while `.sdlc/work/`, or any part of a change's folder (its `runs/`, `build/`, a
+record), is ignored, and better now than after the human has approved a draft.
 
 If an open change already covers this, say so and ask whether to extend that intent instead of
 opening a second one. Two intents for one change is the failure this step prevents.
