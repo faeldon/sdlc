@@ -306,19 +306,6 @@ Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
 
-## [2026-12-11-5] [idea] Narrow the round selector's caller reach for a change to a shared script
-
-The round check (321) runs at a median 317 seconds (n=15) and a build round at 383 (n=92), against
-M24's 160: a change to `scripts/sdlc.py` or `plugins/factory/scripts/factory.py` still selects most
-of the suite, because rule (b) in `.sdlc/round-tests.py` follows every caller of a changed
-definition to a fixed point, and nearly every test reaches those two files. 327 measured 51 of 73
-test files for a one-function docstring edit. Bound the reach (direct callers and the tests naming
-them, say, or a depth limit), with the full check still at the landing tip, and measure the
-selection before and after.
-Theme: gate
-Priority: high
-Raised by the retrospective of 2026-12-11.
-
 ## [2026-12-11-6] [idea] The evidence check reads a cd-prefixed citation as the command it ran, and a reask that ran nothing as such
 
 41 of the window's 54 spurious stops were "never ran" (27 of them the behaviour reviewer's, 25 the
@@ -398,3 +385,21 @@ version or with the process can't be read. Show each tier's median dollars per p
 version's cost reads apart from the trend. Raised by the retrospective of 2026-12-11, from its
 Tradeoffs insight.
 Theme: retro
+
+## [2026-12-11-14] [idea] Cache the round selector's parsed graph for the tests that run it on the whole checkout
+
+Left undone by 336-round-selector-reach, carried forward when it landed: The R5 and R6 tests each run `select_names()` on the whole checkout (about 3–12 s a call, ten calls); a per-root cache of the parsed graph and test reads would cut that, but it must not go stale on the scratch repos that change between calls.
+See .sdlc/work/336-round-selector-reach/notes.md in its commit.
+Raised 2026-12-11.
+
+## [2026-12-11-15] [idea] Apply the round selector's entry-point rule to modules loaded by path
+
+Left undone by 336-round-selector-reach, carried forward when it landed: Rule (e) keeps every process-starting test on any change to a module loaded by path (`evidence.py`, `landing.py`, `closing.py`, …), since none defines `main()`: the factory's own rounds touch those most. The name graph does reach them from `factory.py`'s `main()`.
+See .sdlc/work/336-round-selector-reach/notes.md in its commit.
+Raised 2026-12-11.
+
+## [2026-12-11-16] [idea] Keep failed round gate attempts so the selector's misses can be measured
+
+Left undone by 336-round-selector-reach, carried forward when it landed: No round gate record in the window holds a `Verdict: FAIL`, though rounds did go red; if a fixed round's record keeps only its last attempt, R6's corpus can grow only from land gates.
+See .sdlc/work/336-round-selector-reach/notes.md in its commit.
+Raised 2026-12-11.
