@@ -30,6 +30,14 @@ pytestmark = [
     pytest.mark.portable,
 ]
 
+
+@pytest.fixture(autouse=True)
+def _editor_fails(monkeypatch) -> None:
+    """334: an editor that fails, so a rebase that lost its own `GIT_EDITOR=true` fails here
+    rather than taking the shell's."""
+    monkeypatch.setenv("GIT_EDITOR", "false")
+
+
 INBOX = """# Inbox
 
 > Every change request, one entry each.

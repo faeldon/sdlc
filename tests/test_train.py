@@ -46,6 +46,14 @@ factory = _load("factory_train", ROOT / "plugins" / "factory" / "scripts" / "fac
 # diff touching README.md, a path outside tests/, calls in (227).
 REVIEWED = [*factory.DEFAULTS["reviewers"], "docs"]
 
+
+@pytest.fixture(autouse=True)
+def _editor_fails(monkeypatch) -> None:
+    """334: an editor that fails, so a rebase that lost its own `GIT_EDITOR=true` fails here
+    rather than taking the shell's."""
+    monkeypatch.setenv("GIT_EDITOR", "false")
+
+
 INBOX = ".sdlc/work/inbox.md"
 REGISTER = "# Inbox\n\n> The register.\n\n## [2026-10-01-1] [idea] Keep drafts\n\nThe first.\n"
 

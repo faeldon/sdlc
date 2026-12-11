@@ -1111,6 +1111,104 @@ def test_each_git_call_keeps_its_overrides() -> None:
     assert not environ, f"these read os.environ beside a git call's overrides: {environ}"
 
 
+# 334: where each override is passed. A row is `(callee, the expression passed as its env)`:
+# `env=` on `subprocess.run` (when it calls `git_env()` with a value) or `_git_run`, the argument
+# `git_env()` gets, and the overrides argument of a wrapper in `GIT_PASSED_AT`.
+GIT_PASSED = {
+    ("sdlc.py", "_git_env"): [("git_env", "env"), ("run", "git_env(env)")],
+    ("sdlc.py", "_base_tree"): [("_git_env", "env")] * 2,
+    ("sdlc.py", "_go_on"): [("git_env", "over"), ("run", "git_env(over)")],
+    ("sdlc.py", "cmd_resolve"): [("_go_on", "env")] * 2,
+    ("sdlc.py", "_fetch_notes"): [
+        ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
+        ("run", "git_env({'GIT_TERMINAL_PROMPT': '0'})"),
+    ],
+    ("closing.py", "_push"): [
+        ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
+        ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
+    ],
+    ("updates.py", "latest_release"): [
+        ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
+        ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
+    ],
+    ("landing.py", "_git_run"): [("git_env", "env")] * 2 + [("run", "factory.git_env(env)")] * 2,
+    ("landing.py", "_rebase_settling"): [("_git_run", "env")] * 2,
+    ("landing.py", "_land_close_step"): [("_git_run", "{'GIT_EDITOR': 'true'}")],
+    ("landing.py", "cmd_resolve"): [("_git_run", "env")] + [("_rebase_settling", "env")] * 2,
+}
+# Each wrapper's overrides argument, by position (a keyword `env=` is read for any callee).
+GIT_PASSED_AT = {"_git_env": 1, "_go_on": 1, "_rebase_settling": 3}
+
+
+def _passed(fn: ast.FunctionDef) -> list[tuple[str, ast.expr]]:
+    """`GIT_PASSED`'s rows in `fn`, nested functions included, each with its expression."""
+    rows = []
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+        env = next((k.value for k in node.keywords if k.arg == "env"), None)
+        if name in GIT_PASSED_AT and len(node.args) > GIT_PASSED_AT[name]:
+            env = node.args[GIT_PASSED_AT[name]]
+        if name == "git_env" and node.args:
+            env = node.args[0]
+        if name == "run":
+            # Only a git call with overrides: `git_env(<something>)`, never a bare `git_env()`.
+            called = getattr(env, "func", None)
+            if (getattr(called, "id", None) or getattr(called, "attr", None)) != "git_env":
+                continue
+            if not (env.args or env.keywords):
+                continue
+        elif name not in {*GIT_PASSED_AT, "_git_run", "git_env"}:
+            continue
+        if env is not None:
+            rows.append((name, env))
+    return rows
+
+
+def test_each_override_is_passed_where_it_is_set() -> None:
+    """334: each value `GIT_OVERRIDES` sets reaches the git call, not only `git_env()`: every
+    call that passes overrides passes what `GIT_PASSED` says, so a call that passes nothing, `{}`
+    or another dict fails here. A name passed is either the function's parameter (a wrapper in
+    `GIT_FORWARDERS`), or a local bound once, to the dict `GIT_OVERRIDES` pins, and read only
+    where it is passed, so nothing empties or edits it between."""
+    paths = [
+        *sorted((ROOT / "scripts").glob("*.py")),
+        *sorted((ROOT / "scripts" / "trackers").glob("*.py")),
+        *sorted((ROOT / "plugins" / "factory" / "scripts").glob("*.py")),
+    ]
+    passed, loose = {}, []
+    for path in paths:
+        for fn in _tree(path).body:
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            key, rows = (path.name, fn.name), _passed(fn)
+            if not rows:
+                continue
+            passed[key] = sorted((name, ast.unparse(env)) for name, env in rows)
+            names = {env.id for _, env in rows if isinstance(env, ast.Name)}
+            params = {a.arg for a in [*fn.args.args, *fn.args.kwonlyargs]}
+            for var in names:
+                uses = [n for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == var]
+                stores = [n for n in uses if not isinstance(n.ctx, ast.Load)]
+                given = sum(1 for _, env in rows if isinstance(env, ast.Name) and env.id == var)
+                bound = [
+                    ast.unparse(n.value)
+                    for n in ast.walk(fn)
+                    if isinstance(n, ast.Assign)
+                    and [ast.unparse(t) for t in n.targets] == [var]
+                    and isinstance(n.value, ast.Dict)
+                ]
+                if var in params:
+                    ok = fn.name in GIT_FORWARDERS | {"_git_env"} and not stores
+                else:
+                    ok = len(stores) == 1 and bound and bound[0] in GIT_OVERRIDES.get(key, [])
+                if not ok or len(uses) - len(stores) != given:
+                    loose.append(f"{path.name} {fn.name}: {var}")
+    assert passed == {k: sorted(v) for k, v in GIT_PASSED.items()}, passed
+    assert not loose, f"these pass an override that isn't bound once and only passed: {loose}"
+
+
 def test_one_env_builder() -> None:
     """293 R8: `child_env()` is the one builder of a host command's or agent's environment:
     `factory.py` defines it, and neither it nor a bound module defines `share_env` or
