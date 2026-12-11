@@ -1,6 +1,9 @@
-"""The board's drawer, driven in a real browser: the keyboard behaviour `tests/test_board.py` can
-only read in the page's source. Playwright is a `dev`-group dependency of this repo alone; no plugin
-script declares or imports it. Without the library or its Chromium the test skips, saying which, so
+"""The board, driven in a real browser: what `tests/test_board.py` can only read in the page's
+source. The drawer's keyboard behaviour; a stop's, a stop early's and a card's problems, each
+folded (260, 283), a fold the person opened kept open across a poll; and the register's seeds
+view (287 R9). Each runs against `scripts/board.html` as `board.py` serves it (read against both
+by 339). Playwright is a `dev`-group dependency of this repo alone; no plugin script declares or
+imports it. Without the library or its Chromium the test skips, saying which, so
 `./check.sh` stays green on a machine that has neither (docs/CONTRIBUTING.md, *The gate*)."""
 
 from __future__ import annotations

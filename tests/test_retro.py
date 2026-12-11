@@ -2222,6 +2222,9 @@ def test_indicator_rows_round_trip_through_the_report() -> None:
 
 
 def test_the_architecture_block_stays_small_however_large_the_repo(tmp_path: Path) -> None:
+    """The architecture block reads only the last `ARCH_LOOKBACK` changes and stays under 8,000
+    characters of JSON over 200 files and one change more than that. It reads the block alone
+    (`_architecture()`), not the whole `retro()`, whose other sections it doesn't assert (339)."""
     root = _repo(tmp_path)
     for n in range(200):
         path = root / "src" / f"m{n:03d}.py"
@@ -2229,10 +2232,11 @@ def test_the_architecture_block_stays_small_however_large_the_repo(tmp_path: Pat
         path.write_text("x\n" * (n + 1), encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "many files")
-    for n in range(40):
+    for n in range(sdlc.retro.ARCH_LOOKBACK + 1):
         files = tuple(f"src/m{(n * 5 + k) % 200:03d}.py" for k in range(5))
         _close(root, f"{n + 1:03d}-change-{n}", files=files)
-    arch = _retro(root)["architecture"]
+    cfg = sdlc.load_config(root)[0]
+    arch = sdlc.retro._architecture(root, cfg, None, [], sdlc.retro._kind(cfg))
     assert arch["lookback"]["changes"] == sdlc.retro.ARCH_LOOKBACK
     assert len(json.dumps(arch)) < 8000
 

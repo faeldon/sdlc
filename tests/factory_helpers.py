@@ -111,7 +111,9 @@ def _review(root: Path, n: int, role: str, verdict: str, *changes: str) -> None:
         _recorded(folder / f"{role}.md")
 
 
-# What a builder report and a behaviour check end with: each command, its output's tail, its exit.
+# What a builder report and a behaviour check end with: each command it cites, on a `$ ` line.
+# The output and `exit:` after it are a reply's old form, never read (evidence.py, 244): the
+# verdict comes from the session's own record, which `_recorded()` writes.
 EVIDENCE = "\n## Evidence\n\n$ ./check.sh\n12 passed\nexit: 0\n"
 FULL = ["code", "security", "test", "behaviour"]
 
@@ -125,9 +127,10 @@ def _build_report(root: Path, n: int, *lines: str) -> None:
 
 
 def said_calls(text: str) -> list[dict]:
-    """The calls a reply's `## Evidence` says its session ran: each `$ ` line, with the `exit:`
-    typed after it before the next one (0 when none). What a test's stand-in session ran, given
-    to `agent` as its stream's calls or written as the reply's record (`_recorded()`)."""
+    """The calls a reply's `## Evidence` says its session ran: each `$ ` line, exiting 0 unless an
+    `exit:` line typed after it says otherwise. The code never reads that line (evidence.py, 244);
+    here it only lets a stand-in reply say what its session ran. What a test's stand-in session
+    ran, given to `agent` as its stream's calls or written as the reply's record (`_recorded()`)."""
     lines = text.splitlines()
     if "## Evidence" not in [line.strip() for line in lines]:
         return []
@@ -273,7 +276,8 @@ def _gate(root, capsys) -> tuple[int, dict]:
 
 
 def _fixed(root: Path, n: int = 1) -> None:
-    """What a fix does to the round's report and snapshot: added to, so the build is a new one."""
+    """What a fix does to the round's report: added to, so `build_hash()`, over the report and the
+    snapshot together, reads the build as a new one."""
     report = root / ".sdlc" / "work" / NAME / "build" / f"round-{n}.md"
     report.write_text(report.read_text(encoding="utf-8") + "\nFixed it.\n", encoding="utf-8")
 

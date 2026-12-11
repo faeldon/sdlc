@@ -1,11 +1,19 @@
-"""Where a change's number comes from, and where a closed change goes.
+"""Where a change's number comes from, where a closed change goes, and what close writes on its
+`Close` commit.
 
-With a GitHub remote, a change is numbered by the issue /sdlc:intent opens for it, and /sdlc:close
-fills that issue with its artifacts and reads it back before it removes the folder from main.
-Without one, the committed counter in `.sdlc/last-id` numbers it, and close mirrors to the host's
-command or not at all: the change's own commit on main is the copy either way.
+With `archive.target = "github"` (`ids_mode()`), a change is numbered by the issue /sdlc:intent
+opens for it, and /sdlc:close fills that issue with its artifacts, labels it `landed` for the
+push to close, and reads it back before it removes the folder from main. Otherwise the committed
+counter in `.sdlc/last-id` numbers it, and close mirrors to the host's command or not at all: the
+change's own commit on main is the copy either way.
+
+Beside the archive, close's other steps (`scripts/closing.py`): the handoff to the change's own
+script, drop, `sync`, intake and triage, and the trailers `measure` writes (`Sdlc-Base`, the lead
+time and its ready-wait split, `Sdlc-Runtime`, `Sdlc-Spec`), read through `factory_records.py`
+where a factory run left its rows.
+
 GitHub is a fake `gh` on PATH that keeps its issues in a JSON file, so these run offline and can
-make any step fail.
+make any step fail. Read against the code it loads by 339.
 """
 
 from __future__ import annotations
@@ -33,9 +41,6 @@ def _load():
 
 
 sdlc = _load()
-_spec = importlib.util.spec_from_file_location("sdlc_github", sdlc.TRACKER_DIR / "github.py")
-sdlc_github = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(sdlc_github)
 
 
 def _git(root: Path, *args: str, input: str | None = None) -> str:
@@ -916,16 +921,12 @@ def test_without_transcripts_close_records_what_history_gives(
 
 
 def test_a_change_already_mirrored_is_only_removed(tmp_path, gh, capsys) -> None:
-    """An earlier run filled and closed the issue, then its commit failed: here, to a hook."""
+    """An earlier run filled the issue and labelled it `landed`, then its commit failed: here, to a
+    hook. The rerun only removes the folder."""
     root = _repo(tmp_path)
     name = _shipped(root)
-    hook = Path(_git(root, "rev-parse", "--absolute-git-dir")) / "hooks" / "pre-commit"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    hook.chmod(0o755)
-    code, out = _close(root, capsys, "001")
-    assert code == 1 and out["skipped"][0] == "remove folder", out
-    assert _on_main(root, name) and _git(root, "status", "--porcelain") == ""
+    hook = _hooked(root, capsys, name)
+    assert _git(root, "status", "--porcelain") == ""
     calls = len(gh()["calls"])
     hook.unlink()
     code, out = _close(root, capsys, "001")
@@ -1393,6 +1394,8 @@ def _sync(root: Path, capsys, ident: str) -> tuple[int, dict]:
 
 
 def test_tier_zero_never_reaches_github(tmp_path, gh, monkeypatch) -> None:
+    """Tier 0 gets no folder: `new --tier` takes 1 or 2 alone, so a Tier 0 is refused before any
+    command runs, and nothing reaches the tracker."""
     root = _repo(tmp_path)
     monkeypatch.chdir(root)
     monkeypatch.setattr(sys, "argv", ["sdlc.py", "new", "typo", "--tier", "0"])
@@ -2443,8 +2446,8 @@ def test_new_writes_opened_under_github_numbering(tmp_path, gh) -> None:
 def test_close_times_a_factory_change_from_its_run_files(tmp_path, gh, capsys, monkeypatch):
     """162 R7, R8: first the earliest run, ready the last approver before the landing, the
     landing the earliest `since`; overlapping reviewers count once. The line comes after every
-    existing one but `Sdlc-Runtime` (170 R3), each staying as it was, and lands on the `Close`
-    commit."""
+    existing one but `Sdlc-Runtime` (170 R3) and a Tier 2's `Sdlc-Spec` (240), each staying as it
+    was, and lands on the `Close` commit."""
     monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
     root = _repo(tmp_path)
@@ -2740,8 +2743,8 @@ RAN = [
 
 
 def test_close_writes_the_runtime_line(tmp_path, gh, capsys, monkeypatch) -> None:
-    """170 R3: after every other line, from the transcripts and the plugin's version. A drop's,
-    `plugin=` alone: `test_a_drop_records_the_plugin_alone`."""
+    """170 R3: after every other line but a Tier 2's `Sdlc-Spec` (240), from the transcripts and
+    the plugin's version. A drop's, `plugin=` alone: `test_a_drop_records_the_plugin_alone`."""
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(sdlc, "plugin_version", lambda: "9.0.1")
@@ -2788,7 +2791,8 @@ def test_a_failed_runtime_read_never_stops_a_close(tmp_path, gh, capsys, monkeyp
 
 
 def test_close_reads_the_run_rows_the_factory_writes(tmp_path, monkeypatch) -> None:
-    """162 R9: closing's readers are pinned to rows `record_cost()` and `_record_land()` wrote."""
+    """162 R9: the readers close calls, `factory_records.timed_rows()` and `land_sinces()`, are
+    pinned to rows `record_cost()` and `_record_land()` wrote."""
     spec = importlib.util.spec_from_file_location(
         "factory_lead_pin", ROOT / "plugins" / "factory" / "scripts" / "factory.py"
     )

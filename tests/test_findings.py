@@ -386,8 +386,10 @@ def test_the_note_says_whether_the_skill_evals_ran(tmp_path, note, cases) -> Non
 def test_ship_refuses_a_diff_with_cases_whose_note_says_nothing_of_them(
     change, capsys, monkeypatch
 ) -> None:
-    """R10: in this plugin's repo, a diff that reaches a skill with cases never lands with them
-    silently unrun; anywhere else `_cases_report` is `available: false` and this never fires."""
+    """R10: where `_cases_report` finds cases (this plugin's own `evals/`, or a host's `[cases]`,
+    313), a diff that reaches a skill with cases never lands with them silently unrun; with
+    neither it is `available: false` and this never fires. A host's own suite, through its real
+    `[cases]`, is `test_host_cases.py`'s."""
     root, folder = change
     monkeypatch.setattr(sdlc, "_cases_report", lambda r, p: {"available": True, "scope": ["ship"]})
     _write(folder, FINDINGS)

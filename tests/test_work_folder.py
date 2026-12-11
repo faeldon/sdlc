@@ -1,6 +1,10 @@
-"""The change folder is `.sdlc/work/`, whatever an old repo still holds: the old `work/` is read
-only from history, for good. Every path the script builds, on disk and in git, comes from
-`work_rel()`."""
+"""The change folder is `.sdlc/work/`, whatever an old repo still holds: `work_rel()` is the
+constant `WORK`, and the old `work/` (`HISTORY_WORK`) is read only from history, for good, by
+`CHANGE_FOLDERS`, `next_entry_ids()` and `checkout_of()`. No string the core modules run (`CORE`:
+`sdlc.py` and the modules split out of it) names a literal `work/`.
+
+Read against `scripts/sdlc.py`, `scripts/metrics.py` and `plugins/factory/scripts/factory.py`
+by 339."""
 
 from __future__ import annotations
 
@@ -59,19 +63,13 @@ def test_a_new_repo_keeps_its_changes_under_sdlc(tmp_path: Path) -> None:
 
 
 def test_the_old_folder_is_never_the_change_folder(tmp_path: Path) -> None:
-    """On disk or only in history, an old `work/` is not where changes live: a repo that hasn't
-    moved it moves it by hand."""
+    """An old `work/` on disk is not where changes live: a repo that hasn't moved it moves it by
+    hand. `work_rel()` reads nothing of the repo, so a folder in history or in a worktree reaches
+    no more code than this one does."""
     root = _repo(tmp_path)
     _write(root, "work/001-reopen-drafts/intent.md")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "Ship 001-reopen-drafts")
     assert sdlc.work_rel(root) == ".sdlc/work"
-    _git(root, "rm", "-r", "-q", "work")
-    _git(root, "commit", "-q", "-m", "Close 001-reopen-drafts")
-    assert sdlc.work_rel(root) == ".sdlc/work"
-    tree = tmp_path / "tree"
-    _git(root, "worktree", "add", "-q", "-b", "002-keep-one-draft", str(tree))
-    assert sdlc.work_dir(tree) == tree / ".sdlc" / "work"
+    assert sdlc.work_dir(root) == root / ".sdlc" / "work"
 
 
 @pytest.mark.parametrize("command", [["move-work"], ["answers", "process"]])
@@ -153,14 +151,10 @@ def test_metrics_reads_a_change_s_own_files_under_either_folder(rel: str) -> Non
     assert metrics.artifact(absolute, "001-reopen-drafts") == "spec"
 
 
-@pytest.mark.parametrize("layout", ["new", "old", "both"])
-def test_the_factory_finds_the_folder_sdlc_finds(tmp_path: Path, layout: str) -> None:
-    root = _repo(tmp_path)
-    if layout in ("old", "both"):
-        _write(root, "work/inbox.md")
-    if layout in ("new", "both"):
-        _write(root, ".sdlc/work/inbox.md")
-    assert factory.work_rel(root) == sdlc.work_rel(root)
+def test_the_factory_finds_the_folder_sdlc_finds(tmp_path: Path) -> None:
+    """The factory's copy of `work_rel()`, kept since it never imports `sdlc.py`, says the same
+    folder. Both are constants, so no layout on disk changes either."""
+    assert factory.work_rel(tmp_path) == sdlc.work_rel(tmp_path) == ".sdlc/work"
 
 
 # R7. Register ids never repeat across the move.
@@ -193,7 +187,7 @@ TEXTS = sorted(
     }
 )
 # A line about the move names the old folder on purpose.
-MOVE = re.compile(r"old `?work/|`work/` to `\.sdlc/work/`|move-work|Move work|before 1\.4\.0")
+MOVE = re.compile(r"old `?work/|`work/` to `\.sdlc/work/`|Move work|before 1\.4\.0")
 
 
 @pytest.mark.parametrize("path", TEXTS, ids=lambda p: str(p.relative_to(ROOT)))

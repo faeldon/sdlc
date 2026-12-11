@@ -1,6 +1,9 @@
-"""CI on the base branch's tip, read through the tracker (`Tracker.ci()`, `base_ci()`): `status`
-names a red one under Problems, ship's question says it, and the reading is cached in the git
-common dir (`CI_CACHE`), so `status` reaches the network at most once in `CI_EVERY` per tip."""
+"""CI on the base branch's tip, read through the tracker (`Tracker.ci()`, and `base_ci()` in
+`scripts/ci_reading.py`, bound to `sdlc.py` as `sdlc.ci_reading`): `status` names a red one under
+Problems, ship's question says it, and the reading is cached in the git common dir (`CI_CACHE`),
+so `status` reaches the network at most once in `CI_EVERY` per tip. Ship's question and
+`preflight` read it within `CI_FRESH`; `preflight`'s part is `test_preflight.py`'s. Read against
+`ci_reading.py` and `trackers/github.py` by 339."""
 
 from __future__ import annotations
 

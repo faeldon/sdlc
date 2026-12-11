@@ -2035,19 +2035,21 @@ def test_a_register_only_move_is_told_from_any_other(tmp_path, monkeypatch) -> N
 
 @needs_uv
 def test_a_register_only_move_lands_with_no_new_gate(tmp_path, capsys) -> None:
-    """270 R2, R3: an idea filed before B's close and another before C's are followed by the
+    """270 R2, R3: an idea filed before A's close and another before B's are followed by the
     close's own rebase past: nothing re-stacks, the tip is gated once, B is reviewed once, and
-    under `[land] moves = 1` the train still lands all three, the two moves counted apart."""
+    under `[land] moves = 1` the train still lands both, the two moves counted apart. Two changes
+    take a move before each close, with B still to close after the first (339)."""
     root = _repo(tmp_path, check="true")
     (root / ".sdlc" / "factory.toml").write_text("[land]\nmoves = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "land.moves = 1")
-    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb", "cc")]
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
     names = [t.name for t in trees]
     _begin(root, capsys)
-    readings = drive_train(factory, root, capsys, until=lambda o: o.get("landed") == names[:1])
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "close")
+    assert readings[-1]["change"] == names[0], readings[-1]
     _file_an_idea(root, capsys, 1)
-    readings += drive_train(factory, root, capsys, until=lambda o: o.get("landed") == names[:2])
+    readings += drive_train(factory, root, capsys, until=lambda o: o.get("landed") == names[:1])
     _file_an_idea(root, capsys, 2)
     readings += drive_train(factory, root, capsys)
     last = readings[-1]
@@ -2056,7 +2058,7 @@ def test_a_register_only_move_lands_with_no_new_gate(tmp_path, capsys) -> None:
     ended = json.loads(_ran(capsys, factory.landing._run_end, root, last, []))
     assert (ended["moves"], ended["register_moves"]) == (0, 2), ended
     steps = [(r["next"], r.get("change")) for r in readings]
-    assert [c for step, c in steps if step == "gate"] == [names[2]], "one gate, at the tip"
+    assert [c for step, c in steps if step == "gate"] == [names[1]], "one gate, at the tip"
     assert [c for step, c in steps if step == "stack"].count(names[1]) == 1, "B stacked once"
     assert [c for step, c in steps if step == "review"].count(names[1]) == 1, "B reviewed once"
     own = _closes(root)
@@ -2066,15 +2068,13 @@ def test_a_register_only_move_lands_with_no_new_gate(tmp_path, capsys) -> None:
     assert f".sdlc/work/{names[1]}/reviews/land-2" not in landing.splitlines(), landing
     attempts = [a for name, sha in own.items() for a in _gate_attempts(root, sha, name)]
     assert [a["verdict"] for a in attempts] == ["PASS"], attempts
-    assert _first_parent(root)[:8] == [
-        f"Close {names[2]}",
-        _title(root, names[2]),
-        "File 2026-10-02-2",
+    assert _first_parent(root)[:6] == [
         f"Close {names[1]}",
         _title(root, names[1]),
-        "File 2026-10-02-1",
+        "File 2026-10-02-2",
         f"Close {names[0]}",
         _title(root, names[0]),
+        "File 2026-10-02-1",
     ]
     register = (root / INBOX).read_text(encoding="utf-8")
     assert "Late 1" in register and "Late 2" in register
@@ -2731,8 +2731,9 @@ def test_a_second_train_run_refuses_while_one_runs(tmp_path, capsys, monkeypatch
 def test_train_run_cancels_between_steps(tmp_path, capsys, monkeypatch) -> None:
     """147 R7: `--cancel` with no loop running refuses; a cancel asked while change two's review
     runs lets that step finish, then the loop exits `cancel`, removes the file and leaves the
-    train under way; a rerun lands the batch."""
-    root, trees = _three(tmp_path, check="true")
+    train under way; a rerun lands the batch. Two changes are enough for a step in flight and a
+    rerun (339)."""
+    root, trees = _three(tmp_path, check="true", n=2)
     code, out = _run(capsys, factory.landing.cmd_train, root, cancel=True)
     assert code == 1 and "no train --run is under way" in out["refusals"][0], out
     cancel = [sys.executable, str(SCRIPT), "train", "--cancel"]
@@ -2752,7 +2753,7 @@ def test_train_run_cancels_between_steps(tmp_path, capsys, monkeypatch) -> None:
     assert not [s for s in _first_parent(root) if s.startswith("Close ")]
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
-    assert len(out["landed"]) == 3
+    assert out["landed"] == [t.name for t in trees], out
 
 
 @needs_uv
@@ -3479,11 +3480,12 @@ def test_begin_records_each_changes_approved_checks(tmp_path, capsys) -> None:
 
 @needs_uv
 def test_unchanged_checks_run_as_stacked_without_a_stop(tmp_path, capsys, monkeypatch) -> None:
-    """185 R2: two changes with checks, stacked over a base that moved: each reading names
-    `accept` cleared `as approved`, and the loop runs it itself, to `done`; each landed commit's
-    `build/land-accept.md` holds a second attempt, on its stacked commit."""
+    """185 R2: a change with checks, stacked over a base that moved: each reading names `accept`
+    cleared `as approved`, and the loop runs it itself, to `done`; each landed commit's
+    `build/land-accept.md` holds a second attempt, on its stacked commit. One change is stacked,
+    and so accepted again, as each of a batch is (339)."""
     root = _repo(tmp_path, check="true")
-    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
+    trees = [_ready(root, "aa", {"aa.txt": "aa\n"})]
     for tree in trees:
         _checks(tree, ("Its file", f"test -f {tree.name.split('-', 1)[1]}.txt"))
     _move(root, 1)
@@ -4339,8 +4341,9 @@ def _tag_steps(monkeypatch) -> tuple[list[tuple[str, bool]], list[tuple[str, boo
 @needs_uv
 def test_each_landing_step_opens_one_memo_for_its_call(tmp_path, capsys, monkeypatch) -> None:
     """326 R3: `land`, `gate --land`, `land-verdicts` and `land --close` each emit with a memo
-    open and leave none once they return; a build round's `gate` opens none."""
-    root, trees = _three(tmp_path, check="true")
+    open and leave none once they return; a build round's `gate` opens none. A train of one takes
+    every one of those steps (339)."""
+    root, trees = _three(tmp_path, check="true", n=1)
     emitted, returned = _tag_steps(monkeypatch)
     code, out = _run(capsys, factory.cmd_gate, trees[0], "001")
     assert out.get("verdict") == "PASS", out
@@ -4406,14 +4409,15 @@ COMPARED = ("next", "change", "state", "verdict", "refusals")
 
 @needs_uv
 def test_the_step_memos_change_no_step(tmp_path, capsys, monkeypatch) -> None:
-    """326 R5: a train of three that stacks, gates, bisects and ejects, driven to `done` once with
+    """326 R5: a train that stacks, gates, bisects and ejects, driven to `done` once with
     `git_memo` stood out and once as shipped, in two scratch repos, prints the same readings and
-    the same `state`, `verdict` and `refusals` from every step."""
+    the same `state`, `verdict` and `refusals` from every step. Two changes take every one of
+    those steps: the tip is red, `aa` alone is green, and `bb` is ejected (339)."""
     real_emit, memo = factory.emit, factory.git_memo
     runs: dict[str, list] = {}
     for name, opened in (("off", contextlib.nullcontext), ("on", memo)):
         (tmp_path / name).mkdir()
-        root, _ = _three(tmp_path / name, check="test ! -f bb.txt")
+        root, _ = _three(tmp_path / name, check="test ! -f bb.txt", n=2)
         seen: list = []
 
         def emit(out: dict, code: int = 0, seen=seen, root=root) -> int:

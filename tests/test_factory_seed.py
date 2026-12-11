@@ -2,8 +2,11 @@
 a Tier 2's spec there, `start` asks the one question, and `open-seed`, after the yes, opens the
 change through `sdlc.py new` and writes what was shown.
 
-Each test builds a scratch host on `main` with a register, and runs the real `sdlc.py` through
-`factory._sdlc()`, as the skill does; agents are stand-ins for `_claude()`.
+It also covers a seed group (285), a held seed and its `After:` waits (291, 294), and `status`'s
+copies of `seed`'s refusals, pinned to its own (284, 306). A test that opens a seed builds a
+scratch host on `main` with a register, and runs the real `sdlc.py` through `factory._sdlc()`, as
+the skill does; a question's or a skill's wording is read alone. Agents are stand-ins for
+`_claude()`. Read against `factory.py` and `autopilot.py` by 339.
 """
 
 from __future__ import annotations

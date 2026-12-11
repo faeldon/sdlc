@@ -1,8 +1,12 @@
 """A run's depth, set by risk, the evidence a builder report and a behaviour check owe, the copies
-of `sdlc`'s rules the factory keeps, and the build gate's question.
+of `sdlc`'s rules the factory keeps (`cases_failures()` now in `landing.py`), the build gate's
+question and its preview (210), and the docs round (271).
 
-`factory.py` is loaded by path, once, in `factory_helpers.py`. Each test builds a scratch repo
-on a change branch with its folder, as `/sdlc:intent` leaves one, so nothing here runs an agent.
+`factory.py` is loaded by path, once, in `factory_helpers.py`, with `landing.py` and
+`run_state.py` reached through it. A test that needs a repo builds a scratch one on a change
+branch with its folder, as `/sdlc:intent` leaves one; the rest read a function or a prompt alone.
+No agent runs: an answer round's `agent` call gets a stand-in `_claude()`. Read against the code
+it loads by 339.
 """
 
 from __future__ import annotations
@@ -85,19 +89,24 @@ def test_the_sensitive_list_is_the_base_branch_s_not_the_change_s(tmp_path, caps
 
 
 def test_the_landing_code_is_reviewed_in_depth(tmp_path, capsys) -> None:
-    """153 R10: this repo's own `[review] sensitive` names `closing.py` and `landing.py`, so a
-    diff touching either runs full depth, while one elsewhere in `sdlc.py` or `factory.py` stays
-    light; and ship's `risk_paths()` names the same two modules and not the scripts."""
+    """153 R10: this repo's own `[review] sensitive` names `closing.py`, `landing.py` and
+    `autopilot.py`, so a diff touching any of them runs full depth, while one elsewhere in
+    `sdlc.py` or `factory.py` stays light; and ship's `risk_paths()` names the same modules and
+    not the scripts."""
     import tomllib
 
     listed = tomllib.loads((ROOT / ".sdlc" / "config.toml").read_text(encoding="utf-8"))
     sensitive = listed["review"]["sensitive"]
     config = "[review]\nsensitive = " + json.dumps(sensitive) + "\n"
-    closing, landing = "scripts/closing.py", "plugins/factory/scripts/landing.py"
+    modules = [
+        "scripts/closing.py",
+        "plugins/factory/scripts/landing.py",
+        "plugins/factory/scripts/autopilot.py",
+    ]
     scripts = ["scripts/sdlc.py", "plugins/factory/scripts/factory.py"]
-    for path in (closing, landing, *scripts):
+    for path in (*modules, *scripts):
         assert (ROOT / path).exists(), path
-    for n, path in enumerate((closing, landing)):
+    for n, path in enumerate(modules):
         root = _change(tmp_path / f"module-{n}", config=config)
         _touch(root, path)
         _build_report(root, 1)
@@ -109,8 +118,8 @@ def test_the_landing_code_is_reviewed_in_depth(tmp_path, capsys) -> None:
         _build_report(root, 1)
         out = _verdicts(root, capsys)
         assert out["depth"] == "light" and not out["sensitive"], (path, out)
-    risky = sdlc.risk_paths([closing, landing, *scripts], sensitive)
-    assert risky == [closing, landing], risky
+    risky = sdlc.risk_paths([*modules, *scripts], sensitive)
+    assert risky == modules, risky
 
 
 def _light_round(tmp_path: Path, tier: object, factory_toml: str | None = None) -> Path:

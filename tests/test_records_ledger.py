@@ -1,6 +1,9 @@
 """199: the records ledger, `sdlc-factory-records.jsonl` in the git common dir, where the script
-vouches for each gate, build and accept record it writes, so a record an agent wrote in the
-change's folder is never read as a verdict.
+vouches for each record it writes, so a record an agent wrote in the change's folder is never
+read as a verdict. These tests take the gate's record, the first; `RECORD_GLOBS` in `factory.py`
+names the rest (evidence, answered and directed rounds, parks, edits, `runs/unrecorded`), each
+tested where it is written. Its writers are pinned here to core's copies in `factory_records.py`
+and `sdlc.py`'s hand gate (read against them by 339).
 
 The landing's and the train's refusals are tested beside them, in `test_land.py` and
 `test_train.py`; the hand gate's in `test_hand_gate.py`.
