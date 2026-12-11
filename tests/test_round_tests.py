@@ -142,9 +142,10 @@ def _commit(repo: Path, files: dict[str, str]) -> None:
     _git(repo, "commit", "-q", "-m", "more")
 
 
-def test_a_caller_through_a_chain_is_found_to_a_fixed_point(repo) -> None:
-    """R11b: a caller reaching the changed function through a binding (`pkg.app.helper`) is a
-    caller, and a caller of that caller defined above it is found on a later pass."""
+def test_a_caller_through_a_chain_is_found_within_caller_depth(repo) -> None:
+    """R11b, bounded by 336's R2: a caller reaching the changed function through a binding
+    (`pkg.app.helper`) is a caller, and a caller of that caller defined above it is found within
+    `CALLER_DEPTH`."""
     outer = (
         "import pkg\n\n\ndef outermost():\n    return middle()\n\n\n"
         "def middle():\n    return pkg.app.helper()\n"
@@ -153,6 +154,64 @@ def test_a_caller_through_a_chain_is_found_to_a_fixed_point(repo) -> None:
     _commit(repo, {"scripts/outer.py": outer, "tests/test_outermost.py": test})
     _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
     assert "tests/test_outermost.py" in _picked(repo, "scripts/app.py")
+
+
+def _readers(prefix: str, of: str, count: int) -> str:
+    """`count` definitions, `<prefix>_0` onwards, each reading `of`."""
+    return "".join(f"\n\ndef {prefix}_{i}():\n    return {of}()\n" for i in range(count))
+
+
+def test_a_caller_past_caller_depth_is_not_followed(repo) -> None:
+    """R1: readers are followed `CALLER_DEPTH` hops from the changed definition, no further."""
+    hops = "".join(
+        f"\n\ndef hop{i}():\n    return {'helper' if i == 1 else f'hop{i - 1}'}()\n"
+        for i in range(1, rounds.CALLER_DEPTH + 2)
+    )
+    past = rounds.CALLER_DEPTH + 1
+    _commit(repo, {
+        "scripts/chain.py": hops,
+        "tests/test_within.py": f"def test_it():\n    assert hop{rounds.CALLER_DEPTH}\n",
+        "tests/test_past.py": f"def test_it():\n    assert hop{past}\n",
+    })  # fmt: skip
+    _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
+    picked = _picked(repo, "scripts/app.py")
+    assert "tests/test_within.py" in picked and "tests/test_past.py" not in picked
+
+
+def test_a_hub_reached_is_taken_but_not_followed(repo) -> None:
+    """R1: a reached definition read by more than `HUB_READERS` definitions is taken, and its
+    readers are not followed."""
+    hub = "\n\ndef hub():\n    return helper()\n" + _readers("past", "hub", rounds.HUB_READERS + 1)
+    _commit(repo, {
+        "scripts/hub.py": hub,
+        "tests/test_hub.py": "def test_it():\n    assert hub\n",
+        "tests/test_past_hub.py": "def test_it():\n    assert past_0\n",
+    })  # fmt: skip
+    _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
+    picked = _picked(repo, "scripts/app.py")
+    assert "tests/test_hub.py" in picked and "tests/test_past_hub.py" not in picked
+
+
+def test_a_definition_read_by_exactly_hub_readers_is_followed(repo) -> None:
+    """R1's boundary: a reached definition with exactly `HUB_READERS` readers is no hub, so its
+    readers are followed."""
+    busy = "\n\ndef busy():\n    return helper()\n" + _readers("near", "busy", rounds.HUB_READERS)
+    _commit(repo, {
+        "scripts/busy.py": busy,
+        "tests/test_near.py": "def test_it():\n    assert near_0\n",
+    })  # fmt: skip
+    _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
+    assert "tests/test_near.py" in _picked(repo, "scripts/app.py")
+
+
+def test_a_changed_hub_still_takes_its_direct_callers(repo) -> None:
+    """R1: a changed definition that is itself a hub still takes its direct readers."""
+    _commit(repo, {
+        "scripts/many.py": _readers("reader", "helper", rounds.HUB_READERS + 1),
+        "tests/test_reader.py": "def test_it():\n    assert reader_0\n",
+    })  # fmt: skip
+    _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
+    assert "tests/test_reader.py" in _picked(repo, "scripts/app.py")
 
 
 def test_a_command_run_through_main_is_found_by_its_name(repo) -> None:
@@ -166,6 +225,35 @@ def test_a_command_run_through_main_is_found_by_its_name(repo) -> None:
                    "tests/test_cli.py": 'def test_it():\n    main(["tidy"])\n'})  # fmt: skip
     _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
     assert "tests/test_cli.py" in _picked(repo, "scripts/app.py")
+
+
+CLI = (
+    "import app\n\n\ndef command(name):\n    return lambda f: f\n\n\n"
+    '@command("tidy")\ndef cli_tidy(args):\n    return app.helper()\n'
+)
+ARGV = {
+    # Each holds the command's name where an argv is built: it runs.
+    "tests/test_positional.py": 'def test_it(root):\n    run_script(root, "tidy")\n',
+    "tests/test_assigned.py": 'def test_it():\n    argv = ["tidy"]\n    go(argv)\n',
+    "tests/test_args_kw.py": 'def test_it():\n    go(args=["tidy"])\n',
+}
+NOT_ARGV = {
+    # Each holds the name quoted, but never in an argv: it doesn't run for it.
+    "tests/test_dict.py": 'def test_it():\n    go({"place": "tidy"})\n',
+    "tests/test_compare.py": 'def test_it(x):\n    return x == "tidy"\n',
+    "tests/test_assert.py": 'def test_it(y):\n    assert y == "tidy"\n',
+    "tests/test_for.py": 'def test_it():\n    for c in ("tidy",):\n        go(c)\n',
+}
+
+
+def test_a_quoted_command_counts_only_in_an_argv_position(repo) -> None:
+    """R3: a reached command's name picks a test only as a call's positional argument, an
+    element of a list or tuple passed to a call, or one assigned to a name."""
+    _commit(repo, {"scripts/cli.py": CLI, **ARGV, **NOT_ARGV})
+    _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
+    picked = set(_picked(repo, "scripts/app.py"))
+    assert set(ARGV) <= picked, set(ARGV) - picked
+    assert not set(NOT_ARGV) & picked, set(NOT_ARGV) & picked
 
 
 def test_a_test_reaching_a_change_through_its_helpers_runs(repo) -> None:
@@ -228,6 +316,66 @@ def test_a_test_that_runs_a_script_whole_follows_every_script(repo) -> None:
     assert "tests/test_whole.py" in picked and "tests/test_uv.py" in picked
     _write(repo, "docs/guide.md", "# Guide, again\n")
     assert "tests/test_whole.py" not in _picked(repo, "docs/guide.md")
+
+
+ENTRY = """\
+def command(name):
+    return lambda f: f
+
+
+def reached():
+    return 1
+
+
+def unreached():
+    return 2
+
+
+def deep():
+    return 4
+
+
+def deeper():
+    return deep()
+
+
+def deepest():
+    return deeper()
+
+
+@command("go")
+def cli_go(args):
+    return reached() + deepest()
+
+
+def main():
+    return 0
+"""
+
+
+def test_a_process_starting_test_waits_for_an_entry_point(repo) -> None:
+    """R4, bounded by D1: in a script with a top-level `main()` and no module-level change, the
+    tests that start a script run only when `main` or a `@command` definition is in the change's
+    bounded reach, within `CALLER_DEPTH`."""
+    _commit(repo, {"scripts/entry.py": ENTRY})
+    _git(repo, "branch", "-f", "main")
+    path = repo / "scripts" / "entry.py"
+    path.write_text(ENTRY.replace("return 2", "return 3"), encoding="utf-8", newline="\n")
+    assert "tests/test_whole.py" not in _picked(repo, "scripts/entry.py")
+    path.write_text(ENTRY.replace("return 4", "return 3"), encoding="utf-8", newline="\n")
+    assert rounds.CALLER_DEPTH < 3, "a command three hops up is past the reach"
+    assert "tests/test_whole.py" not in _picked(repo, "scripts/entry.py")
+    path.write_text(ENTRY.replace("return 1", "return 3"), encoding="utf-8", newline="\n")
+    assert "tests/test_whole.py" in _picked(repo, "scripts/entry.py")
+    path.write_text(ENTRY.replace("return 0", "return 3"), encoding="utf-8", newline="\n")
+    assert "tests/test_whole.py" in _picked(repo, "scripts/entry.py")
+    path.write_text("import os\n" + ENTRY, encoding="utf-8", newline="\n")
+    assert "tests/test_whole.py" in _picked(repo, "scripts/entry.py"), "a module-level change"
+    command = '@command("go")\ndef cli_go(args):\n    return reached() + deepest()\n'
+    gone = ENTRY.replace(command, "")
+    assert gone != ENTRY
+    path.write_text(gone, encoding="utf-8", newline="\n")
+    assert "tests/test_whole.py" in _picked(repo, "scripts/entry.py"), "a deleted command"
 
 
 RUNNERS = {
@@ -423,6 +571,79 @@ def test_main_prints_the_selection_one_a_line(repo, capsys, monkeypatch) -> None
     monkeypatch.setattr(rounds, "select", broken)
     monkeypatch.setenv("SDLC_CHANGED", "docs/guide.md")
     assert rounds.main() == 0 and capsys.readouterr().out == "tests/\n"
+
+
+# ---------------------------------------------------------------- this repo's selection (336)
+
+
+# The window's real failures: every round or land gate attempt with `Verdict: FAIL` in changes
+# 321–335 whose tail names a failing `tests/test_*.py`, one case a failing file, as
+# `(change, definitions, file)`. Drawn once by git reads of each `Close` commit's first parent
+# (`build/*.gate.md`, one attempt each), the definitions by `_touched()` on both sides of the
+# change's landed commit against its parent, kept only where they still exist (322's `_stayed`
+# is gone). Two attempts qualify, both at a land gate; 324's landed diff touched no script
+# definition.
+CORPUS = [
+    ("322", {"CITED_REFUSED", "CWD_RESET", "MEND_CAUSE_NAMES", "MEND_MARKERS",
+             "REFUSED_BEFORE_RUN", "_home_calls", "_refused", "_refused_why",
+             "evidence_problems"}, "tests/test_modules.py"),
+    ("322", {"CITED_REFUSED", "CWD_RESET", "MEND_CAUSE_NAMES", "MEND_MARKERS",
+             "REFUSED_BEFORE_RUN", "_home_calls", "_refused", "_refused_why",
+             "evidence_problems"}, "tests/test_windows.py"),
+    ("324", set(), "tests/test_modules.py"),
+]  # fmt: skip
+# The cases the narrowed selector misses, by `(change, file)`, each with its reason.
+KNOWN_MISSES: dict[tuple[str, str], str] = {}
+
+
+@pytest.mark.parametrize("case", CORPUS, ids=lambda c: f"{c[0]}-{Path(c[2]).stem}")
+def test_a_window_failure_is_picked(case) -> None:
+    """R6: each of the window's real gate failures is picked from its change's definitions, but
+    for a known miss, which is not. The landed diff stands in for the round's tree, which history
+    doesn't hold: it is a superset of any round's, so this errs toward picking."""
+    change, names, file = case
+    picked = file in rounds.select_names(ROOT, names)
+    assert picked != ((change, file) in KNOWN_MISSES), (change, file)
+
+
+def test_the_known_misses_are_bounded() -> None:
+    """R6: the corpus isn't empty, every known miss is one of its cases, and they are at most a
+    fifth of it."""
+    cases = {(change, file) for change, _, file in CORPUS}
+    assert CORPUS and set(KNOWN_MISSES) <= cases
+    assert len(KNOWN_MISSES) * 5 <= len(CORPUS)
+
+
+@pytest.mark.parametrize(
+    ("name", "cap"),
+    [("evidence_problems", 21), ("queue_order", 13), ("cmd_ready", 24), ("render_issue", 8),
+     ("folder_ignores", 61), ("_resolve_trunk", 38)],
+)  # fmt: skip
+def test_the_selection_on_this_repo_is_bounded(name, cap) -> None:
+    """R5, its caps D1's: one changed definition in a shared script picks at most its measured
+    count on this checkout, `ALWAYS` included (the intent's before: 42, 57, 24, 29, 63, 68). This
+    file names each one as this test's own data, so it picks itself, and isn't counted."""
+    picked = set(rounds.select_names(ROOT, {name})) - {"tests/test_round_tests.py"}
+    assert len(picked) <= cap, sorted(picked)
+
+
+def test_select_names_runs_no_process(monkeypatch) -> None:
+    """R8: picking for a set of names runs no process, git included."""
+
+    def refuse(*_, **__):
+        raise AssertionError("select_names ran a process")
+
+    monkeypatch.setattr(rounds.subprocess, "run", refuse)
+    assert rounds.select_names(ROOT, {"queue_order"})
+
+
+def test_the_docstring_states_the_bounded_rules() -> None:
+    """R9: the module docstring names the bounds and the narrowed rules; the bounds are ints of
+    at least 1."""
+    doc = rounds.__doc__
+    assert all(word in doc for word in ("CALLER_DEPTH", "HUB_READERS", "argv", "main()"))
+    for bound in (rounds.CALLER_DEPTH, rounds.HUB_READERS):
+        assert type(bound) is int and bound >= 1
 
 
 # ---------------------------------------------------------------- round-check.sh (R10)

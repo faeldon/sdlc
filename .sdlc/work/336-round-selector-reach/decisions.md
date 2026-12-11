@@ -1,0 +1,26 @@
+# Decisions
+
+- [x] D1 (builder round 1, blocking): R5's caps can't be met at depth 2 under R4 as worded (measured: 32, 25, 24, 24, 61, 48 against caps 21, 28, 12, 14, 31, 34). How should it go? Recommend running R4 on the bounded reach and setting R5's caps to the counts that gives. → decided: R4 on the bounded reach, R5 caps set to its counts (21, 13, 24, 8, 61, 38)
+  - OPTION: R4 on the bounded reach, R5 caps set to its counts (21, 13, 24, 8, 61, 38) — the biggest cut that keeps R1 and R3 as written; a change deep under a command runs the process-starting tests only at the landing
+  - OPTION: keep the spec's design, R5 caps set to the measured counts (32, 25, 24, 24, 61, 48) — no new risk; `cmd_ready`, `render_issue` and `folder_ignores` barely move, so the round median falls little
+  - OPTION: R4 on the bounded reach, quotes only from commands one hop away, and a hub's own readers not run (21, 13, 24, 8, 48, 6) — the most cut; changes R1 ("a hub is taken") and R3, so it needs a spec change
+  - OPTION: escalate back to the spec — no cap is wrong by accident, but the build waits for a new spec
+  - WHY: `cmd_ready` is a command, so no variant goes below 24 for it while rule (e) keeps its point; the caps were set before any measuring (spec-questions.md)
+- [x] D2 (builder round 1, default): The R5 test leaves `tests/test_round_tests.py` itself out of each count, since it names all six definitions as its data. Going ahead with that unless told otherwise. → settled by the approver: D1's caps (21, 13, 24, 8, 61, 38) are the counts in `notes.md`'s "R4 on the bounded reach" row, and `test_the_selection_on_this_repo_is_bounded` leaves out only its own file, which names all six definitions as test data, and says so in its docstring.
+  - OPTION: leave the file itself out — D1's caps stay exactly as set; the bound measures the selector against the rest of the suite
+  - OPTION: count it and raise four caps by one (cmd_ready 25, render_issue 9, folder_ignores 62, _resolve_trunk 39) — counts every pick; loosens D1's numbers
+  - WHY: the file picks itself only because R5's own data names each definition; D1's counts were measured before it did
+- [x] D3 (behaviour round 1, default): A real round that changes `evidence_problems` picks 32 test files, not the 20 in `notes.md`'s "after" column (R5 cap 21). It lives in `evidence.py`, which has no `main()`, so `select()` keeps the process-starting tests, while `select_names()` assumes every script has a `main()`. Recommend accepting it and reading the table with that in mind. → decided: the assumed default, confirmed
+  - OPTION: accept as built — it follows the spec's Design and R4; the table and R5's cap understate what a round runs for modules loaded by path
+  - OPTION: have `select_names()` find each name's script and apply the `main()` test — the bound would measure what a round really runs; the caps for `evidence_problems` and `cmd_ready` would need raising
+  - OPTION: apply R4's entry-point rule to modules loaded by path too — a bigger cut for factory rounds; changes R4, so it needs a spec change
+  - WHY: R4 keeps these tests for a script with no `main()`, and the Design says `select_names()` takes each script as having one; `notes.md` already lists the wider rule as a follow-up
+- [x] D4 (code round 1, default): D1's caps leave no headroom: `cmd_ready` 24, `render_issue` 8, `folder_ignores` 61 and `_resolve_trunk` 38 equal today's counts. A later change that adds one test file in those sets, such as one that starts a script, would fail `test_the_selection_on_this_repo_is_bounded`. Its round gate would not pick `tests/test_round_tests.py` unless it reached it some other way, so the failure would show at the landing. Keep the caps exact? Assuming yes. → settled by the approver: the caps are your D1 answer, and the spec's Boundaries say to ask before loosening an R5 bound, so keeping them exact is what is already approved.
+  - OPTION: keep D1's exact caps — any widening of the selection is noticed; an unrelated change can be ejected at the landing and has to raise a number
+  - OPTION: add a few files of headroom to each cap — fewer false reds; it loosens D1's numbers, and the spec says to ask first
+  - OPTION: assert each count as a share of the test files — grows with the suite; it changes R5's wording
+  - WHY: D1 is your answer and loosening a bound is "ask first", so the default leaves it as it is
+- [x] D5 (code round 1, default): R6's corpus cannot show a miss. All three cases fail in files that are in `ALWAYS`, so the test passes however narrow the selector is. Land with that, knowing the miss rate is still unmeasured? Assuming yes. → decided: the assumed default, confirmed
+  - OPTION: land as is — the landing's full check still catches every miss; R6 bounds nothing until a failure outside `ALWAYS` is added
+  - OPTION: wait for a corpus drawn from more history than 321–335 — might measure something; it changes R6's window and delays the saving
+  - WHY: the corpus matches what history holds (I redrew the failing attempts and got the same two), and `notes.md` already says this

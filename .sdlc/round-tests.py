@@ -15,22 +15,29 @@ reads what a test starts, and a start it can't read is left to the other rules.
 - A script is a `.py` under `SCRIPT_DIRS`. Its top-level definitions (functions, classes,
   constants) whose lines `git diff -U0 $SDLC_FORK` touches, on either side, are changed; a
   definition owns the comment lines directly above it, and a blank line counts nowhere. Each
-  test file whose text names a changed one, as a whole word, runs. Then every definition across
-  the scripts and the tests' own helpers that reads a changed one, as a module-level name or an
+  test file whose text names a changed one, as a whole word, runs. Then a definition across the
+  scripts and the tests' own helpers that reads a changed one, as a module-level name or an
   attribute in a chain rooted at one (`sdlc.<name>`, `sdlc.closing.<name>`, never a local that
-  shares its name), is a caller, to a fixed point, and each test file reading a caller the same
-  way, or asking for it as a fixture, runs. A caller registered as a command (`@command("<name>")`,
-  which `main()` dispatches to from argv) also runs each test file holding its name quoted.
+  shares its name), is a caller, and so is a reader of a caller, up to `CALLER_DEPTH` hops from
+  the changed definition; a caller read by more than `HUB_READERS` definitions (a hub, every
+  command reads it) is a caller, but its readers are not followed. Each test file reading a
+  caller the same way, or asking for it as a fixture, runs. A caller registered as a command
+  (`@command("<name>")`, which `main()` dispatches to from argv) also runs each test file holding
+  its name as a string where an argv is built (`argv_strings()`: a call's positional argument,
+  an element of a list or tuple passed to a call or assigned to a name).
 - A changed line outside every definition, a script that won't parse, or one git doesn't track,
   runs the tests naming the script's file name or its stem.
-- A changed `tests/test_*.py` runs; a test whose code starts a script as a process runs on any
-  script change (`starts_script()`): it imports `uv_run`, or a `subprocess` call in it, or in a
-  function of the tests' own helpers it reads, has an argv naming `--script` or a script's path,
-  through the values its scope, the module or the helpers assign a name, or a loaded module's own
-  path (`<module>.__file__`, or a name a script assigns its own file, `FACTORY_SCRIPT`). A test
-  that won't parse counts; a docstring, a comment or an asserted string never does. An argv it
-  can't read (a parameter, an unknown call's result, an alias of `subprocess.run`) starts nothing
-  here; the name graph still reaches what the test calls.
+- A changed `tests/test_*.py` runs. A test whose code starts a script as a process runs on a
+  script change when `main()` or a command is in a changed definition's bounded reach (within
+  `CALLER_DEPTH`), or when it can't tell: a changed script with a module-level change, a
+  deleted definition, no top-level `main()`, or that won't parse (`starts_script()`): it
+  imports `uv_run`, or a `subprocess` call in it, or in a function of the tests' own helpers it
+  reads, has an argv naming `--script` or a script's path, through the values its scope, the
+  module or the helpers assign a name, or a loaded module's own path (`<module>.__file__`, or a
+  name a script assigns its own file, `FACTORY_SCRIPT`). A test that won't parse counts; a
+  docstring, a comment or an asserted string never does. An argv it can't read (a parameter, an
+  unknown call's result, an alias of `subprocess.run`) starts nothing here; the name graph still
+  reaches what the test calls.
 - Any other path (a skill, an agent, a doc) runs the tests naming the path, its file name, or a
   parent folder's name.
 - `ALWAYS` runs every time.
@@ -59,6 +66,11 @@ ALWAYS = [
     "tests/test_windows.py",
     "tests/test_suite_shape.py",
 ]
+# How far a changed definition's readers are followed, in hops from it; and the fan-in past which
+# a reached definition (read by nearly every command: the config, the trunk) is a hub, taken but
+# never followed.
+CALLER_DEPTH = 2
+HUB_READERS = 10
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
 WORD_RE = re.compile(r"\w+")
 STARTERS = {"run", "Popen", "check_output", "check_call", "call"}
@@ -244,13 +256,35 @@ def commands(root: Path) -> dict[str, str]:
     return found
 
 
-def callers(root: Path, names: set[str]) -> set[str]:
-    """`names` and every definition across the scripts and the tests' helpers that reads one of
-    them (`references()`), to a fixed point."""
+def reach(root: Path, names: set[str]) -> set[str]:
+    """`names`' bounded reach (`_bounded()`), read from the scripts and the tests' helpers."""
     defs = []
     for path in _graph_files(root):
         defs += references(path.read_text(encoding="utf-8", errors="replace"))
-    return _reach(defs, names)
+    return _bounded(defs, names)
+
+
+def _bounded(
+    defs: list[tuple[set[str], set[str]]],
+    names: set[str],
+    depth: int = CALLER_DEPTH,
+    hub: int = HUB_READERS,
+) -> set[str]:
+    """`names` and the definitions in `defs` reading one of them, followed `depth` hops: every
+    direct reader is taken, and a reader read by more than `hub` definitions is taken but its
+    own readers are not followed."""
+    readers: dict[str, set[str]] = {}
+    fan_in: dict[str, int] = {}
+    for own, refs in defs:
+        for ref in refs:
+            readers.setdefault(ref, set()).update(own)
+            fan_in[ref] = fan_in.get(ref, 0) + 1
+    found, frontier = set(names), set(names)
+    for _ in range(depth):
+        step = {r for name in frontier for r in readers.get(name, ())} - found
+        found |= step
+        frontier = {name for name in step if fan_in.get(name, 0) <= hub}
+    return found
 
 
 def _reach(defs: list[tuple[set[str], set[str]]], names: set[str]) -> set[str]:
@@ -454,36 +488,84 @@ def _names(text: str, needle: str) -> bool:
     return re.search(rf"(?<![\w-]){re.escape(needle)}(?![\w-])", text) is not None
 
 
+def argv_strings(text: str) -> set[str]:
+    """The string constants a test file holds where an argv is built: a call's positional
+    argument, an element of a list or tuple passed to a call (positionally or as `args=`), or
+    one assigned to a name; every word of it when it won't parse."""
+    tree = _parse(text)
+    if tree is None:
+        return set(WORD_RE.findall(text))
+    held: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            held += node.args
+            held += [k.value for k in node.keywords if k.arg == "args"]
+        elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            if isinstance(node.value, ast.List | ast.Tuple):
+                held += node.value.elts
+    out = set()
+    for value in held:
+        elts = value.elts if isinstance(value, ast.List | ast.Tuple) else [value]
+        out |= {e.value for e in elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+    return out
+
+
+def _tests(root: Path) -> dict[str, str]:
+    return {f"tests/{p.name}": p.read_text(encoding="utf-8", errors="replace")
+            for p in sorted((root / "tests").glob("test_*.py"))}  # fmt: skip
+
+
+def select_names(root: Path, names: set[str], starters: bool = False) -> list[str]:
+    """The test files to run for the script definitions `names` changed alone, with no git call:
+    `ALWAYS`, the tests naming one, those reading their bounded reach in code (`reach()`) or a
+    reached command's name in an argv, and the tests that start a script, when `starters` (a
+    changed script with a module-level change, or no `main()`) or the bounded reach holds `main`
+    or a command."""
+    tests = _tests(root)
+    picked = {p for p in ALWAYS if p in tests}
+    bounded = reach(root, names) if names else set()
+    found = commands(root)
+    if starters or bounded & ({"main"} | set(found)):
+        helpers = runners(root)
+        picked |= {t for t, text in tests.items() if starts_script(text, helpers)}
+    if names:
+        run = {c for d, c in found.items() if d in bounded}
+        picked |= {
+            t for t, text in tests.items()
+            if set(WORD_RE.findall(text)) & names or code_names(text) & bounded
+            or run & argv_strings(text)
+        }  # fmt: skip
+    return sorted(picked)
+
+
+def _entry_known(file: Path, changed: set[str]) -> bool:
+    """Whether the graph can tell what reaches a script's changed definitions: it defines a
+    top-level `main()` and still defines each of `changed` (a deleted one, a `@command` among
+    them, is read by nothing). False when it is gone or won't parse."""
+    text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
+    found = spans(text)
+    defined = set().union(*(names for _, _, names in found)) if found else set()
+    return "main" in defined and changed <= defined
+
+
 def select(root: Path, changed: list[str], fork: str) -> list[str]:
     """The test files to run for `changed` against `fork`, or `[WHOLE]`."""
     kinds = {p: kind(p) for p in changed}
     if "widen" in kinds.values():
         return [WHOLE]
-    tests = {f"tests/{p.name}": p.read_text(encoding="utf-8", errors="replace")
-             for p in sorted((root / "tests").glob("test_*.py"))}  # fmt: skip
-    picked = {p for p in ALWAYS if p in tests}
-    picked |= {p for p, k in kinds.items() if k == "test" and p in tests}
+    tests = _tests(root)
+    picked = {p for p, k in kinds.items() if k == "test" and p in tests}
     names: set[str] = set()
-    scripts = [p for p, k in kinds.items() if k == "script"]
-    for path in scripts:
+    starters = False
+    for path in (p for p, k in kinds.items() if k == "script"):
         found, loose = changed_names(root, path, fork)
         names |= found
+        starters = starters or loose or not _entry_known(root / path, found)
         if loose:
             stem = PurePosixPath(path)
             picked |= {t for t, text in tests.items()
                        if stem.name in text or _names(text, stem.stem)}  # fmt: skip
-    if scripts:
-        helpers = runners(root)
-        picked |= {t for t, text in tests.items() if starts_script(text, helpers)}
-    if names:
-        everything = callers(root, names)
-        run = {c for d, c in commands(root).items() if d in everything}
-        quoted = {f'"{c}"' for c in run} | {f"'{c}'" for c in run}
-        picked |= {
-            t for t, text in tests.items()
-            if set(WORD_RE.findall(text)) & names or code_names(text) & everything
-            or any(q in text for q in quoted)
-        }  # fmt: skip
+    picked |= set(select_names(root, names, starters=starters))
     for path in (p for p, k in kinds.items() if k == "text"):
         pure = PurePosixPath(path)
         needles = [path, pure.name, *(part for part in pure.parent.parts if part != ".")]
