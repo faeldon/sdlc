@@ -2491,11 +2491,11 @@ def test_a_factory_change_with_no_landing_row_lands_at_its_tip(tmp_path, gh, mon
 
 # 308: what the change waited on from ready (11:40) to its landing (12:00): its checks 11:40 to
 # 11:45, the person asked from 11:50 to 11:52, a train from 11:51 to 11:55 (its first minute the
-# person's), and 4 minutes in a gate slot.
+# person's), 4 minutes in a gate slot and, 343, the hand gate's minute running.
 READY_WAITS = (
     '{"cause": "checks", "since": "2026-10-01T11:40:00Z", "until": "2026-10-01T11:45:00Z"}\n'
 )
-HAND_GATE = "# Gate\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\nWaited: 240\n"
+HAND_GATE = "# Gate\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\nSeconds: 60\nWaited: 240\n"
 TRAINS = (
     '{"began": "2026-10-01T11:51:00Z"}\n'
     '{"began": "2026-10-01T11:51:00Z", "ended": "2026-10-01T11:55:00Z"}\n'
@@ -2517,8 +2517,9 @@ def _split_shipped(root: Path, monkeypatch) -> tuple[str, str, str]:
 
 
 def test_close_splits_a_factory_changes_ready_wait(tmp_path, gh, monkeypatch) -> None:
-    """308 R3: a factory change with a ready mark and events gets the five `wait_*` fields, each
-    cause from its record, adding up to `ready_wait`; every other field as it was."""
+    """308 R3, 343 R7: a factory change with a ready mark and events gets the six `wait_*`
+    fields, each cause from its record, adding up to `ready_wait`; the hand gate's minute running
+    is `wait_gate`, out of what was the rest; every other field as it was."""
     monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
     root = _repo(tmp_path)
@@ -2527,11 +2528,14 @@ def test_close_splits_a_factory_changes_ready_wait(tmp_path, gh, monkeypatch) ->
     assert missing is None
     lead = _lead([line])
     assert {k: v for k, v in lead.items() if k.startswith("wait_")} == {
-        "wait_checks": 5, "wait_asked": 2, "wait_train": 3, "wait_slot": 4, "wait_rest": 6,
+        "wait_checks": 5, "wait_asked": 2, "wait_train": 3, "wait_gate": 1, "wait_slot": 4,
+        "wait_rest": 5,
     }  # fmt: skip
     assert {k: v for k, v in lead.items() if not k.startswith("wait_")} == {
         "lead": 240, "queued": 60, "agents": 85, "idle": 15, "ready_wait": 20, "landing": 60,
         "source": "runs",
+        # 343 R4: no answered run, round gate or dialog inside idle, so it is all the rest.
+        "idle_decide": 0, "idle_asked": 0, "idle_gate": 0, "idle_slot": 0, "idle_rest": 15,
     }  # fmt: skip
 
 
@@ -2546,6 +2550,128 @@ def test_no_split_without_events_or_by_hand(tmp_path, gh, monkeypatch) -> None:
     assert "wait_" not in line and _lead([line])["ready_wait"] == 20
     line, _ = sdlc.closing._lead_line(root, name, folder, text, False, [ASKED])
     assert "wait_" not in line and "ready_wait=" in line
+
+
+def _tasked(role: str, task: str, rnd, started: str | None, ended: str | None) -> str:
+    row = json.loads(_row(role, started, ended))
+    return json.dumps({**row, "task": task, "round": rnd}) + "\n"
+
+
+# 343: COSTS's run with its tasks: round 1's approver escalates, the builder's `decided` run
+# starts at 11:10, so 11:05 to 11:10 waits on the decision; idle is 10:20 to 10:30 and that.
+IDLE_COSTS = "".join(
+    [
+        _tasked("builder", "build", 1, "10:00", "10:20"),
+        _tasked("code", "review", 1, "10:30", "10:50"),
+        _tasked("test", "review", 1, "10:40", "11:00"),
+        _tasked("approver", "approve", 1, "11:00", "11:05"),
+        _tasked("builder", "decided", 1, "11:10", "11:20"),
+        _tasked("code", "review", 2, "11:20", "11:30"),
+        _tasked("approver", "approve", 2, "11:30", "11:40"),
+        _tasked("code", "review", None, "12:10", "12:20"),
+        _tasked("approver", "approve", None, "12:30", "12:35"),
+        _tasked("builder", "build", 1, None, None),
+    ]
+)
+# Round 1's gate ran 2 minutes after a minute's slot wait; round 3's ran after ready.
+ROUND_GATES = {
+    "build/round-1.gate.md": "# Gate\n\n## Attempt 1\n\nVerdict: PASS\nSeconds: 120\nWaited: 60\n",
+    "build/round-3.gate.md": "# Gate\n\n## Attempt 1\n\nVerdict: PASS\nSeconds: 600\nWaited: 600\n",
+}
+# The person asked from 10:22 to 10:25, inside idle.
+IDLE_ASKED = {"ts": datetime(2026, 10, 1, 10, 25, tzinfo=UTC), "kind": "answer", "reply": "yes",
+              "waited": 180.0}  # fmt: skip
+
+
+def _idle_shipped(
+    root: Path, monkeypatch, opened: str = "2026-10-01T09:00Z"
+) -> tuple[str, str, str]:
+    """A factory change with every record its idle split reads, opened at `opened`."""
+    files = {**FACTORY_FILES, "runs/costs.jsonl": IDLE_COSTS, "runs/land-times.jsonl": LAND_TIMES,
+             **ROUND_GATES}  # fmt: skip
+    name = _lead_shipped(root, monkeypatch, opened, files)
+    folder = f".sdlc/work/{name}"
+    return name, folder, _git(root, "show", f"{name}:{folder}/intent.md")
+
+
+def _idle_fields(lead: dict) -> dict:
+    return {k: v for k, v in lead.items() if k.startswith("idle_")}
+
+
+def test_close_splits_a_factory_changes_idle(tmp_path, gh, monkeypatch) -> None:
+    """343 R4: the five `idle_*` fields, each from its record: the decision 11:05 to 11:10, the
+    person asked 10:22 to 10:25, round 1's gate and slot (never round 3's, after ready), the rest
+    what is left; they add up to `idle`, and every other field is as it was. Opened at 10:25,
+    after the first run, the clock starts there, as `lead_time()`'s does: the dialog before it is
+    no idle time, and idle is 10:25 to 10:30 and the decision's 5 minutes."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    name, folder, text = _idle_shipped(root, monkeypatch)
+    line, missing = sdlc.closing._lead_line(root, name, folder, text, True, [IDLE_ASKED, ASKED])
+    assert missing is None
+    lead = _lead([line])
+    assert _idle_fields(lead) == {
+        "idle_decide": 5, "idle_asked": 3, "idle_gate": 2, "idle_slot": 1, "idle_rest": 4,
+    }  # fmt: skip
+    assert sum(_idle_fields(lead).values()) == lead["idle"]
+    assert {k: v for k, v in lead.items() if not k.startswith("idle_")} == {
+        "lead": 240, "queued": 60, "agents": 85, "idle": 15, "ready_wait": 20, "landing": 60,
+        "wait_checks": 0, "wait_asked": 2, "wait_train": 0, "wait_gate": 0, "wait_slot": 0,
+        "wait_rest": 18, "source": "runs",
+    }  # fmt: skip
+    assert line.index("idle=") < line.index("idle_decide=") < line.index("ready_wait=")
+
+    (tmp_path / "late").mkdir()
+    late = _repo(tmp_path / "late")
+    name, folder, text = _idle_shipped(late, monkeypatch, "2026-10-01T10:25Z")
+    line, missing = sdlc.closing._lead_line(late, name, folder, text, True, [IDLE_ASKED])
+    assert missing is None
+    lead = _lead([line])
+    assert lead["idle"] == 10 and _idle_fields(lead) == {
+        "idle_decide": 5, "idle_asked": 0, "idle_gate": 2, "idle_slot": 1, "idle_rest": 2,
+    }, line  # fmt: skip
+
+
+def test_no_idle_split_without_run_times_events_or_by_hand(tmp_path, gh, monkeypatch) -> None:
+    """343 R5: a change built by hand, a factory change with no events, and one whose marks come
+    from transcripts or git write no `idle_*` field; the rest of the line is as before."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    name, folder, text = _idle_shipped(root, monkeypatch)
+    line, _ = sdlc.closing._lead_line(root, name, folder, text, True, [])
+    assert "idle_" not in line and _lead([line])["idle"] == 15
+    line, _ = sdlc.closing._lead_line(root, name, folder, text, False, [IDLE_ASKED])
+    assert "idle_" not in line and "ready_wait=" in line
+    marks = sdlc.closing._lead_marks(root, name, folder, True, [])
+    for source in ("transcripts", "git"):
+        monkeypatch.setattr(sdlc.closing, "_lead_marks", lambda *_, s=source: (*marks[:4], s))
+        line, missing = sdlc.closing._lead_line(root, name, folder, text, True, [IDLE_ASKED])
+        assert missing is None and "idle_" not in line and f"source={source}" in line, line
+        assert _lead([line])["idle"] == 15 and "wait_rest=" in line
+
+
+def test_a_failed_idle_split_keeps_the_lead_line(tmp_path, gh, monkeypatch) -> None:
+    """343 R6: a raising reader drops only the `idle_*` fields: the line is as it would be without
+    them, the coverage word is `idle_split=failed`, the error is kept, and close measures on."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    name, folder, text = _idle_shipped(root, monkeypatch)
+    events = [IDLE_ASKED, ASKED]
+    good, _ = sdlc.closing._lead_line(root, name, folder, text, True, events)
+
+    def boom(*_):
+        raise RuntimeError("no records")
+
+    monkeypatch.setattr(sdlc.factory_records, "idle_waits", boom)
+    errors: list[str] = []
+    line, missing = sdlc.closing._lead_line(root, name, folder, text, True, events, errors)
+    assert missing == "idle_split=failed" and errors == ["lead: RuntimeError: no records"]
+    assert line == " ".join(w for w in good.split(" ") if not w.startswith("idle_")), line
+    line, missing = sdlc.closing._lead_line(root, name, folder, text, True, events)
+    assert missing == "idle_split=failed" and line.startswith("Sdlc-Lead:")
 
 
 def test_a_hand_built_change_without_transcripts_records_lead_and_its_wait(
@@ -2596,7 +2722,8 @@ def test_a_factory_change_from_before_the_times_reads_its_sessions(tmp_path, gh,
     }  # fmt: skip
     # 308 R3: with events and a ready mark, the wait is split too, all of it the rest here.
     assert {k: v for k, v in lead.items() if k.startswith("wait_")} == {
-        "wait_checks": 0, "wait_asked": 0, "wait_train": 0, "wait_slot": 0, "wait_rest": 165,
+        "wait_checks": 0, "wait_asked": 0, "wait_train": 0, "wait_gate": 0, "wait_slot": 0,
+        "wait_rest": 165,
     }  # fmt: skip
 
 

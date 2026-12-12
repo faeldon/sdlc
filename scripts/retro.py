@@ -1595,9 +1595,20 @@ LEAD_NAMES = {
 }  # fmt: skip
 
 
-# What a ready change waited on (`metrics.READY_CAUSES`, 308), as the report names each.
+# What a ready change waited on (`metrics.READY_CAUSES`, 308, 343), as the report names each.
 READY_NAMES = {
     "checks": "its checks", "asked": "the person asked", "train": "a train",
+    "gate": "the gate running", "slot": "a gate slot", "rest": "the rest",
+}  # fmt: skip
+
+# The fields that make a line's `ready_wait` split (308's five): `wait_gate` (343) came later, so
+# a line without it is still split, and `gate`'s share is taken over the lines that carry it.
+READY_SPLIT = ("checks", "asked", "train", "slot", "rest")
+
+# What a factory change's idle time went on (`metrics.IDLE_CAUSES`, 343), as the report names
+# each: a decision, never "the person", since under autopilot the answer is autopilot's.
+IDLE_NAMES = {
+    "decide": "a decision", "asked": "the person asked", "gate": "the gate running",
     "slot": "a gate slot", "rest": "the rest",
 }  # fmt: skip
 
@@ -1607,14 +1618,29 @@ def _p85(ordered: list):
     return ordered[math.ceil(0.85 * len(ordered)) - 1] if ordered else None
 
 
+def _cause_shares(lines: list[dict], part: str, prefix: str, causes) -> dict:
+    """Each of `causes`' share of `part` over the `lines` that carry its `<prefix><cause>` field,
+    against those lines' `part` sum, with how many they are; a cause no line carries, or whose
+    lines sum no `part`, is left out, never 0."""
+    out = {}
+    for c in causes:
+        had = [lead for lead in lines if isinstance(lead.get(f"{prefix}{c}"), int)]
+        total = sum(lead[part] for lead in had)
+        if total:
+            share = round(sum(lead[f"{prefix}{c}"] for lead in had) / total, 2)
+            out[c] = {"share": share, "changes": len(had)}
+    return out
+
+
 def lead_view(changes: list[dict]) -> dict:
     """Lead time from each change's `Sdlc-Lead`: per tier and way of building (`Sdlc-Mode`)
     the count, median and nearest-rank 85th percentile of `lead`, and the same per way over every
     tier (`ways`, each of WAYS, n 0 and null with none); each part's share, its sum
     over the changes that recorded it against their leads' sum, with how many those are;
     `ready_causes`, each of `metrics.READY_CAUSES`' share of `ready_wait` over the changes whose
-    line carries all five `wait_*` fields (308), {} with none; and how many changes have the line
-    and how many don't, which move no figure."""
+    line carries 308's five `wait_*` fields (`READY_SPLIT`), `gate`'s over those of them that
+    also carry `wait_gate` (343), left out with none, each with its own count, {} with none; and
+    how many changes have the line and how many don't, which move no figure."""
     led = []
     for c in changes:
         lead = (c.get("metrics") or {}).get("lead")
@@ -1642,21 +1668,26 @@ def lead_view(changes: list[dict]) -> dict:
         if had and total:
             share = round(sum(lead[part] for lead in had) / total, 2)
             shares[part] = {"share": share, "changes": len(had)}
-    # 308 R5: `ready_wait` by cause, over the changes whose line carries all five fields.
-    keys = [f"wait_{c}" for c in sdlc.metrics.READY_CAUSES]
+    # 308 R5, 343 R9: `ready_wait` by cause, over the changes whose line is split, a cause added
+    # later over the split lines that carry it.
     split = [lead for _, lead in led
              if isinstance(lead.get("ready_wait"), int)
-             and all(isinstance(lead.get(k), int) for k in keys)]  # fmt: skip
-    waited = sum(lead["ready_wait"] for lead in split)
-    causes = {
-        c: {"share": round(sum(lead[f"wait_{c}"] for lead in split) / waited, 2),
-            "changes": len(split)}
-        for c in sdlc.metrics.READY_CAUSES
-    } if waited else {}  # fmt: skip
+             and all(isinstance(lead.get(f"wait_{c}"), int) for c in READY_SPLIT)]  # fmt: skip
+    causes = (
+        _cause_shares(split, "ready_wait", "wait_", sdlc.metrics.READY_CAUSES)
+        if sum(lead["ready_wait"] for lead in split)
+        else {}
+    )
+    # 343 R9: `idle` by cause, over the changes whose line carries all five `idle_*` fields.
+    idled = [lead for _, lead in led
+             if isinstance(lead.get("idle"), int)
+             and all(isinstance(lead.get(f"idle_{c}"), int)
+                     for c in sdlc.metrics.IDLE_CAUSES)]  # fmt: skip
+    idle_causes = _cause_shares(idled, "idle", "idle_", sdlc.metrics.IDLE_CAUSES)
     measured = {id(c) for c, _ in led}
     return {
         "measured": len(led), "unmeasured": len(changes) - len(led), "groups": rows,
-        "ways": ways, "shares": shares, "ready_causes": causes,
+        "ways": ways, "shares": shares, "ready_causes": causes, "idle_causes": idle_causes,
         **_coverage(changes, lambda c: id(c) in measured, _lead_why),
     }  # fmt: skip
 
@@ -1672,11 +1703,20 @@ def _lead_text(lead: dict) -> str:
         for k, v in lead["shares"].items()
     ]
     text = f"\n\nLead time's shares: {', '.join(said)}." if said else ""
-    causes = lead.get("ready_causes") or {}
-    if causes:
-        n = next(iter(causes.values()))["changes"]
-        by = ", ".join(f"{READY_NAMES[k]} {round(v['share'] * 100)}%" for k, v in causes.items())
-        text += f" Ready and waiting by cause (of {n}): {by}."
+    for title, key, names in (
+        ("Ready and waiting by cause", "ready_causes", READY_NAMES),
+        ("Idle by cause", "idle_causes", IDLE_NAMES),
+    ):
+        causes = lead.get(key) or {}
+        if causes:
+            # The count most causes share heads the sentence; a cause counted over fewer says so.
+            n = Counter(v["changes"] for v in causes.values()).most_common(1)[0][0]
+            by = ", ".join(
+                f"{names[k]} {round(v['share'] * 100)}%"
+                + (f" (of {v['changes']})" if v["changes"] != n else "")
+                for k, v in causes.items()
+            )
+            text += f" {title} (of {n}): {by}."
     n = lead["unmeasured"]
     if n:
         text += f" {n} change{' has' if n == 1 else 's have'} no lead time recorded."

@@ -128,8 +128,9 @@ were counted: unrecorded, never a skill unused.
 Lead time, from the change's `opened:` to its close, and where it went, on a line of its own:
 
     lead_time(opened, closed, first, ready, landing, intervals) -> dict   seconds by part
-    ready_split(ready, end, timed, slot)          -> dict      `ready_wait`'s seconds by cause
-    lead_trailer(lead, source, split=None)        -> line      `Sdlc-Lead`
+    ready_split(ready, end, timed, slot, gate=0)  -> dict      `ready_wait`'s seconds by cause
+    idle_split(first, ready, intervals, timed, gate, slot) -> dict   `idle`'s seconds by cause
+    lead_trailer(lead, source, split=None, idle=None) -> line  `Sdlc-Lead`
 
 `Sdlc-Lead: lead=<m> queued=<m> agents=<m> idle=<m> ready_wait=<m> landing=<m> source=<word>`, in
 whole minutes, read back as `lead`: `queued` from opened to the first agent or edit, `agents` the
@@ -141,11 +142,23 @@ the landing to the close. A part that can't be known is left out, never 0; `sour
 without it is unmeasured, never a lead of 0.
 
 A factory change with a ready mark and events also splits `ready_wait` by cause (308,
-`READY_CAUSES`), as five fields right after it: `wait_checks` (its acceptance checks run before
+`READY_CAUSES`), as six fields right after it: `wait_checks` (its acceptance checks run before
 ready, `factory.py precheck`), `wait_asked` (a dialog naming the change), `wait_train` (a train
-under way), `wait_slot` (the hand gate's slot wait) and `wait_rest`, the minutes the other four
-leave, so the five add up to `ready_wait`. Close writes all five or none: a `Close` commit without
-them is unsplit, never a wait of 0, and `LEAD_PARTS` never holds them, so the shares count
+under way), `wait_gate` (the hand gate running, its `Seconds:`, from 343), `wait_slot` (the hand
+gate's slot wait) and `wait_rest`, the minutes the others leave, so they add up to `ready_wait`.
+Close writes all of them or none: a `Close` commit without them is unsplit, never a wait of 0. One
+from before 343 carries the five but `wait_gate`, and is still split; `gate`'s share is read only
+from the lines that carry it.
+
+A factory change whose marks are its run files (`source=runs`), with events, also splits `idle`
+by cause (343, `IDLE_CAUSES`), as five fields right after `idle=`: `idle_decide` (a `decided`,
+`direct` or `reask` run waiting on its answer, from the latest earlier run's end to its start),
+`idle_asked` (a dialog naming the change), `idle_gate` (the round gates' `Seconds:` up to the
+round that made it ready), `idle_slot` (their `Waited:`) and `idle_rest`, the minutes the others
+leave, so the five add up to `idle`. Close writes all five or none; a `Close` commit without them
+is unsplit, never an idle of 0. When reading the records for it fails, the line is written without
+them and `Sdlc-Coverage` gains `idle_split=failed`. Rounded cumulatively, each field the minutes
+its running total adds. `LEAD_PARTS` never holds a cause field, so the shares count `idle` and
 `ready_wait` once.
 
 What a change ran on, on a line of its own:
@@ -1765,10 +1778,46 @@ def lead_time(
     return out
 
 
-# What a ready change waits on (308), in the order an instant two of the timed ones hold is given:
-# its acceptance checks run before ready, the person asked, a train under way, a gate slot (untimed)
-# and the rest.
-READY_CAUSES = ("checks", "asked", "train", "slot", "rest")
+# What a ready change waits on (308, 343), in the order an instant two of the timed ones hold is
+# given: its acceptance checks run before ready, the person asked, a train under way; then the
+# hand gate running and its slot wait (untimed); and the rest.
+READY_CAUSES = ("checks", "asked", "train", "gate", "slot", "rest")
+
+
+def _union(spans) -> list[list[datetime]]:
+    """`spans` merged where they touch or overlap, in order; an empty span is dropped."""
+    merged: list[list[datetime]] = []
+    for s, e in sorted(spans):
+        if merged and s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        elif s < e:
+            merged.append([s, e])
+    return merged
+
+
+def _length(spans) -> float:
+    return sum((e - s).total_seconds() for s, e in spans)
+
+
+def _claim(
+    start: datetime,
+    end: datetime,
+    timed: dict[str, list[tuple[datetime, datetime]]],
+    causes: tuple[str, ...],
+    taken: list[list[datetime]],
+) -> dict[str, float]:
+    """Each of `causes`' `timed` intervals clipped to `start`..`end`, in seconds, an instant counted
+    once, for the first cause that holds it; `taken` (merged spans no cause may claim) grows by
+    what each cause takes."""
+    out = {}
+    for cause in causes:
+        mine = _union(
+            (max(s, start), min(e, end)) for s, e in timed.get(cause) or [] if s < end and e > start
+        )
+        both = _union([*taken, *mine])
+        out[cause] = _length(both) - _length(taken)
+        taken[:] = both
+    return out
 
 
 def ready_split(
@@ -1776,57 +1825,85 @@ def ready_split(
     end: datetime,
     timed: dict[str, list[tuple[datetime, datetime]]],
     slot: float,
+    gate: float = 0.0,
 ) -> dict[str, float]:
     """`ready_wait`, `ready` to `end`, in seconds by cause (`READY_CAUSES`): each of `timed`'s
     `checks`, `asked` and `train` intervals clipped to the window, an instant counted once, for
-    the first cause that holds it; `slot`, untimed seconds, capped at what is left; and `rest`,
-    the remainder, so the five add up to `end - ready` exactly."""
-
-    def union(spans) -> list[list[datetime]]:
-        merged: list[list[datetime]] = []
-        for s, e in sorted(spans):
-            if merged and s <= merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], e)
-            elif s < e:
-                merged.append([s, e])
-        return merged
-
-    def length(spans) -> float:
-        return sum((e - s).total_seconds() for s, e in spans)
-
+    the first cause that holds it; `gate` and then `slot`, untimed seconds, each capped at what is
+    left; and `rest`, the remainder, so the six add up to `end - ready` exactly."""
     out = dict.fromkeys(READY_CAUSES, 0.0)
-    taken: list[list[datetime]] = []
-    for cause in READY_CAUSES[:3]:
-        mine = union(
-            (max(s, ready), min(e, end)) for s, e in timed.get(cause) or [] if s < end and e > ready
-        )
-        both = union([*taken, *mine])
-        out[cause] = length(both) - length(taken)
-        taken = both
-    window = max(0.0, (end - ready).total_seconds())
-    left = window - sum(out[c] for c in READY_CAUSES[:3])
-    out["slot"] = min(max(0.0, float(slot)), left)
-    out["rest"] = left - out["slot"]
+    out.update(_claim(ready, end, timed, READY_CAUSES[:3], []))
+    left = max(0.0, (end - ready).total_seconds()) - sum(out[c] for c in READY_CAUSES[:3])
+    for cause, seconds in (("gate", gate), ("slot", slot)):
+        out[cause] = min(max(0.0, float(seconds)), left)
+        left -= out[cause]
+    out["rest"] = left
     return out
 
 
-def lead_trailer(lead: dict, source: str, split: dict | None = None) -> str:
+# What a factory change's idle time went on (343), in the order an instant two of the timed ones
+# hold is given: the run waiting on an answer (a blocking decision, a direction, a reask's yes),
+# the person in a dialog; then a round's gate running and its slot wait (untimed); and the rest.
+IDLE_CAUSES = ("decide", "asked", "gate", "slot", "rest")
+
+
+def idle_split(
+    first: datetime,
+    ready: datetime,
+    intervals: list[tuple[datetime, datetime]],
+    timed: dict[str, list[tuple[datetime, datetime]]],
+    gate: float,
+    slot: float,
+) -> dict[str, float]:
+    """`lead_time()`'s `idle`, for the same `first`, `ready` and `intervals`, in seconds by cause
+    (`IDLE_CAUSES`): `timed`'s `decide` and `asked` intervals clipped to `first`..`ready` with the
+    agents' union taken out, an instant counted once, for the first cause that holds it; `gate`
+    and then `slot`, untimed seconds, each capped at what is left; and `rest`, the remainder, so
+    the five add up to `idle` exactly."""
+    agents = _union((max(s, first), min(e, ready)) for s, e in intervals)
+    out = dict.fromkeys(IDLE_CAUSES, 0.0)
+    left = max(0.0, (ready - first).total_seconds() - _length(agents))
+    out.update(_claim(first, ready, timed, IDLE_CAUSES[:2], agents))
+    left -= sum(out[c] for c in IDLE_CAUSES[:2])
+    for cause, seconds in (("gate", gate), ("slot", slot)):
+        out[cause] = min(max(0.0, float(seconds)), left)
+        left -= out[cause]
+    out["rest"] = left
+    return out
+
+
+def _cause_fields(total: int, split: dict, prefix: str, causes: tuple[str, ...]) -> dict:
+    """`split`'s seconds as whole-minute fields `<prefix><cause>`, rounded cumulatively, each the
+    minutes its running total adds, so rounding each on its own can never make them overrun
+    `total`; the last cause gets the minutes the others leave, so they add up to `total`."""
+    fields, running, before = {}, 0.0, 0
+    for c in causes[:-1]:
+        running += split.get(c) or 0
+        fields[f"{prefix}{c}"] = _minutes(running) - before
+        before = _minutes(running)
+    fields[f"{prefix}{causes[-1]}"] = max(0, total - before)
+    return fields
+
+
+def lead_trailer(
+    lead: dict, source: str, split: dict | None = None, idle: dict | None = None
+) -> str:
     """`lead_time()`'s parts as the `Sdlc-Lead` line: whole minutes and a source word only. With
-    `ready_split()`'s `split` and a `ready_wait`, its five `wait_<cause>` fields follow
-    `ready_wait=`, `wait_rest` the minutes the other four leave, so they add up to it."""
+    `idle_split()`'s `idle` and an `idle` part, its five `idle_<cause>` fields follow `idle=`
+    (343); with `ready_split()`'s `split` and a `ready_wait`, its six `wait_<cause>` fields follow
+    `ready_wait=`. In each, the last field is the minutes the others leave, so they add up to
+    their part."""
     fields = {k: _minutes(lead[k]) for k in ("lead", *LEAD_PARTS) if k in lead}
-    if split is not None and "ready_wait" in fields:
-        # Rounded cumulatively, each field the minutes its running total adds, so rounding each
-        # on its own can never make the five overrun `ready_wait`.
-        waits, total, before = {}, 0.0, 0
-        for c in READY_CAUSES[:-1]:
-            total += split.get(c) or 0
-            waits[f"wait_{c}"] = _minutes(total) - before
-            before = _minutes(total)
-        waits["wait_rest"] = max(0, fields["ready_wait"] - before)
+    for part, given, prefix, causes in (
+        ("idle", idle, "idle_", IDLE_CAUSES),
+        ("ready_wait", split, "wait_", READY_CAUSES),
+    ):
+        if given is None or part not in fields:
+            continue
+        added = _cause_fields(fields[part], given, prefix, causes)
         keys = list(fields)
-        at = keys.index("ready_wait") + 1
-        fields = {k: fields[k] for k in keys[:at]} | waits | {k: fields[k] for k in keys[at:]}
+        at = keys.index(part) + 1
+        fields = {k: fields[k] for k in keys[:at]} | added | {k: fields[k] for k in keys[at:]}
     return f"Sdlc-Lead: {_pairs(fields)} source={_word(source)}"
 
 

@@ -2000,40 +2000,51 @@ def test_the_lead_line_round_trips_with_minutes_and_a_source_word() -> None:
 
 @pytest.mark.portable
 def test_ready_split_parts_sum_to_ready_wait() -> None:
-    """308 R1: ready 0, end 100. Checks 10 to 30 and the person asked 20 to 40 overlap: 20 to 30
-    is the checks', counted once. A train from -50 to 15 is clipped to 0 to 15, of which 10 to
-    15 is the checks'; one from 90 to 200 to 90 to 100. Of the 50 minutes left, a slot wait of
-    80 counts 50, and nothing is left for the rest."""
+    """308 R1, 343 R7: ready 0, end 100. Checks 10 to 30 and the person asked 20 to 40 overlap:
+    20 to 30 is the checks', counted once. A train from -50 to 15 is clipped to 0 to 15, of which
+    10 to 15 is the checks'; one from 90 to 200 to 90 to 100. Of the 50 minutes left, the hand
+    gate's 20 minutes running count first, then a slot wait of 80 counts the 30 left, and nothing
+    is left for the rest."""
     timed = {
         "checks": [(_t(10), _t(30))],
         "asked": [(_t(20), _t(40))],
         "train": [(_t(-50), _t(15)), (_t(90), _t(200))],
     }
-    got = metrics.ready_split(_t(0), _t(100), timed, 80 * 60)
-    assert metrics.READY_CAUSES == ("checks", "asked", "train", "slot", "rest")
-    assert got == {"checks": 1200, "asked": 600, "train": 1200, "slot": 3000, "rest": 0}
+    got = metrics.ready_split(_t(0), _t(100), timed, 80 * 60, 20 * 60)
+    assert metrics.READY_CAUSES == ("checks", "asked", "train", "gate", "slot", "rest")
+    assert got == {"checks": 1200, "asked": 600, "train": 1200, "gate": 1200, "slot": 1800,
+                   "rest": 0}  # fmt: skip
     assert sum(got.values()) == 6000
-    small = metrics.ready_split(_t(0), _t(100), {"asked": [(_t(10), _t(20))]}, 300)
-    assert small == {"checks": 0, "asked": 600, "train": 0, "slot": 300, "rest": 5100}
+    small = metrics.ready_split(_t(0), _t(100), {"asked": [(_t(10), _t(20))]}, 300, 120)
+    assert small == {"checks": 0, "asked": 600, "train": 0, "gate": 120, "slot": 300,
+                     "rest": 4980}  # fmt: skip
+    # The gate alone larger than what is left: capped, and the slot gets nothing.
+    capped = metrics.ready_split(_t(0), _t(10), {"asked": [(_t(0), _t(5))]}, 60, 3600)
+    assert capped == {"checks": 0, "asked": 300, "train": 0, "gate": 300, "slot": 0, "rest": 0}
+    # Without a gate the split is 308's, `gate` 0.
+    got = metrics.ready_split(_t(0), _t(100), {"asked": [(_t(10), _t(20))]}, 300)
+    assert got["gate"] == 0 and got["rest"] == 5100
     # A train over both: 0 to 50 less the 30 minutes the checks and the person already hold.
     timed = {"checks": [(_t(10), _t(30))], "asked": [(_t(20), _t(40))], "train": [(_t(0), _t(50))]}
     got = metrics.ready_split(_t(0), _t(100), timed, 0)
-    assert got == {"checks": 1200, "asked": 600, "train": 1200, "slot": 0, "rest": 3000}
-    assert metrics.ready_split(_t(0), _t(0), {}, 60) == dict.fromkeys(metrics.READY_CAUSES, 0)
+    assert got == {"checks": 1200, "asked": 600, "train": 1200, "gate": 0, "slot": 0,
+                   "rest": 3000}  # fmt: skip
+    assert metrics.ready_split(_t(0), _t(0), {}, 60, 60) == dict.fromkeys(metrics.READY_CAUSES, 0)
 
 
 @pytest.mark.portable
 def test_lead_trailer_writes_the_split_after_ready_wait() -> None:
-    """308 R2: the five `wait_*` fields right after `ready_wait=`, whole minutes, `wait_rest`
-    the minutes left so the five add up to `ready_wait`; read back under `lead`. Without a split
-    the line is as it was, and `LEAD_PARTS` is unchanged."""
+    """308 R2, 343 R7: the six `wait_*` fields right after `ready_wait=`, `wait_gate` between
+    `wait_train` and `wait_slot`, whole minutes, `wait_rest` the minutes left so the six add up to
+    `ready_wait`; read back under `lead`. Without a split the line is as it was, and `LEAD_PARTS`
+    is unchanged."""
     parts = {"lead": 9000, "queued": 600, "agents": 3600, "idle": 1800,
              "ready_wait": 1800, "landing": 1200}  # fmt: skip
-    split = {"checks": 290, "asked": 310, "train": 600, "slot": 0, "rest": 600}
+    split = {"checks": 290, "asked": 310, "train": 600, "gate": 120, "slot": 0, "rest": 480}
     line = metrics.lead_trailer(parts, "runs", split)
     assert line == (
         "Sdlc-Lead: lead=150 queued=10 agents=60 idle=30 ready_wait=30 wait_checks=5 "
-        "wait_asked=5 wait_train=10 wait_slot=0 wait_rest=10 landing=20 source=runs"
+        "wait_asked=5 wait_train=10 wait_gate=2 wait_slot=0 wait_rest=8 landing=20 source=runs"
     )
     read = metrics.parse_trailers(line)["lead"]
     assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"]
@@ -2043,7 +2054,7 @@ def test_lead_trailer_writes_the_split_after_ready_wait() -> None:
     short = metrics.lead_trailer(
         {"lead": 600, "ready_wait": 120},
         "runs",
-        {"checks": 40, "asked": 40, "train": 40, "slot": 0, "rest": 0},
+        {"checks": 40, "asked": 40, "train": 40, "gate": 0, "slot": 0, "rest": 0},
     )
     read = metrics.parse_trailers(short)["lead"]
     assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"] == 2, short
@@ -2051,6 +2062,84 @@ def test_lead_trailer_writes_the_split_after_ready_wait() -> None:
     no_wait = metrics.lead_trailer({"lead": 600}, "runs", split)
     assert "wait_" not in no_wait, "no ready_wait, no split"
     assert metrics.LEAD_PARTS == ("queued", "agents", "idle", "ready_wait", "landing")
+
+
+@pytest.mark.portable
+def test_idle_split_parts_sum_to_idle() -> None:
+    """343 R1: first 0, ready 100, agents 0 to 20, 30 to 60 and 90 to 130 (clipped to 100), and
+    one before first, so idle is 20 to 30 and 60 to 90. A wait asked 15 to 25 overlaps an agent
+    (15 to 20 is the agent's); a decision 22 to 35 overlaps it and an agent, and holds 22 to 30,
+    first; the person asked keeps 20 to 22. The 30 minutes left are the gate's 30, which leaves
+    nothing of a 20-minute slot wait, and no rest."""
+    first, ready = _t(0), _t(100)
+    intervals = [(_t(0), _t(20)), (_t(30), _t(60)), (_t(-30), _t(-10)), (_t(90), _t(130))]
+    idle = metrics.lead_time(_t(-60), _t(200), first, ready, None, intervals)["idle"]
+    timed = {"decide": [(_t(22), _t(35)), (_t(-20), _t(-5))], "asked": [(_t(15), _t(25))]}
+    got = metrics.idle_split(first, ready, intervals, timed, 30 * 60, 20 * 60)
+    assert metrics.IDLE_CAUSES == ("decide", "asked", "gate", "slot", "rest")
+    assert got == {"decide": 480, "asked": 120, "gate": 1800, "slot": 0, "rest": 0}, got
+    assert sum(got.values()) == idle
+    # Smaller untimed seconds leave a rest; every part is non-negative and they sum to idle.
+    got = metrics.idle_split(first, ready, intervals, timed, 300, 60)
+    assert got == {"decide": 480, "asked": 120, "gate": 300, "slot": 60, "rest": 1440}
+    assert sum(got.values()) == idle and min(got.values()) >= 0
+    # Overlapping time counts once: two causes over the same idle span take it once between them.
+    both = {"decide": [(_t(60), _t(100))], "asked": [(_t(60), _t(100))]}  # 90 to 100 an agent's
+    got = metrics.idle_split(first, ready, intervals, both, 0, 0)
+    assert got == {"decide": 1800, "asked": 0, "gate": 0, "slot": 0, "rest": 600}
+    # Idle of 0: five zeros that add up to it.
+    full = [(_t(0), _t(100))]
+    got = metrics.idle_split(first, ready, full, both, 600, 600)
+    assert got == dict.fromkeys(metrics.IDLE_CAUSES, 0)
+
+
+@pytest.mark.portable
+def test_lead_trailer_writes_the_idle_split_after_idle() -> None:
+    """343 R2: the five `idle_*` fields right after `idle=`, whole minutes rounded cumulatively,
+    `idle_rest` the minutes the other four leave, so they read back adding up to `idle`; without
+    `idle` the line is today's text."""
+    parts = {"lead": 9000, "queued": 600, "agents": 3600, "idle": 1800,
+             "ready_wait": 1800, "landing": 1200}  # fmt: skip
+    split = {"checks": 290, "asked": 310, "train": 600, "gate": 120, "slot": 0, "rest": 480}
+    idle = {"decide": 600, "asked": 300, "gate": 240, "slot": 60, "rest": 600}
+    line = metrics.lead_trailer(parts, "runs", split, idle)
+    assert line == (
+        "Sdlc-Lead: lead=150 queued=10 agents=60 idle=30 idle_decide=10 idle_asked=5 idle_gate=4 "
+        "idle_slot=1 idle_rest=10 ready_wait=30 wait_checks=5 wait_asked=5 wait_train=10 "
+        "wait_gate=2 wait_slot=0 wait_rest=8 landing=20 source=runs"
+    )
+    read = metrics.parse_trailers(line)["lead"]
+    assert sum(read[f"idle_{c}"] for c in metrics.IDLE_CAUSES) == read["idle"]
+    # Without `idle`, the line is today's text.
+    assert metrics.lead_trailer(parts, "runs", split) == metrics.lead_trailer(
+        parts, "runs", split, None
+    )
+    assert metrics.lead_trailer(parts, "runs") == (
+        "Sdlc-Lead: lead=150 queued=10 agents=60 idle=30 ready_wait=30 landing=20 source=runs"
+    )
+    # 31 seconds four times in a 2-minute idle: each alone rounds up to 1, cumulatively 1, 0, 1, 0.
+    short = metrics.lead_trailer(
+        {"lead": 600, "idle": 124}, "runs", None,
+        {"decide": 31, "asked": 31, "gate": 31, "slot": 31, "rest": 0},
+    )  # fmt: skip
+    read = metrics.parse_trailers(short)["lead"]
+    assert sum(read[f"idle_{c}"] for c in metrics.IDLE_CAUSES) == read["idle"] == 2, short
+    assert [read[f"idle_{c}"] for c in metrics.IDLE_CAUSES] == [1, 0, 1, 0, 0], short
+    # No `idle` part, no idle fields.
+    assert "idle_" not in metrics.lead_trailer({"lead": 600}, "runs", None, idle)
+
+
+@pytest.mark.portable
+def test_every_lead_cause_field_is_documented() -> None:
+    """343 R11: REFERENCE.md's *Metrics* and the module's contract name every `idle_<cause>` and
+    `wait_<cause>` field, and the coverage word a failed idle split leaves."""
+    reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    fields = [f"idle_{c}" for c in metrics.IDLE_CAUSES] + [
+        f"wait_{c}" for c in metrics.READY_CAUSES
+    ]
+    for name, text in (("REFERENCE.md", reference), ("metrics.py", metrics.__doc__)):
+        missing = [f for f in [*fields, "idle_split=failed"] if f"`{f}`" not in text]
+        assert not missing, f"{name} doesn't name {missing}"
 
 
 # ---------------------------------------------------------------- what ran underneath (170)

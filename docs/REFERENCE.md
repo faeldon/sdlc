@@ -2063,16 +2063,33 @@ no line, and `Sdlc-Coverage` says ` lead=none` (` lead=bad-opened` for a value t
 ` lead=failed` when timing it failed); a dropped change has none.
 
 A factory change whose close has its ready mark and its transcripts' events also splits
-`ready_wait` by what it waited on, as five fields right after it: `wait_checks` (its acceptance
+`ready_wait` by what it waited on, as six fields right after it: `wait_checks` (its acceptance
 checks, run by the build's `precheck` before it was handed back, from its `runs/ready-waits.jsonl`),
 `wait_asked` (a question naming the change, the landing's included, while it waited for your
 answer), `wait_train` (any landing train under way, from the train log in the git common dir,
-`sdlc-factory-trains.jsonl`), `wait_slot` (the hand gate's wait for a slot, its `Waited:` lines) and
-`wait_rest`, the minutes the other four leave, so the five add up to `ready_wait`. A moment two of
-the timed ones share counts once, for the first in that order. A change built by hand, or one
-with no events, gets none of them, since its rest would hide your time; a `Close` commit without
-them is unsplit, never a wait of 0. The retrospective gives each cause's share of `ready_wait`
-over the changes whose line carries all five (`process.lead.ready_causes`).
+`sdlc-factory-trains.jsonl`), `wait_gate` (the hand gate running, its `Seconds:` lines),
+`wait_slot` (the hand gate's wait for a slot, its `Waited:` lines) and `wait_rest`, the minutes
+the others leave, so the six add up to `ready_wait`. A moment two of the timed ones share counts
+once, for the first in that order. A change built by hand, or one with no events, gets none of
+them, since its rest would hide your time; a `Close` commit without them is unsplit, never a wait
+of 0. The retrospective gives each cause's share of `ready_wait` over the changes whose line
+carries the five fields every split has had (`process.lead.ready_causes`); `wait_gate` came
+later, so its share is taken only over the lines that carry it, with its own count.
+
+When the factory change's times come from its run files (`source=runs`) and it has events, close
+splits `idle` the same way, as five fields right after `idle=`: `idle_decide` (a run that starts
+only on an answer, a `decided`, `direct` or `reask` run, waiting from the end of the latest run
+before it to its own start: a blocking decision, a direction or a reask, yours or autopilot's),
+`idle_asked` (a question naming the change, while it waited for your answer), `idle_gate` (the
+round gates running, the `Seconds:` lines of `build/round-<N>.gate.md` for the rounds up to the
+one that made it ready), `idle_slot` (their `Waited:` lines) and `idle_rest`, the minutes the
+others leave, so the five add up to `idle`. The rest is time between steps, a park, and nights:
+nothing is guessed from the clock. A change built by hand, one with no events, or one timed from
+transcripts or git gets none of them, and a `Close` commit without them is unsplit, never an idle
+of 0. When reading the records for it fails, the line is still written without them, and
+`Sdlc-Coverage` gains `idle_split=failed`. The retrospective gives each cause's share of `idle`
+over the changes whose line carries all five (`process.lead.idle_causes`), and the report names
+them after the ready wait's.
 
 What the change ran on goes on the line after it, on every `Close` and `Drop` commit:
 `Sdlc-Runtime: claude=<v>[,<v>…] models=<m>[,<m>…] plugin=<v>`. `claude` is each Claude Code

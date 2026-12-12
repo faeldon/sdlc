@@ -2971,7 +2971,7 @@ def test_without_a_lead_line_every_other_figure_is_as_it_was() -> None:
         assert a[key] == b[key], key
     assert a["lead"] == {
         "measured": 0, "unmeasured": 2, "groups": [], "shares": {}, "ready_causes": {},
-        "ways": {w: {"n": 0, "median": None, "p85": None} for w in WAYS},
+        "idle_causes": {}, "ways": {w: {"n": 0, "median": None, "p85": None} for w in WAYS},
         "coverage": {"measured": 0, "of": 2, "greyed": True},
         "missing_because": {"closed before lead time was recorded": 2},
     }  # fmt: skip
@@ -3007,6 +3007,100 @@ def test_ready_causes_share_only_changes_with_the_split() -> None:
         "Ready and waiting by cause (of 2): its checks 18%, the person asked 28%, a train 8%, "
         "a gate slot 13%, the rest 33%." in text
     ), text
+
+
+def test_ready_causes_read_an_older_split_as_it_was() -> None:
+    """343 R9: a line with 308's five `wait_*` fields is split whether or not it carries
+    `wait_gate`; `gate`'s share is taken only over the lines that carry it, with its own count,
+    and a missing field is never read as 0. Old lines alone give 308's causes, no `gate`."""
+    old = {"wait_checks": 10, "wait_asked": 20, "wait_train": 0, "wait_slot": 5,
+           "wait_rest": 25}  # fmt: skip
+    new = {"wait_checks": 8, "wait_asked": 8, "wait_train": 8, "wait_gate": 6, "wait_slot": 8,
+           "wait_rest": 2}  # fmt: skip
+    changes = [
+        _led("001-a", 2, "factory", {"lead": 100, "ready_wait": 60, **old}),
+        _led("002-b", 2, "factory", {"lead": 100, "ready_wait": 40, **new}),
+        _led("003-c", 2, "factory", {"lead": 100, "ready_wait": 100, "wait_gate": 30}),
+    ]
+    lead = _views(changes)["lead"]
+    assert lead["ready_causes"] == {
+        "checks": {"share": 0.18, "changes": 2}, "asked": {"share": 0.28, "changes": 2},
+        "train": {"share": 0.08, "changes": 2}, "gate": {"share": 0.15, "changes": 1},
+        "slot": {"share": 0.13, "changes": 2}, "rest": {"share": 0.27, "changes": 2},
+    }  # fmt: skip
+    older = _views(changes[:1] + changes[2:])["lead"]["ready_causes"]
+    assert older == {
+        "checks": {"share": 0.17, "changes": 1}, "asked": {"share": 0.33, "changes": 1},
+        "train": {"share": 0.0, "changes": 1}, "slot": {"share": 0.08, "changes": 1},
+        "rest": {"share": 0.42, "changes": 1},
+    }  # fmt: skip
+    template = (ROOT / "templates" / "retro.md").read_text(encoding="utf-8")
+    text = sdlc.retro.render_report(template, {"process": _views(changes)})
+    assert (
+        "Ready and waiting by cause (of 2): its checks 18%, the person asked 28%, a train 8%, "
+        "the gate running 15% (of 1), a gate slot 13%, the rest 27%." in text
+    ), text
+
+
+# 343: a factory change's idle by cause, two lines with all five fields, one with none, one with
+# a part of them.
+IDLED = [
+    {"lead": 100, "idle": 30, "idle_decide": 10, "idle_asked": 5, "idle_gate": 4, "idle_slot": 1,
+     "idle_rest": 10},
+    {"lead": 100, "idle": 20, "idle_decide": 4, "idle_asked": 4, "idle_gate": 4, "idle_slot": 4,
+     "idle_rest": 4, "ready_wait": 40, "wait_checks": 8, "wait_asked": 8, "wait_train": 8,
+     "wait_gate": 6, "wait_slot": 8, "wait_rest": 2},
+    {"lead": 100, "idle": 50},
+    {"lead": 100, "idle": 10, "idle_decide": 10},
+]  # fmt: skip
+
+
+def _without_causes(changes: list[dict]) -> list[dict]:
+    """`changes` with every `idle_*` and `wait_gate` field taken off their lead line."""
+    return [dict(c, metrics={**c["metrics"], "lead": {
+        k: v for k, v in c["metrics"]["lead"].items()
+        if not k.startswith("idle_") and k != "wait_gate"}}) for c in changes]  # fmt: skip
+
+
+def test_lead_shares_ignore_the_cause_fields() -> None:
+    """343 R8: `LEAD_PARTS` holds no cause field, so the lead shares are the same with or without
+    the `idle_*` and `wait_gate` fields."""
+    changes = [_led(f"00{i}-a", 2, "factory", lead) for i, lead in enumerate(IDLED, 1)]
+    assert sdlc.metrics.LEAD_PARTS == ("queued", "agents", "idle", "ready_wait", "landing")
+    with_them = _views(changes)["lead"]["shares"]
+    assert with_them and with_them == _views(_without_causes(changes))["lead"]["shares"]
+
+
+def test_idle_causes_share_only_changes_with_the_split() -> None:
+    """343 R9: each idle cause's share is its `idle_<cause>` sum over the lines carrying all five,
+    against those lines' `idle` sum, with how many; a line with none or a part moves none of it,
+    and with no such line it is {}."""
+    changes = [_led(f"00{i}-a", 2, "factory", lead) for i, lead in enumerate(IDLED, 1)]
+    assert _views(changes)["lead"]["idle_causes"] == {
+        "decide": {"share": 0.28, "changes": 2}, "asked": {"share": 0.18, "changes": 2},
+        "gate": {"share": 0.16, "changes": 2}, "slot": {"share": 0.1, "changes": 2},
+        "rest": {"share": 0.28, "changes": 2},
+    }  # fmt: skip
+    assert _views(_without_causes(changes))["lead"]["idle_causes"] == {}
+
+
+def test_the_report_shows_idle_by_cause() -> None:
+    """343 R10: the lead block's idle sentence follows the ready-wait one, each cause by its
+    report name; with no idle split the block is the text it was."""
+    changes = [_led(f"00{i}-a", 2, "factory", lead) for i, lead in enumerate(IDLED, 1)]
+    template = (ROOT / "templates" / "retro.md").read_text(encoding="utf-8")
+    text = sdlc.retro.render_report(template, {"process": _views(changes)})
+    ready = "Ready and waiting by cause (of 1): its checks 20%, the person asked 20%, a train 20%,"
+    idle = (
+        " Idle by cause (of 2): a decision 28%, the person asked 18%, the gate running 16%, "
+        "a gate slot 10%, the rest 28%."
+    )
+    assert ready in text and idle in text and text.index(ready) < text.index(idle), text
+    plain = _views(_without_causes(changes))["lead"]
+    assert plain["idle_causes"] == {}
+    before = {k: v for k, v in plain.items() if k != "idle_causes"}
+    assert sdlc.retro._lead_text(plain) == sdlc.retro._lead_text(before)
+    assert "Idle by cause" not in sdlc.retro._lead_text(plain)
 
 
 def test_the_report_shows_lead_time_under_cycle_time() -> None:

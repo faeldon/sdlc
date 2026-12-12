@@ -370,6 +370,15 @@ def _lead_marks(
     return first, ready, None, intervals, "transcripts"
 
 
+def _asked(events: list[dict]) -> list[tuple[datetime, datetime]]:
+    """Each dialog naming the change, as the span its `answer` event waited for the person."""
+    return [
+        (e["ts"] - timedelta(seconds=e.get("waited") or 0), e["ts"])
+        for e in events
+        if e.get("kind") == "answer" and e.get("ts") is not None
+    ]
+
+
 def _ready_split(
     main: Path,
     branch: str,
@@ -383,17 +392,14 @@ def _ready_split(
     R3), each from its record: `checks`, `precheck`'s rows on the branch
     (`factory_records.ready_waits()`); `asked`, each dialog naming the change, its `answer`
     event's wait; `train`, every train's span in the train log in the git common dir, one still
-    under way open until `closed`; and `slot`, the hand gate's `Waited:` seconds on the branch."""
+    under way open until `closed`; and, on the branch, `gate`, the hand gate's `Seconds:` (343
+    R7), and `slot`, its `Waited:`."""
     records = sdlc.factory_records
 
     def show(rel) -> str:
         return sdlc._git(main, "show", f"{branch}:{folder}/{rel.as_posix()}") or ""
 
-    asked = [
-        (e["ts"] - timedelta(seconds=e.get("waited") or 0), e["ts"])
-        for e in events
-        if e.get("kind") == "answer" and e.get("ts") is not None
-    ]
+    asked = _asked(events)
     where = sdlc._ledger_dir(main)
     log = where / records.TRAIN_LOG if where else None
     trains = log.read_text(encoding="utf-8", errors="replace") if log and log.is_file() else ""
@@ -402,8 +408,28 @@ def _ready_split(
         "asked": asked,
         "train": records.train_spans(trains, closed),
     }
-    slot = sum(a["waited"] or 0 for a in records.read_gate_attempts(show(records.HAND_GATE)))
-    return sdlc.metrics.ready_split(ready, end, timed, slot)
+    attempts = records.read_gate_attempts(show(records.HAND_GATE))
+    slot = sum(a["waited"] or 0 for a in attempts)
+    gate = sum(a["seconds"] or 0 for a in attempts)
+    return sdlc.metrics.ready_split(ready, end, timed, slot, gate)
+
+
+def _idle_split(
+    main: Path,
+    branch: str,
+    folder: str,
+    events: list[dict],
+    first: datetime,
+    ready: datetime,
+    intervals: list,
+) -> dict:
+    """A factory change's `idle`, `first` to `ready` less the agents' `intervals`, by cause
+    (`metrics.idle_split()`, 343 R4), each from its record: `decide`, `gate` and `slot` from its
+    branch (`factory_records.idle_waits()`), and `asked`, each dialog naming the change, as
+    `_ready_split()` reads it."""
+    waits = sdlc.factory_records.idle_waits(*_branch_files(main, branch, folder), ready)
+    timed = {"decide": waits["decide"], "asked": _asked(events)}
+    return sdlc.metrics.idle_split(first, ready, intervals, timed, waits["gate"], waits["slot"])
 
 
 def _lead_line(
@@ -416,9 +442,11 @@ def _lead_line(
     errors: list[str] | None = None,
 ) -> tuple[str | None, str | None]:
     """The `Sdlc-Lead` line for a landing change, or None and the word `Sdlc-Coverage` gains
-    instead (`lead=none`, `lead=bad-opened`, `lead=failed`). Never raises: what made it fail is
-    added to `errors`, as `lead: <type>: <message>`, so a programming error is seen in close's
-    report rather than hidden behind `lead=failed`. That message is the exception's raw text, for
+    instead (`lead=none`, `lead=bad-opened`, `lead=failed`), or the line and `idle_split=failed`
+    when only its idle split failed (343 R6), which drops the `idle_*` fields alone. Never raises:
+    what made it fail is added to `errors`, as `lead: <type>: <message>`, so a programming error
+    is seen in close's report rather than hidden behind `lead=failed`. That message is the
+    exception's raw text, for
     the person running close: it must never become a trailer, which holds numbers and names
     only."""
     if sdlc.frontmatter_list(text, "opened") is None:
@@ -437,7 +465,18 @@ def _lead_line(
         split = None
         if factory and events and ready is not None and "ready_wait" in parts:
             split = _ready_split(main, branch, folder, events, ready, landing or closed, closed)
-        return sdlc.metrics.lead_trailer(parts, source, split), None
+        # 343 R4: `idle` by cause, only from the run's own times, with events for the person's.
+        idle, word = None, None
+        if factory and events and source == "runs" and "idle" in parts:
+            try:
+                # `lead_time()` starts the clock at `opened` when the first run began before it.
+                start = max(first, opened)
+                idle = _idle_split(main, branch, folder, events, start, ready, intervals)
+            except Exception as e:
+                if errors is not None:
+                    errors.append(f"lead: {type(e).__name__}: {str(e)[:200]}")
+                word = "idle_split=failed"
+        return sdlc.metrics.lead_trailer(parts, source, split, idle), word
     except Exception as e:
         if errors is not None:
             errors.append(f"lead: {type(e).__name__}: {str(e)[:200]}")

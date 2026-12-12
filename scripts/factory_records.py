@@ -1373,6 +1373,51 @@ def ready_waits(text: str) -> dict[str, list[tuple[datetime, datetime]]]:
     return out
 
 
+# The tasks whose run starts only on an answer (343): a blocking decision answered, a direction
+# given, a reask's yes (`factory.py`'s `TASKS`, which `test_answer_tasks_are_the_factorys` pins).
+# Core's own grouping of the factory's names, so no copy of a value `factory.py` holds.
+ANSWER_TASKS = ("decided", "direct", "reask")
+
+
+def idle_waits(show, listing, ready: datetime) -> dict:
+    """What a factory change's idle time waited on, from its branch through `show` and `listing`
+    (343): `decide`, one span for each `runs/costs.jsonl` row whose `task` is in `ANSWER_TASKS`,
+    from the latest `ended` among the rows that started before it to its own `started` (none for a
+    row with nothing before it, or a span with no length); and `gate` and `slot`, every attempt's
+    `Seconds:` and `Waited:` summed over the round gate files (`gate_kind()`'s `round`) of the
+    rounds up to the highest `round` of an approver row that ended by `ready`, a round after it
+    never idle time. A row without times, and an attempt without the line, add nothing."""
+    rows = []
+    for row in _json_rows(show(COSTS.as_posix()) or ""):
+        start, end = _run_time(row.get("started")), _run_time(row.get("ended"))
+        if start and end and start <= end:
+            rows.append((start, end, row))
+    decide = []
+    for start, _, row in rows:
+        if row.get("task") not in ANSWER_TASKS:
+            continue
+        before = [e for s, e, _ in rows if s < start]
+        if before and max(before) < start:
+            decide.append((max(before), start))
+    rounds = [
+        r["round"]
+        for _, e, r in rows
+        if r.get("role") == "approver" and e <= ready
+        and isinstance(r.get("round"), int) and not isinstance(r.get("round"), bool)
+    ]  # fmt: skip
+    gate = slot = 0.0
+    last = max(rounds, default=0)
+    for path in (listing("build") or "").splitlines():
+        name = path.rpartition("/")[2]
+        number = name[len("round-") : -len(".gate.md")]
+        if gate_kind(name) != "round" or not number.isdigit() or int(number) > last:
+            continue
+        for attempt in read_gate_attempts(show(path) or ""):
+            gate += attempt["seconds"] or 0
+            slot += attempt["waited"] or 0
+    return {"decide": sorted(decide), "gate": gate, "slot": slot}
+
+
 def train_spans(text: str, closed: datetime) -> list[tuple[datetime, datetime]]:
     """Every train's span in the train log (`TRAIN_LOG`): each `began` to the `ended` logged with
     it, or to `closed` while none is, a train still under way; a begin whose end was lost is

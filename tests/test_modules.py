@@ -1382,6 +1382,8 @@ RECORD_NAMES = {
     "READY_WAITS", "TRAIN_LOG", "ready_waits", "train_spans", "PRECHECK_BY", "landing_accepts",
     # 316: the lines of an accept attempt a loop ran unasked, which no stop counts.
     "TRAIN_BY", "AUTOPILOT_BY",
+    # 343: what a factory change's idle time waited on, for close's split of `idle`.
+    "ANSWER_TASKS", "idle_waits",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -2176,3 +2178,100 @@ def test_factory_records_reads_file_or_empty_through_one_helper() -> None:
     ]
     assert not found, f"a file-or-empty read outside `_text_or_empty()`: {found}"
     assert "_text_or_empty" in _named(tree)
+
+
+# ---------------------------------------------------------------- 343: what idle time waited on
+
+
+def _cost(task: str, role: str, started: str | None, ended: str | None, rnd=None) -> str:
+    """One `runs/costs.jsonl` row, its times on 2026-10-01."""
+    row = {"session": "s", "role": role, "model": "m", "task": task, "round": rnd}
+    if started:
+        row.update(started=f"2026-10-01T{started}:00Z", ended=f"2026-10-01T{ended}:00Z")
+    return json.dumps(row) + "\n"
+
+
+def _at(hm: str):
+    from datetime import UTC, datetime
+
+    return datetime.fromisoformat(f"2026-10-01T{hm}:00").replace(tzinfo=UTC)
+
+
+def _branch(files: dict):
+    """`show` and `listing` over a change folder's `files`, as close's `_branch_files()` gives."""
+
+    def show(rel: str) -> str | None:
+        return files.get(rel)
+
+    def listing(rel: str) -> str:
+        return "\n".join(k for k in sorted(files) if k.startswith(f"{rel}/"))
+
+    return show, listing
+
+
+def test_decide_waits_are_the_gaps_before_an_answered_run() -> None:
+    """343 R3: each `decided`, `direct` or `reask` row's wait runs from the latest `ended` among the
+    rows that started before it to its own `started`; the first row, one whose wait has no length,
+    and one with no times give nothing, and no other task gives a wait."""
+    records = _load("factory_records_decide", RECORDS_PY)
+    costs = "".join([
+        _cost("reask", "builder", "09:00", "09:05", 1),      # the first row: nothing before it
+        _cost("build", "builder", "10:00", "10:20", 1),
+        _cost("review", "code", "10:25", "10:40", 1),
+        _cost("approve", "approver", "10:30", "10:35", 1),   # ends before the reviewer
+        _cost("decided", "builder", "11:00", "11:10", 1),    # waits 10:40 to 11:00
+        _cost("review", "code", "11:10", "11:20", 2),
+        _cost("direct", "builder", "11:20", "11:30", 2),     # starts as the reviewer ends
+        _cost("rework", "builder", "11:50", "12:00", 2),     # not an answer's run
+        _cost("reask", "approver", "12:30", "12:35", 2),     # waits 12:00 to 12:30
+        _cost("decided", "builder", None, None, 2),          # no times
+    ])  # fmt: skip
+    show, listing = _branch({"runs/costs.jsonl": costs})
+    got = records.idle_waits(show, listing, _at("12:40"))
+    assert got["decide"] == [(_at("10:40"), _at("11:00")), (_at("12:00"), _at("12:30"))]
+    assert (got["gate"], got["slot"]) == (0.0, 0.0)
+    empty = records.idle_waits(*_branch({}), _at("12:40"))
+    assert empty == {"decide": [], "gate": 0.0, "slot": 0.0}
+
+
+def test_round_gates_count_only_rounds_up_to_ready() -> None:
+    """343 R3: `gate` and `slot` sum every attempt's `Seconds:` and `Waited:` in the round gate
+    files of rounds up to the highest `round` of an approver row ended by `ready`; a later round,
+    a landing's gate and the hand gate count nothing, nor does an attempt without the line."""
+    records = _load("factory_records_round_gates", RECORDS_PY)
+    costs = "".join([
+        _cost("approve", "approver", "10:30", "10:35", 1),
+        _cost("approve", "approver", "11:30", "11:40", 2),
+        _cost("approve", "approver", "12:20", "12:30", 3),   # after ready
+        _cost("build", "builder", "11:00", "11:20", 5),      # not an approver's
+        _cost("land", "approver", "12:40", "12:45", None),   # a landing's, no round
+    ])  # fmt: skip
+
+    def gate(*attempts: str) -> str:
+        return "# Gate\n" + "".join(
+            f"\n## Attempt {i}\n\nVerdict: PASS\n{a}" for i, a in enumerate(attempts, 1)
+        )
+
+    files = {
+        "runs/costs.jsonl": costs,
+        "build/round-1.gate.md": gate("Seconds: 120\nWaited: 60\n", "Seconds: 30\n"),
+        "build/round-2.gate.md": gate("Seconds: 60\n", "Exit: 1\n"),
+        "build/round-3.gate.md": gate("Seconds: 600\nWaited: 600\n"),
+        "build/round-5.gate.md": gate("Seconds: 700\n"),
+        "build/land-1.gate.md": gate("Seconds: 999\nWaited: 999\n"),
+        "build/gate.md": gate("Seconds: 50\nWaited: 50\n"),
+        "build/round-2.md": "Seconds: 400\n",
+    }
+    got = records.idle_waits(*_branch(files), _at("11:40"))
+    assert (got["gate"], got["slot"]) == (210.0, 60.0)
+    # Ready before any approver row ended: no round, no gate.
+    got = records.idle_waits(*_branch(files), _at("10:00"))
+    assert (got["gate"], got["slot"]) == (0.0, 0.0)
+
+
+def test_answer_tasks_are_the_factorys() -> None:
+    """343 R3: every task core reads as a run started by an answer is one of `factory.py`'s."""
+    records = _load("factory_records_answer_tasks", RECORDS_PY)
+    factory = _load("factory_answer_tasks_theirs", FACTORY_PY)
+    assert records.ANSWER_TASKS == ("decided", "direct", "reask")
+    assert set(records.ANSWER_TASKS) <= set(factory.TASKS), factory.TASKS
