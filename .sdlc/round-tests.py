@@ -25,12 +25,24 @@ reads what a test starts, and a start it can't read is left to the other rules.
   (`@command("<name>")`, which `main()` dispatches to from argv) also runs each test file holding
   its name as a string where an argv is built (`argv_strings()`: a call's positional argument,
   an element of a list or tuple passed to a call or assigned to a name).
+- A touched definition whose code is the same on both sides once its docstrings are removed
+  (`_stripped()`: comments and formatting are in no AST) is prose-only: it runs the tests naming
+  it and those whose code reads a docstring or source, or the changed script's file
+  (`reads_doc()`), and follows no caller and starts nothing by itself. While a script or a
+  helper reads a live docstring (`reads_live_doc()`), nothing is prose-only.
 - A changed line outside every definition, a script that won't parse, or one git doesn't track,
-  runs the tests naming the script's file name or its stem.
+  runs the tests naming the script's file name or its stem. A comment line outside every
+  statement is no change, but for the `#!` line and the PEP 723 block (`_inert()`); it runs the
+  tests `reads_doc()` picks, as a prose-only definition does.
+- Any change to a script runs the tests reading it as a file (`reads_source()`): `read_text`,
+  `read_bytes` or `open` on a path naming it, or such a read in a file that lists a checkout
+  folder holding it (`for p in SCRIPTS.glob("*.py")`, `lists()`).
 - A changed `tests/test_*.py` runs. A test whose code starts a script as a process runs on a
   script change when `main()` or a command is in a changed definition's bounded reach (within
   `CALLER_DEPTH`), or when it can't tell: a changed script with a module-level change, a
-  deleted definition, no top-level `main()`, or that won't parse (`starts_script()`): it
+  deleted definition, no top-level `main()` unless a loader binds it (a bound module,
+  `bound_modules()`: `retro = _load_retro()`, whose definitions reach the loader's commands
+  through `retro.<name>`), or that won't parse (`starts_script()`): it
   imports `uv_run`, or a `subprocess` call in it, or in a function of the tests' own helpers it
   reads, has an argv naming `--script` or a script's path, through the values its scope, the
   module or the helpers assign a name, or a loaded module's own path (`<module>.__file__`, or a
@@ -39,7 +51,12 @@ reads what a test starts, and a start it can't read is left to the other rules.
   unknown call's result, an alias of `subprocess.run`) starts nothing here; the name graph still
   reaches what the test calls.
 - Any other path (a skill, an agent, a doc) runs the tests naming the path, its file name, or a
-  parent folder's name.
+  folder name below its top level (`ship` in `skills/ship/SKILL.md`; `plugins/factory/` removed
+  first), never the top-level folder's (`docs`); and the tests whose code lists a checkout folder
+  holding it (`lists()`: `glob`, `rglob`, `iterdir`, `os.walk`, …, the folder read as an argv
+  is, a module function's parameter as what the module's calls pass it, a scratch folder such
+  as `tmp_path` listing nothing, and a part, a pattern or a listed name it can't read any
+  folders or files under what it can).
 - `ALWAYS` runs every time.
 
 It runs nothing but `git`, and writes nothing.
@@ -48,16 +65,19 @@ It runs nothing but `git`, and writes nothing.
 from __future__ import annotations
 
 import ast
+import copy
 import os
 import re
 import subprocess
 import symtable
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 WHOLE = "tests/"
 WIDEN = {"pyproject.toml", "uv.lock", "check.sh", "round-check.sh", ".sdlc/round-tests.py"}
 SCRIPT_DIRS = ("scripts/", "plugins/factory/scripts/")
+FACTORY_PREFIX = "plugins/factory/"
 ALWAYS = [
     "tests/test_skills.py",
     "tests/test_nothing_local.py",
@@ -80,6 +100,16 @@ PATH_CALLS = {"str", "Path", "PurePath", "PurePosixPath", "fspath", "as_posix", 
 # The key under which `runners()` hands `_strings()` the attributes naming a loaded script's own
 # path: `__file__`, and each module-level name a script assigns its own file (`self_paths()`).
 SELF_KEY = "<self paths>"
+# A test file's own `__file__`, as `_folders()` places it: one folder below the checkout's root.
+OWN_FILE = "tests/__file__"
+DOC_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+# The calls that read a docstring or a definition's source, in a test (R9); a script reading a
+# live docstring (`__doc__`, `getdoc`) makes no edit prose-only (`reads_live_doc()`).
+DOC_CALLS = {"getdoc", "getsource", "getsourcelines", "getcomments", "get_docstring"}
+READ_CALLS = {"read_text", "read_bytes"}
+# The path methods that list a folder, and the calls a listing passes through unchanged.
+LISTINGS = ("glob", "rglob", "iterdir")
+WRAPPERS = {"sorted", "list", "tuple", "set", "reversed", "iter"}
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -137,47 +167,92 @@ def spans(text: str) -> list[tuple[int, int, set[str]]] | None:
     return out
 
 
-def _touched(text: str, numbers: list[int]) -> tuple[set[str], bool]:
-    """The names whose spans hold any of `numbers` in `text`, and whether any non-blank one lies
-    outside every definition (or the text won't parse)."""
+def _inert(lines: list[str]) -> set[int]:
+    """The 1-based comment lines that change nothing the script runs: every line starting `#`,
+    but for a `#!` line and the PEP 723 block (`# /// script` to `# ///`), which do."""
+    out, block = set(), False
+    for n, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped == "# /// script":
+            block = True
+        elif block:
+            block = stripped != "# ///"
+        elif stripped.startswith("#") and not stripped.startswith("#!"):
+            out.add(n)
+    return out
+
+
+def _touched(text: str, numbers: list[int]) -> tuple[set[str], bool, bool]:
+    """The names whose spans hold any of `numbers` in `text`, whether any non-blank one lies
+    outside every definition (or the text won't parse), a comment line outside every statement
+    (`_inert()`) excepted, and whether any is such a comment line."""
     lines = text.splitlines()
     numbers = [n for n in numbers if n <= len(lines) and lines[n - 1].strip()]
     found = spans(text)
     if found is None:
-        return set(), bool(numbers)
-    names, loose = set(), False
+        return set(), bool(numbers), False
+    names, loose, comment, inert = set(), False, False, _inert(lines)
     for n in numbers:
         owner = next((s for s in found if s[0] <= n <= s[1]), None)
         if owner and owner[2]:
             names |= owner[2]
-        else:
+        elif owner or n not in inert:  # a `#` line inside a statement may be in a string
             loose = True
-    return names, loose
+        else:
+            comment = True
+    return names, loose, comment
 
 
-def changed_names(root: Path, path: str, fork: str) -> tuple[set[str], bool]:
-    """The definitions `path`'s diff against `fork` touches on either side, and whether it made a
-    module-level change; an untracked script counts whole."""
+def _stripped(node: ast.stmt) -> str:
+    """A statement's AST with every docstring inside it removed (its own and its nested
+    functions' and classes'), positions left out: what its code is, comments and formatting
+    being in no AST."""
+    node = copy.deepcopy(node)
+    for n in ast.walk(node):
+        body = getattr(n, "body", None) if isinstance(n, DOC_SCOPES) else None
+        first = body[0] if body and isinstance(body[0], ast.Expr) else None
+        if first and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+            n.body = body[1:]
+    return ast.dump(node, include_attributes=False)
+
+
+def _prose_only(old: ast.Module | None, new: ast.Module | None, name: str) -> bool:
+    """Whether `name` is defined once on each side and its code (`_stripped()`) is the same."""
+    if old is None or new is None:
+        return False
+    sides = [[n for n in tree.body if name in _defined(n)] for tree in (old, new)]
+    if any(len(side) != 1 for side in sides):
+        return False
+    return _stripped(sides[0][0]) == _stripped(sides[1][0])
+
+
+def changed_names(root: Path, path: str, fork: str) -> tuple[set[str], set[str], bool, bool]:
+    """The definitions `path`'s diff against `fork` touches on either side, as code changes and
+    prose-only ones (`_prose_only()`), whether it made a module-level change, and whether it
+    touched a comment line outside every statement; an untracked script counts whole."""
     file = root / path
     new = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
     if file.is_file() and not (_git(root, "ls-files", "--", path) or "").strip():
         everything = list(range(1, len(new.splitlines()) + 1))
-        names, _ = _touched(new, everything)
-        return names, True
+        names, _, _ = _touched(new, everything)
+        return names, set(), True, False
     old = _git(root, "show", f"{fork}:{path}") or ""
     diff = _git(root, "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", fork, "--",
                 path)  # fmt: skip
     if diff is None:
-        return set(), True
+        return set(), set(), True, False
     before, after = [], []
     for m in HUNK_RE.finditer(diff):
         a, b = int(m.group(1)), int(m.group(2) or 1)
         c, d = int(m.group(3)), int(m.group(4) or 1)
         before += range(a, a + b)
         after += range(c, c + d)
-    old_names, old_loose = _touched(old, before)
-    new_names, new_loose = _touched(new, after)
-    return old_names | new_names, old_loose or new_loose
+    old_names, old_loose, old_comment = _touched(old, before)
+    new_names, new_loose, new_comment = _touched(new, after)
+    names = old_names | new_names
+    old_tree, new_tree = _parse(old), _parse(new)
+    prose = {n for n in names if _prose_only(old_tree, new_tree, n)}
+    return names - prose, prose, old_loose or new_loose, old_comment or new_comment
 
 
 def _graph_files(root: Path) -> list[Path]:
@@ -448,22 +523,37 @@ def self_paths(root: Path) -> set[str]:
     return found
 
 
-def runners(root: Path) -> tuple[set[str], dict]:
-    """The tests' own helpers (`tests/*.py` that aren't a test), read for the test files: the
-    top-level definitions that start a script as a process (`_starts()`), with each helper
-    definition reading one, to a fixed point; and the names the helpers assign at module level,
-    which a test importing one (`FACTORY_PY`) reads its argv through, with the scripts' own paths
-    under `SELF_KEY` (`self_paths()`)."""
+def _helper_trees(root: Path) -> list[tuple[str, ast.Module]]:
+    """The tests' own helpers (`tests/*.py` that aren't a test) that parse, as `(text, tree)`."""
     trees = []
     for path in sorted((root / "tests").glob("*.py")):
         text = path.read_text(encoding="utf-8", errors="replace")
         tree = None if path.name.startswith("test_") else _parse(text)
         if tree is not None:
             trees.append((text, tree))
+    return trees
+
+
+def _shared(root: Path, trees: list[tuple[str, ast.Module]]) -> dict:
     shared: dict = {SELF_KEY: self_paths(root)}
     for _, tree in trees:
         for name, values in _assigned(tree).items():
             shared.setdefault(name, []).extend(values)
+    return shared
+
+
+def shared_assigned(root: Path) -> dict:
+    """The names the tests' helpers assign at module level, which a test importing one
+    (`FACTORY_PY`) reads a path through, with the scripts' own paths under `SELF_KEY`."""
+    return _shared(root, _helper_trees(root))
+
+
+def runners(root: Path) -> tuple[set[str], dict]:
+    """The tests' own helpers, read for the test files: the top-level definitions that start a
+    script as a process (`_starts()`), with each helper definition reading one, to a fixed point;
+    and the names they assign at module level (`shared_assigned()`)."""
+    trees = _helper_trees(root)
+    shared = _shared(root, trees)
     starting, defs = set(), []
     for text, tree in trees:
         own = {**shared, **_assigned(tree)}
@@ -488,6 +578,236 @@ def _names(text: str, needle: str) -> bool:
     return re.search(rf"(?<![\w-]){re.escape(needle)}(?![\w-])", text) is not None
 
 
+def _inner(path: str) -> list[str]:
+    """The folder names of a text path below its top level, once a leading `plugins/factory/` is
+    removed: `ship` in `skills/ship/SKILL.md`, none in `docs/REFERENCE.md`."""
+    parts = PurePosixPath(path).parts
+    if path.startswith(FACTORY_PREFIX):
+        parts = parts[len(PurePosixPath(FACTORY_PREFIX).parts) :]
+    return list(parts[1:-1])
+
+
+def _arguments(tree: ast.Module) -> dict[str, dict[str, list[ast.expr]]]:
+    """Each top-level function's parameters, as the values its calls in the same module pass
+    them (`_prose(ROOT)` gives `_prose(root)`'s `root` the value `ROOT`), positionally or by
+    keyword. A name the calling function assigns (a local, a loop's name) is read as the values
+    it assigns, and a caller's own parameter passed on as what its callers pass it. A parameter
+    no call passes has none, and reads as a value it can't read (`tmp_path`)."""
+    defs = {n.name: n.args for n in tree.body if isinstance(n, ast.FunctionDef)}
+    local = {n.name: _assigned(n) for n in tree.body if isinstance(n, ast.FunctionDef)}
+    params = {f: {a.arg for a in (*x.posonlyargs, *x.args, *x.kwonlyargs)} for f, x in defs.items()}
+    raw: dict[tuple[str, str], list[tuple[ast.expr, str | None]]] = {}
+    for top in tree.body:
+        caller = top.name if isinstance(top, ast.FunctionDef) else None
+        for call in (n for n in ast.walk(top) if isinstance(n, ast.Call)):
+            callee = getattr(call.func, "id", None)
+            if callee not in defs:
+                continue
+            names = [a.arg for a in (*defs[callee].posonlyargs, *defs[callee].args)]
+            pairs = []
+            for name, value in zip(names, call.args, strict=False):
+                if isinstance(value, ast.Starred):
+                    break
+                pairs.append((name, value))
+            pairs += [(k.arg, k.value) for k in call.keywords if k.arg]
+            for name, value in pairs:
+                raw.setdefault((callee, name), []).append((value, caller))
+
+    def expand(value: ast.expr, caller: str | None, seen: frozenset) -> list[ast.expr]:
+        mark = ("local", caller, getattr(value, "id", None))
+        if not (isinstance(value, ast.Name) and caller) or mark in seen:
+            return [value]
+        if value.id in local[caller]:
+            names = seen | {mark}
+            return [e for v in local[caller][value.id] for e in expand(v, caller, names)]
+        if value.id in params[caller] and (caller, value.id) not in seen:
+            return resolve((caller, value.id), seen | {(caller, value.id)})
+        return [value]
+
+    def resolve(key: tuple[str, str], seen: frozenset) -> list[ast.expr]:
+        return [
+            e for value, caller in raw.get(key, []) for e in expand(value, caller, seen | {key})
+        ]
+
+    found: dict[str, dict[str, list[ast.expr]]] = {}
+    for callee, name in raw:
+        found.setdefault(callee, {})[name] = resolve((callee, name), frozenset())
+    return found
+
+
+def _scoped_calls(scope: ast.AST, outer: dict):
+    """Each call in `scope` and the scopes nested in it, with the names read where it is: its own
+    scope's assignments over the enclosing ones' (`outer`), and a top-level function's parameters
+    read as the values its module's calls pass them (`_arguments()`)."""
+    assigned = {**outer, **_assigned(scope)}
+    passed = _arguments(scope) if isinstance(scope, ast.Module) else {}
+    for node in _own(scope):
+        if isinstance(node, SCOPES):
+            given = passed.get(getattr(node, "name", ""), {})
+            yield from _scoped_calls(node, {**assigned, **given})
+        elif isinstance(node, ast.Call):
+            yield node, assigned
+
+
+def _folders(node: ast.AST, assigned: dict, seen: frozenset = frozenset()) -> set[str] | None:
+    """The checkout folders a listing's receiver can be, relative to the checkout (`""` its root),
+    or None for a scratch folder: one built on a parameter or a value it can't read (`tmp_path`,
+    an unknown call's result). A folder built on `__file__` is in the checkout: a test's own is
+    `tests/<file>`, so `Path(__file__).parents[1]` is the root; a module's `__file__` or a
+    script's own path under `SELF_KEY` is a file at a depth it can't tell (`**/<file>`), and
+    `**` matches any folders (`_listed()`), which only widens. A part it can't read is `**` too.
+    A bare string is relative to the tests' working directory, the checkout's root."""
+    if isinstance(node, ast.Constant):
+        return {node.value.strip("/")} if isinstance(node.value, str) else None
+    if isinstance(node, ast.Name):
+        if node.id == "__file__":
+            return {OWN_FILE}
+        if node.id in seen:
+            return None
+        found = [_folders(v, assigned, seen | {node.id}) for v in assigned.get(node.id, [])]
+        found = [f for f in found if f is not None]
+        return set().union(*found) if found else None
+    if isinstance(node, ast.Attribute):
+        if node.attr == "__file__" or node.attr in assigned.get(SELF_KEY, ()):
+            return {"**/__file__"}
+        if node.attr in ("parent", "parents"):  # `.parents` alone goes up as far as it likes
+            found = _folders(node.value, assigned, seen)
+            up = 1 if node.attr == "parent" else None
+            return None if found is None else {_up(f, up) for f in found}
+        return None
+    if isinstance(node, ast.Subscript):  # `.parents[1]`
+        value, index = node.value, node.slice
+        if not (isinstance(value, ast.Attribute) and value.attr == "parents"):
+            return None
+        found = _folders(value.value, assigned, seen)
+        level = (
+            index.value + 1
+            if isinstance(index, ast.Constant) and type(index.value) is int
+            else None
+        )
+        return None if found is None else {_up(f, level) for f in found}
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        base = _folders(node.left, assigned, seen)
+        if base is None:
+            return None
+        return _joined([base, _exact(node.right, assigned)], "/")
+    if isinstance(node, ast.List | ast.Tuple | ast.Set):
+        found = [_folders(e, assigned, seen) for e in node.elts]
+        found = [f for f in found if f is not None]
+        return set().union(*found) if found else None
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr in ("resolve", "absolute", "as_posix"):
+            return _folders(func.value, assigned, seen)
+        if getattr(func, "id", None) in WRAPPERS and node.args:  # `sorted(ROOT.iterdir())`
+            return _folders(node.args[0], assigned, seen)
+        if isinstance(func, ast.Attribute) and func.attr in LISTINGS:  # a name a listing binds
+            found = _folders(func.value, assigned, seen)
+            return None if found is None else _joined([found, {"**"}], "/")
+        if isinstance(func, ast.Attribute) and func.attr == "joinpath":
+            base, rest = func.value, node.args
+        elif getattr(func, "id", None) in PATH_CALLS and node.args:
+            base, rest = node.args[0], node.args[1:]
+        else:
+            return None
+        found = _folders(base, assigned, seen)
+        if found is None:
+            return None
+        return _joined([found, *(_exact(a, assigned) for a in rest)], "/")
+    return None
+
+
+def _up(folder: str, levels: int | None) -> str:
+    """`folder` `levels` folders up (None, any number); past the root, or from a `**` it can't
+    place, it is `**`, any folders."""
+    parts = [p for p in folder.split("/") if p]
+    if "**" in parts:
+        return "/".join(parts[: parts.index("**") + 1])
+    if levels is None or levels > len(parts):
+        return "**"
+    return "/".join(parts[: len(parts) - levels])
+
+
+def _exact(node: ast.AST, assigned: dict, seen: frozenset = frozenset()) -> set[str]:
+    """The strings a folder's joined part can be, or `{"**"}`, any folders, when any of it can't
+    be read (a parameter, an f-string with a value in it, a call), which only widens."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value.strip("/") or "."}
+    values: list[ast.AST] = []
+    if isinstance(node, ast.Name) and node.id not in seen:
+        values, seen = assigned.get(node.id, []), seen | {node.id}
+    elif isinstance(node, ast.List | ast.Tuple | ast.Set):
+        values = node.elts
+    found = [_exact(v, assigned, seen) for v in values]
+    if not found or any("**" in f for f in found):
+        return {"**"}
+    return set().union(*found)
+
+
+def _pattern(node: ast.AST | None, assigned: dict) -> list[str]:
+    """A listing's glob patterns: a string, or a name assigned strings alone; anything else (an
+    f-string, a module's constant) can't be read, and matches every file (`**/*`)."""
+    values = assigned.get(node.id, []) if isinstance(node, ast.Name) else [node]
+    if values and all(isinstance(v, ast.Constant) and isinstance(v.value, str) for v in values):
+        return [v.value for v in values]
+    return ["**/*"]
+
+
+def _glob_match(parts: tuple[str, ...], pattern: list[str]) -> bool:
+    """Whether a relative path's parts match a glob's, `**` any number of folders."""
+    if not pattern:
+        return not parts
+    if pattern[0] == "**":
+        return _glob_match(parts, pattern[1:]) or bool(parts) and _glob_match(parts[1:], pattern)
+    return bool(parts) and fnmatchcase(parts[0], pattern[0]) and _glob_match(parts[1:], pattern[1:])
+
+
+def _listed(path: str, folder: str, pattern: str) -> bool:
+    """Whether listing `folder` with `pattern` returns `path`: a named folder is matched against
+    the path's folders from the end, anywhere in it (`ROOT / "agents"` holds
+    `plugins/factory/agents/x.md` too), which only widens; the root (`""`) is the root alone; a
+    `**` in it is any folders under the ones before it."""
+    parts = PurePosixPath(path).parts
+    where = [p for p in folder.split("/") if p not in ("", ".")]
+    pat = [p for p in pattern.split("/") if p not in ("", ".")]
+    if "**" in where:  # a part it couldn't read: any folders under the ones before it
+        cut = where.index("**")
+        where, pat = where[:cut], [*where[cut:], *pat]
+    for end in range(len(where), len(parts)) if where else [0]:
+        if list(parts[end - len(where) : end]) == where and _glob_match(parts[end:], pat):
+            return True
+    return False
+
+
+def lists(text: str, path: str, shared: dict) -> bool:
+    """Whether a test file's code lists a checkout folder holding `path`: `glob`, `rglob` and
+    `iterdir` on a path, `glob.glob`, or `os.listdir`, `os.scandir` and `os.walk`, the folder
+    read through the names its scope, the module and the helpers (`shared`) assign
+    (`_folders()`); True when it won't parse."""
+    tree = _parse(text)
+    if tree is None:
+        return True
+    for call, assigned in _scoped_calls(tree, shared):
+        func, first = call.func, call.args[0] if call.args else None
+        named = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        module = getattr(func.value, "id", None) if isinstance(func, ast.Attribute) else None
+        if module == "glob" and named in ("glob", "iglob"):
+            receiver, patterns = ast.Constant(""), _pattern(first, assigned)
+        elif module in ("os", None) and named in ("listdir", "scandir", "walk"):
+            receiver = first or ast.Constant("")
+            patterns = ["**/*"] if named == "walk" else ["*"]
+        elif isinstance(func, ast.Attribute) and named in LISTINGS:
+            receiver = func.value
+            patterns = ["*"] if named == "iterdir" else _pattern(first, assigned)
+            patterns = [f"**/{p}" for p in patterns] if named == "rglob" else patterns
+        else:
+            continue
+        folders = _folders(receiver, assigned)
+        if folders and any(_listed(path, f, p) for f in folders for p in patterns):
+            return True
+    return False
+
+
 def argv_strings(text: str) -> set[str]:
     """The string constants a test file holds where an argv is built: a call's positional
     argument, an element of a list or tuple passed to a call (positionally or as `args=`), or
@@ -510,19 +830,104 @@ def argv_strings(text: str) -> set[str]:
     return out
 
 
+def _call_name(call: ast.Call) -> str | None:
+    func = call.func
+    return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+
+
+def reads_source(text: str, paths: list[str], shared: dict, wide: bool = False) -> bool:
+    """Whether a test file's code reads one of the scripts `paths` as a file: `read_text`,
+    `read_bytes` or `open` on a path naming it (read as `_strings()` reads an argv; when `wide`,
+    a loaded module's `__file__` or own path names every script), or such a read in a file whose
+    code lists a checkout folder holding it (`lists()`: `for p in SCRIPTS.glob("*.py")`). True
+    when it won't parse."""
+    tree = _parse(text)
+    if tree is None:
+        return True
+    held = {PurePosixPath(p).name for p in paths}
+    own = {"__file__", *shared.get(SELF_KEY, ())} if wide else set()
+    reads = False
+    for call, assigned in _scoped_calls(tree, shared):
+        named = _call_name(call)
+        if named in READ_CALLS and isinstance(call.func, ast.Attribute):
+            target = call.func.value
+        elif named == "open" and isinstance(call.func, ast.Name) and call.args:
+            target = call.args[0]
+        else:
+            continue
+        reads = True
+        for s in _strings(target, assigned):
+            pure = PurePosixPath(s)
+            if pure.name in held or (s.startswith("scripts/") and pure.stem in own):
+                return True
+    return reads and any(lists(text, p, shared) for p in paths)
+
+
+def reads_doc(text: str, paths: list[str], shared: dict) -> bool:
+    """Whether a test file's code reads a docstring or source (`__doc__`, `DOC_CALLS`), or reads
+    one of the scripts `paths` as a file (`reads_source()`, `wide`); never a comment or a
+    docstring of its own. True when it won't parse."""
+    tree = _parse(text)
+    if tree is None:
+        return True
+    if any(isinstance(n, ast.Attribute) and n.attr == "__doc__" for n in ast.walk(tree)):
+        return True
+    if any(_call_name(n) in DOC_CALLS for n in ast.walk(tree) if isinstance(n, ast.Call)):
+        return True
+    return reads_source(text, paths, shared, wide=True)
+
+
+def reads_live_doc(root: Path) -> bool:
+    """Whether a script or a tests' helper reads a live docstring in its code (`__doc__`, or a
+    `getdoc` call): then a docstring can change what runs, and no edit is prose-only.
+    `ast.get_docstring` over parsed text reads a file as data and doesn't count. True when one
+    won't parse."""
+    for path in _graph_files(root):
+        tree = _parse(path.read_text(encoding="utf-8", errors="replace"))
+        if tree is None:
+            return True
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Attribute) and n.attr == "__doc__":
+                return True
+            if isinstance(n, ast.Call) and _call_name(n) == "getdoc":
+                return True
+    return False
+
+
 def _tests(root: Path) -> dict[str, str]:
     return {f"tests/{p.name}": p.read_text(encoding="utf-8", errors="replace")
             for p in sorted((root / "tests").glob("test_*.py"))}  # fmt: skip
 
 
-def select_names(root: Path, names: set[str], starters: bool = False) -> list[str]:
+def select_names(
+    root: Path,
+    names: set[str],
+    starters: bool = False,
+    prose: set[str] = frozenset(),
+    files: list[str] | tuple[str, ...] = (),
+    scripts: list[str] | tuple[str, ...] = (),
+) -> list[str]:
     """The test files to run for the script definitions `names` changed alone, with no git call:
     `ALWAYS`, the tests naming one, those reading their bounded reach in code (`reach()`) or a
     reached command's name in an argv, and the tests that start a script, when `starters` (a
     changed script with a module-level change, or no `main()`) or the bounded reach holds `main`
-    or a command."""
+    or a command. The `prose` definitions changed only their docstrings or comments: they add
+    the tests naming one, and follow no caller; but while a script reads a live docstring
+    (`reads_live_doc()`) they count with `names`. The scripts `files`, whose docstrings or
+    comments changed, add the tests reading docstrings or source (`reads_doc()`), and every
+    changed script in `scripts` the tests reading it as a file (`reads_source()`)."""
     tests = _tests(root)
     picked = {p for p in ALWAYS if p in tests}
+    if prose and reads_live_doc(root):
+        names, prose = names | prose, frozenset()
+    picked |= {t for t, text in tests.items() if set(WORD_RE.findall(text)) & prose}
+    if files or scripts:
+        shared = shared_assigned(root)
+        picked |= {
+            t for t, text in tests.items()
+            if files and reads_doc(text, list(files), shared)
+            or scripts and reads_source(text, list(scripts), shared)
+        }  # fmt: skip
     bounded = reach(root, names) if names else set()
     found = commands(root)
     if starters or bounded & ({"main"} | set(found)):
@@ -538,14 +943,49 @@ def select_names(root: Path, names: set[str], starters: bool = False) -> list[st
     return sorted(picked)
 
 
-def _entry_known(file: Path, changed: set[str]) -> bool:
+def _is_main_block(node: ast.stmt) -> bool:
+    """`if __name__ == "__main__":`, or any top-level `if` reading `__name__`."""
+    return isinstance(node, ast.If) and any(
+        isinstance(n, ast.Name) and n.id == "__name__" for n in ast.walk(node.test)
+    )
+
+
+def bound_modules(root: Path) -> set[str]:
+    """The scripts a loader binds: one with no top-level `main()` and no `if __name__` block,
+    whose file name a string constant in a top-level function's body holds (`"retro.py"`), when
+    a graph file assigns that function's call to a name at its top level (`retro =
+    _load_retro()`). Its definitions reach the loader's commands through the binding
+    (`retro.<name>`), so the name graph can tell what reaches them."""
+    held: set[str] = set()
+    candidates: dict[str, str] = {}
+    for path in _graph_files(root):
+        tree = _parse(path.read_text(encoding="utf-8", errors="replace"))
+        if tree is None:
+            continue
+        rel = path.relative_to(root).as_posix()
+        own_entry = any(_is_main_block(n) or "main" in _defined(n) for n in tree.body)
+        if kind(rel) == "script" and not own_entry:
+            candidates[rel] = path.name
+        loaders = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+        for node in tree.body:
+            call = node.value if isinstance(node, ast.Assign) else None
+            name = getattr(call.func, "id", None) if isinstance(call, ast.Call) else None
+            if name in loaders and not call.args:
+                held |= {n.value for n in ast.walk(loaders[name])
+                         if isinstance(n, ast.Constant) and isinstance(n.value, str)}  # fmt: skip
+    return {rel for rel, name in candidates.items()
+            if any(s == name or s.endswith(f"/{name}") for s in held)}  # fmt: skip
+
+
+def _entry_known(file: Path, changed: set[str], bound: bool = False) -> bool:
     """Whether the graph can tell what reaches a script's changed definitions: it defines a
-    top-level `main()` and still defines each of `changed` (a deleted one, a `@command` among
-    them, is read by nothing). False when it is gone or won't parse."""
+    top-level `main()`, or a loader binds it (`bound_modules()`), and it still defines each of
+    `changed` (a deleted one, a `@command` among them, is read by nothing). False when it is gone
+    or won't parse."""
     text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
     found = spans(text)
     defined = set().union(*(names for _, _, names in found)) if found else set()
-    return "main" in defined and changed <= defined
+    return bool(found) and ("main" in defined or bound) and changed <= defined
 
 
 def select(root: Path, changed: list[str], fork: str) -> list[str]:
@@ -555,21 +995,34 @@ def select(root: Path, changed: list[str], fork: str) -> list[str]:
         return [WHOLE]
     tests = _tests(root)
     picked = {p for p, k in kinds.items() if k == "test" and p in tests}
+    scripts = [p for p, k in kinds.items() if k == "script"]
+    read = {path: changed_names(root, path, fork) for path in scripts}
+    if any(r[1] for r in read.values()) and reads_live_doc(root):
+        read = {path: (code | prose, set(), *rest) for path, (code, prose, *rest) in read.items()}
+    bound = bound_modules(root) if scripts else set()
     names: set[str] = set()
+    prose_names: set[str] = set()
     starters = False
-    for path in (p for p, k in kinds.items() if k == "script"):
-        found, loose = changed_names(root, path, fork)
+    for path, (found, prose, loose, _) in read.items():
         names |= found
-        starters = starters or loose or not _entry_known(root / path, found)
+        prose_names |= prose
+        entry = not found or _entry_known(root / path, found, path in bound)
+        starters = starters or loose or not entry
         if loose:
             stem = PurePosixPath(path)
             picked |= {t for t, text in tests.items()
                        if stem.name in text or _names(text, stem.stem)}  # fmt: skip
-    picked |= set(select_names(root, names, starters=starters))
-    for path in (p for p, k in kinds.items() if k == "text"):
-        pure = PurePosixPath(path)
-        needles = [path, pure.name, *(part for part in pure.parent.parts if part != ".")]
-        picked |= {t for t, text in tests.items() if any(_names(text, n) for n in needles)}
+    # A docstring or a comment changed: its readers run (R9), a loose comment's too (R10).
+    files = [path for path, (_, prose, _, comment) in read.items() if prose or comment]
+    picked |= set(select_names(root, names, starters, prose_names, files, scripts))
+    texts = [p for p, k in kinds.items() if k == "text"]
+    shared = shared_assigned(root) if texts else {}
+    for path in texts:
+        needles = [path, PurePosixPath(path).name, *_inner(path)]
+        picked |= {
+            t for t, text in tests.items()
+            if any(_names(text, n) for n in needles) or lists(text, path, shared)
+        }  # fmt: skip
     return sorted(picked)
 
 

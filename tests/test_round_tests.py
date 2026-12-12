@@ -299,6 +299,193 @@ def test_a_module_level_change_selects_by_file(repo) -> None:
     assert "tests/test_by_file.py" in picked and "tests/test_other.py" not in picked
 
 
+def test_a_docstring_edit_skips_the_callers(repo) -> None:
+    """348 R8: a definition whose code is the same but for its docstring, its comments or its
+    formatting is prose-only: it runs the tests naming it, never its callers' tests, and starts
+    no script's tests by itself."""
+    for old, new in [
+        ("def helper():\n", 'def helper():\n    """The limit."""\n'),
+        ("    return LIMIT\n", "    # the limit\n    return LIMIT\n"),
+        ("# The helper's own comment.", "# The helper, said again."),
+        ("    return LIMIT\n", "    return (\n        LIMIT\n    )\n"),
+    ]:
+        _git(repo, "checkout", "-q", "--", "scripts/app.py")
+        _edit(repo, old, new)
+        picked = _picked(repo, "scripts/app.py")
+        assert "tests/test_helper.py" in picked, new
+        assert "tests/test_caller.py" not in picked and "tests/test_whole.py" not in picked, new
+
+
+SHAPES = """\
+class Shape:
+    def area(self):
+        \"\"\"The area.\"\"\"
+        return 1
+
+
+def outer():
+    def inner():
+        \"\"\"Inside.\"\"\"
+        return 2
+
+    return inner()
+
+
+def use_shape():
+    return Shape().area() + outer()
+"""
+
+
+def test_a_nested_docstring_edit_skips_the_callers(repo) -> None:
+    """348 R8: a method's or a nested function's docstring is removed too, so editing one is
+    prose-only, and the caller's test doesn't run."""
+    test = "def test_it():\n    assert use_shape\n"
+    _commit(repo, {"scripts/shapes.py": SHAPES, "tests/test_use_shape.py": test})
+    _git(repo, "branch", "-f", "main")
+    path = repo / "scripts" / "shapes.py"
+    for old, new in [("The area.", "The shape's area."), ("Inside.", "The inner one.")]:
+        path.write_text(SHAPES.replace(old, new), encoding="utf-8", newline="\n")
+        assert "tests/test_use_shape.py" not in _picked(repo, "scripts/shapes.py"), new
+    path.write_text(SHAPES.replace("return 2", "return 3"), encoding="utf-8", newline="\n")
+    assert "tests/test_use_shape.py" in _picked(repo, "scripts/shapes.py"), "a code edit"
+
+
+def test_a_docstring_and_code_edit_is_code(repo) -> None:
+    """348 R8: a docstring edit beside a code edit in the same definition is a code change."""
+    _edit(repo, "def helper():\n    return LIMIT\n", 'def helper():\n    """X."""\n    return 4\n')
+    assert "tests/test_caller.py" in _picked(repo, "scripts/app.py")
+
+
+DOC_READERS = {
+    # Each reads a docstring or the changed script's source: it runs on a prose-only edit.
+    "tests/test_doc_attr.py": (
+        'import app\n\n\ndef test_it():\n    assert "x" in app.helper.__doc__\n'
+    ),
+    "tests/test_getdoc.py": (
+        "import inspect\n\nimport app\n\n\ndef test_it():\n"
+        "    assert all(inspect.getdoc(f) for f in vars(app).values() if callable(f))\n"
+    ),
+    "tests/test_source.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it():\n    assert "x" in (ROOT / "scripts" / "app.py").read_text()\n'
+    ),
+    "tests/test_module_source.py": (
+        "import app\n\n\ndef test_it():\n    with open(app.__file__) as f:\n        assert f\n"
+    ),
+    "tests/test_getsource.py": (
+        "import inspect\n\nimport app\n\n\ndef test_it():\n    assert inspect.getsource(app)\n"
+    ),
+    "tests/test_getsourcelines.py": (
+        "import inspect\n\nimport app\n\n\ndef test_it():\n    assert inspect.getsourcelines(app)\n"
+    ),
+    "tests/test_getcomments.py": (
+        "import inspect\n\nimport app\n\n\ndef test_it():\n    assert inspect.getcomments(app)\n"
+    ),
+    "tests/test_get_docstring.py": (
+        "import ast\n\n\ndef test_it(tree):\n    assert ast.get_docstring(tree)\n"
+    ),
+    "tests/test_read_bytes.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it():\n    assert (ROOT / "scripts" / "app.py").read_bytes()\n'
+    ),
+    "tests/test_scan.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it():\n    for p in (ROOT / "scripts").glob("*.py"):\n'
+        '        assert "x" not in p.read_text()\n'
+    ),
+}
+NOT_DOC_READERS = {
+    "tests/test_says_doc.py": (
+        '"""Reads `x.__doc__`, and calls `inspect.getsource()`."""\n\n\n'
+        "def test_it():\n    # inspect.getsource(x) and y.__doc__, read_text()\n    pass\n"
+    ),
+    "tests/test_lists_only.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it():\n    assert list((ROOT / "scripts").glob("*.py"))\n'
+    ),
+    "tests/test_reads_doc.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it():\n    assert (ROOT / "docs" / "guide.md").read_text()\n'
+    ),
+}
+
+
+def test_a_docstring_reader_still_runs(repo) -> None:
+    """348 R9: a test whose code reads a docstring (`__doc__`, `getdoc`, `getsource`, …) or reads
+    the changed script's file runs on a prose-only edit; one reading another file doesn't."""
+    _commit(repo, {**DOC_READERS, **NOT_DOC_READERS})
+    _edit(repo, "def caller():\n", 'def caller():\n    """Calls."""\n')
+    picked = set(_picked(repo, "scripts/app.py"))
+    assert set(DOC_READERS) <= picked, set(DOC_READERS) - picked
+    assert not set(NOT_DOC_READERS) & picked
+
+
+SCANNERS = {
+    # Each reads the changed script as a file: it runs on any change to it.
+    "tests/test_scan.py": DOC_READERS["tests/test_scan.py"],
+    "tests/test_source.py": DOC_READERS["tests/test_source.py"],
+}
+
+
+def test_a_script_reader_runs_on_any_change_to_it(repo) -> None:
+    """Round 1: a test reading the changed script as a file, by its path or through a listing
+    holding it, runs on a code edit and a loose comment too; a test listing the scripts without
+    reading them doesn't; a module's `__file__` read runs on a comment edit."""
+    readers = {
+        **SCANNERS,
+        "tests/test_module_source.py": DOC_READERS["tests/test_module_source.py"],
+    }
+    _commit(repo, {**readers, **NOT_DOC_READERS})
+    _edit(repo, "    return os.sep\n", "    return os.linesep\n")
+    picked = set(_picked(repo, "scripts/app.py"))
+    assert set(SCANNERS) <= picked and not set(NOT_DOC_READERS) & picked, picked
+    _git(repo, "checkout", "-q", "--", "scripts/app.py")
+    gap = "    return LIMIT\n\n\ndef caller"
+    _edit(repo, gap, gap.replace("\n\n\n", "\n\n\n# A loose note.\n\n\n"))
+    picked = set(_picked(repo, "scripts/app.py"))
+    assert set(readers) <= picked and not set(NOT_DOC_READERS) & picked, picked
+
+
+@pytest.mark.parametrize(
+    "show",
+    ["import app\n\n\ndef show():\n    return app.helper.__doc__\n",
+     "import inspect\n\nimport app\n\n\ndef show():\n    return inspect.getdoc(app.helper)\n"],
+    ids=["__doc__", "getdoc"],
+)  # fmt: skip
+def test_a_live_docstring_read_disables_prose(repo, show) -> None:
+    """348 R11: while a script's code reads a live docstring (`__doc__`, `inspect.getdoc`), no
+    edit is prose-only."""
+    _commit(repo, {"scripts/show.py": show})
+    assert rounds.reads_live_doc(repo)
+    _edit(repo, "def helper():\n", 'def helper():\n    """The limit."""\n')
+    assert "tests/test_caller.py" in _picked(repo, "scripts/app.py")
+
+
+def test_a_loose_comment_is_no_module_change(repo) -> None:
+    """348 R10: a comment line outside every definition is no module-level change, so it runs
+    neither the tests naming the script nor those that start one; a module docstring still is,
+    and so is a line of the PEP 723 block or the `#!` line, which change how the script runs."""
+    gap = "    return LIMIT\n\n\ndef caller"
+    _edit(repo, gap, gap.replace("\n\n\n", "\n\n\n# A loose note.\n\n\n"))
+    picked = _picked(repo, "scripts/app.py")
+    assert "tests/test_by_file.py" not in picked and "tests/test_whole.py" not in picked, picked
+    _git(repo, "checkout", "-q", "--", "scripts/app.py")
+    _edit(repo, "import os\n", '"""The app."""\n\nimport os\n')
+    picked = _picked(repo, "scripts/app.py")
+    assert "tests/test_by_file.py" in picked and "tests/test_whole.py" in picked, "a docstring"
+    _commit(repo, {"scripts/app.py": '"""The app.\n\n# Not a comment.\n"""\n\n' + APP})
+    _git(repo, "branch", "-f", "main")
+    _edit(repo, "# Not a comment.", "# Still not one.")
+    assert "tests/test_by_file.py" in _picked(repo, "scripts/app.py"), "a `#` line in a docstring"
+    header = "#!/usr/bin/env python3\n# /// script\n# dependencies = []\n# ///\n"
+    _commit(repo, {"scripts/app.py": header + APP})
+    _git(repo, "branch", "-f", "main")
+    for old, new in [("# dependencies = []", '# dependencies = ["x"]'), ("python3", "python")]:
+        _git(repo, "checkout", "-q", "--", "scripts/app.py")
+        _edit(repo, old, new)
+        assert "tests/test_by_file.py" in _picked(repo, "scripts/app.py"), new
+
+
 def test_a_changed_test_runs(repo) -> None:
     """R11d: a changed or added test file is selected; a removed one can't be."""
     _write(repo, "tests/test_new.py", "def test_it():\n    pass\n")
@@ -376,6 +563,78 @@ def test_a_process_starting_test_waits_for_an_entry_point(repo) -> None:
     assert gone != ENTRY
     path.write_text(gone, encoding="utf-8", newline="\n")
     assert "tests/test_whole.py" in _picked(repo, "scripts/entry.py"), "a deleted command"
+
+
+LOADER = """\
+from pathlib import Path
+
+
+def command(name):
+    return lambda f: f
+
+
+def _load_lib():
+    return load(Path(__file__).with_name("lib.py"))
+
+
+lib = _load_lib()
+
+
+@command("go")
+def cli_go(args):
+    return lib.used()
+
+
+def main():
+    return 0
+"""
+LIB = """\
+def leaf():
+    return 1
+
+
+def used():
+    return 2
+"""
+
+
+def _bound(repo: Path) -> Path:
+    """`scripts/lib.py`, bound by `scripts/cli.py`'s loader, committed on `main` too."""
+    _commit(repo, {"scripts/cli.py": LOADER, "scripts/lib.py": LIB})
+    _git(repo, "branch", "-f", "main")
+    return repo / "scripts" / "lib.py"
+
+
+def test_a_bound_module_waits_for_its_reach(repo) -> None:
+    """348 R5: a module with no `main()` that a loader binds to a name is judged by its reach, as
+    a script with `main()` is: a leaf starts nothing, a definition a command reads does."""
+    lib = _bound(repo)
+    assert "scripts/lib.py" in rounds.bound_modules(repo)
+    assert "scripts/app.py" not in rounds.bound_modules(repo), "no loader names it"
+    lib.write_text(LIB.replace("return 1", "return 3"), encoding="utf-8", newline="\n")
+    assert "tests/test_whole.py" not in _picked(repo, "scripts/lib.py")
+    lib.write_text(LIB.replace("return 2", "return 3"), encoding="utf-8", newline="\n")
+    assert "tests/test_whole.py" in _picked(repo, "scripts/lib.py")
+    block = 'def go():\n    return 1\n\n\nif __name__ == "__main__":\n    go()\n'
+    loader = 'def _load_run():\n    return load("run.py")\n\n\nrun = _load_run()\n'
+    _write(repo, "scripts/runner.py", loader)
+    _write(repo, "scripts/run.py", block)
+    assert "scripts/run.py" not in rounds.bound_modules(repo), "an `if __name__` block"
+    _write(repo, "scripts/run.py", block.split("\n\n\nif")[0] + "\n")
+    assert "scripts/run.py" in rounds.bound_modules(repo), "the same loader binds it without"
+
+
+def test_a_bound_module_still_widens_on_doubt(repo) -> None:
+    """348 R7: a deleted definition, a module-level change or a bound module that won't parse
+    still runs the tests that start a script."""
+    lib = _bound(repo)
+    for text, why in [
+        (LIB.replace("def leaf():\n    return 1\n\n\n", ""), "a deleted definition"),
+        ("import os\n" + LIB, "a module-level change"),
+        (LIB.replace("def leaf():", "def leaf(:"), "won't parse"),
+    ]:
+        lib.write_text(text, encoding="utf-8", newline="\n")
+        assert "tests/test_whole.py" in _picked(repo, "scripts/lib.py"), why
 
 
 RUNNERS = {
@@ -515,13 +774,103 @@ def test_only_a_test_starting_a_script_follows_every_script(repo) -> None:
 
 
 def test_a_text_path_selects_the_tests_naming_it(repo) -> None:
-    """R11f: a doc selects the tests naming its path, its file name or a parent folder's name."""
+    """R11f, as 348 narrows it: a doc selects the tests naming its path or its file name, and
+    never an unrelated one."""
     _write(repo, "docs/guide.md", "# Guide, again\n")
     picked = _picked(repo, "docs/guide.md")
     assert "tests/test_guide.py" in picked and "tests/test_helper.py" not in picked
+    _write(repo, "tests/test_full.py", 'DOC = "docs/guide.md"\n')
+    assert "tests/test_full.py" in _picked(repo, "docs/guide.md")
+
+
+def test_a_top_level_folder_name_selects_nothing(repo) -> None:
+    """348 R1: the top-level folder is never a word, and under `plugins/factory/` the folder
+    after it is the top level, so a test saying `docs` or `factory` runs for neither."""
     _write(repo, "docs/other.md", "# Other\n")
+    _write(repo, "plugins/factory/README.md", "# Factory\n")
     _write(repo, "tests/test_folder.py", 'WHERE = "docs"\n')
-    assert "tests/test_folder.py" in _picked(repo, "docs/other.md")
+    _write(repo, "tests/test_comment.py", "# the docs reviewer\n")
+    _write(repo, "tests/test_factory_word.py", 'NAME = "factory"\n')
+    picked = set(_picked(repo, "docs/other.md", "plugins/factory/README.md"))
+    named = {"tests/test_folder.py", "tests/test_comment.py", "tests/test_factory_word.py"}
+    assert not picked & named, picked & named
+
+
+def test_a_skill_folder_name_still_selects(repo) -> None:
+    """348 R2: a folder below the top level still names what a test is about."""
+    _write(repo, "skills/ship/SKILL.md", "# Ship\n")
+    _write(repo, "tests/test_ship.py", 'def test_it():\n    skill("ship")\n')
+    assert "tests/test_ship.py" in _picked(repo, "skills/ship/SKILL.md")
+
+
+# A test file's head: `ROOT`, the checkout's root, from its own `__file__`.
+HEAD = "import os\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+# A function of the module reading a parameter it is passed.
+MD = 'def _md(root):\n    return list((root / "docs").glob("*.md"))\n\n\n'
+LISTERS = {
+    # Each lists a folder in the checkout holding `docs/other.md`: it runs.
+    "tests/test_list_rglob_root.py": HEAD + 'def test_it():\n    assert list(ROOT.rglob("*.md"))\n',
+    "tests/test_list_iterdir.py": (
+        HEAD + 'def test_it():\n    assert list((ROOT / "docs").iterdir())\n'
+    ),
+    "tests/test_list_listdir.py": HEAD + 'def test_it():\n    assert os.listdir(ROOT / "docs")\n',
+    "tests/test_list_scandir.py": HEAD + 'def test_it():\n    assert os.scandir(ROOT / "docs")\n',
+    "tests/test_list_path.py": (
+        HEAD + 'def test_it():\n    assert list(Path(ROOT, "docs").glob("*.md"))\n'
+    ),
+    "tests/test_list_joinpath.py": (
+        HEAD + 'def test_it():\n    assert list(ROOT.joinpath("docs").glob("*.md"))\n'
+    ),
+    "tests/test_list_helper_root.py": (
+        "from paths import ROOT\n\n\n"
+        'def test_it():\n    assert list((ROOT / "docs").glob("*.md"))\n'
+    ),
+    "tests/test_list_passed.py": HEAD + MD + "def test_it():\n    assert _md(ROOT)\n",
+    "tests/test_list_md.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it():\n    assert list((ROOT / "docs").glob("*.md"))\n'
+    ),
+    "tests/test_list_walk.py": (
+        "import os\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        "def test_it():\n    for top in ('docs', 'skills'):\n"
+        "        assert list(os.walk(ROOT / top))\n"
+    ),
+    "tests/test_list_unread.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it(kind):\n    assert list((ROOT / "docs").glob(f"*.{kind}"))\n'
+    ),
+}
+NOT_LISTERS = {
+    # Each lists a folder, but not one holding `docs/other.md` by its pattern or its root.
+    "tests/test_list_root_only.py": HEAD + 'def test_it():\n    assert list(ROOT.glob("*.md"))\n',
+    "tests/test_list_passed_scratch.py": (
+        HEAD + MD + "def test_it(tmp_path):\n    assert not _md(tmp_path)\n"
+    ),
+    "tests/test_list_html.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it():\n    assert not list((ROOT / "docs").glob("*.html"))\n'
+    ),
+    "tests/test_list_scratch.py": (
+        'def test_it(tmp_path):\n    assert not list(tmp_path.rglob("*.md"))\n'
+    ),
+    "tests/test_list_other.py": (
+        "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_it():\n    assert list((ROOT / "skills").rglob("*.md"))\n'
+    ),
+}
+
+
+def test_a_folder_listing_selects_the_files_it_lists(repo) -> None:
+    """348 R3: a test listing a checkout folder (`glob`, `rglob`, `iterdir`, `os.walk`, …) runs
+    for a changed file its listing returns, a pattern it can't read matching every file; a
+    pattern that misses, another folder, or a scratch folder (`tmp_path`) selects nothing."""
+    for rel, text in {**LISTERS, **NOT_LISTERS}.items():
+        _write(repo, rel, text)
+    _write(repo, "tests/paths.py", HEAD)
+    _write(repo, "docs/other.md", "# Other\n")
+    picked = set(_picked(repo, "docs/other.md"))
+    assert set(LISTERS) <= picked, set(LISTERS) - picked
+    assert not set(NOT_LISTERS) & picked, set(NOT_LISTERS) & picked
 
 
 def test_the_always_run_set_always_runs(repo) -> None:
@@ -627,14 +976,151 @@ def test_the_selection_on_this_repo_is_bounded(name, cap) -> None:
     assert len(picked) <= cap, sorted(picked)
 
 
+WIDE_LISTERS = {
+    # Each lists `skills/ship/SKILL.md` through a part, a tuple or a listing it can't fully read.
+    "tests/test_list_part.py": (
+        HEAD + 'def test_it(name):\n    assert list((ROOT / "skills" / name).glob("*.md"))\n'
+    ),
+    "tests/test_list_tuple.py": (
+        HEAD + 'def test_it():\n    for d in (ROOT / "skills", ROOT / "docs"):\n'
+        '        assert list(d.rglob("*.md"))\n'
+    ),
+    "tests/test_list_listed.py": (
+        HEAD + 'def test_it():\n    for d in (ROOT / "skills").iterdir():\n'
+        '        assert list(d.glob("*.md"))\n'
+    ),
+    "tests/test_list_sorted.py": (
+        HEAD + 'def test_it():\n    for d in sorted((ROOT / "skills").iterdir()):\n'
+        '        assert list(d.glob("*.md"))\n'
+    ),
+    # Round 2: a function's parameter passed a local, a loop's name or an alias of `ROOT`.
+    "tests/test_list_passed_local.py": (
+        HEAD + 'def _all(d):\n    return list(d.rglob("*.md"))\n\n\n'
+        'def test_it():\n    d = ROOT / "skills"\n    assert _all(d)\n'
+    ),
+    "tests/test_list_passed_loop.py": (
+        HEAD + 'def _md(d):\n    return list(d.glob("*.md"))\n\n\n'
+        'def test_it():\n    for d in (ROOT / "skills").iterdir():\n        assert _md(d)\n'
+    ),
+    "tests/test_list_passed_alias.py": (
+        HEAD + 'def _all(r):\n    return list(r.rglob("*.md"))\n\n\n'
+        "def test_it():\n    r = ROOT\n    assert _all(r)\n"
+    ),
+}
+
+
+def test_a_listing_it_cant_read_fully_widens(repo) -> None:
+    """Round 1: a folder part it can't read is any folders under the ones before it, a tuple of
+    folders is each of them, and a name a listing binds is any folder under the listed one."""
+    for rel, text in WIDE_LISTERS.items():
+        _write(repo, rel, text)
+    _write(repo, "skills/ship/SKILL.md", "# Ship\n")
+    picked = set(_picked(repo, "skills/ship/SKILL.md"))
+    assert set(WIDE_LISTERS) <= picked, set(WIDE_LISTERS) - picked
+
+
+def test_a_guide_edit_on_this_repo_runs_the_feature_map() -> None:
+    """Round 1: `test_feature_map.py` reads `guide/review.md` through `_prose_files(root)`, which
+    `_prose(ROOT)` passes the checkout, so an edit to it runs that test."""
+    assert "tests/test_feature_map.py" in rounds.select(ROOT, ["guide/review.md"], "HEAD")
+
+
+def test_a_factory_script_scan_runs_on_its_change() -> None:
+    """Round 1: the tests reading every factory script through a listing run on a change to one,
+    code or comment: `test_factory_agent.py` (`FACTORY_PY.parent.glob`) for `parking.py`, and
+    `test_evidence_record.py` (`SCRIPTS.glob`) for `factory.py`."""
+    tests, shared = rounds._tests(ROOT), rounds.shared_assigned(ROOT)
+    parking = "plugins/factory/scripts/parking.py"
+    assert rounds.reads_source(tests["tests/test_factory_agent.py"], [parking], shared)
+    assert rounds.reads_source(tests["tests/test_evidence_record.py"], [FACTORY_SCRIPT], shared)
+    picked = rounds.select_names(ROOT, set(), prose={"park_text"}, files=[parking])
+    assert "tests/test_factory_agent.py" in picked
+
+
+LANDING_TESTS = ("tests/test_train.py", "tests/test_land.py", "tests/test_archive.py",
+                 "tests/test_factory_loop.py", "tests/test_autopilot.py")  # fmt: skip
+
+
+def test_a_reference_edit_on_this_repo_is_bounded() -> None:
+    """348 R4: a `docs/REFERENCE.md` edit picks only `ALWAYS`, the files naming it, and those
+    listing it; none of the landing tests unless it names `REFERENCE.md`."""
+    path = "docs/REFERENCE.md"
+    tests = rounds._tests(ROOT)
+    shared = rounds.shared_assigned(ROOT)
+    picked = rounds.select(ROOT, [path], "HEAD")
+    for test in picked:
+        text = tests[test]
+        assert (
+            test in rounds.ALWAYS or rounds._names(text, path)
+            or rounds._names(text, "REFERENCE.md") or rounds.lists(text, path, shared)
+        ), test  # fmt: skip
+    for test in LANDING_TESTS:
+        assert test not in picked or "REFERENCE.md" in tests[test], test
+
+
+def test_this_repos_bound_modules() -> None:
+    """348 R5: the modules this repo's loaders bind; `board.py`, loaded lazily, and the trackers,
+    loaded through an f-string, are not."""
+    core = {"retro", "closing", "updates", "ci_reading", "upstream", "metrics",
+            "factory_records", "indicators"}  # fmt: skip
+    factory = {"evidence", "landing", "run_state", "parking", "holding", "autopilot"}
+    assert rounds.bound_modules(ROOT) == {
+        *(f"scripts/{m}.py" for m in core),
+        *(f"plugins/factory/scripts/{m}.py" for m in factory),
+    }
+
+
+def _starters(script: str, names: set[str]) -> bool:
+    """`select()`'s rule (e) for a change to `names` in `script` alone, read with no git call."""
+    bound = script in rounds.bound_modules(ROOT)
+    return not rounds._entry_known(ROOT / script, names, bound)
+
+
+def test_a_retro_leaf_skips_the_landing_tests() -> None:
+    """348 R6: a `retro.py` definition no command reaches within `CALLER_DEPTH` (`_spec_band`)
+    picks neither landing test; one `cmd_retro` reads (`_lean_out`) still picks them."""
+    leaf = {"_spec_band"}
+    picked = rounds.select_names(ROOT, leaf, starters=_starters("scripts/retro.py", leaf))
+    assert not {"tests/test_train.py", "tests/test_land.py"} & set(picked), picked
+    reader = {"_lean_out"}
+    picked = rounds.select_names(ROOT, reader, starters=_starters("scripts/retro.py", reader))
+    assert {"tests/test_train.py", "tests/test_land.py"} <= set(picked)
+
+
+def test_this_repos_scripts_read_no_docstring() -> None:
+    """348 R11: no script or helper here reads a live docstring, so prose-only edits narrow."""
+    assert not rounds.reads_live_doc(ROOT)
+
+
+FACTORY_SCRIPT = "plugins/factory/scripts/factory.py"
+# 348 R12: a prose-only edit to `cmd_verdicts` picks at most this many files, `ALWAYS` included
+# and this file not counted (327 measured 51 of 73 for it as a code change). The spec's 20 is
+# below what R9 picks here, 27, measured as built (D1): the tests reading a docstring or source,
+# and since round 1 those reading the scripts through a folder listing (`reads_source()`).
+PROSE_CAP = 27
+
+
+def test_a_docstring_edit_on_this_repo_is_bounded() -> None:
+    """348 R12: a prose-only change to `factory.py`'s `cmd_verdicts` picks at most `PROSE_CAP`
+    test files: `ALWAYS`, the tests naming it, and those reading docstrings or its source."""
+    picked = rounds.select_names(
+        ROOT, set(), prose={"cmd_verdicts"}, files=[FACTORY_SCRIPT], scripts=[FACTORY_SCRIPT]
+    )
+    picked = set(picked) - {"tests/test_round_tests.py"}
+    assert set(rounds.ALWAYS) <= picked and "tests/test_factory_loop.py" in picked
+    assert len(picked) <= PROSE_CAP, sorted(picked)
+
+
 def test_select_names_runs_no_process(monkeypatch) -> None:
-    """R8: picking for a set of names runs no process, git included."""
+    """R8, and 348 R12: picking for a set of names, or prose-only ones, runs no process, git
+    included."""
 
     def refuse(*_, **__):
         raise AssertionError("select_names ran a process")
 
     monkeypatch.setattr(rounds.subprocess, "run", refuse)
     assert rounds.select_names(ROOT, {"queue_order"})
+    assert rounds.select_names(ROOT, set(), prose={"cmd_verdicts"}, files=[FACTORY_SCRIPT])
 
 
 def test_the_docstring_states_the_bounded_rules() -> None:
@@ -642,6 +1128,7 @@ def test_the_docstring_states_the_bounded_rules() -> None:
     at least 1."""
     doc = rounds.__doc__
     assert all(word in doc for word in ("CALLER_DEPTH", "HUB_READERS", "argv", "main()"))
+    assert all(word in doc for word in ("prose-only", "bound_modules", "glob")), "348 R14"
     for bound in (rounds.CALLER_DEPTH, rounds.HUB_READERS):
         assert type(bound) is int and bound >= 1
 
