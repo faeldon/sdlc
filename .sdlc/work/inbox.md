@@ -441,3 +441,12 @@ Raised 2026-12-12.
 Left undone by 348-round-gate-narrower, carried forward when it landed: code: [correctness] .sdlc/round-tests.py:618: the kept local-variable fix works only when the passed value, and each value it resolves to, is a bare name. A larger expression is handed to the helper's scope with the caller's locals unresolved, so the folder still reads as scratch. With `def _f(d): d.glob("*.md")`, `lists()` returns False for `skills/ship/SKILL.md` in these cases: `skills = ROOT / "skills"; for d in skills.iterdir(): _f(d)`; `base = ROOT / "skills"; d = base / "ship"; _f(d)`; `base = ROOT / "skills"; _f(base / "ship")`; and `r = ROOT; _f(r / "skills" / "ship")`. The same loop with `d.glob` written inline returns True. This drops a test the diff can affect, against R3, although no test in this repo has the shape today. Fix: for every name a passed expression reads (not only when the expression is that name), resolve the caller's `_assigned()` values or passed parameter, recursively and guarded by `seen`, and make them readable where the callee evaluates the expression (adding to the values, so it only widens). Add the loop-over-a-local case and one local-inside-an-expression case to `WIDE_LISTERS`.
 See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
 Raised 2026-12-12.
+
+## [2026-12-13-2] [bug] A landing fix that edits only the change's own folder is refused as empty
+
+When /sdlc-factory:land is answered "yes, with a change" with a fix that touches only the change's own folder, .sdlc/work/NNN-slug/ (for example, removing a section from the change's checks.md), the train stops at `fix`. The builder makes the edit, but `land-fix --commit` refuses it: "the builder changed nothing outside the change's folder" (plugins/factory/scripts/landing.py:2432). An edit to the change's own checks.md (and likely spec.md or plan.md) should count as a fix, or land-check shouldn't offer such a fix. To see it: land a change with "yes, with a change" and the fix "remove the R10 section from checks.md". Workaround: train --stop keeps the edit in the change's commit; land it again with a plain yes.
+
+Severity: high
+Paths: plugins/factory/scripts/landing.py
+Introduced by: 104-landing-follows-main
+Theme: landing
