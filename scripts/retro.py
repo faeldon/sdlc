@@ -1001,13 +1001,53 @@ def _version_order(version: str) -> tuple:
     return (0, False, tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in parts))
 
 
+def _rework_causes(weighed: list[dict]) -> dict:
+    """`cost.waste.rework_causes` (344 R7): over the `weighed` changes with a rework run, each
+    cause's (`factory_records.REWORK_CAUSES`, in its order) dollars, minutes, runs, `rounds` (the
+    distinct change and round sent back that gave it a share; a share sent back by no round
+    counts in none) and changes, its dollars to six places as each share is, from
+    `factory_records.rework_causes()`'s shares; with `n` and coverage, a change measured when none
+    of its rework is `unattributed`, else missing under the first of `REWORK_MISSING` its runs
+    give."""
+    fr = sdlc.factory_records
+    reworked = [c for c in weighed if any(c["causes"])]
+    causes: dict[str, dict] = {}
+    for cause in fr.REWORK_CAUSES:
+        shares = [(c, s) for c in reworked for s in c["causes"] if s and cause in s["usd"]]
+        if shares:
+            causes[cause] = {
+                # Six places, as each share is, so the causes add up to the rework part.
+                "usd": round(sum(s["usd"][cause] for _, s in shares), 6),
+                "minutes": round(sum(s["minutes"][cause] for _, s in shares), 4),
+                "runs": len(shares),
+                "rounds": len(
+                    {(c["rec"]["name"], s["sent"]) for c, s in shares if s["sent"] is not None}
+                ),
+                "changes": len({c["rec"]["name"] for c, _ in shares}),
+            }
+
+    def unattributed(c: dict) -> list[str]:
+        return [s["why"] for s in c["causes"] if s and "unattributed" in s["usd"]]
+
+    def why(c: dict) -> str:
+        said = unattributed(c)
+        return next(w for w in fr.REWORK_MISSING if w in said)
+
+    return {
+        "causes": causes,
+        "n": len(reworked),
+        **_coverage(reworked, lambda c: not unattributed(c), why),
+    }
+
+
 def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
     """The Cost pillar's figures (174 R7–R9), from each closed change's own commit and each
     dropped change's tip, through `factory_records.spend_rows()` alone: dollars and agent-minutes
     per landed change by tier, over the landed changes with dollars, and by tier and the plugin
     version each was closed with (`per_version`, `_plugin_version()`); the waste share and its
     parts, over the changes (landed and dropped) with dollars and no row from before purposes;
-    spend by role and model, every run; the rows with no dollars (`unknown`) and with no purpose
+    spend by role and model, every run; the waste's rework by cause (`_rework_causes()`, 344),
+    over the same changes as the waste; the rows with no dollars (`unknown`) and with no purpose
     (`untagged`); and `changes`, each change's own, which `cmd_retro()` prints only with
     `--metrics`. Each figure carries its `n` and coverage, and is null, never 0, with nothing to
     divide by. `_landed` is each landed change's read (`rec`, `usd`, `rows`), which `by_way()`
@@ -1015,11 +1055,13 @@ def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
     fr = sdlc.factory_records
     read = []
     for rec, gone in [*((c, False) for c in changes), *((d, True) for d in dropped)]:
-        spent = fr.spend_rows(_records_at(home, rec)[0], dropped=gone)
+        show = _records_at(home, rec)[0]
+        spent = fr.spend_rows(show, dropped=gone)
         rows = spent["rows"]
         known = [r["usd"] for r in rows if r["usd"] is not None]
         read.append({
             "rec": rec, "dropped": gone, "rows": rows, "untagged": spent["untagged"],
+            "causes": fr.rework_causes(show, rows),
             "unknown": spent["unknown"], "usd": round(sum(known), 4) if known else None,
             "minutes": round(sum(r["minutes"] for r in rows), 4),
         })  # fmt: skip
@@ -1050,6 +1092,7 @@ def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
         "minutes": minutes, "of_minutes": of_minutes, "minutes_share": _share(minutes, of_minutes),
         "n": sum(1 for c in read if weighed(c)), "parts": parts,
         **_coverage(read, weighed, lambda c: _cost_why(c, waste=True)),
+        "rework_causes": _rework_causes([c for c in read if weighed(c)]),
     }  # fmt: skip
 
     def split(key: str) -> dict:
@@ -2274,7 +2317,7 @@ def _coverage_lines(
 ) -> str:
     """The *Coverage* lines for the report's window, one a headline, then what changed underneath;
     none with no change closed. `cost` is `_cost()`'s: its waste line names the runs recorded
-    before purposes, which count in no share."""
+    before purposes, which count in no share, and its rework-by-cause line follows it."""
     if not process["window"]["closed"]:
         return ""
     heads = [
@@ -2290,6 +2333,7 @@ def _coverage_lines(
             (cost or {}).get("waste"),
             f"{untagged} runs untagged" if untagged else "",
         ),
+        _coverage_line("rework by cause", (cost or {}).get("waste", {}).get("rework_causes")),
     ]
     if process.get("underneath"):
         lines.append(_underneath_text(process["underneath"]))
@@ -2548,7 +2592,8 @@ def _stops_by(stops: dict) -> str:
 def _cost_text(cost: dict | None) -> str:
     """`## Cost`: dollars and agent-minutes per landed change by tier, then dollars by tier and
     plugin version at close (or a line when no change recorded one), the waste share with its
-    parts, and spend by role and by model, each with its `n`."""
+    parts, rework by cause (`_rework_text()`), and spend by role and by model, each with its
+    `n`."""
     if cost is None:
         return NOT_GIVEN
     tiers = (
@@ -2606,8 +2651,25 @@ def _cost_text(cost: dict | None) -> str:
             [[k, r["runs"], r["usd"], r["minutes"], r["changes"]] for k, r in rows.items()],
         )
 
-    return "\n\n".join(p for p in [tiers, by_version, waste, split("role", cost["by_role"]),
+    return "\n\n".join(p for p in [tiers, by_version, waste,
+                                    _rework_text(w.get("rework_causes")),
+                                    split("role", cost["by_role"]),
                                     split("model", cost["by_model"])] if p)  # fmt: skip
+
+
+def _rework_text(block: dict | None) -> str:
+    """The *Rework by cause* line (344 R9): each cause's dollars (to four places), rounds and
+    runs, highest dollars first, `other` and `unattributed` last, then the block's `n`."""
+    if not block:
+        return "Rework by cause: not given."
+    if not block["causes"]:
+        return f"Rework by cause: no rework runs; n {block['n']}."
+    last = ("other", "unattributed")
+    rank = {c: last.index(c) + 1 if c in last else 0 for c in block["causes"]}
+    ranked = sorted(block["causes"].items(), key=lambda kv: (rank[kv[0]], -kv[1]["usd"]))
+    said = ", ".join(f"{c} ${round(r['usd'], 4)} ({r['rounds']} rounds, {r['runs']} runs)"
+                     for c, r in ranked)  # fmt: skip
+    return f"Rework by cause: {said}; n {block['n']}."
 
 
 WORKAROUND_NAMES = {

@@ -29,6 +29,13 @@ Two readers of the ledger sit side by side, as they were before they moved: `rea
 card's fields; that is for a change that means to. A third, `open_ledger()`, is ship's: the same
 rule over open lines, with each default's alternatives and line number, which ship shows, asks
 about and ticks (254).
+
+A rework run's spend is shared by what sent the build back (`rework_causes()`, 344), from the
+records alone: a `rework` run by its round's KEPT lines, counted by reviewer role; a later round's
+`decided` and `direct` runs wholly under `answer` and `direction`; a later round's `build`,
+`review` and `arbitrate` runs equally among the runs that sent the round before back. What the
+records can't say is `unattributed`, never dropped or folded into a cause, and every share is in
+whole units with leftovers by largest remainder, so a run's shares sum to it exactly.
 """
 
 from __future__ import annotations
@@ -39,7 +46,9 @@ import json
 import re
 import tempfile
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from fractions import Fraction
 from pathlib import Path
 
 # ---------------------------------------------------------------- the run's records
@@ -218,6 +227,12 @@ LAND_ASK_RE = re.compile(r"^build/land-(\d+)\.ask\.md$")
 # The parts a row's spend lands in (`spend_rows()`), core's own: each purpose, what became of the
 # change (`ejected`, `dropped`), and a row from before purposes (`untagged`), which is never waste.
 PARTS = (*PURPOSES, "ejected", "dropped", "untagged")
+# The tasks that are the build in the run's first round and rework after it: `factory.py`'s.
+ROUND_PURPOSE = ("build", "review", "arbitrate", "decided", "direct")
+# What sent a build back, core's own (`rework_causes()`): each reviewer whose KEPT lines a rework
+# addressed, a ledger answer (the person's or autopilot's), the person's direction, a KEPT role no
+# reviewer has, and a run whose records can't say.
+REWORK_CAUSES = (*REVIEWERS, "answer", "direction", "other", "unattributed")
 
 
 def opening(lines: list[str], regex: re.Pattern) -> tuple[int, re.Match] | None:
@@ -1340,11 +1355,103 @@ def spend_rows(show, dropped: bool = False) -> dict:
             part = row["purpose"]
         ms = row.get("duration_ms")
         minutes = ms / 60000 if isinstance(ms, int | float) and not isinstance(ms, bool) else 0.0
+        task, rnd = row.get("task"), row.get("round")
         rows.append({
             "usd": usd, "minutes": round(minutes, 4), "role": str(row.get("role") or "unknown"),
             "model": str(row.get("model") or "unknown"), "session": session, "part": part,
+            "task": task if isinstance(task, str) else None,
+            "round": rnd if isinstance(rnd, int) and not isinstance(rnd, bool) else None,
         })  # fmt: skip
     return {"rows": rows, "unknown": unknown, "untagged": untagged}
+
+
+# Why a rework share is `unattributed`, as `rework_causes()` gives it, in the order a change's
+# reason is picked when its runs give several.
+NO_ROUNDS = "runs recorded before rounds"
+NO_ARBITER = "no arbiter record"
+NO_SENDER = "no round sent it back"
+REWORK_MISSING = (NO_ROUNDS, NO_ARBITER, NO_SENDER)
+# The tasks whose run sends a round back, and the cause of an answer's and a direction's.
+SENDERS = {"decided": "answer", "direct": "direction"}
+
+
+def _apportion(units: int, weights: dict[str, Fraction]) -> dict[str, int]:
+    """`units` shared by `weights` (summing to 1) in whole units: each its floor, then the leftover
+    one apiece to the largest remainders, a tie to the cause first in `REWORK_CAUSES`."""
+    exact = {cause: units * w for cause, w in weights.items()}
+    whole = {cause: int(x) for cause, x in exact.items()}  # floor: units and weights are >= 0
+    order = sorted(exact, key=lambda c: (-(exact[c] - whole[c]), REWORK_CAUSES.index(c)))
+    for cause in order[: units - sum(whole.values())]:
+        whole[cause] += 1
+    return whole
+
+
+def rework_causes(show, rows: list[dict]) -> list[dict | None]:
+    """What sent each of `spend_rows()`'s `rows` back, parallel to them: None for a row whose part
+    isn't `rework`, else `{"sent", "usd", "minutes", "why"}`, `usd` and `minutes` each a share by
+    cause (`REWORK_CAUSES`), `sent` the round sent back, and `why` the reason a share is
+    `unattributed` (None when none is).
+
+    A round R's senders are its rows, of any part, of the `rework` task (shared by the role of each
+    KEPT line in `reviews/round-R/verified.md`, read through `show`; DROPPED lines never count, and
+    a role outside `REVIEWERS` is `other`), `decided` (`answer`) and `direct` (`direction`). A
+    `rework`, `decided` or `direct` row in the `rework` part is its own sender's share, sent R; a
+    `build`, `review` or `arbitrate` row is shared by round R−1's senders, each weighing the same,
+    sent R−1. A row with no task or round, a `rework` row with no KEPT line, a follower with no
+    sender, and any other task are `unattributed`. Shares are exact: whole micro-dollars and
+    ten-thousandths of a minute, leftovers by largest remainder (`_apportion()`), so a row's shares
+    sum to its dollars and minutes; a row with no dollars shares none, but its minutes."""
+    kept: dict[int, Counter] = {}
+
+    def own(row: dict) -> tuple[dict[str, Fraction], str | None]:
+        if row["task"] in SENDERS:
+            return {SENDERS[row["task"]]: Fraction(1)}, None
+        rnd = row["round"]
+        if rnd not in kept:
+            text = show(f"reviews/round-{rnd}/{VERIFIED}") or ""
+            roles = (m.group(1) for m in map(KEPT_RE.match, text.splitlines()) if m)
+            kept[rnd] = Counter(r if r in REVIEWERS else "other" for r in roles)
+        lines = kept[rnd]
+        if not lines:
+            return {"unattributed": Fraction(1)}, NO_ARBITER
+        total = sum(lines.values())
+        return {role: Fraction(n, total) for role, n in lines.items()}, None
+
+    senders: dict[int, list[dict]] = {}
+    for row in rows:
+        if row["round"] is not None and (row["task"] == "rework" or row["task"] in SENDERS):
+            senders.setdefault(row["round"], []).append(row)
+
+    out: list[dict | None] = []
+    for row in rows:
+        if row["part"] != "rework":
+            out.append(None)
+            continue
+        task, rnd = row["task"], row["round"]
+        sent, why = None, None
+        if task is None or rnd is None:
+            weights, why = {"unattributed": Fraction(1)}, NO_ROUNDS
+        elif task == "rework" or task in SENDERS:
+            (weights, why), sent = own(row), rnd
+        elif task in ROUND_PURPOSE and senders.get(rnd - 1):
+            sent, weights, whys = rnd - 1, Counter(), []
+            group = senders[rnd - 1]
+            for sender in group:
+                shares, said = own(sender)
+                whys.append(said)
+                for cause, w in shares.items():
+                    weights[cause] += w / len(group)
+            why = next((w for w in whys if w), None)
+        else:
+            weights, why = {"unattributed": Fraction(1)}, NO_SENDER
+        usd = _apportion(round((row["usd"] or 0) * 1_000_000), weights)
+        minutes = _apportion(round(row["minutes"] * 10_000), weights)
+        out.append({
+            "sent": sent, "why": why,
+            "usd": {c: round(usd[c] / 1_000_000, 6) for c in REWORK_CAUSES if c in weights},
+            "minutes": {c: round(minutes[c] / 10_000, 4) for c in REWORK_CAUSES if c in weights},
+        })  # fmt: skip
+    return out
 
 
 def land_sinces(text: str) -> list[datetime]:

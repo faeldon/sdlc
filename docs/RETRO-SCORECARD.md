@@ -328,7 +328,8 @@ Quality bought with slowness shows up as lead time rising. See Speed.
   slowing anything.
 - **Where:** `costs.jsonl`, tagged by what each run was for.
 - **Status:** captured: `retro`'s `cost.waste`, its share and parts, with the runs recorded
-  before purposes counted apart, never as waste.
+  before purposes counted apart, never as waste, and its rework split by what sent the build
+  back (`cost.waste.rework_causes`).
 
 ### Supporting: spend by role and model
 - **What:** dollars per change split by agent role (builder, each reviewer, approver) and model.

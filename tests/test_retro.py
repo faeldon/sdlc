@@ -4353,7 +4353,8 @@ def test_the_report_greys_a_thin_headline(tmp_path: Path) -> None:
              if "Coverage, " in ln}  # fmt: skip
     assert set(lines) == {"Coverage, lead time", "Coverage, escape rate",
                           "Coverage, the person's minutes", "Coverage, spend",
-                          "Coverage, cost per landed change", "Coverage, waste share"}  # fmt: skip
+                          "Coverage, cost per landed change", "Coverage, waste share",
+                          "Coverage, rework by cause"}  # fmt: skip
     lead, spend = lines["Coverage, lead time"], lines["Coverage, spend"]
     for thin in (lead, spend):
         assert thin.startswith("- *") and thin.endswith("a hint: under half the changes*"), thin
@@ -4610,6 +4611,147 @@ def test_each_row_counts_in_one_part() -> None:
     assert [r["part"] for r in gone["rows"]] == ["dropped"] * 5 + ["untagged"]
 
 
+# ---------------------------------------------------------------- rework spend by cause (344)
+
+
+def _verified(*lines: str) -> str:
+    return "# Verified\n\n" + "\n".join(lines) + "\n"
+
+
+def _split(files: dict[str, str], dropped: bool = False) -> list[dict | None]:
+    fr = sdlc.factory_records
+    show = _run(files)[0]
+    return fr.rework_causes(show, fr.spend_rows(show, dropped=dropped)["rows"])
+
+
+@pytest.mark.portable
+def test_a_rework_run_is_shared_by_its_kept_lines() -> None:
+    """344 R1: a `rework` run is shared by its round's KEPT lines, by count; DROPPED never
+    counts."""
+    files = {
+        "runs/costs.jsonl": "\n".join([
+            _row("b", 0.5, task="build", round=1),
+            _row("b", 1.4, "rework", task="rework", round=1),
+        ]) + "\n",
+        "reviews/round-1/verified.md": _verified(
+            "- KEPT: code: name the draft", "- KEPT: test: assert the title",
+            "- KEPT: code: drop the flag", "- DROPPED: security: no secret here",
+        ),
+    }  # fmt: skip
+    split = _split(files)
+    assert split[0] is None, "a build run is not split"
+    assert split[1]["usd"] == {"code": 0.6, "test": 0.3}, split[1]
+    assert split[1]["minutes"] == {"code": 0.6667, "test": 0.3333}
+    assert split[1]["sent"] == 1 and split[1]["why"] is None
+
+
+@pytest.mark.portable
+def test_an_answer_or_direction_run_counts_wholly_under_its_cause() -> None:
+    """344 R2: a later round's `decided` run is `answer`'s, a `direct` run `direction`'s."""
+    files = {
+        "runs/costs.jsonl": "\n".join([
+            _row("b", 0.5, task="build", round=1),
+            _row("b", 0.9, "rework", task="decided", round=1),
+            _row("b", 1.2, "rework", task="direct", round=1),
+        ]) + "\n",
+        "reviews/round-1/verified.md": _verified("- KEPT: code: name the draft"),
+    }  # fmt: skip
+    split = _split(files)
+    assert split[1]["usd"] == {"answer": 0.4} and split[1]["sent"] == 1
+    assert split[2]["usd"] == {"direction": 0.3}
+
+
+@pytest.mark.portable
+def test_a_later_rounds_review_is_shared_by_the_runs_that_sent_it_back() -> None:
+    """344 R3: round 2's review takes round 1's senders, each weighing the same."""
+    files = {
+        "runs/costs.jsonl": "\n".join([
+            _row("b", 0.5, task="build", round=1),
+            _row("b", 1.0, "rework", task="rework", round=1),
+            _row("b", 1.5, "rework", task="direct", round=1),
+            _row("r", 0.8, "rework", role="code", task="review", round=2),
+            _row("a", 0.2, "rework", role="arbiter", task="arbitrate", round=2),
+        ]) + "\n",
+        "reviews/round-1/verified.md": _verified(
+            "- KEPT: code: name the draft", "- KEPT: code: drop the flag",
+        ),
+    }  # fmt: skip
+    split = _split(files)
+    assert split[3]["usd"] == {"code": 0.4, "direction": 0.4} and split[3]["sent"] == 1
+    assert split[4]["usd"] == {"code": 0.1, "direction": 0.1}
+
+
+@pytest.mark.portable
+def test_rework_with_no_arbiter_record_is_unattributed() -> None:
+    """344 R4: no `reviews/` folder (before the arbiter), no task or round, an unknown task, no
+    sender, each is `unattributed` with its reason; a KEPT role outside `REVIEWERS` is `other`."""
+    fr = sdlc.factory_records
+    assert fr.REWORK_CAUSES[-2:] == ("other", "unattributed")
+    assert set(fr.REVIEWERS) < set(fr.REWORK_CAUSES)
+    old = {"runs/costs.jsonl": "\n".join([
+        _row("b", 0.5, task="build", round=1),
+        _row("b", 1.0, "rework", task="rework", round=1),
+        _row("r", 0.3, "rework", role="code", task="review", round=2),
+        _row("x", 0.2, "rework"),
+        _row("y", 0.1, "rework", task="resolve", round=2),
+        _row("z", 0.4, "rework", role="code", task="review", round=5),
+    ]) + "\n"}  # fmt: skip
+    split = _split(old)
+    assert [s and s["usd"] for s in split] == [
+        None, {"unattributed": 0.5}, {"unattributed": 0.3}, {"unattributed": 0.2},
+        {"unattributed": 0.1}, {"unattributed": 0.4},
+    ]  # fmt: skip
+    assert [s and s["why"] for s in split] == [
+        None, "no arbiter record", "no arbiter record", "runs recorded before rounds",
+        "no round sent it back", "no round sent it back",
+    ]  # fmt: skip
+    other = {
+        "runs/costs.jsonl": _row("b", 0.6, "rework", task="rework", round=1) + "\n",
+        "reviews/round-1/verified.md": _verified(
+            "- KEPT: perf: cache it", "- KEPT: docs: say it"),
+    }  # fmt: skip
+    assert _split(other)[0]["usd"] == {"docs": 0.3, "other": 0.3}
+    empty = {**other, "reviews/round-1/verified.md": _verified("- DROPPED: code: fine")}
+    assert _split(empty)[0]["usd"] == {"unattributed": 0.6}
+
+
+@pytest.mark.portable
+def test_shares_add_to_the_runs_cost_by_largest_remainder() -> None:
+    """344 R5: whole micro-dollars and ten-thousandths of a minute, the leftover to the largest
+    remainder, a tie to the cause first in `REWORK_CAUSES`; no dollars, still minutes and a run."""
+    files = {
+        "runs/costs.jsonl": "\n".join([
+            _row("b", 0.1, "rework", task="rework", round=1, ms=6000),
+            _row("c", None, "rework", task="rework", round=1, ms=6000),
+        ]) + "\n",
+        "reviews/round-1/verified.md": _verified(
+            "- KEPT: test: one", "- KEPT: code: two", "- KEPT: docs: three"),
+    }  # fmt: skip
+    split = _split(files)
+    assert split[0]["usd"] == {"code": 0.033334, "test": 0.033333, "docs": 0.033333}
+    assert round(sum(split[0]["usd"].values()), 6) == 0.1
+    assert split[0]["minutes"] == {"code": 0.0334, "test": 0.0333, "docs": 0.0333}
+    assert round(sum(split[0]["minutes"].values()), 4) == 0.1
+    assert split[1]["usd"] == {"code": 0.0, "test": 0.0, "docs": 0.0}
+    assert split[1]["minutes"] == split[0]["minutes"]
+
+
+@pytest.mark.portable
+def test_only_the_rework_part_is_split() -> None:
+    """344 R6: a dropped change's rework runs and a rerun of a rework add nothing to any cause."""
+    files = {
+        "runs/costs.jsonl": "\n".join([
+            _row("b", 1.0, "rework", task="rework", round=1),
+            _row("c", 0.5, "rerun", task="rework", round=1),
+            _row("g", 0.2, "gate-fix", task="fix", round=2),
+            _row("m", 0.2, "mend", task="mend", round=2),
+        ]) + "\n",
+        "reviews/round-1/verified.md": _verified("- KEPT: code: name the draft"),
+    }  # fmt: skip
+    assert [s is None for s in _split(files)] == [False, True, True, True]
+    assert _split(files, dropped=True) == [None] * 4
+
+
 FACTORY = ("Sdlc-Mode: factory",)
 
 
@@ -4705,6 +4847,228 @@ def test_retro_reports_cost_per_landed_change_and_waste(tmp_path: Path) -> None:
                           "005-draft-dates", "007-draft-colours"}  # fmt: skip
     assert named["001-reopen-drafts"]["usd"] == 2.25 and named["007-draft-colours"]["usd"] is None
     assert named["003-draft-sync"]["state"] == "dropped"
+
+
+REWORKED = "\n".join([
+    _row("b", 1.0, task="build", round=1),
+    _row("r", 0.5, role="code", model="sonnet", task="review", round=1),
+    _row("b", 1.9, "rework", task="rework", round=1),
+    _row("r2", 0.6, "rework", role="code", model="sonnet", task="review", round=2),
+    _row("b", 2.3, "rework", task="decided", round=2),
+    _row("r3", 0.2, "rework", role="code", model="sonnet", task="review", round=3),
+]) + "\n"  # fmt: skip
+KEPT_ROUND_1 = _verified(
+    "- KEPT: code: name the draft", "- KEPT: test: assert the title",
+    "- KEPT: code: drop the flag", "- DROPPED: docs: say it",
+)  # fmt: skip
+
+
+def _rework_window(root: Path, verified: bool = True) -> None:
+    """R7's window, each row a minute:
+
+    - 001 (tier 2): round 1's rework $0.90 (KEPT code 2, test 1), round 2's review $0.60 after it,
+      round 2's decided $0.40, round 3's review $0.20 after that: code $1.00, test $0.50, answer
+      $0.60, with `verified` (else $1.50 unattributed and the answer's $0.60).
+    - 002 (tier 2, before the arbiter): a rework $0.50 with no `reviews/`: unattributed.
+    - 003 (dropped): a rework run, which is `dropped`, never split.
+    - 004 (tier 1, factory): a build alone. 005: by hand.
+    """
+    _factory(root, "001-reopen-drafts", {
+        "runs/costs.jsonl": REWORKED,
+        **({"reviews/round-1/verified.md": KEPT_ROUND_1} if verified else {}),
+    }, trailers=FACTORY)  # fmt: skip
+    _factory(root, "002-draft-titles", {"runs/costs.jsonl": "\n".join([
+        _row("c", 1.0, task="build", round=1),
+        _row("c", 1.5, "rework", task="rework", round=1),
+    ]) + "\n"}, trailers=FACTORY)  # fmt: skip
+    _drop(root, "003-draft-sync", trailers=FACTORY, texts={
+        ".sdlc/work/003-draft-sync/runs/costs.jsonl":
+            _row("d", 0.3, "rework", task="rework", round=1) + "\n",
+    })  # fmt: skip
+    _close(root, "004-draft-dates", trailers=FACTORY, texts={
+        ".sdlc/work/004-draft-dates/runs/costs.jsonl": _row("e", 0.2, task="build", round=1) + "\n",
+    })  # fmt: skip
+    _close(root, "005-by-hand")
+
+
+def test_retro_splits_rework_spend_by_cause(tmp_path: Path) -> None:
+    """344 R7, R12: `cost.waste.rework_causes` gives each cause's dollars, minutes, runs, rounds
+    and changes, adding up to the rework part, with `n` and coverage over the weighed changes with
+    a rework run; none with no rework; and retro writes nothing."""
+    root = _repo(tmp_path)
+    _rework_window(root)
+    before = _state(root)
+    waste = _retro(root)["cost"]["waste"]
+    assert _state(root) == before
+    block = waste["rework_causes"]
+    assert block["causes"] == {
+        "code": {"usd": 1.0, "minutes": 1.3334, "runs": 2, "rounds": 1, "changes": 1},
+        "test": {"usd": 0.5, "minutes": 0.6666, "runs": 2, "rounds": 1, "changes": 1},
+        "answer": {"usd": 0.6, "minutes": 2.0, "runs": 2, "rounds": 1, "changes": 1},
+        "unattributed": {"usd": 0.5, "minutes": 1.0, "runs": 1, "rounds": 1, "changes": 1},
+    }, block  # fmt: skip
+    assert list(block["causes"]) == ["code", "test", "answer", "unattributed"]
+    rework = waste["parts"]["rework"]
+    assert rework == {"usd": 2.6, "minutes": 5.0, "runs": 5}
+    assert round(sum(c["usd"] for c in block["causes"].values()), 4) == rework["usd"]
+    assert round(sum(c["minutes"] for c in block["causes"].values()), 4) == rework["minutes"]
+    assert block["n"] == 2
+    assert block["coverage"] == {"measured": 1, "of": 2, "greyed": False}
+    assert block["missing_because"] == {"no arbiter record": 1}
+    (tmp_path / "none").mkdir()
+    none = _repo(tmp_path / "none")
+    _close(none, "001-draft-dates", trailers=FACTORY, texts={
+        ".sdlc/work/001-draft-dates/runs/costs.jsonl": _row("e", 0.2, task="build", round=1) + "\n",
+    })  # fmt: skip
+    empty = _retro(none)["cost"]["waste"]["rework_causes"]
+    assert empty["causes"] == {} and empty["n"] == 0, empty
+
+
+def test_rework_causes_change_no_other_cost_figure(tmp_path: Path) -> None:
+    """344 R8: `cost` but `waste.rework_causes` is the same with and without a `verified.md`."""
+    (tmp_path / "kept").mkdir()
+    (tmp_path / "bare").mkdir()
+    kept, bare = _repo(tmp_path / "kept"), _repo(tmp_path / "bare")
+    _rework_window(kept)
+    _rework_window(bare, verified=False)
+
+    def rest(root: Path) -> tuple[dict, dict]:
+        cost = _retro(root)["cost"]
+        causes = cost["waste"].pop("rework_causes")
+        return cost, causes
+
+    (with_kept, kept_causes), (without, bare_causes) = rest(kept), rest(bare)
+    assert with_kept == without
+    assert set(kept_causes["causes"]) == {"code", "test", "answer", "unattributed"}
+    assert set(bare_causes["causes"]) == {"answer", "unattributed"}
+    assert bare_causes["causes"]["unattributed"]["usd"] == 2.0, "002's 0.50 and 001's 1.50"
+
+
+def _rework_more(root: Path) -> None:
+    """The round-1 review's window, each row a minute:
+
+    - 001: round 1's rework $0.10, KEPT code, test, docs; round 2's rework $0.20, KEPT code.
+    - 002: round 1's rework $0.30, KEPT code: `code` now has three rounds over two changes.
+    - 003: a round-2 review $0.40 with no round-1 sender: `unattributed`, no round sent back.
+    - 004: a row with no purpose and a rework $0.50 KEPT code: out of `waste`, and so out of the
+      block.
+    """
+    _factory(root, "001-reopen-drafts", {
+        "runs/costs.jsonl": "\n".join([
+            _row("a", 0.1, "rework", task="rework", round=1),
+            _row("a2", 0.2, "rework", task="rework", round=2),
+        ]) + "\n",
+        "reviews/round-1/verified.md": _verified(
+            "- KEPT: code: one", "- KEPT: test: two", "- KEPT: docs: three"),
+        "reviews/round-2/verified.md": _verified("- KEPT: code: four"),
+    }, trailers=FACTORY)  # fmt: skip
+    _factory(root, "002-draft-titles", {
+        "runs/costs.jsonl": _row("c", 0.3, "rework", task="rework", round=1) + "\n",
+        "reviews/round-1/verified.md": _verified("- KEPT: code: five"),
+    }, trailers=FACTORY)  # fmt: skip
+    _factory(root, "003-draft-sync", {
+        "runs/costs.jsonl": _row("r", 0.4, "rework", role="code", task="review", round=2) + "\n",
+    }, trailers=FACTORY)  # fmt: skip
+    _factory(root, "004-draft-dates", {
+        "runs/costs.jsonl": "\n".join([
+            _row("u", 0.1, None),
+            _row("v", 0.5, "rework", task="rework", round=1),
+        ]) + "\n",
+        "reviews/round-1/verified.md": _verified("- KEPT: code: six"),
+    }, trailers=FACTORY)  # fmt: skip
+
+
+def test_rework_causes_count_rounds_sent_back_and_add_up_exactly(tmp_path: Path) -> None:
+    """344 R7, after round 1's review: a cause's dollars keep six places, so a three-way split adds
+    up to the rework part; `rounds` counts only rounds sent back, over changes apart; and a change
+    `waste` leaves out moves nothing in the block."""
+    root = _repo(tmp_path)
+    _rework_more(root)
+    waste = _retro(root)["cost"]["waste"]
+    block, rework = waste["rework_causes"], waste["parts"]["rework"]
+    assert rework == {"usd": 1.0, "minutes": 4.0, "runs": 4}, "004 is not weighed"
+    assert block["causes"] == {
+        "code": {"usd": 0.533334, "minutes": 2.3334, "runs": 3, "rounds": 3, "changes": 2},
+        "test": {"usd": 0.033333, "minutes": 0.3333, "runs": 1, "rounds": 1, "changes": 1},
+        "docs": {"usd": 0.033333, "minutes": 0.3333, "runs": 1, "rounds": 1, "changes": 1},
+        "unattributed": {"usd": 0.4, "minutes": 1.0, "runs": 1, "rounds": 0, "changes": 1},
+    }, block  # fmt: skip
+    assert round(sum(c["usd"] for c in block["causes"].values()), 4) == rework["usd"]
+    assert round(sum(c["minutes"] for c in block["causes"].values()), 4) == rework["minutes"]
+    assert block["n"] == 3
+    assert block["coverage"] == {"measured": 2, "of": 3, "greyed": False}
+    assert block["missing_because"] == {"no round sent it back": 1}
+
+
+@pytest.mark.portable
+def test_a_first_rounds_answer_sends_the_next_round_back() -> None:
+    """344 R3, after round 1's review: a first-round `decided` run, in the `build` part, still
+    sends round 1 back; round 2's review and build take it wholly as `answer`."""
+    files = {"runs/costs.jsonl": "\n".join([
+        _row("b", 0.5, task="build", round=1),
+        _row("d", 0.3, task="decided", round=1),
+        _row("r", 0.4, "rework", role="code", task="review", round=2),
+        _row("b2", 0.6, "rework", task="build", round=2),
+    ]) + "\n"}  # fmt: skip
+    split = _split(files)
+    assert split[:2] == [None, None], "both are the build"
+    assert (split[2]["usd"], split[2]["sent"]) == ({"answer": 0.4}, 1)
+    assert (split[3]["usd"], split[3]["sent"]) == ({"answer": 0.6}, 1)
+
+
+@pytest.mark.portable
+def test_the_leftover_goes_to_the_largest_remainder() -> None:
+    """344 R5, after round 1's review: one `code` and two `test` lines on $0.10 leave one unit
+    over, and it goes to `test`'s larger remainder, not to `code`, first in `REWORK_CAUSES`."""
+    files = {
+        "runs/costs.jsonl": _row("b", 0.1, "rework", task="rework", round=1) + "\n",
+        "reviews/round-1/verified.md": _verified(
+            "- KEPT: code: one", "- KEPT: test: two", "- KEPT: test: three"),
+    }  # fmt: skip
+    assert _split(files)[0]["usd"] == {"code": 0.033333, "test": 0.066667}
+
+
+@pytest.mark.portable
+def test_other_and_unattributed_print_last_whatever_they_cost() -> None:
+    """344 R9, after round 1's review: `other` and `unattributed` come last even with the most
+    dollars, each cause shown to four places."""
+    row = {"minutes": 1.0, "runs": 1, "rounds": 1, "changes": 1}
+    block = {"n": 1, "causes": {
+        "code": {**row, "usd": 0.1}, "test": {**row, "usd": 0.2},
+        "other": {**row, "usd": 3.0}, "unattributed": {**row, "usd": 5.033334},
+    }}  # fmt: skip
+    assert sdlc.retro._rework_text(block) == (
+        "Rework by cause: test $0.2 (1 rounds, 1 runs), code $0.1 (1 rounds, 1 runs), "
+        "other $3.0 (1 rounds, 1 runs), unattributed $5.0333 (1 rounds, 1 runs); n 1."
+    )
+
+
+def test_the_report_shows_rework_by_cause(tmp_path: Path) -> None:
+    """344 R9: `## Cost` shows `Rework by cause:` right after the waste line, by dollars with
+    `other` and `unattributed` last, each with its dollars, rounds and runs, ending with its `n`;
+    and the *Coverage* lines gain `rework by cause`."""
+    root = _repo(tmp_path)
+    _rework_window(root)
+    text = _report(root)
+    cost = _part(text, "Cost")
+    paras = cost.split("\n\n")
+    at = next(i for i, p in enumerate(paras) if p.startswith("Waste share:"))
+    assert paras[at + 1] == (
+        "Rework by cause: code $1.0 (1 rounds, 2 runs), answer $0.6 (1 rounds, 2 runs), "
+        "test $0.5 (1 rounds, 2 runs), unattributed $0.5 (1 rounds, 1 runs); n 2."
+    ), paras[at + 1]
+    assert "- Coverage, rework by cause: 1 of 2 changes; missing: no arbiter record 1." in text
+
+
+def test_the_cost_bundle_carries_rework_causes(tmp_path: Path) -> None:
+    """344 R10: the Cost pillar's insight bundle carries `cost.waste.rework_causes`."""
+    root = _repo(tmp_path)
+    _rework_window(root)
+    out = sdlc.retro._lean_out(_retro(root), metrics=False)
+    question = {"pillar": "Cost", "title": "Where is spend wasted?"}
+    data = sdlc.retro.insight_bundles(out, [question], own=False)[0]["data"]
+    assert data["cost"]["waste"]["rework_causes"] == out["cost"]["waste"]["rework_causes"]
+    assert data["cost"]["waste"]["rework_causes"]["causes"]["code"]["usd"] == 1.0
 
 
 def test_retro_prints_each_changes_cost_only_with_metrics(tmp_path: Path, capsys) -> None:

@@ -1697,11 +1697,26 @@ of, their `share` and `minutes_share` (null with nothing to divide by), `n`, and
 row. `by_role` and `by_model` split every run's dollars and minutes; `unknown` counts the rows
 with no dollars and `untagged` the rows with no purpose. A change with no dollars is in no
 figure, never a $0: `cost` and `waste` each carry `coverage` and `missing_because`, under `built by hand`, `no agent runs
-recorded`, `no cost reported`, and, for `waste`, `runs recorded before purposes`. `changes`, each
-change's own figures, is printed only with `--metrics`. The report's *Coverage* lines say how far
-`cost per landed change` and `waste share` rest, and its *Cost* section shows the figures, the
-split by plugin version at close as a table after the tier's, or a line when no change recorded
-its version.
+recorded`, `no cost reported`, and, for `waste`, `runs recorded before purposes`.
+`waste.rework_causes` splits the `rework` part by what sent the build back, from the records alone:
+a `rework` run is shared among the reviewer roles of its round's `- KEPT:` lines in
+`reviews/round-<N>/verified.md`, by line count (`- DROPPED:` lines never count, and a role no
+reviewer has is `other`); a later round's `decided` run is wholly `answer` (a ledger answer, the
+person's or autopilot's) and its `direct` run `direction`; and a later round's `build`, `review`
+and `arbitrate` runs are shared equally among the `rework`, `decided` and `direct` runs that sent
+the round before back. What the records can't say is `unattributed`, never dropped. Shares are
+whole micro-dollars and ten-thousandths of a minute, leftovers to the largest remainders, so they
+sum to the run. Its `causes` give each cause's `usd` (to six places, so they add up to the
+`rework` part), `minutes`, `runs`, `rounds` (each change's round sent back that gave it a share;
+a share no round sent back counts in none) and `changes`, over the same changes as `waste`; its
+`n` is those with a rework run, and a change is measured when none of its rework is
+`unattributed`, else
+missing under `runs recorded before rounds`, `no arbiter record` or `no round sent it back`.
+`changes`, each change's own figures, is printed only with `--metrics`. The report's *Coverage*
+lines say how far `cost per landed change`, `waste share` and `rework by cause` rest, and its
+*Cost* section shows the figures: the split by plugin version at close as a table after the
+tier's, or a line when no change recorded its version, and a `Rework by cause:` line after the
+waste share.
 
 Its `pipeline` is where the factory's pipeline spends time and takes risks, read from the records
 each factory run left in its change's own commit (the gate records `build/round-<N>.gate.md` and

@@ -1350,6 +1350,8 @@ RECORD_NAMES = {
     "session_roles", "session_models", "gate_kind", "gate_seconds", "gate_attempts", "_login",
     "_terms", "placeholders", "timed_rows", "land_sinces", "autonomy_counts", "spend_rows",
     "read_gate_attempts", "resolved_files", "pipeline_counts", "specifying",
+    # 344: rework spend shared by what sent the build back.
+    "rework_causes", "REWORK_CAUSES", "ROUND_PURPOSE", "REWORK_MISSING",
     # 180: the overrides retro reads, and core's reader of a fix asked at landing.
     "ejections", "land_asks", "LAND_ASK_RE",
     # 222: a change parked on a host resource.
@@ -1689,7 +1691,8 @@ def test_every_shared_name_is_the_factorys() -> None:
         if not name.startswith("__") and _comparable(getattr(records, name))
     }
     assert {"LEDGER_RE", "STOPPED", "LAND_STEPS", "NO_DECISION", "REVIEWERS", "RENAMED",
-            "TAIL_RE", "MEND_CAUSES", "MEND_CAUSE_NAMES"} <= shared, shared  # fmt: skip
+            "TAIL_RE", "MEND_CAUSES", "MEND_CAUSE_NAMES",
+            "ROUND_PURPOSE"} <= shared, shared  # fmt: skip
     assert _shape(re.compile("a")) != _shape(re.compile("a", re.I)), "flags count"
     drift = sorted(
         name for name in shared if _shape(getattr(records, name)) != _shape(getattr(factory, name))
