@@ -426,17 +426,18 @@ Left undone by 348-round-gate-narrower, carried forward when it landed: code: [c
 See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
 Raised 2026-12-12.
 
-## [2026-12-13-2] [bug] A landing fix that edits only the change's own folder is refused as empty
-
-When /sdlc-factory:land is answered "yes, with a change" with a fix that touches only the change's own folder, .sdlc/work/NNN-slug/ (for example, removing a section from the change's checks.md), the train stops at `fix`. The builder makes the edit, but `land-fix --commit` refuses it: "the builder changed nothing outside the change's folder" (plugins/factory/scripts/landing.py:2432). An edit to the change's own checks.md (and likely spec.md or plan.md) should count as a fix, or land-check shouldn't offer such a fix. To see it: land a change with "yes, with a change" and the fix "remove the R10 section from checks.md". Workaround: train --stop keeps the edit in the change's commit; land it again with a plain yes.
-
-Severity: high
-Paths: plugins/factory/scripts/landing.py
-Introduced by: 104-landing-follows-main
-Theme: landing
-
 ## [2026-12-13-1] [idea] Fewer git calls per train step, if the test-time target is missed
 
 Left undone by 349-train-tests-in-process, carried forward when it landed: A train test's remaining time is git: profiled alone, `test_a_green_train_of_three_gates_once` made about 1,150 `git` calls (≈10s of its ≈11s), after this change took `uv`'s launches out. The Verification's "at most half" may need fewer git calls per step, which R10 keeps out of this change: a seed for the factory's scripts, if the person's measurement falls short.
 See .sdlc/work/349-train-tests-in-process/notes.md in its commit.
 Raised 2026-12-13.
+
+## [2026-12-13-3] [nit] no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
+
+Raised by the test review of 350-landing-fix-in-own-folder, round 1: tests/test_land.py:5528: no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
+
+Theme: tests
+Paths: tests/test_land.py
+Cost: S
+Value: med
+Raised by: 350-landing-fix-in-own-folder (correctness)
