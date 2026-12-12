@@ -306,14 +306,6 @@ Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
 
-## [2026-12-11-11] [idea] Split a factory change's rework spend by what sent the build back
-
-Rework is $80 of the window's $102 of waste (213 runs), and few builds pass first time (29% at
-Tier 1, 9% at Tier 2), but the figures show the total, not which reviewer's finding, red gate or
-behaviour check sent each build back. Split rework spend by cause so the next retrospective can cut
-the round that repeats most. Raised by the retrospective of 2026-12-11, from its Cost insight.
-Theme: retro
-
 ## [2026-12-11-12] [idea] The retrospective counts a command a skill runs from the supervisor's session as used
 
 `surface` puts `sdlc.py groups`, `lookup`, `mark-spec`, `factory.py write-spec` and
