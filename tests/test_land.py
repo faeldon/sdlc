@@ -8,6 +8,7 @@ review or a resolution is written as the agent would reply.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import importlib.util
 import io
@@ -19,8 +20,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import in_process
 import pytest
-from factory_helpers import _recorded, said_calls
+from factory_helpers import _recorded, git_calls, said_calls
+from in_process import REAL_PROCESS_TESTS, InProcessRefused
 from train_driver import drive_train
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +41,14 @@ sdlc = _load("sdlc_for_landing", ROOT / "scripts" / "sdlc.py")
 # The reviewers a round of these changes expects: the full depth, and the docs reviewer, which a
 # diff touching README.md, a path outside tests/, calls in (227).
 REVIEWED = [*factory.DEFAULTS["reviewers"], "docs"]
+
+
+@pytest.fixture(autouse=True)
+def _in_process(request, monkeypatch) -> None:
+    """349: every `sdlc.py` call and loop step runs in this process, but in the boundary set."""
+    if not request.node.get_closest_marker("real_processes"):
+        in_process.in_process(monkeypatch, factory, sdlc)
+
 
 needs_uv = pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv, as the skills do")
 # A landing fix's builder report that the fix was already made, with its evidence and no edit:
@@ -109,6 +120,7 @@ def test_the_factory_names_the_own_script_variable_as_sdlc_does() -> None:
 
 
 @pytest.mark.portable
+@pytest.mark.real_processes
 def test_a_pinned_sdlc_call_stops_the_own_script_handoff(tmp_path, monkeypatch) -> None:
     """269 R1: `_sdlc(..., pinned=True)` runs `sdlc.py` with the variable set to `factory`, so the
     factory's own version answers; unpinned, the variable is removed, a stray one included, as
@@ -127,6 +139,244 @@ def test_a_pinned_sdlc_call_stops_the_own_script_handoff(tmp_path, monkeypatch) 
     assert (code, data) == (0, {"own": "factory", "venv": None}), said
     code, data, said = factory._sdlc(["ship", "001-x"], tmp_path)
     assert (code, data) == (0, {"own": None, "venv": None}), said
+
+
+# ---------------------------------------------------------------- the steps in-process (349)
+
+
+@needs_uv
+@pytest.mark.portable
+@pytest.mark.real_processes
+def test_in_process_sdlc_answers_as_the_script_does(tmp_path) -> None:
+    """349 R1: the in-process `_sdlc` and the real one, through `uv run --script`, give the same
+    exit and JSON for `config` and for a refused `ship`, in one scratch repo."""
+    root = _repo(tmp_path)
+    mine = in_process.sdlc_stand_in(factory, sdlc)
+    for args in (["config"], ["ship", "999"]):
+        code, data, said = factory._sdlc(args, root, pinned=True)
+        in_code, in_data, in_said = mine(args, root, pinned=True)
+        assert (in_code, in_data) == (code, data), (args, said, in_said)
+    assert factory._sdlc(["ship", "999"], root)[0] != 0, "a refused ship"
+
+
+@pytest.mark.portable
+def test_in_process_sdlc_gets_the_env_the_script_would(tmp_path, monkeypatch) -> None:
+    """349 R1: pinned or not, the env the in-process `sdlc.main()` runs under is the env the real
+    `_sdlc` hands `subprocess.run`, a stray handoff flag and virtualenv left out as it leaves
+    them; and argv names the script, as the child's does."""
+    seen: dict = {}
+
+    def fake_run(argv, **kwargs):
+        seen["real"] = kwargs["env"]
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    def fake_main() -> int:
+        seen["mine"], seen["argv"] = dict(os.environ), list(sys.argv)
+        print("{}")
+        return 0
+
+    monkeypatch.setattr(sdlc, "main", fake_main)
+    monkeypatch.setenv("SDLC_CLOSE_RAN", "1")
+    monkeypatch.setenv(factory.OWN_SCRIPT_ENV, "off")
+    monkeypatch.setenv("VIRTUAL_ENV", "somewhere")
+    for pinned in (True, False):
+        with monkeypatch.context() as m:
+            m.setattr(subprocess, "run", fake_run)
+            assert factory._sdlc.__wrapped__(["config"], tmp_path, pinned=pinned)[0] == 0
+        assert factory._sdlc(["config"], tmp_path, pinned=pinned) == (0, {}, "{}\n")
+        assert seen["mine"] == seen["real"], pinned
+        assert seen["mine"].get(factory.OWN_SCRIPT_ENV) == ("factory" if pinned else None)
+        assert seen["argv"] == [str(factory.sdlc_path()[0]), "config"]
+
+
+def test_in_process_sdlc_runs_only_the_factorys_own_version(tmp_path, monkeypatch) -> None:
+    """349 R2: when `sdlc_path()` refuses, the in-process `_sdlc` answers as the real one does;
+    when it names another file than the loaded module, it refuses, naming both."""
+    monkeypatch.setattr(factory, "sdlc_path", lambda: (None, "no sdlc 9.9 beside this factory"))
+    assert factory._sdlc(["config"], tmp_path) == factory._sdlc.__wrapped__(["config"], tmp_path)
+    assert factory._sdlc(["config"], tmp_path) == (1, None, "no sdlc 9.9 beside this factory")
+    other = tmp_path / "sdlc.py"
+    other.write_text("raise SystemExit(0)\n", encoding="utf-8")
+    monkeypatch.setattr(factory, "sdlc_path", lambda: (other, None))
+    code, data, said = factory._sdlc(["config"], tmp_path)
+    assert (code, data) == (1, None), said
+    assert str(other) in said and str(Path(sdlc.__file__).resolve()) in said, said
+
+
+def test_an_in_process_call_refuses_under_a_held_lock(tmp_path) -> None:
+    """349 R5: an in-process call while this thread holds `_main_lock()` is refused, naming it,
+    as is a step while the factory's git memo is open: a child would share neither."""
+    root = _repo(tmp_path)
+    with sdlc.closing._main_lock(root), pytest.raises(InProcessRefused, match="_main_lock"):
+        factory._sdlc(["config"], root)
+    with factory.git_memo(), pytest.raises(InProcessRefused, match="_GIT_MEMO"):
+        factory.landing._run_one(root, ["train"], root)
+    assert factory._sdlc(["config"], root)[0] == 0, "nothing held, it runs"
+
+
+def _module_empties() -> list[tuple[str, str]]:
+    """Every module-level name a plugin script binds to `{}`, `[]`, `set()`, `None` or
+    `threading.local()`: `(file, name)`."""
+    empty = {"{}", "[]", "set()", "None", "threading.local()", "dict()", "list()"}
+    found = []
+    paths = [*(ROOT / "scripts").glob("*.py"), *(ROOT / "plugins/factory/scripts").glob("*.py")]
+    for path in sorted(paths):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            if ast.unparse(value) in empty:
+                found += [(path.name, ast.unparse(t)) for t in targets]
+    return found
+
+
+def test_every_module_cache_is_reset_or_named() -> None:
+    """349 R5: every module-level cache a fresh process starts empty is emptied before each
+    in-process call (`RESET`), or named with its reason (`EXEMPT`); and each reset one is
+    emptied."""
+    reset = {name for _, name in in_process.RESET}
+    named = reset | set(in_process.EXEMPT)
+    unnamed = [(f, n) for f, n in _module_empties() if n not in named]
+    assert unnamed == [], "reset it in in_process.RESET, or name why not in EXEMPT"
+    assert reset <= {n for _, n in _module_empties()}, "a reset name no script binds any more"
+    sdlc._TRUNKS[Path("/nowhere")] = "main"
+    sdlc.retro._READERS[("x",)] = ({}, {})
+    in_process.sdlc_stand_in(factory, sdlc)(["config"], ROOT)
+    assert sdlc._TRUNKS.get(Path("/nowhere")) is None and ("x",) not in sdlc.retro._READERS
+
+
+def test_an_in_process_step_answers_in_the_loops_shapes(tmp_path, monkeypatch) -> None:
+    """349 R3: `_run_one` answers `(exit, JSON, stderr or stdout)`; `_run_group` one
+    `{argv, code, said, out}` a member, in the group's order, argparse's refusal exit 2 among
+    them, as the processes would. Each step gets `[FACTORY_SCRIPT, *argv]`, its own working
+    directory (never `main`'s), `_run_env(main)` less the markers `take_markers()` takes, and an
+    empty stdin."""
+    root = _repo(tmp_path)
+    trees = [tmp_path / "wt-a", tmp_path / "wt-b"]
+    for tree in trees:
+        tree.mkdir()
+    marker = factory.landing.TRAIN_RUN_ENV
+    want_env = {k: v for k, v in factory.landing._run_env(root).items() if k != marker}
+    seen: list[dict] = []
+
+    def main() -> int:
+        factory.take_markers()
+        seen.append({"argv": list(sys.argv), "cwd": Path(os.getcwd()).resolve(),
+                     "env": dict(os.environ), "stdin": sys.stdin.read()})  # fmt: skip
+        print(json.dumps({"n": len(seen)}))
+        if len(seen) % 2 == 0:
+            print("said on stderr", file=sys.stderr)
+        return 0
+
+    with monkeypatch.context() as m:
+        m.setattr(factory, "main", main)
+        code, found, said = factory.landing._run_one(root, ["train"], trees[0])
+        assert (code, found, said) == (0, {"n": 1}, '{"n": 1}\n'), "stdout when no stderr"
+        group = [(["gate", "001", "--land"], trees[0]), (["land", "002"], trees[1])]
+        results = factory.landing._run_group(root, group)
+        assert results == [
+            {"argv": group[0][0], "code": 0, "said": "said on stderr\n", "out": {"n": 2}},
+            {"argv": group[1][0], "code": 0, "said": "", "out": {"n": 3}},
+        ], results
+        code, found, said = factory.landing._run_one(root, ["train"], trees[1])
+        assert (code, found, said) == (0, {"n": 4}, "said on stderr\n"), "stderr when some"
+    script = str(factory.FACTORY_SCRIPT)
+    assert [s["argv"] for s in seen] == [[script, "train"], [script, *group[0][0]],
+                                         [script, *group[1][0]], [script, "train"]]  # fmt: skip
+    cwds = [t.resolve() for t in (trees[0], trees[0], trees[1], trees[1])]
+    assert [s["cwd"] for s in seen] == cwds, "each step's own directory, never main's"
+    assert all(s["env"] == want_env and s["stdin"] == "" for s in seen), seen
+    code, found, said = factory.landing._run_one(root, ["train"], root)
+    assert isinstance(code, int) and isinstance(found, dict) and isinstance(said, str), said
+    group = [(["train"], root), (["resolve", "001"], root)]
+    results = factory.landing._run_group(root, group)
+    assert [r["argv"] for r in results] == [g[0] for g in group]
+    assert all(set(r) == {"argv", "code", "said", "out"} for r in results), results
+    assert results[0]["out"] == found and results[0]["code"] == code
+    assert results[1]["code"] == 2 and "--onto" in results[1]["said"], results[1]
+
+
+def test_an_in_process_step_sees_the_loops_marker_and_leaves_no_state(tmp_path, monkeypatch):
+    """349 R4: a step sees the run lock as `loop_marker(TRAIN_RUN_ENV)` with no marker left in
+    `os.environ`, as a child does after `take_markers()`; it puts back argv, the working
+    directory, the env, the streams and `LOOP_MARKERS`, when the step raises too, and the
+    exception propagates."""
+    root = _repo(tmp_path)
+    seen: list = []
+    marker = factory.landing.TRAIN_RUN_ENV
+
+    def step(*args, **kwargs) -> int:
+        seen.append((factory.loop_marker(marker), marker in os.environ, os.getcwd()))
+        if len(seen) > 1:
+            raise RuntimeError("a step that crashed")
+        print("{}")
+        return 0
+
+    monkeypatch.setattr(factory.landing, "cmd_train", step)
+    before = (list(sys.argv), os.getcwd(), dict(os.environ), sys.stdin, sys.stdout, sys.stderr)
+    markers = dict(factory.LOOP_MARKERS)
+    assert factory.landing._run_one(root, ["train"], root)[0] == 0
+    with pytest.raises(RuntimeError, match="crashed"):
+        factory.landing._run_one(root, ["train"], root)
+    after = (list(sys.argv), os.getcwd(), dict(os.environ), sys.stdin, sys.stdout, sys.stderr)
+    assert after == before and markers == factory.LOOP_MARKERS
+    lock = factory.landing._run_env(root)[marker]
+    assert seen == [(lock, False, str(root))] * 2, seen
+    with pytest.raises(FileNotFoundError):
+        factory.landing._run_one(root, ["train"], tmp_path / "missing")
+    assert in_process._DEPTH == [0], "a call that never started leaves no depth behind"
+    assert (os.getcwd(), dict(os.environ)) == before[1:3]
+
+
+@pytest.mark.portable
+def test_a_script_process_outside_the_boundary_set_fails() -> None:
+    """349 R7: outside the boundary set a process starting `sdlc.py` or `factory.py`, or `uv`
+    with `--script`, fails as it starts, naming its argv, through `run`, `Popen` and
+    `check_output` alike; git still starts."""
+    script = ROOT / "scripts" / "sdlc.py"
+    for start in (subprocess.run, subprocess.Popen, subprocess.check_output):
+        with pytest.raises(InProcessRefused, match="sdlc.py"):
+            start([sys.executable, str(script), "config"])
+    with pytest.raises(InProcessRefused, match="--script"):
+        subprocess.run(["uv", "run", "--quiet", "--script", "x.py"])
+    with pytest.raises(InProcessRefused, match="factory.py"):
+        subprocess.run([sys.executable, str(factory.FACTORY_SCRIPT), "train"])
+    done = subprocess.run(["git", "--version"], capture_output=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr
+
+
+def test_git_calls_leaves_out_an_in_process_call(tmp_path) -> None:
+    """349 R8: `git_calls()` counts the factory's own git calls, never those an in-process
+    `sdlc.py` call makes, as it never saw a child's."""
+    root = _repo(tmp_path)
+    with pytest.MonkeyPatch.context() as m:
+        calls = git_calls(m)
+        assert factory._sdlc(["config"], root)[0] == 0
+        assert calls == [], calls
+        factory._git(root, "rev-parse", "HEAD")
+        assert len(calls) == 1, calls
+
+
+def _marked(path: Path) -> set[str]:
+    """The tests in `path` carrying `@pytest.mark.real_processes`, as `<file>::<name>`."""
+    found = set()
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.FunctionDef):
+            marks = {ast.unparse(d) for d in node.decorator_list}
+            if "pytest.mark.real_processes" in marks:
+                found.add(f"{path.name}::{node.name}")
+    return found
+
+
+def test_the_boundary_set_is_named() -> None:
+    """349 R6: the tests marked `real_processes` in the two files are exactly
+    `REAL_PROCESS_TESTS`, and each one named exists."""
+    here = Path(__file__).parent
+    marked = _marked(here / "test_train.py") | _marked(here / "test_land.py")
+    assert marked == REAL_PROCESS_TESTS, marked ^ REAL_PROCESS_TESTS
 
 
 # ---------------------------------------------------------------- the message
@@ -177,8 +427,8 @@ def test_a_landed_commit_says_who_passed_its_gate_and_carries_no_review_count(tm
 def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "host"
     root.mkdir()
-    (root / "README.md").write_text("one\ntwo\nthree\n", encoding="utf-8")
-    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    (root / "README.md").write_text("one\ntwo\nthree\n", encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -1424,6 +1674,7 @@ def test_the_landing_pins_every_ship_and_preflight_and_never_close(
 
 
 @needs_uv
+@pytest.mark.real_processes
 def test_a_change_whose_ship_wants_a_new_flag_lands_through_the_factory(tmp_path, capsys) -> None:
     """269 R3: in a repo laid out as the plugin's own, a change whose own `scripts/sdlc.py` makes
     `ship` refuse without a flag only it knows still lands through the factory's landing: the
@@ -3422,6 +3673,7 @@ def test_a_resolution_drops_entries_by_id_alone(tmp_path) -> None:
     assert "## [2026-11-17-6] [idea] an example" in after and "own seed" not in after
 
 
+@pytest.mark.real_processes
 def test_resolve_needs_onto_or_continue(tmp_path, capsys) -> None:
     """147 R13: the bare `resolve <NNN>` is gone: it takes exactly one of `--onto` and
     `--continue`, from the command line and from the function alike."""

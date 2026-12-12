@@ -95,6 +95,19 @@ child process, unless the test is marked `real_memory`. That variable is the sui
 not a host's: a real gate never has it set. `pyproject.toml` only gives the tests an
 environment; the script declares its own dependencies inline, and the two lists are kept in step.
 
+`tests/test_train.py` and `tests/test_land.py` run the landing in-process (`tests/in_process.py`):
+each `sdlc.py` call `factory._sdlc()` makes, and each step the train loop takes (`_run_one()`,
+`_run_group()`), goes through the script's own `main()` in the test's process, under the argv,
+working directory and environment the child would get, with the caches a fresh process starts
+empty emptied and everything put back after. A test there that starts `sdlc.py` or `factory.py`
+as a process fails as it starts. Git, a host's check and the stand-in `claude` stay real
+processes. A test that needs a real child, to prove a process boundary (the loop's steps as
+subprocesses, the run lock passed by `TRAIN_RUN_ENV`, `_sdlc()` through `uv run --script`, a
+kill or a cancel from another process), carries `@pytest.mark.real_processes` and joins
+`REAL_PROCESS_TESTS`; `uv run --group dev pytest -q -m real_processes` runs that set alone. A new
+module-level cache in a script is emptied there too (`RESET`), or the test that reads the scripts
+fails.
+
 The tests marked `browser` drive the board's page in Chromium through Playwright, which is in the
 `dev` group and nowhere else: no plugin script declares or imports it, so it never reaches a host.
 Install the browser once with `uv run --group dev playwright install --only-shell chromium`.

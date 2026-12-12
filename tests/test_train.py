@@ -25,6 +25,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import in_process
 import pytest
 from factory_helpers import _recorded, git_calls, said_calls
 from train_driver import DRIVER_STEPS, asked, drive_train, fake_claude, verdict, verified
@@ -45,6 +46,24 @@ factory = _load("factory_train", ROOT / "plugins" / "factory" / "scripts" / "fac
 # The reviewers a round of these changes expects: the full depth, and the docs reviewer, which a
 # diff touching README.md, a path outside tests/, calls in (227).
 REVIEWED = [*factory.DEFAULTS["reviewers"], "docs"]
+
+
+@pytest.fixture(autouse=True)
+def _in_process(request, monkeypatch) -> None:
+    """349: every `sdlc.py` call and loop step runs in this process, but in the boundary set."""
+    if not request.node.get_closest_marker("real_processes"):
+        in_process.in_process(monkeypatch, factory, sdlc)
+
+
+@pytest.mark.portable
+def test_this_files_steps_run_in_process() -> None:
+    """349 R6: outside the boundary set this file's fixture puts the stand-ins in place, so a
+    loop step and an `sdlc.py` call run in this process, and a script process is refused."""
+    assert factory._sdlc.__module__ == "in_process" and hasattr(factory._sdlc, "__wrapped__")
+    assert factory.landing._run_one.__module__ == "in_process"
+    assert factory.landing._run_group.__module__ == "in_process"
+    with pytest.raises(in_process.InProcessRefused, match="sdlc.py"):
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "sdlc.py"), "config"])
 
 
 @pytest.fixture(autouse=True)
@@ -205,6 +224,7 @@ def _close_env() -> dict[str, str]:
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv, as the skills do")
+@pytest.mark.real_processes
 def test_a_close_that_hands_off_runs_under_the_parents_hold(tmp_path) -> None:
     """R14: in the plugin's own repo a change editing `scripts/` is closed by main's script, which
     holds `_main_lock()` from its merge and hands the rest to the merged code; the child is told
@@ -2285,16 +2305,19 @@ def test_train_run_stops_on_a_hand_written_record(tmp_path, capsys, monkeypatch,
 
 
 @needs_uv
+@pytest.mark.real_processes
 def test_train_run_records_each_step(tmp_path, capsys, monkeypatch) -> None:
     """147 R2: each step the loop takes is recorded by its command in the change's
     `runs/land-step.md`, which each landed commit holds as `close` with its place in the train;
     the loop says each step on stderr, one line a step."""
     root = _repo(tmp_path, check="true")
     trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
-    fake_claude(tmp_path, monkeypatch)
+    calls = fake_claude(tmp_path, monkeypatch)
     _begin(root, capsys)
     code, out, err = _loop(root, capsys)
     assert code == 0, out
+    # 349 R9: through real child processes, no agent a step started held either loop's marker.
+    assert calls() and [c for c in calls() if c["markers"]] == [], calls()
     lines = err.splitlines()
     for step, tree in (
         ("commit", trees[0]),
@@ -2728,6 +2751,7 @@ def test_a_second_train_run_refuses_while_one_runs(tmp_path, capsys, monkeypatch
 
 
 @needs_uv
+@pytest.mark.real_processes
 def test_train_run_cancels_between_steps(tmp_path, capsys, monkeypatch) -> None:
     """147 R7: `--cancel` with no loop running refuses; a cancel asked while change two's review
     runs lets that step finish, then the loop exits `cancel`, removes the file and leaves the
@@ -2992,6 +3016,7 @@ def test_a_train_state_with_one_top_level_fix_still_makes_it(tmp_path, capsys, m
 
 
 @needs_uv
+@pytest.mark.real_processes
 def test_train_run_starts_a_rounds_reviewers_together(tmp_path, capsys, monkeypatch) -> None:
     """147 R10: a resolved conflict's landing round needs every reviewer at the run's depth; the
     loop starts their sessions together, so each starts before any ends."""
@@ -3019,6 +3044,7 @@ STARTED_WITHIN = 120
 
 @needs_uv
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="kills a process group")
+@pytest.mark.real_processes
 def test_a_killed_train_run_resumes(tmp_path, capsys, monkeypatch) -> None:
     """147 R8: a loop killed while a stand-in reviewer blocks leaves state a second `train --run`
     resumes from: every change closed once, and no branch carries another change's commit.
@@ -3125,6 +3151,7 @@ def _killed_at_its_gate(tmp_path: Path, capsys, popen: dict, kill) -> None:
 
 @needs_uv
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="kills a process group")
+@pytest.mark.real_processes
 def test_a_train_run_killed_at_its_gate_resumes(tmp_path, capsys) -> None:
     """171 R17's body on POSIX, so the Windows test's path through the gate is shown here too: a
     loop killed with its process group while the host's check blocks resumes."""
@@ -3139,6 +3166,7 @@ def test_a_train_run_killed_at_its_gate_resumes(tmp_path, capsys) -> None:
 @needs_uv
 @pytest.mark.portable
 @pytest.mark.skipif(os.name != "nt", reason="kills a process tree with taskkill, on Windows")
+@pytest.mark.real_processes
 def test_a_killed_train_run_resumes_on_windows(tmp_path, capsys) -> None:
     """171 R17 (idea 2026-11-18-67): `train --run` in a process group of its own, killed with its
     whole tree by `taskkill /T /F` while the host's check blocks at the gate, leaves state a
