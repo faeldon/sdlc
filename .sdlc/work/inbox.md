@@ -306,14 +306,6 @@ Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
 
-## [2026-12-11-8] [idea] Record the intent titles a retrospective proposes
-
-The retrospective's follow-through counts its seeds and milestones but not the intent titles it
-proposes: nothing records them, so whether they were opened is unmeasured. Write them where
-`retro` can read them back next time (a section of the direction doc, say). Raised by the
-retrospective of 2026-12-11, from its Value insight.
-Theme: retro
-
 ## [2026-12-11-9] [idea] Name the causes of a factory change's idle time and ready wait
 
 Idle is 56% of a factory change's lead time (n=46) and "rest", no named cause, is 95% of its ready
@@ -458,4 +450,10 @@ Raised 2026-12-12.
 
 The round gate's selector stops pulling the landing and train tests into changes that can't reach them: a doc path matches a test only by its own path or file name, not by a parent folder's name ("docs" in a comment pulls test_train.py and test_land.py into every doc edit), and the caller graph doesn't reach test_train.py and test_land.py from a retro.py change.
 Theme: gate
+Raised 2026-12-12.
+
+## [2026-12-12-10] [idea] Isolate test_adoption's narrowed-PATH tests from the machine's git signing config
+
+Left undone by 341-retro-intent-titles, carried forward when it landed: `test_adoption.py`'s narrowed-PATH tests could run git with `commit.gpgsign=false` (or `GIT_CONFIG_GLOBAL` pointed at an empty file), so a signing setup on the machine can't fail them.
+See .sdlc/work/341-retro-intent-titles/notes.md in its commit.
 Raised 2026-12-12.
