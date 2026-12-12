@@ -296,16 +296,6 @@ Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
 
-## [2026-12-11-12] [idea] The retrospective counts a command a skill runs from the supervisor's session as used
-
-`surface` puts `sdlc.py groups`, `lookup`, `mark-spec`, `factory.py write-spec` and
-`sdlc-factory:spec` on the retire list for three windows, but the skills run them from the
-supervisor's or the person's session, outside any change's recorded sessions (2026-11-22-44 found
-every one called). Read those sessions too, or mark such a command `unmeasured`, never unused, so
-the list holds only what nothing runs. Raised by the retrospective of 2026-12-11, from its
-Simplicity insight.
-Theme: retro
-
 ## [2026-12-11-14] [idea] Cache the round selector's parsed graph for the tests that run it on the whole checkout
 
 Left undone by 336-round-selector-reach, carried forward when it landed: The R5 and R6 tests each run `select_names()` on the whole checkout (about 3–12 s a call, ten calls); a per-root cache of the parsed graph and test reads would cut that, but it must not go stale on the scratch repos that change between calls.

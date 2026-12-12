@@ -1,9 +1,0 @@
-- KEPT: test: C1: tests/test_surface.py: no test covers R5's "that why is never in `never`". The repo whose newest window is idle only asserts `mark-spec` is not named, so add the case where older windows name it past an idle newest one
-- KEPT: docs: C2: docs/REFERENCE.md: the `unused` rule reads as though any skill that records its calls counts, but the code counts only the command's own callers
-
-## Notes
-
-- **C1:** `_retire()`'s `never` filters only on the current window's states. In the test's repo `a` the newest window is `SKILLS`, so `mark-spec` is not idle there. In repo `b` it is idle, but the only assertion about `mark-spec` is that it isn't named, which adding `IDLE_CALLER_WHY` to `never` would still satisfy. The other retire-walk tests in `tests/test_surface.py` have newest windows that are `SKILLS` or carry `TOOLS` alone, so none reaches that case either. The code itself is correct; only the test is missing.
-- **C1's fixture:** the proposed four windows, with `SHIP_RAN` newest, should give `mark-spec` named and `windows == 4`. I worked that out from `_retire()` and did not run it.
-- **C2:** `_states()` checks only the `inside` sites in the command's own `callers`, as R2 requires. The sentence "a skill that records its calls … ran in the window and didn't call it" drops that limit. With only `/sdlc:ship` run, it reads as though `mark-spec` would be `unused`, but the code says `unmeasured`. The suggested wording fixes it. The test that checks the reference for each why string should be unaffected.
-- **What I ran:** I read the diff and ran `tests/test_surface.py::test_an_idle_window_is_passed_over_in_the_retire_walk`, which passed (1 passed). I did not mutate the code, so the claim that the mutant survives comes from reading it. The gate record `build/round-1.gate.md` shows PASS (`./round-check.sh`, round scope, exit 0). I did not rerun the gate.
