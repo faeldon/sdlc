@@ -1520,11 +1520,21 @@ from a list kept by hand, with the factory's skills and `factory.py` commands (`
 "sdlc-factory"`) when the factory is enabled or the repo is the plugin's own. Each item has its
 `uses` and a `state`: `used`; `unused`, only where a record could have shown it; or `unmeasured`,
 with its `why`, where none could: a skill that runs outside a change's sessions (`/sdlc:idea`,
-`/sdlc:status`, `/sdlc:release` and the rest, whose sessions no `Close` commit measures), a
-command no skill's bash runs, or a skill or command when no change in the window recorded its
-kind of line. A skill's use is the runs on its `Sdlc-Skill` lines, a command's the calls on the
-`Sdlc-Tool` lines naming it (`Bash:sdlc.py:<command>`, or `PowerShell:sdlc.py:<command>` where
-Windows gave a session that shell), never `Sdlc-Calls` on top. A key's use is
+`/sdlc:status`, `/sdlc:release` and the rest, whose sessions no `Close` commit measures), and a
+command only such skills run (`runs outside a change's sessions`); a command no skill's bash runs
+(`no skill runs it`); or a skill or command when no change in the window recorded its kind of
+line (`no change recorded it`). A command's call sites are its skills' files, and a side file
+that runs apart from its skill is a site of its own: `/sdlc:intent`'s `batch.md` never enters a
+worktree, so a command only a batch runs is unmeasured even when `/sdlc:intent` was recorded. A
+command nothing called is `unused` only when one of its own callers that records its calls, a
+skill that runs in a change's sessions and whose bash runs the command, ran in the window; when
+none of them ran it is `unmeasured` (`no skill that records its calls ran`), and in a window
+whose changes carry no
+`Sdlc-Skill` line, where no one can tell whether one ran, `no change recorded it`. The skill
+itself is still measured by its own runs. A skill's use is the runs on its `Sdlc-Skill` lines, a
+command's the calls on the `Sdlc-Tool` lines naming it (`Bash:sdlc.py:<command>`, or
+`PowerShell:sdlc.py:<command>` where Windows gave a session that shell), never `Sdlc-Calls` on
+top. A key's use is
 the base branch's `.sdlc/config.toml` setting it, a default alone being no setting, and its
 readers' uses: each `sdlc.py` command that reads it by name, through every function it calls
 (`load_config()` included, so `git.base` and `git.push` are read by every command that loads the
@@ -1535,15 +1545,18 @@ reaches by calls made the same way; `branch` when its commands read it only othe
 reached only by being mentioned, a callback or a dispatch table, included). The report's
 *Simplicity* counts each. A key is `unused` when a reader a
 record could show didn't run, or nothing reads it; `unmeasured` when every reader runs where no
-record shows it (`read only where no record shows it`), or no change recorded a reader. The
+record shows it (`read only where no record shows it`), or no change recorded a reader, or no
+recorded caller of its commands ran, each with that reader's why. The
 factory's supervisor keeps a change's typed `/sdlc-factory:build` or `land` but none of its calls,
 so a command only those skills run is unmeasured; one an agent ran is still used. `share` is used
 over used and unused, per kind (`skills`, `commands`, `keys`) and `overall`, the unmeasured in
 neither, beside `coverage` and `missing_because`: the window's changes whose `Close` carries
 `Sdlc-Skill` or `Sdlc-Tool` lines. `retire` names each item unused in each of the last
 `RETIRE_AFTER` (3) windows that measured it, the current one first: a window that couldn't
-measure it is passed over, and the walk back stops for a kind at a window closed before that kind
-was counted. Its `windows` says how many windows the answer rests on, the windows actually read:
+measure it (`no change recorded it`, `no skill that records its calls ran`) is passed over, an
+item whose use no record ever shows is never named, and the walk back stops for a kind at a
+window closed before that kind was counted. Its `windows` says how many windows the answer
+rests on, the windows actually read:
 below `RETIRE_AFTER` when every item was decided early (each used, or never a candidate), and no
 candidate is hidden then; with fewer than three measured, it names nothing. `footprint` is what
 setup left: the paths `.sdlc/setup.json`'s

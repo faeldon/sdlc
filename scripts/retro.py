@@ -3169,13 +3169,16 @@ RETIRE_AFTER = 3
 # on no `Close` commit (a drop's is a `Drop`), so neither it nor its calls are ever counted.
 # `supervised`: the factory's supervisor, in the main checkout, keeps for a change only the typed
 # command naming it (`metrics._supervised()`), so its run is counted and its calls never are.
-# Every other skill is `inside`: its run and its calls are the change's.
+# Every other skill is `inside`: its run and its calls are the change's. A side file a skill runs
+# somewhere else of its own is keyed `plugin:skill/<file>.md` (345): `/sdlc:intent`'s batch never
+# enters a worktree, so no change keeps its session, though the intent's own run is recorded.
 SKILL_RUNS = {
     "sdlc:bug": "outside",
     "sdlc:dashboard": "outside",
     "sdlc:drop": "outside",
     "sdlc:health": "outside",
     "sdlc:idea": "outside",
+    "sdlc:intent/batch.md": "outside",
     "sdlc:publish": "outside",
     "sdlc:release": "outside",
     "sdlc:retro": "outside",
@@ -3209,11 +3212,15 @@ NO_CALLER_WHY = "no skill runs it"
 UNRECORDED_WHY = "no change recorded it"
 # A key whose every reader, command or skill, runs where no record shows its use.
 UNSEEN_READ_WHY = "read only where no record shows it"
+# A command no call counted whose every caller that records its calls didn't run in the window
+# (345): a window's why, like `UNRECORDED_WHY`, so the retire walk passes the window over.
+IDLE_CALLER_WHY = "no skill that records its calls ran"
 
 
 def _skill_where(name: str) -> str:
-    """`inside`, `supervised` or `outside`: whether a skill's run, and its calls, are counted."""
-    return SKILL_RUNS.get(name, "inside")
+    """`inside`, `supervised` or `outside`: whether a skill's run, and its calls, are counted. A
+    call site (`_callers()`) is looked up itself, then as its skill, the part before `/`."""
+    return SKILL_RUNS.get(name) or SKILL_RUNS.get(name.partition("/")[0], "inside")
 
 
 def _skill_dirs(factory: bool) -> list[tuple[str, Path]]:
@@ -3263,14 +3270,17 @@ def _inventory(home: Path) -> list[dict]:
 
 
 def _callers(factory: bool) -> dict[str, set[str]]:
-    """Each script command's callers: the skills whose bash blocks, `SKILL.md` and side files,
-    run it (`sdlc.bash_commands()`, as `prose_metrics()` reads them)."""
+    """Each script command's call sites: the skills whose bash blocks, `SKILL.md` and side files,
+    run it (`sdlc.bash_commands()`, as `prose_metrics()` reads them), a side file `SKILL_RUNS`
+    classes as its own site, `plugin:skill/<file>.md` (345 R1)."""
     found: dict[str, set[str]] = {}
     for skill, folder in _skill_dirs(factory):
         for path in sorted(folder.glob("*.md")):
+            site = f"{skill}/{path.name}"
+            site = site if site in SKILL_RUNS else skill
             for line in sdlc.bash_commands(path.read_text(encoding="utf-8")):
                 for script, cmd in SCRIPT_CALL_RE.findall(line):
-                    found.setdefault(f"{script}:{cmd}", set()).add(skill)
+                    found.setdefault(f"{script}:{cmd}", set()).add(site)
     return found
 
 
@@ -3565,22 +3575,32 @@ def _states(
     """Each item with its `uses` and `state` in one window: `used` when anything counted it;
     `unmeasured`, with its `why`, when nothing could have (run outside a change, run by no skill,
     or recorded by no change in the window); `unused` only where a record could have shown it.
+    A command nothing called is unused only when a caller that records its calls (an `inside`
+    site of `callers`) ran in the window (345): with no `Sdlc-Skill` line in the window that can't
+    be known (`UNRECORDED_WHY`), and with none of them run it is `IDLE_CALLER_WHY`.
     A key's uses are the config setting it (1) and its `readers`' uses (`_key_readers()`); unused
     is a reader a record could show not running, or no reader at all; unmeasured otherwise, with
-    `no change recorded it` when that is a reader's why, else `UNSEEN_READ_WHY`."""
+    `no change recorded it` when that is a reader's why, else `IDLE_CALLER_WHY` when that is,
+    else `UNSEEN_READ_WHY`."""
     uses = _uses(changes)
     recorded = {k: any(_recorded(c, k) for c in changes) for k in ("skill", "command")}
 
     def measured(kind: str, name: str) -> tuple[int, str | None]:
+        n = uses[(kind, name)]
+        inside = [s for s in callers.get(name, ()) if _skill_where(s) == "inside"]
         if kind == "skill" and _skill_where(name) == "outside":
             why = OUTSIDE_WHY
         elif kind == "command" and not callers.get(name):
             why = NO_CALLER_WHY
-        elif kind == "command" and all(_skill_where(s) != "inside" for s in callers[name]):
+        elif kind == "command" and not inside:
             why = OUTSIDE_WHY
+        elif not recorded[kind] or (kind == "command" and not n and not recorded["skill"]):
+            why = UNRECORDED_WHY
+        elif kind == "command" and not any(uses[("skill", s.partition("/")[0])] for s in inside):
+            why = IDLE_CALLER_WHY
         else:
-            why = None if recorded[kind] else UNRECORDED_WHY
-        return uses[(kind, name)], why
+            why = None
+        return n, why
 
     out = []
     for item in items:
@@ -3594,7 +3614,8 @@ def _states(
             elif not seen or None in whys:
                 why = None
             else:
-                why = UNRECORDED_WHY if UNRECORDED_WHY in whys else UNSEEN_READ_WHY
+                window = (UNRECORDED_WHY, IDLE_CALLER_WHY)
+                why = next((w for w in window if w in whys), UNSEEN_READ_WHY)
         else:
             n, why = measured(kind, name)
         state = "used" if n else ("unmeasured" if why else "unused")
@@ -3681,9 +3702,10 @@ def _retire(
 ) -> dict:  # fmt: skip
     """The items unused in each of the last `RETIRE_AFTER` windows they were measured in, the
     current one first. A window that couldn't measure an item is passed over, neither counting
-    nor breaking its run; an item whose use is never recorded (`OUTSIDE_WHY`, `NO_CALLER_WHY`,
-    and a key's `UNSEEN_READ_WHY`) is never a candidate. The walk back stops once every item is
-    decided, and for a kind at a window closed before that kind was counted
+    nor breaking its run (`UNRECORDED_WHY`, and `IDLE_CALLER_WHY`, a command whose recorded
+    callers didn't run there); an item whose use is never recorded (`OUTSIDE_WHY`,
+    `NO_CALLER_WHY`, and a key's `UNSEEN_READ_WHY`) is never a candidate. The walk back stops
+    once every item is decided, and for a kind at a window closed before that kind was counted
     (`_counted_before()`), since no older one was either.
     `windows` is how many windows the answer rests on: the windows actually read, which is below
     `RETIRE_AFTER` when every item was decided early (each used, or never a candidate), and no

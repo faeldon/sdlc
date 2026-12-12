@@ -476,8 +476,86 @@ def test_every_skill_says_where_it_runs() -> None:
     }
     runs = sdlc.retro.SKILL_RUNS
     assert folders - set(sdlc.metrics.SKILL_STAGE) - set(runs) == set()
-    assert set(runs) <= folders and set(sdlc.metrics.SKILL_STAGE) <= folders
+    assert set(sdlc.metrics.SKILL_STAGE) <= folders
     assert set(runs.values()) <= {"inside", "outside", "supervised"}
+    roots = {"sdlc": ROOT / "skills", "sdlc-factory": ROOT / "plugins" / "factory" / "skills"}
+    for key in runs:
+        skill, _, side = key.partition("/")
+        assert skill in folders, key
+        if side:
+            plugin, name = skill.split(":")
+            assert side.endswith(".md") and side != "SKILL.md", key
+            assert (roots[plugin] / name / side).is_file(), f"{key} names no side file"
+
+
+def test_a_batch_only_call_runs_outside(tmp_path: Path) -> None:
+    """345 R1: a side file `SKILL_RUNS` classes is a call site of its own: `groups`, run only by
+    `/sdlc:intent`'s batch, which never enters a worktree, is unmeasured even when the intent
+    ran."""
+    assert sdlc.retro.SKILL_RUNS["sdlc:intent/batch.md"] == "outside"
+    assert sdlc.retro._callers(False)["sdlc.py:groups"] == {"sdlc:intent/batch.md"}
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", "Sdlc-Skill: sdlc:intent runs=1", TOOLS)
+    groups = _item(_surface(root), "command", "sdlc.py:groups")
+    assert (groups["state"], groups["why"]) == ("unmeasured", sdlc.retro.OUTSIDE_WHY)
+
+
+SHIP_RAN = "Sdlc-Skill: sdlc:ship runs=1"
+
+
+def test_a_command_whose_recorded_callers_never_ran_is_unmeasured(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """345 R2: a command no call counted, whose every caller that records its calls didn't run
+    in a window that recorded skills, is unmeasured: no record could have shown its call."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, "project"))
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", SHIP_RAN, TOOLS)
+    s = _surface(root)
+    assert sdlc.retro.IDLE_CALLER_WHY == "no skill that records its calls ran"
+    for name in ("sdlc.py:mark-spec", "factory.py:write-spec"):
+        item = _item(s, "command", name)
+        assert (item["state"], item["why"]) == ("unmeasured", sdlc.retro.IDLE_CALLER_WHY), name
+
+
+def test_a_command_its_recorded_caller_ran_without_is_unused(tmp_path: Path) -> None:
+    """345 R3: a recorded caller that ran and never called it leaves a command unused."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", SKILLS, TOOLS)
+    assert _item(_surface(root), "command", "sdlc.py:mark-spec")["state"] == "unused"
+
+
+def test_a_window_without_skill_lines_measures_no_idle_command(tmp_path: Path) -> None:
+    """345 R4: with no `Sdlc-Skill` line in the window, whether a caller ran can't be known: a
+    command nothing called is unmeasured as unrecorded, and a called one is still used."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", TOOLS)
+    s = _surface(root)
+    spec = _item(s, "command", "sdlc.py:mark-spec")
+    assert (spec["state"], spec["why"]) == ("unmeasured", sdlc.retro.UNRECORDED_WHY)
+    assert _item(s, "command", "sdlc.py:ship")["state"] == "used"
+
+
+def test_a_skill_is_measured_by_its_own_runs(tmp_path: Path, monkeypatch) -> None:
+    """345 R7: a skill's state is its own runs: one that records and didn't run is unused."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, "project"))
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", SHIP_RAN, TOOLS)
+    s = _surface(root)
+    for name in ("sdlc:spec", "sdlc-factory:spec"):
+        assert _item(s, "skill", name)["state"] == "unused", name
+
+
+def test_a_key_read_only_by_idle_commands_is_passed_over(tmp_path: Path) -> None:
+    """345 R6: a key whose only reader is an idle command takes the idle why, a window's, so the
+    retire walk passes the window over; never `UNSEEN_READ_WHY`, which never retires."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", SHIP_RAN, TOOLS)
+    changes = sdlc.closed_changes(root, None, "main")
+    items = [{"kind": "key", "name": "made.up", "plugin": "sdlc"}]
+    readers = {"made.up": {("command", "sdlc.py:mark-spec")}}
+    [row] = sdlc.retro._states(items, changes, set(), sdlc.retro._callers(False), readers)
+    assert (row["state"], row["why"]) == ("unmeasured", sdlc.retro.IDLE_CALLER_WHY)
 
 
 # ---------------------------------------------------------------- R7: the share
@@ -563,6 +641,34 @@ def test_a_key_its_readers_use_is_never_a_retire_candidate(tmp_path: Path, monke
     assert "made.up" in names
     assert not {"git.base", "git.push"} & names
     assert "release.after_bump" not in names, "read only where no record shows it"
+
+
+def test_the_reference_quotes_every_surface_why() -> None:
+    """345 R9: REFERENCE.md's `surface` paragraph quotes each why the code gives, word for word."""
+    text = " ".join((ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8").split())
+    r = sdlc.retro
+    for why in (r.OUTSIDE_WHY, r.NO_CALLER_WHY, r.UNRECORDED_WHY, r.UNSEEN_READ_WHY,
+                r.IDLE_CALLER_WHY):  # fmt: skip
+        assert f"`{why}`" in text, why
+
+
+def test_an_idle_window_is_passed_over_in_the_retire_walk(tmp_path: Path) -> None:
+    """345 R5: a window where no recorded caller of a command ran neither counts toward its run
+    nor breaks it; a command whose recorded callers never ran is never named, its skill is."""
+    root = _repo(tmp_path / "a")
+    # Oldest first: `/sdlc:spec` ran twice, then didn't, then ran; `mark-spec` never called.
+    _windows(root, (SKILLS, TOOLS), (SKILLS, TOOLS), (SHIP_RAN, TOOLS), (SKILLS, TOOLS))
+    names, windows = _retire(root)
+    assert "sdlc.py:mark-spec" in names and windows == 4
+    root = _repo(tmp_path / "b")
+    _windows(root, (SHIP_RAN, TOOLS), (SHIP_RAN, TOOLS), (SHIP_RAN, TOOLS))
+    names, _ = _retire(root)
+    assert "sdlc.py:mark-spec" not in names and "sdlc:spec" in names
+    # Idle in the newest window: a window's why, never one that keeps it off the list for good.
+    root = _repo(tmp_path / "c")
+    _windows(root, (SKILLS, TOOLS), (SKILLS, TOOLS), (SKILLS, TOOLS), (SHIP_RAN, TOOLS))
+    names, windows = _retire(root)
+    assert "sdlc.py:mark-spec" in names and windows == 4
 
 
 def test_retire_with_too_few_windows_names_nothing(tmp_path: Path) -> None:
