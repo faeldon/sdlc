@@ -465,3 +465,9 @@ Severity: med
 Paths: scripts/sdlc.py, skills/setup/SKILL.md, guide/process.md
 Issue: #236
 Theme: permissions
+
+## [2026-12-12-11] [idea] The train and landing tests run their steps in-process
+
+test_train.py and test_land.py run their sdlc.py and factory.py steps in-process instead of as child processes, keeping real processes only for the tests that prove the process boundary. They are 43% of the suite's test time, single tests take 55-83s, and building their start state is only ~5% of that.
+Theme: tests
+Raised 2026-12-12.
