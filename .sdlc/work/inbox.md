@@ -404,12 +404,6 @@ Paths: scripts/sdlc.py, skills/setup/SKILL.md, guide/process.md
 Issue: #236
 Theme: permissions
 
-## [2026-12-12-11] [idea] The train and landing tests run their steps in-process
-
-test_train.py and test_land.py run their sdlc.py and factory.py steps in-process instead of as child processes, keeping real processes only for the tests that prove the process boundary. They are 43% of the suite's test time, single tests take 55-83s, and building their start state is only ~5% of that.
-Theme: tests
-Raised 2026-12-12.
-
 ## [2026-12-12-10] [idea] Isolate test_adoption's narrowed-PATH tests from the machine's git signing config
 
 Left undone by 341-retro-intent-titles, carried forward when it landed: `test_adoption.py`'s narrowed-PATH tests could run git with `commit.gpgsign=false` (or `GIT_CONFIG_GLOBAL` pointed at an empty file), so a signing setup on the machine can't fail them.
@@ -450,3 +444,9 @@ Severity: high
 Paths: plugins/factory/scripts/landing.py
 Introduced by: 104-landing-follows-main
 Theme: landing
+
+## [2026-12-13-1] [idea] Fewer git calls per train step, if the test-time target is missed
+
+Left undone by 349-train-tests-in-process, carried forward when it landed: A train test's remaining time is git: profiled alone, `test_a_green_train_of_three_gates_once` made about 1,150 `git` calls (≈10s of its ≈11s), after this change took `uv`'s launches out. The Verification's "at most half" may need fewer git calls per step, which R10 keeps out of this change: a seed for the factory's scripts, if the person's measurement falls short.
+See .sdlc/work/349-train-tests-in-process/notes.md in its commit.
+Raised 2026-12-13.
