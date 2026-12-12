@@ -306,21 +306,6 @@ Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
 
-## [2026-12-11-7] [idea] Prune the slow and drifted tests
-
-The pruning pass: six tests take 25 to 38 seconds against a median of 0.1 (5,514 tests, 4,983
-seconds): `test_train::test_the_step_memos_change_no_step` (38 s),
-`test_train_run_cancels_between_steps` (30 s), `test_retro::test_the_architecture_block_stays_small_however_large_the_repo`
-(28 s), `test_unchanged_checks_run_as_stacked_without_a_stop` (27 s),
-`test_a_register_only_move_lands_with_no_new_gate` (26.5 s) and
-`test_each_landing_step_opens_one_memo_for_its_call` (25 s). Ten test files have drifted from the
-code they load: `test_findings.py` (since 305, 19 later changes), `test_factory_seed.py` (303, 17),
-`test_factory_depth.py` (308, 15), `test_board_browser.py` (305, 11), `factory_helpers.py`,
-`test_archive.py` and `test_records_ledger.py` (310, 8), `test_factory.py` (321, 7),
-`test_base_ci.py` and `test_work_folder.py` (312, 6). Look again at each (merge, rewrite, move or
-delete); the change's review decides. Raised by the retrospective of 2026-12-11.
-Theme: tests
-
 ## [2026-12-11-8] [idea] Record the intent titles a retrospective proposes
 
 The retrospective's follow-through counts its seeds and milestones but not the intent titles it
@@ -419,4 +404,34 @@ Origin: host
 
 Left undone by 338-holding-module, carried forward when it landed: `factory.py` binds `SINCE_RE` and `FENCE_RE` twice each; the later binding is the one in force, which `held_record()` and `_md_spans()` read as `factory.<name>`. Unchanged here (spec, *Never*); worth a seed of its own.
 See .sdlc/work/338-holding-module/notes.md in its commit.
+Raised 2026-12-12.
+
+## [2026-12-12-3] [idea] Faster landing step so the train step-memo test fits under 10 s
+
+Left undone by 339-tests-pruned-1-14, carried forward when it landed: A train test costs ~7 s per change landed, most of it `factory._sdlc()`'s `sdlc.py` calls and each reading's git calls: a faster landing step would bring `test_the_step_memos_change_no_step` under the line (code, so not this change).
+See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
+Raised 2026-12-12.
+
+## [2026-12-12-4] [idea] Use factory_helpers.EVIDENCE in test_decision_alternatives.py
+
+Left undone by 339-tests-pruned-1-14, carried forward when it landed: `tests/test_decision_alternatives.py` keeps its own copy of `factory_helpers.EVIDENCE`, which `factory_helpers.py`'s docstring says is never copied.
+See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
+Raised 2026-12-12.
+
+## [2026-12-12-5] [idea] Fix the github tracker's refusal text that names a retired `ids` key
+
+Left undone by 339-tests-pruned-1-14, carried forward when it landed: `scripts/trackers/github.py`'s refusal of an issue number a local folder holds says "Keep `ids = "local"`", a key `[archive]` no longer has.
+See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
+Raised 2026-12-12.
+
+## [2026-12-12-6] [idea] Make test_records_ledger `_rows()` handle `closes` ledger rows
+
+Left undone by 339-tests-pruned-1-14, carried forward when it landed: `tests/test_records_ledger.py`'s `_rows()` reads `row["record"]`, which a `closes` ledger row has none of; no test writes one yet.
+See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
+Raised 2026-12-12.
+
+## [2026-12-12-7] [idea] Add the docs pass to test_the_note_says_whether_each_pass_ran
+
+Left undone by 339-tests-pruned-1-14, carried forward when it landed: `test_findings.py::test_the_note_says_whether_each_pass_ran` leaves out `docs`, which `PASS_LINES` has.
+See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
