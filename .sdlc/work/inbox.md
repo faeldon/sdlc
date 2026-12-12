@@ -333,15 +333,6 @@ the list holds only what nothing runs. Raised by the retrospective of 2026-12-11
 Simplicity insight.
 Theme: retro
 
-## [2026-12-11-13] [idea] The retrospective shows each tier's cost per change by plugin version
-
-The median cost per change rose from $2.57 to $4.64 at Tier 1 (n=22) and from $7.84 to $9.70 at
-Tier 2 (n=24) while the plugin moved from 1.12.0 to 1.13.0 and 1.14.x; whether the rise came with a
-version or with the process can't be read. Show each tier's median dollars per plugin version, so a
-version's cost reads apart from the trend. Raised by the retrospective of 2026-12-11, from its
-Tradeoffs insight.
-Theme: retro
-
 ## [2026-12-11-14] [idea] Cache the round selector's parsed graph for the tests that run it on the whole checkout
 
 Left undone by 336-round-selector-reach, carried forward when it landed: The R5 and R6 tests each run `select_names()` on the whole checkout (about 3–12 s a call, ten calls); a per-root cache of the parsed graph and test reads would cut that, but it must not go stale on the scratch repos that change between calls.
