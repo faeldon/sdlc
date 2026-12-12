@@ -4,9 +4,9 @@
 > the repo is headed, not what is being built: the changes are in `.sdlc/work/`, the seeds in
 > `.sdlc/work/inbox.md`.
 >
-> Every goal and milestone has an id that carries from one retrospective to the next, and ends
-> done, dropped or revised, never silently gone: `sdlc.py retro-commit` refuses a doc that drops
-> an open one. The forms, which `sdlc.py retro` reads:
+> Every goal, milestone and proposed intent has an id that carries from one retrospective to the
+> next, and ends done, dropped or revised, never silently gone: `sdlc.py retro-commit` refuses a
+> doc that drops an open one. The forms, which `sdlc.py retro` reads:
 >
 > ```
 > - G1. No one loses a draft (O1)
@@ -24,6 +24,8 @@
 > ### M3. Drafts sync on every save
 >
 > Groups: 009
+>
+> - I1. Drafts survive a crash
 > ```
 >
 > A goal ends with the outcomes in the product doc it answers to, and a milestone's `Serves:` line
@@ -55,6 +57,13 @@ met, ending with the outcomes it answers to, `(O1, O3)`; a closed one struck,
 `Groups:` line naming the changes (NNN) and inbox entries (by id, or "their title" for one from
 before ids) it groups, and a `Serves:` line naming the goal it reaches (and so its outcomes) or the
 outcomes themselves. In the order they should land.>
+
+## Proposed intents
+
+<Each intent title this retrospective proposes for `/sdlc:intent`, as `- I<n>. <title>`, carried
+from one retrospective to the next until a retrospective strikes it: `- ~~I<n>. …~~ Done:
+<change>` once the change `/sdlc:intent I<n>` opened is scored done, else `Dropped: <reason>` or
+`Revised → I<m>: <reason>`. "None proposed" is an answer.>
 
 ## Next major release
 

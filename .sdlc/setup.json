@@ -1,5 +1,5 @@
 {
-  "version": "1.13.0",
+  "version": "1.14.1",
   "config_keys": [
     "archive.command",
     "archive.target",
@@ -78,7 +78,7 @@
   "templates": {
     "changelog.md": "sha256:48b581908d580275",
     "checks.md": "sha256:d2cbc1875958c570",
-    "direction.md": "sha256:c5ad891b8c064f84",
+    "direction.md": "sha256:d20b7597c9e2f776",
     "findings.md": "sha256:3184b40a834fcc2f",
     "inbox.md": "sha256:77c328fccf86dfd3",
     "intent.md": "sha256:bfb0464c4b5e5f71",

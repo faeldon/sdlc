@@ -89,8 +89,10 @@ The pillars measure how work is done. This band measures what it is spent on.
   done or dropped, against carried or vanished.
 - **Why:** a retrospective whose recommendations don't happen is cost without value.
 - **Where:** `direction.milestones`, the register, the last report.
-- **Status:** not captured: intents, since nothing records the titles a retrospective proposes.
-  Seeds and milestones are: `follow_through`'s verdicts and share.
+- **Status:** captured: `follow_through`'s verdicts and share for seeds, milestones and intents,
+  each intent a `- I<n>.` line of the direction doc, linked to the change that opens it by its
+  `proposed:` line. A retrospective from before the titles were recorded leaves its intents
+  unread.
 
 ## Pillar 1: Speed. Are we shipping new capability quickly?
 

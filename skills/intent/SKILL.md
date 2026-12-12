@@ -1,7 +1,7 @@
 ---
 name: intent
 description: Open a new change to this repo by capturing why it's worth making — interviews the human, drafts .sdlc/work/NNN-slug/intent.md (Stage 1 of the repo's process doc), waits for approval, then stops. Use when the human wants to start, propose or formalize a change to the code, config or tooling in this repo, or to promote a .sdlc/work/inbox.md seed into committed work, or several groups of seeds into several changes at once (a batch, its groups separated by `;`).
-argument-hint: "[what the change is about, the path to a brief file, or a batch: <id> … as <slug> tier <n>; …]"
+argument-hint: "[what the change is about, the path to a brief file, a proposed intent's I<n>, or a batch: <id> … as <slug> tier <n>; …]"
 allowed-tools:
   - AskUserQuestion
   - Read
@@ -62,7 +62,14 @@ Read `next_up.seeds`, keyed by id. It covers ideas and bugs only: an id the regi
 no change has taken yet) or `building` (an open change already takes it) is named with that
 reason, each `After:` seed with whether a change has taken it, and the run stops; so does an id
 the register has no entry for at all (no entry has that id). A `ready` seed's `depends_on` (the numbers of the changes that took its `After:` seeds) goes
-on the draft's `depends_on:` line, the group's numbers once each, shown in Step 3. Note
+on the draft's `depends_on:` line, the group's numbers once each, shown in Step 3.
+
+**An argument that is a proposed intent's id** (`I3`, as a retrospective's report names it) takes
+that proposal from the direction doc: read `direction.intents` from the same `status --json`, and
+start the draft from its `title`, which Step 1's interview then fills out. On an `I<n>` id that
+isn't open there (struck, gone, or never written), name it and stop, as for an unknown seed id.
+The draft carries `proposed: [I<n>]`, the line the next retrospective's follow-through reads to
+score the proposal done. Note
 `docs.project.fields` too: the issue fields the repo's project doc turns on, which Step 1 asks
 about. Empty is the usual answer, and then there is nothing to ask. Note whether
 `docs.product` exists, and its `outcomes`: with a product doc, Step 1 asks what the change serves.
@@ -202,7 +209,8 @@ line with where it came from and each outcome's `name` in a comment after it:
 `serves: [O1]` alone. Show the proposed `origin:` line the same way,
 `origin: host  # proposed from 2026-11-20-3`, `# proposed from your account` or `# inferred`;
 the line written is `origin: host` alone.
-Show the `reworks:` line too when Step 1 named an earlier change, and the `idea:` line when the
+Show the `reworks:` line too when Step 1 named an earlier change, the `proposed: [I<n>]` line
+when the argument was a proposed intent's id, and the `idea:` line when the
 change takes several seeds, `idea: [2026-10-24-4, 2026-11-12-2]`. When the seed or bug the change takes on has an `Issue:` line, show a `closes:` line with every
 number on it, bare: `Issue: #12, #15` becomes `closes: [12, 15]`. Those are the issues people
 filed for it, which the change closes when it lands.
@@ -308,8 +316,8 @@ the fallback.
 
 Then `Edit` the scaffolded `intent.md` at the folder path `new` printed, inside the worktree, to
 replace the template body with the approved draft. Keep the frontmatter the tool stamped, and add
-the approved issue fields' lines, the `serves:` line, the `origin:` line and any `reworks:` line
-under `depends_on:`, exactly as shown in Step 3.
+the approved issue fields' lines, the `serves:` line, the `origin:` line, any `proposed: [I<n>]`
+line and any `reworks:` line under `depends_on:`, exactly as shown in Step 3.
 
 If the change came from a `.sdlc/work/inbox.md` seed: set `idea:` in the frontmatter to that entry's
 id, written bare (`idea: 2026-10-01-2` for `## [2026-10-01-2] [idea] Keep drafts`), or, from

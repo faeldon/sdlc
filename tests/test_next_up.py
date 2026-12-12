@@ -289,6 +289,46 @@ def test_next_up_is_the_same_with_and_without_serves_lines(tmp_path: Path) -> No
     assert [i["rule"] for i in before["items"]] == ["milestone", "idea"]
 
 
+def test_proposed_intents_leave_goals_and_milestones_alone(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """341 R2: `- I<n>.` lines change nothing `direction_open()`'s goals and milestones,
+    `_uncited()` or `next_up()` give; `direction_open()` lists the open ones under `intents`, and
+    `status --json` carries them."""
+    root = _repo(tmp_path)
+    _ideas(root, _seed("2026-10-01", "Only in M1"), _seed("2026-10-02", "Loose"))
+    cfg = sdlc.load_config(root)[0]
+    base = "# Direction\n\n## Goals\n\n- G1. Ship drafts (O1)\n\n## Milestones\n\n" + _milestone(
+        "M1", "First goal", '"Only in M1"\nServes: G1'
+    )
+    intents = (
+        "## Proposed intents\n\n- I1. Keep drafts across devices\n"
+        "- ~~I2. Export drafts~~ Dropped: nobody asked\n"
+    )
+
+    def seen() -> tuple:
+        opened = sdlc.direction_open(root, cfg)
+        items = sdlc.direction_items(sdlc._direction_text(root, cfg))["items"]
+        uncited = sdlc.retro._uncited(items, [])
+        return opened, uncited, _next(root)
+
+    _write(root, ".sdlc/DIRECTION.md", base)
+    before = seen()
+    _write(root, ".sdlc/DIRECTION.md", base + "\n" + intents)
+    after = seen()
+    assert before[0]["intents"] == []
+    assert after[0]["intents"] == [{"id": "I1", "title": "Keep drafts across devices"}]
+    for key in ("goals", "milestones", "problems"):
+        assert after[0][key] == before[0][key], key
+    assert after[1] == before[1] and [r["id"] for r in after[1]] == ["G1", "M1"]
+    assert after[2] == before[2]
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--json"])
+    sdlc.main()
+    direction = json.loads(capsys.readouterr().out)["direction"]
+    assert direction["intents"] == [{"id": "I1", "title": "Keep drafts across devices"}]
+
+
 def test_nits_of_cost_s_come_one_line_per_theme_oldest_first(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     nits = (

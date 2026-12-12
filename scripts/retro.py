@@ -361,7 +361,8 @@ def _uncited(items: list[dict], outcomes: list[dict]) -> list[dict]:
     goals = {i["id"]: i for i in items if i["kind"] == "goal"}
     rows = []
     for item in items:
-        if item["status"] != "open":
+        # A proposed intent cites nothing: the change that opens it does (341 R2).
+        if item["status"] != "open" or item["kind"] == "intent":
             continue
         reaches: list[str] = []
         unknown = False
@@ -540,10 +541,6 @@ def _time_to_users(home: Path, cfg: dict, since: dict | None, changes: list[dict
     }
 
 
-# What follow-through can never score: Step 7 of the retro skill only reports its intent titles.
-NO_INTENTS = "the intent titles a retrospective proposes: nothing records them"
-
-
 # A follow-through verdict, in the order its counts are given.
 FOLLOWED = ("done", "dropped", "carried", "vanished")
 
@@ -631,26 +628,93 @@ def _milestone_follow(
     return _followed(rows)
 
 
+# A direction doc that records its proposed intents, even none: the section's heading.
+PROPOSED_HEADING_RE = re.compile(r"^## Proposed intents\s*$", re.M)
+
+
+def _same_title(a: str, b: str) -> bool:
+    """Two titles the same once a `NNN — ` lead is gone and case is folded: a question, never a
+    link (341 R6)."""
+    return sdlc.TITLE_ID_RE.sub("", a).strip().casefold() == b.strip().casefold()
+
+
+def _intent_follow(
+    home: Path, cfg: dict, since: dict, trunk: str, changes: list[dict], missing: list[str]
+) -> dict | None:
+    """The proposed intents open in the direction doc at `since`, each by the first that holds: a
+    change closed in the window or open now names it on `proposed:` (`done`, with `change`), only
+    a dropped one does, since `since` or open at `stage: dropped` (`dropped`, with `change`),
+    struck now (`done` for Done, `dropped` for Dropped or Revised), gone from the doc
+    (`vanished`), else `carried`. A change whose title matches but names no proposal is only a
+    question, under `same_title`. None when that doc can't be read (`_milestone_follow()` says
+    so), and None with one line in `missing` when it has neither the `## Proposed intents`
+    heading nor an `I` line: a retrospective from before they were recorded (341 R5–R8)."""
+    rel = cfg["docs"]["direction"]
+    text = sdlc._git(home, "show", f"{since['sha']}:{rel}") if rel else None
+    if text is None:
+        return None
+    items = sdlc.direction_items(text)["items"]
+    if not PROPOSED_HEADING_RE.search(text) and not any(i["kind"] == "intent" for i in items):
+        missing.append(f"the retrospective of {since['date']} didn't record its intent titles")
+        return None
+    then = [i for i in items if i["kind"] == "intent" and i["status"] == "open"]
+    now = {i["id"]: i for i in sdlc.direction_items(sdlc._direction_text(home, cfg))["items"]}
+    opened = [sdlc.load_change(p, home, {}, None) for p in sdlc.change_dirs(home)]
+    opened = [{**r, "name": f"{r['id']}-{r['slug']}"} for r in opened]
+    built = [*changes, *(r for r in opened if r["stage"] != "dropped")]
+    dropped = [
+        *sdlc.dropped_changes(home, since["sha"], trunk),
+        *(r for r in opened if r["stage"] == "dropped"),
+    ]
+    rows = []
+    for item in then:
+        row: dict = {"id": item["id"], "title": item["title"]}
+        by = next((c["name"] for c in built if item["id"] in c.get("proposed", [])), None)
+        gave_up = next((c["name"] for c in dropped if item["id"] in c.get("proposed", [])), None)
+        cur = now.get(item["id"])
+        if by:
+            row.update(verdict="done", change=by)
+        elif gave_up:
+            row.update(verdict="dropped", change=gave_up)
+        elif cur is None:
+            row["verdict"] = "vanished"
+        elif cur["status"] == "done":
+            row["verdict"] = "done"
+        elif cur["status"] in ("dropped", "revised"):
+            row["verdict"] = "dropped"
+        else:
+            row["verdict"] = "carried"
+        alike = [
+            c["name"] for c in built
+            if item["id"] not in c.get("proposed", []) and _same_title(c["title"], item["title"])
+        ]  # fmt: skip
+        if alike:
+            row["same_title"] = alike
+        rows.append(row)
+    return _followed(rows)
+
+
 def _follow_through(home: Path, cfg: dict, since: dict | None, changes: list[dict]) -> dict:
-    """Whether the last retrospective's plans were kept: its seeds and the milestones open at it,
-    `share` (done + dropped) over the `n` scored, `unmeasured` the milestones that couldn't be,
-    and under `missing` each source that couldn't be read, its intent titles always. With no
+    """Whether the last retrospective's plans were kept: its seeds, and the milestones and
+    proposed intents open at it, `share` (done + dropped) over the `n` scored, `unmeasured` the
+    milestones that couldn't be, and under `missing` each source that couldn't be read. With no
     earlier retrospective, every figure is null and `n` 0."""
-    missing = [NO_INTENTS]
+    missing: list[str] = []
     if not since:
         return {"since": None, "n": 0, "share": None, "unmeasured": 0, "seeds": None,
-                "milestones": None,
-                "missing": ["no earlier retrospective to follow through on", *missing]}  # fmt: skip
+                "milestones": None, "intents": None,
+                "missing": ["no earlier retrospective to follow through on"]}  # fmt: skip
     trunk = cfg["git"]["base"]
     seeds = _seed_follow(home, since, trunk, changes, missing)
     milestones = _milestone_follow(home, cfg, since, trunk, missing)
-    kinds = [k for k in (seeds, milestones) if k]
+    intents = _intent_follow(home, cfg, since, trunk, changes, missing)
+    kinds = [k for k in (seeds, milestones, intents) if k]
     n = sum(k["n"] for k in kinds)
     kept = sum(k["done"] + k["dropped"] for k in kinds)
     unmeasured = sum(r["verdict"] == "unmeasured" for r in (milestones or {}).get("rows", []))
     return {"since": since["date"], "n": n, "share": round(kept / n, 2) if n else None,
             "unmeasured": unmeasured, "missing": missing, "seeds": seeds,
-            "milestones": milestones}  # fmt: skip
+            "milestones": milestones, "intents": intents}  # fmt: skip
 
 
 def value_band(
@@ -2029,7 +2093,7 @@ def _value_text(value: dict) -> str:
     if ft["since"] is None:
         ft_text = "Follow-through: no earlier retrospective to follow through on."
     else:
-        kinds = {kind: ft[kind] for kind in ("seeds", "milestones")}
+        kinds = {kind: ft.get(kind) for kind in ("seeds", "milestones", "intents")}
         done = {kind: k["done"] + k["dropped"] for kind, k in kinds.items() if k}
         parts = [
             f"{kind} {done[kind]} of {k['n']}" if k else f"{kind} unread"
@@ -2038,9 +2102,9 @@ def _value_text(value: dict) -> str:
         share = f" ({_pct(ft['share'])})" if ft["share"] is not None else ""
         kept = f"{sum(done.values())} of {ft['n']} done or dropped{share}"
         unmeasured = f"; {ft['unmeasured']} milestones not scored" if ft["unmeasured"] else ""
+        listed = f"{', '.join(parts[:-1])} and {parts[-1]}"
         ft_text = (
-            f"Follow-through on the retrospective of {ft['since']}: {kept}, "
-            f"{' and '.join(parts)}{unmeasured}; intent titles aren't recorded."
+            f"Follow-through on the retrospective of {ft['since']}: {kept}, {listed}{unmeasured}."
         )
     return f"{mix_text}\n\n{ttu_text}\n\n{ft_text}"
 
@@ -5372,10 +5436,11 @@ def cmd_retro_commit(root: Path, today: date | None = None) -> int:
     last = sdlc.last_retrospective(home, trunk)
     if last and last["date"] == stamp:
         refusals.append(f"{report['commit']} is already on {trunk} ({last['sha']}): one a day")
-    # Follow-through: every goal, milestone or outcome the committed docs left open is still
-    # there, carried or struck with its status. One already struck may go: it stayed one
-    # retrospective. A product doc the retrospective didn't touch is checked all the same.
-    docs = [("direction", "GM")] + ([("product", "O")] if cfg["docs"]["product"] else [])
+    # Follow-through: every goal, milestone, proposed intent or outcome the committed docs left
+    # open is still there, carried or struck with its status. One already struck may go: it
+    # stayed one retrospective. A product doc the retrospective didn't touch is checked all the
+    # same.
+    docs = [("direction", "GMI")] + ([("product", "O")] if cfg["docs"]["product"] else [])
     for key, kinds in docs:
         rel = cfg["docs"][key]
         committed = sdlc.doc_items(sdlc._git(home, "show", f"HEAD:{rel}") or "", kinds)

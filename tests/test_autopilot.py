@@ -2301,7 +2301,8 @@ def test_goals_come_from_the_real_status_json(tmp_path) -> None:
     root = _repo(tmp_path)
     code, data, said = factory._sdlc(["status", "--json"], root)
     assert code == 0, said
-    assert data["direction"] == {"goals": [], "milestones": [], "problems": []}
+    # 341 R2: the open proposed intents apart, under `intents`, never among the goals.
+    assert data["direction"] == {"goals": [], "milestones": [], "intents": [], "problems": []}
     (root / ".sdlc" / "DIRECTION.md").write_text(DIRECTION, encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "direction")

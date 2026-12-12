@@ -93,8 +93,10 @@ What `retro` gives:
   hint); and `since`. Read a trend the way `rate`'s is read: a small `n` is anecdote.
 - `work_mix`, `time_to_users` and `follow_through`: whether the work was aimed right. Each
   change's `work` class (fix, capability, process or debt) and the shares; the median days from
-  landing to release, the unreleased apart; and how many of the last retrospective's seeds and
-  milestones were done or dropped, against carried or vanished. Each has its `n` and what it left
+  landing to release, the unreleased apart; and how many of the last retrospective's seeds,
+  milestones and proposed intents were done or dropped, against carried or vanished. An intent's
+  row is `done` with the `change` whose `proposed:` line names it; a `same_title` on a row names a
+  change whose title matches but which doesn't name it, a question for you, never a count. Each has its `n` and what it left
   out (`unmeasured`, `why`, `missing`), null where nothing could be read: never read as zero.
 - `experience`: `last`, the last retrospective's rating of how working with the process felt
   (`date`, `rating` 1 to 4 or null, and the person's `line`), null with no earlier one or one
@@ -159,9 +161,9 @@ What `retro` gives:
   there that it loads and that changed since, and in how many `later` changes; a golden or
   fixture loads nothing and never drifts; null with no base branch. `due` is
   true when any test is `slow` or `drifted`.
-- `direction`: the current direction doc's goals and milestones by id (`items`, each `open`,
+- `direction`: the current direction doc's goals, milestones and proposed intents by id (`items`, each `open`,
   `done`, `dropped` or `revised`, with `serves`: the outcomes a goal's line ends with, `(O1, O3)`,
-  or the goals and outcomes a milestone's `Serves:` line names), its format `problems`, the `next_ids` to give new ones, and
+  or the goals and outcomes a milestone's `Serves:` line names), its format `problems`, the `next_ids` to give new ones (`G`, `M` and `I`), and
   `milestones`: for each open milestone, what every seed and change on its `Groups:` line became
   (a change `closed`, `open` or `unknown`; a seed `shipped` by a change, still `open`, `dropped`
   when an `inbox-commit` `Retire` took it out of the register, or `vanished` with none of these). Empty items with no doc, or a doc without ids, means a
@@ -396,8 +398,9 @@ Every finding ends in exactly one of these, or it doesn't go in the report:
   `/sdlc:status` puts forward only the phase that's next. A change to the review doc or to
   `[review]` is a seed too, its body holding the exact text proposed (the bullet, the path), so
   the change that makes it gets ship's review.
-- **Intent**: a proposed title for `/sdlc:intent`, for one that needs a decision now. Don't open it:
-  that skill has its own approval.
+- **Intent**: a proposed title for `/sdlc:intent`, for one that needs a decision now, written as a
+  `- I<n>. <title>` line under the direction doc's `## Proposed intents`, so the next
+  retrospective's follow-through scores it. Don't open it: that skill has its own approval.
 - **Dropped**: with its reason, which goes under the direction doc's *Dropped findings*.
 
 A finding that duplicates an open change (in `open`) or an existing seed is dropped, naming which.
@@ -417,11 +420,17 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry --cou
 ```
 
 Every id the current doc has open is still there, open or struck with its status; one already
-struck may be left out. With a product doc, draft its outcome lines the same way: each open one carried or
+struck may be left out. That holds for its proposed intents too: carry every open `I` id, and
+strike each one follow-through scored `done` with `Done: <change>`, the change its row names
+(`- ~~I4. …~~ Done: 052`). Number each new intent title from `direction.next_ids.I`, and
+write the `## Proposed intents` section after *Milestones* even when the template has no
+`## Proposed intents` heading (a host's own override may lack it); with no titles, it says "None
+proposed". With a product doc, draft its outcome lines the same way: each open one carried or
 struck with its status, new ones numbered from `product.next_ids` with a short bold name
 (`- O5. **<name>.** …`), and every other line of it
 left exactly as it is. A change to its users, problem, measures or bets is the human's: propose it
-as an intent title. Show each doc's changes, followed by the intent titles, and list the status
+as an intent title. Show each doc's changes, followed by the intent titles, each with its id
+(`I4. <title>`), and list the status
 changes first: they are the decisions this approval makes. Then the re-rank, as a table of the
 lines that change (id, title, priority and theme from → to, the reason), and the retire
 candidates, which this approval doesn't touch. Then every insight from `insights.md`, as the
@@ -438,7 +447,8 @@ When the product doc's outcome lines change too, name it: `Write <docs.direction
 outcomes in <docs.product> with these <K> status changes…, then commit all three as…`. When the
 re-rank changes any line, add it after the seeds: `…append these <N> seeds to .sdlc/work/inbox.md,
 set these <M> priority and theme lines in .sdlc/work/inbox.md, then commit…`; with none, leave it
-out. Before `then commit`, always add `, with the report at <report>,` (`report` from Step 0): the
+out. When there are new intent titles, add `, record these <P> intent titles` after the seeds
+(or the re-rank), `<P>` being how many; with none, leave it out. Before `then commit`, always add `, with the report at <report>,` (`report` from Step 0): the
 commit holds it too. With the insights answered, that is `, with the report at <report> and its <Q>
 insights,`, `<Q>` being how many: the report holds them.
 
@@ -449,7 +459,7 @@ Then the rating, literally:
 Ask it with `AskUserQuestion`: both questions in one `AskUserQuestion` call, the approval first and
 the rating second, each the text before its parentheses as the question, each answer in them an
 option in that order, labelled as written, `header` the skill's name, and the status changes, then
-each new seed's heading line as the `preview` of each yes option, which is the approval's `yes`
+each new seed's heading line, then each new intent title's `- I<n>.` line, as the `preview` of each yes option, which is the approval's `yes`
 alone. The rating has no preview. A preview past 40 lines keeps its approving part and ends
 "… <k> more lines in <path>", or "… <k> more lines, shown above" when no file holds them yet. Only a
 chosen `yes` (or `yes, …`), or a yes typed in Other, approves; dismissed, empty, timed out or
@@ -510,7 +520,7 @@ next retrospective's boundary.
 
 Give the commit, the direction doc's path, the report's path, the status changes, the seeds added, the priority and
 theme lines set, whether a rating was recorded (and the rating, or that none was given), and the
-proposed intent titles with `run /sdlc:intent to open it`. Name each
+proposed intent titles, each with its id and `run /sdlc:intent I<n> to open it`. Name each
 retire candidate with `/sdlc:idea <id>`, for the person to retire, or not, one at a time. With no product doc, end with: `No product doc,
 so no product pass: run /sdlc:setup product to add one.` When `tests.times.state` isn't `ok`, end
 with: `No test times, so the pruning pass rests on history alone: set retro.test_times to run it

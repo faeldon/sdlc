@@ -1464,9 +1464,17 @@ to the register, each `done` (a change in the window names it on `idea:` or `fix
 Done or when every change and seed they group has closed, shipped or been dropped with at least
 one closed or shipped, `dropped` when struck Dropped or Revised or when every row they group was
 dropped, `vanished` when gone from the doc, unmeasured when a grouped change is
-unknown, and `carried` otherwise. `share` is done and dropped over the `n` scored. `missing` names
-each source that couldn't be read, and always the intent titles a retrospective proposes, which
-nothing records; with no earlier retrospective `since`, `share`, `seeds` and `milestones` are null.
+unknown, and `carried` otherwise; and the intents it proposed, each `- I<n>.` line open in its
+direction doc (`intents`): `done` with the `change` when a change closed in the window or open now
+names it on its intent's `proposed:` line, `dropped` with the `change` when only a dropped one
+does, then `done` when struck Done, `dropped` when struck Dropped or Revised, `vanished` when gone
+from the doc, and `carried` otherwise. A change whose title matches a proposal's but whose
+`proposed:` doesn't name it never counts: it is named under the row's `same_title`, a question for
+the person. `share` is done and dropped over the `n` scored, all three kinds together. `missing`
+names each source that couldn't be read; a retrospective whose direction doc has neither a
+`## Proposed intents` heading nor an `I` line recorded no intent titles, so its `intents` is null
+and `missing` says so once. With no earlier retrospective `since`, `share`, `seeds`, `milestones`
+and `intents` are null.
 
 Each headline says how far it can be trusted. `process.lead`, `process.escapes`, `metrics` (the
 person's response and stops) and `spend` each carry `coverage: {measured, of, greyed}` (`of` being
@@ -1873,7 +1881,12 @@ change that ship reviews.
 
 Goals and milestones in the direction doc keep ids across retrospectives (`- G1. …`, `### M1. …`
 with a `Groups:` line naming its changes and seeds), and each one ends struck through as `Done`,
-`Dropped: <reason>` or `Revised → M5: <reason>`, never silently gone: `retro` reports what each
+`Dropped: <reason>` or `Revised → M5: <reason>`, never silently gone. So does each intent title a
+retrospective proposes, `- I1. …` under `## Proposed intents`. `/sdlc:intent I1` opens it, writing
+`proposed: [I1]` on the change's intent, but the line stays open until a retrospective strikes it:
+`Done: <change>` once follow-through scores it done, else `Dropped:` or `Revised →`. Until then
+`status --json` lists it under `direction.intents`, and `retro-commit` refuses a doc that drops it.
+`retro` reports what each
 milestone's seeds and changes became (`direction.milestones`: a change `closed`, `open` or
 `unknown`; a seed `shipped` (a closed change names it on `idea:`, or, by id alone, fixed it,
 on its intent's `fixes:` or its `Close` commit's `Sdlc-Fixes:`), `open`, `dropped` when it left

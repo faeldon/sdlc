@@ -98,6 +98,7 @@ def _close(
     trailers: tuple[str, ...] = (),
     texts: dict[str, str] | None = None,
     own: tuple[str, ...] = (),
+    proposed: str = "",
 ) -> None:
     """A change's own commit, with its intent and the files it touches, then its `Close`. `later`
     is a second commit on the change, touching those files, before it closes; `before` a first
@@ -105,7 +106,7 @@ def _close(
     does. Each file gets the change's name appended, but those in `rewrite`, which it replaces
     whole. `reworks` is the intent's line; `trailers` go on the `Close`; `texts` are files the
     change's own commit writes whole, beside the rest. `fixes` is the intent's `fixes:` line;
-    `own` are trailers on that commit."""
+    `own` are trailers on that commit; `proposed` the intent's `proposed:` line."""
     start = _git(root, "rev-parse", "HEAD")
     when = f"{closed}T12:00:00"
     for rel in before:
@@ -127,6 +128,8 @@ def _close(
         text = text.replace("idea:", f"reworks: {reworks}\nidea:", 1)
     if fixes:
         text = text.replace("idea:", f"fixes: {fixes}\nidea:", 1)
+    if proposed:
+        text = text.replace("idea:", f"proposed: {proposed}\nidea:", 1)
     (folder / "intent.md").write_text(text, encoding="utf-8")
     for rel in (*(files or (f"{slug}.txt",)), *rewrite):
         path = root / rel
@@ -418,6 +421,7 @@ def _drop(
     files: tuple[str, ...] = (),
     trailers: tuple[str, ...] = (),
     texts: dict[str, str] | None = None,
+    proposed: str = "",
 ) -> None:
     """What drop and close leave: the branch's commit, then `Drop NNN-slug`, a merge that keeps
     main's tree and ends with what close measured, and the branch gone. `texts` are files the
@@ -429,6 +433,8 @@ def _drop(
     text = INTENT.format(
         id=nid, slug=slug, tier=2, impact="", created=created, title=slug.replace("-", " ")
     ).replace("stage: shipped\n", f"stage: dropped\ndropped_at: {at}\n", 1)
+    if proposed:
+        text = text.replace("idea:", f"proposed: {proposed}\nidea:", 1)
     (folder / "intent.md").write_text(text + "\n## Dropped\n\nNobody needed it.\n")
     for rel in files or (f"{slug}.txt",):
         path = root / rel
@@ -900,6 +906,7 @@ def test_the_templates_example_parses_to_its_ids() -> None:
     assert out["problems"] == []
     assert [(i["id"], i["status"]) for i in out["items"]] == [
         ("G1", "open"), ("G2", "dropped"), ("M1", "open"), ("M2", "revised"), ("M3", "open"),
+        ("I1", "open"),
     ]  # fmt: skip
     m1 = next(i for i in out["items"] if i["id"] == "M1")
     assert m1["groups"] == {
@@ -914,6 +921,10 @@ def test_the_template_itself_holds_no_items() -> None:
     """The example is fenced: a scaffold copied as it is has nothing open to carry."""
     text = (ROOT / "templates" / "direction.md").read_text(encoding="utf-8")
     assert sdlc.direction_items(text)["items"] == []
+    # 341 R10: it asks for the proposed intents, after the milestones.
+    sections = re.findall(r"^## (.+)$", text, re.M)
+    assert sections.index("Proposed intents") == sections.index("Milestones") + 1
+    assert "`- I<n>. <title>`" in text
 
 
 DOC = """\
@@ -950,7 +961,7 @@ def test_statuses_reasons_successors_and_next_ids() -> None:
     assert (by["M2"]["status"], by["M2"]["successor"]) == ("revised", "M3")
     assert by["M1"]["groups"] == {"changes": ["011"], "seeds": ["Reopen drafts from the list"]}
     assert by["M3"]["groups"]["changes"] == ["014"]
-    assert out["next_ids"] == {"G": "G4", "M": "M4"}
+    assert out["next_ids"] == {"G": "G4", "M": "M4", "I": "I1"}
 
 
 @pytest.mark.parametrize(
@@ -971,7 +982,7 @@ def test_a_doc_without_ids_or_no_doc_is_a_first_retrospective(tmp_path: Path) ->
     assert sdlc.direction_items("# Direction\n\n## Goals\n\nShip releases.\n")["items"] == []
     assert sdlc.direction_items("# Direction\n\n## Goals\n\nShip releases.\n")["problems"] == []
     direction = _retro(_repo(tmp_path))["direction"]
-    assert direction["items"] == [] and direction["next_ids"] == {"G": "G1", "M": "M1"}
+    assert direction["items"] == [] and direction["next_ids"] == {"G": "G1", "M": "M1", "I": "I1"}
 
 
 # ---------------------------------------------------------------- what goals and milestones serve
@@ -1207,6 +1218,35 @@ def test_retro_commit_refuses_a_doc_that_drops_an_open_id(tmp_path, capsys, new,
         assert _git(root, "rev-parse", "HEAD") == before
     else:
         # G9 was already struck, so leaving it out is fine.
+        assert code == 0, out["refusals"]
+
+
+@pytest.mark.parametrize(
+    "new, refused",
+    [
+        ("## Proposed intents\n\n- I2. Something else\n",
+         "I1 was open and the new direction doc drops it: carry it, or strike it with Done, "
+         "Dropped or Revised"),
+        ("## Proposed intents\n\n- ~~I1. Keep drafts~~ Done: 052-keep-drafts\n", None),
+        ("## Proposed intents\n\n- I1. Keep drafts\n", None),
+    ],
+)  # fmt: skip
+def test_retro_commit_refuses_dropping_an_open_proposed_intent(
+    tmp_path, capsys, new, refused
+) -> None:
+    """341 R3: an open `I` id is carried or struck, never dropped; one struck already may go."""
+    root = _repo(tmp_path)
+    _committed_direction(
+        root, "## Proposed intents\n\n- I1. Keep drafts\n- ~~I9. Old~~ Dropped: long ago\n"
+    )
+    (root / ".sdlc" / "DIRECTION.md").write_text(new, encoding="utf-8")
+    before = _git(root, "rev-parse", "HEAD")
+    code = sdlc.retro.cmd_retro_commit(root, date(2026, 10, 24))
+    out = json.loads(capsys.readouterr().out)
+    if refused:
+        assert code == 1 and any(refused in r for r in out["refusals"]), out["refusals"]
+        assert _git(root, "rev-parse", "HEAD") == before
+    else:
         assert code == 0, out["refusals"]
 
 
@@ -1474,6 +1514,45 @@ def test_outcomes_have_statuses_and_next_ids() -> None:
         ("O1", "open"), ("O2", "dropped"), ("O3", "open"), ("O4", "revised"),
     ]  # fmt: skip
     assert out["next_ids"] == {"O": "O5"}
+
+
+PROPOSED = """\
+# Direction
+
+## Goals
+
+- G1. Ship (O1)
+
+## Proposed intents
+
+- I1. Keep drafts across devices
+- ~~I2. Export drafts~~ Done: 052
+- ~~I3. Share drafts~~ Dropped: nobody asked
+- ~~I4. Sync on a timer~~ Revised → I5: on every save
+- I5. Sync on every save
+"""
+
+
+def test_direction_items_read_proposed_intents() -> None:
+    """341 R1: an `- I<n>.` line is a proposed intent, with the goals' struck forms and its own
+    `next_ids`; in the product doc it is a problem."""
+    out = sdlc.direction_items(PROPOSED)
+    assert out["problems"] == []
+    intents = [i for i in out["items"] if i["kind"] == "intent"]
+    assert [(i["id"], i["status"], i["title"]) for i in intents] == [
+        ("I1", "open", "Keep drafts across devices"),
+        ("I2", "done", "Export drafts"),
+        ("I3", "dropped", "Share drafts"),
+        ("I4", "revised", "Sync on a timer"),
+        ("I5", "open", "Sync on every save"),
+    ]
+    assert intents[3]["successor"] == "I5" and intents[1]["reason"] == "052"
+    assert out["next_ids"] == {"G": "G2", "M": "M1", "I": "I6"}
+    wrong = sdlc.product_items("- I1. A proposed intent\n")
+    assert wrong["items"] == []
+    assert any("intents belong in the direction doc" in p for p in wrong["problems"])
+    heading = sdlc.direction_items("### I1. As a heading\n")
+    assert any("I1 is written as the other kind" in p for p in heading["problems"])
 
 
 @pytest.mark.parametrize(
@@ -3099,7 +3178,7 @@ def test_follow_through_scores_the_last_retrospective_s_seeds(tmp_path: Path) ->
     _filed(root, "# Inbox\n\n" + _seed("2026-09-01-1", "Already here"))
     titles = ("Built", "Retired", "Still open", "Deleted by hand")
     added = "".join(_seed(f"2026-10-10-{n}", t) for n, t in enumerate(titles, 1))
-    _retrospective(root, "2026-10-10", "# Direction\n",
+    _retrospective(root, "2026-10-10", "# Direction\n\n## Proposed intents\n",
                    "# Inbox\n\n" + _seed("2026-09-01-1", "Already here") + added)  # fmt: skip
     _close(root, "001-reopen-drafts", idea="2026-10-10-1", closed="2026-10-12")
     register = root / ".sdlc" / "work" / "inbox.md"
@@ -3124,7 +3203,9 @@ def test_follow_through_scores_the_last_retrospective_s_seeds(tmp_path: Path) ->
     }  # fmt: skip
     assert ft["milestones"]["n"] == 0
     assert (ft["n"], ft["share"], ft["unmeasured"]) == (4, 0.5, 0)
-    assert any("intent titles" in m for m in ft["missing"])
+    # 341 R7: the doc recorded its proposals (none), so nothing about intents is missing.
+    assert ft["intents"]["n"] == 0
+    assert not any("intent titles" in m for m in ft["missing"]), ft["missing"]
 
 
 DIRECTION_THEN = """\
@@ -3287,6 +3368,174 @@ def test_without_an_earlier_retrospective_follow_through_is_unmeasured_not_zero(
     assert any("no earlier retrospective" in m for m in ft["missing"])
 
 
+INTENTS_THEN = """\
+# Direction
+
+## Proposed intents
+
+- ~~I0. Long done~~ Done: 001
+- I1. Closed by a change
+- I2. Open as a change
+- I3. Dropped as a change
+- I4. Struck done
+- I5. Struck dropped
+- I6. Struck revised
+- I7. Forgotten
+- I8. Still waiting
+"""
+
+INTENTS_NOW = """\
+# Direction
+
+## Proposed intents
+
+- I1. Closed by a change
+- I2. Open as a change
+- I3. Dropped as a change
+- ~~I4. Struck done~~ Done: by hand
+- ~~I5. Struck dropped~~ Dropped: not worth it
+- ~~I6. Struck revised~~ Revised → I9: smaller
+- I8. Still waiting
+- I9. Smaller
+"""
+
+
+def _open_change(
+    root: Path, name: str, title: str, proposed: str = "", stage: str = "build"
+) -> None:
+    """An open change's folder in the main checkout, at `stage`, its intent naming `proposed`."""
+    nid, slug = name.split("-", 1)
+    folder = root / ".sdlc" / "work" / name
+    folder.mkdir(parents=True)
+    line = f"proposed: {proposed}\n" if proposed else ""
+    (folder / "intent.md").write_text(
+        f"---\nid: {nid}\nslug: {slug}\ntier: 1\nstage: {stage}\ncreated: 2026-10-11\n"
+        f"updated: 2026-10-11\n{line}---\n\n# {nid} — {title}\n",
+        encoding="utf-8",
+    )
+
+
+def test_follow_through_scores_the_proposed_intents(tmp_path: Path) -> None:
+    """341 R5: each `I` open at the last retrospective, by the first verdict that holds: named on
+    a closed or open change's `proposed:` (done), only on a dropped one's (dropped), struck Done
+    (done), struck Dropped or Revised (dropped), gone (vanished), else carried; one already struck
+    then, or opened later, isn't scored."""
+    root = _repo(tmp_path)
+    _retrospective(root, "2026-10-10", INTENTS_THEN, "# Inbox\n\n")
+    _close(root, "001-keep-drafts", proposed="[I1]", closed="2026-10-12")
+    _drop(root, "002-share-drafts", proposed="[I3]", dropped="2026-10-13")
+    (root / ".sdlc" / "DIRECTION.md").write_text(INTENTS_NOW, encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "Strike the intents")
+    _open_change(root, "003-open-drafts", "Open drafts", proposed="[I2, I9]")
+    intents = _retro(root)["follow_through"]["intents"]
+    assert [(r["id"], r["verdict"], r.get("change")) for r in intents["rows"]] == [
+        ("I1", "done", "001-keep-drafts"),
+        ("I2", "done", "003-open-drafts"),
+        ("I3", "dropped", "002-share-drafts"),
+        ("I4", "done", None),
+        ("I5", "dropped", None),
+        ("I6", "dropped", None),
+        ("I7", "vanished", None),
+        ("I8", "carried", None),
+    ]
+    assert intents["rows"][0]["title"] == "Closed by a change"
+    assert {k: intents[k] for k in ("n", "done", "dropped", "carried", "vanished")} == {
+        "n": 8, "done": 3, "dropped": 3, "carried": 1, "vanished": 1,
+    }  # fmt: skip
+
+
+def test_a_change_naming_a_proposal_outranks_the_doc_and_a_drop(tmp_path: Path) -> None:
+    """341 R5's order: a built change naming the proposal is `done` whatever a dropped change or
+    the doc now says; an open change at `stage: dropped` reads as dropped (D2); a change that
+    names the proposal and shares its title is never a `same_title` question."""
+    root = _repo(tmp_path)
+    then = (
+        "# Direction\n\n## Proposed intents\n\n- I1. Named twice\n- I2. Struck dropped\n"
+        "- I3. Gone\n- I4. Given up\n- I5. Same title\n"
+    )
+    _retrospective(root, "2026-10-10", then, "# Inbox\n\n")
+    _close(root, "001-named-twice", proposed="[I1]", closed="2026-10-12")
+    _drop(root, "002-also-named", proposed="[I1]", dropped="2026-10-13")
+    _close(root, "003-struck-dropped", proposed="[I2]", closed="2026-10-14")
+    _close(root, "004-gone", proposed="[I3]", closed="2026-10-15")
+    (root / ".sdlc" / "DIRECTION.md").write_text(
+        "# Direction\n\n## Proposed intents\n\n- I1. Named twice\n"
+        "- ~~I2. Struck dropped~~ Dropped: changed our mind\n- I4. Given up\n- I5. Same title\n",
+        encoding="utf-8",
+    )
+    _git(root, "commit", "-q", "-am", "Strike the intents")
+    _open_change(root, "005-given-up", "Given up", proposed="[I4]", stage="dropped")
+    _open_change(root, "006-same-title", "Same title", proposed="[I5]")
+    rows = _retro(root)["follow_through"]["intents"]["rows"]
+    assert [(r["id"], r["verdict"], r.get("change")) for r in rows] == [
+        ("I1", "done", "001-named-twice"),
+        ("I2", "done", "003-struck-dropped"),
+        ("I3", "done", "004-gone"),
+        ("I4", "dropped", "005-given-up"),
+        ("I5", "done", "006-same-title"),
+    ]
+    assert not any("same_title" in r for r in rows), rows
+
+
+def test_a_matching_title_is_a_question_not_a_count(tmp_path: Path) -> None:
+    """341 R6: a change whose title is a proposal's, but which doesn't name it on `proposed:`,
+    leaves the verdict as if it weren't there and is named under `same_title`."""
+    root = _repo(tmp_path)
+    then = "# Direction\n\n## Proposed intents\n\n- I1. Keep Drafts\n- I2. Share drafts\n"
+    _retrospective(root, "2026-10-10", then, "# Inbox\n\n")
+    _close(root, "001-keep-drafts", closed="2026-10-12")
+    _open_change(root, "002-share", "Share drafts")
+    rows = _retro(root)["follow_through"]["intents"]["rows"]
+    assert rows == [
+        {"id": "I1", "title": "Keep Drafts", "verdict": "carried",
+         "same_title": ["001-keep-drafts"]},
+        {"id": "I2", "title": "Share drafts", "verdict": "carried",
+         "same_title": ["002-share"]},
+    ]  # fmt: skip
+
+
+def test_follow_through_counts_intents_in_its_share(tmp_path: Path) -> None:
+    """341 R7: `n` and `share` count the intents beside the seeds and milestones, and `missing`
+    holds no intent line when the doc recorded proposals."""
+    root = _repo(tmp_path)
+    then = "# Direction\n\n## Proposed intents\n\n- I1. Keep drafts\n- I2. Share drafts\n"
+    _retrospective(root, "2026-10-10", then, "# Inbox\n\n")
+    _close(root, "001-keep-drafts", proposed="I1", closed="2026-10-12")
+    ft = _retro(root)["follow_through"]
+    assert (ft["intents"]["n"], ft["n"], ft["share"]) == (2, 2, 0.5)
+    assert not any("intent" in m for m in ft["missing"]), ft["missing"]
+    assert not hasattr(sdlc.retro, "NO_INTENTS")
+
+
+@pytest.mark.parametrize(
+    "then, intents",
+    [
+        ("# Direction\n\n## Goals\n\n- G1. Ship\n", None),
+        ("# Direction\n\n## Proposed intents\n\nNone this time.\n", 0),
+        ("# Direction\n\n- I1. Keep drafts\n", 1),
+    ],
+)
+def test_an_older_retrospective_s_intents_are_unmeasured_once(tmp_path, then, intents) -> None:
+    """341 R8: a doc with neither the heading nor an `I` line is unmeasured, said once; one with
+    the heading and no lines proposed none; an unreadable doc adds only its own line."""
+    root = _repo(tmp_path)
+    _retrospective(root, "2026-10-10", then, "# Inbox\n\n")
+    ft = _retro(root)["follow_through"]
+    said = [m for m in ft["missing"] if "intent titles" in m]
+    if intents is None:
+        assert ft["intents"] is None
+        assert said == ["the retrospective of 2026-10-10 didn't record its intent titles"]
+    else:
+        assert ft["intents"]["n"] == intents and said == []
+        assert len(ft["intents"]["rows"]) == intents
+    _git(root, "rm", "-q", ".sdlc/DIRECTION.md")
+    _git(root, "commit", "-q", "-m", "Retrospective 2026-10-11")
+    gone = _retro(root)["follow_through"]
+    assert gone["intents"] is None
+    assert [m for m in gone["missing"] if "intent" in m] == []
+    assert any("the direction doc at the retrospective" in m for m in gone["missing"])
+
+
 def test_the_report_shows_the_value_figures_in_its_window(tmp_path: Path) -> None:
     """168 R10: one sentence each for work mix, time to users and follow-through, each with its
     `n` and what it left out; since 184 R2, opening the scorecard after the window's sentence."""
@@ -3310,14 +3559,30 @@ def test_the_report_shows_the_value_figures_in_its_window(tmp_path: Path) -> Non
     )
     assert (
         "Follow-through on the retrospective of 2026-10-01: 1 of 2 done or dropped (50%), seeds 1 "
-        "of 1 and milestones 0 of 1; intent titles aren't recorded." in window
+        "of 1, milestones 0 of 1 and intents unread." in window
     )
+    assert "intent titles aren't recorded" not in window
     # Nit 2026-11-19-17: the sentence's figures are `retro`'s own.
     ft = _retro(root)["follow_through"]
     seeds, milestones = ft["seeds"], ft["milestones"]
     assert (ft["since"], ft["n"], ft["share"]) == ("2026-10-01", 2, 0.5)
     assert (seeds["n"], seeds["done"] + seeds["dropped"]) == (1, 1)
     assert (milestones["n"], milestones["done"] + milestones["dropped"]) == (1, 0)
+
+
+def test_the_report_counts_the_proposed_intents(tmp_path: Path) -> None:
+    """341 R9: a retrospective that recorded proposals gives `intents <d> of <n>` in the Value
+    text."""
+    root = _repo(tmp_path)
+    then = "# Direction\n\n## Proposed intents\n\n- I1. Keep drafts\n- I2. Share drafts\n"
+    _retrospective(root, "2026-10-01", then, "# Inbox\n\n")
+    _close(root, "001-keep-drafts", proposed="[I1]", closed="2026-10-02")
+    text = sdlc.retro.retro_report(root, sdlc.load_config(root)[0], date(2026, 10, 24))
+    window = " ".join(_part(text, "Scorecard").split())
+    assert (
+        "Follow-through on the retrospective of 2026-10-01: 1 of 2 done or dropped (50%), seeds 0 "
+        "of 0, milestones 0 of 0 and intents 1 of 2." in window
+    ), window
 
 
 def test_without_a_value_band_the_window_is_as_before() -> None:
@@ -6010,3 +6275,15 @@ def test_the_reference_names_stops_by_cause() -> None:
         for said in ("mend-causes", "by_cause", "by_role"):
             assert said in text, (name, said)
     assert "`unknown`" in reference
+
+
+def test_reference_describes_every_follow_through_kind() -> None:
+    """341 R13: REFERENCE.md's `follow_through` paragraph names each kind it scores, and no longer
+    says the intent titles go unrecorded."""
+    text = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    para = next(p for p in text.split("\n\n") if "`follow_through` scores" in p)
+    flat = " ".join(para.split())
+    for kind in ("seeds", "milestones", "intents"):
+        assert kind in flat, kind
+    assert "`proposed:`" in flat and "`same_title`" in flat
+    assert "nothing records" not in flat

@@ -1149,6 +1149,7 @@ def load_change(
         "origin": None,
         "fixes": [],
         "closes": [],
+        "proposed": [],
         "errors": [],
     }
     intent = path / "intent.md"
@@ -1226,6 +1227,8 @@ def load_change(
         for value in values if field["lookup"] == "list" else []:
             if value not in field["values"]:
                 rec["errors"].append(f"{name}: {value!r} isn't one the project doc lists")
+    # The direction doc's proposed intents this change opens (`I3`), as text (341 R4).
+    rec["proposed"] = frontmatter_list(text, "proposed") or []
     if product is _READ:
         checkout = checkout_of(path)
         product = product_doc(checkout, load_config(checkout)[0])
@@ -7493,7 +7496,7 @@ def _change_record(name: str, text: str | None, sha: str, closed: bool, read: bo
     rec: dict = {"id": m.group(1), "slug": m.group(2), "name": name, "title": "", "tier": None}
     rec.update(impact="", created="", idea="", problem="", sha=sha, closed=closed, problems=[])
     rec["ideas"] = []
-    rec.update(serves=None, moves=[], reworks=[], fixes=[], origin=None)
+    rec.update(serves=None, moves=[], reworks=[], fixes=[], origin=None, proposed=[])
     if not read:
         return rec
     try:
@@ -7510,6 +7513,7 @@ def _change_record(name: str, text: str | None, sha: str, closed: bool, read: bo
     rec["idea"] = (rec["ideas"] or [""])[0]
     rec["reworks"] = reworks(text or "")
     rec["fixes"] = frontmatter_list(text or "", "fixes") or []
+    rec["proposed"] = frontmatter_list(text or "", "proposed") or []
     # Never inferred: only a valid line says where the finding came from.
     origin = frontmatter_list(text or "", "origin") or []
     rec["origin"] = origin[0] if len(origin) == 1 and origin[0] in ORIGINS else None
@@ -8585,19 +8589,21 @@ def _release_tags(home: Path, cfg: dict, since: dict | None) -> list[dict]:
     return tags
 
 
-# A goal is `- G1. …` and a milestone `### M1. …`, in the direction doc; an outcome is `- O1. …`,
+# A goal is `- G1. …`, a milestone `### M1. …` and a proposed intent `- I1. …` (a title a
+# retrospective proposed for `/sdlc:intent`), in the direction doc; an outcome is `- O1. …`,
 # in the product doc. A closed one is struck with its status after it: `~~M2. …~~ Done:
 # <evidence>`, `Dropped: <reason>`, `Revised → M5: <reason>`. The ids are in the lines people
 # read, so there is no second copy to drift.
 ITEM_RE = re.compile(
-    r"^(?P<mark>- |### )(?P<struck>~~)?(?P<id>[GMO]\d+)\. (?P<title>.+?)(?:~~)?"
-    r"(?:\s+(?P<status>Done|Dropped|Revised)(?: → (?P<successor>[GMO]\d+))?:\s*(?P<reason>.*))?$"
+    r"^(?P<mark>- |### )(?P<struck>~~)?(?P<id>[GMOI]\d+)\. (?P<title>.+?)(?:~~)?"
+    r"(?:\s+(?P<status>Done|Dropped|Revised)(?: → (?P<successor>[GMOI]\d+))?:\s*(?P<reason>.*))?$"
 )
 # Each kind of id: its name, the mark it's written with, and the doc that holds it.
 ITEM_KINDS = {
     "G": ("goal", "- ", "the direction doc"),
     "M": ("milestone", "### ", "the direction doc"),
     "O": ("outcome", "- ", "the product doc"),
+    "I": ("intent", "- ", "the direction doc"),
 }
 ITEM_FORMS = {"- ": "`- {id}.` list items", "### ": "`### {id}.` headings"}
 # An item's short name, a bold lead after its id: `- O1. **First closed change.** …`. The skills
@@ -8621,10 +8627,10 @@ def _goal_cites(text: str) -> list[str]:
 
 
 def direction_items(text: str) -> dict:
-    """The goals and milestones a direction doc holds, by id, with each one's status and what a
-    milestone groups. What's wrong with them is under `problems`, never raised: a doc with no ids
-    at all (one written before ids existed, or by hand) is simply empty."""
-    return doc_items(text, "GM")
+    """The goals, milestones and proposed intents a direction doc holds, by id, with each one's
+    status and what a milestone groups. What's wrong with them is under `problems`, never raised:
+    a doc with no ids at all (one written before ids existed, or by hand) is simply empty."""
+    return doc_items(text, "GMI")
 
 
 def product_items(text: str) -> dict:
@@ -8634,8 +8640,8 @@ def product_items(text: str) -> dict:
 
 
 def doc_items(text: str, kinds: str) -> dict:
-    """The ids of `kinds` (of `G`, `M`, `O`) a doc holds, with their statuses. An id written with
-    the wrong mark, or of a kind this doc doesn't hold, is a problem and is skipped."""
+    """The ids of `kinds` (of `G`, `M`, `O`, `I`) a doc holds, with their statuses. An id written
+    with the wrong mark, or of a kind this doc doesn't hold, is a problem and is skipped."""
     items: list[dict] = []
     problems: list[str] = []
     current: dict | None = None
@@ -8836,12 +8842,18 @@ def direction_open(home: Path, cfg: dict) -> dict:
     """The direction doc's open goals and milestones, for the factory's autopilot (231 R1): each
     one's `id`, `name`, `title` and `serves`, and a milestone's `seeds`, the register ids its
     `Groups:` line names that are still open in the register (`ref_matches()`), in its order; and
-    the doc's `problems`. A struck item is never listed; with no doc, every list is empty."""
+    the doc's `problems`. Its open proposed intents apart, under `intents`, each `{id, title}`,
+    for `/sdlc:intent I<n>` (341 R2). A struck item is never listed; with no doc, every list is
+    empty."""
     doc = direction_items(_direction_text(home, cfg))
     entries = [e for e in inbox_entries(home) if not is_nit(e) and e.get("id")]
-    out: dict[str, list] = {"goals": [], "milestones": [], "problems": list(doc["problems"])}
+    out: dict[str, list] = {"goals": [], "milestones": [], "intents": [],
+                            "problems": list(doc["problems"])}  # fmt: skip
     for item in doc["items"]:
         if item["status"] != "open":
+            continue
+        if item["kind"] == "intent":
+            out["intents"].append({"id": item["id"], "title": item["title"]})
             continue
         row = {k: item[k] for k in ("id", "name", "title", "serves")}
         if item["kind"] == "milestone":

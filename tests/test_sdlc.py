@@ -3532,6 +3532,22 @@ def test_a_closed_change_without_origin_reads_none() -> None:
     )
 
 
+def test_change_records_read_proposed(tmp_path: Path) -> None:
+    """341 R4: an intent's `proposed:` line, read as text onto both records; [] without one."""
+    for n, (line, want) in enumerate(
+        [("[I3]", ["I3"]), ("[I3, I010]", ["I3", "I010"]), ("I2", ["I2"]), (None, [])], 1
+    ):
+        fm = _fm(proposed=line) if line is not None else _fm()
+        d = _change(tmp_path, f"00{n}-x", fm)
+        rec = sdlc.load_change(d, tmp_path)
+        assert rec["proposed"] == want and rec["errors"] == [], (line, rec)
+        text = fm.replace("tier: 1\n", "tier: 1\nimpact: patch\n", 1)
+        closed = sdlc._change_record(f"00{n}-x", text, "abc1234", True)
+        assert closed["proposed"] == want, (line, closed)
+    unread = sdlc._change_record("009-x", None, "abc1234", True, read=False)
+    assert unread["proposed"] == []
+
+
 def test_an_entry_reads_its_origin_line() -> None:
     text = (
         "## [2026-11-20-3] [idea] Reopen saved drafts\n\nA draft once saved can be reopened.\n"

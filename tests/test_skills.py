@@ -2764,3 +2764,35 @@ def test_no_skill_names_intent_as_the_only_way_from_a_seed(name) -> None:
     text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
     assert "/sdlc:intent <id>" not in text, name
     assert "the command `status` names" in text, name
+
+
+def test_retro_skill_records_intent_titles() -> None:
+    """341 R11: an Intent disposition is an `I` line of the direction doc, carried, struck when
+    opened, numbered from `next_ids.I`, written whatever the host's template, named at the WAIT
+    and reported with the id `/sdlc:intent` takes."""
+    steps = _steps("retro")
+    assert "`- I<n>. <title>` line under the direction doc's `## Proposed intents`" in steps["3"]
+    for said in (
+        "every open `I` id",
+        "`Done: <change>`",
+        "`direction.next_ids.I`",
+        "even when the template has no `## Proposed intents` heading",
+        "each with its id",
+    ):
+        assert said in steps["4"], said
+    assert ", record these <P> intent titles" in steps["5"]
+    assert "`run /sdlc:intent I<n> to open it`" in steps["7"]
+    assert "`run /sdlc:intent to open it`" not in steps["7"]
+
+
+def test_intent_skill_writes_proposed() -> None:
+    """341 R12: `/sdlc:intent I<n>` starts from the proposal's title in `direction.intents`,
+    stops on an id not open there, and shows and writes `proposed: [I<n>]`."""
+    steps = _steps("intent")
+    assert "`direction.intents`" in steps["0"]
+    assert (
+        "On an `I<n>` id that isn't open there (struck, gone, or never written), name it and stop"
+        in (steps["0"])
+    )
+    assert "`proposed: [I<n>]`" in steps["3"]
+    assert "`proposed: [I<n>]`" in steps["5"]
