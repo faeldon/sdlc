@@ -968,12 +968,46 @@ def _sums(rows: list[dict]) -> dict:
     }
 
 
+def _cost_group(group: list[dict]) -> dict:
+    """A group of landed changes with dollars as `per_change` and `per_version` give it: its `n`,
+    and the median and total of its dollars and agent-minutes."""
+    usd, minutes = [c["usd"] for c in group], [c["minutes"] for c in group]
+    return {
+        "n": len(group),
+        "usd": {"median": round(statistics.median(usd), 4), "total": round(sum(usd), 4)},
+        "minutes": {
+            "median": round(statistics.median(minutes), 4), "total": round(sum(minutes), 4),
+        },
+    }  # fmt: skip
+
+
+def _plugin_version(rec: dict) -> str:
+    """The plugin version a change was closed with, its `Sdlc-Runtime` `plugin=` (split on `,` as
+    `_underneath_side()` splits it): the version at close alone, so a change that spanned an
+    upgrade counts under the later one. One value is the version, more than one (a line close
+    doesn't write) `mixed`, and none `unrecorded`."""
+    m = rec.get("metrics") or {}
+    ran = m.get("runtime") if isinstance(m.get("runtime"), dict) else {}
+    found = {v for v in str(ran.get("plugin") or "").split(",") if v}
+    return found.pop() if len(found) == 1 else "mixed" if found else "unrecorded"
+
+
+def _version_order(version: str) -> tuple:
+    """`per_version`'s order within a tier: versions by their numbers (1.9.0 before 1.10.0), then
+    `mixed`, then `unrecorded`."""
+    if version in ("mixed", "unrecorded"):
+        return (1, version == "unrecorded", ())
+    parts = re.split(r"[.+-]", version)
+    return (0, False, tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in parts))
+
+
 def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
     """The Cost pillar's figures (174 R7–R9), from each closed change's own commit and each
     dropped change's tip, through `factory_records.spend_rows()` alone: dollars and agent-minutes
-    per landed change by tier, over the landed changes with dollars; the waste share and its parts,
-    over the changes (landed and dropped) with dollars and no row from before purposes; spend by
-    role and model, every run; the rows with no dollars (`unknown`) and with no purpose
+    per landed change by tier, over the landed changes with dollars, and by tier and the plugin
+    version each was closed with (`per_version`, `_plugin_version()`); the waste share and its
+    parts, over the changes (landed and dropped) with dollars and no row from before purposes;
+    spend by role and model, every run; the rows with no dollars (`unknown`) and with no purpose
     (`untagged`); and `changes`, each change's own, which `cmd_retro()` prints only with
     `--metrics`. Each figure carries its `n` and coverage, and is null, never 0, with nothing to
     divide by. `_landed` is each landed change's read (`rec`, `usd`, `rows`), which `by_way()`
@@ -991,18 +1025,17 @@ def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
         })  # fmt: skip
     landed = [c for c in read if not c["dropped"]]
     per_change: dict[str, dict] = {}
+    per_version: dict[str, dict] = {}
     for c in landed:
         if c["usd"] is not None:
-            per_change.setdefault(str(c["rec"]["tier"]), []).append(c)
-    for tier, group in per_change.items():
-        usd, minutes = [c["usd"] for c in group], [c["minutes"] for c in group]
-        per_change[tier] = {
-            "n": len(group),
-            "usd": {"median": round(statistics.median(usd), 4), "total": round(sum(usd), 4)},
-            "minutes": {
-                "median": round(statistics.median(minutes), 4), "total": round(sum(minutes), 4),
-            },
-        }  # fmt: skip
+            tier = str(c["rec"]["tier"])
+            per_change.setdefault(tier, []).append(c)
+            per_version.setdefault(tier, {}).setdefault(_plugin_version(c["rec"]), []).append(c)
+    per_change = {tier: _cost_group(group) for tier, group in per_change.items()}
+    per_version = {
+        tier: {v: _cost_group(vs[v]) for v in sorted(vs, key=_version_order)}
+        for tier, vs in per_version.items()
+    }
 
     def weighed(c: dict) -> bool:
         return c["usd"] is not None and not c["untagged"]
@@ -1034,6 +1067,7 @@ def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
         # Each landed change's dollars, for `by_way()`; its callers pop it before showing `cost`.
         "_landed": landed,
         "per_change": per_change,
+        "per_version": per_version,
         **_coverage(landed, lambda c: c["usd"] is not None, _cost_why),
         "waste": waste,
         "by_role": split("role"),
@@ -2472,7 +2506,8 @@ def _stops_by(stops: dict) -> str:
 
 
 def _cost_text(cost: dict | None) -> str:
-    """`## Cost`: dollars and agent-minutes per landed change by tier, the waste share with its
+    """`## Cost`: dollars and agent-minutes per landed change by tier, then dollars by tier and
+    plugin version at close (or a line when no change recorded one), the waste share with its
     parts, and spend by role and by model, each with its `n`."""
     if cost is None:
         return NOT_GIVEN
@@ -2501,6 +2536,19 @@ def _cost_text(cost: dict | None) -> str:
         if cost["per_change"]
         else "No landed change reported dollars."
     )
+    versions = cost.get("per_version") or {}  # a report from before 342 has none
+    recorded = any(v != "unrecorded" for vs in versions.values() for v in vs)
+    by_version = (
+        ""
+        if not cost["per_change"]
+        else "By plugin version at close:\n\n" + _table(
+            ["Tier", "Plugin at close", "Changes", "Median dollars", "Total dollars"],
+            [[t, v, r["n"], r["usd"]["median"], r["usd"]["total"]]
+             for t, vs in sorted(versions.items()) for v, r in vs.items()],
+        )
+        if recorded
+        else "No landed change with dollars recorded its plugin version at close."
+    )  # fmt: skip
     w = cost["waste"]
     parts = ", ".join(f"{p} ${r['usd']} ({r['runs']} runs)" for p, r in w["parts"].items()
                       if r["runs"])  # fmt: skip
@@ -2518,8 +2566,8 @@ def _cost_text(cost: dict | None) -> str:
             [[k, r["runs"], r["usd"], r["minutes"], r["changes"]] for k, r in rows.items()],
         )
 
-    return "\n\n".join([tiers, waste, split("role", cost["by_role"]),
-                         split("model", cost["by_model"])])  # fmt: skip
+    return "\n\n".join(p for p in [tiers, by_version, waste, split("role", cost["by_role"]),
+                                    split("model", cost["by_model"])] if p)  # fmt: skip
 
 
 WORKAROUND_NAMES = {

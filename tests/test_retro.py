@@ -4624,6 +4624,76 @@ def test_retro_prints_each_changes_cost_only_with_metrics(tmp_path: Path, capsys
     assert len(json.loads(capsys.readouterr().out)["cost"]["changes"]) == 5
 
 
+def _versions_window(root: Path) -> None:
+    """Six landed changes with dollars, by the plugin version each closed with: two Tier 2 on
+    1.9.0 (1.00 and 3.00), one Tier 2 on 1.10.0 (2.00), one Tier 1 whose line names 1.9.0 and
+    1.10.0 (0.50; close never writes one, but a line edited by hand can), one Tier 1 that recorded
+    none (0.25), and one Tier 1 on 1.10.0 (0.75), beside `mixed` and `unrecorded` in its tier;
+    and one Tier 1 on 1.10.0 with no dollars, in no group."""
+
+    def costed(name: str, usd: float | None, runtime: str | None, tier: int) -> None:
+        trailers = (*FACTORY, *((f"Sdlc-Runtime: {runtime}",) if runtime else ()))
+        _close(root, name, tier=tier, trailers=trailers, texts={
+            f".sdlc/work/{name}/runs/costs.jsonl": _row("s", usd, task="build", round=1) + "\n",
+        })  # fmt: skip
+
+    costed("001-reopen-drafts", 1.0, "plugin=1.9.0", 2)
+    costed("002-draft-titles", 3.0, "claude=2.1.0 plugin=1.9.0", 2)
+    costed("003-draft-sync", 2.0, "plugin=1.10.0", 2)
+    costed("004-draft-dates", 0.5, "plugin=1.9.0,1.10.0", 1)
+    costed("005-draft-export", 0.25, None, 1)
+    costed("006-draft-colours", None, "plugin=1.10.0", 1)
+    costed("007-draft-fonts", 0.75, "plugin=1.10.0", 1)
+
+
+def test_retro_splits_cost_per_change_by_plugin_version(tmp_path: Path) -> None:
+    """342: `per_version` gives each tier's plugin versions at close the shape `per_change` has,
+    over the landed changes with dollars, numbered versions first, then `mixed` (a line naming
+    two) and `unrecorded` (none); and `per_change` keeps its values."""
+    root = _repo(tmp_path)
+    _versions_window(root)
+    cost = _retro(root)["cost"]
+
+    def group(n: int, median: float, total: float) -> dict:
+        return {"n": n, "usd": {"median": median, "total": total},
+                "minutes": {"median": 1.0, "total": float(n)}}  # fmt: skip
+
+    assert cost["per_version"] == {
+        "2": {"1.9.0": group(2, 2.0, 4.0), "1.10.0": group(1, 2.0, 2.0)},
+        "1": {
+            "1.10.0": group(1, 0.75, 0.75), "mixed": group(1, 0.5, 0.5),
+            "unrecorded": group(1, 0.25, 0.25),
+        },
+    }  # fmt: skip
+    assert list(cost["per_version"]["1"]) == ["1.10.0", "mixed", "unrecorded"]
+    assert cost["per_change"] == {"2": group(3, 2.0, 6.0), "1": group(3, 0.5, 1.5)}
+
+
+def test_the_cost_section_shows_the_split_by_plugin_version(tmp_path: Path) -> None:
+    """342: the report's Cost section has the table by plugin version at close after the tier
+    table, sorted by tier and then version, numbered versions before `mixed` and `unrecorded`, or
+    one line when no change recorded its version."""
+    root = _repo(tmp_path)
+    _versions_window(root)
+    cost = _part(_report(root), "Cost")
+    head = "| Tier | Plugin at close | Changes | Median dollars | Total dollars |"
+    assert "By plugin version at close:\n\n" + head in cost
+    assert cost.index("| Tier | Changes |") < cost.index(head)
+    rows = cost.split(head, 1)[1].split("\n\n", 1)[0].splitlines()[2:]
+    assert [r.split(" | ")[1] for r in rows] == [
+        "1.10.0", "mixed", "unrecorded", "1.9.0", "1.10.0",
+    ]  # fmt: skip
+    assert "| 2 | 1.9.0 | 2 | 2 | 4 |" in rows
+    (tmp_path / "bare").mkdir()
+    bare = _repo(tmp_path / "bare")
+    _close(bare, "001-reopen-drafts", trailers=FACTORY, texts={
+        ".sdlc/work/001-reopen-drafts/runs/costs.jsonl": _row("s", 1.0, task="build") + "\n",
+    })  # fmt: skip
+    text = _part(_report(bare), "Cost")
+    assert "No landed change with dollars recorded its plugin version at close." in text
+    assert "| Tier | Plugin" not in text
+
+
 # ---------------------------------------------------------------- by way of building (176)
 
 WAYS = ("factory", "manual", "unknown")

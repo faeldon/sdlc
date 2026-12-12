@@ -1687,15 +1687,21 @@ part: `untagged` (a row from before purposes, never waste), `dropped` (any row o
 change), `ejected` (a landing's run that ended by an ejection), or its purpose; `rework`,
 `gate-fix`, `mend`, `rerun`, `ejected` and `dropped` are waste. `per_change` gives each tier's
 `n`, and the median and total of `usd` and `minutes`, over the landed changes that report
-dollars. `waste` gives the waste's `usd` and `minutes`, what they are of, their `share` and
-`minutes_share` (null with nothing to divide by), `n`, and every part's `usd`, `minutes` and
-`runs`, over the changes, landed and dropped, with dollars and no untagged row. `by_role` and
-`by_model` split every run's dollars and minutes; `unknown` counts the rows with no dollars and
-`untagged` the rows with no purpose. A change with no dollars is in no figure, never a $0: `cost`
-and `waste` each carry `coverage` and `missing_because`, under `built by hand`, `no agent runs
+dollars. `per_version` splits the same changes by tier and then by the plugin version each was
+closed with, its `Sdlc-Runtime` `plugin=` (see *Metrics*), each group in `per_change`'s shape.
+That is the version at close alone, so a change that spanned an upgrade counts under the later
+one. A line naming more than one version, which close doesn't write, is `mixed`, and a change
+that recorded none is `unrecorded`. `waste` gives the waste's `usd` and `minutes`, what they are
+of, their `share` and `minutes_share` (null with nothing to divide by), `n`, and every part's
+`usd`, `minutes` and `runs`, over the changes, landed and dropped, with dollars and no untagged
+row. `by_role` and `by_model` split every run's dollars and minutes; `unknown` counts the rows
+with no dollars and `untagged` the rows with no purpose. A change with no dollars is in no
+figure, never a $0: `cost` and `waste` each carry `coverage` and `missing_because`, under `built by hand`, `no agent runs
 recorded`, `no cost reported`, and, for `waste`, `runs recorded before purposes`. `changes`, each
 change's own figures, is printed only with `--metrics`. The report's *Coverage* lines say how far
-`cost per landed change` and `waste share` rest, and its *Cost* section shows the figures.
+`cost per landed change` and `waste share` rest, and its *Cost* section shows the figures, the
+split by plugin version at close as a table after the tier's, or a line when no change recorded
+its version.
 
 Its `pipeline` is where the factory's pipeline spends time and takes risks, read from the records
 each factory run left in its change's own commit (the gate records `build/round-<N>.gate.md` and

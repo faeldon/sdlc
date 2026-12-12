@@ -1,0 +1,10 @@
+- KEPT: code: C1: scripts/retro.py:920: `plugin=` is only the plugin version at close, but the docstrings, report label and REFERENCE.md present it as the version each change ran on. Say "the version at close" in all of them, drop the "only partly ran on" promise, and say `mixed` can't come from a trailer close writes
+- KEPT: docs: C2: docs/REFERENCE.md:1682: the `per_version` sentence says it splits by the version each change ran on and never counts a change under a version it only partly ran on. Rewrite it to say version at close, so a change that spanned an upgrade counts under the later one
+
+## Notes
+
+- **The claim holds:** `scripts/closing.py:541` passes `sdlc.plugin_version()` alone to `runtime_trailer()`. That function puts at most that one value in `plugin=` (`scripts/metrics.py`). `docs/REFERENCE.md` under *Metrics* also says it is "this plugin's version at close". So a change built on one version and closed on the next counts wholly under the later one.
+- **Overlap:** C1 and C2 cover the same REFERENCE.md sentence, so one edit there satisfies both. C2's suggested wording works for it. C1 also needs the edits in `scripts/retro.py` (the `_plugin_version()`, `_cost()` and `_cost_text()` docstrings and the "By plugin version:" heading) and any test string that depends on them.
+- **Intent and open decisions:** the intent's Outcome line, "never under a version it only partly ran on", can't be met from recorded data. `decisions.md` already holds this as open defaults D1 and D2, both assuming split by version at close and say so. These two changes carry out that default, and neither changes what is computed.
+- **Gate:** `build/round-1.gate.md` shows attempt 1 failing one test (`test_with_no_tracker_a_change_runs_where_gh_doesnt_exist`; 4761 passed, 61 skipped). Attempt 2 is PASS, `./round-check.sh`, scope `round`. I didn't see attempt 2's test count in the part of the record shown.
+- **What I ran:** `git status`, `git diff`, `grep`, `sed`, `ls` and `cat` on the change folder and the code. I ran no tests and no gate.
