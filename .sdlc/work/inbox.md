@@ -471,3 +471,9 @@ Theme: permissions
 test_train.py and test_land.py run their sdlc.py and factory.py steps in-process instead of as child processes, keeping real processes only for the tests that prove the process boundary. They are 43% of the suite's test time, single tests take 55-83s, and building their start state is only ~5% of that.
 Theme: tests
 Raised 2026-12-12.
+
+## [2026-12-12-12] [idea] The round gate stops pulling the landing and train tests into changes that can't reach them
+
+The round gate's selector stops pulling the landing and train tests into changes that can't reach them: a doc path matches a test only by its own path or file name, not by a parent folder's name ("docs" in a comment pulls test_train.py and test_land.py into every doc edit), and the caller graph doesn't reach test_train.py and test_land.py from a retro.py change.
+Theme: gate
+Raised 2026-12-12.
