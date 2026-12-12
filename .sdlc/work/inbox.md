@@ -435,3 +435,33 @@ Raised 2026-12-12.
 Left undone by 339-tests-pruned-1-14, carried forward when it landed: `test_findings.py::test_the_note_says_whether_each_pass_ran` leaves out `docs`, which `PASS_LINES` has.
 See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
+
+## [2026-12-12-8] [bug] The evidence check reads a cited part of a heredoc call as never run
+
+An agent runs one Bash call that writes a script with a heredoc and runs it on the next line, and
+cites it in its `## Evidence`. `command_parts()` keeps a call holding a heredoc whole, so the cited
+heredoc command and the line after it each match no call or part, and `evidence_problems()` reports
+both as never run. The mend repeats the same citation, so a change whose review passed stops at
+`reask`. A citation of one command from a longer `;` or `&&` chain can read the same way. A
+citation that is one of a call's newline-, `&&`- or `;`-separated commands, with a heredoc's body
+kept with the command that opens it, should match that call.
+
+Severity: med
+Paths: plugins/factory/scripts/evidence.py
+Issue: #347
+Theme: factory
+
+## [2026-12-12-9] [bug] A model can run a user-only skill's write steps by hand
+
+`disable-model-invocation: true` stops only the Skill tool. A model can read a user-only skill's
+`SKILL.md` and run its `sdlc.py` writes itself (`new`, `sync`, `ship`, `close`, `drop`,
+`upgrade`), and a session in `auto` mode runs them unprompted. A change opened that way skips the
+skill's later steps (its `serves:`, `origin:` and issue fields) and its WAIT, so only the person
+should start one. Possible fixes: `/sdlc:setup` writes `ask` rules for the write commands, the write
+commands refuse without a marker their skill passes, or the guide says plainly that a user-only
+skill's steps aren't run by hand.
+
+Severity: med
+Paths: scripts/sdlc.py, skills/setup/SKILL.md, guide/process.md
+Issue: #236
+Theme: permissions
