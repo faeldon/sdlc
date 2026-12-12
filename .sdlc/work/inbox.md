@@ -306,15 +306,6 @@ Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
 
-## [2026-12-11-9] [idea] Name the causes of a factory change's idle time and ready wait
-
-Idle is 56% of a factory change's lead time (n=46) and "rest", no named cause, is 95% of its ready
-wait (n=23): the figures can't say whether it is overnight gaps, waits on the person or a step the
-factory could take itself. Split idle and the ready wait's rest into named causes, as `ready_causes`
-names checks, asked, train and slot. Raised by the retrospective of 2026-12-11, from its Speed
-insight.
-Theme: retro
-
 ## [2026-12-11-11] [idea] Split a factory change's rework spend by what sent the build back
 
 Rework is $80 of the window's $102 of waste (213 runs), and few builds pass first time (29% at
@@ -448,3 +439,11 @@ Raised 2026-12-12.
 Left undone by 341-retro-intent-titles, carried forward when it landed: `test_adoption.py`'s narrowed-PATH tests could run git with `commit.gpgsign=false` (or `GIT_CONFIG_GLOBAL` pointed at an empty file), so a signing setup on the machine can't fail them.
 See .sdlc/work/341-retro-intent-titles/notes.md in its commit.
 Raised 2026-12-12.
+
+## [2026-12-12-13] [bug] The no-tracker adoption test reads the person's global git config and fails when commit signing is on
+
+Found by the review of 343-idle-and-rest-causes.
+pre-existing: tests/test_adoption.py:454: `test_with_no_tracker_a_change_runs_where_gh_doesnt_exist` reads the person's global git config. With `commit.gpgsign=true`, close's commit can't find `gpg` on the test's narrowed `PATH` and fails, as in round 1's first gate attempt. Point `GIT_CONFIG_GLOBAL` at an empty file for the test, or set `commit.gpgsign=false` in the scratch repo.
+
+Severity: med
+Paths: tests/test_adoption.py
