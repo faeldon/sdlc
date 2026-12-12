@@ -420,9 +420,14 @@ def test_before_the_first_change_and_after_the_last_everything_answers(tmp_path:
     os.name == "nt",
     reason="Git for Windows runs only from its own folder, not a git.exe linked alone",
 )
-def test_with_no_tracker_a_change_runs_where_gh_doesnt_exist(tmp_path: Path) -> None:
+def test_with_no_tracker_a_change_runs_where_gh_doesnt_exist(tmp_path: Path, monkeypatch) -> None:
     """A tracker is optional: with `target = "none"` and no `gh` anywhere on PATH, a change still
-    goes from `new` to `close`, and `sync` says there is nothing to sync."""
+    goes from `new` to `close`, and `sync` says there is nothing to sync. Git reads an empty global
+    config here: a person's `commit.gpgsign` would ask for a `gpg` this PATH leaves out."""
+    empty = tmp_path / "gitconfig"
+    empty.write_text("", encoding="utf-8", newline="\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for tool in ("git", "uv", "python3"):
