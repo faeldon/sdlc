@@ -37,12 +37,24 @@ def _ledger(root: Path) -> Path:
 
 def _rows(root: Path) -> list[dict]:
     """The ledger's rows but for evidence records, which `_build_report()` writes for its report
-    (280): what these tests count is the gate's."""
+    (280): what these tests count is the gate's. A `closes` row has no `record`, and is kept."""
     path = _ledger(root)
     if not path.is_file():
         return []
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    return [row for row in rows if not row["record"].endswith(".evidence.md")]
+    return [row for row in rows if not row.get("record", "").endswith(".evidence.md")]
+
+
+def test_rows_keeps_a_closes_row(tmp_path) -> None:
+    """340: a `closes` row has no `record`, so `_rows()` keeps it, and drops only evidence."""
+    root = _change(tmp_path)
+    evidence = {"change": NAME, "record": "build/round-1.evidence.md", "sha256": "0"}
+    _ledger(root).write_text(
+        json.dumps(evidence) + "\n" + factory._closes_line(NAME, "[12]"),
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert _rows(root) == [{"change": NAME, "closes": "[12]"}]
 
 
 def _digest(path: Path) -> str:

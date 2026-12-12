@@ -8,6 +8,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from factory_helpers import EVIDENCE
+
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location(
     "factory_decision_alternatives", ROOT / "plugins" / "factory" / "scripts" / "factory.py"
@@ -17,7 +19,6 @@ _spec.loader.exec_module(factory)
 
 NAME = "008-reopen-drafts"
 INTENT = "---\nid: 008\nslug: reopen-drafts\ntier: 2\nstage: build\n---\n\n# 008 — Reopen drafts\n"
-EVIDENCE = "\n## Evidence\n\n$ ./check.sh\n12 passed\nexit: 0\n"
 
 
 def _git(root: Path, *args: str) -> None:

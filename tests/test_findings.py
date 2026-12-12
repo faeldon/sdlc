@@ -596,7 +596,7 @@ def test_an_old_findings_file_keeps_its_trailer(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "line, key",
     [("Security review", "security"), ("Behaviour check", "behaviour"), ("UI review", "ui"),
-     ("UX review", "ux")],
+     ("UX review", "ux"), ("Docs review", "docs")],
 )  # fmt: skip
 def test_the_note_says_whether_each_pass_ran(tmp_path, line, key) -> None:
     """143 R11: each pass's note line, read as the fresh review's is."""
