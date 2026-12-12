@@ -290,7 +290,9 @@ commands, and only one loop runs at a time (the run lock). The steps:
   is above it on the fixed commit, so the tip's gate and every reviewer at the run's depth read it.
   A builder that finds the fix already made edits nothing and answers `FIX: ALREADY MADE` with its
   `## Evidence`: `--commit` then amends nothing (`already_made`) and the train goes on to the gate
-  and the review as for any fix; with no such answer, an empty fix still stops.
+  and the review as for any fix; with no such answer, an empty fix still stops. An edit to the
+  change's own `checks.md`, `plan.md` or `intent.md` is a fix, never its run records; a
+  `checks.md` it changed goes through `checks` before any `accept`.
   A fix made while landing stays a signal for the change, so a later landing never passes it by
   itself.
 - **`close`**: `land <NNN> --close`, from the main checkout: its own commits rebased onto the base

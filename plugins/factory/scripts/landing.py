@@ -2266,6 +2266,11 @@ def _behind(root: Path) -> int:
     return int(count) if count and count.isdigit() else 0
 
 
+# The change's own documents a fix at landing may edit, in its folder: an edit to one is the fix,
+# as any edit outside the folder is; the landing's run records beside them never are (350).
+FIX_DOCS = ("checks.md", "spec.md", "plan.md", "intent.md")
+
+
 def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     """A fix the person asked for at landing, after the change's commit. `ask`: the id (`R3`) of
     the person's ticked `(person, fix)` line in `decisions.md`, never their words; on a shipped
@@ -2273,8 +2278,9 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     or, when it passed or none is open, open round `land-<n+1>`, and copy the line's words to
     `build/land-<round>.ask.md`, for the builder (`agent --task
     land-fix`) and then every reviewer at the run's depth. `commit`: amend what the builder
-    changed outside the folder (`fixed`) into the change's commit through `_amend_record()`, so
-    the new `HEAD` is gated again before its review: every tracked path, and each untracked one
+    changed (`fixed`) into the change's commit through `_amend_record()`, so the new `HEAD` is
+    gated again before its review: each of the change's own `FIX_DOCS` it changed or added, never
+    a run record beside them (350), every tracked path outside the folder, and each untracked one
     `--ask` didn't list in `build/land-<round>.untracked` (`_untracked_outside()`, written once,
     vouched first, read only while the records ledger vouches for it, 298 R3), its message then
     saying the fix (`_say_fixed()`, 311 R8). An untracked path
@@ -2297,6 +2303,8 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
             return factory.emit({**out, "refusals": ["git status couldn't be read"]}, 1)
         rel = folder.relative_to(root).as_posix() + "/"
         fixed = [p for xy, p in entries if xy != "??" and not p.startswith(rel)]
+        # The change's own documents, tracked or new, are a fix; its run records never (350).
+        fixed += [p for _, p in entries if p in {rel + doc for doc in FIX_DOCS}]
         new = _untracked_outside(entries, folder, root)
         before = _fix_untracked_path(folder, n)
         # A list the ledger doesn't vouch for is none: every untracked file is a stray (298 R3).
@@ -2429,7 +2437,7 @@ def _not_already_made(root: Path, folder: Path, n: int) -> list[str]:
     made. Each case is worded once, short, the answer named only where it is missing (nit -47)."""
     path = folder / "build" / f"land-{n}.md"
     rel = path.relative_to(folder).as_posix()
-    nothing = "the builder changed nothing outside the change's folder"
+    nothing = "the builder changed nothing but the change's run records"
     if not path.is_file():
         return [f"{nothing}, and wrote no report ({rel})"]
     text = path.read_text(encoding="utf-8")

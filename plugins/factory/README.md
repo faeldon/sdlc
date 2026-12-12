@@ -180,7 +180,9 @@ reviewing, and deciding whether to escalate.
   `yes, with a change` and name the change and a fix, and the fix goes to its own builder, is gated,
   and every reviewer at its depth reads it before it lands; a builder that finds it already made
   edits nothing, answers `FIX: ALREADY MADE` with its evidence, and the train goes on to the gate
-  and that review all the same. Your words for it go into the change's
+  and that review all the same. An edit to the change's own `checks.md`, `plan.md` or `intent.md`
+  is a fix like any other (its run records never are; `spec.md` stops the run, as any agent's
+  edit to it does), and a changed `checks.md` goes to the approver before it runs. Your words for it go into the change's
   `decisions.md` as a ticked `(person, fix)` line, never on a command line, and a fix that
   changed something is said in its commit, `Fixed while landing (land-<n>): <the words>`. A
   change ejected because its landing review kept changes isn't shipped by hand: its next landing

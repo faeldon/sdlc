@@ -3725,6 +3725,50 @@ def test_changed_read_only_checks_go_to_the_approver(tmp_path, capsys, monkeypat
 
 
 @needs_uv
+def test_a_train_fix_that_removes_a_check_reaches_the_gate(tmp_path, capsys, monkeypatch) -> None:
+    """350: the person's stored fix removes a section from change one's own `checks.md`, and the
+    builder edits nothing else: `land-fix --commit` amends it in, said in the commit, and the
+    loop goes on to the tip's gate, the approver's judgement of the changed `checks.md` before any
+    `accept`, the landing review, and lands both, none stopped."""
+    root = _repo(tmp_path, check="true")
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
+    one = trees[0].name
+    _checks(trees[0], ("Its file", "test -f aa.txt"), ("Says it", "grep -q aa aa.txt"))
+    (_folder(trees[0]) / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, fix): remove the Says it check\n", encoding="utf-8"
+    )
+    (_folder(trees[0]) / "runs").mkdir()
+    (_folder(trees[0]) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    code, out = _run(
+        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"]
+    )
+    assert code == 0, out
+    # Each committed, its checks run first, as the land skill does; up to the fix.
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") in ("stack", "fix"))
+    shorter = CHECKS_HEAD + "\n## Its file\n\n```sh\ntest -f aa.txt\n```\n"
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{one}:builder": {"write": {f".sdlc/work/{one}/checks.md": shorter}},
+            "approver": {"reply": "CHECKS: HARMLESS\n\nA check removed; the rest only tests.\n"},
+        },
+    )
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), (out, err)
+    assert len(out["landed"]) == 2 and out["ejected"] == [], out
+    steps = [ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")]
+    rest = [step.split()[0] for step in steps[steps.index(f"fix {one}") + 1 :]]
+    assert "stopped" not in rest and "gate" in rest, steps
+    assert rest.index("gate") < rest.index("checks") < rest.index("review"), steps
+    assert [c["change"] for c in calls() if c["agent"] == "approver"] == [one], calls()
+    own = _closes(root)[one]
+    assert _git(root, "show", f"{own}:.sdlc/work/{one}/checks.md") == shorter.strip()
+    said = "Fixed while landing (land-1): remove the Says it check"
+    assert said in _git(root, "log", "-1", "--format=%B", own), "said in the change's commit"
+
+
+@needs_uv
 def test_land_checks_refuses_outside_a_changed_train_change(tmp_path, capsys, monkeypatch):
     """185 R6: `agent --task land-checks` refuses a change no live train names, and one whose
     `checks.md` still hashes to what the yes covered; no session starts."""

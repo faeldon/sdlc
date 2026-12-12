@@ -5777,6 +5777,39 @@ def test_a_landing_fix_is_said_in_the_commit(tmp_path, capsys) -> None:
     assert "Fixed while landing" not in _git(made, "log", "-1", "--format=%B"), "nothing amended"
 
 
+@pytest.mark.parametrize("doc, new", [("intent.md", False), ("plan.md", True)])
+def test_a_fix_to_the_changes_own_documents_is_a_fix(tmp_path, capsys, doc, new) -> None:
+    """350: a fix whose whole edit is one of the change's own documents (its `intent.md`, tracked,
+    or a `plan.md` it adds) is amended into the change's commit and said there; one that changed
+    only the landing's run records (`runs/`, `build/`, `decisions.md`) still changed nothing."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    tree = _ready(root, "docs", "docs' one")
+    folder = _folder(tree)
+    assert _run(capsys, L.cmd_land, tree, "001", "person")[0] == 0
+    head = _git(tree, "rev-parse", "HEAD")
+    assert _run(capsys, L.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-9\n", encoding="utf-8")
+    (folder / "build" / "land-1.notes").write_text("a record\n", encoding="utf-8")
+    _asked(folder, "a later word", "R2", "direction")
+    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
+    assert code == 1 and "changed nothing but" in out["refusals"][0], out
+    assert all(len(line) < 160 for line in out["refusals"]), out["refusals"]
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+    path = folder / doc
+    assert path.is_file() != new
+    path.write_text((path.read_text(encoding="utf-8") if not new else "# plan\n") + "\nFixed.\n",
+                    encoding="utf-8", newline="\n")  # fmt: skip
+    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
+    rel = path.relative_to(tree).as_posix()
+    assert (code, out["fixed"], out["already_made"]) == (0, [rel], False), out
+    assert f"Fixed while landing (land-1): {FIX_WORDS}" in _git(tree, "log", "-1", "--format=%B")
+    assert _git(tree, "show", f"HEAD:{rel}").endswith("Fixed."), "amended into the commit"
+    assert _git(tree, "status", "--porcelain") == ""
+    assert _git(tree, "rev-list", "--count", "main..HEAD") == "1"
+
+
 @pytest.mark.portable
 def test_the_factory_s_git_calls_get_git_env(monkeypatch, tmp_path) -> None:
     """333 R6, R7: with the plugin's own environment on `PATH`, `factory._git()`, with and without
