@@ -491,3 +491,28 @@ Admit heavy factory steps by measured fit instead of fixed weights. Start a step
 After: 2026-12-13-19
 Theme: factory
 Raised 2026-12-13.
+
+## [2026-12-13-24] [bug] A spec sends a revert-only requirement to a suite test, not checks.md
+
+The spec-writer's instructions and templates/spec.md tell each requirement to name "the test that
+would fail without it", and never say that a requirement only a deliberate revert could break (a
+file removed, a name retired, a sentence added to a doc) goes to a checks.md section. The builder's
+and reviewer-test's instructions do say so, but a builder follows the approved spec's Check: line
+over its own rule, and reviewer-test accepted the suite test because the spec named it. A host landed
+three such tests in one change, and an audit then found about 60 more of the kind. It should: the
+spec-writer and the spec template send revert-only requirements to checks.md, and reviewer-test asks
+for a revert-only suite test to move there even when the spec named it.
+
+Severity: low
+Paths: plugins/factory/agents/spec-writer.md, templates/spec.md, plugins/factory/agents/reviewer-test.md
+Issue: #358
+Theme: tests
+
+## [2026-12-13-25] [idea] Let a host check a change before the landing's gate
+
+A change can carry a test that can't pass on the base branch's data (for example, an expected-values
+table that is still empty for something the change adds), and today the landing only finds out at
+its gate, after the train has spent one. A host-declared check that land-check runs per change
+before the train begins would raise it as a signal instead, so the gate isn't spent finding out.
+Issue: #361
+Theme: landing
