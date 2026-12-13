@@ -457,3 +457,9 @@ Paths: plugins/factory/scripts/evidence.py
 Left undone by 354-evidence-redact-host-patterns, carried forward when it landed: A reply (`build/round-N.md`, a behaviour check) is filed through `_placeholders()` but not `[evidence] redact`, so a citation holding a host's pattern stays in the committed reply; it can be edited by hand, unlike the record. Redacting filed replies too (in `_defused()`'s path, with `forbidden_lines()` naming the host's matches before approve) would close it; see the build's `[default]` decision.
 See .sdlc/work/354-evidence-redact-host-patterns/notes.md in its commit.
 Raised 2026-12-13.
+
+## [2026-12-13-12] [idea] Setup proposes removing a factory key the plugin has retired
+
+Today /sdlc:setup's drift check (drift(), RETIRED_KEYS) reads only .sdlc/config.toml, so a host's .sdlc/factory.toml is never checked: once 355 lands, a host that still sets gate_jobs only sees a deprecation warning from factory.py config and start, and setup never offers to remove the line. After gate_jobs's shim is removed in 1.16.0, the setting is silently no longer read. Setup should read the base branch's .sdlc/factory.toml too, and for each deprecated or retired key it holds (gate_jobs first), show the line, what replaces it ([machine] slots, or nothing when the default fits) and the release that stops reading it, and remove it behind setup's own question. The factory's deprecation warning should also name the file and line to edit, so a host that doesn't run setup still knows what to change.
+Theme: setup
+Raised 2026-12-13.
