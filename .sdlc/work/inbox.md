@@ -301,18 +301,21 @@ Raised by: 330-agents-shell-on-windows (correctness)
 Left undone by 336-round-selector-reach, carried forward when it landed: The R5 and R6 tests each run `select_names()` on the whole checkout (about 3–12 s a call, ten calls); a per-root cache of the parsed graph and test reads would cut that, but it must not go stale on the scratch repos that change between calls.
 See .sdlc/work/336-round-selector-reach/notes.md in its commit.
 Raised 2026-12-11.
+Theme: round-selector
 
 ## [2026-12-11-15] [idea] Apply the round selector's entry-point rule to modules loaded by path
 
 Left undone by 336-round-selector-reach, carried forward when it landed: Rule (e) keeps every process-starting test on any change to a module loaded by path (`evidence.py`, `landing.py`, `closing.py`, …), since none defines `main()`: the factory's own rounds touch those most. The name graph does reach them from `factory.py`'s `main()`.
 See .sdlc/work/336-round-selector-reach/notes.md in its commit.
 Raised 2026-12-11.
+Theme: round-selector
 
 ## [2026-12-11-16] [idea] Keep failed round gate attempts so the selector's misses can be measured
 
 Left undone by 336-round-selector-reach, carried forward when it landed: No round gate record in the window holds a `Verdict: FAIL`, though rounds did go red; if a fixed round's record keeps only its last attempt, R6's corpus can grow only from land gates.
 See .sdlc/work/336-round-selector-reach/notes.md in its commit.
 Raised 2026-12-11.
+Theme: round-selector
 
 ## [2026-12-11-17] [bug] Reading a held change with start spends its approving hold while it still waits
 
@@ -351,18 +354,21 @@ Origin: host
 Left undone by 338-holding-module, carried forward when it landed: `factory.py` binds `SINCE_RE` and `FENCE_RE` twice each; the later binding is the one in force, which `held_record()` and `_md_spans()` read as `factory.<name>`. Unchanged here (spec, *Never*); worth a seed of its own.
 See .sdlc/work/338-holding-module/notes.md in its commit.
 Raised 2026-12-12.
+Theme: robustness
 
 ## [2026-12-12-3] [idea] Faster landing step so the train step-memo test fits under 10 s
 
 Left undone by 339-tests-pruned-1-14, carried forward when it landed: A train test costs ~7 s per change landed, most of it `factory._sdlc()`'s `sdlc.py` calls and each reading's git calls: a faster landing step would bring `test_the_step_memos_change_no_step` under the line (code, so not this change).
 See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
+Theme: tests
 
 ## [2026-12-12-5] [idea] Fix the github tracker's refusal text that names a retired `ids` key
 
 Left undone by 339-tests-pruned-1-14, carried forward when it landed: `scripts/trackers/github.py`'s refusal of an issue number a local folder holds says "Keep `ids = "local"`", a key `[archive]` no longer has.
 See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
+Theme: docs
 
 ## [2026-12-12-9] [bug] A model can run a user-only skill's write steps by hand
 
@@ -386,24 +392,28 @@ pre-existing: tests/test_adoption.py:454: `test_with_no_tracker_a_change_runs_wh
 
 Severity: med
 Paths: tests/test_adoption.py
+Theme: tests
 
 ## [2026-12-12-14] [idea] Round selector matches a shared file name by its path
 
 Left undone by 348-round-gate-narrower, carried forward when it landed: `plugins/factory/README.md` still picks 53 of 74 test files: its file name, `README.md`, is also the core README's, which many tests name. R1 drops the `factory` folder word as the spec asks, but the file-name needle stays. A file name shared across folders could match on its path below the top level instead (`factory/README.md`); out of this change's scope.
 See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
 Raised 2026-12-12.
+Theme: round-selector
 
 ## [2026-12-12-15] [idea] Round selector reads parameters across modules and in rule (e)
 
 Left undone by 348-round-gate-narrower, carried forward when it landed: A parameter is read as what calls in the same module pass it (round 1), but not across modules: a function in a `tests/` helper taking a path reads nothing for its callers in a test file. Rule (e)'s `_starts()` still reads no parameter at all; reading them with `_arguments()` would widen it the same way.
 See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
 Raised 2026-12-12.
+Theme: round-selector
 
 ## [2026-12-12-16] [idea] Round selector treats an unreadable listed folder as the checkout, not scratch
 
 Left undone by 348-round-gate-narrower, carried forward when it landed: code: [correctness] .sdlc/round-tests.py:618: the kept local-variable fix works only when the passed value, and each value it resolves to, is a bare name. A larger expression is handed to the helper's scope with the caller's locals unresolved, so the folder still reads as scratch. With `def _f(d): d.glob("*.md")`, `lists()` returns False for `skills/ship/SKILL.md` in these cases: `skills = ROOT / "skills"; for d in skills.iterdir(): _f(d)`; `base = ROOT / "skills"; d = base / "ship"; _f(d)`; `base = ROOT / "skills"; _f(base / "ship")`; and `r = ROOT; _f(r / "skills" / "ship")`. The same loop with `d.glob` written inline returns True. This drops a test the diff can affect, against R3, although no test in this repo has the shape today. Fix: for every name a passed expression reads (not only when the expression is that name), resolve the caller's `_assigned()` values or passed parameter, recursively and guarded by `seen`, and make them readable where the callee evaluates the expression (adding to the values, so it only widens). Add the loop-over-a-local case and one local-inside-an-expression case to `WIDE_LISTERS`.
 See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
 Raised 2026-12-12.
+Theme: round-selector
 
 ## [2026-12-13-3] [nit] no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
 
@@ -436,12 +446,14 @@ Raised by: 353-tests-ignore-global-git-config (correctness)
 Left undone by 354-evidence-redact-host-patterns, carried forward when it landed: A reply (`build/round-N.md`, a behaviour check) is filed through `_placeholders()` but not `[evidence] redact`, so a citation holding a host's pattern stays in the committed reply; it can be edited by hand, unlike the record. Redacting filed replies too (in `_defused()`'s path, with `forbidden_lines()` naming the host's matches before approve) would close it; see the build's `[default]` decision.
 See .sdlc/work/354-evidence-redact-host-patterns/notes.md in its commit.
 Raised 2026-12-13.
+Theme: evidence
 
 ## [2026-12-13-13] [idea] Update the stale `gate_jobs` share comment in tests/test_modules.py
 
 Left undone by 355-machine-budget, carried forward when it landed: `tests/test_modules.py`'s comment above `SHARED_CHILDREN` still says the check, the build and `claude` take "the share of `gate_jobs`"; it is now a step's share of `[machine] slots`. A comment only: the test it describes is unchanged and passes.
 See .sdlc/work/355-machine-budget/notes.md in its commit.
 Raised 2026-12-13.
+Theme: tests
 
 ## [2026-12-13-15] [bug] Factory README's config block puts `mode` (and the commented `gate_jobs`) under `[light]`, so a copied block's setting is ignored
 
@@ -450,18 +462,21 @@ pre-existing: [context] plugins/factory/README.md:759: `mode = "auto"` sits unde
 
 Severity: low
 Paths: plugins/factory/README.md
+Theme: docs
 
 ## [2026-12-13-16] [idea] A blank line keeps a call whole, so a command that ran reads as never run
 
 Left undone by 356-evidence-comment-ends-at-newline, carried forward when it landed: A blank line in a call (`cd wt\n\npython3 x`) still keeps the whole call as one part, so a citation of `python3 x` reads as never run. Agents often put a blank line between steps. A line holding only whitespace could add no part, as a comment-only line now does.
 See .sdlc/work/356-evidence-comment-ends-at-newline/notes.md in its commit.
 Raised 2026-12-13.
+Theme: evidence
 
 ## [2026-12-13-17] [idea] Count the hand gate's slots and wait cause on the board
 
 Left undone by 359-board-machine-waits, carried forward when it landed: The hand gate (`sdlc.py`'s `_hand_slot()`) still takes slots with no hold and writes no cause into its ticket (D-default in the round's report), so the board's strip leaves its slots out of `used` and shows its wait as `cause unknown`. Giving it a hold and a cause would mean copies of `_take_hold()`/`_note_cause()` in core, pinned to the factory's.
 See .sdlc/work/359-board-machine-waits/notes.md in its commit.
 Raised 2026-12-13.
+Theme: machine
 
 ## [2026-12-13-18] [nit] `_holder(..., seconds=1.0)` leaves under a second for the waiter to get past its grace while the slot is still held.
 
@@ -487,6 +502,7 @@ pre-existing: plugins/factory/scripts/factory.py:5154: `_append_wait()` goes thr
 
 Severity: med
 Paths: plugins/factory/scripts/factory.py
+Theme: machine
 
 ## [2026-12-13-23] [bug] A record append follows a symlink in the change's tree and can write outside it
 
@@ -495,6 +511,7 @@ pre-existing: plugins/factory/scripts/factory.py:5086: `_record_write(..., appen
 
 Severity: low
 Paths: plugins/factory/scripts/factory.py
+Theme: robustness
 
 ## [2026-12-14-1] [bug] reviewer-code can ask for a suite test for a requirement that checks.md already proves
 
@@ -503,6 +520,7 @@ pre-existing: plugins/factory/agents/reviewer-code.md:67: the code reviewer coun
 
 Severity: med
 Paths: plugins/factory/agents/reviewer-code.md
+Theme: factory
 
 ## [2026-12-14-2] [bug] the approver escalates a requirement that checks.md proves as one with no test
 
@@ -511,6 +529,7 @@ pre-existing: plugins/factory/agents/approver.md:55: "a requirement with no test
 
 Severity: low
 Paths: plugins/factory/agents/approver.md
+Theme: factory
 
 ## [2026-12-14-3] [nit] the bullet still opens "each naming the test that would fail without it", which the new sentence a few lines down then contradicts for revert-only requirements.
 
@@ -529,6 +548,7 @@ pre-existing: [context] docs/REFERENCE.md:658: lines 658-659, 680, 696, 706, 710
 
 Severity: low
 Paths: docs/REFERENCE.md
+Theme: docs
 
 ## [2026-12-14-6] [bug] The factory README's risk-signal list leaves out behind and a person's step
 
@@ -537,48 +557,56 @@ pre-existing: [context] plugins/factory/README.md:209: the same risk-signal list
 
 Severity: low
 Paths: plugins/factory/README.md
+Theme: docs
 
 ## [2026-12-14-7] [idea] Turn per-command holds on by default after a green trial
 
 Left undone by 363-agent-command-slots, carried forward when it landed: Once the person's trial run (Verification 1) is green, flip per-command holds on by default in a change of its own: drop `COMMAND_SLOTS_TRIAL` and its fallback, and say so in the docs.
 See .sdlc/work/363-agent-command-slots/notes.md in its commit.
 Raised 2026-12-14.
+Theme: machine
 
 ## [2026-12-14-8] [idea] Test BASH_TOOL_RE against a real captured prefix script
 
 Left undone by 363-agent-command-slots, carried forward when it landed: Save one real script Claude Code hands `CLAUDE_CODE_SHELL_PREFIX` from that run as a test fixture (Verification 2), so `BASH_TOOL_RE` and `_tool()` in `tests/test_machine.py` read the harness's real shape, not the one seen on 2.1.346 in a scratch session.
 See .sdlc/work/363-agent-command-slots/notes.md in its commit.
 Raised 2026-12-14.
+Theme: machine
 
 ## [2026-12-14-9] [idea] A held command's own timeout includes its slot wait
 
 Left undone by 363-agent-command-slots, carried forward when it landed: A Bash call whose own `timeout` the model sets still counts a slot's wait against it. The session's `BASH_*_TIMEOUT_MS` are raised by `COMMAND_WAIT`, but an explicit per-call timeout can't be. Watch the trial for a held command cut short this way.
 See .sdlc/work/363-agent-command-slots/notes.md in its commit.
 Raised 2026-12-14.
+Theme: machine
 
 ## [2026-12-14-10] [idea] Hold a slot for heredoc and stdin-redirect Bash calls
 
 Left undone by 363-agent-command-slots, carried forward when it landed: code: [correctness] plugins/factory/scripts/factory.py:6988: `BASH_TOOL_RE` requires `< /dev/null && pwd -P >|`, but Claude Code 2.1.346 leaves out `< /dev/null` for a command with a heredoc or its own `<` redirect. It sends `eval '…' && pwd -P >| /tmp/claude-xxxx-cwd`. Such a command goes to `_run_unheld()`, so it runs with no slot (the session holds none either) and isn't logged, and the audit then turns per-command holds off for that version. Make the redirect optional (`\beval .* && pwd -P >\| \S+\s*$`). Add `command-run` tests with both captured shapes (heredoc and `< file`) that assert the hold and the log line, since `_tool()` in `tests/test_machine.py` always adds the redirect.
 See .sdlc/work/363-agent-command-slots/notes.md in its commit.
 Raised 2026-12-14.
+Theme: machine
 
 ## [2026-12-14-11] [idea] Read the main checkout's settings for Bash rules
 
 Left undone by 363-agent-command-slots, carried forward when it landed: code: [correctness] plugins/factory/scripts/factory.py:7036: `settings_sources()` reads `.claude/settings.json` and `settings.local.json` under the session's worktree only. The harness changelog says worktrees share the main checkout's project config, and "always allow" rules are saved at the repository root. `settings.local.json` is gitignored, so the worktree has no copy, and a `Bash` allow or deny rule there doesn't trigger D6's decided fallback. Add the main checkout's `.claude/settings.local.json` (and `settings.json`) to the sources, with a test that runs from a linked worktree. I did not confirm the sharing in a live session.
 See .sdlc/work/363-agent-command-slots/notes.md in its commit.
 Raised 2026-12-14.
+Theme: machine
 
 ## [2026-12-14-12] [idea] Test every settings source bash_rules reads
 
 Left undone by 363-agent-command-slots, carried forward when it landed: test: tests/test_machine.py:1780: D6's "every settings source the session reads" is only partly tested: dropping the project's `.claude/settings.json` (where a repo commits its `deny` rules), the user's `settings.local.json` or the managed `managed-settings.json` from `settings_sources()` would fail no test, and neither would losing the `~/.claude` default. The fallback cases cover only the user's `settings.json`, the project's `settings.local.json` and a `managed-settings.d` file. Add a test parametrized over all of those sources that puts a Bash rule in each and asserts `bash_rules()` names it, plus one case with `CLAUDE_CONFIG_DIR` unset and `Path.home` pointed at `tmp_path`.
 See .sdlc/work/363-agent-command-slots/notes.md in its commit.
 Raised 2026-12-14.
+Theme: machine
 
 ## [2026-12-14-13] [idea] Fall back when a settings env sets a shell prefix
 
 Left undone by 363-agent-command-slots, carried forward when it landed: behaviour: plugins/factory/scripts/factory.py:7078: a host that sets `CLAUDE_CODE_SHELL_PREFIX` in a settings file's `env` doesn't get the fallback (D11, R1), because only `os.environ` is checked. The session takes per-command holds, the host's prefix replaces the factory's, the command runs unheld, and the audit turns holds off only afterwards.
 See .sdlc/work/363-agent-command-slots/notes.md in its commit.
 Raised 2026-12-14.
+Theme: machine
 
 ## [2026-12-14-14] [nit] [code] a `permissions.allow`, `deny` or `ask` that isn't a list is misread: a string is iterated by character and not named, and a number raises `TypeError`, though D6 counts rules that can't be known as a rule; name the file for any non-list and add both shapes to `test_a_settings_file_is_read_for_bash_rules`
 
@@ -597,3 +625,4 @@ pre-existing: scripts/sdlc.py:12135: `cmd_context()` takes its default base from
 
 Severity: low
 Paths: scripts/sdlc.py
+Theme: robustness
