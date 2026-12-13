@@ -435,3 +435,12 @@ Paths: tests/test_land.py
 Cost: S
 Value: med
 Raised by: 350-landing-fix-in-own-folder (correctness)
+
+## [2026-12-13-4] [bug] Evidence records commit what a host's content guard forbids
+
+The factory writes each command a session ran, verbatim, into `build/*.evidence.md`, which the change commits. When a builder runs a command holding text a host's own content check forbids in tracked files (a grep for a forbidden pattern in its fixtures, say), the record holds that text, the host's check fails at the landing gate on the record rather than on anything the change built, and the train ejects the change. The record can't be edited to remove it: it is in `RECORD_GLOBS`, vouched by the records ledger, so the landing refuses an edited one. Only credential shapes are redacted today (`SECRET_SHAPES`). It should let a host declare patterns the factory redacts from evidence records before writing and vouching them (for example `[factory] evidence_redact`, a match written as `<redacted>` in commands and output alike), or run the host's content guards over a record before vouching it and mend the reply then, never at the landing.
+
+Severity: med
+Paths: plugins/factory/scripts/evidence.py
+Issue: #351
+Theme: factory
