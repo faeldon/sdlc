@@ -421,13 +421,6 @@ Raised by: 350-landing-fix-in-own-folder (correctness)
 Theme: tests
 Raised 2026-12-13.
 
-## [2026-12-13-8] [idea] Show on the board when and why a change waits for the machine
-
-Show on the board when and why a change is waiting for the machine, and keep it for the retrospective. While several changes build at once I want to watch contention as it happens: each card says when its next step is waiting for machine slots (its place in the queue, since when, and why: slots full or memory pressure), the board's band shows the budget in use (slots taken by kind of step, and the load and memory reading the wait decided on), and a parked wait on a host resource stays shown apart. Each wait is recorded with its cause and length, so close's ready_wait split and the retrospective can count time lost to the machine per change and per kind of step, and show whether the pool is too small or too large. Read-only, as the board always is.
-After: 2026-12-13-7
-Theme: board
-Raised 2026-12-13.
-
 ## [2026-12-13-9] [nit] git's default global ignore and attributes files (`$XDG_CONFIG_HOME/git/ignore` and `attributes`, else `~/.config/git/…`) are still read, because an empty `GIT_CONFIG_GLOBAL` doesn't turn them off.
 
 Raised by the code review of 353-tests-ignore-global-git-config, round 1: tests/conftest.py:28: git's default global ignore and attributes files (`$XDG_CONFIG_HOME/git/ignore` and `attributes`, else `~/.config/git/…`) are still read, because an empty `GIT_CONFIG_GLOBAL` doesn't turn them off. A person's global ignore could still change a test's `git status` or `git add`, and the intent's open question names "a global ignore". Fix by setting `core.excludesFile` and `core.attributesFile` to empty files in the config the fixture writes. This rests on git's documented defaults; I didn't run it.
@@ -469,3 +462,19 @@ Paths: plugins/factory/README.md
 Left undone by 356-evidence-comment-ends-at-newline, carried forward when it landed: A blank line in a call (`cd wt\n\npython3 x`) still keeps the whole call as one part, so a citation of `python3 x` reads as never run. Agents often put a blank line between steps. A line holding only whitespace could add no part, as a comment-only line now does.
 See .sdlc/work/356-evidence-comment-ends-at-newline/notes.md in its commit.
 Raised 2026-12-13.
+
+## [2026-12-13-17] [idea] Count the hand gate's slots and wait cause on the board
+
+Left undone by 359-board-machine-waits, carried forward when it landed: The hand gate (`sdlc.py`'s `_hand_slot()`) still takes slots with no hold and writes no cause into its ticket (D-default in the round's report), so the board's strip leaves its slots out of `used` and shows its wait as `cause unknown`. Giving it a hold and a cause would mean copies of `_take_hold()`/`_note_cause()` in core, pinned to the factory's.
+See .sdlc/work/359-board-machine-waits/notes.md in its commit.
+Raised 2026-12-13.
+
+## [2026-12-13-18] [nit] `_holder(..., seconds=1.0)` leaves under a second for the waiter to get past its grace while the slot is still held.
+
+Raised by the code review of 359-board-machine-waits, round 2: tests/test_gate_queue.py:816: `_holder(..., seconds=1.0)` leaves under a second for the waiter to get past its grace while the slot is still held. On a loaded machine it could miss the `slots` wait and fail `noted == [...]`. Release the holder once the ticket reads `slots` instead of on a timer
+
+Theme: tests
+Paths: tests/test_gate_queue.py
+Cost: S
+Value: med
+Raised by: 359-board-machine-waits (correctness)
