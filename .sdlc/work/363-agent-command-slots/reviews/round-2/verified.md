@@ -1,0 +1,13 @@
+- KEPT: code: C1: plugins/factory/scripts/factory.py:6988: `BASH_TOOL_RE` requires `< /dev/null`, which Claude Code leaves off heredoc and `< file` calls, so they run without a slot, aren't logged and end per-command holds. Make the redirect optional and test both shapes.
+- KEPT: code: C2: plugins/factory/scripts/factory.py:7036: `settings_sources()` misses the main checkout's `.claude/settings.local.json` (and `settings.json`) when the session runs in a linked worktree, so a Bash rule there doesn't trigger D6's fallback. Add them, with a test from a linked worktree.
+- KEPT: test: C3: tests/test_machine.py:1780: no test would fail if the project's `settings.json`, the user's `settings.local.json`, `managed-settings.json` or the `~/.claude` default were dropped from the sources D6 reads. Add a case for each.
+- KEPT: behaviour: C4: plugins/factory/scripts/factory.py:6988: heredoc and stdin-redirect Bash calls run with no slot and switch per-command holds off, against R5 and Verification 1. This is the same defect as C1, so one fix covers both.
+- KEPT: behaviour: C5: plugins/factory/scripts/factory.py:7078: a `CLAUDE_CODE_SHELL_PREFIX` set in a settings file's `env` doesn't trigger the D11 fallback, because only `os.environ` is checked.
+
+## Notes
+
+- **C1 and C4, confirmed on my own shell:** this is Claude Code 2.1.346. A plain command was wrapped as `eval '…' < /dev/null && pwd -P >| …`. A heredoc command was wrapped as `eval '…' && pwd -P >| …`, which the regex at line 6988 can't match. I didn't run the `< file` shape; both reviewers report it.
+- **C2, not confirmed in a live session:** I relied on the harness changelog. It says project configs are shared across worktrees of a repository, and that "always allow" rules are saved at the repository root so they persist across worktrees. The code reads only `root / ".claude"`. A session in a linked worktree with a `deny` rule only in the main checkout's `settings.local.json` would settle it. The fix only adds a case where the session falls back, so it is safe either way.
+- **C3:** the only Bash-rule cases in `tests/test_machine.py` use the user's `settings.json`, the project's `settings.local.json` and a `managed-settings.d` file. The `slots_on` cases set `CLAUDE_CONFIG_DIR`.
+- **C5:** I confirmed from the code that only `os.environ` is checked. That a settings `env` prefix replaces the factory's comes from the behaviour reviewer's run, which I didn't repeat.
+- **What I ran:** read-only `git`, `grep`, `sed` and `ps` commands, and `claude --version`. I ran no tests and not the gate. `build/round-2.gate.md` records PASS with `Scope: round`, and its saved tail shows no test count.

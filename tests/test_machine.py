@@ -7,8 +7,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
+import threading
 import tomllib
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
@@ -1464,3 +1466,748 @@ def test_a_landing_build_is_its_own_step(tmp_path, capfd, monkeypatch) -> None:
 def test_resolve_records_hold_machine_use() -> None:
     """360 R8: a use row written mid-rebase is staged by `resolve --continue`."""
     assert factory.MACHINE_USE in factory.RESOLVE_RECORDS
+
+
+# ---------------------------------------------------------------- 363: an agent's commands take
+# its weight, not its session. A session `factory.py agent` starts is given
+# `CLAUDE_CODE_SHELL_PREFIX`, naming a wrapper of its own that hands each script Claude Code runs
+# to `command-run`, which holds one agent slot for a Bash call's life; where that can't be relied
+# on, the session holds its weight for its whole life, as before.
+
+STREAM = ROOT / "tests" / "fixtures" / "stream-bash-calls.jsonl"
+
+
+def _pool(tmp_path: Path, monkeypatch, slots: int = 4, mode: str | None = None) -> Path:
+    """A change on a host whose base branch sets `[machine] slots` (and `mode`, when given), with
+    a `runs/` folder."""
+    root = _change(tmp_path)
+    top = f'mode = "{mode}"\n\n' if mode else ""
+    _on_main(root, f"{top}[machine]\nslots = {slots}\n")
+    (root / ".sdlc" / "work" / NAME / "runs").mkdir()
+    monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
+    return root
+
+
+def _hold_slots(stack: ExitStack, root: Path, ks) -> list[int]:
+    """Lock slots `ks` from this process, as steps elsewhere would; their descriptors."""
+    fds = []
+    for k in ks:
+        fd = os.open(_common(root) / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT)
+        stack.callback(os.close, fd)
+        assert factory._try_lock(fd)
+        fds.append(fd)
+    return fds
+
+
+def _tool(command: str, cwd_file: str = "/dev/null") -> str:
+    """`command` as Claude Code's Bash tool hands it to the shell prefix: `eval`'d, the shell's
+    directory written after it."""
+    return f"eval {shlex.quote(command)} < /dev/null && pwd -P >| {cwd_file}"
+
+
+def _command_run(root: Path, command: str, record: bool = True, log: Path | None = None) -> int:
+    folder = root / ".sdlc" / "work" / NAME
+    return factory.cmd_command_run(
+        root, NAME, "normal", folder if record else None, _tool(command), log
+    )
+
+
+# ---------------------------------------------------------------- R5: command-run holds a slot
+
+
+def test_a_command_holds_its_slot_while_it_runs(tmp_path, monkeypatch) -> None:
+    """R5: while a Bash call's script runs, a hold for the change with step `command`, kind
+    `agent`, weight 1 is in the pool, and the call is noted in the session's log; once it ends,
+    no hold."""
+    root = _pool(tmp_path, monkeypatch)
+    seen, log = tmp_path / "seen.json", tmp_path / "log.txt"
+    glob = shlex.quote(str(_common(root))) + "/" + factory.HOLD_GLOB
+    assert _command_run(root, f"cat {glob} > {shlex.quote(str(seen))}", log=log) == 0
+    held = json.loads(seen.read_text(encoding="utf-8"))
+    assert (held["change"], held["kind"], held["step"], held["weight"]) == (
+        NAME, "agent", "command", 1
+    ), held  # fmt: skip
+    assert _holds(root) == [] and len(log.read_text(encoding="utf-8").splitlines()) == 1
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_a_command_run_passes_its_exit_through(tmp_path, monkeypatch, code) -> None:
+    """R5: `command-run` exits with the command's own exit code."""
+    root = _pool(tmp_path, monkeypatch)
+    assert _command_run(root, f"exit {code}") == code
+
+
+def test_a_signalled_command_exits_128_and_the_signal(tmp_path, monkeypatch) -> None:
+    """R5: a command killed by a signal exits `128 + n`, as a shell reports it."""
+    root = _pool(tmp_path, monkeypatch)
+    assert _command_run(root, "kill -TERM $$") == 128 + 15
+
+
+def test_a_command_is_told_its_share(tmp_path, monkeypatch) -> None:
+    """R5: the command's `SDLC_CPUS` is an agent's share, over any value set, and
+    `SDLC_MACHINE_HELD` its weight, so a `check` it runs counts it."""
+    root = _pool(tmp_path, monkeypatch, 6)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 18)
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    out = tmp_path / "env.txt"
+    told = f'printf "%s %s" "$SDLC_CPUS" "$SDLC_MACHINE_HELD" > {shlex.quote(str(out))}'
+    assert _command_run(root, told) == 0
+    assert out.read_text(encoding="utf-8") == "3 1"
+
+
+def test_a_command_runs_where_it_is_started(tmp_path, monkeypatch) -> None:
+    """R5: the script runs in `command-run`'s own working directory, the one Claude Code's shell
+    is in, not the change's root."""
+    root = _pool(tmp_path, monkeypatch)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert _command_run(root, "pwd > where.txt") == 0
+    assert (elsewhere / "where.txt").read_text(encoding="utf-8").strip() == str(elsewhere.resolve())
+
+
+def test_a_commands_use_is_recorded_as_a_command(tmp_path, monkeypatch) -> None:
+    """R5: a command with a change folder adds its use row, step `command`, kind `agent`."""
+    root = _pool(tmp_path, monkeypatch)
+    assert _command_run(root, "true") == 0
+    use = root / ".sdlc" / "work" / NAME / factory.MACHINE_USE
+    rows = [json.loads(line) for line in use.read_text(encoding="utf-8").splitlines()]
+    assert [(r["step"], r["kind"], r["weight"]) for r in rows] == [("command", "agent", 1)]
+
+
+SHELLS = [
+    ({"CLAUDE_CODE_SHELL": "/bin/zsh", "SHELL": "/bin/bash"}, "/bin/zsh"),
+    ({"SHELL": "/usr/local/bin/zsh"}, "/usr/local/bin/zsh"),
+    ({"SHELL": "/bin/bash"}, "/bin/bash"),
+    ({"SHELL": "/usr/bin/fish"}, "bash"),
+    ({"CLAUDE_CODE_SHELL": "/bin/tcsh", "SHELL": "/bin/sh"}, "bash"),
+    ({}, "bash"),
+]
+
+
+@pytest.mark.parametrize(("env", "shell"), SHELLS)
+def test_a_script_runs_in_the_bash_tools_shell(monkeypatch, env, shell) -> None:
+    """R5: the script runs in the shell the Bash tool would use: `CLAUDE_CODE_SHELL`, else
+    `SHELL`, each only when it is bash or zsh, else bash."""
+    for name in ("CLAUDE_CODE_SHELL", "SHELL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert factory._agent_shell("x") == [shell, "-c", "x"]
+
+
+def test_a_fish_users_command_still_runs_in_bash(tmp_path, monkeypatch) -> None:
+    """R5: with `SHELL` a fish, a command written for bash, with its `exit:` line, runs in bash."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.delenv("CLAUDE_CODE_SHELL", raising=False)
+    monkeypatch.setenv("SHELL", "/usr/bin/fish")
+    out = tmp_path / "out.txt"
+    command = f'test -n "$BASH_VERSION"; echo "exit: $?" > {shlex.quote(str(out))}'
+    assert _command_run(root, command) == 0
+    assert out.read_text(encoding="utf-8") == "exit: 0\n"
+
+
+def test_a_script_that_is_no_bash_call_runs_unheld(tmp_path, monkeypatch) -> None:
+    """R5: a script the prefix hands over that isn't the Bash tool's (a host's hook, an MCP
+    server) runs as it would, holding nothing and noting nothing, its exit passed through."""
+    root = _pool(tmp_path, monkeypatch)
+    folder = root / ".sdlc" / "work" / NAME
+    seen, log = tmp_path / "seen.txt", tmp_path / "log.txt"
+    hook = f"ls {shlex.quote(str(_common(root)))} > {shlex.quote(str(seen))}; exit 4"
+    assert factory.cmd_command_run(root, NAME, "normal", folder, hook, log) == 4
+    assert "sdlc-factory-gate-hold-" not in seen.read_text(encoding="utf-8")
+    assert not log.exists()
+    assert not (folder / factory.MACHINE_USE).exists()
+
+
+# ---------------------------------------------------------------- R6, R7: its output, its wait
+
+
+def test_a_held_command_prints_what_the_bare_command_prints(tmp_path, capfd, monkeypatch) -> None:
+    """R6: a command that waited for its slot prints exactly what it prints run bare: nothing of
+    the wait on stdout or stderr."""
+    root = _pool(tmp_path, monkeypatch)
+    command = "echo out; echo err >&2; printf 'no newline'"
+    subprocess.run(["bash", "-c", _tool(command)], check=True)
+    bare = capfd.readouterr()
+    with ExitStack() as stack:
+        # A pool of 4: the gate weighs 3, the agents' room is slots 2 and 3; both held, then let
+        # go while the command waits.
+        fds = _hold_slots(stack, root, [2, 3])
+        timer = threading.Timer(0.6, lambda: [factory._unlock(fd) for fd in fds])
+        timer.start()
+        stack.callback(timer.cancel)
+        assert _command_run(root, command) == 0
+    held = capfd.readouterr()
+    assert (held.out, held.err) == (bare.out, bare.err)
+    rows = (root / ".sdlc" / "work" / NAME / factory.MACHINE_WAITS).read_text(encoding="utf-8")
+    assert json.loads(rows.splitlines()[-1])["step"] == "command", "it waited"
+
+
+def test_a_command_past_its_wait_never_runs(tmp_path, capfd, monkeypatch) -> None:
+    """R7: with the agents' room full past `COMMAND_WAIT`, the command never runs: `command-run`
+    exits `COMMAND_BUSY_EXIT` with one line on stderr naming the machine's slots; the call is
+    still noted, since it went through the prefix."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "COMMAND_WAIT", 0.3)
+    made, log = tmp_path / "made", tmp_path / "log.txt"
+    with ExitStack() as stack:
+        _hold_slots(stack, root, [2, 3])
+        code = _command_run(root, f"touch {shlex.quote(str(made))}", log=log)
+    assert code == factory.COMMAND_BUSY_EXIT and not made.exists()
+    err = capfd.readouterr().err.strip().splitlines()
+    assert len(err) == 1 and "the machine's slots" in err[0], err
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_a_command_past_a_memory_wait_says_memory(tmp_path, capfd, monkeypatch) -> None:
+    """R7: a command whose slot was free but the machine short of memory names the memory."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "COMMAND_WAIT", 0.3)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(factory, "_short_of_memory", lambda: True)
+    assert _command_run(root, "true") == factory.COMMAND_BUSY_EXIT
+    err = capfd.readouterr().err.strip().splitlines()
+    assert len(err) == 1 and "memory" in err[0], err
+
+
+def test_a_command_with_no_pool_runs_unlimited(tmp_path, monkeypatch) -> None:
+    """R5: outside a git repo there is no pool, and the command runs as it would bare."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "_slot_dir", lambda root: None)
+    assert _command_run(root, "exit 4") == 4
+
+
+# ---------------------------------------------------------------- R9: a check inside a command
+
+
+def test_a_check_inside_a_held_command_counts_its_hold(tmp_path, capfd, monkeypatch) -> None:
+    """R9: a `factory.py check` run as a held command waits only for the gate's weight less the
+    command's 1, with the strict plan: with the agents' room full (the command's own slot and
+    another agent's), it starts at once."""
+    root = _pool(tmp_path, monkeypatch)
+    _gate_config(root, "echo checked")
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    real = factory.subprocess.run
+    ran = []
+
+    def run(argv, *a, **k):
+        if list(argv[:2]) != list(factory._agent_shell("x")[:2]) or "CHECK" not in argv[-1]:
+            return real(argv, *a, **k)
+        # The agent's command, `factory.py check 008`, run here with the env it was given.
+        env = k["env"]
+        with pytest.MonkeyPatch.context() as m:
+            m.setenv(factory.MACHINE_HELD, env[factory.MACHINE_HELD])
+            ran.append(factory.cmd_check(root, "008"))
+        return subprocess.CompletedProcess(argv, ran[-1])
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    machine = factory.machine_of(4)
+    with factory.machine_slots(root, machine, "001-agent", "agent"):
+        assert _command_run(root, "CHECK") == 0
+    assert ran == [0] and "checked" in capfd.readouterr().out
+
+
+# ---------------------------------------------------------------- R1, R2, R3: the switch
+
+NEW = factory.COMMAND_SLOTS_FROM
+
+
+@pytest.fixture
+def slots_on(tmp_path, monkeypatch):
+    """Per-command holds as the person's trial gets them: the trial switch on, no prefix of the
+    host's, no settings file with a Bash rule (a user's of its own, no managed one), and a
+    supported `claude`'s version a stand-in, so no test runs `claude --version`."""
+    monkeypatch.setenv(factory.COMMAND_SLOTS_TRIAL, "1")
+    monkeypatch.delenv(factory.SHELL_PREFIX_ENV, raising=False)
+    user = tmp_path / "claude-config"
+    user.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(user))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    monkeypatch.setattr(factory, "MANAGED_SETTINGS", {"darwin": managed, "linux": managed})
+    monkeypatch.setattr(factory, "_claude_version", lambda: NEW)
+    monkeypatch.setattr(factory, "_windows", lambda: False)
+    return {"user": user, "managed": managed}
+
+
+def _seen_in_session(root: Path, monkeypatch) -> list[dict]:
+    """Stand in for `_claude()`, noting what the session would see: its hold, and the holds."""
+    seen: list[dict] = []
+
+    def session(argv, cwd):
+        seen.append(
+            {
+                "weight": factory.AGENT_HOLD["weight"],
+                "commands": factory.AGENT_HOLD.get("commands"),
+                "holds": _holds(root),
+            }
+        )
+        return 0, [BUILT], None, None  # fmt: skip
+
+    monkeypatch.setattr(factory, "_claude", session)
+    return seen
+
+
+def _settings(path: Path, permissions: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"permissions": permissions}), encoding="utf-8")
+
+
+FALLBACKS = [
+    "no trial", "no pool", "windows", "a host's prefix", "mode acceptEdits", "a user's Bash rule",
+    "a project's Bash rule", "a managed Bash rule", "no version", "an old version", "turned off",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("why", FALLBACKS)
+def test_command_slots_fall_back_to_the_whole_session_hold(
+    tmp_path, capsys, monkeypatch, slots_on, why
+) -> None:
+    """R1, D6, D7: without the person's trial switch; with no pool, on Windows, or with a
+    `CLAUDE_CODE_SHELL_PREFIX` of the host's; with a `mode` neither `bypassPermissions` nor
+    `auto`, or a Bash rule in any settings file the session reads; with a `claude` whose version
+    won't read or is older than `COMMAND_SLOTS_FROM`, or one `COMMAND_SLOTS_OFF` names: the
+    session holds its weight for its whole life, as before."""
+    root = _pool(tmp_path, monkeypatch, mode="acceptEdits" if why.startswith("mode") else None)
+    if why == "no trial":
+        monkeypatch.delenv(factory.COMMAND_SLOTS_TRIAL)
+    elif why == "no pool":
+        monkeypatch.setattr(factory, "_slot_dir", lambda root: None)
+    elif why == "windows":
+        monkeypatch.setattr(factory, "_windows", lambda: True)
+    elif why == "a host's prefix":
+        monkeypatch.setenv(factory.SHELL_PREFIX_ENV, "/usr/local/bin/audit-log")
+    elif why == "a user's Bash rule":
+        _settings(slots_on["user"] / "settings.json", {"allow": ["Bash(ls:*)"]})
+    elif why == "a project's Bash rule":
+        _settings(root / ".claude" / "settings.local.json", {"deny": ["Bash(git push:*)"]})
+    elif why == "a managed Bash rule":
+        _settings(slots_on["managed"] / "managed-settings.d" / "10-x.json", {"ask": ["Bash"]})
+    elif why == "no version":
+        monkeypatch.setattr(factory, "_claude_version", lambda: None)
+    elif why == "an old version":
+        monkeypatch.setattr(factory, "_claude_version", lambda: (*NEW[:-1], NEW[-1] - 1))
+    elif why == "turned off":
+        off = {"version": factory._version_text(NEW), "missed": 1, "at": "2026-12-13T00:00:00Z"}
+        (_common(root) / factory.COMMAND_SLOTS_OFF).write_text(json.dumps(off), encoding="utf-8")
+    seen = _seen_in_session(root, monkeypatch)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    [s] = seen
+    assert s["weight"] == factory.step_weight("agent", 4, 1) and s["commands"] is None
+    if why != "no pool":
+        assert [(h["change"], h["step"], h["weight"]) for h in s["holds"]] == [(NAME, "agent", 1)]
+
+
+@pytest.mark.parametrize("mode", ["auto", "bypassPermissions"])
+def test_command_slots_are_on_at_their_version_and_modes(
+    tmp_path, capsys, monkeypatch, slots_on, mode
+) -> None:
+    """R1, D6: at exactly `COMMAND_SLOTS_FROM`, in either mode that can't bypass or newly refuse a
+    rule, with settings holding rules for other tools alone, per-command holds are on."""
+    root = _pool(tmp_path, monkeypatch, mode=mode)
+    _settings(slots_on["user"] / "settings.json", {"allow": ["Read(*)", "WebFetch"]})
+    seen = _seen_in_session(root, monkeypatch)
+    _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert seen[0]["commands"] is not None and seen[0]["weight"] == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [('{"permissions": {"allow": ["Bash(npm test)"]}}', True),
+     ('{"permissions": {"deny": [" Bash "]}}', True),
+     ('{"permissions": {"allow": ["Read", "Bashful(x)"]}}', False),
+     ('{"permissions": {"allow": [7]}}', True), ('{"permissions": []}', True),
+     ('{"model": "x"}', False), ("[]", True), ("{not json", True)],
+)  # fmt: skip
+def test_a_settings_file_is_read_for_bash_rules(tmp_path, slots_on, text, named) -> None:
+    """D6: a settings file holding a Bash rule in `allow`, `deny` or `ask` is named; one whose
+    rules can't be known (not a JSON object, rules of another shape) is named too."""
+    _settings(slots_on["user"] / "settings.json", {})
+    (slots_on["user"] / "settings.json").write_text(text, encoding="utf-8")
+    assert bool(factory.bash_rules(tmp_path)) is named
+
+
+def test_a_marker_for_another_version_leaves_command_slots_on(
+    tmp_path, capsys, monkeypatch, slots_on
+) -> None:
+    """R1: `COMMAND_SLOTS_OFF` naming another `claude` version turns nothing off."""
+    root = _pool(tmp_path, monkeypatch)
+    off = {"version": "2.1.330", "missed": 2, "at": "2026-12-13T00:00:00Z"}
+    (_common(root) / factory.COMMAND_SLOTS_OFF).write_text(json.dumps(off), encoding="utf-8")
+    seen = _seen_in_session(root, monkeypatch)
+    _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert seen[0]["commands"] is not None and seen[0]["weight"] == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "version"),
+    [("2.1.346 (Claude Code)\n", (2, 1, 346)), ("10.0\n", (10, 0)), ("", None),
+     ("Claude Code\n", None), ("v2.1\n", None)],
+)  # fmt: skip
+def test_the_claude_version_is_read_as_dotted_numbers(monkeypatch, text, version) -> None:
+    """R1: `claude --version`'s first dotted number, None for anything else or a failed run."""
+
+    def ran(argv, **k):
+        return subprocess.CompletedProcess(argv, 0, text, "")
+
+    monkeypatch.setattr(factory.subprocess, "run", ran)
+    assert factory._claude_version() == version
+
+    def fails(argv, **k):
+        raise OSError("no claude")
+
+    monkeypatch.setattr(factory.subprocess, "run", fails)
+    assert factory._claude_version() is None
+
+
+def test_a_session_with_command_slots_waits_for_nothing(
+    tmp_path, capsys, monkeypatch, slots_on
+) -> None:
+    """R2: with per-command holds on and every slot held, the session starts at once, holding
+    nothing: no hold file while it runs, and no wait or problem."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    seen = _seen_in_session(root, monkeypatch)
+    with ExitStack() as stack:
+        _hold_slots(stack, root, range(4))
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and "problem" not in out, out
+    [s] = seen
+    assert s["weight"] == 0 and s["holds"] == [] and s["commands"]["change"] == NAME
+    assert not (root / ".sdlc" / "work" / NAME / factory.MACHINE_WAITS).exists()
+
+
+def _real_session(monkeypatch, stdout: str = "", during=None) -> list[dict]:
+    """Stand in for the `claude` the real `_claude()` runs: each call's argv and env noted, and
+    `during(env)` run while it runs."""
+    calls: list[dict] = []
+    real = factory.subprocess.run
+
+    def run(argv, *a, **k):
+        if argv[0] != "claude":
+            return real(argv, *a, **k)
+        calls.append({"argv": list(argv), "env": k.get("env")})
+        if during:
+            calls[-1]["during"] = during(k.get("env"))
+        return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    return calls
+
+
+@pytest.mark.parametrize("level", ["normal", "land"])
+def test_a_session_is_given_its_command_wrapper_as_its_shell_prefix(
+    tmp_path, monkeypatch, slots_on, level
+) -> None:
+    """R3, D7: the session's argv is left as it was; its env names a wrapper of its own in the git
+    common dir as `CLAUDE_CODE_SHELL_PREFIX`, an executable that runs this very script's
+    `command-run` for the change, its level, its folder and a log of its own; the session holds
+    nothing, so its env has no `SDLC_MACHINE_HELD`. Wrapper and log are gone once it ends."""
+    root = _pool(tmp_path, monkeypatch)
+    folder = root / ".sdlc" / "work" / NAME
+
+    def during(env):
+        prefix = Path(env[factory.SHELL_PREFIX_ENV])
+        return prefix, prefix.read_text(encoding="utf-8"), os.access(prefix, os.X_OK)
+
+    calls = _real_session(monkeypatch, during=during)
+    machine = factory.load_config(root)[0]["machine"]
+    argv = ["claude", "-p", "x", "--session-id", "s-9"]
+    with factory.agent_hold(root, machine, NAME, "agent", level, record=folder):
+        factory._claude(list(argv), root)
+    [call] = calls
+    assert call["argv"] == argv and factory.MACHINE_HELD not in call["env"]
+    prefix, text, executable = call["during"]
+    assert prefix.parent == _common(root) and executable
+    assert factory.COMMAND_PREFIX_RE.match(prefix.name)
+    first, line = text.splitlines()
+    assert first == "#!/bin/sh"
+    words = shlex.split(line)
+    assert words[0] == "exec" and words[-2:] == ["--", "$@"]
+    assert words[3:7] == ["--quiet", "--script", str(factory.FACTORY_SCRIPT), "command-run"]
+    named = dict(zip(words[7:-2:2], words[8:-2:2], strict=True))
+    assert named["--root"] == str(root) and named["--change"] == NAME
+    assert named["--level"] == level and named["--record"] == str(folder)
+    assert Path(named["--log"]).parent == _common(root)
+    assert not prefix.exists() and not Path(named["--log"]).exists()
+
+
+def test_a_sessions_wrapper_runs_a_bash_call_through_the_real_script(
+    tmp_path, monkeypatch, slots_on
+) -> None:
+    """R3, R5: the wrapper a session is given, run as Claude Code runs a prefix (one path, the
+    Bash tool's script its one argument), runs the real `factory.py command-run`: the command's
+    output and exit come through, it held its slot while it ran, and its log has the call."""
+    root = _pool(tmp_path, monkeypatch)
+    glob = shlex.quote(str(_common(root))) + "/" + factory.HOLD_GLOB
+    script = _tool(f"cat {glob}; echo done; exit 5")
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+
+    def during(session_env):
+        prefix = Path(session_env[factory.SHELL_PREFIX_ENV])
+        done = subprocess.run(
+            ["bash", "-c", f"{shlex.quote(str(prefix))} {shlex.quote(script)}"],
+            cwd=root, capture_output=True, encoding="utf-8", timeout=120, env=env,
+        )  # fmt: skip
+        logs = list(_common(root).glob("sdlc-factory-command-log-*"))
+        return done, [p.read_text(encoding="utf-8") for p in logs]
+
+    calls = _real_session(monkeypatch, during=during)
+    with factory.agent_hold(root, factory.load_config(root)[0]["machine"], NAME):
+        factory._claude(["claude", "-p", "x"], root)
+    done, logs = calls[0]["during"]
+    assert done.returncode == 5, done.stderr
+    hold, _, rest = done.stdout.partition("}")
+    assert json.loads(hold + "}")["step"] == "command" and rest.strip() == "done"
+    assert [len(t.splitlines()) for t in logs] == [1]
+
+
+def test_a_fallback_session_has_no_prefix(tmp_path, monkeypatch) -> None:
+    """R3: under the fallback (here, no trial) the env names no prefix, and the session is told
+    the weight it holds."""
+    root = _pool(tmp_path, monkeypatch)
+    calls = _real_session(monkeypatch)
+    machine = factory.load_config(root)[0]["machine"]
+    with factory.agent_hold(root, machine, NAME):
+        factory._claude(["claude", "-p", "x", "--session-id", "s-9"], root)
+    [call] = calls
+    assert factory.SHELL_PREFIX_ENV not in call["env"]
+    assert call["env"][factory.MACHINE_HELD] == "1"
+
+
+@pytest.mark.parametrize(
+    ("host", "told"),
+    [({}, ("420000", "900000")),
+     ({"BASH_DEFAULT_TIMEOUT_MS": "60000", "BASH_MAX_TIMEOUT_MS": "3600000"},
+      ("360000", "3900000")),
+     ({"BASH_DEFAULT_TIMEOUT_MS": "x"}, ("420000", "900000"))],
+)  # fmt: skip
+def test_a_sessions_bash_timeouts_make_room_for_the_wait(
+    tmp_path, monkeypatch, slots_on, host, told
+) -> None:
+    """R7: a per-command session's Bash timeouts are the host's own (or the tool's defaults) plus
+    `COMMAND_WAIT`, so a command that waits for its slot never has less time to run than it had."""
+    root = _pool(tmp_path, monkeypatch)
+    for name, value in host.items():
+        monkeypatch.setenv(name, value)
+    calls = _real_session(monkeypatch)
+    with factory.agent_hold(root, factory.load_config(root)[0]["machine"], NAME):
+        factory._claude(["claude", "-p", "x"], root)
+    env = calls[0]["env"]
+    assert (env["BASH_DEFAULT_TIMEOUT_MS"], env["BASH_MAX_TIMEOUT_MS"]) == told
+
+
+def test_only_a_sessions_own_prefix_is_kept_from_what_it_runs(monkeypatch, tmp_path) -> None:
+    """R3: `child_env()` takes a session's own wrapper out of every child's environment, so a
+    command's own `claude` isn't charged to the session; a host's own prefix stays."""
+    own = tmp_path / factory.COMMAND_PREFIX.format("ab12")
+    monkeypatch.setenv(factory.SHELL_PREFIX_ENV, str(own))
+    assert factory.SHELL_PREFIX_ENV not in factory.child_env()
+    monkeypatch.setenv(factory.SHELL_PREFIX_ENV, "/usr/local/bin/audit-log")
+    assert factory.child_env()[factory.SHELL_PREFIX_ENV] == "/usr/local/bin/audit-log"
+
+
+# ---------------------------------------------------------------- R8: a gate and a session
+
+
+def test_a_gate_never_waits_behind_a_thinking_session(
+    tmp_path, capsys, monkeypatch, slots_on
+) -> None:
+    """R8: a pool of 4, the gate weighing 3 and the agents' room slots 2 and 3, slot 3 held by
+    another agent. A gate started while a per-command session thinks takes its slots at once,
+    where under the whole-session hold it would wait behind the session's slot 2."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    machine = factory.machine_of(4)
+    gates = []
+
+    def session(argv, cwd):
+        try:
+            with factory.machine_slots(root, machine, "009-other", "gate") as (_, waited):
+                gates.append(waited)
+        except factory.SlotWaitExpired:
+            gates.append("waited past its wait")
+        return 0, [BUILT], None, None
+
+    monkeypatch.setattr(factory, "_claude", session)
+    with ExitStack() as stack:
+        _hold_slots(stack, root, [3])
+        _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+        assert gates == [0.0]
+        monkeypatch.delenv(factory.COMMAND_SLOTS_TRIAL)
+        with factory.agent_hold(root, machine, NAME):
+            session(["claude"], root)
+        assert gates == [0.0, "waited past its wait"], "the fallback's session held slot 2"
+
+
+# ---------------------------------------------------------------- R10: a UI reviewer's shots
+
+
+def _ui_change(tmp_path: Path, monkeypatch) -> Path:
+    root = _change(tmp_path)
+    _on_main(root, f"[machine]\nslots = 4\n\n{UI}")
+    monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
+    _touch(root, "web/page.html")
+    _build_report(root, 1)
+    return root
+
+
+def test_a_ui_reviews_hold_covers_only_its_screenshots(
+    tmp_path, capsys, monkeypatch, slots_on
+) -> None:
+    """R10: with per-command holds, a UI reviewer holds 2 slots, step `shots`, around its
+    screenshots alone, and none once `claude` starts."""
+    root = _ui_change(tmp_path, monkeypatch)
+    shot, ran = [], []
+
+    def shots(root_, folder, label, ui, role):
+        shot.append([(h["step"], h["weight"]) for h in _holds(root)])
+        return [], {"problem": None}
+
+    def session(argv, cwd):
+        ran.append((factory.AGENT_HOLD["weight"], _holds(root)))
+        return 0, ["VERDICT: PASS\n"], None, None
+
+    monkeypatch.setattr(factory, "shots", shots)
+    monkeypatch.setattr(factory, "_claude", session)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "ui", None)
+    assert code == 0, out
+    assert shot == [[("shots", 2)]] and ran == [(0, [])]
+
+
+def test_a_ui_reviews_screenshots_wait_for_their_two_slots(
+    tmp_path, capsys, monkeypatch, slots_on
+) -> None:
+    """R10: with one slot of the agents' room held, the screenshots' 2 slots never come free:
+    past the wait, the review reports the machine's slots and shoots nothing."""
+    root = _ui_change(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    shot = []
+    monkeypatch.setattr(factory, "shots", lambda *a: shot.append(1) or ([], {"problem": None}))
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["VERDICT: PASS\n"], None, None))
+    with factory.machine_slots(root, factory.machine_of(4), "001-agent", "agent"):
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "ui", None)
+    assert code == 1 and "the machine's slots" in out["problem"] and not shot, out
+
+
+# ---------------------------------------------------------------- R11: the audit
+
+
+def _event(kind: str, block: dict, parent: str | None = None) -> str:
+    role = "assistant" if kind == "assistant" else "user"
+    return json.dumps({"type": kind, "parent_tool_use_id": parent,
+                       "message": {"role": role, "content": [block]}})  # fmt: skip
+
+
+def _call(ident: str, name: str = "Bash", parent: str | None = None) -> str:
+    use = {"type": "tool_use", "id": ident, "name": name, "input": {"command": "x"}}
+    return _event("assistant", use, parent)
+
+
+def _result(ident: str, text: str, error: bool, parent: str | None = None) -> str:
+    block = {"type": "tool_result", "tool_use_id": ident, "content": text, "is_error": error}
+    return _event("user", block, parent)
+
+
+def test_the_audit_counts_the_shell_calls_that_ran() -> None:
+    """R11: a call with no error, or an error reporting an exit, ran; one refused before it ran,
+    with no result, or of another tool, didn't; a sub-agent's counts. No stream is None."""
+    stream = "\n".join([
+        _call("a"), _result("a", "ok", False),
+        _call("b"), _result("b", "Exit code 2\nfailed", True),
+        _call("c"), _result("c", "Permission to use Bash with command x has been denied.", True),
+        _call("d"),
+        _call("e", "Read"), _result("e", "text", False),
+        _call("f", parent="t"), _result("f", "ok", False, parent="t"),
+    ])  # fmt: skip
+    assert factory.ran_shell_calls(stream) == 3
+    assert factory.ran_shell_calls("not a stream\n") is None
+    fixture = STREAM.read_text(encoding="utf-8")
+    assert factory.ran_shell_calls(fixture) > len(
+        [c for c in factory.evidence.session_calls(fixture) if c["exit"] is not None]
+    ), "the fixture's sub-agent calls count"
+
+
+def _wrapper_log(env: dict) -> Path:
+    """The log the session's wrapper, named in `env`, has `command-run` write."""
+    text = Path(env[factory.SHELL_PREFIX_ENV]).read_text(encoding="utf-8")
+    words = shlex.split(text.splitlines()[1])
+    return Path(words[words.index("--log") + 1])
+
+
+def _audited(root: Path, capsys, monkeypatch, short: int) -> dict:
+    """Run a build whose session streams the fixture, its wrapper having noted every call that ran
+    but `short` of them; `cmd_agent`'s output."""
+    stream = STREAM.read_text(encoding="utf-8")
+    ran = factory.ran_shell_calls(stream)
+
+    def during(env):
+        _wrapper_log(env).write_text("x\n" * (ran - short), encoding="utf-8")
+
+    _real_session(monkeypatch, stream, during)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and "problem" not in out, out
+    left = [p.name for p in _common(root).glob("sdlc-factory-command-*")
+            if p.name != factory.COMMAND_SLOTS_OFF]  # fmt: skip
+    assert left == [], f"the log or wrapper stays: {left}"
+    return out
+
+
+def test_an_unheld_command_turns_command_slots_off(tmp_path, capsys, monkeypatch, slots_on) -> None:
+    """R11: a session one of whose calls that ran never went through its wrapper writes
+    `COMMAND_SLOTS_OFF` with the version and how many were missed, and says so in a `note`,
+    never a problem; the reply is filed as usual, and the next session falls back (R1)."""
+    root = _pool(tmp_path, monkeypatch)
+    out = _audited(root, capsys, monkeypatch, 1)
+    assert "per-command holds are off" in out["note"] and out["to"], out
+    off = json.loads((_common(root) / factory.COMMAND_SLOTS_OFF).read_text(encoding="utf-8"))
+    assert (off["version"], off["missed"]) == (factory._version_text(NEW), 1)
+    assert factory.command_slots(root, NAME, "normal", None) is None
+
+
+def test_a_session_whose_commands_were_all_held_leaves_no_marker(
+    tmp_path, capsys, monkeypatch, slots_on
+) -> None:
+    """R11: every call that ran noted: no marker, no note, the log and wrapper removed."""
+    root = _pool(tmp_path, monkeypatch)
+    out = _audited(root, capsys, monkeypatch, 0)
+    assert "note" not in out
+    assert not (_common(root) / factory.COMMAND_SLOTS_OFF).exists()
+
+
+def test_a_failed_session_still_removes_its_log_and_wrapper(
+    tmp_path, monkeypatch, slots_on
+) -> None:
+    """R11: a session that couldn't run leaves neither its log nor its wrapper behind."""
+    root = _pool(tmp_path, monkeypatch)
+    real = factory.subprocess.run
+
+    def run(argv, *a, **k):
+        if argv[0] != "claude":
+            return real(argv, *a, **k)
+        _wrapper_log(k["env"]).write_text("x\n", encoding="utf-8")
+        raise OSError("no claude")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    machine = factory.load_config(root)[0]["machine"]
+    with factory.agent_hold(root, machine, NAME):
+        code, *_ = factory._claude(["claude", "-p", "x"], root)
+    assert code == 127
+    assert list(_common(root).glob("sdlc-factory-command-*")) == []
+
+
+@pytest.mark.parametrize("which", list(ENTRIES))
+def test_sessions_outside_a_change_report_the_audits_note(tmp_path, capsys, monkeypatch, which):
+    """R11: autopilot's planner and a seed's spec-writer carry the audit's note in their output,
+    as `agent` does for a change."""
+    root, _, _ = _entry(tmp_path, monkeypatch, which)
+
+    def session(argv, cwd):
+        factory.AGENT_HOLD["note"] = "3 of the session's 4 commands ran without taking their slot"
+        return 0, [BUILT], None, None
+
+    monkeypatch.setattr(factory, "_claude", session)
+    _, out = _run(capsys, ENTRIES[which], root)
+    assert out["note"].startswith("3 of the session's 4"), out

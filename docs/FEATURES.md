@@ -71,6 +71,7 @@ graph LR
 - **`worktree`**: the checkout a change is worked in, at `.claude/worktrees/NNN-slug`, so the main checkout stays clean. Specified: `guide/process.md`. Depends on: `change`.
 - **`factory`**: the optional `sdlc-factory` plugin, which builds and reviews a change with agents in rounds and lands a batch as a train. Specified: `plugins/factory/README.md`. Depends on: `change`, `gate`.
 - **`parked`**: a factory change waiting on a host resource its check said is held (the base branch's `[park] exit`), with what is held, by whom, its next retry and a deadline the host can't move; past the deadline it stops for the person. Never a red gate, and never a decision to answer. Specified: `plugins/factory/README.md`. Depends on: `factory`, `gate`.
+- **`command-run`**: in the factory's per-command trial, the wrapper each session's `CLAUDE_CODE_SHELL_PREFIX` hands every shell command to: a Bash call holds an agent's slot of the machine's pool for as long as it runs, its output and exit passed through unchanged, and past its wait never runs; anything else runs unheld. Where it can't be relied on, the session holds its slot whole, as before. Specified: `plugins/factory/README.md`. Depends on: `factory`.
 
 ## Skills
 

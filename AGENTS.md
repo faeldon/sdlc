@@ -365,7 +365,10 @@ answer starting `upgrade to Tier 2`, through `sdlc`'s own `upgrade`, once, its r
 restart's (`read_upgrade()`); `move` moves a Tier 2 requirement to the spec's Verification by one
 fixed edit of `spec.md`, only on the person's blocking answer starting `move R<n> to Verification`,
 the spec itself its record (`move_spec()`), so no agent edits an approved spec; every heavy step
-(a gate, `check`, `precheck`, `accept`, an agent session) holds its plugin-defined weight of the
+(a gate, `check`, `precheck`, `accept`, an agent session, or in the per-command trial each Bash
+call it runs, through the `CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and
+`command-run`, the session whole wherever that can't be relied on, `command_slots()`, 363) holds
+its plugin-defined weight of the
 base branch's `[machine] slots` (`step_weight()`, `machine_slots()`), locks in the git common dir,
 never `sdlc.lock`, given in the gate queue's order (`queue_order()`: landings, then urgent, then
 dependents and the longest wait; `take_plan()`), and is told its share in `SDLC_CPUS`; a gate,
@@ -514,7 +517,8 @@ Changing a skill or the script usually means satisfying these, so know them befo
   (`fcntl`, `msvcrt`) is imported at the top of a script, only inside the function that needs it;
   every text-mode `subprocess.run` names `encoding="utf-8"` (with `errors="replace"` for a host's
   commands), since the default is the locale's code page; never `shell=True`, but `_sh()`, which
-  is `sh -c` everywhere (`trackers/command.py`'s copy is pinned to it, as `factory.py`'s
+  is `sh -c` everywhere, for a host's commands (`_agent_shell()` runs an agent's own, in the Bash
+  tool's bash or zsh; `trackers/command.py`'s copy is pinned to it, as `factory.py`'s
   `_utf8_streams` is to `sdlc.py`'s); every `write_text`, and every `open()` that writes text,
   passes `newline="\n"`; a repo path shown or compared with git's output is `as_posix()`. A test
   that must pass on Windows is marked `portable`: CI's Windows job (`.github/workflows/check.yml`)

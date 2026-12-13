@@ -1,0 +1,52 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Require Claude Code 2.1.326 or later for per-command holds (`COMMAND_SLOTS_FROM`)? Going ahead with 2.1.326 unless told otherwise. → superseded by D9
+  - OPTION: 2.1.326 — the changelog's last change to when a hook's rewrite applies ("now runs in more cases"); an older `claude` keeps the whole-session hold, which may cost some sessions the new behaviour
+  - OPTION: 2.1.300 — input rewrites are validated from there; a version where the rewrite doesn't apply would only be caught by the audit, after one session ran unbounded
+  - WHY: the changelog doesn't say exactly when a rewrite with no permission decision applies, so I took the latest change to it
+- [x] D2 (builder round 1, default): Keep one `agent` use row per session (weight 0), and add a `command` row for each command, in `runs/machine-use.jsonl`? This answers the intent's open question. Going ahead with both unless told otherwise. → decided: the assumed default, confirmed
+  - OPTION: both — the session's own CPU is still measured and each command's use shows apart; but the session's CPU includes its commands', and a build writes one row per Bash call
+  - OPTION: command rows only — no overlap; the session's own CPU isn't recorded
+  - WHY: it matches how a `check` inside a session is recorded today
+- [x] D3 (builder round 1, default): Add a fifth condition, `SDLC_NO_COMMAND_SLOTS=1`, set only by the test suite? Going ahead with it unless told otherwise. → superseded by D8
+  - OPTION: an env switch set in conftest — works in child processes too, and stops any fake `claude` being asked `--version`; one extra condition beyond R1's four
+  - OPTION: stub `_claude_version()` in each loaded module — no new name; child processes would still call the fake `claude`, which logs the call and breaks counting tests
+  - WHY: it follows the existing `SDLC_NO_MEMORY_READING` switch
+- [x] D4 (builder round 1, default): Prove R13's FEATURES entries with an acceptance check in `checks.md`, rather than through `tests/test_feature_map.py` as the spec says? Going ahead with the check unless told otherwise. → settled by the approver: `tests/test_feature_map.py` reads no factory command, only the factory's skill folders. The `checks.md` check greps the `command-run` entry that is in `docs/FEATURES.md`, and the round 2 test review covers R13 that way.
+  - OPTION: acceptance check — only a revert could remove the entries
+  - OPTION: extend `test_feature_map.py` to require every factory command — about 40 more entries, out of scope
+  - WHY: `test_feature_map.py` doesn't read factory commands at all, so the spec's claim about it was wrong
+- [x] D5 (builder round 1, default): Name the hook's log by a fresh random key for each run, not the session id as R3 says? Going ahead with the fresh key unless told otherwise. → decided: the assumed default, confirmed
+  - OPTION: a fresh key — no change to `_claude()`'s signature or the test stand-ins; a resumed session can't reuse an old log
+  - OPTION: the session id — what the spec says; needs reading it back out of the argv
+  - WHY: the log only has to be unique to one run
+- [x] D6 (behaviour round 1, blocking): The rewrite in R4 makes Claude Code match Bash permission rules against the wrapper, not the agent's command. How should per-command holds keep the host's rules? Recommend falling back to the whole-session hold unless the rules provably can't matter. → decided: fall back whenever a settings source the session reads has any Bash permission rule, or mode isn't bypassPermissions/auto
+  - OPTION: fall back whenever a settings source the session reads has any Bash permission rule, or `mode` isn't `bypassPermissions` or `auto` — rules bind as before and nothing is newly refused; hosts with rules don't get the feature (including a repo like this one, with allow rules), and every settings source, managed ones included, must be read correctly
+  - OPTION: have the hook check the original command against the host's rules itself — keeps the feature for everyone; it means copying the harness's rule matching, which can drift and open the same hole
+  - OPTION: ship as is and document that Bash rules don't apply to factory agents — no code; a host's deny rules silently stop protecting unattended runs
+  - WHY: the intent keeps the old behaviour wherever the new one can't be relied on, and a silently dropped deny rule is worse than a slot held too long
+- [x] D7 (code round 1, blocking): The hook rewrites each Bash call to `uv run … factory.py command-run … -- '<cmd>'`, and permission rules are then matched against that rewritten text. How should per-command holds keep the host's rules working? A host's `deny` or `ask` rule such as `Bash(git push:*)` would no longer match, in any mode. Under `acceptEdits`, `manual` or `dontAsk`, a command an `allow` rule used to permit would be refused, so a builder could not run its tests. The spec's "the session's permission mode still judges the call" does not cover rules. I did not verify this in a live session. The harness changelog says a hook's `updatedInput` is re-checked against `permissions.deny`. One session with a `deny` rule and a wrapped command would settle it. → decided: wrap at execution with CLAUDE_CODE_SHELL_PREFIX, keeping the whole-session hold until a real run confirms it
+  - OPTION: wrap at execution with `CLAUDE_CODE_SHELL_PREFIX`, keeping the whole-session hold until a real run confirms it — rules see the model's own command; it also wraps hooks and MCP servers, and the hook and audit (R3, R4, R11) need redesign
+  - OPTION: keep the hook but fall back to the whole-session hold when any settings file holds a Bash rule or the mode isn't `bypassPermissions` — small and fails closed; most hosts, this repo included, would never get per-command holds
+  - OPTION: ship as is and document it — no more work; it silently removes the host's `deny` rules from factory agents
+  - WHY: only the first keeps both the rules and the feature, and nothing that weakens a `deny` rule should land
+- [x] D8 (builder round 2, default): Make per-command holds a trial, on only when the factory starts with `SDLC_FACTORY_COMMAND_SLOTS=1`, which carries out D7's "keeping the whole-session hold until a real run confirms it"? Going ahead with it unless told otherwise. → decided: the assumed default, confirmed
+  - OPTION: an env switch the person sets for the trial — the confirming run is possible, nothing changes for anyone else, and conftest just unsets it; it isn't a config key
+  - OPTION: ship it dormant in code, turned on by a later change — no switch at all, but then the confirming run can't happen without editing code
+  - WHY: D7 asks for the whole-session hold until a real run confirms the prefix, and that run needs a way to turn it on
+- [x] D9 (builder round 2, default): Require Claude Code 2.1.346 or later (`COMMAND_SLOTS_FROM`)? Going ahead with 2.1.346 unless told otherwise. → decided: the assumed default, confirmed
+  - OPTION: 2.1.346 — the one version I saw the prefix's shape and rule matching work on; an older `claude` holds its slot whole
+  - OPTION: 1.0.61 — when the prefix appeared; the script shape before 2.1.346 is unseen, and only the audit would catch a mismatch
+  - WHY: the floor should be a version the prefix was actually seen working on
+- [x] D10 (builder round 2, default): Let host hooks and MCP servers that the prefix wraps run without a slot? Going ahead with that unless told otherwise. → decided: the assumed default, confirmed
+  - OPTION: unheld — like the session itself, which now holds nothing; an MCP server never holds a slot for a whole session
+  - OPTION: hold them too — bounded as before, but an MCP server would hold a slot for the session's life and could fill the agents' room
+  - WHY: they belong to the session, not to the agent's commands
+- [x] D11 (builder round 2, default): Fall back to the whole-session hold when the host already sets its own `CLAUDE_CODE_SHELL_PREFIX`? Going ahead with the fallback unless told otherwise. → decided: the assumed default, confirmed
+  - OPTION: fall back — the host's audit or logging wrapper keeps working as it does today
+  - OPTION: chain the host's prefix inside mine — the host keeps the feature too; untested, and its wrapper would then see our script
+  - WHY: replacing a host's own wrapper would silently turn off whatever it does
+- [x] D12 (approver round 2, look): `plugins/factory/scripts/factory.py:6988 BASH_TOOL_RE` — heredoc and `< file` calls run with no slot and write the off-marker, against spec R5 and Verification 1. → decided: seen
+- [x] D13 (approver round 2, look): `plugins/factory/scripts/factory.py settings_sources() and command_slots()` — D6's and D11's fallbacks miss the main checkout's settings and a settings-file `env` prefix, so a host's Bash rule or wrapper may not be honoured as you decided. → decided: seen
+- [x] D14 (approver round 2, look): the person's trial steps in `build/round-2.md` — capturing a real prefix script stands partly in for a test the repo can run now. The reviewers already saw both script shapes with real `claude` 2.1.346, the heredoc one against a fake local model, so C1's two-shape tests shouldn't wait for your paid run. → decided: seen
+- [x] D15 (approver round 2, look): reconsider the approach — Fix the plan's reliance on recognising the Bash tool's script from its text, and get real captured script shapes into the tests, before spending another round or a paid trial run. → decided: seen

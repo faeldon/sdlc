@@ -301,12 +301,21 @@ With `sdlc-factory`, one budget covers the machine: the base branch's `[machine]
 before it starts, waiting its turn when the pool is full (`plugins/factory/README.md`, *One
 machine budget*). Unset, the pool is the usable cores. A gate and an acceptance run weigh three
 quarters of the pool (divided by `gate_jobs` when the base branch still sets it, a key now
-deprecated), an agent session one slot, a UI reviewer two.
+deprecated), an agent session one slot, a UI reviewer two, each held for the whole session. As a
+trial the person turns on with `SDLC_FACTORY_COMMAND_SLOTS=1`, an agent's slot is taken instead by
+each Bash call its session runs, for as long as that call runs, never by the session while it
+waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`, so permission rules still match the
+agent's own command; a UI reviewer's two slots then cover only its screenshots. Wherever that
+can't be relied on (Windows, a `CLAUDE_CODE_SHELL_PREFIX` of the host's own, a `mode` neither
+`bypassPermissions` nor `auto`, a Bash permission rule in any settings file the session reads, a
+`claude` older than 2.1.346, or one a session's audit found a call running without its slot under),
+the session holds its slot whole, as before (`plugins/factory/README.md`, *Per-command slots*).
 
 The host's check and build as the factory runs them (the gate's `[commands] check`, or
 `round_check` in a build round, `factory.py check`, a landing's `[commands] build`), the
-acceptance checks `factory.py precheck` and `accept` run, every agent session it starts, and the
-hand gate's check (`sdlc.py gate`) run with `SDLC_CPUS` set to their share of the machine: the
+acceptance checks `factory.py precheck` and `accept` run, every agent session it starts and each
+command such a session runs, and the hand gate's check (`sdlc.py gate`) run with `SDLC_CPUS` set
+to their share of the machine: the
 usable cores times the step's weight over the pool, rounded down and never below 1. With the
 default pool of 18 on 18 cores a gate is told 13 and an agent session 1; for a hand gate without
 the factory it is every core. This changed with the machine budget: under `gate_jobs = 1` a gate
@@ -2177,14 +2186,19 @@ commit (never a dropped one's or one built by hand): `Sdlc-Use: <step> runs=<n> 
 cpu=<s> share=<core-s> slots=<slot-s> peak_mb=<n>`, one line a step (`gate`, `build`, `check`,
 `precheck`, `accept`, `agent`, then any other), read from the branch's `runs/machine-use.jsonl`.
 Each heavy step with a change folder (a round's or a landing's gate, a landing's build, `check`,
-`precheck`, `accept`, an agent session) adds one row there as it lets its slots go, failed or
+`precheck`, `accept`, an agent session, and per command each Bash call an agent runs and a UI
+review's screenshots) adds one row there as it lets its slots go, failed or
 timed out included: its step, kind and level, when it ran, its `wall` seconds, the `cpu` seconds
 (user plus system) of the children that ended during it, from the operating system's own
 accounting (`getrusage(RUSAGE_CHILDREN)`), their `peak_kb` (the largest single process's peak,
 null when the step didn't raise it), its `share` (`SDLC_CPUS`), the `weight` it took, the weight
 its caller already held (`nested`, a check inside an agent's session) and the pool. `cpu` is a
 lower bound: a process orphaned or left in the background isn't counted. An agent session's row
-covers the session and the commands it ran. A step that never held its slots writes none, a
+covers the session and the commands it ran. Per command, each Bash call adds a `command` row
+(`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, and the session's own `agent`
+row has `weight` 0, its `nested` the weight its commands take though no caller held it, and its
+`cpu` still includes its commands', which their `command` rows count again: size `[machine] slots`
+from the `command` line, not the `agent` one. A step that never held its slots writes none, a
 change with no `runs/` folder gets none (a `check` on a change built by hand leaves it as it was,
 unless it had to wait for the machine, when its wait row has already made `runs/`), and where the
 platform has no such accounting (Windows) none is written. On the line, `wall` and `cpu`

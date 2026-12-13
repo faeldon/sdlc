@@ -125,7 +125,7 @@ import time
 import tomllib
 import uuid
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, suppress
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from string import Template
@@ -1037,7 +1037,8 @@ STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
 
 def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
     """The slots a step of `kind` takes from a pool of `slots` (355 R3): a gate and an accept the
-    pool's `GATE_SHARE` divided by `gate_jobs`, an agent session 1, a UI reviewer's (whose hold
+    pool's `GATE_SHARE` divided by `gate_jobs`, an agent 1, taken by each command its session runs
+    (`command-run`, 363) or, under the fallback, by the whole session, a UI reviewer's (whose hold
     covers its screenshots) 2; each between 1 and `slots`. The plugin's alone: no host key sets
     one. Pure; `factory_records.py` keeps a copy, pinned."""
     if kind in ("gate", "accept"):
@@ -5400,6 +5401,7 @@ def _take_place(
 def machine_slots(
     root: Path, machine: dict, change: str, kind: str = "gate", level: str = "normal",
     held: int = 0, *, step: str | None = None, record: Path | None = None,
+    wait: float | None = None,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """Hold a step's weight in the machine's pool for the `with` block (355 R4), waiting its turn
     in the queue (309) and until the machine reports no memory pressure, and yield the first slot
@@ -5412,7 +5414,8 @@ def machine_slots(
     under pressure are let go at once and memory read again every `MEMORY_POLL` (237 R8, R10), by
     the head and by a step behind it alike (317): with none of its slots free, memory is not read.
     Each wait says so once, on stderr, and the place line again when the place or the level
-    changes; the waits share one clock of at most `SLOT_WAIT` seconds: past it, `SlotWaitExpired`
+    changes; the waits share one clock of at most `wait` seconds (`SLOT_WAIT` when not given; an
+    agent's command waits `COMMAND_WAIT`, 363 R7): past it, `SlotWaitExpired`
     (`MemoryWaitExpired` when its slots were free but memory short) is raised as the block is
     entered, holding nothing. Outside a git repo there is no pool: `(None, 0.0)`, and the step
     runs unlimited, with no memory wait.
@@ -5425,6 +5428,7 @@ def machine_slots(
     R3), by `_use_end()`: a wait that ran out held nothing and writes none (R4). Measuring adds
     no wait and no lock, and changes no weight, share or slot taken (R6)."""
     where = _slot_dir(root)
+    limit = SLOT_WAIT if wait is None else wait
     slots, jobs = machine["slots"], machine["gate_jobs"]
     weight = step_weight(kind, slots, jobs)
     need = max(0, weight - held)
@@ -5492,7 +5496,7 @@ def machine_slots(
                     print(f"{change}: waiting for memory (the machine reports memory pressure)",
                           file=sys.stderr, flush=True)  # fmt: skip
                     short_said = True
-                if time.monotonic() - start >= SLOT_WAIT:
+                if time.monotonic() - start >= limit:
                     charge(None)
                     row(False)
                     raise MemoryWaitExpired(round(time.monotonic() - start, 1))
@@ -5509,7 +5513,7 @@ def machine_slots(
                     waited = time.monotonic() - start
                     line = _place_line(change, place, queue[place], waited, what)
                     print(line, file=sys.stderr, flush=True)
-                if time.monotonic() - start >= SLOT_WAIT:
+                if time.monotonic() - start >= limit:
                     charge(None)
                     row(False)
                     bare = what.split(" ", 1)[1] if need == 1 else what
@@ -5680,9 +5684,13 @@ def child_env(cpus: int | None = None) -> dict[str, str]:
     this doesn't reach: git and its hooks, which get `git_env()` (333), and `sdlc.py`. Never
     `ROUND_ENV` either, which only `_run_check()` sets, for a round check (321 R5). It starts
     from `host_env()`, so none of them finds the plugin's own virtual environment on `PATH`
-    (332)."""
+    (332). Nor a session's own `CLAUDE_CODE_SHELL_PREFIX` (363): a wrapper `_claude()` wrote is
+    taken out, a host's own kept."""
     markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV, MACHINE_HELD)
     env = {k: v for k, v in host_env().items() if k not in markers}
+    # A session's own command wrapper (363) reaches nothing it runs; a host's own prefix does.
+    if COMMAND_PREFIX_RE.match(PurePosixPath(env.get(SHELL_PREFIX_ENV, "")).name):
+        del env[SHELL_PREFIX_ENV]
     if cpus is not None:
         env[SDLC_CPUS] = str(cpus)
     return env
@@ -6893,23 +6901,54 @@ def _claude(
     what went wrong, its figures (`_figures()`), a failed session's included, and the Bash calls
     it ran (`session_calls()`, None with no stream). A session fails on a non-zero exit, no
     `result` event, an error on the last one, or no reply with any text, and then returns no
-    reply. Text mode in UTF-8 whatever the locale, no shell, nothing read from stdin. Its
-    environment is `child_env()` with the share of the weight `agent_hold()` holds for it in the
-    machine's pool (355 R11), so a builder's own runs leave room for the steps beside it, and
-    that weight in `MACHINE_HELD` (R7), so a `check` it runs counts it; `--by autopilot` and a
-    train's in-loop steps stay the loops' alone, whatever a session runs with its `Bash`."""
+    reply. Text mode in UTF-8 whatever the locale, no shell, nothing read from stdin.
+
+    With per-command holds (`AGENT_HOLD["commands"]`, 363), the session holds nothing: it is
+    started with `CLAUDE_CODE_SHELL_PREFIX` naming a wrapper of its own (`command_prefix()`), so
+    each shell command it runs goes through `command-run`, and each Bash call takes an agent's
+    weight for as long as it runs; its environment is `child_env()` with an agent's share, no
+    `MACHINE_HELD`, and the Bash tool's timeouts raised by `COMMAND_WAIT` (`bash_timeouts()`).
+    Once it ends, its stream is audited (`command_audit()`, R11), the note left in
+    `AGENT_HOLD["note"]`, and its wrapper and log are removed. Under the fallback, its
+    environment is `child_env()` with the share of the weight `agent_hold()` holds for it for
+    its whole life (355 R11), so a builder's own runs leave room for the steps beside it, and
+    that weight in `MACHINE_HELD` (R7), so a `check` it runs counts it. Either way `--by
+    autopilot` and a train's in-loop steps stay the loops' alone, whatever a session runs with
+    its `Bash`."""
     slots = load_config(cwd)[0]["machine"]["slots"]
-    weight = AGENT_HOLD["weight"] or 1
+    plan = AGENT_HOLD.get("commands")
+    log = prefix = None
+    if plan is not None:
+        key = uuid.uuid4().hex
+        log = plan["where"] / COMMAND_LOG.format(key)
+        prefix = plan["where"] / COMMAND_PREFIX.format(key)
+        try:
+            prefix.write_text(command_prefix(plan, log), encoding="utf-8", newline="\n")
+            prefix.chmod(0o700)
+        except OSError as e:
+            with suppress(OSError):
+                prefix.unlink(missing_ok=True)
+            return 127, [], f"the session's command wrapper couldn't be written: {e}", None, None
+        weight, told = 1, {SHELL_PREFIX_ENV: str(prefix), **bash_timeouts()}
+    else:
+        weight = AGENT_HOLD["weight"] or 1
+        told = {MACHINE_HELD: str(weight)}
+    done = None
     try:
         done = subprocess.run(
             argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, timeout=AGENT_TIMEOUT,
-            env={**child_env(machine_share(weight, slots)), MACHINE_HELD: str(weight)},
+            env={**child_env(machine_share(weight, slots)), **told},
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return 124, [], f"the agent ran past {AGENT_TIMEOUT // 60} minutes", None, None
     except OSError as e:
         return 127, [], f"claude couldn't be run: {e}", None, None
+    finally:
+        if log is not None and prefix is not None:
+            AGENT_HOLD["note"] = command_audit(plan, log, done)
+            with suppress(OSError):
+                prefix.unlink(missing_ok=True)
     replies, results = _stream(done.stdout or "")
     figures = _figures(results)
     calls = evidence.session_calls(done.stdout or "")
@@ -6920,9 +6959,231 @@ def _claude(
     return 0, replies, None, figures, calls
 
 
-# The weight this process's agent session holds in the machine's pool while `agent_hold()`'s block
-# runs, 0 outside it: what `_claude()` tells the session it may use.
-AGENT_HOLD = {"weight": 0}
+# What this process's agent session holds in the machine's pool while `agent_hold()`'s block
+# runs: `weight`, 0 outside it and with per-command holds; `commands`, the per-command plan
+# (`command_slots()`), when its commands take the weight instead (363); and `note`, what the
+# audit of its stream found (R11). What `_claude()` tells the session, and how it starts it.
+AGENT_HOLD: dict = {"weight": 0}
+
+# An agent session's commands, not the session, take its weight of the pool (363). A session
+# `factory.py agent` starts is given `CLAUDE_CODE_SHELL_PREFIX` (D7), naming a wrapper of its own
+# in the git common dir (`command_prefix()`), so Claude Code runs every shell command of the
+# session through `command-run`: a Bash call's script holds an agent's weight for as long as it
+# runs, and anything else the harness runs that way (a host's hook, an MCP server) runs as it
+# would, holding nothing, as the session itself holds nothing. Permission rules still match the
+# model's own command, since the prefix is applied as the command runs. Where that can't be
+# relied on (`command_slots()`), the session holds its weight for its whole life, as before.
+# The Claude Code release whose prefix shape (one argument, the Bash tool's whole script) was
+# seen working; an older `claude` keeps the whole-session hold.
+COMMAND_SLOTS_FROM = (2, 1, 346)
+# Until a real run confirms the prefix (D7), per-command holds are a trial: on only when the
+# factory's own process is started with this set to `1`, by the person running that trial.
+COMMAND_SLOTS_TRIAL = "SDLC_FACTORY_COMMAND_SLOTS"
+# Written only by the audit (`command_audit()`, R11) when a session's command ran unheld: the
+# `claude` version it ran under, so a newer one tries again; a person may delete it.
+COMMAND_SLOTS_OFF = "sdlc-factory-command-slots-off.json"
+# Each session's held calls, one line each, in the git common dir: written by `command-run`, read
+# and removed by the audit once the session ends.
+COMMAND_LOG = "sdlc-factory-command-log-{}.txt"
+# Each session's wrapper, the executable `CLAUDE_CODE_SHELL_PREFIX` names, removed with its log.
+COMMAND_PREFIX = "sdlc-factory-command-run-{}.sh"
+COMMAND_PREFIX_RE = re.compile(r"^sdlc-factory-command-run-[0-9a-f]+\.sh$")
+SHELL_PREFIX_ENV = "CLAUDE_CODE_SHELL_PREFIX"
+# The Bash tool's script as Claude Code hands it to the prefix: the agent's command `eval`'d, then
+# the shell's directory written for the next call. Only such a script takes a slot.
+BASH_TOOL_RE = re.compile(r"\beval .* < /dev/null && pwd -P >\| \S+\s*$", re.S)
+# How long an agent's command waits for its slot before it gives up, never running (R7), in
+# seconds; the Bash tool's timeouts are raised by as much (`bash_timeouts()`).
+COMMAND_WAIT = 5 * 60
+COMMAND_BUSY_EXIT = 75
+# The Bash tool's own timeouts, in milliseconds, and the variables a host sets them by.
+BASH_TIMEOUTS = {"BASH_DEFAULT_TIMEOUT_MS": 120_000, "BASH_MAX_TIMEOUT_MS": 600_000}
+# The permission modes under which a host's rules can't be bypassed or newly refused (D6).
+COMMAND_SLOTS_MODES = ("bypassPermissions", "auto")
+# Where Claude Code reads managed settings, by platform: a file and a folder of them.
+MANAGED_SETTINGS = {
+    "darwin": Path("/Library/Application Support/ClaudeCode"),
+    "linux": Path("/etc/claude-code"),
+}
+# A permission rule for the Bash tool: `Bash`, or `Bash(...)`.
+BASH_RULE_RE = re.compile(r"^\s*Bash\s*(?:\(|$)")
+
+
+def _windows() -> bool:
+    return os.name == "nt"
+
+
+def _claude_version() -> tuple[int, ...] | None:
+    """The running `claude`'s version, the dotted number `claude --version` starts with, or None
+    when it won't run or read (R1). Run beside `_claude()` alone, on `agent`'s path."""
+    try:
+        done = subprocess.run(
+            ["claude", "--version"], capture_output=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=30, env=child_env(),
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.match(r"\s*(\d+(?:\.\d+)+)", done.stdout or "")
+    if done.returncode or not m:
+        return None
+    return tuple(int(n) for n in m.group(1).split("."))
+
+
+def _version_text(version: tuple[int, ...]) -> str:
+    return ".".join(map(str, version))
+
+
+def settings_sources(root: Path) -> list[Path]:
+    """Every settings file a session in `root` reads permission rules from (D6): the user's
+    (`CLAUDE_CONFIG_DIR`, else `~/.claude`), the project's and the managed ones
+    (`MANAGED_SETTINGS`, the file and each in its `.d` folder), whether or not each exists."""
+    user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    found = [user / "settings.json", user / "settings.local.json"]
+    found += [root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"]
+    managed = MANAGED_SETTINGS.get("linux" if sys.platform.startswith("linux") else sys.platform)
+    if managed is not None:
+        found.append(managed / "managed-settings.json")
+        folder = managed / "managed-settings.d"
+        with suppress(OSError):
+            found += sorted(folder.glob("*.json")) if folder.is_dir() else []
+    return found
+
+
+def bash_rules(root: Path) -> list[str]:
+    """The settings files a session in `root` reads (`settings_sources()`) that hold a permission
+    rule for the Bash tool, in `allow`, `deny` or `ask`; a file there that won't read as a JSON
+    object is named too, since its rules can't be known (D6)."""
+    named = []
+    for path in settings_sources(root):
+        try:
+            if not path.is_file():
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            named.append(path.as_posix())
+            continue
+        rules = data.get("permissions") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or (rules is not None and not isinstance(rules, dict)):
+            named.append(path.as_posix())
+            continue
+        listed = [r for k in ("allow", "deny", "ask") for r in (rules or {}).get(k) or []]
+        if any(not isinstance(r, str) or BASH_RULE_RE.match(r) for r in listed):
+            named.append(path.as_posix())
+    return named
+
+
+def command_slots(root: Path, change: str, level: str, record: Path | None) -> dict | None:
+    """The per-command plan for a session about to start (R1), or None for the fallback, the
+    whole-session hold: None unless the person's trial switch `COMMAND_SLOTS_TRIAL` is `1` (D7);
+    with no pool (`_slot_dir()`), on Windows, or with a `CLAUDE_CODE_SHELL_PREFIX` of the host's
+    own already set; with the base branch's `mode` neither `bypassPermissions` nor `auto`, or a
+    Bash permission rule in any settings file the session reads (`bash_rules()`, D6); with a
+    `claude` whose version won't read or is older than `COMMAND_SLOTS_FROM`, or one
+    `COMMAND_SLOTS_OFF` names. The plan names the session's checkout, change, level and change
+    folder, the git common dir and the version."""
+    if os.environ.get(COMMAND_SLOTS_TRIAL) != "1" or _windows() or SHELL_PREFIX_ENV in os.environ:
+        return None
+    where = _slot_dir(root)
+    if where is None or load_config(root)[0]["mode"] not in COMMAND_SLOTS_MODES:
+        return None
+    if bash_rules(root):
+        return None
+    version = _claude_version()
+    if version is None or version < COMMAND_SLOTS_FROM:
+        return None
+    with suppress(OSError, ValueError, AttributeError):
+        off = json.loads((where / COMMAND_SLOTS_OFF).read_text(encoding="utf-8"))
+        if off.get("version") == _version_text(version):
+            return None
+    return {"root": root, "change": change, "level": level, "record": record, "where": where,
+            "version": _version_text(version)}  # fmt: skip
+
+
+def command_prefix(plan: dict, log: Path) -> str:
+    """The wrapper a per-command session's `CLAUDE_CODE_SHELL_PREFIX` names (R3): a `sh` script
+    that hands the script Claude Code gives it to this very file's `command-run`, for the plan's
+    change, its level, its folder and the session's `log`, so the wrapper, `command-run` and the
+    session's launcher are always one version's code. Claude Code runs the prefix as one path,
+    never split into words, so the arguments live here. Pure but for finding `uv` on PATH."""
+    words = [shutil.which("uv") or "uv", "run", "--quiet", "--script", str(FACTORY_SCRIPT),
+             "command-run", "--root", str(plan["root"]), "--change", plan["change"],
+             "--level", plan["level"], "--log", str(log)]  # fmt: skip
+    if plan["record"] is not None:
+        words += ["--record", str(plan["record"])]
+    return f'#!/bin/sh\nexec {shlex.join(words)} -- "$@"\n'
+
+
+def bash_timeouts() -> dict[str, str]:
+    """The Bash tool's timeouts a per-command session is given (R7): the host's own (from this
+    process's environment) or the tool's defaults, each raised by `COMMAND_WAIT`, so a command
+    that waits for its slot keeps at least the time it had to run."""
+    out = {}
+    for name, default in BASH_TIMEOUTS.items():
+        given = os.environ.get(name, "")
+        base = int(given) if given.isdigit() and int(given) > 0 else default
+        out[name] = str(base + COMMAND_WAIT * 1000)
+    return out
+
+
+def ran_shell_calls(stdout: str) -> int | None:
+    """How many shell calls (`evidence.SHELL_TOOLS`) a session's stream shows ran, a sub-agent's
+    included (which `evidence.session_calls()` leaves out): each whose result is no error, or an
+    error that reports an exit (`Exit code <n>`); a call refused before it ran, or with no
+    result, isn't counted. What the audit compares with the session's log (R11). None when no
+    line is an event."""
+    shell, ran, events = set(), 0, 0
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            continue
+        events += 1
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if event["type"] == "assistant" and block.get("type") == "tool_use":
+                if block.get("name") in evidence.SHELL_TOOLS:
+                    shell.add(str(block.get("id")))
+            elif event["type"] == "user" and block.get("type") == "tool_result":
+                if str(block.get("tool_use_id")) not in shell:
+                    continue
+                shell.discard(str(block.get("tool_use_id")))
+                first = evidence._result_text(block.get("content")).partition("\n")[0]
+                if block.get("is_error") is not True or evidence.EXIT_CODE_RE.match(first.strip()):
+                    ran += 1
+    return ran if events else None
+
+
+def command_audit(plan: dict, log: Path, done: object) -> str | None:
+    """Whether every shell call of a per-command session that ran was held (R11): the calls its
+    stream shows ran (`ran_shell_calls()`) against the lines `command-run` wrote in its `log`.
+    Fewer lines writes `COMMAND_SLOTS_OFF`, naming the `claude` version and how many were
+    missed, and returns the note saying so; never a problem. The log is removed either way; no
+    stream (`done` None, or no event in it) is no audit."""
+    try:
+        logged = len(log.read_text(encoding="utf-8").splitlines()) if log.is_file() else 0
+    except OSError:
+        logged = 0
+    with suppress(OSError):
+        log.unlink(missing_ok=True)
+    stdout = getattr(done, "stdout", None)
+    ran = ran_shell_calls(stdout) if isinstance(stdout, str) else None
+    missed = (ran or 0) - logged
+    if missed <= 0:
+        return None
+    off = {"version": plan["version"], "missed": missed, "at": _utc_now()}
+    with suppress(OSError):
+        (plan["where"] / COMMAND_SLOTS_OFF).write_text(json.dumps(off) + "\n", encoding="utf-8",
+                                                       newline="\n")  # fmt: skip
+    return (
+        f"{missed} of the session's {ran} commands ran without taking their slot, so "
+        f"per-command holds are off for claude {plan['version']}: its sessions hold their weight "
+        "whole, as before"
+    )
 
 
 @contextmanager
@@ -6930,14 +7191,24 @@ def agent_hold(
     root: Path, machine: dict, change: str, kind: str = "agent", level: str = "normal",
     record: Path | None = None,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
-    """`machine_slots()` for an agent session (355 R4): `kind` `agent`, or `ui-agent` for a UI
-    reviewer whose hold covers its screenshots, its weight in `AGENT_HOLD` for the block; its
-    wait recorded in `record`, the change folder, when there is one (359 R10)."""
-    with machine_slots(root, machine, change, kind, level, step="agent", record=record) as got:
-        AGENT_HOLD["weight"] = step_weight(kind, machine["slots"], machine["gate_jobs"])
+    """`machine_slots()` for an agent session (355 R4), its wait recorded in `record`, the change
+    folder, when there is one (359 R10). With per-command holds (`command_slots()`, 363), the
+    session's commands take its weight and the session itself none: it takes nothing and waits
+    for nothing (R2), but still writes its use row, at weight 0, and `AGENT_HOLD` holds the plan
+    for `_claude()`. Under the fallback it holds `kind`'s weight for the whole session, as
+    before: `agent`, or `ui-agent` for a UI reviewer whose hold covers its screenshots, its
+    weight in `AGENT_HOLD` for the block."""
+    weight = step_weight(kind, machine["slots"], machine["gate_jobs"])
+    plan = command_slots(root, change, level, record)
+    held = weight if plan is not None else 0
+    with machine_slots(
+        root, machine, change, kind, level, held, step="agent", record=record
+    ) as got:
+        AGENT_HOLD.update(weight=0 if plan is not None else weight, commands=plan, note=None)
         try:
             yield got
         finally:
+            AGENT_HOLD.clear()
             AGENT_HOLD["weight"] = 0
 
 
@@ -6945,6 +7216,108 @@ def _agent_wait_problem(e: SlotWaitExpired) -> str:
     """What an agent past the machine's wait reports (355 R8): the slots or the memory."""
     what = "memory" if isinstance(e, MemoryWaitExpired) else "the machine's slots"
     return f"no agent session ran: {e}, so {what} stayed short past the wait"
+
+
+def _agent_shell(command: str) -> list[str]:
+    """The argv that runs a script Claude Code handed `command-run` (R5): in the shell the Bash
+    tool runs it in, `CLAUDE_CODE_SHELL`, else `SHELL`, each only when it is bash or zsh, else
+    `bash`, so the script (its snapshot, its `eval` and its `pwd`) runs as Claude Code wrote it.
+    A second shell launcher beside `_sh()`, for an agent's own commands alone, never a host's
+    `[commands]`, which go through `_sh()`."""
+    for name in ("CLAUDE_CODE_SHELL", "SHELL"):
+        given = os.environ.get(name) or ""
+        if PurePosixPath(given).name in ("bash", "zsh"):
+            return [given, "-c", command]
+    return ["bash", "-c", command]
+
+
+@contextmanager
+def command_hold(
+    root: Path, machine: dict, change: str, level: str = "normal", record: Path | None = None,
+    wait: float | None = None,
+) -> Iterator[tuple[int | None, float]]:  # fmt: skip
+    """`machine_slots()` for one of an agent's commands (R5): an agent's weight, kind `agent`,
+    step `command`, at the session's `level`, its wait and use recorded in `record`, the change
+    folder, when there is one; past `wait` (`COMMAND_WAIT` when not given), `SlotWaitExpired`."""
+    with machine_slots(
+        root, machine, change, "agent", level, step="command", record=record,
+        wait=COMMAND_WAIT if wait is None else wait,
+    ) as got:  # fmt: skip
+        yield got
+
+
+def _run_unheld(command: str) -> int:
+    """A script the harness runs through the prefix that is no Bash call (a host's hook, an MCP
+    server), run as it would run without the prefix, holding nothing: the session holds
+    nothing either (R2)."""
+    sys.stdout.flush()
+    done = subprocess.run(_agent_shell(command), env=child_env())
+    return 128 - done.returncode if done.returncode < 0 else done.returncode
+
+
+def cmd_command_run(
+    root: Path, change: str, level: str, record: Path | None, command: str,
+    log: Path | None = None,
+) -> int:  # fmt: skip
+    """Run a script a per-command session's prefix hands over (R5). The Bash tool's script
+    (`BASH_TOOL_RE`) is noted in the session's `log` and run holding an agent's weight of the
+    machine's pool: in this process's working directory, with its stdin, stdout and stderr,
+    through `_agent_shell()`, its environment `child_env()` with `SDLC_CPUS` its share and
+    `MACHINE_HELD` its weight, and exits with its exit (`128 + n` for a signal). Nothing of the
+    wait is printed (R6). Past `COMMAND_WAIT` the command never runs: one line on stderr, and
+    `COMMAND_BUSY_EXIT` (R7). Any other script runs unheld (`_run_unheld()`)."""
+    try:
+        if not BASH_TOOL_RE.search(command):
+            return _run_unheld(command)
+    except OSError as e:
+        print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
+        return 127
+    if log is not None:
+        with suppress(OSError), log.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"{_utc_now()}\n")
+    machine = load_config(root)[0]["machine"]
+    weight = step_weight("agent", machine["slots"], machine["gate_jobs"])
+    try:
+        with ExitStack() as stack:
+            with redirect_stderr(open(os.devnull, "w", encoding="utf-8", newline="\n")) as sink:
+                try:
+                    stack.enter_context(command_hold(root, machine, change, level, record))
+                finally:
+                    sink.close()
+            sys.stdout.flush()
+            sys.stderr.flush()
+            try:
+                done = subprocess.run(
+                    _agent_shell(command),
+                    env={**child_env(machine_share(weight, machine["slots"])),
+                         MACHINE_HELD: str(weight)},
+                )  # fmt: skip
+            except OSError as e:
+                print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
+                return 127
+    except SlotWaitExpired as e:
+        what = "memory" if isinstance(e, MemoryWaitExpired) else "the machine's slots"
+        print(f"{change}: {what} stayed short for {e.waited:g}s, so the command didn't run",
+              file=sys.stderr, flush=True)  # fmt: skip
+        return COMMAND_BUSY_EXIT
+    return 128 - done.returncode if done.returncode < 0 else done.returncode
+
+
+@command(
+    "command-run",
+    "run a factory session's shell command, a Bash call holding its slot in the machine's pool",
+    arg("--root", required=True, help="the session's checkout"),
+    arg("--change", required=True, help="the change or step the session is for"),
+    arg("--level", choices=["land", "normal"], default="normal"),
+    arg("--record", help="the change folder its wait and use are recorded in"),
+    arg("--log", help="the session's log of held calls, which the audit reads"),
+    arg("command", nargs="+", help="the script Claude Code hands its shell prefix"),
+)
+def cli_command_run(root: Path, args) -> int:
+    record = Path(args.record) if args.record else None
+    log = Path(args.log) if args.log else None
+    script = args.command[0] if len(args.command) == 1 else shlex.join(args.command)
+    return cmd_command_run(Path(args.root), args.change, args.level, record, script, log)
 
 
 def holds(role: str, reply: str, task: str | None = None) -> bool:
@@ -7881,7 +8254,27 @@ def cmd_agent(
         if shooting:
             rnd = state["round"] if task == "review" else mend_round(state, role)
             label = f"land-{land_round(folder)}" if task in LAND_TASKS else f"round-{rnd}"
-            paths, record = shots(root, folder, label, cfg["ui"], role)
+            # With per-command holds the session holds nothing, so the screenshots, which run
+            # outside it, hold a UI reviewer's weight of their own, let go before `claude`
+            # starts (363 R10); under the fallback the session's hold covers them.
+            try:
+                with (
+                    machine_slots(
+                        root,
+                        cfg["machine"],
+                        folder.name,
+                        "ui-agent",
+                        level,
+                        step="shots",
+                        record=folder,
+                    )  # fmt: skip
+                    if AGENT_HOLD.get("commands") is not None
+                    else nullcontext()
+                ):
+                    paths, record = shots(root, folder, label, cfg["ui"], role)
+            except SlotWaitExpired as e:
+                out = {"change": folder.name, "task": task, "role": role}
+                return emit({**out, "problem": _agent_wait_problem(e)}, 1)
             if record["problem"]:
                 why = f"the screenshots failed, so the {role} review doesn't run blind: "
                 return emit({"refusals": [why + record["problem"]], "shots": record}, 1)
@@ -7936,12 +8329,16 @@ def cmd_agent(
         started = _utc_now()
         # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
         code, replies, problem, figures, *streamed = _claude(argv, root)
+        # What the audit of the session's commands found (363 R11): a note, never a problem.
+        note = AGENT_HOLD.get("note")
     edited = session_edits(root, folder, role, task, session, watched) if watched else None
     calls = streamed[0] if streamed else None
     if figures:
         record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
     out = {"change": folder.name, "task": task, "role": role, "model": model, "session": session}
     out.update(to=target.relative_to(root).as_posix() if target else None, exit=code)
+    if note:
+        out["note"] = note
     if problem:
         if task in ("mend", REASK):
             _unrecord_mend(folder, step_before)
@@ -8104,6 +8501,7 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
             argv += ["--output-format", "stream-json", "--verbose", "--session-id", session]
             started = _utc_now()
             code, replies, problem, figures, *_ = _claude(argv, main)
+            note = AGENT_HOLD.get("note")
     except SlotWaitExpired as e:
         return emit({"task": task, "role": role, "problem": _agent_wait_problem(e)}, 1)
     if figures:
@@ -8111,6 +8509,8 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
                     {"purpose": "autopilot", "task": task})  # fmt: skip
     out = {"task": task, "role": role, "model": AUTOPILOT_MODEL, "session": session,
            "to": target.relative_to(main).as_posix(), "exit": code}  # fmt: skip
+    if note:
+        out["note"] = note
     if problem:
         return emit({**out, "problem": problem}, 1)
     reply = next((r for r in reversed(replies) if holds(role, r, task)), replies[-1])
@@ -9503,10 +9903,13 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
                   "task": "spec", "round": None}  # fmt: skip
         started = _utc_now()
         code, replies, problem, figures, *_ = _claude(argv, main)
+        note = AGENT_HOLD.get("note")
     if figures:
         record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
     out = {"seed": seed, "task": "spec", "role": role, "model": model, "session": session,
            "to": (folder / SPEC_DRAFT).relative_to(main).as_posix(), "exit": code}  # fmt: skip
+    if note:
+        out["note"] = note
     if problem:
         return emit({**out, "problem": problem}, 1)
     reply = next((r for r in reversed(replies) if holds(role, r)), replies[-1])

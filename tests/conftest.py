@@ -37,6 +37,16 @@ def no_machine_hold(monkeypatch) -> None:
     monkeypatch.delenv("SDLC_MACHINE_HELD", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def no_command_slots(monkeypatch) -> None:
+    """A test never takes per-command holds unasked (363): they are a trial the person turns on
+    with `SDLC_FACTORY_COMMAND_SLOTS=1` (the script's `COMMAND_SLOTS_TRIAL`), so a developer's own
+    trial never reaches a test, nor a session's `CLAUDE_CODE_SHELL_PREFIX`; a test of
+    per-command holds sets the switch itself."""
+    monkeypatch.delenv("SDLC_FACTORY_COMMAND_SLOTS", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_SHELL_PREFIX", raising=False)
+
+
 def _scripts_that_read_memory() -> list[ModuleType]:
     """Every copy of `factory.py` and `sdlc.py` the test modules loaded by path (each a global of
     some module in `sys.modules`, never one itself): those with a `memory_pressure()`."""

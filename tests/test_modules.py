@@ -914,8 +914,9 @@ OWN_ENV = {
 }  # fmt: skip
 # The host's commands and `claude`, each of which must take `child_env()`: the check, the build
 # and `claude` with the share of `gate_jobs` (one argument), the setup and the UI commands with no
-# share of the script's (none), as REFERENCE.md's *The machine's share* promises.
-SHARED_CHILDREN = {"_run_check", "_claude"}
+# share of the script's (none), as REFERENCE.md's *The machine's share* promises. An agent's own
+# command under `command-run` (363) takes an agent's share too.
+SHARED_CHILDREN = {"_run_check", "_claude", "cmd_command_run"}
 UNSHARED_CHILDREN = {"_run_setup", "_serve", "shots"}
 HOST_CHILDREN = SHARED_CHILDREN | UNSHARED_CHILDREN
 

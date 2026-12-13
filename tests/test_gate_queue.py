@@ -836,3 +836,45 @@ def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, mon
     assert noted == [("slots", "slots"), ("memory", "memory")], noted
     [row] = [json.loads(ln) for ln in (folder / factory.MACHINE_WAITS).read_text().splitlines()]
     assert row["pool"] > 0 and row["memory"] > 0, row
+
+
+# ---------------------------------------------------------------- 363: an agent's command
+
+
+def test_the_board_counts_a_commands_hold(tmp_path) -> None:
+    """363 R12: an agent's command, held by `command-run`'s hold, reads in core as an agent's
+    session did: `machine_use()` counts it under `agent`, and a command waiting for its slot is
+    a ticket of kind `agent`, weight 1, in `gate_queue()`."""
+    root = _change(tmp_path)
+    machine = factory.machine_of(4)
+    with factory.command_hold(root, machine, NAME):
+        assert sdlc.machine_use(root)["by_kind"] == {"agent": 1}
+    assert sdlc.machine_use(root)["by_kind"] == {}
+    where = _common(root)
+    # A pool of 4: the agents' room is slots 2 and 3; both held, so a command waits.
+    fds = [os.open(where / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT) for k in (2, 3)]
+    try:
+        for fd in fds:
+            assert factory._try_lock(fd)
+        done = []
+
+        def waiter() -> None:
+            try:
+                with factory.command_hold(root, machine, "010-build", wait=20):
+                    done.append("held")
+            except factory.SlotWaitExpired:
+                done.append("gave up")
+
+        thread = threading.Thread(target=waiter)
+        thread.start()
+        _until(lambda: sdlc.gate_queue(root))
+        assert [(q["change"], q["kind"], q["weight"]) for q in sdlc.gate_queue(root)] == [
+            ("010-build", "agent", 1)
+        ]
+        for fd in fds:
+            factory._unlock(fd)
+        thread.join(30)
+        assert done == ["held"] and sdlc.gate_queue(root) == []
+    finally:
+        for fd in fds:
+            os.close(fd)
