@@ -478,3 +478,9 @@ Paths: tests/test_gate_queue.py
 Cost: S
 Value: med
 Raised by: 359-board-machine-waits (correctness)
+
+## [2026-12-13-19] [idea] Measure the cores and memory each heavy factory step uses
+
+Measure the cores and memory each heavy factory step actually uses. When a gate, check, precheck, accept or agent's command exits, factory.py reads its children's getrusage (user+sys CPU over wall time = cores used, and maxrss) and records it with the step's kind beside the wait rows in runs/machine-waits.jsonl, and close and the retrospective report it per kind of step. Today the slot weights are guesses: a 7-slot gate drove load to 20–35 on 10 cores while running alone, and the board can't tell a host whether its weights fit. Measuring makes the budget fit any host's load profile without tuning.
+Theme: factory
+Raised 2026-12-13.
