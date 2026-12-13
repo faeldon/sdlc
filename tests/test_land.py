@@ -6250,6 +6250,58 @@ def test_an_unread_probe_is_a_signal_that_stops_an_auto_landing(
     assert "the gate is the person's" in readiness["refusal"] and said in readiness["refusal"]
 
 
+def _names_itself_base(tree: Path) -> str:
+    """Write, uncommitted, a `.sdlc/config.toml` in worktree `tree` naming its own branch as
+    `[git] base`; return the branch."""
+    branch = _git(tree, "rev-parse", "--abbrev-ref", "HEAD")
+    (tree / ".sdlc").mkdir(exist_ok=True)
+    (tree / ".sdlc" / "config.toml").write_text(
+        f'[git]\nbase = "{branch}"\n', encoding="utf-8", newline="\n"
+    )
+    return branch
+
+
+def test_a_worktree_never_picks_the_base_branch_whose_policy_it_reads(tmp_path) -> None:
+    """367: a change whose worktree names its own branch as `[git] base`, a branch holding its
+    own `[land]` and `[review]`, still reads the base branch's, as the main checkout names it."""
+    root = _repo(tmp_path)
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "config.toml").write_text(
+        '[review]\nsensitive = ["src/"]\n', encoding="utf-8", newline="\n"
+    )
+    _probe_main(root, "[land]\nauto = true\nbatch = 4\n")
+    tree = root / ".claude" / "worktrees" / "own-base"
+    _git(root, "worktree", "add", "-q", "-b", "own-base", str(tree))
+    (tree / ".sdlc" / "factory.toml").write_text(
+        "[land]\nauto = false\nbatch = 1\n", encoding="utf-8", newline="\n"
+    )
+    (tree / ".sdlc" / "config.toml").write_text(
+        "[review]\nsensitive = []\n", encoding="utf-8", newline="\n"
+    )
+    _git(tree, "commit", "-q", "-am", "a change loosens its own policy")
+    assert _names_itself_base(tree) == "own-base"
+    assert factory._base(tree) == "main", "the main checkout's base, never the worktree's"
+    assert factory._base_factory(tree)["land"] == {"auto": True, "batch": 4}
+    assert factory.load_config(tree)[0]["land"]["auto"] is True
+    assert factory._review_list(tree, factory._base(tree), "sensitive") == ["src/"]
+
+
+@needs_uv
+def test_a_worktree_naming_its_own_base_still_gets_the_base_branchs_probe(
+    tmp_path, monkeypatch
+) -> None:
+    """367: `land --by auto`'s recheck reads `[land] probe` from the main checkout's base branch,
+    whatever branch the change's own uncommitted config names."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "refused", "refused's")
+    monkeypatch.setenv("PROBE_LOG", str(tmp_path / "probe.log"))
+    _probe_main(root, f"[land]\nprobe = '{SPLIT_PROBE}'\n")
+    _names_itself_base(tree)
+    _resnap(tree)  # the edit as reviewed: the probe alone is left to refuse it
+    readiness = factory.landing._land_readiness(tree, _folder(tree), "auto")
+    assert 'the host\'s probe refuses it: "table empty"' in readiness["refusal"]
+
+
 def test_the_landing_shows_the_probe_and_its_clause() -> None:
     """365 R9: a change with a probe signal gets a `Host's probe:` line in what the dialog shows,
     and the question its clause, after the cases' clauses; neither appears without one."""

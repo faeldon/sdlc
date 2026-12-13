@@ -1275,10 +1275,11 @@ SDLC_CONFIG = Path(".sdlc") / "config.toml"
 
 
 def _base(root: Path) -> str | None:
-    """The branch a change lands on: `[git] base` in `.sdlc/config.toml`, else `main` when it
-    exists. None when neither is a branch here."""
+    """The branch a change lands on: `[git] base` in the main checkout's `.sdlc/config.toml`
+    (`main_checkout()`), never a change's worktree's, which would let a change pick whose policy
+    governs it (367); else `main` when it exists. None when neither is a branch here."""
     try:
-        data = tomllib.loads((root / SDLC_CONFIG).read_text(encoding="utf-8"))
+        data = tomllib.loads((main_checkout(root) / SDLC_CONFIG).read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
         data = {}
     git = data.get("git")
