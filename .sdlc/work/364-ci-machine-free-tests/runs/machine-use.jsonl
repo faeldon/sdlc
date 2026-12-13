@@ -1,6 +1,0 @@
-{"step": "gate", "kind": "gate", "level": "normal", "share": 7, "weight": 7, "nested": 0, "pool": 10, "since": "2026-12-13T15:22:47Z", "until": "2026-12-13T15:23:28Z", "wall": 40.969, "cpu": 86.889, "peak_kb": 168992}
-{"step": "agent", "kind": "agent", "level": "normal", "share": 1, "weight": 1, "nested": 0, "pool": 10, "since": "2026-12-13T15:23:59Z", "until": "2026-12-13T15:24:26Z", "wall": 27.5, "cpu": 5.58, "peak_kb": 239776}
-{"step": "agent", "kind": "agent", "level": "normal", "share": 1, "weight": 1, "nested": 0, "pool": 10, "since": "2026-12-13T15:24:26Z", "until": "2026-12-13T15:24:56Z", "wall": 29.68, "cpu": 2.688, "peak_kb": 257152}
-{"step": "agent", "kind": "agent", "level": "normal", "share": 1, "weight": 1, "nested": 0, "pool": 10, "since": "2026-12-13T15:24:05Z", "until": "2026-12-13T15:25:47Z", "wall": 102.309, "cpu": 25.413, "peak_kb": 260736}
-{"step": "agent", "kind": "agent", "level": "normal", "share": 1, "weight": 1, "nested": 0, "pool": 10, "since": "2026-12-13T15:25:59Z", "until": "2026-12-13T15:26:26Z", "wall": 27.643, "cpu": 1.955, "peak_kb": 235216}
-{"step": "agent", "kind": "agent", "level": "land", "share": 1, "weight": 1, "nested": 0, "pool": 10, "since": "2026-12-13T22:02:06Z", "until": "2026-12-13T22:03:28Z", "wall": 81.447, "cpu": 16.493, "peak_kb": 247584}
