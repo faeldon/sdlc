@@ -75,7 +75,9 @@ left out is decided as the record is read; the record itself is never rewritten.
 
 Parts of a call (249, 263). A citation no call ran whole counts as run when it is one stage of a
 `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that ran (`command_parts()`,
-quotes respected; a substitution, subshell, heredoc or background `&` never split), but for the
+quotes respected; a substitution, subshell, here-string or background `&` never split, and a
+heredoc split around, its body kept with the command that opens it and the commands before and
+after it, on its line or others, parts of their own, 352), but for the
 builder and the resolver only where that call's exit is the part's own: the last stage of the last
 command, or of any command in a trailing `&&` run when the call exited 0, so `pytest … | tail`
 never passes a failed pytest, and its refusal says to run it unpiped or after `set -o pipefail`,
@@ -594,16 +596,47 @@ def cited_commands(text: str) -> list[str] | None:
     return list(dict.fromkeys(c for c in cited if c.strip()))
 
 
+def _heredoc_end(command: str, at: int, ends: list[tuple[str, bool, bool]]) -> int | None:
+    """Where the bodies of the heredocs `ends` (each `(delimiter, tabs stripped, quoted)`, in the
+    order their line opened them) end, read from index `at`, the start of the line after it
+    (352): the index of the newline after the last one's closing line, or the command's end. A
+    closing line is exactly its delimiter, leading tabs stripped for `<<-`. None when one never
+    closes, or when an unquoted one's body line ends in an odd number of backslashes, which bash
+    joins to the next line, so the script keeps the call whole rather than read bash's joins."""
+    n = len(command)
+    for word, tabs, quoted in ends:
+        while True:
+            if at > n:
+                return None
+            stop = command.find("\n", at)
+            stop = n if stop < 0 else stop
+            line = command[at:stop]
+            at = stop + 1
+            if (line.lstrip("\t") if tabs else line) == word:
+                break
+            if not quoted and (len(line) - len(line.rstrip("\\"))) % 2:
+                return None
+    return at - 1
+
+
 def command_parts(command: str) -> list[tuple[str, str]]:
     """A call's parts (249), each as `(separator before it, text)`, the first's separator `""`:
     its pipeline stages and chained commands, split at an unquoted `|`, `&&`, `||`, `;` or
     newline, an escaped or quoted one no split, and the text after an unquoted `#` a comment's,
-    split no further. The whole command as its one part when the script can't split it safely: an
-    open quote, a substitution, a subshell, a heredoc, a `&` that runs in the background, a `|&`,
-    or an empty part but a last one after `;` or a newline."""
+    split no further. A heredoc (`<<WORD`, `<<-WORD`, its word quoted or not, `HEREDOC_RE`) is
+    split around (352): its body, through its closing line (`_heredoc_end()`), joins the part
+    that opens it, the parts after it on the line that opens it keep their own separators, and
+    the next part starts after the closing line, after a `;`. The whole command as its one part
+    when the script can't split it safely: an open quote, a substitution, a subshell, a `<<<`
+    here-string, a heredoc it can't read (one never closed, an unquoted one with a body line
+    that a trailing backslash joins to the next, its word going on past what
+    `HEREDOC_RE` reads, or heredocs in two parts of one line), a `&` that runs in the background,
+    a `|&`, or an empty part but a last one after `;` or a newline."""
     whole = [("", command.strip())]
     parts: list[tuple[str, str]] = []
     sep, start, i, quote, n = "", 0, 0, "", len(command)
+    pending: list[tuple[str, bool, bool]] = []
+    opener = 0
 
     def cut(end: int, nxt: str, width: int) -> None:
         nonlocal sep, start
@@ -622,8 +655,31 @@ def command_parts(command: str) -> list[tuple[str, str]]:
             quote = "" if ch == '"' else quote
         elif ch in "'\"":
             quote = ch
-        elif ch in "()" or (ch == "<" and ahead == "<"):
+        elif ch in "()" or command.startswith("<<<", i):
             return whole
+        elif ch == "<" and ahead == "<":
+            m = HEREDOC_RE.match(command, i)
+            after = command[m.end() : m.end() + 1] if m else ""
+            if not m or "\n" in m.group(0) or not (after.isspace() or after in ";&|<>"):
+                return whole
+            if pending and opener != len(parts):
+                return whole
+            opener = len(parts)
+            pending.append((m.group(3), m.group(1) == "-", bool(m.group(2))))
+            i = m.end()
+            continue
+        elif pending and ch == "\n":
+            end = _heredoc_end(command, i + 1, pending)
+            if end is None:
+                return whole
+            pending.clear()
+            if opener == len(parts):
+                i = end
+                continue
+            parts.append((sep, command[start:i].strip()))
+            parts[opener] = (parts[opener][0], parts[opener][1] + command[i:end])
+            sep, start, i = ";", end + 1, end + 1
+            continue
         elif ch == "#" and (i == start or command[i - 1].isspace()):
             break
         elif ch == "|":
@@ -640,7 +696,7 @@ def command_parts(command: str) -> list[tuple[str, str]]:
         elif ch in ";\n":
             cut(i, ";", 1)
         i += 1
-    if quote:
+    if quote or pending:
         return whole
     parts.append((sep, command[start:].strip()))
     if parts[-1][1] == "" and parts[-1][0] == ";":

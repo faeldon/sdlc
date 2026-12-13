@@ -1,0 +1,3 @@
+8d2cd21fb5dde855edb28641c4a108a505305aab10947b6f839612b07f780c9c  plugins/factory/scripts/evidence.py
+290eb009a61dace45c114c31b21e8de84b850f55cd5338038e0b13d802b3fc97  tests/test_evidence_record.py
+377c220f15c9def7a41a70f162b45676cfaccbb34732ec1b8f74c2a9d901eff6  tests/test_modules.py

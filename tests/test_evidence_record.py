@@ -856,6 +856,94 @@ def test_a_call_splits_into_its_parts() -> None:
     assert parts("a | b # c | d") == [("", "a"), ("|", "b # c | d")], "a comment is no split"
 
 
+@pytest.mark.portable
+def test_a_call_splits_around_a_heredoc() -> None:
+    """352: a heredoc's body, up to its closing delimiter's line (tab-stripped for `<<-`), stays
+    with the command that opens it, and the commands before and after it, on its own line or
+    others, are parts of their own; a heredoc never closed, a delimiter word that goes on past what
+    the script reads, and a `<<<` here-string keep the call whole."""
+    parts = factory.evidence.command_parts
+    written = "cat > x.py <<'EOF'\nimport sys\nprint(1); print(2) | x && y\nEOF"
+    assert parts(f"{written}\npython3 x.py") == [("", written), (";", "python3 x.py")]
+    assert parts(f"cd wt && {written}\npython3 x.py && git status") == [
+        ("", "cd wt"), ("&&", written), (";", "python3 x.py"), ("&&", "git status")
+    ]  # fmt: skip
+    tabbed = 'cat <<-"END" > a.txt\n\tone\n\tEND'
+    assert parts(f"{tabbed}; ls") == [("", f"{tabbed}; ls")], "a `;` after the delimiter line"
+    assert parts(f"{tabbed}\nls") == [("", tabbed), (";", "ls")]
+    assert parts("cat <<A <<B\na\nA\nb\nB\nls") == [("", "cat <<A <<B\na\nA\nb\nB"), (";", "ls")]
+    body = "\nprint(1)\nEOF"
+    assert parts(f"cd wt\ncat > x.py <<'EOF' && python3 x.py{body}\ngit status") == [
+        ("", "cd wt"), (";", f"cat > x.py <<'EOF'{body}"), ("&&", "python3 x.py"),
+        (";", "git status"),
+    ]  # fmt: skip
+    assert parts(f"cd wt && python3 - <<'EOF' 2>&1 | tail -5{body}\ngit status") == [
+        ("", "cd wt"), ("&&", f"python3 - <<'EOF' 2>&1{body}"), ("|", "tail -5"),
+        (";", "git status"),
+    ]  # fmt: skip
+    assert parts(f"cat <<EOF; ls{body}") == [("", f"cat <<EOF{body}"), (";", "ls")]
+    for whole in ("cat <<EOF > x\nbody\nls", "cat <<EOF\n body\n EOF\nls",
+                  "cat <<-EOF\n  x\n  EOF\nls", 'cat <<< "x"\nls', "cat <<\\EOF\nx\nEOF\nls",
+                  "cat <<END+1\nfoo\nEND\nrm -rf build\nEND+1", "cat <<EOF+\nEOF\necho x\nEOF+",
+                  "cat <<EOF''\nEOF\nls\nEOF", 'cat <<E"O"F\nE\nls\nEOF',
+                  "cat <<A | cat <<B\na\nA\nb\nB\nls", "cat <<EOF &&\nx\nEOF\nls",
+                  "cat <<EOF\nfoo \\\nEOF\necho BODY-LINE\nEOF",
+                  "cat <<EOF\nfoo \\\nEOF\necho BODY-LINE",
+                  "cat <<A <<B\na\nA\nb \\\nB\nls\nB"):  # fmt: skip
+        assert parts(whole) == [("", whole)], whole
+    # A quoted delimiter's body keeps its backslashes, so its closing line closes it.
+    quoted = "cat <<'EOF'\nfoo \\\nEOF"
+    assert parts(f"{quoted}\nls") == [("", quoted), (";", "ls")]
+    even = "cat <<EOF\nfoo \\\\\nEOF"
+    assert parts(f"{even}\nls") == [("", even), (";", "ls")], "an escaped backslash joins nothing"
+
+
+def test_a_cited_heredoc_and_the_line_after_it_count_as_run(tmp_path) -> None:
+    """352: a call that writes a script with a heredoc and runs it on the next line (344's and
+    348's behaviour replies), cited as two commands, reads as run; for the builder the exit rule
+    stands, so only a part whose exit the call tells clears its claim, and a heredoc call that
+    exited non-zero clears no earlier command's."""
+    written = "cat > /tmp/probe.py <<'EOF'\nimport json\nprint(json.dumps({1: 2}))\nEOF"
+    run = "python3 /tmp/probe.py"
+    call = _call(f"{written}\n{run}", 0)
+    reply = f"Done.\n\n## Evidence\n\n$ {written}\n$ {run}\n"
+    found = _judged(tmp_path, "reviews/round-1/behaviour.md", reply, [call], role="behaviour")
+    assert found == [], found
+    assert _parted(tmp_path, run, [call]) == []
+    found = _judged(tmp_path, "build/round-1.md", f"Done.\n\n## Evidence\n\n$ {written}\n", [call])
+    assert len(found) == 1 and "doesn't tell" in found[0], "the exit after it is `python3`'s"
+    red = {**call, "exit": 1}
+    assert _parted(tmp_path, run, [red]) == [f"build/round-1.md: `{run}`: its last run exited 1"]
+    chained = _call(f"cd wt; {written} && {run} && git status", 0)
+    assert factory.evidence.command_parts(chained["command"]) == [("", chained["command"])], (
+        "a delimiter line with more on it closes nothing, so the call stays whole"
+    )
+    split, opened = factory.evidence.command_parts, "cat > /tmp/probe.py <<'EOF'"
+    rest = written.removeprefix(opened)
+    part_exit = factory.evidence._part_exit
+    for line, exits in (
+        (f"{opened} && {run}", {0: [0, 0], 1: [None, None]}),
+        (f"{opened}; {run}", {0: [None, 0], 1: [None, 1]}),
+        (f"{opened} | {run}", {0: [None, 0], 1: [None, 1]}),
+    ):
+        parts = split(f"cd wt\n{line}{rest}")
+        assert [text for _, text in parts] == ["cd wt", written, run], line
+        for exit, want in exits.items():
+            assert [part_exit(parts, i, exit) for i in (1, 2)] == want, (line, exit)
+    opening = _call(f"cd wt\n{opened} && {run}{rest}\ngit status", 0)
+    for cited in ("cd wt", run, "git status"):
+        assert _parted(tmp_path, cited, [opening], "behaviour") == [], cited
+    assert _parted(tmp_path, "git status", [opening]) == []
+    trailing = _call(f"cd wt\n{written}\n{run} && git status", 0)
+    for cited in (run, "git status"):
+        assert _parted(tmp_path, cited, [trailing]) == [], cited
+    assert "doesn't tell" in _parted(tmp_path, "cd wt", [{**trailing, "exit": 1}])[0]
+    assert "the session never ran it" in _parted(tmp_path, "python3 other.py", [call])[0]
+    assert "the session never ran it" in _parted(tmp_path, "import json", [call])[0], (
+        "a body line is no part of its own"
+    )
+
+
 def _parted(tmp_path, cited: str, calls: list[dict], role: str = "builder") -> list[str]:
     rel = "build/round-1.md" if role == "builder" else "reviews/round-1/behaviour.md"
     return _judged(tmp_path, rel, f"Done.\n\n## Evidence\n\n$ {cited}\n", calls, role=role)
