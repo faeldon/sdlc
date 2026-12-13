@@ -444,12 +444,6 @@ Left undone by 354-evidence-redact-host-patterns, carried forward when it landed
 See .sdlc/work/354-evidence-redact-host-patterns/notes.md in its commit.
 Raised 2026-12-13.
 
-## [2026-12-13-12] [idea] Setup proposes removing a factory key the plugin has retired
-
-Today /sdlc:setup's drift check (drift(), RETIRED_KEYS) reads only .sdlc/config.toml, so a host's .sdlc/factory.toml is never checked: once 355 lands, a host that still sets gate_jobs only sees a deprecation warning from factory.py config and start, and setup never offers to remove the line. After gate_jobs's shim is removed in 1.16.0, the setting is silently no longer read. Setup should read the base branch's .sdlc/factory.toml too, and for each deprecated or retired key it holds (gate_jobs first), show the line, what replaces it ([machine] slots, or nothing when the default fits) and the release that stops reading it, and remove it behind setup's own question. The factory's deprecation warning should also name the file and line to edit, so a host that doesn't run setup still knows what to change.
-Theme: setup
-Raised 2026-12-13.
-
 ## [2026-12-13-13] [idea] Update the stale `gate_jobs` share comment in tests/test_modules.py
 
 Left undone by 355-machine-budget, carried forward when it landed: `tests/test_modules.py`'s comment above `SHARED_CHILDREN` still says the check, the build and `claude` take "the share of `gate_jobs`"; it is now a step's share of `[machine] slots`. A comment only: the test it describes is unchanged and passes.
