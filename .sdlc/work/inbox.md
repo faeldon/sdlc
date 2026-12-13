@@ -421,12 +421,6 @@ Raised by: 350-landing-fix-in-own-folder (correctness)
 Theme: tests
 Raised 2026-12-13.
 
-## [2026-12-13-7] [idea] One machine budget for the factory instead of separate contention knobs
-
-Give the factory one machine budget instead of separate contention knobs. Building changes in parallel on one machine fights for CPU and memory at every stage, not only in gates: three builders and a gate pushed a 10-core laptop's load average to 92, and every gate ran several times slower. Today the controls are separate and cover only gates (gate_jobs slots, SDLC_CPUS, the memory-pressure wait), while agent sessions, prechecks/accepts, train gates and screenshot runs take what they like. Instead: one pool, `[machine] slots` in the base branch's .sdlc/factory.toml (unset: a safe default from the machine's cores; gate_jobs kept as a deprecated alias); every heavy step takes a fixed plugin-defined weight from it through the gate queue that already exists (a gate most of the pool, an agent session one slot), waiting in queue_order(), never failing; memory pressure is one more reason to wait under the same rule; each step, agent sessions included, is told its share as SDLC_CPUS, and agents are asked in plain words to keep their own commands within it, never as a pytest flag. Hosts' own busy resources stay [park]: two concepts, the local machine budget and outside resources. Supersedes 2026-12-13-5. Tier 2: it changes what gate_jobs means.
-Theme: factory
-Raised 2026-12-13.
-
 ## [2026-12-13-8] [idea] Show on the board when and why a change waits for the machine
 
 Show on the board when and why a change is waiting for the machine, and keep it for the retrospective. While several changes build at once I want to watch contention as it happens: each card says when its next step is waiting for machine slots (its place in the queue, since when, and why: slots full or memory pressure), the board's band shows the budget in use (slots taken by kind of step, and the load and memory reading the wait decided on), and a parked wait on a host resource stays shown apart. Each wait is recorded with its cause and length, so close's ready_wait split and the retrospective can count time lost to the machine per change and per kind of step, and show whether the pool is too small or too large. Read-only, as the board always is.
@@ -463,3 +457,23 @@ Raised 2026-12-13.
 Today /sdlc:setup's drift check (drift(), RETIRED_KEYS) reads only .sdlc/config.toml, so a host's .sdlc/factory.toml is never checked: once 355 lands, a host that still sets gate_jobs only sees a deprecation warning from factory.py config and start, and setup never offers to remove the line. After gate_jobs's shim is removed in 1.16.0, the setting is silently no longer read. Setup should read the base branch's .sdlc/factory.toml too, and for each deprecated or retired key it holds (gate_jobs first), show the line, what replaces it ([machine] slots, or nothing when the default fits) and the release that stops reading it, and remove it behind setup's own question. The factory's deprecation warning should also name the file and line to edit, so a host that doesn't run setup still knows what to change.
 Theme: setup
 Raised 2026-12-13.
+
+## [2026-12-13-13] [idea] Update the stale `gate_jobs` share comment in tests/test_modules.py
+
+Left undone by 355-machine-budget, carried forward when it landed: `tests/test_modules.py`'s comment above `SHARED_CHILDREN` still says the check, the build and `claude` take "the share of `gate_jobs`"; it is now a step's share of `[machine] slots`. A comment only: the test it describes is unchanged and passes.
+See .sdlc/work/355-machine-budget/notes.md in its commit.
+Raised 2026-12-13.
+
+## [2026-12-13-14] [idea] Measure whether agents' whole-session slots leave the machine pool idle
+
+Left undone by 355-machine-budget, carried forward when it landed: Agent sessions hold their slot for the whole session, so the default agents' room is small (4 on a 10-core machine): a landing round's five reviewers no longer all start at once there. Worth measuring after a few runs whether sessions mostly waiting on the model leave the pool idle (the spec's open question).
+See .sdlc/work/355-machine-budget/notes.md in its commit.
+Raised 2026-12-13.
+
+## [2026-12-13-15] [bug] Factory README's config block puts `mode` (and the commented `gate_jobs`) under `[light]`, so a copied block's setting is ignored
+
+Found by the review of 355-machine-budget.
+pre-existing: [context] plugins/factory/README.md:759: `mode = "auto"` sits under the `[light]` header in the config block, so a host that copies the block gets `light.mode`, an unknown key, and the mode it set is ignored. Move `mode` above `[light]`.
+
+Severity: low
+Paths: plugins/factory/README.md
