@@ -426,12 +426,6 @@ Left undone by 348-round-gate-narrower, carried forward when it landed: code: [c
 See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
 Raised 2026-12-12.
 
-## [2026-12-13-1] [idea] Fewer git calls per train step, if the test-time target is missed
-
-Left undone by 349-train-tests-in-process, carried forward when it landed: A train test's remaining time is git: profiled alone, `test_a_green_train_of_three_gates_once` made about 1,150 `git` calls (≈10s of its ≈11s), after this change took `uv`'s launches out. The Verification's "at most half" may need fewer git calls per step, which R10 keeps out of this change: a seed for the factory's scripts, if the person's measurement falls short.
-See .sdlc/work/349-train-tests-in-process/notes.md in its commit.
-Raised 2026-12-13.
-
 ## [2026-12-13-3] [nit] no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
 
 Raised by the test review of 350-landing-fix-in-own-folder, round 1: tests/test_land.py:5528: no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
