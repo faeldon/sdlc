@@ -484,3 +484,10 @@ Raised 2026-12-13.
 Charge machine slots for an agent's commands, not its whole session. Agent sessions hold a slot from start to end though they mostly wait on the model, while the commands they run (a reviewer's pytest) take none: in a run of three builds load reached 82 on 10 cores with nothing queued for slots, when seven reviewers started together, and gates waited 5–8 minutes behind slots held by idle sessions. Take the command's weight of [machine] slots around each Bash call in a factory agent session (a PreToolUse/PostToolUse hook through factory.py), with SDLC_CPUS set to its share, and release it after; the session itself holds none.
 Theme: factory
 Raised 2026-12-13.
+
+## [2026-12-13-21] [idea] Admit heavy factory steps by measured fit instead of fixed weights
+
+Admit heavy factory steps by measured fit instead of fixed weights. Start a step when the cores in use plus what its kind measured (from 2026-12-13-19's per-step measurement) fit under a target near the core count, with no memory pressure (the check machine_slots() already makes: macOS's pressure level, Linux's PSI), reading CPU pressure too (Linux's /proc/pressure/cpu, else the load average), keeping [machine] slots as an upper bound and the fallback before any history. Today admission counts fixed weights and no CPU reading, so load reached 82 on 10 cores with nothing queued.
+After: 2026-12-13-19
+Theme: factory
+Raised 2026-12-13.
