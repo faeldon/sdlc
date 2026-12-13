@@ -84,7 +84,8 @@ Parts of a call (249, 263). A citation no call ran whole counts as run when it i
 `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that ran (`command_parts()`,
 quotes respected; a substitution, subshell, here-string or background `&` never split, and a
 heredoc split around, its body kept with the command that opens it and the commands before and
-after it, on its line or others, parts of their own, 352), but for the
+after it, on its line or others, parts of their own, 352; a `#` comment ending at its newline,
+its text no part, 356), but for the
 builder and the resolver only where that call's exit is the part's own: the last stage of the last
 command, or of any command in a trailing `&&` run when the call exited 0, so `pytest … | tail`
 never passes a failed pytest, and its refusal says to run it unpiped or after `set -o pipefail`,
@@ -632,11 +633,13 @@ def _heredoc_end(command: str, at: int, ends: list[tuple[str, bool, bool]]) -> i
 def command_parts(command: str) -> list[tuple[str, str]]:
     """A call's parts (249), each as `(separator before it, text)`, the first's separator `""`:
     its pipeline stages and chained commands, split at an unquoted `|`, `&&`, `||`, `;` or
-    newline, an escaped or quoted one no split, and the text after an unquoted `#` a comment's,
-    split no further. A heredoc (`<<WORD`, `<<-WORD`, its word quoted or not, `HEREDOC_RE`) is
-    split around (352): its body, through its closing line (`_heredoc_end()`), joins the part
-    that opens it, the parts after it on the line that opens it keep their own separators, and
-    the next part starts after the closing line, after a `;`. The whole command as its one part
+    newline, an escaped or quoted one no split. A comment, from an unquoted `#` at a part's start
+    or after whitespace, ends at its newline (356): its text is no part, a line holding only a
+    comment adds none, and the lines after it split as they would without it. A heredoc
+    (`<<WORD`, `<<-WORD`, its word quoted or not, `HEREDOC_RE`) is split around (352): its
+    body, through its closing line (`_heredoc_end()`), joins the part that opens it, the parts
+    after it on the line that opens it keep their own separators, and the next part starts after
+    the closing line, after a `;`. The whole command as its one part
     when the script can't split it safely: an open quote, a substitution, a subshell, a `<<<`
     here-string, a heredoc it can't read (one never closed, an unquoted one with a body line
     that a trailing backslash joins to the next, its word going on past what
@@ -691,7 +694,14 @@ def command_parts(command: str) -> list[tuple[str, str]]:
             sep, start, i = ";", end + 1, end + 1
             continue
         elif ch == "#" and (i == start or command[i - 1].isspace()):
-            break
+            end = command.find("\n", i)
+            end = n if end < 0 else end
+            if command[start:i].strip() or (start and command[start - 1] != "\n"):
+                command = command[:i] + command[end:]
+            else:
+                command, i = command[:start] + command[end + 1 :], start
+            n = len(command)
+            continue
         elif ch == "|":
             if ahead == "&":
                 return whole
@@ -779,11 +789,13 @@ def _part_run(
     all (263): `(call, known, piped)`, `known` the
     part's own exit as the call tells it, None when it doesn't or the call has none, `piped` when
     the part is a pipeline's earlier stage with no pipefail (`_piped()`). None when no call has
-    such a part."""
+    such a part. A call whose one part is its whole text has no part but itself, matched whole;
+    one whose comment `command_parts()` dropped (356) has its lone part, with the call's exit."""
     untelling = None
     for call in reversed(calls):
-        parts = command_parts(ECHO_EXIT_RE.sub("", call["command"]))
-        if len(parts) < 2:
+        text = ECHO_EXIT_RE.sub("", call["command"])
+        parts = command_parts(text)
+        if len(parts) == 1 and parts[0][1] == text.strip():
             continue
         for i in reversed(range(len(parts))):
             words = _command_key(parts[i][1]).split()

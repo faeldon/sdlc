@@ -854,7 +854,51 @@ def test_a_call_splits_into_its_parts() -> None:
     for whole in ("echo 'open | x", "a $(b | c)", "a `b | c`", "(a | b)", "cat <<EOF | x",
                   "a & b", "a |& b"):  # fmt: skip
         assert parts(whole) == [("", whole)], whole
-    assert parts("a | b # c | d") == [("", "a"), ("|", "b # c | d")], "a comment is no split"
+    assert parts("a | b # c | d") == [("", "a"), ("|", "b")], "a comment is no split"
+
+
+@pytest.mark.portable
+def test_a_comment_ends_at_its_newline() -> None:
+    """356: a comment runs from an unquoted `#` (at a part's start or after whitespace) to its
+    line's end, not the call's: its text is no part, a line holding only a comment adds none, and
+    the lines after it split as they would with no comment; a `#` inside quotes, inside a word or
+    inside a heredoc's body is no comment, and what kept a call whole still does."""
+    parts = factory.evidence.command_parts
+    assert parts("# probe\npython3 x") == [("", "python3 x")]
+    assert parts("cd wt\n  # then run it\npython3 x\n# done") == [
+        ("", "cd wt"), (";", "python3 x")
+    ]  # fmt: skip
+    assert parts("cd wt # go there\npytest -q | tail -3") == [
+        ("", "cd wt"), (";", "pytest -q"), ("|", "tail -3")
+    ]  # fmt: skip
+    assert parts("# probe\ncat > x <<EOF\na\nEOF\npython3 x") == [
+        ("", "cat > x <<EOF\na\nEOF"), (";", "python3 x")
+    ]  # fmt: skip
+    opened = parts("cat > x <<'EOF' # write it\n# not a comment | x\nEOF\npython3 x")
+    assert [text.replace(" ", "") for _, text in opened] == [
+        "cat>x<<'EOF'\n#notacomment|x\nEOF", "python3x"
+    ], opened  # fmt: skip
+    assert parts("echo 'a # b' | wc\nls") == [("", "echo 'a # b'"), ("|", "wc"), (";", "ls")]
+    assert parts('echo "x #y"; ls') == [("", 'echo "x #y"'), (";", "ls")]
+    assert parts("echo a#b; ls") == [("", "echo a#b"), (";", "ls")]
+    for whole in ("# only a comment", "a; # c\nb", "a $(b) # c\nd", "a & # c\nb"):
+        assert parts(whole) == [("", whole)], whole
+
+
+def test_a_command_after_a_comment_line_counts_as_run(tmp_path) -> None:
+    """356: a call opening with a comment line, cited by the command after it, reads as run; the
+    exit rule for the builder stands, and the comment itself is never a command that ran."""
+    call = _call("# probe the store\ncd wt && python3 x.py", 0)
+    assert _parted(tmp_path, "python3 x.py", [call]) == []
+    assert _parted(tmp_path, "cd wt", [call], "behaviour") == []
+    assert "doesn't tell" in _parted(tmp_path, "cd wt", [{**call, "exit": 1}])[0]
+    assert "the session never ran it" in _parted(tmp_path, "# probe the store", [call])[0]
+    for command in ("# probe\npython3 x", "python3 x  # probe", "python3 x\n# done"):
+        lone = _call(command, 0)
+        for role in ("builder", "behaviour"):
+            assert _parted(tmp_path, "python3 x", [lone], role) == [], (command, role)
+        red = _parted(tmp_path, "python3 x", [{**lone, "exit": 1}])
+        assert red == ["build/round-1.md: `python3 x`: its last run exited 1"], (command, red)
 
 
 @pytest.mark.portable
