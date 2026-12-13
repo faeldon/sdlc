@@ -473,12 +473,6 @@ Cost: S
 Value: med
 Raised by: 359-board-machine-waits (correctness)
 
-## [2026-12-13-19] [idea] Measure the cores and memory each heavy factory step uses
-
-Measure the cores and memory each heavy factory step actually uses. When a gate, check, precheck, accept or agent's command exits, factory.py reads its children's getrusage (user+sys CPU over wall time = cores used, and maxrss) and records it with the step's kind beside the wait rows in runs/machine-waits.jsonl, and close and the retrospective report it per kind of step. Today the slot weights are guesses: a 7-slot gate drove load to 20–35 on 10 cores while running alone, and the board can't tell a host whether its weights fit. Measuring makes the budget fit any host's load profile without tuning.
-Theme: factory
-Raised 2026-12-13.
-
 ## [2026-12-13-20] [idea] Charge machine slots for an agent's commands, not its whole session
 
 Charge machine slots for an agent's commands, not its whole session. Agent sessions hold a slot from start to end though they mostly wait on the model, while the commands they run (a reviewer's pytest) take none: in a run of three builds load reached 82 on 10 cores with nothing queued for slots, when seven reviewers started together, and gates waited 5–8 minutes behind slots held by idle sessions. Take the command's weight of [machine] slots around each Bash call in a factory agent session (a PreToolUse/PostToolUse hook through factory.py), with SDLC_CPUS set to its share, and release it after; the session itself holds none.
@@ -532,3 +526,19 @@ the UI test. See it: gh run view 49114807790 --log-failed.
 Severity: med
 Paths: tests/test_evidence_record.py, tests/test_factory_ui.py
 Theme: tests
+
+## [2026-12-13-22] [bug] A check on a hand-built change that waits for slots creates runs/, so the hand gate refuses it as a factory run
+
+Found by the review of 360-measure-step-cores.
+pre-existing: plugins/factory/scripts/factory.py:5154: `_append_wait()` goes through `_record_write(append=True)`, which creates `runs/`. A `check` on a change built by hand that waits past the grace therefore marks it as a factory run, and the hand gate then refuses it. The builder also noted this in `notes.md`.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py
+
+## [2026-12-13-23] [bug] A record append follows a symlink in the change's tree and can write outside it
+
+Found by the review of 360-measure-step-cores.
+pre-existing: plugins/factory/scripts/factory.py:5086: `_record_write(..., append=True)` follows a symlink at a record path in the change's tree. The builder controls that tree, so a factory-written JSON line could be appended to a file outside it (Low). The fix is to open with `O_NOFOLLOW`, or to refuse a record path that is a symlink.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py
