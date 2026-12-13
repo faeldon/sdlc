@@ -5072,13 +5072,15 @@ def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
 # `HOLD_LOCK`, held on an open descriptor and taken before the content is written, as a ticket's
 # is (R4); only `machine_slots()` removes a dead one (`_clear_dead_holds()`). Each memory reading
 # is kept in `MACHINE_READING` (R5), and a step that waited appends its wait to its change's
-# `MACHINE_WAITS` (R10). `sdlc`'s `factory_records.py` keeps copies of these names, pinned by
-# `tests/test_modules.py`; `sdlc.py`'s `machine_use()` reads them for the board.
+# `MACHINE_WAITS` (R10), and, once it held its block, what it used in `MACHINE_USE` (360 R1).
+# `sdlc`'s `factory_records.py` keeps copies of these names, pinned by `tests/test_modules.py`;
+# `sdlc.py`'s `machine_use()` reads them for the board.
 HOLD_NAME = "sdlc-factory-gate-hold-{}.json"
 HOLD_LOCK = "sdlc-factory-gate-hold-{}.lock"
 HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
 MACHINE_READING = "sdlc-factory-machine-reading.json"
 MACHINE_WAITS = Path("runs") / "machine-waits.jsonl"
+MACHINE_USE = Path("runs") / "machine-use.jsonl"
 
 
 def _record_write(path: Path, text: str, append: bool = False) -> None:
@@ -5153,6 +5155,55 @@ def _append_wait(record: Path, row: dict) -> None:
     """Add a step's wait to its change's `MACHINE_WAITS` (359 R10)."""
     with suppress(OSError):
         _record_write(record / MACHINE_WAITS, json.dumps(row) + "\n", append=True)
+
+
+def _children_usage() -> tuple[float, int] | None:
+    """The CPU seconds (user + system) of this process's children that have ended and been
+    waited for, and the largest `ru_maxrss` among them in KiB (360 R2): the operating system's
+    own accounting, `getrusage(RUSAGE_CHILDREN)`. `ru_maxrss` is bytes on macOS, KiB on Linux.
+    None where there is none (`resource` is POSIX only, imported here alone, R5) or reading it
+    fails in any way: measuring never stops a step (R6)."""
+    try:
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        peak = int(usage.ru_maxrss)
+        return (
+            float(usage.ru_utime) + float(usage.ru_stime),
+            peak // 1024 if sys.platform == "darwin" else peak,
+        )
+    except Exception:  # any failure to read is no reading, never a failed step
+        return None
+
+
+def _use_start() -> tuple[tuple[float, int] | None, float, str]:
+    """What `_use_end()` measures a block from: the children's usage, the clock and the stamp."""
+    return _children_usage(), time.monotonic(), _utc_now()
+
+
+def _use_end(record: Path | None, start: tuple, fields: dict) -> None:
+    """Add a held block's use to its change's `MACHINE_USE` (360 R1): `fields` (step, kind,
+    level, share, weight, nested, pool) with when it ran, its `wall` and `cpu` seconds, and
+    `peak_kb`, null unless the block raised the children's peak (R2). Nothing with no `record`
+    or no accounting at either end (R5); a failure of any kind writes nothing (R6). Only into a
+    `runs/` the change already has: core reads that folder as the mark of a factory run (the hand
+    gate, the board, `status`), so a `check` on a change built by hand leaves it as it was."""
+    if record is None or not (record / MACHINE_USE).parent.is_dir():
+        return
+    try:
+        before, t0, since = start
+        after = _children_usage()
+        if before is None or after is None:
+            return
+        row = {
+            **fields, "since": since, "until": _utc_now(),
+            "wall": round(time.monotonic() - t0, 3),
+            "cpu": round(max(0.0, after[0] - before[0]), 3),
+            "peak_kb": after[1] if after[1] > before[1] else None,
+        }  # fmt: skip
+        _record_write(record / MACHINE_USE, json.dumps(row) + "\n", append=True)
+    except Exception:  # measuring never stops a step, nor masks what the step raised
+        pass
 
 
 def _ticket_alive(lock: Path) -> bool:
@@ -5363,12 +5414,25 @@ def machine_slots(
     What it publishes (359), none of which changes when the step starts: its ticket's `cause`
     each time the reason it waits changes (R2), each memory reading (R5), a hold for as long as
     it holds its slots (R4), and, for `step` (the command, `kind` when not given) with a change
-    folder `record`, the wait's row once it waited past the grace, taken or run out (R10)."""
+    folder `record`, the wait's row once it waited past the grace, taken or run out (R10).
+    And, with a `record`, what the block used once it held it, on every way out of it (360 R1,
+    R3), by `_use_end()`: a wait that ran out held nothing and writes none (R4). Measuring adds
+    no wait and no lock, and changes no weight, share or slot taken (R6)."""
     where = _slot_dir(root)
     slots, jobs = machine["slots"], machine["gate_jobs"]
-    need = max(0, step_weight(kind, slots, jobs) - held)
+    weight = step_weight(kind, slots, jobs)
+    need = max(0, weight - held)
+    used = {
+        "step": step or ("agent" if kind == "ui-agent" else kind),
+        "kind": "agent" if kind == "ui-agent" else kind, "level": level,
+        "share": machine_share(weight, slots), "weight": need, "nested": held, "pool": slots,
+    }  # fmt: skip
     if where is None or need == 0:
-        yield None, 0.0
+        measured = _use_start()
+        try:
+            yield None, 0.0
+        finally:
+            _use_end(record, measured, used)
         return
     kind = "agent" if kind == "ui-agent" else kind
     what = _slots_text(kind, need)
@@ -5456,9 +5520,11 @@ def machine_slots(
             "change": change, "kind": kind, "step": step or kind, "weight": need,
             "slots": taken, "since": time.time(),
         })  # fmt: skip
+        measured = _use_start()
         try:
             yield taken[0], waited
         finally:
+            _use_end(record, measured, used)
             if hold_token is not None:
                 _drop_pair(where / HOLD_NAME.format(hold_token),
                            where / HOLD_LOCK.format(hold_token), hold_fd)  # fmt: skip
@@ -5688,7 +5754,8 @@ def cmd_check(root: Path, ident: str) -> int:
     a gate's weight in the machine's pool while it runs, less what the agent session that runs it
     already holds (`MACHINE_HELD`, 355 R7), its output straight through and its exit code
     the command's: an agent's full run of the suite, waiting its turn with the gates. Writes
-    nothing and proves nothing to the script: the gate's record stays the one proof of a build.
+    only the machine's own records (its wait's and use's rows, 359, 360, into a factory run's
+    `runs/`) and proves nothing to the script: the gate's record stays the one proof of a build.
     With the base branch's `[park] exit` set, the output is caught and printed once the command
     ends, so a busy answer's lines can be read: its code is returned unchanged, with one
     `busy:` line on stderr (222 R14). A wait for a slot past `SLOT_WAIT` exits 1 (R12)."""
@@ -5800,7 +5867,13 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
     cpus = machine_share(machine["gate_weight"], machine["slots"])
     try:
         with machine_slots(
-            root, machine, folder.name, "gate", level, step="gate", record=folder
+            root,
+            machine,
+            folder.name,
+            "gate",
+            level,
+            step="build" if build else "gate",
+            record=folder,
         ) as (slot, waited):
             # Another worktree's close may have moved the base while this gate waited (326).
             _git_forget()
@@ -8769,11 +8842,11 @@ def deleted_sides(root: Path) -> list[dict]:
 
 # The change's own records a resolve run writes mid-rebase, the builder's or the resolver's (its
 # cost line, its step and the time of the step it left, `_record_land()`'s `LAND_TIMES`, a fresh
-# session's id, its session's wait for the machine, 359): staged by `--continue`, so they go into
-# the rebased commit and the rebase never refuses on them.
+# session's id, its session's wait for the machine, 359, and what it used, 360): staged by
+# `--continue`, so they go into the rebased commit and the rebase never refuses on them.
 RESOLVE_RECORDS = (
     COSTS, LAND_STEP, LAND_TIMES, Path("runs") / "builder.sessions",
-    Path("runs") / "resolver.sessions", MACHINE_WAITS,
+    Path("runs") / "resolver.sessions", MACHINE_WAITS, MACHINE_USE,
 )  # fmt: skip
 
 

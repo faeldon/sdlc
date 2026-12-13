@@ -1385,9 +1385,9 @@ def _gate_spreads(read: list[dict]) -> dict:
     return out
 
 
-# The steps that wait for the machine (359 R10), in the order the report names them; a step a row
-# names that isn't one of them is told after them.
-WAIT_STEPS = ("gate", "check", "precheck", "accept", "agent")
+# The steps that wait for the machine (359 R10), a landing's build its own (360 R7), in the order
+# the report names them; a step a row names that isn't one of them is told after them.
+WAIT_STEPS = ("gate", "build", "check", "precheck", "accept", "agent")
 
 
 def _wait_seconds(row: dict) -> float:
@@ -1420,6 +1420,40 @@ def _machine_waits(found: list[dict]) -> dict:
         "changes": sum(1 for c in found if c["machine_waits"]), "n": len(found),
         "per_change": _share(total, len(found)) if found else None,
     }  # fmt: skip
+
+
+def _ratio(part: float, whole: float) -> float | None:
+    """`part / whole` to two places, or None when there is nothing to divide by."""
+    return round(part / whole, 2) if whole else None
+
+
+def _use_figures(sums: dict) -> dict:
+    """One step's `use_by_step()` sums as rates over its wall time (360 R13): `cores` used,
+    `share` given, `slots` held, `ratio` (cores over share) and the largest `peak_mb`."""
+    cores, share = _ratio(sums["cpu"], sums["wall"]), _ratio(sums["share_s"], sums["wall"])
+    return {
+        "runs": sums["runs"], "cores": cores, "share": share,
+        "slots": _ratio(sums["slots_s"], sums["wall"]),
+        "ratio": _ratio(cores, share) if cores is not None and share is not None else None,
+        "peak_mb": sums["peak_kb"] // 1024 if sums["peak_kb"] is not None else None,
+    }  # fmt: skip
+
+
+def _machine_use(found: list[dict]) -> dict:
+    """What the factory changes' heavy steps used of the machine (360 R13), from the rows each
+    committed (`pipeline_counts()`' `machine_use`), summed by `factory_records.use_by_step()`:
+    `steps`, per step that ran, `_use_figures()` with `changes`, the changes it ran in, of `n`,
+    the factory changes; and `changes`, those with any row. A change with no rows is unmeasured,
+    never a use of 0. Steps are never summed into one another, so there is no total."""
+    records = sdlc.factory_records
+    rows = [r for c in found for r in c["machine_use"]]
+    sums = records.use_by_step(rows)
+    steps = {}
+    for step in [*WAIT_STEPS, *sorted(set(sums) - set(WAIT_STEPS))]:
+        if step in sums:
+            ran = sum(1 for c in found if any(r["step"] == step for r in c["machine_use"]))
+            steps[step] = {**_use_figures(sums[step]), "changes": ran, "n": len(found)}
+    return {"steps": steps, "changes": sum(1 for c in found if c["machine_use"]), "n": len(found)}
 
 
 def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> dict:
@@ -1487,6 +1521,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
             "n": len(scoped),
         },
         "machine": machine,
+        "use": _machine_use(found),
         "red_gate": {
             "builds": len(builds),
             "red": sum(builds),
@@ -1556,6 +1591,12 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
                 "machine_wait": round(
                     sum(_wait_seconds(r) for r in c["counts"]["machine_waits"]), 1
                 ),  # fmt: skip
+                "use": {
+                    step: _use_figures(sums)
+                    for step, sums in sdlc.factory_records.use_by_step(
+                        c["counts"]["machine_use"]
+                    ).items()
+                },
             }
             for c in window
             if c["counts"] is not None
@@ -2519,6 +2560,7 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
         "ship.",
         _coverage_line("landing", land),
         *_machine_text(pipeline.get("machine")),
+        *_use_text(pipeline.get("use")),
     ]
     return "Pipeline:\n\n" + "\n".join(lines)
 
@@ -2539,6 +2581,21 @@ def _machine_text(machine: dict | None) -> list[str]:
     ]
     for step, figures in machine["steps"].items():
         lines.append(f"  - {step}: {figures['waits']} waits, {_spread_text(figures['seconds'])}.")
+    return lines
+
+
+def _use_text(use: dict | None) -> list[str]:
+    """The pipeline's lines on what each kind of step used of the machine (360 R13): over how
+    many changes, then a line a step, the cores it used against the share it was given."""
+    if not use or not use["steps"]:
+        return []
+    lines = [f"- Machine use, by step, over {use['changes']} of {use['n']} factory changes:"]
+    for step, f in use["steps"].items():
+        peak = f"; peak {f['peak_mb']} MB" if f["peak_mb"] is not None else ""
+        lines.append(
+            f"  - {step}: {f['runs']} runs, {_num(f['cores'])} cores used of {_num(f['share'])} "
+            f"given (ratio {_num(f['ratio'])}), {_num(f['slots'])} slots held{peak}."
+        )
     return lines
 
 

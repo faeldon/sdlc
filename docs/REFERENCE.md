@@ -1767,7 +1767,7 @@ Its `pipeline` is where the factory's pipeline spends time and takes risks, read
 each factory run left in its change's own commit (the gate records `build/round-<N>.gate.md` and
 `build/land-<n>.gate.md`, `runs/step.md`, `runs/land-step.md`, `runs/land-train.md`,
 `runs/land-times.jsonl`, `runs/ejections.jsonl`, `runs/machine-waits.jsonl`,
-`build/land-accept.md` and `conflicts.md`) and from its `Sdlc-Landed`. `factory` and `by_hand` are as in `autonomy`; a change built by hand is in
+`runs/machine-use.jsonl`, `build/land-accept.md` and `conflicts.md`) and from its `Sdlc-Landed`. `factory` and `by_hand` are as in `autonomy`; a change built by hand is in
 no other figure. Every figure carries `n`, and a rate, share, median or percentile is null when
 `n` is 0. `gates.window` and `gates.previous` (the window before this one; null with no
 retrospective before it) give the `round` and `land` gates' attempts, each its `seconds` and
@@ -1775,7 +1775,8 @@ retrospective before it) give the `round` and `land` gates' attempts, each its `
 and nearest-rank `p85`, and `round_check` the same over the round attempts that ran
 `commands.round_check` (their `Scope: round` line); an attempt from before `Waited:` counts in
 `seconds` alone, and the hand gate's `build/gate.md` is in neither. `machine` is those changes'
-waits for the machine, by step and by cause, from `runs/machine-waits.jsonl` (*Metrics*). `round_check`, over the landed
+waits for the machine, by step and by cause, from `runs/machine-waits.jsonl`, and `use` what
+each kind of step used against the share it was given, from `runs/machine-use.jsonl` (*Metrics*). `round_check`, over the landed
 changes whose round gate ran a round check (`changes`, `n`): those a landing's gate then ejected
 (`missed`), their gate ejections (`ejections`) and `rate`. It is an upper bound on the round
 check's misses: a train's prefix can fail on two changes meeting as well as on a test it skipped.
@@ -2161,6 +2162,32 @@ cause, not when: close lays its span out as the slots' wait first, then memory's
 The retrospective's pipeline also reads those rows as recorded (`pipeline.machine`): each step's
 waits and the spread of their seconds, the seconds by cause, whether the slots or memory dominate,
 and the seconds per factory change, the evidence for sizing `[machine] slots`.
+
+What each kind of heavy step used goes on lines of their own, on a factory change's `Close`
+commit (never a dropped one's or one built by hand): `Sdlc-Use: <step> runs=<n> wall=<s>
+cpu=<s> share=<core-s> slots=<slot-s> peak_mb=<n>`, one line a step (`gate`, `build`, `check`,
+`precheck`, `accept`, `agent`, then any other), read from the branch's `runs/machine-use.jsonl`.
+Each heavy step with a change folder (a round's or a landing's gate, a landing's build, `check`,
+`precheck`, `accept`, an agent session) adds one row there as it lets its slots go, failed or
+timed out included: its step, kind and level, when it ran, its `wall` seconds, the `cpu` seconds
+(user plus system) of the children that ended during it, from the operating system's own
+accounting (`getrusage(RUSAGE_CHILDREN)`), their `peak_kb` (the largest single process's peak,
+null when the step didn't raise it), its `share` (`SDLC_CPUS`), the `weight` it took, the weight
+its caller already held (`nested`, a check inside an agent's session) and the pool. `cpu` is a
+lower bound: a process orphaned or left in the background isn't counted. An agent session's row
+covers the session and the commands it ran. A step that never held its slots writes none, a
+change with no `runs/` folder gets none (a `check` on a change built by hand leaves it as it was,
+unless it had to wait for the machine, when its wait row has already made `runs/`), and where the
+platform has no such accounting (Windows) none is written. On the line, `wall` and `cpu`
+are the step's seconds summed, `share` the core-seconds it was given, `slots` the slot-seconds it
+held and `peak_mb` the largest peak, left out when unknown, never 0. Steps are never summed into
+one another: a check inside an agent's session is in both. When building them fails, they are
+left out and `Sdlc-Coverage` gains ` use=failed`. A `Close` commit without any was closed before
+use was recorded, or had none: unmeasured, never a use of 0. The retrospective's pipeline reads
+the rows as recorded (`pipeline.use`): per step its runs, the `cores` it used and the `share` it
+was given and `slots` it held (each over its wall time), `ratio` (cores over share), the largest
+`peak_mb`, and the changes it ran in, of `n`, so a host can see which kinds use more or less than
+they hold.
 
 What the change ran on goes on the line after it, on every `Close` and `Drop` commit:
 `Sdlc-Runtime: claude=<v>[,<v>…] models=<m>[,<m>…] plugin=<v>`. `claude` is each Claude Code

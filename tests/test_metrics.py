@@ -2498,3 +2498,221 @@ def test_a_wait_recorded_twice_counts_once() -> None:
     timed = {"pool": new["pool"], "memory": new["memory"]}
     split = metrics.idle_split(at, ready, [], timed, new["gate"], new["slot"])
     assert (split["pool"], split["memory"], split["slot"]) == (60, 30, 0), split
+
+
+# ---------------------------------------------------------------- 360: what each step used
+
+_records_spec = importlib.util.spec_from_file_location(
+    "factory_records_use", ROOT / "scripts" / "factory_records.py"
+)
+records = importlib.util.module_from_spec(_records_spec)
+_records_spec.loader.exec_module(records)
+
+
+def _use(step: str, since: str, until: str, **fields) -> str:
+    return json.dumps({"step": step, "kind": fields.pop("kind", step), "level": "normal",
+                       "since": f"2026-12-13T{since}Z", "until": f"2026-12-13T{until}Z",
+                       **fields})  # fmt: skip
+
+
+@pytest.mark.portable
+def test_machine_use_reads_every_row_shape() -> None:
+    """360 R9: `machine_use()` keeps good rows in order, reads a missing peak, share, weight or
+    nested as None, passes over a row without both times, with them out of order, or with a
+    negative or no-number `wall` or `cpu`, and never raises."""
+    text = "\n".join([
+        _use("gate", "10:00:00", "10:01:40", wall=100, cpu=640.5, peak_kb=204800, share=12,
+             weight=4, nested=0, pool=6),
+        _use("agent", "11:00:00", "11:10:00", wall=600.0, cpu=90),
+        json.dumps({"step": "gate", "since": "2026-12-13T12:00:00Z", "wall": 1, "cpu": 1}),
+        _use("gate", "12:00:10", "12:00:00", wall=1, cpu=1),
+        _use("gate", "12:00:00", "12:00:10", wall=-1, cpu=1),
+        _use("gate", "12:00:00", "12:00:10", wall=10, cpu="lots"),
+        _use("gate", "12:00:00", "12:00:10", wall=10, cpu=True),
+        _use("gate", "12:00:00", "12:00:10", wall=10),
+        json.dumps({"step": 7, "since": "2026-12-13T13:00:00Z", "until": "2026-12-13T13:00:05Z",
+                    "wall": 5, "cpu": 2, "peak_kb": "big", "share": -3}),
+        "not json", "[1]", "",
+    ])  # fmt: skip
+    found = records.machine_use(text)
+    assert [(r["step"], r["wall"], r["cpu"]) for r in found] == [
+        ("gate", 100.0, 640.5),
+        ("agent", 600.0, 90.0),
+        ("unknown", 5.0, 2.0),
+    ]
+    gate, agent, odd = found
+    assert (gate["peak_kb"], gate["share"], gate["weight"], gate["nested"], gate["pool"]) == (
+        204800, 12, 4, 0, 6
+    )  # fmt: skip
+    assert (agent["peak_kb"], agent["share"], agent["weight"], agent["nested"]) == (None,) * 4
+    assert (odd["peak_kb"], odd["share"], odd["kind"]) == (None, None, None)
+    assert gate["since"] < gate["until"] and gate["kind"] == "gate"
+    for bad in ("", "{", "\x00", "null"):
+        assert records.machine_use(bad) == []
+
+
+@pytest.mark.portable
+def test_use_by_step_sums_each_step_apart() -> None:
+    """360 R10: each step's runs, wall and cpu summed, share and slots as seconds held, the
+    largest known peak; a check nested inside an agent's session is its own step, never added
+    into the agent's, and an unknown peak stays None."""
+    rows = records.machine_use("\n".join([
+        _use("gate", "10:00:00", "10:01:40", wall=100, cpu=600, peak_kb=1000, share=12, weight=4,
+             nested=0),
+        _use("gate", "10:10:00", "10:10:50", wall=50, cpu=300, peak_kb=3000, share=12, weight=4,
+             nested=0),
+        _use("agent", "11:00:00", "11:10:00", wall=600, cpu=120, share=3, weight=1, nested=0),
+        _use("check", "11:02:00", "11:03:00", wall=60, cpu=500, peak_kb=2000, share=9, weight=3,
+             nested=1, kind="gate"),
+    ]))  # fmt: skip
+    got = records.use_by_step(rows)
+    assert got == {
+        "gate": {"runs": 2, "wall": 150.0, "cpu": 900.0, "share_s": 1800.0, "slots_s": 600.0,
+                 "peak_kb": 3000},
+        "agent": {"runs": 1, "wall": 600.0, "cpu": 120.0, "share_s": 1800.0, "slots_s": 600.0,
+                  "peak_kb": None},
+        "check": {"runs": 1, "wall": 60.0, "cpu": 500.0, "share_s": 540.0, "slots_s": 180.0,
+                  "peak_kb": 2000},
+    }  # fmt: skip
+    assert records.use_by_step([]) == {}
+
+
+@pytest.mark.portable
+def test_use_trailers_round_trip() -> None:
+    """360 R11: one `Sdlc-Use` line per step, in the retrospective's step order then any other
+    by name, whole numbers only, `peak_mb` from KiB; read back as `use: {step: {field: int}}`;
+    the order is a copy of `retro.WAIT_STEPS`, pinned."""
+    by_step = {
+        "agent": {"runs": 2, "wall": 1200.4, "cpu": 240.6, "share_s": 3601.2, "slots_s": 1200.4,
+                  "peak_kb": 512 * 1024 + 300},
+        "odd/step": {"runs": 1, "wall": 1.0, "cpu": 0.2, "share_s": 1.0, "slots_s": 1.0,
+                     "peak_kb": 2048},
+        "gate": {"runs": 1, "wall": 99.5, "cpu": 640.49, "share_s": 1194.0, "slots_s": 398.0,
+                 "peak_kb": 300 * 1024},
+    }  # fmt: skip
+    lines = metrics.use_trailers(by_step)
+    assert lines == [
+        "Sdlc-Use: gate runs=1 wall=100 cpu=640 share=1194 slots=398 peak_mb=300",
+        "Sdlc-Use: agent runs=2 wall=1200 cpu=241 share=3601 slots=1200 peak_mb=512",
+        "Sdlc-Use: odd-step runs=1 wall=1 cpu=0 share=1 slots=1 peak_mb=2",
+    ], lines
+    back = metrics.parse_trailers("\n".join(lines))["use"]
+    assert back["gate"] == {"runs": 1, "wall": 100, "cpu": 640, "share": 1194, "slots": 398,
+                            "peak_mb": 300}  # fmt: skip
+    assert set(back) == {"gate", "agent", "odd-step"}
+    assert metrics.use_trailers({}) == []
+    sdlc = _sdlc_module("sdlc_use_order")
+    assert metrics.USE_STEPS == sdlc.retro.WAIT_STEPS
+
+
+@pytest.mark.portable
+def test_use_trailer_leaves_unknown_peak_out() -> None:
+    """360 R11: a step with no known peak has no `peak_mb`, never `peak_mb=0`, and reads back
+    without it."""
+    [line] = metrics.use_trailers({"check": {"runs": 1, "wall": 60.0, "cpu": 500.0,
+                                             "share_s": 540.0, "slots_s": 180.0,
+                                             "peak_kb": None}})  # fmt: skip
+    assert line == "Sdlc-Use: check runs=1 wall=60 cpu=500 share=540 slots=180", line
+    assert "peak_mb" not in metrics.parse_trailers(line)["use"]["check"]
+
+
+def _sdlc_module(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / "sdlc.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+USE_ROWS = "\n".join([
+    _use("gate", "10:00:00", "10:01:40", wall=100, cpu=600, peak_kb=2048, share=12, weight=4,
+         nested=0),
+    _use("agent", "11:00:00", "11:10:00", wall=600, cpu=120, share=3, weight=1, nested=0),
+]) + "\n"  # fmt: skip
+
+
+def _factory_branch(root: Path, name: str, files: dict) -> None:
+    """A repo whose branch `name` holds a change folder with `files`, committed."""
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c",
+                        "user.email=t@example.com", *args], check=True,
+                       capture_output=True)  # fmt: skip
+
+    root.mkdir(parents=True, exist_ok=True)
+    git("init", "-q", "-b", "main")
+    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "init")
+    git("checkout", "-q", "-b", name)
+    folder = root / ".sdlc" / "work" / name
+    for rel, text in files.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text, encoding="utf-8", newline="\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "built")
+
+
+class _Frozen(datetime):
+    """`datetime` with a fixed `now()`, so two closes measure the same elapsed time."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 12, 14, 9, 30, tzinfo=tz)
+
+
+INTENT = "---\nid: 008\nslug: reopen-drafts\ntier: 1\nstage: {stage}\ncreated: 2026-12-13\n---\n"
+
+
+def test_close_writes_use_lines_or_says_it_failed(tmp_path: Path, monkeypatch) -> None:
+    """360 R12: close writes a factory change's `Sdlc-Use` lines from its branch's
+    `runs/machine-use.jsonl`; a change with no rows, one built by hand and a dropped one get
+    none; a reader that raises drops only these lines, adds ` use=failed` to `Sdlc-Coverage`
+    and leaves every other trailer as it was."""
+    sdlc = _sdlc_module("sdlc_use_close")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    name = "008-reopen-drafts"
+
+    def measured(case: str, files: dict) -> list[str]:
+        root = tmp_path / case
+        _factory_branch(root, name, files)
+        cfg = sdlc.load_config(root)[0]
+        cfg["metrics"]["transcripts"] = False
+        return sdlc.closing.measure_change(root, name, cfg)[1]
+
+    built = {"intent.md": INTENT.format(stage="test"), "decision.md": "DECISION: READY\n"}
+    lines = measured("factory", {**built, "runs/machine-use.jsonl": USE_ROWS})
+    use = [ln for ln in lines if ln.startswith("Sdlc-Use:")]
+    assert use == [
+        "Sdlc-Use: gate runs=1 wall=100 cpu=600 share=1200 slots=400 peak_mb=2",
+        "Sdlc-Use: agent runs=1 wall=600 cpu=120 share=1800 slots=600",
+    ], lines
+    assert not [ln for ln in measured("no-rows", built) if ln.startswith("Sdlc-Use:")]
+    by_hand = {"intent.md": INTENT.format(stage="test"), "runs/machine-use.jsonl": USE_ROWS}
+    assert not [ln for ln in measured("by-hand", by_hand) if ln.startswith("Sdlc-Use:")]
+    dropped = {**built, "intent.md": INTENT.format(stage="dropped"),
+               "runs/machine-use.jsonl": USE_ROWS}  # fmt: skip
+    assert not [ln for ln in measured("dropped", dropped) if ln.startswith("Sdlc-Use:")]
+
+    def raising(rows):
+        raise RuntimeError("a bad sum")
+
+    monkeypatch.setattr(sdlc.factory_records, "use_by_step", raising)
+    failed = measured("failed", {**built, "runs/machine-use.jsonl": USE_ROWS})
+    assert not [ln for ln in failed if ln.startswith("Sdlc-Use:")]
+    [coverage] = [ln for ln in failed if ln.startswith("Sdlc-Coverage:")]
+    assert coverage.endswith(" use=failed"), coverage
+    [before] = [ln for ln in lines if ln.startswith("Sdlc-Coverage:")]
+    assert coverage == before + " use=failed"
+    rest = [ln for ln in lines if not ln.startswith(("Sdlc-Use:", "Sdlc-Coverage:"))]
+    assert [ln for ln in failed if not ln.startswith("Sdlc-Coverage:")] == rest
+
+
+@pytest.mark.portable
+def test_docs_name_the_use_record() -> None:
+    """360 R14: REFERENCE.md names `runs/machine-use.jsonl` and `Sdlc-Use`, and the factory's
+    README names the record beside the machine's waits."""
+    reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+    assert "runs/machine-use.jsonl" in reference and "Sdlc-Use" in reference
+    assert "runs/machine-use.jsonl" in readme

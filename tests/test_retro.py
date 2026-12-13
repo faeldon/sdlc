@@ -6894,6 +6894,75 @@ def test_the_retro_counts_machine_waits_by_step_and_cause(tmp_path: Path) -> Non
     assert "slots dominate" in text and "- gate: 2 waits" in text, text
 
 
+def _use_row(
+    step: str, at: str, wall: float, cpu: float, share: int, weight: int, peak_kb: int | None = None
+) -> str:
+    return json.dumps({"step": step, "kind": "gate", "level": "normal",
+                       "since": f"2026-10-01T{at}Z", "until": f"2026-10-01T{at}Z", "wall": wall,
+                       "cpu": cpu, "peak_kb": peak_kb, "share": share, "weight": weight,
+                       "nested": 0, "pool": 8}) + "\n"  # fmt: skip
+
+
+def test_pipeline_use_per_step(tmp_path: Path) -> None:
+    """360 R13: the pipeline's `use` reads each factory change's committed use rows, summed by
+    step: runs, the cores used (cpu over wall), the share given and the slots held (each over
+    wall), cores over share, the largest peak, and the changes of `n`; a change with no rows is
+    unmeasured, never a use of 0; each change's own figures are in `changes` alone, which only
+    `--metrics` prints; the report gives a line a step."""
+    root = _repo(tmp_path)
+    rows = (_use_row("gate", "10:00:00", 100, 400, 6, 6, 2048)
+            + _use_row("gate", "10:10:00", 100, 800, 6, 6, 4096)
+            + _use_row("agent", "11:00:00", 600, 120, 1, 1))  # fmt: skip
+    _factory(root, "001-reopen-drafts", {"decision.md": READY,
+                                         "runs/machine-use.jsonl": rows})  # fmt: skip
+    _factory(root, "002-draft-titles", {
+        "decision.md": READY,
+        "runs/machine-use.jsonl": _use_row("gate", "12:00:00", 200, 0, 6, 6),
+    })  # fmt: skip
+    _factory(root, "003-no-rows", {"decision.md": READY})
+    _close(root, "004-by-hand")
+    use = _pipeline(root)["use"]
+    assert use["steps"]["gate"] == {
+        "runs": 3,
+        "cores": 3.0,
+        "share": 6.0,
+        "slots": 6.0,
+        "ratio": 0.5,
+        "peak_mb": 4,
+        "changes": 2,
+        "n": 3,
+    }, use
+    assert use["steps"]["agent"] == {
+        "runs": 1,
+        "cores": 0.2,
+        "share": 1.0,
+        "slots": 1.0,
+        "ratio": 0.2,
+        "peak_mb": None,
+        "changes": 1,
+        "n": 3,
+    }, use
+    assert list(use["steps"]) == ["gate", "agent"]
+    assert (use["changes"], use["n"]) == (2, 3)
+    by_change = {c["name"]: c["use"] for c in _pipeline(root)["changes"]}
+    assert by_change["003-no-rows"] == {} and by_change["002-draft-titles"]["gate"]["cores"] == 0.0
+    text = sdlc.retro._pipeline_speed_text(_pipeline(root), {})
+    assert "Machine use, by step, over 2 of 3 factory changes" in text, text
+    assert "- gate: 3 runs, 3 cores used of 6 given (ratio 0.5), 6 slots held" in text, text
+    assert "peak 4 MB" in text and "- agent: 1 runs" in text, text
+    out = sdlc.retro._lean_out(_retro(root), metrics=False)
+    assert "changes" not in out["pipeline"] and "use" in out["pipeline"]
+
+
+def test_use_quotients_are_null_with_nothing_to_divide() -> None:
+    """360 R13: with no wall, or no share given, every quotient is null, never 0."""
+    found = [{"machine_use": [{"step": "check", "wall": 0.0, "cpu": 0.0, "share": None,
+                               "weight": None, "peak_kb": None}]}]  # fmt: skip
+    step = sdlc.retro._machine_use(found)["steps"]["check"]
+    assert (step["cores"], step["share"], step["slots"], step["ratio"]) == (None,) * 4, step
+    assert sdlc.retro._machine_use([])["steps"] == {}
+
+
 def test_no_machine_wait_reads_as_none(tmp_path: Path) -> None:
     """359 R15: with no rows, nothing dominates, the seconds are 0 and the steps none; with no
     factory change, the per-change figure is null."""

@@ -1181,8 +1181,9 @@ def pipeline_counts(show, listing) -> dict | None:
     `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`; `accepts`, the landing's
     attempts in `LAND_ACCEPT` a person ran (`landing_accepts()`); `resolves`, the
     `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and `depth`,
-    `STEP`'s `DEPTH:`; and `machine_waits`, its steps' waits for the machine
-    (`machine_waits()`, 359 R15). A figure no record holds is None or empty, never a zero made
+    `STEP`'s `DEPTH:`; `machine_waits`, its steps' waits for the machine
+    (`machine_waits()`, 359 R15); and `machine_use`, what they used once they held their slots
+    (`machine_use()`, 360 R13). A figure no record holds is None or empty, never a zero made
     up. None for a change built by hand (no `decision.md`). Never raises."""
     if show(DECISION_FILE) is None:
         return None
@@ -1224,6 +1225,7 @@ def pipeline_counts(show, listing) -> dict | None:
         "conflicts": len(resolved_files(show(CONFLICTS) or "")),
         "depth": step["depth"] if step else None,
         "machine_waits": machine_waits(show(MACHINE_WAITS.as_posix()) or ""),
+        "machine_use": machine_use(show(MACHINE_USE.as_posix()) or ""),
     }  # fmt: skip
 
 
@@ -1936,13 +1938,15 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
 # `tests/test_modules.py`: a hold in the git common dir for as long as it holds its slots (its
 # content in `HOLD_NAME`, its liveness in `HOLD_LOCK`, which `sdlc.py`'s `machine_use()` tries as
 # `gate_queue()` tries a ticket's, never removing one), the last memory reading
-# (`MACHINE_READING`), and each wait a change's steps made, in its folder (`MACHINE_WAITS`). A
-# park on the machine is a park on `SLOT_BUSY` or `MEMORY_BUSY`.
+# (`MACHINE_READING`), and each wait a change's steps made, in its folder (`MACHINE_WAITS`), with
+# what each step used once it held its slots (`MACHINE_USE`, 360). A park on the machine is a park
+# on `SLOT_BUSY` or `MEMORY_BUSY`.
 HOLD_NAME = "sdlc-factory-gate-hold-{}.json"
 HOLD_LOCK = "sdlc-factory-gate-hold-{}.lock"
 HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
 MACHINE_READING = "sdlc-factory-machine-reading.json"
 MACHINE_WAITS = Path("runs") / "machine-waits.jsonl"
+MACHINE_USE = Path("runs") / "machine-use.jsonl"
 SLOT_BUSY = {"resource": "gate slot", "holder": "another gate", "until": None}
 MEMORY_BUSY = {"resource": "memory", "holder": "other processes", "until": None}
 # Why a wait went on, as `machine_waits()` gives a row's seconds: the pool's slots, memory, or a
@@ -2019,6 +2023,62 @@ def machine_waits(text: str) -> list[dict]:
             "unknown": 0.0 if pool or memory else span,
             "took": row["took"] if isinstance(row.get("took"), bool) else None,
         })  # fmt: skip
+    return out
+
+
+def _number(value: object) -> float | None:
+    """A number of 0 or more, as a float; None for anything else, a bool included."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        return None
+    return float(value)
+
+
+def _whole_or_none(value: object) -> int | None:
+    return value if _whole(value) and value >= 0 else None
+
+
+def machine_use(text: str) -> list[dict]:
+    """`MACHINE_USE`'s rows, in order (360 R9): each with its `step` (`unknown` when it names
+    none), `kind` and `level` (None when not named), `since` and `until` as datetimes, `wall`
+    and `cpu` seconds, and `peak_kb`, `share`, `weight`, `nested` and `pool`, each a whole number
+    or None when missing or not one. A row without both times, with them out of order, or whose
+    `wall` or `cpu` is missing, negative or no number, is passed over. A measure, never a
+    verdict: nothing vouches for it. Never raises."""
+    out = []
+    for row in _json_rows(text):
+        since, until = _run_time(row.get("since")), _run_time(row.get("until"))
+        wall, cpu = _number(row.get("wall")), _number(row.get("cpu"))
+        if not (since and until and since <= until) or wall is None or cpu is None:
+            continue
+        out.append({
+            "step": row["step"] if isinstance(row.get("step"), str) else "unknown",
+            "kind": row["kind"] if isinstance(row.get("kind"), str) else None,
+            "level": row["level"] if isinstance(row.get("level"), str) else None,
+            "since": since, "until": until, "wall": wall, "cpu": cpu,
+            **{k: _whole_or_none(row.get(k)) for k in ("peak_kb", "share", "weight", "nested",
+                                                       "pool")},
+        })  # fmt: skip
+    return out
+
+
+def use_by_step(rows: list[dict]) -> dict[str, dict]:
+    """`machine_use()`' rows summed by step, in the order each step first appears (360 R10), the
+    one sum close's `Sdlc-Use` and the retrospective build on: `runs`; `wall` and `cpu`, summed;
+    `share_s`, core-seconds given (`share` times `wall`), and `slots_s`, slot-seconds held
+    (`weight` times `wall`), each over the rows that name it; and `peak_kb`, the largest known,
+    else None. Never adds one step into another: a check inside an agent's session is in both
+    rows, and summing them would count its seconds twice."""
+    out: dict[str, dict] = {}
+    for row in rows:
+        s = out.setdefault(row["step"], {"runs": 0, "wall": 0.0, "cpu": 0.0, "share_s": 0.0,
+                                         "slots_s": 0.0, "peak_kb": None})  # fmt: skip
+        s["runs"] += 1
+        s["wall"] += row["wall"]
+        s["cpu"] += row["cpu"]
+        s["share_s"] += (row["share"] or 0) * row["wall"]
+        s["slots_s"] += (row["weight"] or 0) * row["wall"]
+        if row["peak_kb"] is not None:
+            s["peak_kb"] = max(s["peak_kb"] or 0, row["peak_kb"])
     return out
 
 

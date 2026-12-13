@@ -193,6 +193,23 @@ reader that branches on the value names all three. An `autopilot` landing is cou
 `autopilot=1` in `Sdlc-Totals`, beside `auto=`, and its ship and close read `autopilot` in
 `Sdlc-Happy`, which no first-time rate counts: neither is ever the person's.
 
+What each kind of heavy factory step used of the machine, on lines of their own (360):
+
+    use_trailers(by_step)                         -> [line]    `Sdlc-Use`, one per step
+
+`by_step` is `factory_records.use_by_step()` over the change's `runs/machine-use.jsonl`, the
+rows `factory.py` writes as each step that held slots ends: its children's CPU and peak memory
+from the operating system's accounting, `getrusage(RUSAGE_CHILDREN)`. `Sdlc-Use: <step> runs=<n>
+wall=<s> cpu=<s> share=<core-s> slots=<slot-s> peak_mb=<n>`, whole numbers, one line a step in
+`USE_STEPS` order then any other by name, read back as `use: {step: {field: int}}`: `wall` and
+`cpu` the steps' seconds summed, `share` the core-seconds they were given (`SDLC_CPUS` times
+wall), `slots` the slot-seconds they held, and `peak_mb` the largest single process's peak, left
+out when unknown, never 0. `cpu` is a lower bound: a process orphaned or left in the background
+isn't counted. Steps are never summed into one another (a check inside an agent's session is in
+both). Close writes them on a factory change's `Close` commit, never a dropped one's; a failure
+leaves them out and `Sdlc-Coverage` gains ` use=failed`. A `Close` commit without any was closed
+before use was recorded, or recorded none: unmeasured, never a use of 0.
+
 Where a change's finding came from goes on a line of its own, `Sdlc-Origin: <host|self>`, read
 back as `origin`, its text. Close writes it on `Close` commits only, from the intent's `origin:`
 line, and only for one of the two words. A `Close` commit without it was closed before origins
@@ -1678,6 +1695,25 @@ def _pairs(values: dict) -> str:
     return " ".join(f"{k}={v}" for k, v in values.items())
 
 
+# The steps `Sdlc-Use` names first, in this order: a copy of `retro.WAIT_STEPS`, pinned.
+USE_STEPS = ("gate", "build", "check", "precheck", "accept", "agent")
+
+
+def use_trailers(by_step: dict) -> list[str]:
+    """`Sdlc-Use` lines from `factory_records.use_by_step()`' sums (360 R11): one a step, in
+    `USE_STEPS` order then the rest by name, whole numbers, `peak_mb` only when known."""
+    order = [*(s for s in USE_STEPS if s in by_step), *sorted(set(by_step) - set(USE_STEPS))]
+    lines = []
+    for step in order:
+        s = by_step[step]
+        fields = {"runs": s["runs"], "wall": round(s["wall"]), "cpu": round(s["cpu"]),
+                  "share": round(s["share_s"]), "slots": round(s["slots_s"])}  # fmt: skip
+        if s.get("peak_kb") is not None:
+            fields["peak_mb"] = s["peak_kb"] // 1024
+        lines.append(f"Sdlc-Use: {_word(step)} {_pairs(fields)}")
+    return lines
+
+
 def trailers(summary: dict) -> list[str]:
     """The summary as `Sdlc-*` trailer lines: minutes and token counts as whole numbers."""
     clocks = ("elapsed", "agent", "response", "away", "blocked")
@@ -2111,6 +2147,8 @@ def parse_trailers(body: str | None) -> dict | None:
             out.setdefault("extra", {})[name] = fields
         elif key == "skill" and name:
             out.setdefault("skills", {})[name] = fields
+        elif key == "use" and name:
+            out.setdefault("use", {})[name] = fields
         elif key == "aftergate" and name:
             out.setdefault("after_gate", {})[name] = fields
         elif key == "blocked" and name:

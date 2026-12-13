@@ -349,6 +349,18 @@ spec.
   wait that ran out). Close reads the rows into `Sdlc-Lead`'s `wait_pool`, `wait_memory`,
   `idle_pool` and `idle_memory`, and the retrospective reports them by step and by cause. None of
   this changes when a step starts: a record that can't be written is left unwritten.
+  Every step with a change folder, whether it waited or not, also adds a row to the change's
+  `runs/machine-use.jsonl` as it lets its slots go, failed or timed out included: what it used, its children's CPU seconds and
+  their peak memory over its wall time, from the operating system's own accounting
+  (`getrusage(RUSAGE_CHILDREN)`), beside the share it was given (`SDLC_CPUS`), the weight it took
+  and the weight its caller held. A landing's build is its own step, `build`. The CPU is a lower
+  bound (a process orphaned by a timeout, or left in the background, isn't counted), the peak is
+  the largest single process's, never a sum across workers, and an agent session's row covers the
+  commands it ran. Where the platform has no such accounting (Windows) no row is written, nor in
+  a change with no `runs/` folder: a `check` on a change built by hand leaves it as it was, unless
+  it had to wait for the machine, when its wait row has already made `runs/`. Close
+  sums the rows by step into `Sdlc-Use` lines, and the retrospective reports, by step, the cores
+  used against the share given and the slots held: the evidence for sizing `[machine] slots`.
   To put a change's waiting steps (its gates and agent sessions) ahead of other changes' `normal`
   ones, run this from a terminal in the repo (its main checkout or the change's worktree), and the
   same with `--clear` added to take the mark away:

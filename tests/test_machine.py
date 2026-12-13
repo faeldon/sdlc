@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import tomllib
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
@@ -1207,3 +1208,259 @@ def test_a_second_wait_adds_a_row_and_keeps_the_first(tmp_path, monkeypatch) -> 
         STEPS["check"](root)
     text = (folder / factory.MACHINE_WAITS).read_text(encoding="utf-8")
     assert text.startswith(first) and len(_rows(folder)) == 2, text
+
+
+# ---------------------------------------------------------------- 360: what a step used
+
+# A child that burns a little CPU, so a step's `cpu` is never 0.
+BURN = f'"{Path(sys.executable).as_posix()}" -c "sum(i * i for i in range(400000))"'
+
+
+def _use_rows(folder: Path) -> list[dict]:
+    path = folder / factory.MACHINE_USE
+    if not path.is_file():
+        return []
+    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _burning_change(tmp_path: Path, monkeypatch, kind: str) -> Path:
+    """`_step_change()`, its check and build commands, its agent's session and its `sdlc.py
+    accept` each running `BURN` as a child of this process."""
+    root, _, _ = _step_change(tmp_path, monkeypatch, kind)
+    (root / ".sdlc" / "work" / NAME / "runs").mkdir(exist_ok=True)  # a factory run's
+    _gate_config(root, BURN, f"build = {json.dumps(BURN)}\n")
+    real_sdlc, real_claude = factory._sdlc, factory._claude
+
+    def sdlc(args, cwd, **k):
+        subprocess.run(factory._sh(BURN), check=True)
+        return real_sdlc(args, cwd, **k)
+
+    def claude(argv, cwd):
+        subprocess.run(factory._sh(BURN), check=True)
+        return real_claude(argv, cwd)
+
+    monkeypatch.setattr(factory, "_sdlc", sdlc)
+    monkeypatch.setattr(factory, "_claude", claude)
+    monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
+    return root
+
+
+# The step each kind's row names, and the kind of weight it took.
+USE_STEPS = {"gate": ("gate", "gate"), "land": ("gate", "gate"), "land-build": ("build", "gate"),
+             "check": ("check", "gate"), "accept": ("accept", "accept"),
+             "precheck": ("precheck", "accept"), "agent": ("agent", "agent")}  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", list(STEPS))
+def test_each_step_kind_writes_one_use_row(tmp_path, capfd, monkeypatch, kind) -> None:
+    """360 R1: each heavy step with a change folder adds one row to `runs/machine-use.jsonl`:
+    its step and kind, level, since and until, the wall and CPU seconds of the block, the peak,
+    its share, its weight, the weight its caller held and the pool."""
+    root = _burning_change(tmp_path, monkeypatch, kind)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 18)
+    STEPS[kind](root)
+    capfd.readouterr()
+    [row] = _use_rows(root / ".sdlc" / "work" / NAME)
+    assert (row["step"], row["kind"]) == USE_STEPS[kind], row
+    assert row["level"] == ("land" if kind in ("land", "land-build", "accept") else "normal")
+    assert row["cpu"] > 0 and row["wall"] > 0, row
+    assert row["share"] == int(SHARES[kind]) and row["pool"] == 6 and row["nested"] == 0, row
+    assert row["weight"] == (1 if kind == "agent" else 4), row
+    assert row["peak_kb"] is None or row["peak_kb"] > 0, row
+    since = datetime.strptime(row["since"], "%Y-%m-%dT%H:%M:%SZ")
+    assert since <= datetime.strptime(row["until"], "%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_a_check_inside_an_agent_names_what_its_caller_held(tmp_path, monkeypatch) -> None:
+    """360 R1: a check run inside an agent's session takes the gate's weight less the agent's,
+    and its row says both."""
+    root = _burning_change(tmp_path, monkeypatch, "check")
+    monkeypatch.setattr(factory, "usable_cores", lambda: 18)
+    monkeypatch.setenv(factory.MACHINE_HELD, "1")
+    assert STEPS["check"](root) == 0
+    [row] = _use_rows(root / ".sdlc" / "work" / NAME)
+    assert (row["step"], row["weight"], row["nested"]) == ("check", 3, 1), row
+    assert row["share"] == 12, "the share is the gate's whole weight's, as the check is told"
+
+
+class _Usage:
+    def __init__(self, cpu: float, maxrss: int) -> None:
+        self.ru_utime, self.ru_stime, self.ru_maxrss = cpu * 0.75, cpu * 0.25, maxrss
+
+
+def _fake_resource(monkeypatch, readings: list) -> None:
+    """A stand-in `resource` module whose `getrusage` gives `readings` in turn."""
+    import types
+
+    mod = types.ModuleType("resource")
+    mod.RUSAGE_CHILDREN = -1
+
+    def getrusage(who):
+        assert who == -1
+        reading = readings.pop(0)
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
+    mod.getrusage = getrusage
+    monkeypatch.setitem(sys.modules, "resource", mod)
+
+
+@pytest.mark.parametrize(("platform", "kb"), [("darwin", 2048), ("linux", 2 * 1024 * 1024)])
+def test_use_row_reads_rusage_across_the_block(tmp_path, monkeypatch, platform, kb) -> None:
+    """360 R2: `cpu` is user plus system time's difference across the block; `peak_kb` is
+    `ru_maxrss` in KiB, from bytes on macOS, and null when the block didn't raise it."""
+    root = _repo(tmp_path)
+    record = tmp_path / "change"
+    (record / "runs").mkdir(parents=True)
+    monkeypatch.setattr(sys, "platform", platform)
+    maxrss = 2 * 1024 * 1024
+    _fake_resource(monkeypatch, [_Usage(10.0, 100), _Usage(13.5, maxrss),
+                                 _Usage(20.0, maxrss), _Usage(21.0, maxrss)])  # fmt: skip
+    machine = factory.machine_of(4)
+    with factory.machine_slots(root, machine, "008-x", "gate", record=record):
+        pass
+    with factory.machine_slots(root, machine, "008-x", "gate", record=record):
+        pass
+    first, second = _use_rows(record)
+    assert first["cpu"] == 3.5 and first["peak_kb"] == kb, first
+    assert second["cpu"] == 1.0 and second["peak_kb"] is None, second
+
+
+def test_a_failed_or_timed_out_step_is_measured(tmp_path, capfd, monkeypatch) -> None:
+    """360 R3: a check that fails, one that runs past the timeout, and `check`'s early return on
+    the timeout each still write their row."""
+    root = _burning_change(tmp_path, monkeypatch, "check")
+    folder = root / ".sdlc" / "work" / NAME
+    _gate_config(root, f"{BURN}; exit 1")
+    assert STEPS["check"](root) == 1
+    STEPS["gate"](root)
+    monkeypatch.setattr(factory, "GATE_TIMEOUT", 1.5)
+    _gate_config(root, f"{BURN}; sleep 5")
+    assert STEPS["check"](root) == 1
+    STEPS["gate"](root)
+    capfd.readouterr()
+    rows = _use_rows(folder)
+    assert [r["step"] for r in rows] == ["check", "gate", "check", "gate"], rows
+    assert all(r["cpu"] > 0 for r in rows), rows
+    assert all(r["wall"] >= 1.5 for r in rows[2:]), rows
+
+
+def test_a_wait_that_runs_out_writes_no_use_row(tmp_path, monkeypatch) -> None:
+    """360 R4: a step that never held its slots keeps its wait row and writes no use row."""
+    root = _burning_change(tmp_path, monkeypatch, "check")
+    folder = root / ".sdlc" / "work" / NAME
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    with ExitStack() as stack:
+        _hold_all(stack, root, 6)
+        assert STEPS["check"](root) == 1
+    assert len(_rows(folder)) == 1 and not (folder / factory.MACHINE_USE).exists()
+
+
+@pytest.mark.portable
+def test_no_accounting_writes_no_row_and_the_step_runs(tmp_path, monkeypatch) -> None:
+    """360 R5: with no `resource` module, as on Windows, measuring is None, no row is written
+    and the block runs as it would; `resource` is never imported at the top of the script."""
+    record = tmp_path / "change"
+    (record / "runs").mkdir(parents=True)
+    # The control: with an accounting (a stand-in, so it holds on Windows too), a row.
+    _fake_resource(monkeypatch, [_Usage(1.0, 1), _Usage(2.0, 2)])
+    with factory.machine_slots(tmp_path, factory.machine_of(4), "008-x", "agent", record=record):
+        pass
+    assert (record / factory.MACHINE_USE).is_file(), "with the accounting, a row"
+    (record / factory.MACHINE_USE).unlink()
+    monkeypatch.setitem(sys.modules, "resource", None)
+    assert factory._children_usage() is None
+    ran = []
+    with factory.machine_slots(tmp_path, factory.machine_of(4), "008-x", "agent",
+                               record=record) as got:  # fmt: skip
+        ran.append(got)
+    assert ran and not (record / factory.MACHINE_USE).exists()
+
+
+def test_a_use_row_never_makes_a_runs_folder(tmp_path, capfd, monkeypatch) -> None:
+    """360 R1, D1: core reads a change's `runs/` as the mark of a factory run, so a `check` on a
+    change with none (one built by hand) writes no row and leaves its folder as it was."""
+    root = _burning_change(tmp_path, monkeypatch, "check")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").rmdir()
+    before = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*"))
+    assert STEPS["check"](root) == 0
+    capfd.readouterr()
+    assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*")) == before
+
+
+def test_measuring_never_changes_a_step(tmp_path, capfd, monkeypatch) -> None:
+    """360 R6: a row that can't be written, and an accounting that raises, change neither the
+    step's exit, its gate record nor the slots it took and let go."""
+    root = _burning_change(tmp_path, monkeypatch, "gate")
+    folder = root / ".sdlc" / "work" / NAME
+    monkeypatch.setattr(factory, "_record_write", _refusing(factory._record_write))
+    assert STEPS["gate"](root) == 0
+    assert "Verdict: PASS" in (folder / "build" / "round-1.gate.md").read_text(encoding="utf-8")
+    assert not (folder / factory.MACHINE_USE).exists()
+    _every_slot_free(root, 6)
+    monkeypatch.undo()
+    root = _burning_change(tmp_path / "raising", monkeypatch, "check")
+    _fake_resource(monkeypatch, [OSError("no accounting"), RuntimeError("odd")])
+    assert STEPS["check"](root) == 0
+    capfd.readouterr()
+    assert not (root / ".sdlc" / "work" / NAME / factory.MACHINE_USE).exists()
+    _every_slot_free(root, 6)
+
+
+def _every_slot_free(root: Path, slots: int) -> None:
+    """Assert every slot of the pool can be taken now: none was kept by a step gone."""
+    with ExitStack() as stack:
+        _hold_all(stack, root, slots)
+
+
+@pytest.mark.parametrize("pooled", [True, False])
+def test_a_step_that_raises_is_still_measured(tmp_path, monkeypatch, pooled) -> None:
+    """360 R3: an exception leaving the block still writes its row, on the pooled path and on the
+    path that takes nothing (a check inside an agent whose weight covers it), and is raised as
+    it was."""
+    root = _repo(tmp_path)
+    record = tmp_path / "change"
+    (record / "runs").mkdir(parents=True)
+    _fake_resource(monkeypatch, [_Usage(1.0, 1), _Usage(3.0, 1)])
+    machine = factory.machine_of(4)
+    held = 0 if pooled else machine["gate_weight"]
+    with (
+        pytest.raises(RuntimeError, match="the step failed"),
+        factory.machine_slots(root, machine, "008-x", "gate", held=held, record=record) as got,
+    ):
+        assert (got[0] is not None) is pooled
+        raise RuntimeError("the step failed")
+    [row] = _use_rows(record)
+    assert (row["cpu"], row["weight"], row["nested"]) == (2.0, 3 if pooled else 0, held), row
+
+
+def _refusing(real):
+    """`_record_write()`, refusing the use record alone."""
+
+    def write(path, text, append=False):
+        if path.name == factory.MACHINE_USE.name:
+            raise PermissionError(path)
+        return real(path, text, append)
+
+    return write
+
+
+def test_a_landing_build_is_its_own_step(tmp_path, capfd, monkeypatch) -> None:
+    """360 R7: `gate --land --build` names its rows `build`, its wait's and its use's; the
+    retrospective names `build` right after `gate`."""
+    root = _burning_change(tmp_path, monkeypatch, "land-build")
+    folder = root / ".sdlc" / "work" / NAME
+    with _busy_for(root, 6, 0.6):
+        STEPS["land-build"](root)
+    capfd.readouterr()
+    assert [r["step"] for r in _rows(folder)] == ["build"]
+    assert [r["step"] for r in _use_rows(folder)] == ["build"]
+    assert SDLC.retro.WAIT_STEPS[:2] == ("gate", "build")
+
+
+@pytest.mark.portable
+def test_resolve_records_hold_machine_use() -> None:
+    """360 R8: a use row written mid-rebase is staged by `resolve --continue`."""
+    assert factory.MACHINE_USE in factory.RESOLVE_RECORDS

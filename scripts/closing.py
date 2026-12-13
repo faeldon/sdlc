@@ -520,6 +520,24 @@ def _spec_trailer(
         return None
 
 
+def _use_lines(main: Path, branch: str, folder: str, way: str, summary: dict) -> list[str]:
+    """A factory change's `Sdlc-Use` lines (360 R12), from its branch's `MACHINE_USE` summed by
+    step (`factory_records.use_by_step()`, `metrics.use_trailers()`): none with no rows, for a
+    change built by hand (`way` not `factory`) or for a dropped one. A failure drops only these
+    lines, and `Sdlc-Coverage` gains ` use=failed`."""
+    intent = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
+    if way != "factory" or sdlc.frontmatter_list(intent, "stage") == ["dropped"]:
+        return []
+    records = sdlc.factory_records
+    try:
+        rel = f"{folder}/{records.MACHINE_USE.as_posix()}"
+        rows = records.machine_use(sdlc._git(main, "show", f"{branch}:{rel}") or "")
+        return sdlc.metrics.use_trailers(records.use_by_step(rows))
+    except Exception:
+        summary["coverage"] += " use=failed"
+        return []
+
+
 def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]:
     """What a change cost, as a summary and its `Sdlc-*` trailer lines: from this repo's
     transcripts when `metrics.transcripts` allows and they hold the change, else what history
@@ -585,7 +603,7 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
             summary["coverage"] += " runtime=failed"
             ran = None
         spec = _spec_trailer(main, branch, folder, text, tier, summary)
-        tail = [line for line in (lead, ran, spec) if line]
+        tail = [x for x in (lead, ran, spec) if x] + _use_lines(main, branch, folder, way, summary)
         return summary, sdlc.metrics.trailers(summary) + extra + tail
 
     def from_history(reason: str) -> tuple[dict, list[str]]:

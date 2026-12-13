@@ -1745,7 +1745,7 @@ def test_the_machine_records_names_stay_pinned(tmp_path) -> None:
         if not name.startswith("__") and _comparable(getattr(records, name))
     }
     machine = {"HOLD_NAME", "HOLD_LOCK", "HOLD_GLOB", "MACHINE_READING", "MACHINE_WAITS",
-               "TICKET_CAUSES"}  # fmt: skip
+               "MACHINE_USE", "TICKET_CAUSES"}  # fmt: skip
     assert machine <= shared, f"no longer pinned: {sorted(machine - shared)}"
     for name in ("SLOT_BUSY", "MEMORY_BUSY"):
         assert getattr(records, name) == getattr(factory, name), name
