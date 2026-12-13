@@ -2796,3 +2796,12 @@ def test_intent_skill_writes_proposed() -> None:
     )
     assert "`proposed: [I<n>]`" in steps["3"]
     assert "`proposed: [I<n>]`" in steps["5"]
+
+
+def test_setup_drafts_a_factory_key_removal() -> None:
+    """357 R8: drift's `factory` entry is drafted as its `proposed` edit to `factory.toml`, the one
+    `deprecated` report class drafted unasked, behind Step 4, and Step 5 writes it."""
+    drafts = _steps("setup", "drafts.md")["3"]
+    for said in ("`.sdlc/factory.toml`", "`deprecated`", "`proposed`", "its `fix`"):
+        assert said in drafts, said
+    assert "a `factory` entry's `proposed`" in _steps("setup")["5"]

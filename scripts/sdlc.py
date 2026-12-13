@@ -48,6 +48,7 @@ import difflib
 import fnmatch
 import hashlib
 import importlib.util
+import itertools
 import json
 import math
 import ntpath
@@ -10875,7 +10876,13 @@ def setup_uncommitted(root: Path) -> list[str]:
     owned = {f"{HOST_DIR}/config.toml", MANIFEST, SETTINGS, ".gitignore", *created}
     owned |= {d["path"] for d in docs.values() if isinstance(d, dict) and d.get("path")}
     owned = {Path(p).as_posix() for p in owned if isinstance(p, str)}
-    return sorted(owned & set(_dirty_paths(root)))
+    dirty = set(_dirty_paths(root))
+    rel = FACTORY_CONFIG.as_posix()
+    if rel in dirty:
+        committed, working = _factory_state(root, load_config(root)[0]["git"]["base"])
+        if committed is not None and working is not None and _factory_removed(committed, working):
+            owned.add(rel)
+    return sorted(owned & dirty)
 
 
 # The commands a repo may leave unset by choice: `missing` all the same, but never a gap that keeps
@@ -11079,6 +11086,15 @@ ISSUE_FORMS = {
 # `.sdlc/deprecations.toml` and removed in the release its entry names; after that, drift reports
 # the key as one it doesn't read.
 RETIRED_KEYS: dict[str, dict[str, str | None]] = {}
+# A top-level key of the base branch's `.sdlc/factory.toml` the factory is dropping or has dropped
+# (357): what replaces it, the release that stops reading it, and the value that makes its line a
+# no-op. Core's copy of the factory's `DEPRECATED_KEYS`, which it may outlive: an entry stays here
+# past its `until`, so drift reports the key as `breaking` once the factory no longer reads it
+# (`_factory_drift()`), and is dropped by hand in a later release. Pinned by
+# `tests/test_machine.py`.
+FACTORY_KEYS: dict[str, dict] = {
+    "gate_jobs": {"now": "[machine] slots", "until": "1.16.0", "default": 1},
+}
 # What the script reads from each template, so a host's override that lacks one would be misread.
 # Frontmatter keys, `## ` headings and literal placeholders; a template with nothing read has no
 # entry.
@@ -11345,6 +11361,118 @@ def _answers_drift(
     return found
 
 
+def key_line(text: str, key: str) -> int | None:
+    """The 1-based line of `text` setting `key` at the top level, before the first table header,
+    as a bare `key = value` (indented or not, a `#` comment after it or not); None otherwise, a
+    quoted key or one only in a comment included. A line scan, never TOML round-tripped (357
+    R10). The factory's `key_line()`, copied and pinned by `tests/test_machine.py`."""
+    pattern = re.compile(rf"{re.escape(key)}\s*=")
+    for n, line in enumerate(text.split("\n"), 1):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            return None
+        if pattern.match(stripped):
+            return n
+    return None
+
+
+def _without_lines(text: str, lines: set[int]) -> str:
+    """`text` less its 1-based `lines`, every other byte as it was."""
+    return "\n".join(p for n, p in enumerate(text.split("\n"), 1) if n not in lines)
+
+
+def _factory_text(tree: Path, ref: str | None) -> str | None:
+    """`.sdlc/factory.toml` as git holds it at `ref`, or the working file in `tree` with no
+    `ref`: read as bytes, never stripped or newline-translated, so a line number and an exact
+    compare hold. None when there is none."""
+    rel = FACTORY_CONFIG.as_posix()
+    if ref is None:
+        path = tree / FACTORY_CONFIG
+        return path.read_bytes().decode("utf-8", errors="replace") if path.is_file() else None
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(tree), "show", f"{ref}:{rel}"], capture_output=True, env=git_env()
+        )
+    except FileNotFoundError:
+        return None
+    return out.stdout.decode("utf-8", errors="replace") if out.returncode == 0 else None
+
+
+def _factory_removed(committed: str, working: str) -> set[str]:
+    """The `FACTORY_KEYS` whose lines alone `working` took out of `committed`, when it is exactly
+    that text less one or more of them (357 R7); empty for any other edit. Compared with `\\r\\n`
+    read as `\\n` on both sides, so a CRLF checkout of an LF blob (`core.autocrlf`) still matches.
+    """
+    committed, working = committed.replace("\r\n", "\n"), working.replace("\r\n", "\n")
+    found = {k: n for k in FACTORY_KEYS if (n := key_line(committed, k))}
+    for size in range(1, len(found) + 1):
+        for keys in itertools.combinations(sorted(found), size):
+            if _without_lines(committed, {found[k] for k in keys}) == working:
+                return set(keys)
+    return set()
+
+
+def _factory_state(root: Path, trunk: str | None) -> tuple[str | None, str | None]:
+    """(the base branch's `factory.toml`, this checkout's working one): the second only when this
+    checkout is on the base branch, the one place setup may edit it (357 R5, R6)."""
+    if not trunk:
+        return None, None
+    committed = _factory_text(main_root(root), f"refs/heads/{trunk}")
+    on_base = _git(root, "symbolic-ref", "--short", "-q", "HEAD") == trunk
+    return committed, (_factory_text(root, None) if on_base else None)
+
+
+def _factory_drift(root: Path, trunk: str | None, plugin: str | None) -> tuple[list, list]:
+    """(report, breaking): each `FACTORY_KEYS` key the base branch's `.sdlc/factory.toml` sets
+    (357 R2–R7). Deprecated while the plugin is older than its `until`, a `report` entry; retired
+    after, a `breaking` one. Read from the base branch's committed file alone, so a change's own
+    neither hides nor invents one; on the base branch's checkout, `proposed` is the working file
+    less the key's one line, and a removal waiting for its commit is no entry. Nothing when there
+    is no base branch, no file, or one that won't parse: its errors are `factory.py config`'s."""
+    committed, working = _factory_state(root, trunk)
+    try:
+        data = tomllib.loads(committed) if committed is not None else {}
+    except tomllib.TOMLDecodeError:
+        return [], []
+    try:
+        mine = tomllib.loads(working) if working is not None else None
+    except tomllib.TOMLDecodeError:
+        mine = None
+    rel = FACTORY_CONFIG.as_posix()
+    report, breaking = [], []
+    for key, entry in FACTORY_KEYS.items():
+        if key not in data or (mine is not None and key not in mine):
+            continue
+        n = key_line(committed or "", key)
+        default, value = entry["default"], data[key]
+        if type(value) is type(default) and value == default:
+            fix = f"remove the line: {default} is the default, so removing it changes nothing"
+        else:
+            fix = f"remove the line: {entry['now']} replaces it"
+        found = {
+            "what": "factory",
+            "where": f"{rel}: {key}",
+            "line": n,
+            "text": committed.split("\n")[n - 1].rstrip("\r") if n and committed else None,
+            "now": entry["now"],
+            "until": entry["until"],
+        }
+        at = key_line(working, key) if working is not None else None
+        if at:
+            found |= {"path": rel, "proposed": _without_lines(working, {at})}
+        elif working is None:
+            fix += f"; run /sdlc:setup from the main checkout, on {trunk}, to have it removed"
+        else:
+            fix += "; remove it by hand: it isn't a plain top-level `key = value` line"
+        if plugin and not _older(plugin, entry["until"]):
+            found["detail"] = f"retired in {entry['until']}: the plugin no longer reads it"
+            breaking.append({**found, "fix": fix})
+        else:
+            found["detail"] = f"deprecated: {entry['until']} stops reading it"
+            report.append({**found, "class": "deprecated", "fix": fix})
+    return report, breaking
+
+
 def drift(root: Path) -> dict:
     """What a newer plugin changed under a host's setup, read-only. `breaking` is what the plugin
     would now misread (a retired config key, an override lacking what the script reads, a doc the
@@ -11463,6 +11591,9 @@ def drift(root: Path) -> dict:
                             "detail": "the plugin doesn't read it",
                         }
                     )
+    factory_report, factory_breaking = _factory_drift(root, cfg["git"]["base"], plugin)
+    out["report"] += factory_report
+    out["breaking"] += factory_breaking
     if manifest:
         known = set(manifest.get("config_keys", []))
         for section, keys in CONFIG_KEYS.items():

@@ -361,6 +361,167 @@ def test_drift_keeps_breaking_refresh_and_report_apart(repo: Path, plugin: Path)
     assert [r["where"] for r in found["report"]] == ["commands.buld"]
 
 
+# ── 357: a deprecated or retired factory key ────────────────────────────────────────────────
+
+FACTORY = ".sdlc/factory.toml"
+# A comment above the key, a trailing comment on it and a table below it (357 R6).
+FACTORY_TEXT = "# the budget\ngate_jobs = 3   # two gates swapped\n\n[machine]\nslots = 8\n"
+
+
+def _factory_on_main(repo: Path, text: str) -> None:
+    """Commit `text` as `main`'s `.sdlc/factory.toml`; the checkout stays on `main`."""
+    (repo / FACTORY).write_bytes(text.encode("utf-8"))
+    _git(repo, "add", FACTORY)
+    _git(repo, "commit", "-q", "-m", "factory")
+
+
+def _factory_entries(found: dict) -> list[dict]:
+    return [e for e in found["breaking"] + found["report"] if e["what"] == "factory"]
+
+
+def _worktree(repo: Path, name: str = "001-reopen-drafts") -> Path:
+    where = repo / ".claude" / "worktrees" / name
+    _git(repo, "worktree", "add", "-q", "-b", name, str(where))
+    return where
+
+
+def test_a_deprecated_factory_key_is_reported(repo, plugin) -> None:
+    """357 R2: a listed key the base branch's `factory.toml` sets, while the plugin is older than
+    its `until`, is one `report` entry with its line, what replaces it and when it stops being
+    read."""
+    _factory_on_main(repo, FACTORY_TEXT)
+    found = sdlc.drift(repo)
+    (entry,) = [e for e in found["report"] if e["what"] == "factory"]
+    assert entry["class"] == "deprecated" and entry["where"] == f"{FACTORY}: gate_jobs"
+    assert (entry["line"], entry["text"]) == (2, "gate_jobs = 3   # two gates swapped")
+    assert (entry["now"], entry["until"]) == ("[machine] slots", "1.16.0")
+    assert "1.16.0" in entry["detail"] and "[machine] slots" in entry["fix"]
+    assert not any(e["what"] == "factory" for e in found["breaking"])
+    _factory_on_main(repo, "gate_jobs = 1\n")
+    (entry,) = _factory_entries(sdlc.drift(repo))
+    assert "changes nothing" in entry["fix"], entry["fix"]
+
+
+def test_a_deprecated_factory_key_keeps_setup_incomplete(tmp_path, monkeypatch, capsys) -> None:
+    """357 R2: on the setup case's fixture, which `readiness` calls complete, `gate_jobs`
+    committed to the base branch's `factory.toml` makes it incomplete."""
+    repo = tmp_path / "set-up"
+    repo.mkdir()
+    subprocess.run(
+        ["sh", str(ROOT / "evals" / "scaffold.sh"), "set-up"],
+        cwd=repo, check=True, capture_output=True, encoding="utf-8",
+    )  # fmt: skip
+    monkeypatch.setattr(sdlc, "plugin_version", lambda: "1.1.0")
+    _record(repo)
+
+    def complete() -> bool:
+        capsys.readouterr()
+        assert sdlc.cmd_readiness(repo) == 0
+        return json.loads(capsys.readouterr().out)["complete"]
+
+    assert complete() is True
+    _factory_on_main(repo, FACTORY_TEXT)
+    assert complete() is False
+
+
+def test_a_retired_factory_key_is_breaking(repo, plugin, monkeypatch) -> None:
+    """357 R3: at or past the key's `until`, the plugin no longer reads it: `breaking`, no
+    class."""
+    _factory_on_main(repo, FACTORY_TEXT)
+    monkeypatch.setattr(sdlc, "plugin_version", lambda: "1.16.0")
+    found = sdlc.drift(repo)
+    (entry,) = [e for e in found["breaking"] if e["what"] == "factory"]
+    assert "class" not in entry and "no longer reads" in entry["detail"]
+    assert not any(e["what"] == "factory" for e in found["report"])
+
+
+def test_no_factory_key_reports_nothing(repo, plugin) -> None:
+    """357 R4: no file, no listed key, a file that won't parse, or no base branch: drift is what
+    it was."""
+    before = sdlc.drift(repo)
+    _factory_on_main(repo, "[machine]\nslots = 8\n# gate_jobs = 3\n")
+    assert sdlc.drift(repo) == before
+    _factory_on_main(repo, "gate_jobs = = 3\n")
+    assert sdlc.drift(repo) == before
+    _factory_on_main(repo, "gate_jobs = 3\n")
+    assert _factory_entries(sdlc.drift(repo))
+    other = repo.parent / "no-base"
+    (other / ".sdlc").mkdir(parents=True)
+    (other / FACTORY).write_text("gate_jobs = 3\n", encoding="utf-8")
+    _git(other, "init", "-q", "-b", "trunk")
+    _git(other, "add", "-A")
+    _git(other, "commit", "-q", "-m", "init")
+    # Its one branch is `trunk`, with no remote: no base branch is detected.
+    assert not _factory_entries(sdlc.drift(other)), "no base branch: nothing read"
+
+
+def test_a_changes_factory_toml_is_never_read_for_the_base_branchs(repo, plugin) -> None:
+    """357 R5: a change's own `factory.toml` neither invents nor hides a key the base branch
+    holds."""
+    tree = _worktree(repo)
+    (tree / FACTORY).write_text("gate_jobs = 3\n", encoding="utf-8")
+    _git(tree, "add", FACTORY)
+    _git(tree, "commit", "-q", "-m", "the change's own")
+    assert not _factory_entries(sdlc.drift(tree))
+    (tree / FACTORY).write_text("[machine]\nslots = 8\n", encoding="utf-8")
+    _git(tree, "add", FACTORY)
+    _git(tree, "commit", "-q", "-m", "no gate_jobs on the change")
+    _factory_on_main(repo, "gate_jobs = 3\n")
+    (entry,) = _factory_entries(sdlc.drift(tree))
+    assert entry["line"] == 1 and "proposed" not in entry, "never proposed from a worktree"
+    assert "main checkout" in entry["fix"], entry["fix"]
+
+
+def test_setup_proposes_removing_only_the_keys_line(repo, plugin) -> None:
+    """357 R6: on the base branch, `proposed` is the working file less exactly the key's line,
+    every other byte kept, an uncommitted edit included; none from a worktree, and none for a key
+    the line scan can't name."""
+    text = FACTORY_TEXT.replace("\n", "\r\n", 1)  # a CRLF line, kept as written
+    _factory_on_main(repo, text)
+    (entry,) = _factory_entries(sdlc.drift(repo))
+    assert entry["path"] == FACTORY
+    assert entry["proposed"] == "# the budget\r\n\n[machine]\nslots = 8\n"
+    (repo / FACTORY).write_bytes((text + "mode = 'auto'\n").encode("utf-8"))
+    (entry,) = _factory_entries(sdlc.drift(repo))
+    assert entry["proposed"] == "# the budget\r\n\n[machine]\nslots = 8\nmode = 'auto'\n"
+    _git(repo, "checkout", "--", FACTORY)
+    tree = _worktree(repo)
+    assert "proposed" not in _factory_entries(sdlc.drift(tree))[0]
+    _factory_on_main(repo, '"gate_jobs" = 3\n')
+    (entry,) = _factory_entries(sdlc.drift(repo))
+    assert "proposed" not in entry and entry["line"] is None
+    assert "by hand" in entry["fix"], entry["fix"]
+
+
+def test_a_removed_factory_key_waits_only_for_its_commit(repo, plugin) -> None:
+    """357 R7: the key's line removed and not yet committed is no entry, and `uncommitted` names
+    the file; an unrelated edit to it is never setup's to commit."""
+    _factory_on_main(repo, FACTORY_TEXT)
+    (entry,) = _factory_entries(sdlc.drift(repo))
+    (repo / FACTORY).write_bytes(entry["proposed"].encode("utf-8"))
+    assert not _factory_entries(sdlc.drift(repo))
+    assert FACTORY in sdlc.setup_uncommitted(repo)
+    (repo / FACTORY).write_bytes((FACTORY_TEXT + "mode = 'auto'\n").encode("utf-8"))
+    assert FACTORY not in sdlc.setup_uncommitted(repo)
+    (repo / FACTORY).write_bytes(entry["proposed"].replace("slots = 8", "slots = 6").encode())
+    assert FACTORY not in sdlc.setup_uncommitted(repo)
+
+
+def test_a_removed_factory_key_waits_for_its_commit_under_autocrlf(repo, plugin) -> None:
+    """357 R7: with `core.autocrlf=true` (Git for Windows' default) the blob is LF and the
+    checkout CRLF; the removal still counts as exact, so `uncommitted` names the file."""
+    _git(repo, "config", "core.autocrlf", "true")
+    _factory_on_main(repo, FACTORY_TEXT)
+    (repo / FACTORY).unlink()
+    _git(repo, "checkout", "--", FACTORY)
+    assert b"\r\n" in (repo / FACTORY).read_bytes(), "the checkout is CRLF"
+    (entry,) = _factory_entries(sdlc.drift(repo))
+    assert entry["proposed"] == "# the budget\r\n\r\n[machine]\r\nslots = 8\r\n"
+    (repo / FACTORY).write_bytes(entry["proposed"].encode("utf-8"))
+    assert not _factory_entries(sdlc.drift(repo))
+    assert FACTORY in sdlc.setup_uncommitted(repo)
+
+
 # ── R8: reset ───────────────────────────────────────────────────────────────────────────────
 
 

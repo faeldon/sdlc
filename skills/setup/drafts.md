@@ -12,14 +12,16 @@ sorts what it finds three ways, and Step 3 keeps them apart in that order:
 
 - **`breaking`**: what the plugin would now misread: a config key a release retired, a template
   override in `.sdlc/templates/` that lacks a heading or key the script reads, a project or product
-  doc it can't parse. Each comes with its `fix`.
+  doc it can't parse, a `factory` key the base branch's `.sdlc/factory.toml` still sets that the
+  plugin no longer reads. Each comes with its `fix`.
 - **`refresh`**: per host doc, the blocks the plugin changed that the host never touched
   (`added`, `refreshed`, `removed`), and `proposed`, the whole doc with them taken and every
   other block exactly as the host wrote it.
 - **`report`**: what only a person can decide: a block both sides changed (`conflict`), a block
   that differs where there's no record to say who changed it (`differs`, `base: none`), a config
   key the plugin doesn't read (`unknown`) or one new since the record (`new`), a plugin template
-  that changed under an override (`changed`). For the process and review docs, which hold only
+  that changed under an override (`changed`), a `factory` key the base branch's
+  `.sdlc/factory.toml` sets that a later release stops reading (`deprecated`). For the process and review docs, which hold only
   this repo's answers (`layout: answers`), only two: the plugin's guide changed since the record
   (`guide-changed`, a note to read, never a refresh), and a block whose heading the guide has
   nowhere (`unknown`), which no reader can place.
@@ -210,7 +212,12 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
   `/sdlc:uninstall` leaves them.
 - **What the plugin update changed** (`drift`), on a repo already set up. Show `breaking` first,
   each with what it breaks and its `fix`: a retired key is edited to the key that replaced it, an
-  override lacking a heading or key gets it back (or a `reset`). Then each `refresh` doc as one
+  override lacking a heading or key gets it back (or a `reset`). A `factory` entry, in `breaking`
+  or `report` (`deprecated`, the one `report` class drafted without being asked), is drafted as
+  its `proposed` edit to `.sdlc/factory.toml`, shown as a diff from the file to it: its key's one
+  line (`line`, `text`) taken out, every other line as written, and its `fix` saying what that
+  changes. One with no `proposed` (`drift` ran in a change's worktree, or the key isn't a plain
+  top-level line) is shown with its `fix` and no edit. Then each `refresh` doc as one
   diff from the host's text to its `proposed`, naming each block taken and whether the plugin
   `added`, `refreshed` or `removed` it. Then `report`, with no edit drafted: for a `conflict`,
   both texts side by side, for the human to merge by hand or leave; for `differs`, that there is

@@ -95,6 +95,61 @@ def test_gate_jobs_is_deprecated_but_still_read(tmp_path, monkeypatch) -> None:
     assert any("gate_jobs is deprecated" in w and "[machine] slots" in w for w in warnings)
 
 
+def test_gate_jobs_warning_names_the_file_and_line(tmp_path, monkeypatch) -> None:
+    """357 R9: the warning names the base branch's file, the key's line as written, what replaces
+    it, and the release that stops reading it; at the default, that removing it changes
+    nothing."""
+    root = _change(tmp_path)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 12)
+    _on_main(root, "# the budget\ngate_jobs = 3   # two gates swapped\n\n[machine]\nslots = 8\n")
+    (root / ".sdlc" / "factory.toml").unlink(missing_ok=True)
+    (warning,) = [w for w in factory.load_config(root)[1] if "gate_jobs is deprecated" in w]
+    assert ".sdlc/factory.toml on main" in warning, warning
+    assert "line 2: gate_jobs = 3   # two gates swapped" in warning, warning
+    assert "[machine] slots" in warning and "1.16.0" in warning, warning
+    _on_main(root, "\ngate_jobs = 1\n")
+    (warning,) = [w for w in factory.load_config(root)[1] if "gate_jobs is deprecated" in w]
+    assert "line 2: gate_jobs = 1" in warning, "a leading blank line still counts"
+    assert "remove the line: 1 is the default" in warning, warning
+
+
+SDLC = _load("sdlc_machine_keys", ROOT / "scripts" / "sdlc.py")
+
+
+def test_factory_keys_match_the_factorys() -> None:
+    """357 R1: core's `FACTORY_KEYS` holds each of the factory's `DEPRECATED_KEYS` as it is, keeps
+    one the factory dropped only once its `until` has passed, and `gate_jobs` ends with its
+    shim."""
+    for key, entry in factory.DEPRECATED_KEYS.items():
+        assert SDLC.FACTORY_KEYS.get(key) == entry, key
+    manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    for key, entry in SDLC.FACTORY_KEYS.items():
+        if key not in factory.DEPRECATED_KEYS:
+            assert not SDLC._older(manifest["version"], entry["until"]), key
+    shims = tomllib.loads((ROOT / ".sdlc" / "deprecations.toml").read_text(encoding="utf-8"))
+    shim = next(s for s in shims.get("shim", []) if s["name"] == "gate-jobs")
+    assert SDLC.FACTORY_KEYS["gate_jobs"]["until"] == shim["remove_in"]
+
+
+KEY_LINES = [
+    ("gate_jobs = 3\n", 1),
+    ("# a note\n   gate_jobs=3\n", 2),
+    ("mode = 'auto'\ngate_jobs = 3  # two swapped\n", 2),
+    ("[machine]\ngate_jobs = 3\n", None),
+    ('"gate_jobs" = 3\n', None),
+    ("# gate_jobs = 3\n", None),
+    ("gate_jobs_more = 3\n", None),
+    ("", None),
+]
+
+
+@pytest.mark.parametrize(("text", "line"), KEY_LINES)
+def test_key_line_copies_agree(text, line) -> None:
+    """357 R10: the factory's `key_line()` and core's copy give the same line, or None."""
+    assert factory.key_line(text, "gate_jobs") == line
+    assert SDLC.key_line(text, "gate_jobs") == line
+
+
 def test_gate_jobs_has_a_deprecation_entry() -> None:
     """R2: the alias is a shim, listed with the release that removes it."""
     shims = tomllib.loads((ROOT / ".sdlc" / "deprecations.toml").read_text(encoding="utf-8"))

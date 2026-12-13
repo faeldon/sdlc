@@ -547,6 +547,7 @@ recorded hash, and sorts what it finds:
 | `differs` | no record to say who changed it (set up before the record existed) | shows both, in `report` |
 | `own`, `edited`, `host-removed` | yours: written, reworded or taken out | leaves it |
 | `current` | the same | nothing |
+| `deprecated` | a factory key the base branch's `.sdlc/factory.toml` sets, still read until a later release | drafts removing its line, in `report` |
 
 Whitespace alone is never drift. `breaking` is kept apart from all of that: what the plugin would
 now misread. That is a config key a release retired (`RETIRED_KEYS` in `sdlc.py` names its
@@ -558,6 +559,20 @@ script reads (`TEMPLATE_READS`), or a project or product doc it can't parse: an 
 with. `report` also lists config
 keys the plugin doesn't read, keys new since the record (with their default; this page says what
 each does), and plugin templates that changed under one of your overrides.
+
+**A factory key on its way out.** `drift` also reads the base branch's committed
+`.sdlc/factory.toml`, never a change's own, for the top-level keys the factory is dropping
+(`FACTORY_KEYS` in `sdlc.py`, the factory's `DEPRECATED_KEYS`; `gate_jobs` today). Each it sets
+is one entry, `what: "factory"`, with its `line` and `text`, what replaces it (`now`), the release
+that stops reading it (`until`) and a `fix`: in `report` as `deprecated` while the plugin still
+reads it, in `breaking` from that release on. Run from a checkout on the base branch, the entry
+carries `proposed`, the file less that one line with every other line as written, which setup
+drafts behind its one question; from a change's worktree, or for a key that isn't a plain
+`key = value` line before the first table, its `fix` says what to do instead. Once the line is
+gone and not yet committed, `drift` reports nothing for it and `readiness`'s `uncommitted` names
+`.sdlc/factory.toml`, but only while the file is the committed one less exactly such lines. A
+repo with no `factory.toml`, or one setting none of the keys, sees nothing. The factory's own
+warning (`factory.py config`) names the file, the base branch and the line too.
 
 **`sdlc.py check` is now `sdlc.py vet`.** The command that checks each change folder against its
 tier and stage was renamed with no alias: `sdlc.py check` is gone, and argparse refuses it. A

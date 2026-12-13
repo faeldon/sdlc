@@ -1,0 +1,9 @@
+- KEPT: code: C1: `scripts/sdlc.py`, `_factory_removed()`: it compares the committed blob with the working file byte for byte. Under `core.autocrlf=true` (LF blob, CRLF checkout) an exact removal never matches. `drift` then has no entry, and `setup_uncommitted()` leaves `factory.toml` out of setup's commit, so the removal can stay uncommitted (R7). Normalise line endings for this comparison only, leave `proposed` byte for byte, and add the CRLF case to the R7 test.
+- KEPT: test: C2: `tests/test_setup_lifecycle.py`, the R2 test: `complete is False` can't fail, because the `repo` fixture is incomplete without any factory key. Assert it on a set-up fixture that is complete before `gate_jobs` reaches the base branch and incomplete after.
+- KEPT: test: C3: `tests/test_setup_lifecycle.py`, the R6 test: no case has a working `factory.toml` that differs from the committed one when `proposed` is built, so building it from the committed text would still pass. Add an uncommitted line in the base checkout and assert `proposed` keeps it and drops only `gate_jobs`.
+
+## Notes
+- I ran no tests. All three were settled by reading the diff, `_factory_state()`, `_factory_drift()`, `_factory_removed()`, `cmd_readiness()`, `drift_pending()` and the fixtures.
+- C1: the working side is read with `read_bytes()` and the committed side with `git show`, which applies no checkout conversion, and nothing normalises either one. I did not reproduce it under `core.autocrlf=true`; the case C1 asks for would do that.
+- C2: the `repo` fixture's config holds only `commands.check`, so `docs.process` and `docs.review` are missing. I did not check that `evals/scaffold.sh set-up` stays complete under this test's fake `plugin` fixture. The builder should confirm that with the "complete before" assertion.
+- The gate record (`build/round-1.gate.md`) is green with `Scope: round`. I did not run the gate.

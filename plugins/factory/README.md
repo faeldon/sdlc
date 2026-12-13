@@ -760,7 +760,9 @@ mode = "auto"                              # the permission mode agent sessions 
                                            # the base branch; one of acceptEdits, auto,
                                            # bypassPermissions, manual, dontAsk, plan
 # gate_jobs = 1                            # deprecated: the most gates at once inside the pool,
-                                           # still read, a top-level key, kept above [machine]
+                                           # still read until 1.16.0, a top-level key, kept above
+                                           # [machine]; its warning names the line, and
+                                           # /sdlc:setup proposes removing it
 [machine]                                  # the machine's budget, read from the base branch
 # slots = 10                               # the pool every heavy step takes its weight from:
                                            # unset, the usable cores; each step gets

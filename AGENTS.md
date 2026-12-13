@@ -308,7 +308,9 @@ settings files (`factory_enabled()`, `config`'s `factory`, nothing run), for int
 `yes, for the factory` and the hand gate. `factory.py` never imports `sdlc.py`, and `sdlc` only
 reads the files a run leaves in a change's folder, the base branch's `[machine] slots` and
 `gate_jobs` and the machine slots' lock files, for the hand gate (`_machine_at()`,
-`_hand_slot()`), and appends the hand gate's line to the factory's records ledger in the git common
+`_hand_slot()`), the base branch's `factory.toml` for setup's drift of the keys the factory is
+dropping (`FACTORY_KEYS`, `_factory_drift()`, its copy of `DEPRECATED_KEYS` and `key_line()`
+pinned), and appends the hand gate's line to the factory's records ledger in the git common
 dir (`_vouch()`, its line `factory_records.py`'s copy, pinned), and writes the hand gate's ticket in
 the gate queue there while it waits (`_hand_slot()`, 309), the two files core writes for the factory
 to read, and reads the queue's tickets and the person's urgent marks, for the hand gate, `status`

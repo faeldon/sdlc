@@ -83,7 +83,8 @@ text, answers in parentheses, right after what the preview holds, and stop.
 ## Step 5 — Write and prove it
 
 Write each file, `Edit` each existing one exactly as approved: a `refresh` doc is written as its
-approved `proposed` text. A template override being reset is deleted by the script, which takes
+approved `proposed` text, and a `factory` entry's `proposed` is `.sdlc/factory.toml`'s new text,
+its key's one line gone. A template override being reset is deleted by the script, which takes
 only a file name in `.sdlc/templates/` and refuses one with uncommitted edits:
 
 ```bash

@@ -283,6 +283,13 @@ DEFAULTS: dict = {
     # as `evidence.REDACTED` (`evidence_redact()`). Unset, only the credential shapes are.
     "evidence": {"redact": []},
 }  # fmt: skip
+# A top-level key of `factory.toml` the factory still reads but is dropping (357 R1): what
+# replaces it, the release that stops reading it, and the value that makes its line a no-op. Its
+# warning is built from this (`_machine()`); core keeps a copy, `FACTORY_KEYS`, for setup's
+# drift, pinned by `tests/test_machine.py`, which outlives an entry here until its `until`.
+DEPRECATED_KEYS = {
+    "gate_jobs": {"now": "[machine] slots", "until": "1.16.0", "default": 1},
+}  # fmt: skip
 MAX_ROUNDS = 5
 # The permission modes `claude -p` takes, for the agent sessions the supervisor starts: none of
 # them can answer a prompt, so the mode is chosen before the run, and named at its gate.
@@ -967,11 +974,47 @@ def _machine(root: Path, gate_jobs: int) -> tuple[dict, list[str]]:
                 "machine.slots must be a whole number of 1 or more, so the usable cores run"
             )
     if "gate_jobs" in base:
-        warnings.append(
-            "gate_jobs is deprecated: [machine] slots sets the machine's budget, and a gate's "
-            "weight in it is the plugin's; gate_jobs still bounds the gates at once"
-        )
+        warnings.append(_gate_jobs_warning(root, base["gate_jobs"]))
     return machine_of(slots or usable_cores(), gate_jobs), warnings
+
+
+def key_line(text: str, key: str) -> int | None:
+    """The 1-based line of `text` setting `key` at the top level, before the first table header,
+    as a bare `key = value` (indented or not, a `#` comment after it or not); None otherwise, a
+    quoted key or one only in a comment included. A line scan, never TOML round-tripped, so a
+    caller can name or remove that one line (357 R10). `sdlc.py` keeps a copy, pinned."""
+    pattern = re.compile(rf"{re.escape(key)}\s*=")
+    for n, line in enumerate(text.split("\n"), 1):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            return None
+        if pattern.match(stripped):
+            return n
+    return None
+
+
+def _gate_jobs_warning(root: Path, value: object) -> str:
+    """`gate_jobs`'s deprecation (357 R9), naming the base branch's file and the key's line as
+    written, so a host that never runs setup knows what to edit."""
+    entry, base = DEPRECATED_KEYS["gate_jobs"], _base(root)
+    code, text = _git_call(root, ("show", f"{base}:{CONFIG_FILE.as_posix()}"), "text")
+    text = text if code == 0 else ""
+    n = key_line(text, "gate_jobs")
+    where = f"{CONFIG_FILE.as_posix()} on {base}"
+    if n:
+        where += f", line {n}: {text.split(chr(10))[n - 1].strip()}"
+    default = entry["default"]
+    if type(value) is type(default) and value == default:
+        then = (
+            f"remove the line: {default} is the default, so it changes nothing, and "
+            f"{entry['now']} sets the machine's budget"
+        )
+    else:
+        then = (
+            f"{entry['now']} sets the machine's budget, and a gate's weight in it is the "
+            "plugin's; gate_jobs still bounds the gates at once"
+        )
+    return f"gate_jobs is deprecated ({where}): {then}, until {entry['until']} stops reading it"
 
 
 def machine_of(slots: int, gate_jobs: int = 1) -> dict:
