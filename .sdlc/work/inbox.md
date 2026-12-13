@@ -516,3 +516,19 @@ its gate, after the train has spent one. A host-declared check that land-check r
 before the train begins would raise it as a signal instead, so the gate isn't spent finding out.
 Issue: #361
 Theme: landing
+
+## [2026-12-13-26] [bug] CI on main is red on Linux: two tests depend on the machine they run on
+
+Two tests pass on macOS and fail on CI's Linux runner, so main's CI has been red since 352 and every
+landing pushes onto red. (1) tests/test_evidence_record.py::test_a_cited_heredoc_and_the_line_after_it_count_as_run
+expects "python3 /tmp/probe.py", but on the Linux runner the test's temp dir is under /tmp, so
+_placeholders() redacts it to "<tmp>/probe.py" (macOS's /private/var temp dir passes) — red since
+352. (2) tests/test_factory_ui.py::test_the_ui_and_ux_reviews_of_a_round_run_at_once breaks its
+Barrier(2, timeout=20): since 355 each UI reviewer holds 2 machine slots and the test doesn't pin
+[machine] slots, so on the runner's fewer cores the two reviews can't run at once — red since 355.
+It should: build the probe path outside /tmp (or expect the redaction), and pin [machine] slots in
+the UI test. See it: gh run view 49114807790 --log-failed.
+
+Severity: med
+Paths: tests/test_evidence_record.py, tests/test_factory_ui.py
+Theme: tests
