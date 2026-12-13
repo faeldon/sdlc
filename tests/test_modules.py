@@ -10,6 +10,7 @@ import ast
 import importlib.util
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -1730,6 +1731,37 @@ def test_the_hold_records_names_stay_pinned() -> None:
     assert hold <= shared, f"no longer pinned: {sorted(hold - shared)}"
 
 
+def test_the_machine_records_names_stay_pinned(tmp_path) -> None:
+    """359 R4, R5, R9, R11: the names of what the machine's pool publishes (the holds, the memory
+    reading, a change's wait rows, why a ticket waits) are among those
+    `test_every_shared_name_is_the_factorys` compares; the two parks on the machine, which hold a
+    `None` it skips, are equal here; and `read_hold()` reads a hold as `machine_slots()` writes
+    it."""
+    records = _load("factory_records_machine_pins", RECORDS_PY)
+    factory = _load("factory_machine_pins_theirs", FACTORY_PY)
+    shared = {
+        name
+        for name in set(vars(records)) & set(vars(factory))
+        if not name.startswith("__") and _comparable(getattr(records, name))
+    }
+    machine = {"HOLD_NAME", "HOLD_LOCK", "HOLD_GLOB", "MACHINE_READING", "MACHINE_WAITS",
+               "TICKET_CAUSES"}  # fmt: skip
+    assert machine <= shared, f"no longer pinned: {sorted(machine - shared)}"
+    for name in ("SLOT_BUSY", "MEMORY_BUSY"):
+        assert getattr(records, name) == getattr(factory, name), name
+    root = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    with factory.machine_slots(root, factory.machine_of(4), "008-x", "agent", step="agent"):
+        common = Path(subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
+            capture_output=True, encoding="utf-8", check=True,
+        ).stdout.strip())  # fmt: skip
+        [path] = common.glob(factory.HOLD_GLOB)
+        hold = records.read_hold(path.read_text(encoding="utf-8"))
+    assert hold is not None and hold["change"] == "008-x" and hold["kind"] == "agent", hold
+    assert hold["weight"] == 1 and hold["slots"] == [3] and hold["step"] == "agent", hold
+
+
 def test_the_ready_wait_records_names_stay_pinned() -> None:
     """308 R4: the train log's and `precheck`'s rows' names are among those
     `test_every_shared_name_is_the_factorys` compares, so core reads them under the factory's
@@ -2235,7 +2267,7 @@ def test_decide_waits_are_the_gaps_before_an_answered_run() -> None:
     assert got["decide"] == [(_at("10:40"), _at("11:00")), (_at("12:00"), _at("12:30"))]
     assert (got["gate"], got["slot"]) == (0.0, 0.0)
     empty = records.idle_waits(*_branch({}), _at("12:40"))
-    assert empty == {"decide": [], "gate": 0.0, "slot": 0.0}
+    assert empty == {"decide": [], "gate": 0.0, "slot": 0.0, "pool": [], "memory": []}
 
 
 def test_round_gates_count_only_rounds_up_to_ready() -> None:

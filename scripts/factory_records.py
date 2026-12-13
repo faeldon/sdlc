@@ -1181,8 +1181,9 @@ def pipeline_counts(show, listing) -> dict | None:
     `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`; `accepts`, the landing's
     attempts in `LAND_ACCEPT` a person ran (`landing_accepts()`); `resolves`, the
     `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and `depth`,
-    `STEP`'s `DEPTH:`. A figure no record holds is None or empty, never a zero made up. None for
-    a change built by hand (no `decision.md`). Never raises."""
+    `STEP`'s `DEPTH:`; and `machine_waits`, its steps' waits for the machine
+    (`machine_waits()`, 359 R15). A figure no record holds is None or empty, never a zero made
+    up. None for a change built by hand (no `decision.md`). Never raises."""
     if show(DECISION_FILE) is None:
         return None
     gates, builds = [], []
@@ -1222,6 +1223,7 @@ def pipeline_counts(show, listing) -> dict | None:
         ),
         "conflicts": len(resolved_files(show(CONFLICTS) or "")),
         "depth": step["depth"] if step else None,
+        "machine_waits": machine_waits(show(MACHINE_WAITS.as_posix()) or ""),
     }  # fmt: skip
 
 
@@ -1493,7 +1495,10 @@ def idle_waits(show, listing, ready: datetime) -> dict:
     row with nothing before it, or a span with no length); and `gate` and `slot`, every attempt's
     `Seconds:` and `Waited:` summed over the round gate files (`gate_kind()`'s `round`) of the
     rounds up to the highest `round` of an approver row that ended by `ready`, a round after it
-    never idle time. A row without times, and an attempt without the line, add nothing."""
+    never idle time. A row without times, and an attempt without the line, add nothing. And
+    `pool` and `memory`, the spans of the branch's `MACHINE_WAITS` rows (`machine_spans()`, 359
+    R13): with that file on the branch, the round gates' `Waited:` is the rows' and never `slot`,
+    so no wait counts twice."""
     rows = []
     for row in _json_rows(show(COSTS.as_posix()) or ""):
         start, end = _run_time(row.get("started")), _run_time(row.get("ended"))
@@ -1522,7 +1527,11 @@ def idle_waits(show, listing, ready: datetime) -> dict:
         for attempt in read_gate_attempts(show(path) or ""):
             gate += attempt["seconds"] or 0
             slot += attempt["waited"] or 0
-    return {"decide": sorted(decide), "gate": gate, "slot": slot}
+    rows = show(MACHINE_WAITS.as_posix())
+    spans = machine_spans(machine_waits(rows or ""))
+    if rows is not None:
+        slot = 0.0
+    return {"decide": sorted(decide), "gate": gate, "slot": slot, **spans}
 
 
 def train_spans(text: str, closed: datetime) -> list[tuple[datetime, datetime]]:
@@ -1804,13 +1813,15 @@ URGENT_FILE = "sdlc-factory-gate-urgent.json"
 URGENT_AFTER = 30 * 60
 QUEUE_LEVELS = ("land", "urgent", "normal")
 TICKET_KINDS = ("gate", "accept", "agent")
+# Why a waiting step waits (359 R2): its slots not free, or free with the machine short of memory.
+TICKET_CAUSES = ("slots", "memory")
 GATE_SHARE = (3, 4)
 STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
 
 
 def read_ticket(text: str) -> dict | None:
     """`factory.py`'s `read_ticket()`: a ticket's fields, or None for one that won't read; one
-    without `kind` and `weight` is one gate slot."""
+    without `kind` and `weight` is one gate slot, and its `cause` None unless `TICKET_CAUSES`."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -1830,7 +1841,9 @@ def read_ticket(text: str) -> dict | None:
         or not isinstance(data.get("since"), int | float)
     ):
         return None
-    return {k: data[k] for k in ("change", "level", "dependents", "pid", "since", "kind", "weight")}
+    fields = ("change", "level", "dependents", "pid", "since", "kind", "weight")
+    cause = data.get("cause")
+    return {**{k: data[k] for k in fields}, "cause": cause if cause in TICKET_CAUSES else None}
 
 
 def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
@@ -1915,6 +1928,115 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
         key=lambda t: (QUEUE_LEVELS.index(t["effective"]), -t["dependents"], t["since"],
                        t["token"]),
     )  # fmt: skip
+
+
+# ---------------------------------------------------------------- the machine's pool (359)
+#
+# What a step in the machine's pool publishes, under `factory.py`'s names, pinned by
+# `tests/test_modules.py`: a hold in the git common dir for as long as it holds its slots (its
+# content in `HOLD_NAME`, its liveness in `HOLD_LOCK`, which `sdlc.py`'s `machine_use()` tries as
+# `gate_queue()` tries a ticket's, never removing one), the last memory reading
+# (`MACHINE_READING`), and each wait a change's steps made, in its folder (`MACHINE_WAITS`). A
+# park on the machine is a park on `SLOT_BUSY` or `MEMORY_BUSY`.
+HOLD_NAME = "sdlc-factory-gate-hold-{}.json"
+HOLD_LOCK = "sdlc-factory-gate-hold-{}.lock"
+HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
+MACHINE_READING = "sdlc-factory-machine-reading.json"
+MACHINE_WAITS = Path("runs") / "machine-waits.jsonl"
+SLOT_BUSY = {"resource": "gate slot", "holder": "another gate", "until": None}
+MEMORY_BUSY = {"resource": "memory", "holder": "other processes", "until": None}
+# Why a wait went on, as `machine_waits()` gives a row's seconds: the pool's slots, memory, or a
+# row that names neither.
+WAIT_CAUSES = ("pool", "memory", "unknown")
+
+
+def _whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def read_hold(text: str) -> dict | None:
+    """A hold's fields from its JSON, or None for one that won't read: `change` and `step`
+    strings, `kind` one of `TICKET_KINDS`, `weight` a whole number of 1 or more, `slots` a list
+    of whole numbers and `since` a number of seconds."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    slots = data.get("slots")
+    if (
+        not isinstance(data.get("change"), str)
+        or not isinstance(data.get("step"), str)
+        or data.get("kind") not in TICKET_KINDS
+        or not _whole(data.get("weight"))
+        or data["weight"] < 1
+        or not isinstance(slots, list)
+        or not all(_whole(k) for k in slots)
+        or isinstance(data.get("since"), bool)
+        or not isinstance(data.get("since"), int | float)
+    ):
+        return None
+    return {k: data[k] for k in ("change", "kind", "step", "weight", "slots", "since")}
+
+
+def read_reading(text: str) -> dict | None:
+    """`MACHINE_READING`'s `pressure` (True, False, or None for no reading) and `at`, its UTC
+    stamp; None when it won't read."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or _run_time(data.get("at")) is None:
+        return None
+    pressure = data.get("pressure")
+    return {"pressure": pressure if isinstance(pressure, bool) else None, "at": data["at"]}
+
+
+def _seconds_of(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        return 0.0
+    return float(value)
+
+
+def machine_waits(text: str) -> list[dict]:
+    """`MACHINE_WAITS`' rows, in order (359 R11): each with its `step` (`unknown` when it names
+    none), `kind` (None when it names none), `since` and `until` as datetimes, the seconds under
+    each of `WAIT_CAUSES`, and `took` (None when it says neither). A row whose `pool` and
+    `memory` are both missing or no number counts its whole span as `unknown`; one without both
+    times, or with them out of order, is passed over. Never raises."""
+    out = []
+    for row in _json_rows(text):
+        since, until = _run_time(row.get("since")), _run_time(row.get("until"))
+        if not (since and until and since <= until):
+            continue
+        pool, memory = _seconds_of(row.get("pool")), _seconds_of(row.get("memory"))
+        span = (until - since).total_seconds()
+        out.append({
+            "step": row["step"] if isinstance(row.get("step"), str) else "unknown",
+            "kind": row["kind"] if isinstance(row.get("kind"), str) else None,
+            "since": since, "until": until, "pool": pool, "memory": memory,
+            "unknown": 0.0 if pool or memory else span,
+            "took": row["took"] if isinstance(row.get("took"), bool) else None,
+        })  # fmt: skip
+    return out
+
+
+def machine_spans(rows: list[dict]) -> dict[str, list[tuple[datetime, datetime]]]:
+    """`machine_waits()`' rows as spans by cause, for close's splits: each row's span laid out as
+    `pool` first, then `memory`, each its share of the span by its seconds. A row with neither is
+    no span: its time is no cause's."""
+    out: dict[str, list[tuple[datetime, datetime]]] = {"pool": [], "memory": []}
+    for row in rows:
+        total = row["pool"] + row["memory"]
+        if not total:
+            continue
+        cut = row["since"] + (row["until"] - row["since"]) * (row["pool"] / total)
+        if row["pool"]:
+            out["pool"].append((row["since"], cut))
+        if row["memory"]:
+            out["memory"].append((cut, row["until"]))
+    return out
 
 
 # ---------------------------------------------------------------- an autopilot run (245)

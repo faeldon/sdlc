@@ -612,6 +612,8 @@ function card(c) {
     h("div", { class: "meta" }, meta),
     // A ship run by hand under way (245), only from its marker's reading.
     c.shipping ? h("div", { class: "meta" }, `shipping: ${c.shipping.step}`) : null,
+    // A step of the change waiting for the machine's slots (359 R8), by either tool.
+    machineWait(c.machine_wait),
     factory && c.rounds.length ? h("div", { class: "rounds" }, c.rounds.map(roundRow)) : null,
     factory && c.progress ? progressRow(c.progress) : null,
     factory && c.assumed.length ? h("div", { class: "meta" }, `${c.assumed.length} default(s) assumed`) : null,
@@ -694,6 +696,7 @@ function shownAs(k, v) {
   if (k === "touched_ago") return ago(v);
   if (k === "elapsed") return v === null || v === undefined ? v : dur(v);
   if (k === "fraction") return v === null || v === undefined ? v : Math.round(v * 100);
+  if (k === "waited") return v === null || v === undefined ? v : dur(v);
   return v;
 }
 
@@ -726,14 +729,40 @@ function autopilotBand(a) {
       `${a.calls} call${a.calls === 1 ? "" : "s"} to review`));
 }
 
-// The gate queue's strip (309, 355), from `st.gate_queue` alone: each step waiting for the
-// machine's slots in the order freed slots go to it, its kind and weight, its level, the open
-// changes waiting on it, and its wait. Every node by h().
-function gateQueue(q) {
-  if (!q || !q.length) return null;
-  return h("div", { class: "queue-strip" }, h("strong", {}, `gate queue: ${q.length}`),
-    ...q.map((g, i) => h("span", {},
-      `${i + 1}. ${g.change} · ${g.kind} (${plural(g.weight, "slot")}) · ${g.level} · ${plural(g.dependents, "change")} waiting on it · waited ${dur(g.waited)}`)));
+// Why a step waits for the machine (359), in the words `status` says (`sdlc.py`'s `CAUSE_WORDS`).
+const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", unknown: "cause unknown" };
+
+// A card's wait for the machine (359 R8), from `c.machine_wait` alone: its place in the gate
+// queue, the kind of step, how long and why. Built by h().
+function machineWait(w) {
+  if (!w) return null;
+  return h("div", { class: "meta machine-wait" },
+    `waiting for the machine: place ${w.place} · ${w.kind} · ${dur(w.waited)} · ${CAUSE_WORDS[w.cause] || CAUSE_WORDS.unknown}`);
+}
+
+// The band's line (359 R8), from `st.machine` alone: the slots the live holds take out of the
+// pool, by kind of step, and the last memory reading a wait decided on, with when it was taken.
+function machineLine(m) {
+  if (!m) return null;
+  const kinds = Object.entries(m.by_kind || {}).map(([k, n]) => `${k} ${n}`).join(", ");
+  const r = m.reading;
+  const memory = !r ? "no memory reading yet"
+    : `memory: ${r.pressure === true ? "under pressure" : r.pressure === false ? "no pressure" : "no reading"} at ${r.at}`;
+  return h("span", {}, `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""} · ${memory}`);
+}
+
+// The gate queue's strip (309, 355), from `st.gate_queue` and `st.machine` alone: the pool in use
+// (359), while any of it is or any step waits, then each step waiting for the machine's slots in
+// the order freed slots go to it, its kind and weight, its level, the open changes waiting on it,
+// its wait and why. Every node by h().
+function gateQueue(q, m) {
+  const waiting = Boolean(q && q.length);
+  const line = m && (m.used || waiting) ? machineLine(m) : null;
+  if (!waiting && !line) return null;
+  return h("div", { class: "queue-strip" }, line,
+    waiting ? h("strong", {}, `gate queue: ${q.length}`) : null,
+    ...(q || []).map((g, i) => h("span", {},
+      `${i + 1}. ${g.change} · ${g.kind} (${plural(g.weight, "slot")}) · ${g.level} · ${plural(g.dependents, "change")} waiting on it · waited ${dur(g.waited)} · ${CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown}`)));
 }
 
 let last = "";
@@ -756,7 +785,7 @@ function render(st) {
     $("autopilot").className = band ? band.className : "autopilot-band";
     $("autopilot").hidden = !band;
   }
-  const strip = gateQueue(st.gate_queue);
+  const strip = gateQueue(st.gate_queue, st.machine);
   const queued = strip ? strip.textContent : "";
   if (queued !== lastQueue) {
     lastQueue = queued;

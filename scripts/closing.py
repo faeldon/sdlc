@@ -392,8 +392,9 @@ def _ready_split(
     R3), each from its record: `checks`, `precheck`'s rows on the branch
     (`factory_records.ready_waits()`); `asked`, each dialog naming the change, its `answer`
     event's wait; `train`, every train's span in the train log in the git common dir, one still
-    under way open until `closed`; and, on the branch, `gate`, the hand gate's `Seconds:` (343
-    R7), and `slot`, its `Waited:`."""
+    under way open until `closed`; `pool` and `memory`, the branch's waits for the machine
+    (`factory_records.machine_spans()`, 359 R13); and, on the branch, `gate`, the hand gate's
+    `Seconds:` (343 R7), and `slot`, its `Waited:`."""
     records = sdlc.factory_records
 
     def show(rel) -> str:
@@ -407,6 +408,7 @@ def _ready_split(
         "checks": records.ready_waits(show(records.READY_WAITS)).get("checks", []),
         "asked": asked,
         "train": records.train_spans(trains, closed),
+        **records.machine_spans(records.machine_waits(show(records.MACHINE_WAITS))),
     }
     attempts = records.read_gate_attempts(show(records.HAND_GATE))
     slot = sum(a["waited"] or 0 for a in attempts)
@@ -424,11 +426,12 @@ def _idle_split(
     intervals: list,
 ) -> dict:
     """A factory change's `idle`, `first` to `ready` less the agents' `intervals`, by cause
-    (`metrics.idle_split()`, 343 R4), each from its record: `decide`, `gate` and `slot` from its
-    branch (`factory_records.idle_waits()`), and `asked`, each dialog naming the change, as
-    `_ready_split()` reads it."""
+    (`metrics.idle_split()`, 343 R4), each from its record: `decide`, `gate` and `slot`, and the
+    machine's `pool` and `memory` (359 R13), from its branch (`factory_records.idle_waits()`), and
+    `asked`, each dialog naming the change, as `_ready_split()` reads it."""
     waits = sdlc.factory_records.idle_waits(*_branch_files(main, branch, folder), ready)
-    timed = {"decide": waits["decide"], "asked": _asked(events)}
+    timed = {"decide": waits["decide"], "asked": _asked(events), "pool": waits["pool"],
+             "memory": waits["memory"]}  # fmt: skip
     return sdlc.metrics.idle_split(first, ready, intervals, timed, waits["gate"], waits["slot"])
 
 

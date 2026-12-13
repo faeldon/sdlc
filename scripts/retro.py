@@ -1385,6 +1385,43 @@ def _gate_spreads(read: list[dict]) -> dict:
     return out
 
 
+# The steps that wait for the machine (359 R10), in the order the report names them; a step a row
+# names that isn't one of them is told after them.
+WAIT_STEPS = ("gate", "check", "precheck", "accept", "agent")
+
+
+def _wait_seconds(row: dict) -> float:
+    return row["pool"] + row["memory"] + row["unknown"]
+
+
+def _machine_waits(found: list[dict]) -> dict:
+    """The factory changes' waits for the machine (359 R15), from the rows each committed
+    (`pipeline_counts()`' `machine_waits`): `steps`, per step that waited, its waits and the
+    spread of their seconds; `seconds`, the seconds by cause (`pool`, `memory`, `unknown`);
+    `dominant`, `slots` or `memory`, whichever held the more, or `none` when neither did;
+    `changes`, the changes that waited, of `n`, the factory changes; and `per_change`, the
+    seconds over them, null with none."""
+    rows = [r for c in found for r in c["machine_waits"]]
+    named = {r["step"] for r in rows}
+    steps = {}
+    for step in [*WAIT_STEPS, *sorted(named - set(WAIT_STEPS))]:
+        mine = [_wait_seconds(r) for r in rows if r["step"] == step]
+        if mine:
+            steps[step] = {"waits": len(mine), "seconds": _spread(mine)}
+    seconds = {cause: round(sum(r[cause] for r in rows), 1) for cause in ("pool", "memory",
+                                                                         "unknown")}  # fmt: skip
+    dominant = (
+        "none" if not seconds["pool"] and not seconds["memory"]
+        else "slots" if seconds["pool"] >= seconds["memory"] else "memory"
+    )  # fmt: skip
+    total = sum(seconds.values())
+    return {
+        "steps": steps, "seconds": seconds, "dominant": dominant,
+        "changes": sum(1 for c in found if c["machine_waits"]), "n": len(found),
+        "per_change": _share(total, len(found)) if found else None,
+    }  # fmt: skip
+
+
 def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> dict:
     """Where the pipeline spends time and takes risks (175), from the records each factory run
     left in its change's commit (`factory_records.pipeline_counts()`) and its `Sdlc-Landed`: the
@@ -1434,6 +1471,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
 
     scoped = [c for c in lands if c["scoped"]]
     missed = [c for c in scoped if c["gate_ejections"]]
+    machine = _machine_waits(found)
     landings = [c for c in window if by_landing(c)]
     said = [c["rec"]["landed"]["unreviewed"] for c in landings if recorded(c)]
     paths = [v for v in said if isinstance(v, int) and v > 0]
@@ -1448,6 +1486,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
             "rate": _share(len(missed), len(scoped)),
             "n": len(scoped),
         },
+        "machine": machine,
         "red_gate": {
             "builds": len(builds),
             "red": sum(builds),
@@ -1514,6 +1553,9 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
                 "conflicts": c["counts"]["conflicts"],
                 "depth": c["counts"]["depth"],
                 "unreviewed": (c["rec"].get("landed") or {}).get("unreviewed"),
+                "machine_wait": round(
+                    sum(_wait_seconds(r) for r in c["counts"]["machine_waits"]), 1
+                ),  # fmt: skip
             }
             for c in window
             if c["counts"] is not None
@@ -1641,7 +1683,8 @@ LEAD_NAMES = {
 # What a ready change waited on (`metrics.READY_CAUSES`, 308, 343), as the report names each.
 READY_NAMES = {
     "checks": "its checks", "asked": "the person asked", "train": "a train",
-    "gate": "the gate running", "slot": "a gate slot", "rest": "the rest",
+    "pool": "the machine's slots", "memory": "memory", "gate": "the gate running",
+    "slot": "a gate slot", "rest": "the rest",
 }  # fmt: skip
 
 # The fields that make a line's `ready_wait` split (308's five): `wait_gate` (343) came later, so
@@ -1651,9 +1694,14 @@ READY_SPLIT = ("checks", "asked", "train", "slot", "rest")
 # What a factory change's idle time went on (`metrics.IDLE_CAUSES`, 343), as the report names
 # each: a decision, never "the person", since under autopilot the answer is autopilot's.
 IDLE_NAMES = {
-    "decide": "a decision", "asked": "the person asked", "gate": "the gate running",
-    "slot": "a gate slot", "rest": "the rest",
+    "decide": "a decision", "asked": "the person asked", "pool": "the machine's slots",
+    "memory": "memory", "gate": "the gate running", "slot": "a gate slot", "rest": "the rest",
 }  # fmt: skip
+
+# The fields that make a line's `idle` split (343's five): `idle_pool` and `idle_memory` (359)
+# came later, so a line without them is still split, and their shares are taken over the lines
+# that carry them.
+IDLE_SPLIT = ("decide", "asked", "gate", "slot", "rest")
 
 
 def _p85(ordered: list):
@@ -1721,11 +1769,11 @@ def lead_view(changes: list[dict]) -> dict:
         if sum(lead["ready_wait"] for lead in split)
         else {}
     )
-    # 343 R9: `idle` by cause, over the changes whose line carries all five `idle_*` fields.
+    # 343 R9, 359 R14: `idle` by cause, over the changes whose line carries 343's five `idle_*`
+    # fields, a cause added later over the split lines that carry it.
     idled = [lead for _, lead in led
              if isinstance(lead.get("idle"), int)
-             and all(isinstance(lead.get(f"idle_{c}"), int)
-                     for c in sdlc.metrics.IDLE_CAUSES)]  # fmt: skip
+             and all(isinstance(lead.get(f"idle_{c}"), int) for c in IDLE_SPLIT)]  # fmt: skip
     idle_causes = _cause_shares(idled, "idle", "idle_", sdlc.metrics.IDLE_CAUSES)
     measured = {id(c) for c, _ in led}
     return {
@@ -2470,8 +2518,28 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
         f"- Conflicts: {land['conflicts']['landing']} at landing, {land['conflicts']['ship']} at "
         "ship.",
         _coverage_line("landing", land),
+        *_machine_text(pipeline.get("machine")),
     ]
     return "Pipeline:\n\n" + "\n".join(lines)
+
+
+def _machine_text(machine: dict | None) -> list[str]:
+    """The pipeline's lines on the waits for the machine (359 R15): how many, over how many
+    changes, the seconds by cause and which dominates, then each step's waits."""
+    if not machine:
+        return []
+    waits = sum(s["waits"] for s in machine["steps"].values())
+    s = machine["seconds"]
+    said = {"slots": "slots dominate", "memory": "memory dominates", "none": "nothing waited"}
+    lines = [
+        f"- Waits for the machine: {waits} over {machine['changes']} of {machine['n']} factory "
+        f"changes ({_num(machine['per_change'])}s per change); slots {_num(s['pool'])}s, memory "
+        f"{_num(s['memory'])}s, cause unknown {_num(s['unknown'])}s: "
+        f"{said[machine['dominant']]}."
+    ]
+    for step, figures in machine["steps"].items():
+        lines.append(f"  - {step}: {figures['waits']} waits, {_spread_text(figures['seconds'])}.")
+    return lines
 
 
 def _pipeline_quality_text(pipeline: dict | None) -> str:

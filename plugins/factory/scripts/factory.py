@@ -4865,13 +4865,17 @@ URGENT_AFTER = GATE_TIMEOUT
 QUEUE_LEVELS = ("land", "urgent", "normal")
 # What a ticket waits for: a UI reviewer's is an `agent` ticket, its weight 2.
 TICKET_KINDS = ("gate", "accept", "agent")
+# Why a waiting step waits (359 R2): its slots not free, or free with the machine short of memory.
+TICKET_CAUSES = ("slots", "memory")
 
 
 def read_ticket(text: str) -> dict | None:
     """A ticket's fields from its JSON, or None for one that won't read: `change` a string,
     `level` `land` or `normal`, `dependents` and `pid` whole numbers, `dependents` never below 0,
     `since` a number of seconds, `kind` one of `TICKET_KINDS` and `weight` a whole number of 1 or
-    more; a ticket without the last two, an older writer's, is `kind: gate` with `weight: 1`."""
+    more; a ticket without the last two, an older writer's, is `kind: gate` with `weight: 1`.
+    `cause`, why it waits (359 R1), is one of `TICKET_CAUSES` as written, else None: a cause
+    never takes a ticket out of the queue."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -4891,7 +4895,9 @@ def read_ticket(text: str) -> dict | None:
         or not isinstance(data.get("since"), int | float)
     ):
         return None
-    return {k: data[k] for k in ("change", "level", "dependents", "pid", "since", "kind", "weight")}
+    fields = ("change", "level", "dependents", "pid", "since", "kind", "weight")
+    cause = data.get("cause")
+    return {**{k: data[k] for k in fields}, "cause": cause if cause in TICKET_CAUSES else None}
 
 
 def read_urgent(text: str) -> set[str]:
@@ -5040,17 +5046,113 @@ def _take_ticket(
 def _drop_ticket(where: Path, token: str, fd: int | None) -> None:
     """Take a ticket out of line: its content first, then its lock let go and its file removed.
     `fd` None for a dead ticket's, whose lock the caller holds no descriptor of."""
+    _drop_pair(where / TICKET_NAME.format(token), where / TICKET_LOCK.format(token), fd)
+
+
+def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
+    """Remove a ticket's or a hold's `content`, then let its `lock` go (`fd`, when this process
+    holds it) and remove it, each step on its own: a step that fails never stops the next."""
     for step in ("json", "fd", "lock"):
         try:
             if step == "json":
-                (where / TICKET_NAME.format(token)).unlink(missing_ok=True)
+                content.unlink(missing_ok=True)
             elif step == "fd" and fd is not None:
                 _unlock(fd)
                 os.close(fd)
             elif step == "lock":
-                (where / TICKET_LOCK.format(token)).unlink(missing_ok=True)
+                lock.unlink(missing_ok=True)
         except OSError:
             pass  # another reader cleared it first, or Windows holds it open a moment longer
+
+
+# What the machine's pool shows the board (359): each recording write goes through
+# `_record_write()`, and an `OSError` from any of them is dropped, so recording never stops a step
+# nor changes when it starts (R3). A step holding its slots keeps a hold beside them, its content
+# in `HOLD_NAME` (change, kind, step, weight, the slots held, since) and its liveness in
+# `HOLD_LOCK`, held on an open descriptor and taken before the content is written, as a ticket's
+# is (R4); only `machine_slots()` removes a dead one (`_clear_dead_holds()`). Each memory reading
+# is kept in `MACHINE_READING` (R5), and a step that waited appends its wait to its change's
+# `MACHINE_WAITS` (R10). `sdlc`'s `factory_records.py` keeps copies of these names, pinned by
+# `tests/test_modules.py`; `sdlc.py`'s `machine_use()` reads them for the board.
+HOLD_NAME = "sdlc-factory-gate-hold-{}.json"
+HOLD_LOCK = "sdlc-factory-gate-hold-{}.lock"
+HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
+MACHINE_READING = "sdlc-factory-machine-reading.json"
+MACHINE_WAITS = Path("runs") / "machine-waits.jsonl"
+
+
+def _record_write(path: Path, text: str, append: bool = False) -> None:
+    """Write one of the machine's records: replaced atomically, or with `append` added to the end
+    of `path`, its folder made first. Raises what the write raises; every caller drops `OSError`."""
+    if not append:
+        _write_atomic(path, text)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def _note_cause(where: Path, token: str, cause: str) -> None:
+    """Rewrite ticket `token` with why it waits (359 R2), everything else as written."""
+    path = where / TICKET_NAME.format(token)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            _record_write(path, json.dumps({**data, "cause": cause}))
+    except (OSError, ValueError):
+        pass
+
+
+# The raw reading `_short_of_memory()` made last (True, False or None), for `MACHINE_READING`; a
+# stand-in for it sets none, and its answer is kept instead.
+_READING: dict[str, bool | None] = {}
+
+
+def _read_memory(where: Path) -> bool:
+    """`_short_of_memory()`, with its reading kept in `MACHINE_READING` (359 R5)."""
+    _READING.clear()
+    short = _short_of_memory()
+    pressure = _READING.pop("pressure", short)
+    with suppress(OSError):
+        _record_write(where / MACHINE_READING, json.dumps({"pressure": pressure, "at": _utc_now()}))
+    return short
+
+
+def _take_hold(where: Path, hold: dict) -> tuple[str | None, int | None]:
+    """Keep `hold` beside the slots (359 R4): its lock taken first, then its content written.
+    Its token and the lock's descriptor, or `(None, None)` when it couldn't be kept."""
+    token = f"{os.getpid()}-{os.urandom(4).hex()}"
+    lock = where / HOLD_LOCK.format(token)
+    try:
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        return None, None
+    try:
+        _try_lock(fd)
+        _record_write(where / HOLD_NAME.format(token), json.dumps(hold))
+    except OSError:
+        _drop_pair(where / HOLD_NAME.format(token), lock, fd)
+        return None, None
+    return token, fd
+
+
+def _clear_dead_holds(where: Path) -> None:
+    """Remove every hold whose lock no process holds, json first: the factory's alone."""
+    head, tail = HOLD_NAME.split("{}")
+    try:
+        found = sorted(where.glob(HOLD_GLOB))
+    except OSError:
+        return
+    for path in found:
+        lock = where / HOLD_LOCK.format(path.name[len(head) : -len(tail)])
+        if not _ticket_alive(lock):
+            _drop_pair(path, lock, None)
+
+
+def _append_wait(record: Path, row: dict) -> None:
+    """Add a step's wait to its change's `MACHINE_WAITS` (359 R10)."""
+    with suppress(OSError):
+        _record_write(record / MACHINE_WAITS, json.dumps(row) + "\n", append=True)
 
 
 def _ticket_alive(lock: Path) -> bool:
@@ -5188,11 +5290,13 @@ class MemoryWaitExpired(SlotWaitExpired):
 
 def _short_of_memory() -> bool:
     """Whether the machine reports memory pressure now: a reading that is missing, or that fails
-    in any way, is no pressure (237 R7)."""
+    in any way, is no pressure (237 R7). The raw reading is left in `_READING` (359 R5)."""
     try:
-        return memory_pressure() is True
+        reading = memory_pressure()
     except Exception:  # any failure to read is no reading, never a failed gate
-        return False
+        reading = None
+    _READING["pressure"] = reading if isinstance(reading, bool) else None
+    return reading is True
 
 
 def _slots_text(kind: str, need: int) -> str:
@@ -5238,7 +5342,7 @@ def _take_place(
 @contextmanager
 def machine_slots(
     root: Path, machine: dict, change: str, kind: str = "gate", level: str = "normal",
-    held: int = 0,
+    held: int = 0, *, step: str | None = None, record: Path | None = None,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """Hold a step's weight in the machine's pool for the `with` block (355 R4), waiting its turn
     in the queue (309) and until the machine reports no memory pressure, and yield the first slot
@@ -5254,7 +5358,12 @@ def machine_slots(
     changes; the waits share one clock of at most `SLOT_WAIT` seconds: past it, `SlotWaitExpired`
     (`MemoryWaitExpired` when its slots were free but memory short) is raised as the block is
     entered, holding nothing. Outside a git repo there is no pool: `(None, 0.0)`, and the step
-    runs unlimited, with no memory wait."""
+    runs unlimited, with no memory wait.
+
+    What it publishes (359), none of which changes when the step starts: its ticket's `cause`
+    each time the reason it waits changes (R2), each memory reading (R5), a hold for as long as
+    it holds its slots (R4), and, for `step` (the command, `kind` when not given) with a change
+    folder `record`, the wait's row once it waited past the grace, taken or run out (R10)."""
     where = _slot_dir(root)
     slots, jobs = machine["slots"], machine["gate_jobs"]
     need = max(0, step_weight(kind, slots, jobs) - held)
@@ -5264,6 +5373,28 @@ def machine_slots(
     kind = "agent" if kind == "ui-agent" else kind
     what = _slots_text(kind, need)
     start, fds, taken, token, ticket_fd = time.monotonic(), [], None, None, None
+    hold_token, hold_fd, since = None, None, _utc_now()
+    # The seconds waited under each cause, each poll's time charged to the cause it decided.
+    spent, cause, mark = {"slots": 0.0, "memory": 0.0}, None, start
+
+    def charge(now_cause: str | None) -> None:
+        nonlocal cause, mark
+        now = time.monotonic()
+        if now_cause or cause:
+            spent[now_cause or cause] += now - mark
+        mark = now
+        if now_cause and now_cause != cause:
+            cause = now_cause
+            _note_cause(where, token, now_cause)
+
+    def row(took: bool) -> None:
+        if record is not None:
+            _append_wait(record, {
+                "step": step or kind, "kind": kind, "since": since, "until": _utc_now(),
+                "pool": round(spent["slots"], 1), "memory": round(spent["memory"], 1),
+                "took": took,
+            })  # fmt: skip
+
     try:
         for k in range(slots):
             fds.append(os.open(where / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
@@ -5282,19 +5413,23 @@ def machine_slots(
             # R10): under pressure the head lets its slots go, and the true reason to wait is
             # memory. A gate with no turn free could take none, so it waits on the slot.
             mine = slot_pick(kind, need, set(free), slots, jobs)
-            if (taken is not None or mine) and _short_of_memory():
+            if (taken is not None or mine) and _read_memory(where):
                 for k in taken or []:
                     _unlock(fds[k])
                 taken = None
+                charge("memory")
                 if not short_said:
                     print(f"{change}: waiting for memory (the machine reports memory pressure)",
                           file=sys.stderr, flush=True)  # fmt: skip
                     short_said = True
                 if time.monotonic() - start >= SLOT_WAIT:
+                    charge(None)
+                    row(False)
                     raise MemoryWaitExpired(round(time.monotonic() - start, 1))
                 time.sleep(MEMORY_POLL)
                 continue
             if taken is None:
+                charge("slots")
                 if not said:
                     print(f"{change}: waiting for {what} ({_use_text(kind, free, slots, jobs)})",
                           file=sys.stderr, flush=True)  # fmt: skip
@@ -5305,15 +5440,28 @@ def machine_slots(
                     line = _place_line(change, place, queue[place], waited, what)
                     print(line, file=sys.stderr, flush=True)
                 if time.monotonic() - start >= SLOT_WAIT:
+                    charge(None)
+                    row(False)
                     bare = what.split(" ", 1)[1] if need == 1 else what
                     raise SlotWaitExpired(round(time.monotonic() - start, 1), bare)
                 time.sleep(SLOT_POLL)
         _drop_ticket(where, token, ticket_fd)
         token = None
+        charge(None)
         waited = round(time.monotonic() - start, 1) if said or short_said else 0.0
+        if waited:
+            row(True)
+        _clear_dead_holds(where)
+        hold_token, hold_fd = _take_hold(where, {
+            "change": change, "kind": kind, "step": step or kind, "weight": need,
+            "slots": taken, "since": time.time(),
+        })  # fmt: skip
         try:
             yield taken[0], waited
         finally:
+            if hold_token is not None:
+                _drop_pair(where / HOLD_NAME.format(hold_token),
+                           where / HOLD_LOCK.format(hold_token), hold_fd)  # fmt: skip
             for k in taken:
                 _unlock(fds[k])
     finally:
@@ -5559,7 +5707,16 @@ def cmd_check(root: Path, ident: str) -> int:
     machine = cfg["machine"]
     cpus = machine_share(machine["gate_weight"], machine["slots"])
     try:
-        with machine_slots(root, machine, folder.name, "gate", "normal", held_weight()):
+        with machine_slots(
+            root,
+            machine,
+            folder.name,
+            "gate",
+            "normal",
+            held_weight(),
+            step="check",
+            record=folder,
+        ):
             sys.stdout.flush()
             try:
                 done = _run_check(root, command, catch, cpus)
@@ -5642,7 +5799,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
     machine = cfg["machine"]
     cpus = machine_share(machine["gate_weight"], machine["slots"])
     try:
-        with machine_slots(root, machine, folder.name, "gate", level) as (slot, waited):
+        with machine_slots(
+            root, machine, folder.name, "gate", level, step="gate", record=folder
+        ) as (slot, waited):
             # Another worktree's close may have moved the base while this gate waited (326).
             _git_forget()
             before = _tree_hashes(root, base)
@@ -6689,11 +6848,13 @@ AGENT_HOLD = {"weight": 0}
 
 @contextmanager
 def agent_hold(
-    root: Path, machine: dict, change: str, kind: str = "agent", level: str = "normal"
-) -> Iterator[tuple[int | None, float]]:
+    root: Path, machine: dict, change: str, kind: str = "agent", level: str = "normal",
+    record: Path | None = None,
+) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """`machine_slots()` for an agent session (355 R4): `kind` `agent`, or `ui-agent` for a UI
-    reviewer whose hold covers its screenshots, its weight in `AGENT_HOLD` for the block."""
-    with machine_slots(root, machine, change, kind, level) as got:
+    reviewer whose hold covers its screenshots, its weight in `AGENT_HOLD` for the block; its
+    wait recorded in `record`, the change folder, when there is one (359 R10)."""
+    with machine_slots(root, machine, change, kind, level, step="agent", record=record) as got:
         AGENT_HOLD["weight"] = step_weight(kind, machine["slots"], machine["gate_jobs"])
         try:
             yield got
@@ -7619,13 +7780,19 @@ def cmd_agent(
         session, how = str(uuid.uuid4()), "--session-id"
     # The session's weight in the machine's pool (355 R4), taken once nothing that needs no hold
     # is left to refuse it, before the screenshots and anything the run records, and held until
-    # the session ends; past the wait, a problem, the folder as it was (R8).
+    # the session ends; past the wait, a problem, the folder as it was but for the wait's row
+    # (R8, 359 R10).
     level = "land" if task in LAND_TASKS else "normal"
     hold = ExitStack()
     try:
         hold.enter_context(
             agent_hold(
-                root, cfg["machine"], folder.name, "ui-agent" if shooting else "agent", level
+                root,
+                cfg["machine"],
+                folder.name,
+                "ui-agent" if shooting else "agent",
+                level,
+                record=folder,
             )
         )
     except SlotWaitExpired as e:
@@ -8281,7 +8448,8 @@ def cmd_accept(root: Path, ident: str) -> int:
     as a stop. Before
     the landing's commit it records the landing step `checks` (`_record_land()`), for the board;
     after, `recheck`, its own step after the gate. Both after it holds an accept's weight in the
-    machine's pool at `land` (355 R4): past the wait, a refusal with nothing recorded (R8)."""
+    machine's pool at `land` (355 R4): past the wait, a refusal with no attempt recorded (R8),
+    only the wait's own row (359 R10)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -8291,12 +8459,14 @@ def cmd_accept(root: Path, ident: str) -> int:
     build = accept_build(root, folder)
     machine = load_config(root)[0]["machine"]
     try:
-        with machine_slots(root, machine, folder.name, "accept", "land"):
+        with machine_slots(
+            root, machine, folder.name, "accept", "land", step="accept", record=folder
+        ):
             _record_land(root, folder, "checks" if _before_commit(folder) else "recheck")
             cpus = accept_share(machine)
             out, why = _accept_attempt(root, folder, build, _accept_by(), cpus)
     except SlotWaitExpired as e:
-        why = f"{e}, so no check ran and nothing was recorded"
+        why = f"{e}, so no check ran and no attempt was recorded"
     if why:
         return emit({"change": folder.name, "refusals": [why]}, 1)
     return emit(out, 0 if out["verdict"] == "PASS" else 1)
@@ -8599,11 +8769,11 @@ def deleted_sides(root: Path) -> list[dict]:
 
 # The change's own records a resolve run writes mid-rebase, the builder's or the resolver's (its
 # cost line, its step and the time of the step it left, `_record_land()`'s `LAND_TIMES`, a fresh
-# session's id): staged by `--continue`, so they go into the rebased commit and the rebase never
-# refuses on them.
+# session's id, its session's wait for the machine, 359): staged by `--continue`, so they go into
+# the rebased commit and the rebase never refuses on them.
 RESOLVE_RECORDS = (
     COSTS, LAND_STEP, LAND_TIMES, Path("runs") / "builder.sessions",
-    Path("runs") / "resolver.sessions",
+    Path("runs") / "resolver.sessions", MACHINE_WAITS,
 )  # fmt: skip
 
 

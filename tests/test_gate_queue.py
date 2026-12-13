@@ -122,6 +122,11 @@ def test_urgent_after_is_inside_the_slot_wait() -> None:
         '{"change": "008-x", "level": "normal", "dependents": true, "pid": 7, "since": 12}',
         '{"change": 8, "level": "normal", "dependents": 0, "pid": 7, "since": 12}',
         '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7}',
+        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+        '"cause": "memory"}',
+        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+        '"cause": "slots"}',
+        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, "cause": 3}',
         "[1, 2]",
         "not json",
         "",
@@ -327,7 +332,7 @@ def test_each_gate_asks_its_level(tmp_path, monkeypatch, how, level) -> None:
     _build_report(root, 1)
     asked = []
 
-    def slot(root, machine, change, kind="gate", level="normal", held=0):
+    def slot(root, machine, change, kind="gate", level="normal", held=0, **_):
         asked.append((kind, level))
         raise _Asked
 
@@ -693,3 +698,141 @@ def test_status_shows_each_kind_waiting(tmp_path, capsys, monkeypatch) -> None:
     finally:
         for token, fd in tickets:
             factory._drop_ticket(where, token, fd)
+
+
+# ---------------------------------------------------------------- 359: why a step waits
+
+
+TICKET = {"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1.0}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, records], ids=["factory", "records"])
+def test_a_ticket_without_a_cause_still_reads(mod) -> None:
+    """359 R1: a ticket's `cause` reads as written when it is `slots` or `memory`; without one,
+    or with any other value, the ticket still reads, its cause None."""
+    for cause in ("slots", "memory"):
+        assert mod.read_ticket(json.dumps({**TICKET, "cause": cause}))["cause"] == cause
+    assert mod.read_ticket(json.dumps(TICKET))["cause"] is None
+    for odd in ("pool", 1, None, ["slots"]):
+        found = mod.read_ticket(json.dumps({**TICKET, "cause": odd}))
+        assert found is not None and found["cause"] is None, odd
+
+
+def test_status_names_each_waits_cause(tmp_path, capsys, monkeypatch) -> None:
+    """359 R6: `gate_queue()` gives each ticket's cause as `slots`, `memory` or `unknown`, and
+    `status` prints it on the ticket's line."""
+    root = _change(tmp_path)
+    where = _common(root)
+    tickets = [factory._take_ticket(where, f"01{n}-x", "normal", 0, "gate", 1) for n in range(3)]
+    try:
+        for (token, _), cause in zip(tickets, ("slots", "memory"), strict=False):
+            path = where / factory.TICKET_NAME.format(token)
+            path.write_text(json.dumps({**json.loads(path.read_text()), "cause": cause}))
+        causes = {q["change"]: q["cause"] for q in sdlc.gate_queue(root)}
+        assert causes == {"010-x": "slots", "011-x": "memory", "012-x": "unknown"}
+        lines = _status(root, capsys, monkeypatch)
+        at = lines.index("■ Gate queue: 3")
+        said = {ln.split()[1]: ln for ln in lines[at + 1 : at + 4]}
+        assert "slots full" in said["010-x"] and "memory pressure" in said["011-x"]
+        assert "cause unknown" in said["012-x"]
+    finally:
+        for token, fd in tickets:
+            factory._drop_ticket(where, token, fd)
+
+
+def _ticket_causes(root: Path) -> list:
+    out = []
+    for path in _common(root).glob(factory.TICKET_GLOB):
+        try:
+            out.append(json.loads(path.read_text(encoding="utf-8")).get("cause"))
+        except (OSError, ValueError):
+            continue  # caught mid-replace
+    return out
+
+
+@pytest.mark.parametrize("cause", ["slots", "memory"])
+def test_a_waiting_ticket_names_its_cause(tmp_path, monkeypatch, cause) -> None:
+    """359 R2: a step that waits rewrites its own ticket with why: `slots` while the slots it
+    needs aren't free, `memory` while it could take them but the machine reports pressure."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 3.0)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(factory, "_short_of_memory", lambda: cause == "memory")
+    holder = _holder(root, tmp_path) if cause == "slots" else None
+    raised = []
+
+    def wait() -> None:
+        try:
+            with factory.machine_slots(root, factory.machine_of(1, 1), NAME):
+                pass
+        except factory.SlotWaitExpired as e:
+            raised.append(e)
+
+    thread = threading.Thread(target=wait)
+    thread.start()
+    try:
+        _until(lambda: cause in _ticket_causes(root))
+    finally:
+        thread.join(timeout=30)
+        if holder:
+            _kill(holder)
+    assert raised, "it ran while it should have waited"
+
+
+def test_a_wait_that_cant_be_recorded_still_runs_its_step(tmp_path, monkeypatch) -> None:
+    """359 R3: with every recording write raising (the ticket's cause, the hold, the memory
+    reading, the wait's row), a step that waited still takes its slot, runs and returns as
+    before."""
+    root = _repo(tmp_path)
+    folder = root / "folder"
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    reads = iter([True, True, True])
+    monkeypatch.setattr(factory, "_short_of_memory", lambda: next(reads, False))
+    tried = []
+
+    def refuse(*a, **k):
+        tried.append(a[0])
+        raise OSError("read-only")
+
+    monkeypatch.setattr(factory, "_record_write", refuse)
+    with factory.machine_slots(
+        root, factory.machine_of(1, 1), NAME, step="gate", record=folder
+    ) as (slot, waited):
+        ran = (slot, waited)
+    assert ran[0] == 0 and ran[1] > 0, ran
+    names = {Path(p).name for p in tried}
+    assert factory.MACHINE_READING in names and "machine-waits.jsonl" in names
+    assert any(n.startswith("sdlc-factory-gate-ticket-") for n in names)
+    assert any(n.startswith("sdlc-factory-gate-hold-") for n in names)
+    assert not folder.exists() and _tickets(root) == []
+    assert not list(_common(root).glob("sdlc-factory-gate-hold-*"))
+
+
+def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, monkeypatch) -> None:
+    """359 R2, R10: a step that waits for a slot, then, once it is free, for memory, rewrites its
+    ticket's cause each time it changes, and its row splits its seconds between the two."""
+    root = _repo(tmp_path)
+    folder = tmp_path / "folder"
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.1)
+    reads = iter([True, True, True, True])
+    monkeypatch.setattr(factory, "_short_of_memory", lambda: next(reads, False))
+    noted, real = [], factory._note_cause
+
+    def note(where, token, cause):
+        real(where, token, cause)
+        path = where / factory.TICKET_NAME.format(token)
+        noted.append((cause, json.loads(path.read_text(encoding="utf-8"))["cause"]))
+
+    monkeypatch.setattr(factory, "_note_cause", note)
+    holder = _holder(root, tmp_path, seconds=1.0)
+    try:
+        with factory.machine_slots(
+            root, factory.machine_of(1, 1), NAME, step="gate", record=folder
+        ) as (slot, waited):
+            assert slot == 0 and waited > 0
+    finally:
+        holder.wait(timeout=30)
+    assert noted == [("slots", "slots"), ("memory", "memory")], noted
+    [row] = [json.loads(ln) for ln in (folder / factory.MACHINE_WAITS).read_text().splitlines()]
+    assert row["pool"] > 0 and row["memory"] > 0, row

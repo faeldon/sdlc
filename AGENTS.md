@@ -314,7 +314,9 @@ pinned), and appends the hand gate's line to the factory's records ledger in the
 dir (`_vouch()`, its line `factory_records.py`'s copy, pinned), and writes the hand gate's ticket in
 the gate queue there while it waits (`_hand_slot()`, 309), the two files core writes for the factory
 to read, and reads the queue's tickets and the person's urgent marks, for the hand gate, `status`
-and the board (`gate_queue()`), and, at ship's yes alone, ticks a run's open defaults in
+and the board (`gate_queue()`), and the holds of the steps holding slots and the last memory
+reading (`HOLD_NAME`, `MACHINE_READING`), for the board's strip (`machine_use()`, 359), never
+removing one, and, at ship's yes alone, ticks a run's open defaults in
 `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads the train's
 run lock, for the board (`train_run_held()`), the train log in the git common dir (`TRAIN_LOG`), for
 close's split of `ready_wait` by cause (`_ready_split()`, 308), autopilot's state and run lock in

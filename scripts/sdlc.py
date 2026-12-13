@@ -3831,7 +3831,8 @@ def _queue_at(common: Path, mine: str | None = None, clear: bool = False) -> lis
 def gate_queue(home: Path) -> list[dict]:
     """The gate queue as `status` and the board show it (309 R15, R16, 355 R15): each live ticket
     in order, its `change`, effective `level`, `dependents`, `waited` seconds, and the `kind` of
-    step and the `weight` it waits to take. Read-only: each ticket lock is opened read-only and
+    step and the `weight` it waits to take, and its `cause` (359 R6): `slots`, `memory`, or
+    `unknown` for a ticket that names none. Read-only: each ticket lock is opened read-only and
     none is created or removed. Empty outside git."""
     common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
@@ -3839,9 +3840,44 @@ def gate_queue(home: Path) -> list[dict]:
     now = time.time()
     return [
         {"change": t["change"], "level": t["effective"], "dependents": t["dependents"],
-         "waited": max(0, int(now - t["since"])), "kind": t["kind"], "weight": t["weight"]}
+         "waited": max(0, int(now - t["since"])), "kind": t["kind"], "weight": t["weight"],
+         "cause": t["cause"] or "unknown"}
         for t in _queue_at(Path(common))
     ]  # fmt: skip
+
+
+def machine_use(home: Path, trunk: str | None = None) -> dict:
+    """The machine's pool as the board's band shows it (359 R7): `slots`, the pool's size from the
+    base branch's `[machine]` (`_machine_at()`); `used`, the slots the live holds take, and
+    `by_kind`, those slots by kind of step; and `reading`, the last memory reading
+    (`factory_records.read_reading()`), or None. Read-only: each hold's lock is opened read-only
+    and never created, as `gate_queue()` tries a ticket's; no slot lock is opened, and no file is
+    removed or written. A dead hold is left for the factory to clear, and not counted."""
+    records = factory_records
+    if trunk is None:
+        trunk = load_config(home)[0]["git"]["base"]
+    out = {"slots": _machine_at(home, trunk)["slots"], "used": 0, "by_kind": {}, "reading": None}
+    common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        return out
+    where = Path(common)
+    head, tail = records.HOLD_NAME.split("{}")
+    for path in sorted(where.glob(records.HOLD_GLOB)):
+        token = path.name[len(head) : -len(tail)]
+        if not _ticket_alive(where / records.HOLD_LOCK.format(token)):
+            continue
+        try:
+            hold = records.read_hold(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            hold = None
+        if hold is not None:
+            out["used"] += hold["weight"]
+            out["by_kind"][hold["kind"]] = out["by_kind"].get(hold["kind"], 0) + hold["weight"]
+    with suppress(OSError, UnicodeDecodeError):
+        out["reading"] = records.read_reading(
+            (where / records.MACHINE_READING).read_text(encoding="utf-8")
+        )
+    return out
 
 
 def _hand_dependents(home: Path, change: str) -> int:
@@ -6368,13 +6404,21 @@ FACTORY_STOP_NEEDS = {
 MENDING_WAYS = ("mend", "reask")
 
 
+# Why a step waits for the machine (359 R6, R8), in the words `status` and the board's card say.
+CAUSE_WORDS = {"slots": "slots full", "memory": "memory pressure", "unknown": "cause unknown"}
+
+
 def park_line(park: dict) -> str:
     """A parked run's one line (222 R16), the same on the board's card and in `status`: what is
-    held, by whom, the next retry and the deadline."""
-    return (
-        f"parked on {park['resource']}, held by {park['holder']}; retry {park['retry']}, "
-        f"deadline {park['deadline']}"
-    )
+    held, by whom, the next retry and the deadline. A gate parked past its wait on the machine
+    (`factory_records.SLOT_BUSY` or `MEMORY_BUSY`) says so in its own words (359 R9), so it never
+    reads as a host's resource."""
+    when = f"retry {park['retry']}, deadline {park['deadline']}"
+    for what, busy in (("slots", factory_records.SLOT_BUSY),
+                       ("memory", factory_records.MEMORY_BUSY)):  # fmt: skip
+        if (park.get("resource"), park.get("holder")) == (busy["resource"], busy["holder"]):
+            return f"waited past the limit for the machine: {what}; {when}"
+    return f"parked on {park['resource']}, held by {park['holder']}; {when}"
 
 
 def _ship_marker_path(root: Path, change: str) -> Path | None:
@@ -12291,7 +12335,8 @@ def print_status(a: dict) -> None:
         print(f"\n■ Gate queue: {len(queue)}")
         for i, q in enumerate(queue, 1):
             print(f"    {i}. {q['change']}  {q['kind']} ({q['weight']})  {q['level']}  "
-                  f"{q['dependents']} open changes wait on it  waited {q['waited']}s")  # fmt: skip
+                  f"{q['dependents']} open changes wait on it  waited {q['waited']}s  "
+                  f"{CAUSE_WORDS.get(q.get('cause'), CAUSE_WORDS['unknown'])}")  # fmt: skip
 
     # Left out where releasing isn't set up and nothing has landed: most repos, most of the time.
     rel = a.get("release")

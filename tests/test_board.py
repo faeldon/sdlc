@@ -4482,7 +4482,7 @@ def test_the_board_shows_the_gate_queue(repo) -> None:
         for token, fd in tickets:
             factory._drop_ticket(common, token, fd)
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    strip = re.search(r"function gateQueue\(q\) \{(.*?)\n\}", page, re.S)
+    strip = re.search(r"function gateQueue\(q, m\) \{(.*?)\n\}", page, re.S)
     assert strip and "h(" in strip.group(1) and "HTML" not in strip.group(1), "drawn by h()"
     assert "st.gate_queue" in page
 
@@ -4505,5 +4505,145 @@ def test_the_board_strip_names_each_kind(repo) -> None:
         for token, fd in tickets:
             factory._drop_ticket(common, token, fd)
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    strip = re.search(r"function gateQueue\(q\) \{(.*?)\n\}", page, re.S).group(1)
+    strip = re.search(r"function gateQueue\(q, m\) \{(.*?)\n\}", page, re.S).group(1)
     assert "${g.kind}" in strip and "g.weight" in strip and "h(" in strip, strip
+
+
+# ---------------------------------------------------------------- 359: waits for the machine
+
+
+def _pool_of(root: Path, slots: int) -> dict:
+    """The base branch's `[machine] slots`, committed, and the factory's machine for it."""
+    _write(root / ".sdlc" / "factory.toml", f"[machine]\nslots = {slots}\n")
+    _git(root, "add", ".sdlc/factory.toml")
+    _git(root, "commit", "-q", "-m", "the pool")
+    return factory.machine_of(slots)
+
+
+def test_the_band_shows_the_slots_in_use_by_kind(repo) -> None:
+    """359 R7: `machine` in the board's state is the base branch's pool, the slots live holds
+    take, in total and by kind of step, and the last memory reading."""
+    machine = _pool_of(repo, 10)
+    assert board.state(repo)["machine"]["used"] == 0
+    with (
+        factory.machine_slots(repo, machine, "003-draft-export", "gate", step="gate"),
+        factory.machine_slots(repo, machine, "001-reopen-drafts", "agent", step="agent"),
+    ):
+        got = board.state(repo)["machine"]
+    assert got["slots"] == 10 and got["used"] == 8, got
+    assert got["by_kind"] == {"gate": 7, "agent": 1}, got
+    assert got["reading"]["pressure"] is None and got["reading"]["at"], got
+    assert sdlc.machine_use(repo) == {**got, "used": 0, "by_kind": {}}
+
+
+def test_reading_the_machine_writes_nothing(repo) -> None:
+    """359 R7, R16: reading the machine opens each hold's lock read-only and creates, removes
+    and rewrites nothing in the git common dir: a dead hold is left where it is, and not
+    counted."""
+    machine = _pool_of(repo, 4)
+    common = _common(repo)
+    dead = [
+        common / factory.HOLD_NAME.format("1-dead"),
+        common / factory.HOLD_LOCK.format("1-dead"),
+    ]
+    with factory.machine_slots(repo, machine, "003-draft-export", "agent", step="agent"):
+        # Made once the live step holds its slots: taking them clears a dead hold (R4).
+        _write(dead[0], json.dumps({"change": "009-gone", "kind": "gate", "step": "gate",
+                                    "weight": 3, "slots": [0, 1, 2], "since": 1.0}))  # fmt: skip
+        _write(dead[1], "")
+
+        def seen() -> dict[str, float | None]:
+            # Every name in the common dir, and the plugin's own files' times: git refreshes its
+            # own `index` on a read, which is git's, not the board's.
+            return {p.name: p.stat().st_mtime_ns if p.name.startswith("sdlc-") else None
+                    for p in common.iterdir()}  # fmt: skip
+
+        before = seen()
+        used = sdlc.machine_use(repo)
+        board.state(repo)
+        assert seen() == before
+    assert used["used"] == 1 and used["by_kind"] == {"agent": 1}, used
+    assert all(p.exists() for p in dead), "the board removed a dead hold"
+
+
+def test_reading_the_machine_opens_no_slot_lock(repo, monkeypatch) -> None:
+    """359 R7, R16: reading the machine tries the holds' locks alone: neither `machine_use()` nor
+    the board's state opens a slot lock, which a step would then find taken."""
+    machine = _pool_of(repo, 4)
+    slot = re.compile(re.escape(factory.SLOT_NAME).replace(r"\{\}", r"\d+") + "$")
+    opened, real = [], os.open
+
+    def spy(path, *a, **k):
+        opened.append(Path(path).name)
+        return real(path, *a, **k)
+
+    with factory.machine_slots(repo, machine, "003-draft-export", "agent", step="agent"):
+        monkeypatch.setattr(os, "open", spy)
+        try:
+            used = sdlc.machine_use(repo)
+            board.state(repo)
+        finally:
+            monkeypatch.setattr(os, "open", real)
+    assert used["used"] == 1
+    assert any(n.startswith("sdlc-factory-gate-hold-") for n in opened), opened
+    assert not [n for n in opened if slot.match(n)], opened
+
+
+def test_a_card_says_its_step_waits_for_the_machine(repo) -> None:
+    """359 R8: a card whose change has a live ticket carries `machine_wait`: its place in the
+    queue from 1, its kind, its wait and its cause; a card with none carries none."""
+    common = _common(repo)
+    tickets = [
+        factory._take_ticket(common, "003-draft-export", "land", 0, "gate", 3),
+        factory._take_ticket(common, "001-reopen-drafts", "normal", 0, "agent", 1),
+        factory._take_ticket(common, "099-not-on-board", "normal", 0, "gate", 1),
+    ]
+    try:
+        factory._note_cause(common, tickets[0][0], "memory")
+        cards = _cards(repo)
+    finally:
+        for token, fd in tickets:
+            factory._drop_ticket(common, token, fd)
+    wait = cards["003-draft-export"]["machine_wait"]
+    assert (wait["place"], wait["kind"], wait["cause"]) == (1, "gate", "memory"), wait
+    assert isinstance(wait["waited"], int) and wait["waited"] >= 0
+    other = cards["001-reopen-drafts"]["machine_wait"]
+    assert (other["place"], other["kind"], other["cause"]) == (2, "agent", "unknown"), other
+    assert "machine_wait" not in cards["002-draft-history"]
+
+
+@pytest.mark.portable
+def test_the_machine_lines_are_built_as_text() -> None:
+    """359 R8: the card's line and the band's are built by `h()`, in the words the spec names."""
+    _, script = _page_parts()
+    assert re.search(r"function machineWait\(w\) \{", script)
+    assert re.search(r"function machineLine\(m\) \{", script)
+    assert "waiting for the machine: place " in script
+    for words in ("slots full", "memory pressure", "cause unknown", "slots in use"):
+        assert words in script, words
+    body = re.search(r"function machineWait\(w\) \{(.*?)\n\}", script, re.S).group(1)
+    assert "h(" in body and "innerHTML" not in body
+    card = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
+    assert "machineWait(c.machine_wait)" in card, "the card draws its wait"
+    render = re.search(r"function render\(st\) \{(.*?)\n\}", script, re.S).group(1)
+    assert "gateQueue(st.gate_queue, st.machine)" in render, "the strip is given the pool"
+
+
+@pytest.mark.portable
+def test_a_park_on_the_machine_reads_apart_from_a_host_park(repo) -> None:
+    """359 R9: a gate parked past its wait on the machine's slots or on memory says so in its own
+    words; a park on a host resource keeps its words. The card and `status` share the line."""
+    when = {"retry": "2998-12-31T23:35:00Z", "deadline": "2999-01-01T00:00:00Z"}
+    slots = {**sdlc.factory_records.SLOT_BUSY, **when}
+    memory = {**sdlc.factory_records.MEMORY_BUSY, **when}
+    tail = "; retry 2998-12-31T23:35:00Z, deadline 2999-01-01T00:00:00Z"
+    assert sdlc.park_line(slots) == "waited past the limit for the machine: slots" + tail
+    assert sdlc.park_line(memory) == "waited past the limit for the machine: memory" + tail
+    host = {"resource": "staging db", "holder": "219-other", **when}
+    assert sdlc.park_line(host) == PARK_LINE.format(deadline=when["deadline"])
+    folder = _run_at(repo, "parked")
+    fields = {"step": "gate", "round": 1, "since": PARK_SINCE, "attempts": 1,
+              "resource": "gate slot", "holder": "another gate", **when}  # fmt: skip
+    _write(folder / factory.PARKED, factory.parking.park_text(fields, []))
+    gate = _cards(repo)["016-draft-tags"]["progress"]["steps"][board.TRACK.index("gate")]
+    assert gate["label"].startswith("waited past the limit for the machine: slots;"), gate

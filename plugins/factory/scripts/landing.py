@@ -1480,15 +1480,17 @@ def cmd_precheck(root: Path, ident: str) -> int:
         return factory.emit({**out, "ran": False, "verdict": None, "held": held, "attempt": attempt,
                      "to": to})  # fmt: skip
     # An accept's weight in the machine's pool (355 R4), its wait never in `since` (R9); past
-    # the wait, a refusal with nothing recorded (R8).
+    # the wait, a refusal with no attempt recorded (R8), only the wait's own row (359 R10).
     machine = factory.load_config(root)[0]["machine"]
     try:
-        with factory.machine_slots(root, machine, folder.name, "accept", "normal"):
+        with factory.machine_slots(
+            root, machine, folder.name, "accept", "normal", step="precheck", record=folder
+        ):
             since = factory._utc_now()
             cpus = factory.accept_share(machine)
             found, why = factory._accept_attempt(root, folder, build, factory.PRECHECK_BY, cpus)
     except factory.SlotWaitExpired as e:
-        why = f"{e}, so no check ran and nothing was recorded"
+        why = f"{e}, so no check ran and no attempt was recorded"
     if why:
         return factory.emit({**out, "refusals": [why]}, 1)
     row = {"cause": "checks", "since": since, "until": factory._utc_now()}

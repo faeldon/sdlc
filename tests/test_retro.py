@@ -6815,3 +6815,105 @@ def test_reference_describes_every_follow_through_kind() -> None:
         assert kind in flat, kind
     assert "`proposed:`" in flat and "`same_title`" in flat
     assert "nothing records" not in flat
+
+
+# ---------------------------------------------------------------- 359: waits for the machine
+
+
+def test_a_line_without_machine_fields_is_still_split() -> None:
+    """359 R14: a `Close` line from before 359 (343's five `idle_*`, 308's `wait_*`) is still
+    split; `pool` and `memory` are shared over the lines that carry them, by their report
+    names."""
+    old = {"lead": 100, "idle": 30, "idle_decide": 10, "idle_asked": 5, "idle_gate": 4,
+           "idle_slot": 1, "idle_rest": 10, "ready_wait": 40, "wait_checks": 10, "wait_asked": 10,
+           "wait_train": 0, "wait_slot": 10, "wait_rest": 10}  # fmt: skip
+    new = {"lead": 100, "idle": 20, "idle_decide": 2, "idle_asked": 2, "idle_pool": 6,
+           "idle_memory": 4, "idle_gate": 2, "idle_slot": 0, "idle_rest": 4, "ready_wait": 10,
+           "wait_checks": 0, "wait_asked": 0, "wait_train": 0, "wait_pool": 5, "wait_memory": 0,
+           "wait_gate": 0, "wait_slot": 0, "wait_rest": 5}  # fmt: skip
+    changes = [_led("001-a", 2, "factory", old), _led("002-b", 2, "factory", new)]
+    lead = _views(changes)["lead"]
+    assert lead["idle_causes"]["decide"] == {"share": 0.24, "changes": 2}
+    assert lead["idle_causes"]["pool"] == {"share": 0.3, "changes": 1}
+    assert lead["idle_causes"]["memory"] == {"share": 0.2, "changes": 1}
+    assert lead["ready_causes"]["pool"] == {"share": 0.5, "changes": 1}
+    assert lead["ready_causes"]["checks"] == {"share": 0.2, "changes": 2}
+    alone = _views(changes[:1])["lead"]
+    assert "pool" not in alone["idle_causes"] and alone["idle_causes"]["decide"]["changes"] == 1
+    assert sdlc.retro.READY_NAMES["pool"] == sdlc.retro.IDLE_NAMES["pool"] == "the machine's slots"
+    assert sdlc.retro.READY_NAMES["memory"] == sdlc.retro.IDLE_NAMES["memory"] == "memory"
+    template = (ROOT / "templates" / "retro.md").read_text(encoding="utf-8")
+    text = sdlc.retro.render_report(template, {"process": _views(changes)})
+    assert "the machine's slots 30% (of 1), memory 20% (of 1)" in text, text
+
+
+def _wait_row(step: str, since: str, until: str, pool: float, memory: float, **kw) -> str:
+    return (
+        json.dumps(
+            {
+                "step": step,
+                "kind": kw.get("kind", "gate"),
+                "since": since,
+                "until": until,
+                "pool": pool,
+                "memory": memory,
+                "took": True,
+            }
+        )
+        + "\n"
+    )
+
+
+def test_the_retro_counts_machine_waits_by_step_and_cause(tmp_path: Path) -> None:
+    """359 R15: the pipeline's `machine` reads each factory change's committed wait rows: per
+    step the waits and the spread of their seconds, the seconds by cause, which cause dominates,
+    and the changes; a change built by hand counts in none, and with nothing to divide by the
+    per-change figure is null."""
+    root = _repo(tmp_path)
+    rows = (_wait_row("gate", "2026-10-01T10:00:00Z", "2026-10-01T10:01:40Z", 60, 40)
+            + _wait_row("agent", "2026-10-01T11:00:00Z", "2026-10-01T11:00:30Z", 30, 0,
+                        kind="agent")
+            + json.dumps({"step": "gate", "since": "2026-10-01T12:00:00Z",
+                          "until": "2026-10-01T12:00:10Z"}) + "\n")  # fmt: skip
+    _factory(root, "001-reopen-drafts", {"decision.md": READY,
+                                         "runs/machine-waits.jsonl": rows})  # fmt: skip
+    _factory(root, "002-draft-titles", {"decision.md": READY})
+    _close(root, "003-by-hand")
+    machine = _pipeline(root)["machine"]
+    assert machine["steps"]["gate"] == {"waits": 2, "seconds": {"n": 2, "median": 55.0,
+                                                                "p85": 100.0}}  # fmt: skip
+    assert machine["steps"]["agent"] == {"waits": 1, "seconds": {"n": 1, "median": 30.0,
+                                                                 "p85": 30.0}}  # fmt: skip
+    assert machine["seconds"] == {"pool": 90.0, "memory": 40.0, "unknown": 10.0}
+    assert machine["dominant"] == "slots"
+    assert (machine["changes"], machine["n"], machine["per_change"]) == (1, 2, 70.0)
+    by_change = {c["name"]: c["machine_wait"] for c in _pipeline(root)["changes"]}
+    assert by_change == {"001-reopen-drafts": 140.0, "002-draft-titles": 0.0}
+    text = sdlc.retro._pipeline_speed_text(_pipeline(root), {})
+    assert "Waits for the machine: 3 over 1 of 2 factory changes" in text, text
+    assert "slots dominate" in text and "- gate: 2 waits" in text, text
+
+
+def test_no_machine_wait_reads_as_none(tmp_path: Path) -> None:
+    """359 R15: with no rows, nothing dominates, the seconds are 0 and the steps none; with no
+    factory change, the per-change figure is null."""
+    root = _repo(tmp_path)
+    _factory(root, "001-reopen-drafts", {"decision.md": READY})
+    machine = _pipeline(root)["machine"]
+    assert machine["dominant"] == "none" and machine["steps"] == {}
+    assert machine["seconds"] == {"pool": 0.0, "memory": 0.0, "unknown": 0.0}
+    (tmp_path / "hand").mkdir()
+    root = _repo(tmp_path / "hand")
+    _close(root, "001-by-hand")
+    machine = _pipeline(root)["machine"]
+    assert (machine["n"], machine["per_change"], machine["dominant"]) == (0, None, "none")
+
+
+def test_memory_dominates_when_it_held_the_more() -> None:
+    """359 R15: with more seconds waiting for memory than for slots, `memory` dominates, and the
+    report says so."""
+    row = {"step": "agent", "pool": 10.0, "memory": 50.0, "unknown": 0.0}
+    machine = sdlc.retro._machine_waits([{"machine_waits": [row]}])
+    assert machine["dominant"] == "memory" and machine["per_change"] == 60.0, machine
+    text = "\n".join(sdlc.retro._machine_text(machine))
+    assert "slots 10s, memory 50s" in text and "memory dominates" in text, text

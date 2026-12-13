@@ -827,7 +827,9 @@ reads `mending` instead, with no `⚠` lines and, for either, `→ the factory i
 wait for it`, and stays off Needs you until the agent replies or runs past its 3-hour timeout. A
 factory run parked on a host resource (`runs/parked.md`, the factory's `[park]`, above) stays under
 Building with a `⏸ parked on
-<resource>, held by <holder>;` line and, under it, its next retry and its deadline.
+<resource>, held by <holder>;` line and, under it, its next retry and its deadline. A gate parked
+because its own wait for the machine ran out says so apart, `⏸ waited past the limit for the
+machine: slots;` (or `memory;`), the same on the board's card.
 
 `status` groups the open changes by the board's columns (below), in its order, by the same rule
 (`column()` in `sdlc.py`, which the board calls): `■ Planned`, `■ Designing`, `■ Building`, `■
@@ -1048,7 +1050,15 @@ no slot, reads no memory and is told every core. With it, the hand gate waits it
 `normal` gate, ranked by the open changes waiting on its change and by how long it has waited,
 behind any landing's gate. It prints its place after its waiting line (`NNN-slug: place 2 in line
 for 7 gate slots (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:status` lists the
-whole line under `Gate queue`, each step's kind and weight with it, while any step waits (`plugins/factory/README.md`, *The gate queue*).
+whole line under `Gate queue`, each step's kind and weight with it, and why it waits (`slots
+full`, `memory pressure`, or `cause unknown` for a step that doesn't say, a hand gate's), while
+any step waits (`plugins/factory/README.md`, *The gate queue*). The board shows the same line as a
+strip above its columns, headed by the pool in use: `8 of 10 slots in use (gate 7, agent 1) ·
+memory: no pressure at <time>`, from the holds the factory's running steps keep and the memory
+reading the last wait decided on. A card whose change has a step in the line says `waiting for
+the machine: place 2 · agent · 3m · slots full`. The board and `status` only read the queue, the
+holds and the reading: they make, take or remove none (a hand gate holds slots without a hold, so
+the strip's count leaves it out).
 
 A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: proof that only a
 deliberate revert could break, which the suite shouldn't carry forever. Each `## ` section is one
@@ -1756,15 +1766,16 @@ waste share.
 Its `pipeline` is where the factory's pipeline spends time and takes risks, read from the records
 each factory run left in its change's own commit (the gate records `build/round-<N>.gate.md` and
 `build/land-<n>.gate.md`, `runs/step.md`, `runs/land-step.md`, `runs/land-train.md`,
-`runs/land-times.jsonl`, `runs/ejections.jsonl`, `build/land-accept.md` and `conflicts.md`) and
-from its `Sdlc-Landed`. `factory` and `by_hand` are as in `autonomy`; a change built by hand is in
+`runs/land-times.jsonl`, `runs/ejections.jsonl`, `runs/machine-waits.jsonl`,
+`build/land-accept.md` and `conflicts.md`) and from its `Sdlc-Landed`. `factory` and `by_hand` are as in `autonomy`; a change built by hand is in
 no other figure. Every figure carries `n`, and a rate, share, median or percentile is null when
 `n` is 0. `gates.window` and `gates.previous` (the window before this one; null with no
 retrospective before it) give the `round` and `land` gates' attempts, each its `seconds` and
 `wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
 and nearest-rank `p85`, and `round_check` the same over the round attempts that ran
 `commands.round_check` (their `Scope: round` line); an attempt from before `Waited:` counts in
-`seconds` alone, and the hand gate's `build/gate.md` is in neither. `round_check`, over the landed
+`seconds` alone, and the hand gate's `build/gate.md` is in neither. `machine` is those changes'
+waits for the machine, by step and by cause, from `runs/machine-waits.jsonl` (*Metrics*). `round_check`, over the landed
 changes whose round gate ran a round check (`changes`, `n`): those a landing's gate then ejected
 (`missed`), their gate ejections (`ejections`) and `rate`. It is an upper bound on the round
 check's misses: a train's prefix can fail on two changes meeting as well as on a test it skipped.
@@ -1790,7 +1801,7 @@ the landings `Sdlc-Landed` says were the factory's (`auto`, `person` or `autopil
 (`none`); a landing from before the field is missing, `unreviewed not recorded`. Mends aren't
 counted here: `autonomy.spurious_stops` gives them, a build's apart from a landing's. `changes`,
 each change's own figures, is printed only with `--metrics`. The report's *Speed* section shows the
-gates and the landing, and its *Quality* section the red gates, depth and unreviewed landings, with
+gates, the landing and the waits for the machine, and its *Quality* section the red gates, depth and unreviewed landings, with
 no factory change a sentence saying so.
 
 Its `simplicity.workarounds` counts what the process didn't plan for, from history alone, so
@@ -2113,33 +2124,43 @@ no line, and `Sdlc-Coverage` says ` lead=none` (` lead=bad-opened` for a value t
 ` lead=failed` when timing it failed); a dropped change has none.
 
 A factory change whose close has its ready mark and its transcripts' events also splits
-`ready_wait` by what it waited on, as six fields right after it: `wait_checks` (its acceptance
+`ready_wait` by what it waited on, as fields right after it: `wait_checks` (its acceptance
 checks, run by the build's `precheck` before it was handed back, from its `runs/ready-waits.jsonl`),
 `wait_asked` (a question naming the change, the landing's included, while it waited for your
 answer), `wait_train` (any landing train under way, from the train log in the git common dir,
-`sdlc-factory-trains.jsonl`), `wait_gate` (the hand gate running, its `Seconds:` lines),
-`wait_slot` (the hand gate's wait for a slot, its `Waited:` lines) and `wait_rest`, the minutes
-the others leave, so the six add up to `ready_wait`. A moment two of the timed ones share counts
+`sdlc-factory-trains.jsonl`), `wait_pool` and `wait_memory` (a factory step waiting for the
+machine's slots, or for memory, from its `runs/machine-waits.jsonl`), `wait_gate` (the hand gate
+running, its `Seconds:` lines), `wait_slot` (the hand gate's wait for a slot, its `Waited:` lines)
+and `wait_rest`, the minutes the others leave, so they add up to `ready_wait`. A moment two of the timed ones share counts
 once, for the first in that order. A change built by hand, or one with no events, gets none of
 them, since its rest would hide your time; a `Close` commit without them is unsplit, never a wait
 of 0. The retrospective gives each cause's share of `ready_wait` over the changes whose line
 carries the five fields every split has had (`process.lead.ready_causes`); `wait_gate` came
-later, so its share is taken only over the lines that carry it, with its own count.
+later, and `wait_pool` and `wait_memory` later still, so each of their shares is taken only over
+the lines that carry it, with its own count.
 
 When the factory change's times come from its run files (`source=runs`) and it has events, close
-splits `idle` the same way, as five fields right after `idle=`: `idle_decide` (a run that starts
+splits `idle` the same way, as fields right after `idle=`: `idle_decide` (a run that starts
 only on an answer, a `decided`, `direct` or `reask` run, waiting from the end of the latest run
 before it to its own start: a blocking decision, a direction or a reask, yours or autopilot's),
-`idle_asked` (a question naming the change, while it waited for your answer), `idle_gate` (the
-round gates running, the `Seconds:` lines of `build/round-<N>.gate.md` for the rounds up to the
-one that made it ready), `idle_slot` (their `Waited:` lines) and `idle_rest`, the minutes the
-others leave, so the five add up to `idle`. The rest is time between steps, a park, and nights:
+`idle_asked` (a question naming the change, while it waited for your answer), `idle_pool` and
+`idle_memory` (a step waiting for the machine's slots, or for memory, from the branch's
+`runs/machine-waits.jsonl`), `idle_gate` (the round gates running, the `Seconds:` lines of
+`build/round-<N>.gate.md` for the rounds up to the one that made it ready), `idle_slot` (their
+`Waited:` lines, for a change whose branch has no `runs/machine-waits.jsonl`: with it, those waits
+are the rows', so none counts twice) and `idle_rest`, the minutes the others leave, so they add up
+to `idle`. The rest is time between steps, a park, and nights:
 nothing is guessed from the clock. A change built by hand, one with no events, or one timed from
 transcripts or git gets none of them, and a `Close` commit without them is unsplit, never an idle
 of 0. When reading the records for it fails, the line is still written without them, and
 `Sdlc-Coverage` gains `idle_split=failed`. The retrospective gives each cause's share of `idle`
-over the changes whose line carries all five (`process.lead.idle_causes`), and the report names
-them after the ready wait's.
+over the changes whose line carries the five every idle split has had (`process.lead.idle_causes`),
+`idle_pool`'s and `idle_memory`'s over the lines that carry them, and the report names them after
+the ready wait's. A row of `runs/machine-waits.jsonl` holds the seconds its step waited under each
+cause, not when: close lays its span out as the slots' wait first, then memory's, in proportion.
+The retrospective's pipeline also reads those rows as recorded (`pipeline.machine`): each step's
+waits and the spread of their seconds, the seconds by cause, whether the slots or memory dominate,
+and the seconds per factory change, the evidence for sizing `[machine] slots`.
 
 What the change ran on goes on the line after it, on every `Close` and `Drop` commit:
 `Sdlc-Runtime: claude=<v>[,<v>…] models=<m>[,<m>…] plugin=<v>`. `claude` is each Claude Code

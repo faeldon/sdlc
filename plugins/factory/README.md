@@ -334,8 +334,21 @@ spec.
   of its own free reads memory too, and waits on memory, not on a slot, while the machine reports
   pressure. A waiting step prints its place after its waiting line, and again when the place or the
   level changes: `NNN-slug: place 2 in line for an agent slot (normal; 1 open changes wait on it;
-  waited 40s)`. `sdlc.py status` lists the line under `Gate queue`, each step's kind and weight with
-  it, and the board shows it as a strip.
+  waited 40s)`. A waiting step writes why into its ticket each time the reason changes: `slots`
+  while the slots it needs aren't free, `memory` while they are but the machine reports pressure.
+  `sdlc.py status` lists the line under `Gate queue`, each step's kind, weight and cause with it,
+  and the board shows it as a strip, and on each waiting change's card.
+  Once a step holds its slots it keeps a hold beside them (`sdlc-factory-gate-hold-<token>.json`
+  and its lock, held as a ticket's is) until it ends, and each memory reading is kept in
+  `sdlc-factory-machine-reading.json`, both in the git common dir: the board's strip shows from
+  them how many of the pool's slots are in use, by kind of step, and the last reading. Only the
+  factory removes a dead hold. A step with a change folder that waited (a gate, a `check`, a
+  `precheck`, an `accept`, an agent session) adds a row to the change's
+  `runs/machine-waits.jsonl`: its step and kind, when it began and ended, its seconds waiting for
+  slots (`pool`) and for memory (`memory`), and whether it took its slots (`took`, `false` for a
+  wait that ran out). Close reads the rows into `Sdlc-Lead`'s `wait_pool`, `wait_memory`,
+  `idle_pool` and `idle_memory`, and the retrospective reports them by step and by cause. None of
+  this changes when a step starts: a record that can't be written is left unwritten.
   To put a change's waiting steps (its gates and agent sessions) ahead of other changes' `normal`
   ones, run this from a terminal in the repo (its main checkout or the change's worktree), and the
   same with `--clear` added to take the mark away:

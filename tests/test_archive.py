@@ -2530,12 +2530,15 @@ def test_close_splits_a_factory_changes_ready_wait(tmp_path, gh, monkeypatch) ->
     assert {k: v for k, v in lead.items() if k.startswith("wait_")} == {
         "wait_checks": 5, "wait_asked": 2, "wait_train": 3, "wait_gate": 1, "wait_slot": 4,
         "wait_rest": 5,
+        # 359 R12: no machine waits on the branch, so the machine's two fields are 0.
+        "wait_pool": 0, "wait_memory": 0,
     }  # fmt: skip
     assert {k: v for k, v in lead.items() if not k.startswith("wait_")} == {
         "lead": 240, "queued": 60, "agents": 85, "idle": 15, "ready_wait": 20, "landing": 60,
         "source": "runs",
         # 343 R4: no answered run, round gate or dialog inside idle, so it is all the rest.
         "idle_decide": 0, "idle_asked": 0, "idle_gate": 0, "idle_slot": 0, "idle_rest": 15,
+        "idle_pool": 0, "idle_memory": 0,
     }  # fmt: skip
 
 
@@ -2613,12 +2616,13 @@ def test_close_splits_a_factory_changes_idle(tmp_path, gh, monkeypatch) -> None:
     lead = _lead([line])
     assert _idle_fields(lead) == {
         "idle_decide": 5, "idle_asked": 3, "idle_gate": 2, "idle_slot": 1, "idle_rest": 4,
+        "idle_pool": 0, "idle_memory": 0,
     }  # fmt: skip
     assert sum(_idle_fields(lead).values()) == lead["idle"]
     assert {k: v for k, v in lead.items() if not k.startswith("idle_")} == {
         "lead": 240, "queued": 60, "agents": 85, "idle": 15, "ready_wait": 20, "landing": 60,
         "wait_checks": 0, "wait_asked": 2, "wait_train": 0, "wait_gate": 0, "wait_slot": 0,
-        "wait_rest": 18, "source": "runs",
+        "wait_rest": 18, "wait_pool": 0, "wait_memory": 0, "source": "runs",
     }  # fmt: skip
     assert line.index("idle=") < line.index("idle_decide=") < line.index("ready_wait=")
 
@@ -2630,7 +2634,44 @@ def test_close_splits_a_factory_changes_idle(tmp_path, gh, monkeypatch) -> None:
     lead = _lead([line])
     assert lead["idle"] == 10 and _idle_fields(lead) == {
         "idle_decide": 5, "idle_asked": 0, "idle_gate": 2, "idle_slot": 1, "idle_rest": 2,
+        "idle_pool": 0, "idle_memory": 0,
     }, line  # fmt: skip
+
+
+# 359: a gate's wait inside idle, 10:26 to 10:30, two minutes for slots then two for memory, and
+# an accept's inside the ready wait, 11:41 to 11:47, three and three.
+MACHINE_WAITS = (
+    '{"step": "gate", "kind": "gate", "since": "2026-10-01T10:26:00Z", '
+    '"until": "2026-10-01T10:30:00Z", "pool": 120, "memory": 120, "took": true}\n'
+    '{"step": "accept", "kind": "accept", "since": "2026-10-01T11:41:00Z", '
+    '"until": "2026-10-01T11:47:00Z", "pool": 180, "memory": 180, "took": true}\n'
+)
+
+
+def test_close_splits_the_machines_waits_from_the_branch(tmp_path, gh, monkeypatch) -> None:
+    """359 R12, R13: close reads the branch's `runs/machine-waits.jsonl` into both splits: the
+    row inside idle as `idle_pool` and `idle_memory`, the row inside the ready wait as `wait_pool`
+    and `wait_memory`; round 1's gate `Waited:` minute is the rows', so `idle_slot` is 0; and
+    each split still adds up to its part."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    files = {**FACTORY_FILES, "runs/costs.jsonl": IDLE_COSTS, "runs/land-times.jsonl": LAND_TIMES,
+             **ROUND_GATES, "runs/machine-waits.jsonl": MACHINE_WAITS}  # fmt: skip
+    name = _lead_shipped(root, monkeypatch, "2026-10-01T09:00Z", files)
+    folder = f".sdlc/work/{name}"
+    text = _git(root, "show", f"{name}:{folder}/intent.md")
+    line, missing = sdlc.closing._lead_line(root, name, folder, text, True, [IDLE_ASKED])
+    assert missing is None
+    lead = _lead([line])
+    assert _idle_fields(lead) == {
+        "idle_decide": 5, "idle_asked": 3, "idle_pool": 2, "idle_memory": 2, "idle_gate": 2,
+        "idle_slot": 0, "idle_rest": 1,
+    }, line  # fmt: skip
+    assert sum(_idle_fields(lead).values()) == lead["idle"] == 15
+    waits = {k: v for k, v in lead.items() if k.startswith("wait_")}
+    assert (waits["wait_pool"], waits["wait_memory"], waits["wait_rest"]) == (3, 3, 14), line
+    assert sum(waits.values()) == lead["ready_wait"] == 20
 
 
 def test_no_idle_split_without_run_times_events_or_by_hand(tmp_path, gh, monkeypatch) -> None:
@@ -2723,7 +2764,7 @@ def test_a_factory_change_from_before_the_times_reads_its_sessions(tmp_path, gh,
     # 308 R3: with events and a ready mark, the wait is split too, all of it the rest here.
     assert {k: v for k, v in lead.items() if k.startswith("wait_")} == {
         "wait_checks": 0, "wait_asked": 0, "wait_train": 0, "wait_gate": 0, "wait_slot": 0,
-        "wait_rest": 165,
+        "wait_rest": 165, "wait_pool": 0, "wait_memory": 0,
     }  # fmt: skip
 
 

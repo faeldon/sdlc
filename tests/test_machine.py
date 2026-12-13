@@ -204,7 +204,7 @@ def test_a_ticket_without_a_weight_reads_as_one_gate_slot(mod) -> None:
     """R13: an older writer's ticket is one gate slot; a new one reads its kind and weight."""
     assert mod.read_ticket(OLD_TICKET) == {
         "change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12,
-        "kind": "gate", "weight": 1,
+        "kind": "gate", "weight": 1, "cause": None,
     }  # fmt: skip
     new = OLD_TICKET[:-1] + ', "kind": "agent", "weight": 2}'
     assert (mod.read_ticket(new)["kind"], mod.read_ticket(new)["weight"]) == ("agent", 2)
@@ -469,6 +469,18 @@ def _files(folder: Path) -> dict[str, bytes]:
             if p.is_file()}  # fmt: skip
 
 
+WAITS_ROW = "runs/machine-waits.jsonl"
+
+
+def _but_the_wait(folder: Path, before: dict[str, bytes]) -> list[dict]:
+    """Assert the folder is as `before` but for the wait's row a step past its wait adds (359
+    R10), and give that file's rows."""
+    now = _files(folder)
+    rows = [json.loads(ln) for ln in now.pop(WAITS_ROW, b"").decode().splitlines()]
+    assert now == before
+    return rows
+
+
 BUILT = "Built it.\n\n## Evidence\n\n$ true\n"
 
 
@@ -532,7 +544,9 @@ def test_an_agent_past_the_wait_leaves_the_folder_as_it_was(tmp_path, capsys, mo
         _hold_all(stack, root, 4)
         code, out = _run(capsys, factory.cmd_agent, root, "008", task, role, None)
     assert code == 1 and "the machine's slots" in out["problem"], out
-    assert not ran and not records and _files(folder) == before
+    assert not ran and not records
+    [row] = _but_the_wait(folder, before)
+    assert row["step"] == "agent" and row["took"] is False, row
     _run(capsys, factory.cmd_agent, root, "008", task, role, None)
     assert ran and records == {"build": [], "land-review": ["_record_land"],
                                "mend": ["_record_mend"]}[task]  # fmt: skip
@@ -553,7 +567,9 @@ def test_an_agent_past_a_memory_wait_names_the_memory(tmp_path, capsys, monkeypa
     before = _files(folder)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 1 and "memory" in out["problem"], out
-    assert "slots" not in out["problem"] and not ran and _files(folder) == before
+    assert "slots" not in out["problem"] and not ran
+    [row] = _but_the_wait(folder, before)
+    assert row["memory"] > 0 and row["pool"] == 0 and row["took"] is False, row
 
 
 IDEA = "2026-12-04-34"
@@ -775,7 +791,7 @@ def test_each_heavy_step_asks_its_level(tmp_path, monkeypatch, step) -> None:
 
     asked = []
 
-    def slot(root, machine, change, kind="gate", level="normal", held=0):
+    def slot(root, machine, change, kind="gate", level="normal", held=0, **_):
         asked.append((kind, level))
         raise _Asked
 
@@ -945,8 +961,10 @@ def test_an_accept_past_the_wait_records_nothing(tmp_path, capfd, monkeypatch) -
             capfd.readouterr()
             assert STEPS[kind](root) == 1
         out = json.loads(capfd.readouterr().out)
-        assert "nothing was recorded" in out["refusals"][0], out
-        assert _files(folder) == before and not told
+        assert "no attempt was recorded" in out["refusals"][0], out
+        assert not told
+        [row] = _but_the_wait(folder, before)
+        assert row["step"] == kind and row["took"] is False, row
 
 
 def test_a_prechecks_wait_is_not_in_its_ready_wait(tmp_path, capfd, monkeypatch) -> None:
@@ -995,3 +1013,197 @@ def test_agents_that_run_commands_are_asked_to_keep_their_share() -> None:
         assert SHARE_WORDS in text and CHECK_WORDS in text, path.name
     for path in AGENTS.glob("*.md"):
         assert '-n "${SDLC_CPUS' not in path.read_text(encoding="utf-8"), path.name
+
+
+# ---------------------------------------------------------------- 359: what a step publishes
+
+RECORDS = _load("factory_records_machine", ROOT / "scripts" / "factory_records.py")
+
+
+def _holds(root: Path) -> list[dict]:
+    return [json.loads(p.read_text(encoding="utf-8"))
+            for p in sorted(_common(root).glob(factory.HOLD_GLOB))]  # fmt: skip
+
+
+def test_a_step_holding_slots_says_so_and_clears_it(tmp_path) -> None:
+    """359 R4: while a step holds its slots it keeps a hold in the git common dir (its change,
+    kind, step, weight, slots and since) whose lock is held; the hold goes however the step
+    ends."""
+    root = _repo(tmp_path)
+    machine = factory.machine_of(10)
+    with factory.machine_slots(root, machine, "008-x", "ui-agent", step="agent") as (slot, _):
+        [hold] = _holds(root)
+        assert hold["change"] == "008-x" and hold["kind"] == "agent" and hold["step"] == "agent"
+        assert hold["weight"] == 2 and len(hold["slots"]) == 2 and slot in hold["slots"]
+        assert isinstance(hold["since"], int | float)
+        [lock] = _common(root).glob("sdlc-factory-gate-hold-*.lock")
+        assert factory._ticket_alive(lock), "the hold's lock isn't held"
+    assert not list(_common(root).glob("sdlc-factory-gate-hold-*"))
+    with pytest.raises(RuntimeError), factory.machine_slots(root, machine, "008-x", "gate"):
+        assert _holds(root)[0]["step"] == "gate", "a hold's step defaults to its kind"
+        raise RuntimeError("the step failed")
+    assert not list(_common(root).glob("sdlc-factory-gate-hold-*"))
+
+
+def _dead_hold(root: Path) -> list[Path]:
+    common = _common(root)
+    paths = [
+        common / factory.HOLD_NAME.format("1-dead"),
+        common / factory.HOLD_LOCK.format("1-dead"),
+    ]
+    paths[0].write_text(json.dumps({"change": "009-gone", "kind": "gate", "step": "gate",
+                                    "weight": 3, "slots": [0, 1, 2], "since": 1.0}))  # fmt: skip
+    paths[1].write_text("")
+    return paths
+
+
+def test_a_dead_hold_is_cleared_by_the_factory_alone(tmp_path) -> None:
+    """359 R4: a hold whose lock no process holds is a step gone; the next step to hold slots
+    removes it, json first."""
+    root = _repo(tmp_path)
+    dead = _dead_hold(root)
+    with factory.machine_slots(root, factory.machine_of(4), "008-x", "agent"):
+        assert [h["change"] for h in _holds(root)] == ["008-x"]
+    assert not any(p.exists() for p in dead)
+
+
+@pytest.mark.parametrize(("raw", "kept"), [(None, None), (False, False), (True, True)])
+def test_each_memory_reading_is_kept_for_the_board(tmp_path, monkeypatch, raw, kept) -> None:
+    """359 R5: each memory reading `machine_slots()` makes is kept in `MACHINE_READING`: the
+    pressure (`null` for no reading) and when, as a UTC stamp."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.2)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(factory, "memory_pressure", lambda: raw)
+    try:
+        with factory.machine_slots(root, factory.machine_of(4), "008-x", "agent"):
+            pass
+    except factory.MemoryWaitExpired:
+        assert raw is True
+    data = json.loads((_common(root) / factory.MACHINE_READING).read_text(encoding="utf-8"))
+    assert data["pressure"] is kept
+    datetime.strptime(data["at"], "%Y-%m-%dT%H:%M:%SZ")
+
+
+def _rows(folder: Path) -> list[dict]:
+    path = folder / factory.MACHINE_WAITS
+    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()]
+
+
+@contextmanager
+def _busy_for(root: Path, slots: int, seconds: float):
+    """Hold every slot of the pool from this process, letting them go after `seconds`."""
+    import threading
+
+    stack = ExitStack()
+    _hold_all(stack, root, slots)
+    timer = threading.Timer(seconds, stack.close)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        stack.close()
+
+
+WAIT_STEPS = {"gate": "gate", "check": "check", "accept": "accept", "precheck": "precheck",
+              "agent": "agent"}  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", list(WAIT_STEPS))
+def test_each_heavy_step_records_its_wait(tmp_path, monkeypatch, kind) -> None:
+    """359 R10: a step that waited past the grace appends one row to its change's
+    `runs/machine-waits.jsonl`: its step and kind, since and until, the seconds under each cause,
+    and that it took its slots."""
+    root, _, _ = _step_change(tmp_path, monkeypatch, kind)
+    folder = root / ".sdlc" / "work" / NAME
+    monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
+    with _busy_for(root, 6, 0.8):
+        STEPS[kind](root)
+    [row] = _rows(folder)
+    assert row["step"] == WAIT_STEPS[kind] and row["took"] is True, row
+    kinds = {"agent": "agent", "accept": "accept", "precheck": "accept"}
+    assert row["kind"] == kinds.get(kind, "gate"), row
+    assert row["pool"] >= 0.5 and row["memory"] == 0, row
+    since = datetime.strptime(row["since"], "%Y-%m-%dT%H:%M:%SZ")
+    assert since <= datetime.strptime(row["until"], "%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_a_step_that_never_waited_records_nothing(tmp_path, monkeypatch) -> None:
+    """359 R10: a step that took its slots at once writes no row; a step with no change folder
+    (a seed's or autopilot's own session) writes none even when it waited."""
+    root, _, _ = _step_change(tmp_path, monkeypatch, "check")
+    folder = root / ".sdlc" / "work" / NAME
+    STEPS["check"](root)
+    assert not (folder / factory.MACHINE_WAITS).exists()
+    machine = factory.machine_of(6)
+    with _busy_for(root, 6, 0.6), factory.machine_slots(root, machine, "seed-1", "agent",
+                                                        step="agent") as (_, waited):  # fmt: skip
+        assert waited > 0
+    assert not list(root.rglob("machine-waits.jsonl"))
+
+
+def test_an_expired_wait_is_recorded(tmp_path, monkeypatch) -> None:
+    """359 R10: a wait that ran out is recorded too, `took: false`, and the step still fails as
+    before."""
+    root, _, _ = _step_change(tmp_path, monkeypatch, "check")
+    folder = root / ".sdlc" / "work" / NAME
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.4)
+    with ExitStack() as stack:
+        _hold_all(stack, root, 6)
+        assert STEPS["check"](root) == 1
+    [row] = _rows(folder)
+    assert row["took"] is False and row["step"] == "check" and row["pool"] >= 0.3, row
+
+
+def test_machine_wait_rows_read_old_and_odd_shapes() -> None:
+    """359 R11: `machine_waits()` reads each row; one with neither `pool` nor `memory` is its
+    whole span `unknown`; one without both times, or out of order, is passed over; it never
+    raises. `machine_spans()` lays each row's span out by cause."""
+    rows = "\n".join([
+        json.dumps({"step": "gate", "kind": "gate", "since": "2026-12-13T10:00:00Z",
+                    "until": "2026-12-13T10:01:40Z", "pool": 60, "memory": 40, "took": True}),
+        json.dumps({"step": "agent", "since": "2026-12-13T11:00:00Z",
+                    "until": "2026-12-13T11:00:30Z"}),
+        json.dumps({"step": "gate", "since": "2026-12-13T12:00:00Z"}),
+        json.dumps({"step": "gate", "since": "2026-12-13T12:00:10Z",
+                    "until": "2026-12-13T12:00:00Z", "pool": 3}),
+        json.dumps({"step": 7, "kind": None, "since": "2026-12-13T13:00:00Z",
+                    "until": "2026-12-13T13:00:10Z", "pool": "x", "memory": -4, "took": "y"}),
+        "not json", "[1]", "",
+    ])  # fmt: skip
+    found = RECORDS.machine_waits(rows)
+    assert [(r["step"], r["pool"], r["memory"], r["unknown"]) for r in found] == [
+        ("gate", 60.0, 40.0, 0.0),
+        ("agent", 0.0, 0.0, 30.0),
+        ("unknown", 0.0, 0.0, 10.0),
+    ]
+    assert found[0]["took"] is True and found[1]["took"] is None and found[0]["kind"] == "gate"
+    spans = RECORDS.machine_spans(found)
+    at = datetime(2026, 12, 13, 10, tzinfo=spans["pool"][0][0].tzinfo)
+    assert spans["pool"] == [(at, at + timedelta(seconds=60))]
+    assert spans["memory"] == [(at + timedelta(seconds=60), at + timedelta(seconds=100))]
+    for text in ("", "{", "\x00"):
+        assert RECORDS.machine_waits(text) == []
+
+
+@pytest.mark.portable
+def test_a_wait_row_written_mid_rebase_is_staged() -> None:
+    """359 R10: a resolver's or builder's session during a landing's rebase may add a wait row; it
+    is one of the records `resolve --continue` stages, as `LAND_TIMES` is, so the rebase never
+    refuses on it."""
+    assert factory.MACHINE_WAITS in factory.RESOLVE_RECORDS
+
+
+def test_a_second_wait_adds_a_row_and_keeps_the_first(tmp_path, monkeypatch) -> None:
+    """359 R10: each wait of a change's steps adds its own row; a later one never rewrites an
+    earlier one."""
+    root, _, _ = _step_change(tmp_path, monkeypatch, "check")
+    folder = root / ".sdlc" / "work" / NAME
+    with _busy_for(root, 6, 0.6):
+        STEPS["check"](root)
+    first = (folder / factory.MACHINE_WAITS).read_text(encoding="utf-8")
+    with _busy_for(root, 6, 0.6):
+        STEPS["check"](root)
+    text = (folder / factory.MACHINE_WAITS).read_text(encoding="utf-8")
+    assert text.startswith(first) and len(_rows(folder)) == 2, text

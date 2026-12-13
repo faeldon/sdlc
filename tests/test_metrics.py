@@ -2011,24 +2011,34 @@ def test_ready_split_parts_sum_to_ready_wait() -> None:
         "train": [(_t(-50), _t(15)), (_t(90), _t(200))],
     }
     got = metrics.ready_split(_t(0), _t(100), timed, 80 * 60, 20 * 60)
-    assert metrics.READY_CAUSES == ("checks", "asked", "train", "gate", "slot", "rest")
-    assert got == {"checks": 1200, "asked": 600, "train": 1200, "gate": 1200, "slot": 1800,
-                   "rest": 0}  # fmt: skip
+    assert metrics.READY_CAUSES == ("checks", "asked", "train", "pool", "memory", "gate", "slot",
+                                    "rest")  # fmt: skip
+    assert got == {"checks": 1200, "asked": 600, "train": 1200, "pool": 0, "memory": 0,
+                   "gate": 1200, "slot": 1800, "rest": 0}  # fmt: skip
     assert sum(got.values()) == 6000
     small = metrics.ready_split(_t(0), _t(100), {"asked": [(_t(10), _t(20))]}, 300, 120)
-    assert small == {"checks": 0, "asked": 600, "train": 0, "gate": 120, "slot": 300,
-                     "rest": 4980}  # fmt: skip
+    assert small == {"checks": 0, "asked": 600, "train": 0, "pool": 0, "memory": 0, "gate": 120,
+                     "slot": 300, "rest": 4980}  # fmt: skip
     # The gate alone larger than what is left: capped, and the slot gets nothing.
     capped = metrics.ready_split(_t(0), _t(10), {"asked": [(_t(0), _t(5))]}, 60, 3600)
-    assert capped == {"checks": 0, "asked": 300, "train": 0, "gate": 300, "slot": 0, "rest": 0}
+    assert capped == {
+        "checks": 0,
+        "asked": 300,
+        "train": 0,
+        "pool": 0,
+        "memory": 0,
+        "gate": 300,
+        "slot": 0,
+        "rest": 0,
+    }
     # Without a gate the split is 308's, `gate` 0.
     got = metrics.ready_split(_t(0), _t(100), {"asked": [(_t(10), _t(20))]}, 300)
     assert got["gate"] == 0 and got["rest"] == 5100
     # A train over both: 0 to 50 less the 30 minutes the checks and the person already hold.
     timed = {"checks": [(_t(10), _t(30))], "asked": [(_t(20), _t(40))], "train": [(_t(0), _t(50))]}
     got = metrics.ready_split(_t(0), _t(100), timed, 0)
-    assert got == {"checks": 1200, "asked": 600, "train": 1200, "gate": 0, "slot": 0,
-                   "rest": 3000}  # fmt: skip
+    assert got == {"checks": 1200, "asked": 600, "train": 1200, "pool": 0, "memory": 0, "gate": 0,
+                   "slot": 0, "rest": 3000}  # fmt: skip
     assert metrics.ready_split(_t(0), _t(0), {}, 60, 60) == dict.fromkeys(metrics.READY_CAUSES, 0)
 
 
@@ -2047,7 +2057,7 @@ def test_lead_trailer_writes_the_split_after_ready_wait() -> None:
         "wait_asked=5 wait_train=10 wait_gate=2 wait_slot=0 wait_rest=8 landing=20 source=runs"
     )
     read = metrics.parse_trailers(line)["lead"]
-    assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"]
+    assert sum(read.get(f"wait_{c}", 0) for c in metrics.READY_CAUSES) == read["ready_wait"]
     assert metrics.lead_trailer(parts, "runs") == metrics.lead_trailer(parts, "runs", None)
     assert "wait_" not in metrics.lead_trailer(parts, "runs")
     # Rounded cumulatively: 40s three times in a 2-minute wait is 1, 0 and 1 minutes, never 3.
@@ -2057,7 +2067,9 @@ def test_lead_trailer_writes_the_split_after_ready_wait() -> None:
         {"checks": 40, "asked": 40, "train": 40, "gate": 0, "slot": 0, "rest": 0},
     )
     read = metrics.parse_trailers(short)["lead"]
-    assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"] == 2, short
+    assert sum(read.get(f"wait_{c}", 0) for c in metrics.READY_CAUSES) == read["ready_wait"] == 2, (
+        short
+    )
     assert (read["wait_checks"], read["wait_asked"], read["wait_train"]) == (1, 0, 1), short
     no_wait = metrics.lead_trailer({"lead": 600}, "runs", split)
     assert "wait_" not in no_wait, "no ready_wait, no split"
@@ -2076,17 +2088,41 @@ def test_idle_split_parts_sum_to_idle() -> None:
     idle = metrics.lead_time(_t(-60), _t(200), first, ready, None, intervals)["idle"]
     timed = {"decide": [(_t(22), _t(35)), (_t(-20), _t(-5))], "asked": [(_t(15), _t(25))]}
     got = metrics.idle_split(first, ready, intervals, timed, 30 * 60, 20 * 60)
-    assert metrics.IDLE_CAUSES == ("decide", "asked", "gate", "slot", "rest")
-    assert got == {"decide": 480, "asked": 120, "gate": 1800, "slot": 0, "rest": 0}, got
+    assert metrics.IDLE_CAUSES == ("decide", "asked", "pool", "memory", "gate", "slot", "rest")
+    assert got == {
+        "decide": 480,
+        "asked": 120,
+        "pool": 0,
+        "memory": 0,
+        "gate": 1800,
+        "slot": 0,
+        "rest": 0,
+    }, got
     assert sum(got.values()) == idle
     # Smaller untimed seconds leave a rest; every part is non-negative and they sum to idle.
     got = metrics.idle_split(first, ready, intervals, timed, 300, 60)
-    assert got == {"decide": 480, "asked": 120, "gate": 300, "slot": 60, "rest": 1440}
+    assert got == {
+        "decide": 480,
+        "asked": 120,
+        "pool": 0,
+        "memory": 0,
+        "gate": 300,
+        "slot": 60,
+        "rest": 1440,
+    }
     assert sum(got.values()) == idle and min(got.values()) >= 0
     # Overlapping time counts once: two causes over the same idle span take it once between them.
     both = {"decide": [(_t(60), _t(100))], "asked": [(_t(60), _t(100))]}  # 90 to 100 an agent's
     got = metrics.idle_split(first, ready, intervals, both, 0, 0)
-    assert got == {"decide": 1800, "asked": 0, "gate": 0, "slot": 0, "rest": 600}
+    assert got == {
+        "decide": 1800,
+        "asked": 0,
+        "pool": 0,
+        "memory": 0,
+        "gate": 0,
+        "slot": 0,
+        "rest": 600,
+    }
     # Idle of 0: five zeros that add up to it.
     full = [(_t(0), _t(100))]
     got = metrics.idle_split(first, ready, full, both, 600, 600)
@@ -2109,7 +2145,7 @@ def test_lead_trailer_writes_the_idle_split_after_idle() -> None:
         "wait_gate=2 wait_slot=0 wait_rest=8 landing=20 source=runs"
     )
     read = metrics.parse_trailers(line)["lead"]
-    assert sum(read[f"idle_{c}"] for c in metrics.IDLE_CAUSES) == read["idle"]
+    assert sum(read.get(f"idle_{c}", 0) for c in metrics.IDLE_CAUSES) == read["idle"]
     # Without `idle`, the line is today's text.
     assert metrics.lead_trailer(parts, "runs", split) == metrics.lead_trailer(
         parts, "runs", split, None
@@ -2123,8 +2159,14 @@ def test_lead_trailer_writes_the_idle_split_after_idle() -> None:
         {"decide": 31, "asked": 31, "gate": 31, "slot": 31, "rest": 0},
     )  # fmt: skip
     read = metrics.parse_trailers(short)["lead"]
-    assert sum(read[f"idle_{c}"] for c in metrics.IDLE_CAUSES) == read["idle"] == 2, short
-    assert [read[f"idle_{c}"] for c in metrics.IDLE_CAUSES] == [1, 0, 1, 0, 0], short
+    assert sum(read.get(f"idle_{c}", 0) for c in metrics.IDLE_CAUSES) == read["idle"] == 2, short
+    assert [read[f"idle_{c}"] for c in metrics.IDLE_CAUSES if f"idle_{c}" in read] == [
+        1,
+        0,
+        1,
+        0,
+        0,
+    ], short
     # No `idle` part, no idle fields.
     assert "idle_" not in metrics.lead_trailer({"lead": 600}, "runs", None, idle)
 
@@ -2349,3 +2391,110 @@ def test_the_spec_line_leaves_rework_alone() -> None:
     both = metrics.parse_trailers("\n".join([*lines, spec]))
     assert both["rework"] == alone["rework"] and alone["rework"]["spec_edits"] == 1
     assert both["spec"]["drift"] > 0
+
+
+# ---------------------------------------------------------------- 359: waits for the machine
+
+
+@pytest.mark.portable
+def test_machine_waits_split_ready_wait_and_idle() -> None:
+    """359 R12: `pool` and `memory` are timed causes after the ones before them, so a train
+    keeps an instant it holds; `rest` stays last, and the trailer gains `wait_pool`,
+    `wait_memory`, `idle_pool` and `idle_memory` in that order."""
+    assert metrics.READY_CAUSES == ("checks", "asked", "train", "pool", "memory", "gate", "slot",
+                                    "rest")  # fmt: skip
+    assert metrics.IDLE_CAUSES == ("decide", "asked", "pool", "memory", "gate", "slot", "rest")
+    # Ready 0 to 100: a train 0 to 20 holds its instants; the pool's wait 10 to 30 keeps 20 to 30;
+    # memory 30 to 40; then the gate's 5 untimed minutes, and the rest.
+    timed = {"train": [(_t(0), _t(20))], "pool": [(_t(10), _t(30))], "memory": [(_t(30), _t(40))]}
+    got = metrics.ready_split(_t(0), _t(100), timed, 0, 5 * 60)
+    assert got == {"checks": 0, "asked": 0, "train": 1200, "pool": 600, "memory": 600,
+                   "gate": 300, "slot": 0, "rest": 3300}, got  # fmt: skip
+    # Idle 0 to 100 with an agent 0 to 50: the pool's wait 40 to 60 keeps only 50 to 60; a
+    # decision 55 to 70 came first and holds 55 to 70, so the pool keeps 50 to 55.
+    timed = {"decide": [(_t(55), _t(70))], "pool": [(_t(40), _t(60))], "memory": [(_t(80), _t(90))]}
+    got = metrics.idle_split(_t(0), _t(100), [(_t(0), _t(50))], timed, 0, 0)
+    assert got == {"decide": 900, "asked": 0, "pool": 300, "memory": 600, "gate": 0, "slot": 0,
+                   "rest": 1200}, got  # fmt: skip
+    parts = {"lead": 9000, "idle": 3000, "ready_wait": 6000}
+    line = metrics.lead_trailer(parts, "runs", metrics.ready_split(
+        _t(0), _t(100), {"pool": [(_t(10), _t(30))]}, 0), got)  # fmt: skip
+    assert "idle_asked=0 idle_pool=5 idle_memory=10 idle_gate=0" in line, line
+    assert "wait_train=0 wait_pool=20 wait_memory=0 wait_gate=0" in line, line
+
+
+@pytest.mark.portable
+def test_the_causes_still_add_up_with_machine_waits() -> None:
+    """359 R12: with machine waits, the fields of each split still add up to their part, read
+    back from the trailer; a split with no machine waits writes `wait_pool=0`."""
+    timed = {"checks": [(_t(5), _t(25))], "asked": [(_t(20), _t(33))],
+             "pool": [(_t(0), _t(17)), (_t(60), _t(61))], "memory": [(_t(15), _t(47))]}  # fmt: skip
+    split = metrics.ready_split(_t(0), _t(97), timed, 600, 120)
+    assert sum(split.values()) == 97 * 60 and min(split.values()) >= 0
+    agents = [(_t(0), _t(11)), (_t(70), _t(80))]
+    idle = metrics.idle_split(_t(0), _t(97), agents, {**timed, "decide": timed["checks"]}, 60, 60)
+    total = metrics.lead_time(_t(-1), _t(200), _t(0), _t(97), None, agents)["idle"]
+    assert sum(idle.values()) == total and min(idle.values()) >= 0
+    line = metrics.lead_trailer({"lead": 9000, "idle": total, "ready_wait": 97 * 60}, "runs",
+                                split, idle)  # fmt: skip
+    read = metrics.parse_trailers(line)["lead"]
+    assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"]
+    assert sum(read[f"idle_{c}"] for c in metrics.IDLE_CAUSES) == read["idle"]
+    plain = metrics.lead_trailer({"lead": 600, "ready_wait": 60}, "runs",
+                                 metrics.ready_split(_t(0), _t(1), {}, 0))  # fmt: skip
+    assert "wait_pool=0 wait_memory=0" in plain, plain
+
+
+def _branch_of(files: dict):
+    def show(rel: str) -> str | None:
+        return files.get(rel)
+
+    def listing(rel: str) -> str:
+        return "\n".join(k for k in sorted(files) if k.startswith(f"{rel}/"))
+
+    return show, listing
+
+
+@pytest.mark.portable
+def test_a_wait_recorded_twice_counts_once() -> None:
+    """359 R13: a round gate's `Waited:` is `idle_slot` only while the branch has no
+    `runs/machine-waits.jsonl`; with it, the gate's wait is the rows' `pool` and `memory`, never
+    both."""
+    spec = importlib.util.spec_from_file_location(
+        "factory_records_twice", ROOT / "scripts" / "factory_records.py"
+    )
+    records = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(records)
+    cost = json.dumps(
+        {
+            "role": "approver",
+            "task": "approve",
+            "round": 1,
+            "started": "2026-10-01T11:00:00Z",
+            "ended": "2026-10-01T11:05:00Z",
+        }
+    )
+    gate = "# Gate\n\n## Attempt 1\n\nVerdict: PASS\nSeconds: 120\nWaited: 90\n"
+    row = json.dumps(
+        {
+            "step": "gate",
+            "kind": "gate",
+            "since": "2026-10-01T10:00:00Z",
+            "until": "2026-10-01T10:01:30Z",
+            "pool": 60,
+            "memory": 30,
+            "took": True,
+        }
+    )
+    files = {"runs/costs.jsonl": cost + "\n", "build/round-1.gate.md": gate}
+    ready = datetime(2026, 10, 1, 12, tzinfo=UTC)
+    old = records.idle_waits(*_branch_of(files), ready)
+    assert (old["slot"], old["pool"], old["memory"]) == (90.0, [], [])
+    new = records.idle_waits(*_branch_of({**files, "runs/machine-waits.jsonl": row + "\n"}), ready)
+    at = datetime(2026, 10, 1, 10, tzinfo=UTC)
+    assert new["slot"] == 0.0 and new["gate"] == 120.0
+    assert new["pool"] == [(at, at + timedelta(seconds=60))]
+    assert new["memory"] == [(at + timedelta(seconds=60), at + timedelta(seconds=90))]
+    timed = {"pool": new["pool"], "memory": new["memory"]}
+    split = metrics.idle_split(at, ready, [], timed, new["gate"], new["slot"])
+    assert (split["pool"], split["memory"], split["slot"]) == (60, 30, 0), split

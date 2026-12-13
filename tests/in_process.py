@@ -56,6 +56,7 @@ EXEMPT = {
     "_GIT_MEMO": "checked: a step is refused while it is open",
     "_LOCK_DEPTH": "checked: a call is refused while it shows `_main_lock()` held",
     "RETIRED_KEYS": "a constant table no code writes",
+    "_READING": "cleared by `_read_memory()` before each memory reading it keeps",
     "factory": "a binding, set to `factory.py`'s globals as the module loads",
     "sdlc": "a binding, set to `sdlc.py`'s globals as the module loads",
 }

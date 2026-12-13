@@ -297,3 +297,34 @@ def test_the_register_count_opens_the_seeds_view(board_url, chromium) -> None:
     page.keyboard.press("Escape")
     assert page.evaluate("() => document.getElementById('drawer').hidden")
     assert page.evaluate("() => document.activeElement.id") == "seeds"
+
+
+@pytest.mark.browser
+def test_a_machine_wait_shows_on_its_card(board_url, chromium) -> None:
+    """359 R8: a card whose change waits for the machine's slots says so on one line, with its
+    place, kind, wait and cause; the band above the columns says the slots in use."""
+    root, url = board_url
+    factory = _load(
+        "factory_board_browser", ROOT / "plugins" / "factory" / "scripts" / "factory.py"
+    )
+    common = Path(subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
+        capture_output=True, encoding="utf-8", check=True,
+    ).stdout.strip())  # fmt: skip
+    token, fd = factory._take_ticket(common, "001-draft-labels", "normal", 0, "gate", 3)
+    try:
+        factory._note_cause(common, token, "memory")
+        page = chromium.new_page()
+        page.set_default_timeout(PATIENT)
+        page.goto(url)
+        line = page.locator('.card[data-change="001-draft-labels"] .machine-wait')
+        line.wait_for()
+        assert re.fullmatch(
+            r"waiting for the machine: place 1 · gate · .+ · memory pressure", line.inner_text()
+        ), line.inner_text()
+        assert page.locator(".machine-wait").count() == 1
+        strip = page.locator("#gate-queue")
+        assert re.search(r"\d+ of \d+ slots in use", strip.inner_text()), strip.inner_text()
+        assert "memory pressure" in strip.inner_text()
+    finally:
+        factory._drop_ticket(common, token, fd)

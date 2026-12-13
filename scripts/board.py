@@ -160,13 +160,28 @@ def state(root: Path) -> dict:
     ]
     _mark_unattended(home, changes)
     _mark_waits(changes)
+    queue = sdlc.gate_queue(home)
+    _mark_machine_waits(changes, queue)
     return {
         "board": MARKER, "repo": home.name, "repo_id": _repo_id(home), "trunk": trunk, "at": now,
         "changes": changes, "autopilot": autopilot_band(home, now),
         "register": register(root, home, cfg),
         "seed_drafts": sdlc.factory_records.seed_drafts(home, now),
-        "gate_queue": sdlc.gate_queue(home),
+        "gate_queue": queue, "machine": sdlc.machine_use(home, trunk),
     }  # fmt: skip
+
+
+def _mark_machine_waits(changes: list[dict], queue: list[dict]) -> None:
+    """Set `machine_wait` on each card whose folder name is a live ticket's `change` (359 R8):
+    its first ticket's place in `queue`'s order, counted from 1, its `kind`, `waited` seconds and
+    `cause`. A card with no ticket gets none."""
+    for place, ticket in enumerate(queue, 1):
+        for card in changes:
+            if card["change"] == ticket["change"] and "machine_wait" not in card:
+                card["machine_wait"] = {
+                    "place": place, "kind": ticket["kind"], "waited": ticket["waited"],
+                    "cause": ticket["cause"],
+                }  # fmt: skip
 
 
 def _mark_waits(changes: list[dict]) -> None:
