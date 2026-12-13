@@ -1,6 +1,0 @@
-{"step": "check", "kind": "gate", "since": "2026-12-13T15:27:58Z", "until": "2026-12-13T15:38:27Z", "pool": 629.2, "memory": 0.0, "took": true}
-{"step": "check", "kind": "gate", "since": "2026-12-13T15:57:20Z", "until": "2026-12-13T15:59:08Z", "pool": 107.7, "memory": 0.0, "took": true}
-{"step": "check", "kind": "gate", "since": "2026-12-13T16:15:57Z", "until": "2026-12-13T16:23:21Z", "pool": 443.2, "memory": 0.0, "took": true}
-{"step": "gate", "kind": "gate", "since": "2026-12-13T22:23:45Z", "until": "2026-12-13T22:28:10Z", "pool": 265.4, "memory": 0.0, "took": true}
-{"step": "agent", "kind": "agent", "since": "2026-12-13T22:39:57Z", "until": "2026-12-13T22:41:47Z", "pool": 110.4, "memory": 0.0, "took": true}
-{"step": "precheck", "kind": "accept", "since": "2026-12-13T22:46:05Z", "until": "2026-12-13T22:50:27Z", "pool": 262.0, "memory": 0.0, "took": true}
