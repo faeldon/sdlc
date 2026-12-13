@@ -445,12 +445,6 @@ Paths: plugins/factory/scripts/evidence.py
 Issue: #351
 Theme: factory
 
-## [2026-12-13-5] [idea] Cap the factory agents' pytest workers
-
-Builders and behaviour reviewers run pytest with -n auto while a gate holds the machine, so three agents and a gate pushed a 10-core laptop's load average to 92 and every gate ran several times slower. The gate already gets its share through SDLC_CPUS; give agent sessions a small share too (e.g. SDLC_CPUS=2 in child_env() for agent sessions, or a [factory] agent_cpus key), and tell the builder and reviewers to run pytest with -n "${SDLC_CPUS}".
-Theme: factory
-Raised 2026-12-13.
-
 ## [2026-12-13-6] [idea] Narrow the round gate's test pick for evidence.py changes
 
 352's round gate changed command_parts() in evidence.py and .sdlc/round-tests.py picked nearly every test file (adoption, autopilot, board, ...), so a "round" gate took as long as ./check.sh. Measure which caller chain widened it (evidence_problems → agent → every command?) and tighten the rule, e.g. stop following callers through the agent/verdicts hubs for a pure module like evidence.py, so a change there runs test_evidence*.py and the factory tests that read evidence. Follows the picker's earlier narrowing in 336-round-selector-reach and 348-round-gate-narrower.
