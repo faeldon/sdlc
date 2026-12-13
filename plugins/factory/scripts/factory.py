@@ -275,6 +275,10 @@ DEFAULTS: dict = {
     # exit code meaning "busy", opt-in with no default; how many minutes a park may last; and how
     # many minutes to wait before asking again when the host names no `SDLC-BUSY-UNTIL`.
     "park": {"exit": None, "deadline": 60, "retry": 5},
+    # What an evidence record never holds beyond a credential (354), the base branch's alone
+    # (`_evidence()`): regular expressions a host's own content check refuses, each match written
+    # as `evidence.REDACTED` (`evidence_redact()`). Unset, only the credential shapes are.
+    "evidence": {"redact": []},
 }  # fmt: skip
 MAX_ROUNDS = 5
 # The permission modes `claude -p` takes, for the agent sessions the supervisor starts: none of
@@ -800,6 +804,8 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     warnings += jobs_warnings
     cfg["park"], park_warnings = parking._park(root)
     warnings += park_warnings
+    cfg["evidence"], evidence_warnings = _evidence(root)
+    warnings += evidence_warnings
     base_models = _base_factory(root).get("models", {})
     cfg["models"], models_warnings = _models(base_models)
     warnings += models_warnings
@@ -839,6 +845,11 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
         warnings.append(
             f"park is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
             "[park] applies once it lands"
+        )
+    if "evidence" in data and _evidence_table(data.get("evidence"))[0] != cfg["evidence"]:
+        warnings.append(
+            f"evidence is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
+            "[evidence] applies once it lands"
         )
     if "ui" in data and _ui_table(data.get("ui"))[0] != cfg["ui"]:
         warnings.append(
@@ -923,6 +934,45 @@ def _gate_jobs(root: Path) -> tuple[int, list[str]]:
             f"gate_jobs must be a whole number of 1 or more, so {DEFAULTS['gate_jobs']} runs"
         ]
     return jobs, []
+
+
+def _evidence(root: Path) -> tuple[dict, list[str]]:
+    """`[evidence]` as the base branch holds it (354): a change can't turn its own records'
+    redaction off, or name what its own records hide."""
+    return _evidence_table(_base_factory(root).get("evidence", {}))
+
+
+def _evidence_table(table: object) -> tuple[dict, list[str]]:
+    """An `[evidence]` table over the defaults: `redact`, a list of regular expressions. A pattern
+    that won't compile, or that matches the empty string (it would mark every gap in a record), is
+    a warning naming it and is left out, the rest kept, so a bad one never stops a run part way."""
+    out = {"redact": list(DEFAULTS["evidence"]["redact"])}
+    if not isinstance(table, dict):
+        return out, ["evidence must be a table holding redact, a list of regular expressions"]
+    warnings = [f"unknown key evidence.{key}" for key in table if key != "redact"]
+    patterns = table.get("redact", [])
+    if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+        return out, [*warnings, "evidence.redact must be a list of regular expressions"]
+    for pattern in patterns:
+        try:
+            empty = re.compile(pattern).search("") is not None
+        except re.error as e:
+            warnings.append(f"evidence.redact {pattern!r} isn't a regular expression ({e}), so "
+                            "it redacts nothing")  # fmt: skip
+            continue
+        if empty:
+            warnings.append(f"evidence.redact {pattern!r} matches the empty string, so it "
+                            "redacts nothing")  # fmt: skip
+        else:
+            out["redact"].append(pattern)
+    return out, warnings
+
+
+def evidence_redact(root: Path) -> tuple[re.Pattern, ...]:
+    """The base branch's `[evidence] redact`, compiled, its bad patterns left out (`_evidence()`):
+    what `evidence.py` writes as `REDACTED` in a record, and in a citation before it is matched
+    against one, so the two never disagree. Empty when unset."""
+    return tuple(re.compile(p) for p in _evidence(root)[0]["redact"])
 
 
 # The minutes `[park] deadline` and `retry` may be: at least one, and at most a day.
@@ -6907,16 +6957,20 @@ MEND_MARKERS = (
 )  # fmt: skip
 
 
-def replaced_digest(target: Path) -> str | None:
+def replaced_digest(target: Path, root: Path | None = None) -> str | None:
     """The digest of the citations of the reply at `target` (`evidence.citations_digest()`),
     which a mending session is about to write over (337 R6); None when it has no `## Evidence`
-    or can't be read. The reply was filed through `_placeholders()`, so its keys are the ones the
-    judge computes."""
+    or can't be read. The reply was filed through `_placeholders()`, and, given `root`, each
+    citation is redacted by the base branch's `[evidence] redact` as the judge redacts it (354),
+    so its keys are the ones the judge computes."""
     try:
         cited = evidence.cited_commands(target.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         return None
-    return evidence.citations_digest(cited) if cited is not None else None
+    if cited is None:
+        return None
+    shapes = evidence_redact(root) if root is not None else ()
+    return evidence.citations_digest([evidence._redacted(c, shapes) for c in cited])
 
 
 def mend_causes(role: str, problems: list[str]) -> list[str]:
@@ -7267,7 +7321,7 @@ def cmd_agent(
     mending = task in ("mend", "land-mend", REASK, "land-reask")
     # And what it writes over, known by its citations' digest before it is gone, so the judge can
     # tell a reply that repeats it (337 R6).
-    replaced = replaced_digest(target) if mending else None
+    replaced = replaced_digest(target, root) if mending else None
     if mending:
         causes = mend_causes(role, mend_problems(root, folder, cfg, state, task, target))
     # Under autopilot alone, the spec-writer, builder and approver are asked to name a contract

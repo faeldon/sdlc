@@ -555,13 +555,14 @@ def test_the_evidence_lives_in_evidence() -> None:
 
 
 # 292 R4: the only `factory.<name>` the evidence module reaches: the records ledger, the
-# placeholders and the folder-naming, each `factory.py`'s one implementation.
-EVIDENCE_REACHES = {"vouched", "_vouch", "_placeholders", "_own_folder"}
+# placeholders and the folder-naming, each `factory.py`'s one implementation, and (354) the base
+# branch's `[evidence] redact`, the one reader both the record and the judge ask.
+EVIDENCE_REACHES = {"vouched", "_vouch", "_placeholders", "_own_folder", "evidence_redact"}
 
 
 def test_evidence_reaches_only_its_named_factory_names() -> None:
     """292 R4: the module runs no process and loads nothing: it imports neither `subprocess` nor
-    `importlib`, and of `factory.py` it reaches the four names `EVIDENCE_REACHES` holds, no
+    `importlib`, and of `factory.py` it reaches the names `EVIDENCE_REACHES` holds, no
     other."""
     tree = _tree(EVIDENCE_PY)
     imported = {

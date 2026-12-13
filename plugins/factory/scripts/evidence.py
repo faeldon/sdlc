@@ -16,13 +16,20 @@ none: run in the background, refused, no result) and its output's last `EVIDENCE
 Each credential shape it holds (a private key block, a token, an `Authorization:` or bearer value,
 a `NAME=value` whose name holds a secret's word) is written as `<redacted>` (`SECRET_SHAPES`), in
 the command and in all of the output before the tail is cut; a record is committed, so a secret in
-it would be in history for good. Each version of the record is vouched for in the records ledger
-before it is written (`factory._vouch()`), and a record the script didn't write is never added to.
+it would be in history for good. So is each match of a regular expression the base branch's
+`.sdlc/factory.toml` lists in `[evidence] redact` (354): text a host's own content check refuses,
+which the record, vouched and never edited, would otherwise carry into that check. The writer and
+the judge are each given the list by `factory.evidence_redact()`, its one reader, so the two never
+disagree; this module reads no config itself. Each version of the record is vouched for in the
+records ledger before it is written (`factory._vouch()`), and a record the script didn't write is
+never added to.
 
 The judgement (`evidence_problems()`, the one judge). Each citation is checked against the
 record's latest run that started of that exact command (refused runs below), runs of whitespace
 aside, an echoed exit
-(`; echo "exit: $?"`) dropped and a credential redacted as the record redacts it: one never run,
+(`; echo "exit: $?"`) dropped and a credential, and a host's `[evidence] redact` match, redacted
+as the record redacts it, the record's own calls redacted the same way, so one written before a
+pattern was set still matches: one never run,
 one whose last run has no exit, and, for the builder and the resolver, one that exited non-zero, is
 a problem naming the command, and its mend names each. A `$ ` line no call ran but a call printed
 is copied output, not a citation. For a role in `RUNS_THE_CHANGE` the behaviour check's failing
@@ -199,22 +206,25 @@ SECRET_SHAPES = (
 )
 
 
-def _redacted(text: str) -> str:
-    """`text` with each credential shape (`SECRET_SHAPES`) written as `REDACTED`."""
+def _redacted(text: str, shapes: tuple[re.Pattern, ...] = ()) -> str:
+    """`text` with each credential shape (`SECRET_SHAPES`), then each of the host's `shapes`
+    (`factory.evidence_redact()`, 354), written as `REDACTED`."""
     for shape, mark in SECRET_SHAPES:
         text = shape.sub(mark, text)
+    for shape in shapes:
+        text = shape.sub(REDACTED, text)
     return text
 
 
-def redacted_calls(calls: list[dict]) -> list[dict]:
+def redacted_calls(calls: list[dict], shapes: tuple[re.Pattern, ...] = ()) -> list[dict]:
     """Copies of `calls`, each one's command, output and why (when it has one) through
-    `_redacted()`: a refusal's why can quote the command it refused."""
+    `_redacted()` with the host's `shapes`: a refusal's why can quote the command it refused."""
     return [
         {
             **call,
-            "command": _redacted(call["command"]),
-            "output": _redacted(call["output"]),
-            "why": _redacted(call["why"]) if call.get("why") else call.get("why"),
+            "command": _redacted(call["command"], shapes),
+            "output": _redacted(call["output"], shapes),
+            "why": _redacted(call["why"], shapes) if call.get("why") else call.get("why"),
         }
         for call in calls
     ]
@@ -955,13 +965,18 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: {unchecked}"
         ]
     record_text = record.read_text(encoding="utf-8")
-    recorded = read_evidence_record(record_text)
+    # The host's own shapes (354), on the record's calls and on each citation alike: a citation of
+    # the command as it ran still names its call, and a record written before a pattern was set,
+    # which holds the command raw, still matches the citation it matched then.
+    shapes = factory.evidence_redact(root)
+    recorded = redacted_calls(read_evidence_record(record_text), shapes)
     calls = [call for call in recorded if not _refused(call)]
     refusals = [call for call in recorded if _refused(call)]
     cited = cited_commands(factory._placeholders(text, root))
     if cited is None:
         return [f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
                 "`$ <command>`"]  # fmt: skip
+    cited = [_redacted(command, shapes) for command in cited]
     printed = {_command_key(line) for call in recorded for line in call["output"].splitlines()}
     last = {_command_key(call["command"]): call for call in calls}
     own = _own_checkout(root)
@@ -1032,7 +1047,8 @@ def write_evidence_record(
     replaced: str | None = None,
 ) -> Path:
     """Append run `k`'s section to the record of the reply at `target`, through `_own_folder()`
-    and `_placeholders()`, each credential redacted (`redacted_calls()`), vouched for before it is
+    and `_placeholders()`, each credential and each match of the base branch's `[evidence] redact`
+    redacted (`redacted_calls()`, 354), vouched for before it is
     written, with `replaced`'s line when given (337 R6). Raises OSError when it can't: no
     record for that reply, or one already there the script didn't write, which it never vouches
     for by adding to it."""
@@ -1046,7 +1062,8 @@ def write_evidence_record(
         name = target.relative_to(folder).as_posix()
         before = f"# Evidence: {name}\n\n{EVIDENCE_NOTE}\n\n"
     k = sum(1 for line in before.splitlines() if line.startswith("## Run ")) + 1
-    told = evidence_run_text(k, session, task, redacted_calls(calls), replaced)
+    shapes = factory.evidence_redact(root)
+    told = evidence_run_text(k, session, task, redacted_calls(calls, shapes), replaced)
     run = factory._placeholders(factory._own_folder(told, folder.name), root)
     text = before + run
     factory._vouch(root, folder, path, text)

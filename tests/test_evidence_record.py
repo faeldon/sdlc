@@ -9,6 +9,7 @@ with no record it can trust is a stop naming the record, never judged on its own
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -1801,3 +1802,77 @@ def test_327_s_behaviour_check_reads_as_run(tmp_path) -> None:
         shown = " ".join(command.split())
         assert not [p for p in found if f"`{shown}`" in p], (command, found)
     assert not [p for p in found if factory.evidence.EVIDENCE_NO_RECORD in p], found
+
+
+# ---------------------------------------------------------------- 354: a host's own redactions
+
+# A shape a host's own content check refuses, in neutral form: a widget's serial number.
+HOST_PATTERN = r"(?i)\bwidget-\d+\b"
+HOSTED = "grep -rn 'WIDGET-42' tests/fixtures"
+
+
+def base_redacts(root: Path, *patterns: str) -> None:
+    """The base branch's `.sdlc/factory.toml` holding `[evidence] redact = [patterns]`,
+    committed on `main`, the change's branch checked out again after."""
+    _git(root, "checkout", "-q", "main")
+    (root / ".sdlc").mkdir(exist_ok=True)
+    listed = ", ".join(f"'{p}'" for p in patterns)
+    path = root / ".sdlc" / "factory.toml"
+    path.write_text(f"[evidence]\nredact = [{listed}]\n", encoding="utf-8")
+    _git(root, "add", ".sdlc/factory.toml")
+    _git(root, "commit", "-q", "-m", "redact")
+    _git(root, "checkout", "-q", NAME)
+
+
+def test_a_host_pattern_is_redacted_from_the_record(tmp_path, capsys, monkeypatch) -> None:
+    """354: with the base branch's `[evidence] redact` set, the record holds no match of it in a
+    call's command, output or why; the reply citing the command as it ran, pattern and all, still
+    passes `evidence_problems()`, and the digest of its citations is the judge's."""
+    root = _change(tmp_path)
+    base_redacts(root, HOST_PATTERN)
+    folder = root / ".sdlc" / "work" / NAME
+    reply = f"Built.\n\n## Evidence\n\n$ {HOSTED}\n"
+    output = "tests/fixtures/a.txt:3: Widget-42 shipped\n1 match"
+    _session(monkeypatch, reply, _stream((HOSTED, output, False)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["evidence"]["problem"] is None, out
+    text = (folder / "build" / "round-1.evidence.md").read_text(encoding="utf-8")
+    assert not re.search(HOST_PATTERN, text), text
+    assert "grep -rn '<redacted>' tests/fixtures" in text and "3: <redacted> shipped" in text
+    target = folder / "build" / "round-1.md"
+    assert factory.evidence.evidence_problems(root, folder, target, "builder") == []
+    shapes = (re.compile(HOST_PATTERN),)
+    cited = [factory.evidence._redacted(HOSTED, shapes)]
+    assert factory.replaced_digest(target, root) == factory.evidence.citations_digest(cited)
+    calls = [{"command": "x", "exit": None, "why": f"Blocked: {HOSTED}", "output": ""}]
+    [kept] = factory.evidence.redacted_calls(calls, shapes)
+    assert kept["why"] == "Blocked: grep -rn '<redacted>' tests/fixtures", kept
+
+
+def test_no_host_pattern_leaves_the_record_as_it_was(tmp_path, capsys, monkeypatch) -> None:
+    """354: with no `[evidence] redact` on the base branch, the record is what it was before."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    reply = f"Built.\n\n## Evidence\n\n$ {HOSTED}\n"
+    _session(monkeypatch, reply, _stream((HOSTED, "a.txt:3: Widget-42", False)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["evidence"]["problem"] is None, out
+    text = (folder / "build" / "round-1.evidence.md").read_text(encoding="utf-8")
+    assert HOSTED in text and "a.txt:3: Widget-42" in text
+    assert factory.evidence._redacted(HOSTED) == HOSTED
+
+
+def test_a_record_from_before_the_pattern_still_matches(tmp_path, capsys, monkeypatch) -> None:
+    """354, round 1: a record written before the base branch set `[evidence] redact` holds the
+    command raw; the judge redacts the record's calls as it redacts the citation, so the reply
+    that passed then still passes once the pattern is set."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    reply = f"Built.\n\n## Evidence\n\n$ {HOSTED}\n"
+    _session(monkeypatch, reply, _stream((HOSTED, "a.txt:3: Widget-42", False)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["evidence"]["problem"] is None, out
+    target = folder / "build" / "round-1.md"
+    assert HOSTED in (folder / "build" / "round-1.evidence.md").read_text(encoding="utf-8")
+    base_redacts(root, HOST_PATTERN)
+    assert factory.evidence.evidence_problems(root, folder, target, "builder") == []

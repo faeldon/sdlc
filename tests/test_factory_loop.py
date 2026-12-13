@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import inspect
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,7 @@ from factory_helpers import (
     said_calls,
     sdlc,
 )
+from test_evidence_record import HOST_PATTERN, base_redacts
 
 # ---------------------------------------------------------------- config
 
@@ -64,6 +66,7 @@ def test_config_defaults_and_its_warnings(tmp_path: Path) -> None:
         "ui": factory.DEFAULTS["ui"],
         "gate_jobs": 1,
         "park": {"exit": None, "deadline": 60, "retry": 5},
+        "evidence": {"redact": []},
     }
     assert warnings == []
     (tmp_path / ".sdlc").mkdir(exist_ok=True)
@@ -79,6 +82,31 @@ def test_config_defaults_and_its_warnings(tmp_path: Path) -> None:
     assert any("rounds must be" in w for w in warnings)
     assert "unknown key loops" in warnings
     assert any("models is read from the base branch" in w for w in warnings)
+
+
+def test_the_host_patterns_are_the_base_branchs(tmp_path) -> None:
+    """354: `[evidence] redact` is read from the base branch alone; unset, nothing is; a pattern
+    that isn't a regular expression, or matches nothing at all, is a warning naming it and left
+    out, the good ones kept; a change's own setting is ignored, with a warning."""
+    root = _change(tmp_path)
+    cfg, warnings = factory.load_config(root)
+    assert cfg["evidence"] == {"redact": []} and factory.evidence_redact(root) == ()
+    assert not [w for w in warnings if "evidence" in w], warnings
+    base_redacts(root, HOST_PATTERN, "(unclosed", "x*")
+    cfg, warnings = factory.load_config(root)
+    assert cfg["evidence"] == {"redact": [HOST_PATTERN]}, cfg["evidence"]
+    assert [p.pattern for p in factory.evidence_redact(root)] == [HOST_PATTERN]
+    bad = [w for w in warnings if w.startswith("evidence.redact")]
+    assert len(bad) == 2 and "'(unclosed'" in bad[0] and "'x*'" in bad[1], bad
+    (root / ".sdlc" / "factory.toml").write_text("[evidence]\nredact = []\n", encoding="utf-8")
+    _git(root, "add", ".sdlc/factory.toml")
+    _git(root, "commit", "-q", "-m", "a change turns its own redaction off")
+    cfg, warnings = factory.load_config(root)
+    assert cfg["evidence"] == {"redact": [HOST_PATTERN]}, "never the change's own"
+    assert any(w.startswith("evidence is read from the base branch") for w in warnings), warnings
+    for table in ("redact = 'x'", "redact = [1]", "[evidence.redact]"):
+        _, found = factory._evidence_table(tomllib.loads(f"[evidence]\n{table}\n")["evidence"])
+        assert found and found[0].startswith("evidence"), (table, found)
 
 
 def test_light_is_a_table_checked_like_the_top_level(tmp_path: Path) -> None:
