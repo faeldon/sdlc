@@ -1,0 +1,942 @@
+"""355: one machine budget for the factory. `[machine] slots`, the base branch's, is a pool of slot
+locks in the git common dir; every heavy step the factory starts takes a plugin-defined weight
+from it, through the gate queue, and is told its share of the machine in `SDLC_CPUS`."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import tomllib
+from contextlib import ExitStack, contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+from factory_helpers import (
+    NAME,
+    ROOT,
+    _build_report,
+    _change,
+    _gate_config,
+    _on_main,
+    _round,
+    _run,
+    _touch,
+    factory,
+)
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# ---------------------------------------------------------------- R1: the pool's size
+
+
+def test_machine_slots_default_to_the_usable_cores(tmp_path, monkeypatch) -> None:
+    """R1: unset, the pool is the usable cores, never below 1."""
+    root = _change(tmp_path)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 12)
+    cfg, warnings = factory.load_config(root)
+    assert cfg["machine"]["slots"] == 12 and warnings == [], warnings
+    monkeypatch.setattr(factory, "usable_cores", lambda: 0)
+    assert factory.load_config(root)[0]["machine"]["slots"] == 1
+
+
+def test_machine_slots_are_read_from_the_base_branch(tmp_path, monkeypatch) -> None:
+    """R1: the base branch's value runs; a checkout's own is a warning that applies once it
+    lands, and an unknown `machine.*` key is named."""
+    root = _change(tmp_path)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 12)
+    _on_main(root, "[machine]\nslots = 6\n")
+    (root / ".sdlc" / "factory.toml").write_text("[machine]\nslots = 20\n", encoding="utf-8")
+    cfg, warnings = factory.load_config(root)
+    assert cfg["machine"]["slots"] == 6, "a change can't give itself more of the machine"
+    assert any("machine is read from the base branch" in w for w in warnings), warnings
+    (root / ".sdlc" / "factory.toml").write_text("[machine]\nslots = 6\n", encoding="utf-8")
+    assert factory.load_config(root)[1] == []
+    (root / ".sdlc" / "factory.toml").unlink()
+    _on_main(root, "[machine]\nslots = 6\ncores = 2\n")
+    assert "unknown key machine.cores" in factory.load_config(root)[1]
+
+
+@pytest.mark.parametrize("bad", ["0", "-2", "true", '"8"', "2.5"])
+def test_a_bad_machine_slots_warns_and_keeps_the_default(tmp_path, monkeypatch, bad) -> None:
+    """R1: a value that isn't a whole number of 1 or more leaves the default, with a warning."""
+    root = _change(tmp_path)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 12)
+    _on_main(root, f"[machine]\nslots = {bad}\n")
+    (root / ".sdlc" / "factory.toml").unlink(missing_ok=True)
+    cfg, warnings = factory.load_config(root)
+    assert cfg["machine"]["slots"] == 12
+    assert any("machine.slots must be a whole number of 1 or more" in w for w in warnings), warnings
+
+
+# ---------------------------------------------------------------- R2: gate_jobs
+
+
+def test_gate_jobs_is_deprecated_but_still_read(tmp_path, monkeypatch) -> None:
+    """R2: `gate_jobs` still sets the most gates at once, inside the pool, and is warned of as
+    deprecated, naming `[machine] slots`; unset, no warning."""
+    root = _change(tmp_path)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 12)
+    assert factory.load_config(root)[0]["machine"] == {
+        "slots": 12, "gate_jobs": 1, "gate_weight": 9,
+    }  # fmt: skip
+    _on_main(root, "gate_jobs = 3\n")
+    (root / ".sdlc" / "factory.toml").unlink(missing_ok=True)
+    cfg, warnings = factory.load_config(root)
+    assert cfg["machine"] == {"slots": 12, "gate_jobs": 3, "gate_weight": 3}
+    assert any("gate_jobs is deprecated" in w and "[machine] slots" in w for w in warnings)
+
+
+def test_gate_jobs_has_a_deprecation_entry() -> None:
+    """R2: the alias is a shim, listed with the release that removes it."""
+    shims = tomllib.loads((ROOT / ".sdlc" / "deprecations.toml").read_text(encoding="utf-8"))
+    entry = next(s for s in shims.get("shim", []) if s["name"] == "gate-jobs")
+    assert entry["remove_in"] and "_machine" in entry["where"] and entry["test"]
+    # D4, the person's answer: a later minor, never a major. Removing it in the very next
+    # release would give hosts no release that warns, so it is past the current version, in
+    # the same major, at a minor boundary.
+    manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    current = tuple(int(n) for n in manifest["version"].split("."))
+    remove_in = tuple(int(n) for n in entry["remove_in"].split("."))
+    assert remove_in[0] == current[0] and remove_in[2] == 0 and remove_in > current
+    path, _, name = entry["test"].partition("::")
+    assert f"def {name}(" in (ROOT / path).read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- R3: the weights
+
+# Each pool size, with `gate_jobs` 1 and 2: the gate (and accept), agent and UI agent weights.
+WEIGHTS = [
+    (1, 1, 1, 1, 1),
+    (1, 2, 1, 1, 1),
+    (2, 1, 1, 1, 2),
+    (2, 2, 1, 1, 2),
+    (10, 1, 7, 1, 2),
+    (10, 2, 3, 1, 2),
+    (64, 1, 48, 1, 2),
+    (64, 2, 24, 1, 2),
+]
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("slots", "jobs", "gate", "agent", "ui"), WEIGHTS)
+def test_step_weights_are_the_plugins(slots, jobs, gate, agent, ui) -> None:
+    """R3: a pure function of the pool and `gate_jobs`, each weight between 1 and the pool."""
+    w = factory.step_weight
+    assert w("gate", slots, jobs) == w("accept", slots, jobs) == gate
+    assert w("agent", slots, jobs) == agent and w("ui-agent", slots, jobs) == ui
+    with pytest.raises(ValueError):
+        w("build", slots, jobs)
+
+
+# ---------------------------------------------------------------- R13: the ticket's two fields
+
+RECORDS = _load("factory_records_machine", ROOT / "scripts" / "factory_records.py")
+OLD_TICKET = '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12}'
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+def test_a_ticket_without_a_weight_reads_as_one_gate_slot(mod) -> None:
+    """R13: an older writer's ticket is one gate slot; a new one reads its kind and weight."""
+    assert mod.read_ticket(OLD_TICKET) == {
+        "change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12,
+        "kind": "gate", "weight": 1,
+    }  # fmt: skip
+    new = OLD_TICKET[:-1] + ', "kind": "agent", "weight": 2}'
+    assert (mod.read_ticket(new)["kind"], mod.read_ticket(new)["weight"]) == ("agent", 2)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+@pytest.mark.parametrize(
+    "extra",
+    ['"weight": 0', '"weight": -1', '"weight": true', '"weight": 1.5', '"weight": "2"',
+     '"kind": "build"', '"kind": 3', '"kind": "ui-agent"'],
+)  # fmt: skip
+def test_a_ticket_with_a_bad_weight_is_refused(mod, extra) -> None:
+    """R13: a bad kind or weight reads as no ticket, as any other bad field does."""
+    assert mod.read_ticket(OLD_TICKET[:-1] + f", {extra}}}") is None
+
+
+# ---------------------------------------------------------------- R5, R6: which slots a step takes
+
+
+def _t(token: str, kind: str, weight: int) -> dict:
+    return {"token": token, "change": f"00{token}-x", "kind": kind, "weight": weight}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+def test_a_heavy_step_is_not_starved_by_light_ones(mod) -> None:
+    """R5: a gate ahead needing more than is free claims what it may take, so an agent behind it
+    gets nothing until the gate has started; with the gate gone, the agent starts."""
+    # A pool of 10, a gate weighing 7 with its turn on slot 0, the agents' room 6 to 9.
+    queue = [_t("g", "gate", 7), _t("a", "agent", 1)]
+    free = {0, 8, 9}
+    assert mod.take_plan(queue, "a", free, 10, 1) is None, "slots 8 and 9 are the gate's, ahead"
+    assert mod.take_plan(queue, "g", free, 10, 1) is None
+    assert mod.take_plan(queue[1:], "a", free, 10, 1) == [9]
+    assert mod.take_plan(queue, "g", set(range(10)), 10, 1) == list(range(7))
+    # An accept may take any slot, so it holds back agents anywhere in the pool.
+    queue = [_t("c", "accept", 7), _t("a", "agent", 1)]
+    assert mod.take_plan(queue, "a", {7, 8, 9}, 10, 1) is None
+    assert mod.take_plan(queue[1:], "a", {7, 8, 9}, 10, 1) == [9], "agents take from the top"
+    # A gate ahead with no turn free (another gate holds slot 0) claims nothing: an agent behind
+    # it starts, and so does an accept.
+    free = set(range(1, 10))
+    for step in (_t("a", "agent", 1), _t("c", "accept", 2)):
+        queue = [_t("g", "gate", 7), step]
+        assert mod.take_plan(queue, "g", free, 10, 1) is None
+        assert mod.take_plan(queue, step["token"], free, 10, 1), step
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+def test_a_step_does_not_wait_behind_one_that_cannot_start(mod) -> None:
+    """R5: an agent ahead whose room is full claims nothing, so a gate behind it starts on the
+    slots below the agents' room."""
+    # A pool of 10: the gate weighs 7, the agents' room is slots 6 to 9. With slot 6 free, the
+    # agent ahead could start on it, so a gate behind waits its turn.
+    queue = [_t("a", "agent", 1), _t("g", "gate", 7)]
+    assert mod.take_plan(queue, "g", set(range(7)), 10, 1) is None, "slot 6 is the agent's"
+    # With the room full, the agent ahead can't start, so a step of 6 behind it starts below.
+    queue = [_t("a", "agent", 1), _t("g", "gate", 6)]
+    assert mod.take_plan(queue, "g", set(range(6)), 10, 1) == list(range(6))
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+def test_a_nested_check_counts_only_what_could_start(mod) -> None:
+    """A check inside an agent (`strict`) leaves out a ticket ahead whose whole weight doesn't fit
+    now: never a deadlock behind a gate that waits on the agent running it."""
+    queue = [_t("g", "gate", 7), _t("c", "gate", 6)]
+    free = set(range(6))
+    assert mod.take_plan(queue, "c", free, 10, 1) is None
+    assert mod.take_plan(queue, "c", free, 10, 1, strict=True) == list(range(6))
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+@pytest.mark.parametrize(("slots", "jobs"), [(10, 1), (10, 2), (16, 3)])
+def test_one_agent_on_the_lowest_agent_slot_never_holds_a_gate_back(mod, slots, jobs) -> None:
+    """R2, R6: a gate may lock any slot, so one agent left on the lowest slot of the agents' room
+    (the gate's weight less one) never keeps a gate from the rest of the pool."""
+    gate = mod.step_weight("gate", slots, jobs)
+    free = set(range(slots)) - {gate - 1}
+    plan = mod.take_plan([_t("g", "gate", gate)], "g", free, slots, jobs)
+    assert plan is not None and len(plan) == gate and gate - 1 not in plan, plan
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+@pytest.mark.parametrize(("slots", "jobs"), [(4, 1), (10, 1), (10, 2), (10, 3), (64, 3)])
+def test_gate_jobs_gates_fit_and_one_more_waits(mod, slots, jobs) -> None:
+    """R2: each gate holds one of the first `gate_jobs` slots, its turn, so `gate_jobs` gates
+    start side by side in a pool with room for more, and one more waits; an accept, with no turn
+    of its own, still starts."""
+    gate, free = mod.step_weight("gate", slots, jobs), set(range(slots))
+    for n in range(jobs):
+        plan = mod.take_plan([_t(f"g{n}", "gate", gate)], f"g{n}", free, slots, jobs)
+        assert plan is not None and plan[0] == n, plan
+        free -= set(plan)
+    assert len(free) >= 1
+    assert mod.take_plan([_t("x", "gate", 1)], "x", free, slots, jobs) is None
+    assert mod.take_plan([_t("c", "accept", 1)], "c", free, slots, jobs) is not None
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("slots", "jobs"), [(1, 1), (2, 1), (4, 1), (10, 1), (10, 2), (64, 3)])
+def test_the_slot_ranges_keep_room_for_a_check(slots, jobs) -> None:
+    """R6: agents lock only the top `slots - gate_weight + 1`, a gate or an accept any slot; so
+    with every agent's slot held and no gate, a check inside one (needing the gate's weight less
+    the one its agent holds) still finds its slots and its turn below them."""
+    gate = factory.step_weight("gate", slots, jobs)
+    agents = factory.slot_range("agent", slots, jobs)
+    assert len(agents) == slots - gate + 1 and agents.stop == slots
+    for kind in ("gate", "accept"):
+        assert factory.slot_range(kind, slots, jobs) == range(slots)
+    free = set(range(slots)) - set(agents)
+    need = gate - 1
+    if need:
+        assert factory.take_plan([_t("c", "gate", need)], "c", free, slots, jobs, strict=True)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("slots", "jobs"), [(1, 1), (3, 1), (10, 1), (10, 2), (64, 3)])
+def test_the_weight_copies_are_the_factorys(slots, jobs) -> None:
+    """R3, R13: core's copies of the weights and the ranges are the factory's."""
+    for name in ("TICKET_KINDS", "GATE_SHARE", "STEP_KINDS"):
+        assert getattr(RECORDS, name) == getattr(factory, name), name
+    for kind in factory.STEP_KINDS:
+        assert RECORDS.step_weight(kind, slots, jobs) == factory.step_weight(kind, slots, jobs)
+    assert RECORDS.gate_turns(slots, jobs) == factory.gate_turns(slots, jobs)
+    for kind in factory.TICKET_KINDS:
+        assert RECORDS.slot_range(kind, slots, jobs) == factory.slot_range(kind, slots, jobs)
+        for left in (set(range(slots)), set(range(1, slots)), set(range(0, slots, 2))):
+            for weight in (1, slots):
+                got = RECORDS.slot_pick(kind, weight, left, slots, jobs)
+                assert got == factory.slot_pick(kind, weight, left, slots, jobs), (kind, left)
+
+
+# ---------------------------------------------------------------- the pool, held (R2, R6, R10)
+
+
+def _repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    return root
+
+
+def _full(root: Path, machine: dict, kind: str, change: str) -> None:
+    """Assert that a step of `kind` finds no room now: it gives up at the (short) `SLOT_WAIT`."""
+    with pytest.raises(factory.SlotWaitExpired), factory.machine_slots(root, machine, change, kind):
+        raise AssertionError(f"a {kind} found room")
+
+
+@pytest.mark.parametrize(("slots", "jobs"), [(4, 1), (8, 2), (10, 3)])
+def test_gate_jobs_still_bounds_the_gates_at_once(tmp_path, monkeypatch, slots, jobs) -> None:
+    """R2: `gate_jobs` gates run side by side in the pool, each on its turn, and one more waits,
+    though the pool has slots to spare."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    machine = factory.machine_of(slots, jobs)
+    with ExitStack() as stack:
+        for n in range(jobs):
+            slot, waited = stack.enter_context(
+                factory.machine_slots(root, machine, f"00{n}-gate", "gate")
+            )
+            assert waited == 0.0 and slot == n, "a gate's first slot is its turn"
+        _full(root, machine, "gate", "009-one-more")
+        # An agent still finds room: the gates never fill the whole pool.
+        with factory.machine_slots(root, machine, "010-agent", "agent") as (slot, waited):
+            assert waited == 0.0 and slot == slots - 1
+
+
+@pytest.mark.parametrize(("slots", "jobs"), [(1, 1), (4, 1), (10, 1), (10, 2), (16, 1)])
+def test_agents_never_fill_the_room_a_check_needs(tmp_path, monkeypatch, slots, jobs) -> None:
+    """R6, R7: agent sessions together hold at most `slots - gate_weight + 1` slots; with them
+    all held and no gate, a check inside one of them starts at once."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    machine = factory.machine_of(slots, jobs)
+    room = slots - machine["gate_weight"] + 1
+    with ExitStack() as stack:
+        for n in range(room):
+            stack.enter_context(factory.machine_slots(root, machine, f"0{n:02}-agent", "agent"))
+        _full(root, machine, "agent", "099-agent")
+        with factory.machine_slots(root, machine, "001-agent", "gate", held=1) as (_, waited):
+            assert waited == 0.0, "a check inside an agent waited behind the agents"
+
+
+KINDS = ["gate", "accept", "agent", "ui-agent"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_memory_pressure_holds_every_kind(tmp_path, monkeypatch, capsys, kind) -> None:
+    """R10: a step of any kind that finds its weight free under pressure lets it go and waits on
+    memory, past the wait `MemoryWaitExpired`, holding nothing; with nothing free, memory is
+    never read, and the wait is a slot wait."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    reads = []
+    monkeypatch.setattr(factory, "_short_of_memory", lambda: reads.append(1) or True)
+    machine = factory.machine_of(4)
+    with pytest.raises(factory.MemoryWaitExpired), factory.machine_slots(root, machine, "008-x",
+                                                                         kind):  # fmt: skip
+        raise AssertionError("it ran under memory pressure")
+    assert reads and "008-x: waiting for memory" in capsys.readouterr().err
+    reads.clear()
+    with ExitStack() as stack:
+        for k in range(4):
+            fd = os.open(_common(root) / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT)
+            stack.callback(os.close, fd)
+            assert factory._try_lock(fd)
+        with (
+            pytest.raises(factory.SlotWaitExpired) as e,
+            factory.machine_slots(root, machine, "008-x", kind),
+        ):
+            raise AssertionError("it ran on a full pool")
+    assert not isinstance(e.value, factory.MemoryWaitExpired) and not reads
+
+
+def test_a_gate_with_no_turn_free_never_reads_memory(tmp_path, monkeypatch, capsys) -> None:
+    """R10: a second gate, while the first holds the only turn, finds slots free that it can't
+    take; it waits on the slot and gives up on it (`SlotWaitExpired`), never reading memory."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    machine = factory.machine_of(10)
+    with factory.machine_slots(root, machine, "001-gate", "gate"):
+        reads = []
+        monkeypatch.setattr(factory, "_short_of_memory", lambda: reads.append(1) or True)
+        with (
+            pytest.raises(factory.SlotWaitExpired) as e,
+            factory.machine_slots(root, machine, "002-gate", "gate"),
+        ):
+            raise AssertionError("a second gate ran")
+    assert not isinstance(e.value, factory.MemoryWaitExpired) and not reads
+    assert "memory" not in capsys.readouterr().err
+
+
+def _common(root: Path) -> Path:
+    out = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
+        capture_output=True, encoding="utf-8", check=True,
+    )  # fmt: skip
+    return Path(out.stdout.strip())
+
+
+# ---------------------------------------------------------------- agents (R4, R7, R8, R9, R11)
+
+
+def _hold_all(stack: ExitStack, root: Path, slots: int) -> None:
+    """Hold every slot of a pool of `slots` from this process, as steps elsewhere would."""
+    for k in range(slots):
+        fd = os.open(_common(root) / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT)
+        stack.callback(os.close, fd)
+        assert factory._try_lock(fd)
+        stack.callback(factory._unlock, fd)
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*"))
+            if p.is_file()}  # fmt: skip
+
+
+BUILT = "Built it.\n\n## Evidence\n\n$ true\n"
+
+
+def _agent_change(tmp_path: Path, monkeypatch, slots: int = 4) -> Path:
+    root = _change(tmp_path)
+    _on_main(root, f"[machine]\nslots = {slots}\n")
+    monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
+    return root
+
+
+DISAGREEING = "Both kept changes are in the code.\n\nVERDICT: CHANGES\n\nVERDICT: PASS\n"
+
+
+def _agent_task(root: Path, monkeypatch, task: str) -> tuple[str, str | None]:
+    """Ready the change for `task`'s session: a build; a landing's review, its prompt a stand-in;
+    or the mend of a code review whose verdicts disagree. Its task and role."""
+    folder = root / ".sdlc" / "work" / NAME
+    if task == "land-review":
+        _build_report(root, 1)
+        (folder / "reviews" / "land-1").mkdir(parents=True)
+        target = folder / "reviews" / "land-1" / "code.md"
+        monkeypatch.setattr(factory, "_task", lambda *a, **k: ("Review it.", target, False))
+        return task, "code"
+    if task == "mend":
+        _round(root, 1)
+        (folder / "reviews" / "round-1" / "code.md").write_text(DISAGREEING, encoding="utf-8")
+        (folder / "runs").mkdir()
+        (folder / "runs" / "reviewer-code.sessions").write_text("s-code\n", encoding="utf-8")
+        return task, "code"
+    return task, None
+
+
+def _spy(records: list, name: str, real):
+    """`real`, noting `name` in `records` at each call."""
+
+    def spy(*a):
+        records.append(name)
+        return real(*a)
+
+    return spy
+
+
+@pytest.mark.parametrize("task", ["build", "land-review", "mend"])
+def test_an_agent_past_the_wait_leaves_the_folder_as_it_was(tmp_path, capsys, monkeypatch, task):
+    """R4, R8: with the pool full, no session starts; past the wait the agent reports a problem
+    naming the machine's slots and leaves the change's folder as it found it: no sessions line, no
+    landing or mend record, no cost row. Once the pool is free, the session runs and its record
+    is made."""
+    root = _agent_change(tmp_path, monkeypatch)
+    folder = root / ".sdlc" / "work" / NAME
+    task, role = _agent_task(root, monkeypatch, task)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    ran, records = [], []
+    monkeypatch.setattr(
+        factory, "_claude", lambda argv, cwd: ran.append(argv) or (0, [BUILT], None, None)
+    )
+    for name in ("_record_land", "_record_mend"):
+        monkeypatch.setattr(factory, name, _spy(records, name, getattr(factory, name)))
+    before = _files(folder)
+    with ExitStack() as stack:
+        _hold_all(stack, root, 4)
+        code, out = _run(capsys, factory.cmd_agent, root, "008", task, role, None)
+    assert code == 1 and "the machine's slots" in out["problem"], out
+    assert not ran and not records and _files(folder) == before
+    _run(capsys, factory.cmd_agent, root, "008", task, role, None)
+    assert ran and records == {"build": [], "land-review": ["_record_land"],
+                               "mend": ["_record_mend"]}[task]  # fmt: skip
+
+
+def test_an_agent_past_a_memory_wait_names_the_memory(tmp_path, capsys, monkeypatch) -> None:
+    """R8, R10: an agent whose slots were free but memory short reports a problem naming the
+    memory, and runs no session."""
+    root = _agent_change(tmp_path, monkeypatch)
+    folder = root / ".sdlc" / "work" / NAME
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(factory, "_short_of_memory", lambda: True)
+    ran = []
+    monkeypatch.setattr(
+        factory, "_claude", lambda argv, cwd: ran.append(argv) or (0, [BUILT], None, None)
+    )
+    before = _files(folder)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 1 and "memory" in out["problem"], out
+    assert "slots" not in out["problem"] and not ran and _files(folder) == before
+
+
+IDEA = "2026-12-04-34"
+
+
+def _entry(tmp_path: Path, monkeypatch, which: str, slots: int = 6) -> tuple[Path, list, Path]:
+    """A host ready for one of the agent sessions run outside a change: autopilot's planner, in a
+    live run's report folder, or the spec-writer on a seed's draft. The host, what each session
+    was told of its share, and the folder the session writes in."""
+    root = _agent_change(tmp_path, monkeypatch, slots)
+    told: list = []
+    monkeypatch.setattr(factory, "_claude", _claude_told(told))
+    if which == "autopilot":
+        monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+        (_common(root) / factory.AUTOPILOT_STATE).write_text('{"id": "run-1"}', encoding="utf-8")
+        folder = root / factory.REPORTS / "autopilot" / "run-1"
+        (folder / "briefs").mkdir(parents=True)
+        (folder / "briefs" / "wave.md").write_text("Plan a wave.\n", encoding="utf-8")
+    else:
+        folder = factory.seed_folder(root, IDEA)
+        folder.mkdir(parents=True)
+        draft = ("---\nid: NNN\nslug: keep-drafts\ntier: 2\nstage: plan\ndepends_on:\n"
+                 f"serves: none\norigin: self\nidea: {IDEA}\n---\n\n# NNN — Keep drafts\n\n"
+                 "## Problem\n\nThey vanish.\n\n## Outcome\n\n- They don't.\n")  # fmt: skip
+        (folder / "intent.md").write_text(draft, encoding="utf-8")
+    return root, told, folder
+
+
+ENTRIES = {
+    "autopilot": lambda root: factory.cmd_autopilot_agent(root, "wave", None),
+    "seed": lambda root: factory.cmd_seed_spec(root, IDEA, None, False),
+}
+
+
+@pytest.mark.parametrize("which", list(ENTRIES))
+def test_sessions_outside_a_change_wait_for_their_weight(tmp_path, capsys, monkeypatch, which):
+    """R4, R8: autopilot's planner and a seed's spec-writer take an agent's weight too: with the
+    pool full, no session starts and nothing is written, the problem naming the machine's slots;
+    once the pool is free the session runs."""
+    root, told, folder = _entry(tmp_path, monkeypatch, which)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    before = _files(folder)
+    with ExitStack() as stack:
+        _hold_all(stack, root, 6)
+        code, out = _run(capsys, ENTRIES[which], root)
+    assert code == 1 and "the machine's slots" in out["problem"], out
+    assert not told and _files(folder) == before
+    ENTRIES[which](root)
+    capsys.readouterr()
+    assert told
+
+
+@pytest.mark.parametrize("which", list(ENTRIES))
+def test_sessions_outside_a_change_are_told_their_share(tmp_path, capsys, monkeypatch, which):
+    """R11: autopilot's planner and a seed's spec-writer are told an agent's share: 3 on 18
+    cores in a pool of 6."""
+    root, told, _ = _entry(tmp_path, monkeypatch, which)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 18)
+    ENTRIES[which](root)
+    capsys.readouterr()
+    assert told == ["3"]
+
+
+UI = '[ui]\nserve = "serve"\nshoot = "shoot {url} {out}"\npaths = ["web/"]\n'
+
+
+def test_a_ui_review_holds_two_slots_before_its_screenshots(tmp_path, capsys, monkeypatch) -> None:
+    """R4: a UI reviewer's hold weighs 2 and is taken before its screenshots: with one slot of
+    the agents' room free it shoots nothing; once two are, it shoots while holding 2."""
+    root = _change(tmp_path)
+    _on_main(root, f"[machine]\nslots = 4\n\n{UI}")
+    monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
+    _touch(root, "web/page.html")
+    _build_report(root, 1)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    shot = []
+
+    def shots(root, folder, label, ui, role):
+        shot.append(factory.AGENT_HOLD["weight"])
+        return [], {"problem": None}
+
+    monkeypatch.setattr(factory, "shots", shots)
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [BUILT], None, None))
+    # A pool of 4: the gate weighs 3, the agents' room is slots 2 and 3; one of them held.
+    with factory.machine_slots(root, factory.machine_of(4), "001-agent", "agent"):
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "ui", None)
+        assert code == 1 and "the machine's slots" in out["problem"], out
+        assert not shot
+    _run(capsys, factory.cmd_agent, root, "008", "review", "ui", None)
+    assert shot == [2]
+
+
+def test_an_agents_wait_is_not_in_its_time(tmp_path, capsys, monkeypatch) -> None:
+    """R9: an agent's cost row starts its clock once its hold is taken, never while it waited."""
+    root = _agent_change(tmp_path, monkeypatch)
+    folder = root / ".sdlc" / "work" / NAME
+    taken = []
+    real = factory.machine_slots
+
+    @contextmanager
+    def slots(*a, **k):
+        with real(*a, **k) as got:
+            taken.append(factory._utc_now())
+            yield got
+
+    def session(argv, cwd):
+        return 0, [BUILT], None, {"cost": 0.1, "turns": 1, "tokens": {}}
+
+    monkeypatch.setattr(factory, "machine_slots", slots)
+    monkeypatch.setattr(factory, "_claude", session)
+    monkeypatch.setattr(factory, "_utc_now", _ticking(factory._utc_now))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and taken, out
+    rows = factory.cost_rows(folder)
+    assert rows and rows[-1]["started"] >= taken[0], (rows, taken)
+
+
+def _ticking(real):
+    """`_utc_now()` a second later at each call, so an order of stamps can be read."""
+    calls = []
+
+    def now() -> str:
+        calls.append(1)
+        when = datetime.strptime(real(), "%Y-%m-%dT%H:%M:%SZ") + timedelta(seconds=len(calls))
+        return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    return now
+
+
+def test_a_check_inside_an_agent_counts_the_agents_hold(tmp_path, capfd, monkeypatch) -> None:
+    """R7: a `check` started with `SDLC_MACHINE_HELD` waits only for the gate's weight less what
+    its agent holds; without it, the whole gate's weight."""
+    root = _agent_change(tmp_path, monkeypatch)
+    _gate_config(root, "echo checked")
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    machine = factory.machine_of(4)
+    # A pool of 4: the gate weighs 3 on slots 0 to 2, the agents' room is 2 and 3, both held.
+    with ExitStack() as stack:
+        for n in range(2):
+            stack.enter_context(factory.machine_slots(root, machine, f"00{n}-agent", "agent"))
+        monkeypatch.delenv(factory.MACHINE_HELD, raising=False)
+        assert factory.cmd_check(root, "008") == 1
+        assert "no 3 gate slots came free" in capfd.readouterr().err
+        monkeypatch.setenv(factory.MACHINE_HELD, "1")
+        assert factory.cmd_check(root, "008") == 0
+        assert "checked" in capfd.readouterr().out
+
+
+def test_a_check_inside_an_agent_starts_past_a_gate_that_cannot(tmp_path, capfd, monkeypatch):
+    """R6, R7: a `check` with `SDLC_MACHINE_HELD` set starts on what is free though a gate waits
+    ahead of it in line, whose whole weight can't fit while the agents hold their room; without
+    a plan made as for a check outside an agent's session, the same check waits behind it."""
+    root = _agent_change(tmp_path, monkeypatch)
+    _gate_config(root, "echo checked")
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    machine = factory.machine_of(4)
+    where = _common(root)
+    # A pool of 4: the gate weighs 3, the agents' room is slots 2 and 3, both held; a landing's
+    # gate waits ahead at `land`, for 3 slots with 2 free.
+    with ExitStack() as stack:
+        for n in range(2):
+            stack.enter_context(factory.machine_slots(root, machine, f"00{n}-agent", "agent"))
+        token, fd = factory._take_ticket(where, "007-landing", "land", 0, "gate", 3)
+        stack.callback(factory._drop_ticket, where, token, fd)
+        monkeypatch.setenv(factory.MACHINE_HELD, "1")
+        assert factory.cmd_check(root, "008") == 0
+        assert "checked" in capfd.readouterr().out
+        # The same check, its plan made as one outside an agent's makes it, waits behind the gate.
+        monkeypatch.setattr(factory, "_take_place", _not_strict(factory._take_place))
+        assert factory.cmd_check(root, "008") == 1
+        assert "no 2 gate slots came free" in capfd.readouterr().err
+
+
+def _not_strict(real):
+    """`_take_place()` as a check outside any agent asks it, whatever it is told."""
+
+    def place(fds, queue, mine, slots, gate_jobs, strict):
+        return real(fds, queue, mine, slots, gate_jobs, False)
+
+    return place
+
+
+def test_the_acceptance_checks_are_told_their_share(tmp_path, monkeypatch) -> None:
+    """R11: the real `_sdlc()` sets `SDLC_CPUS` to the share it is given, over any value set."""
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    seen = []
+
+    def run(argv, *a, **k):
+        seen.append(k["env"].get("SDLC_CPUS"))
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    factory._sdlc(["accept", "008"], tmp_path, cpus=12)
+    factory._sdlc(["config"], tmp_path)
+    assert seen == ["12", "77"]
+
+
+class _Asked(Exception):
+    pass
+
+
+LEVELS = {"accept": ("accept", "land"), "precheck": ("accept", "normal"),
+          "build": ("agent", "normal"), "land-review": ("agent", "land")}  # fmt: skip
+
+
+@pytest.mark.parametrize("step", list(LEVELS))
+def test_each_heavy_step_asks_its_level(tmp_path, monkeypatch, step) -> None:
+    """R4: an `accept` and a landing's agent queue at `land`; a `precheck` and a build round's
+    agent at `normal`."""
+    if step in ("accept", "precheck"):
+        root, _, _ = _step_change(tmp_path, monkeypatch, step)
+        run = STEPS[step]
+    else:
+        root = _agent_change(tmp_path, monkeypatch)
+        task, role = _agent_task(root, monkeypatch, step)
+
+        def run(root):
+            return factory.cmd_agent(root, "008", task, role, None)
+
+    asked = []
+
+    def slot(root, machine, change, kind="gate", level="normal", held=0):
+        asked.append((kind, level))
+        raise _Asked
+
+    monkeypatch.setattr(factory, "machine_slots", slot)
+    with pytest.raises(_Asked):
+        run(root)
+    assert asked == [LEVELS[step]]
+
+
+def test_no_host_command_sees_the_agents_hold(tmp_path, monkeypatch) -> None:
+    """R7: the agent's session is told the weight it holds; `child_env()`, every host command's
+    environment, never carries it, even when this process has it."""
+    root = _agent_change(tmp_path, monkeypatch)
+    monkeypatch.setenv(factory.MACHINE_HELD, "2")
+    assert factory.MACHINE_HELD not in factory.child_env()
+    assert factory.MACHINE_HELD not in factory.child_env(3)
+    name = factory.MACHINE_HELD
+    done = factory._run_check(tmp_path, f'printf %s "${{{name}-unset}}"', True, 1)
+    assert done.stdout == "unset", done
+    seen, real = [], factory.subprocess.run
+
+    def run(argv, *a, **k):
+        if argv[0] != "claude":
+            return real(argv, *a, **k)
+        seen.append(k.get("env"))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    with factory.agent_hold(root, factory.machine_of(4), NAME, "ui-agent"):
+        factory._claude(["claude"], root)
+    assert seen[-1][factory.MACHINE_HELD] == "2"
+
+
+# ---------------------------------------------------------------- each kind (R4, R8, R9, R11)
+
+CHECKS = "# Checks\n\n## It holds\n\nWhy.\n\n```sh\ntrue\n```\n"
+PASSED = {"passed": True, "checks": [{"name": "It holds", "exit": 0, "passed": True}]}
+
+
+def _stage(folder: Path, stage: str) -> None:
+    intent = folder / "intent.md"
+    text = intent.read_text(encoding="utf-8")
+    now = next(ln for ln in text.splitlines() if ln.startswith("stage: "))
+    intent.write_text(text.replace(now, f"stage: {stage}", 1), encoding="utf-8")
+
+
+def _step_change(tmp_path: Path, monkeypatch, kind: str, slots: int = 6) -> tuple[Path, list, Path]:
+    """A change ready for a step of `kind`, its pool `slots`; what each run of its session or
+    `sdlc.py accept` told it of its share (`SDLC_CPUS`), one item a run; and the file its check
+    or build command adds what it was told to."""
+    root = _agent_change(tmp_path, monkeypatch, slots)
+    folder = root / ".sdlc" / "work" / NAME
+    told: list = []
+    seen = tmp_path / "cpus"
+    write = f'printf %s "$SDLC_CPUS" >> "{seen.as_posix()}"; printf " " >> "{seen.as_posix()}"'
+    _gate_config(root, write, f"build = {json.dumps(write)}\n")
+    if kind != "agent":
+        _build_report(root, 1)
+        (folder / "reviews" / "land-1").mkdir(parents=True)
+    if kind in ("accept", "precheck"):
+        (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
+        (folder / "decision.md").write_text("DECISION: READY\n\nIt holds.\n", encoding="utf-8")
+    _stage(folder, "test" if kind == "accept" else "build")
+
+    def sdlc(args, cwd, *, pinned=False, cpus=None):
+        if args[0] == "preflight":
+            return 0, {"checks": {"checks": [{"name": "It holds", "command": "true"}]}}, ""
+        told.append(str(cpus))
+        return 0, dict(PASSED), ""
+
+    monkeypatch.setattr(factory, "_sdlc", sdlc)
+    monkeypatch.setattr(factory, "_claude", _claude_told(told))
+    return root, told, seen
+
+
+def _claude_told(told: list):
+    """A stand-in for `_claude()` that notes the share the real one would give its session."""
+
+    def session(argv, cwd):
+        slots = factory.load_config(cwd)[0]["machine"]["slots"]
+        told.append(str(factory.machine_share(factory.AGENT_HOLD["weight"] or 1, slots)))
+        return 0, [BUILT], None, None
+
+    return session
+
+
+STEPS = {
+    "gate": lambda root: factory.cmd_gate(root, "008"),
+    "land": lambda root: factory.cmd_gate(root, "008", True),
+    "land-build": lambda root: factory.cmd_gate(root, "008", True, build=True),
+    "check": lambda root: factory.cmd_check(root, "008"),
+    "accept": lambda root: factory.cmd_accept(root, "008"),
+    "precheck": lambda root: factory.landing.cmd_precheck(root, "008"),
+    "agent": lambda root: factory.cmd_agent(root, "008", "build", None, None),
+}
+
+
+def _ran(told: list, seen: Path) -> list[str]:
+    """Every share a step was told: from the stand-ins, or from its command's file."""
+    return told + (seen.read_text(encoding="utf-8").split() if seen.is_file() else [])
+
+
+@pytest.mark.parametrize("kind", list(STEPS))
+def test_each_kind_of_step_waits_for_its_weight(tmp_path, capfd, monkeypatch, kind) -> None:
+    """R4, R8: with the pool full, no step starts its command, session or checks; past the wait
+    it runs nothing and fails or refuses, as its kind does; once the pool is free it runs."""
+    root, told, seen = _step_change(tmp_path, monkeypatch, kind)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
+    with ExitStack() as stack:
+        _hold_all(stack, root, 6)
+        assert STEPS[kind](root) == 1
+        assert _ran(told, seen) == [], "it started on a full pool"
+    capfd.readouterr()
+    STEPS[kind](root)
+    assert _ran(told, seen), capfd.readouterr()
+
+
+# A pool of 6 on 18 cores: a gate and an accept weigh 4 of it (12 cores), an agent 1 (3 cores).
+SHARES = {"gate": "12", "land": "12", "land-build": "12", "check": "12", "accept": "12",
+          "precheck": "12", "agent": "3"}  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", list(STEPS))
+def test_each_step_is_told_its_share(tmp_path, capfd, monkeypatch, kind) -> None:
+    """R11: each step's `SDLC_CPUS` is the usable cores times its weight over the pool, over any
+    value already set."""
+    root, told, seen = _step_change(tmp_path, monkeypatch, kind)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 18)
+    monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    STEPS[kind](root)
+    assert _ran(told, seen) == [SHARES[kind]], capfd.readouterr()
+
+
+def test_the_agents_session_is_told_its_share(tmp_path, monkeypatch) -> None:
+    """R11: the real `_claude()` sets `SDLC_CPUS` from the weight its hold took: 3 for an agent
+    and 6 for a UI reviewer, on 18 cores in a pool of 6."""
+    root = _agent_change(tmp_path, monkeypatch, 6)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 18)
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    seen, real = [], factory.subprocess.run
+
+    def run(argv, *a, **k):
+        if argv[0] != "claude":
+            return real(argv, *a, **k)
+        seen.append(k["env"]["SDLC_CPUS"])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    for kind in ("agent", "ui-agent"):
+        with factory.agent_hold(root, factory.load_config(root)[0]["machine"], NAME, kind):
+            factory._claude(["claude"], root)
+    assert seen == ["3", "6"]
+
+
+def test_an_accept_past_the_wait_records_nothing(tmp_path, capfd, monkeypatch) -> None:
+    """R8: `accept` and `precheck` past the wait refuse, with no attempt, landing step or ready
+    wait recorded."""
+    for kind in ("accept", "precheck"):
+        root, told, seen = _step_change(tmp_path / kind, monkeypatch, kind)
+        folder = root / ".sdlc" / "work" / NAME
+        monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+        before = _files(folder)
+        with ExitStack() as stack:
+            _hold_all(stack, root, 6)
+            capfd.readouterr()
+            assert STEPS[kind](root) == 1
+        out = json.loads(capfd.readouterr().out)
+        assert "nothing was recorded" in out["refusals"][0], out
+        assert _files(folder) == before and not told
+
+
+def test_a_prechecks_wait_is_not_in_its_ready_wait(tmp_path, capfd, monkeypatch) -> None:
+    """R9: the ready wait `precheck` records starts once its hold is taken."""
+    root, _, _ = _step_change(tmp_path, monkeypatch, "precheck")
+    folder = root / ".sdlc" / "work" / NAME
+    taken = []
+    real = factory.machine_slots
+
+    @contextmanager
+    def slots(*a, **k):
+        with real(*a, **k) as got:
+            taken.append(factory._utc_now())
+            yield got
+
+    monkeypatch.setattr(factory, "machine_slots", slots)
+    monkeypatch.setattr(factory, "_utc_now", _ticking(factory._utc_now))
+    assert factory.landing.cmd_precheck(root, "008") == 0, capfd.readouterr()
+    [row] = [json.loads(line) for line in (folder / factory.READY_WAITS).read_text().splitlines()]
+    assert row["since"] >= taken[0], (row, taken)
+
+
+# ---------------------------------------------------------------- R12: the agents' words
+
+AGENTS = ROOT / "plugins" / "factory" / "agents"
+SHARE_WORDS = "`SDLC_CPUS`"
+CHECK_WORDS = "the `check` command your prompt names"
+
+
+def _runs_commands(path: Path) -> bool:
+    """Whether an agent's frontmatter gives it `Bash`."""
+    front = path.read_text(encoding="utf-8").split("---", 2)[1]
+    tools = next((ln for ln in front.splitlines() if ln.startswith("tools:")), "")
+    return "Bash" in [t.strip() for t in tools[len("tools:") :].split(",")]
+
+
+@pytest.mark.portable
+def test_agents_that_run_commands_are_asked_to_keep_their_share() -> None:
+    """R12: every agent with `Bash` is asked in plain words to keep what it runs within
+    `SDLC_CPUS` and to run the whole check only through its prompt's `check` command; none is
+    handed a test runner's flag for it."""
+    runners = [p for p in sorted(AGENTS.glob("*.md")) if _runs_commands(p)]
+    assert {p.stem for p in runners} >= {"builder", "resolver", "reviewer-behaviour"}, runners
+    for path in runners:
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert SHARE_WORDS in text and CHECK_WORDS in text, path.name
+    for path in AGENTS.glob("*.md"):
+        assert '-n "${SDLC_CPUS' not in path.read_text(encoding="utf-8"), path.name

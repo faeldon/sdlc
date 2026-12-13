@@ -966,12 +966,14 @@ def test_the_known_misses_are_bounded() -> None:
 @pytest.mark.parametrize(
     ("name", "cap"),
     [("evidence_problems", 21), ("queue_order", 13), ("cmd_ready", 24), ("render_issue", 8),
-     ("folder_ignores", 61), ("_resolve_trunk", 38)],
+     ("folder_ignores", 61), ("_resolve_trunk", 39)],
 )  # fmt: skip
 def test_the_selection_on_this_repo_is_bounded(name, cap) -> None:
     """R5, its caps D1's: one changed definition in a shared script picks at most its measured
     count on this checkout, `ALWAYS` included (the intent's before: 42, 57, 24, 29, 63, 68). This
-    file names each one as this test's own data, so it picks itself, and isn't counted."""
+    file names each one as this test's own data, so it picks itself, and isn't counted.
+    `_resolve_trunk`'s rose by one with 355's `tests/test_machine.py`, which calls the factory's
+    `cmd_gate` and `cmd_accept`, names `sdlc.py` defines too."""
     picked = set(rounds.select_names(ROOT, {name})) - {"tests/test_round_tests.py"}
     assert len(picked) <= cap, sorted(picked)
 

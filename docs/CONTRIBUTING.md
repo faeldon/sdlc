@@ -87,8 +87,8 @@ It's offline: GitHub is driven through a fake `gh` on `PATH` (`tests/conftest.py
 `uv run --script`, which is the test that the plugin works in a repo that isn't the one it came
 from. A run that collects no tests is a failure. The tests run in parallel (`pytest-xdist`), so
 none may depend on running alone or in order. `check.sh` runs as many workers as `SDLC_CPUS` when
-a gate gives it one (the factory's gate, `factory.py check`, `sdlc.py gate`: the machine's cores
-divided by `gate_jobs`), else one per core. No test reads this machine's memory pressure:
+a gate gives it one (the factory's gate, `factory.py check`, `sdlc.py gate`: a gate's share of
+the machine's pool, `[machine] slots`), else one per core. No test reads this machine's memory pressure:
 `conftest.py` stands in a reading of none for every copy of the scripts a test module loaded,
 and sets `SDLC_NO_MEMORY_READING=1`, which turns the reading off in any gate a test starts as a
 child process, unless the test is marked `real_memory`. That variable is the suite's own switch,

@@ -862,7 +862,7 @@ def test_two_gates_with_a_limit_of_one_run_one_after_the_other(tmp_path, jobs) -
     py = Path(sys.executable).as_posix()
     run = f'"{py}" "{stamp.as_posix()}" {{}} "{log.as_posix()}"'
     _gate_config(root, f"{run.format('start')} && sleep 1 && {run.format('end')}")
-    _on_main(root, f"gate_jobs = {jobs}\n")
+    _on_main(root, f"gate_jobs = {jobs}\n[machine]\nslots = {jobs}\n")
     _build_report(root, 1)
     other = _second_change(root, tmp_path)
     gates = [
@@ -897,7 +897,8 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-with factory.gate_slot(Path(sys.argv[2]), 1, "008-reopen-drafts") as (slot, waited):
+one = factory.machine_of(1, 1)
+with factory.machine_slots(Path(sys.argv[2]), one, "008-reopen-drafts") as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(60)
 """
@@ -929,7 +930,7 @@ def test_a_killed_gate_frees_its_slot(tmp_path) -> None:
     import time
 
     start = time.monotonic()
-    with factory.gate_slot(root, 1, NAME) as (slot, waited):
+    with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, waited):
         assert slot == 0
     assert time.monotonic() - start < 2, "the slot outlived its gate"
     assert lock.is_file(), "the file stays; only the lock goes"
@@ -942,7 +943,8 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("sdlc_child", sys.argv[1])
 sdlc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdlc)
-with sdlc._hand_slot(Path(sys.argv[2]), 1, "009-other", 60) as (slot, waited):
+one = {"slots": 1, "gate_jobs": 1, "gate_weight": 1}
+with sdlc._hand_slot(Path(sys.argv[2]), one, "009-other", 60) as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(60)
 """
@@ -955,6 +957,7 @@ def test_a_factory_gate_waits_for_a_hand_gates_slot(tmp_path) -> None:
 
     root = _change(tmp_path)
     _gate_config(root, "true")
+    _on_main(root, "[machine]\nslots = 1\n")
     _build_report(root, 1)
     child = subprocess.Popen(
         [sys.executable, "-c", HOLD_HAND, str(ROOT / "scripts" / "sdlc.py"), str(root)],
@@ -1021,7 +1024,7 @@ def test_two_checks_with_one_slot_run_one_after_the_other(tmp_path) -> None:
     py = Path(sys.executable).as_posix()
     run = f'"{py}" "{stamp.as_posix()}" {{}} "{log.as_posix()}"'
     _gate_config(root, f"{run.format('start')} && sleep 1 && {run.format('end')}")
-    _on_main(root, "gate_jobs = 1\n")
+    _on_main(root, "gate_jobs = 1\n[machine]\nslots = 1\n")
     other = _second_change(root, tmp_path)
     checks = [
         subprocess.Popen([sys.executable, str(FACTORY_PY), "check", ident], cwd=tree,
@@ -1047,6 +1050,7 @@ def test_a_check_waits_for_a_gates_slot(tmp_path) -> None:
 
     root = _change(tmp_path)
     _gate_config(root, "echo checked")
+    _on_main(root, "[machine]\nslots = 1\n")
     child = subprocess.Popen(
         [sys.executable, "-c", HOLD, str(FACTORY_PY), str(root)],
         stdout=subprocess.PIPE, encoding="utf-8",
@@ -1089,7 +1093,7 @@ def test_a_killed_check_frees_its_slot(tmp_path) -> None:
         check.kill()
         check.wait()
         start = time.monotonic()
-        with factory.gate_slot(root, 1, NAME) as (slot, _):
+        with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, _):
             assert slot == 0
         assert time.monotonic() - start < 2, "the slot outlived its check"
     finally:
@@ -1191,13 +1195,15 @@ def _cores(monkeypatch, count: int | None) -> None:
 
 @pytest.mark.portable
 @pytest.mark.parametrize(
-    ("cores", "jobs", "share"), [(18, 2, 9), (18, 1, 18), (3, 4, 1), (None, 1, 1), (None, 3, 1)]
-)
-def test_the_share_divides_the_cores(monkeypatch, cores, jobs, share) -> None:
-    """237 R1: the usable cores divided by `jobs`, rounded down, never below 1; an unknown count
-    is 1."""
+    ("cores", "weight", "slots", "share"),
+    [(18, 9, 18, 9), (18, 1, 1, 18), (18, 4, 6, 12), (3, 1, 4, 1), (None, 1, 1, 1),
+     (None, 3, 4, 1)],
+)  # fmt: skip
+def test_the_share_divides_the_cores(monkeypatch, cores, weight, slots, share) -> None:
+    """237 R1, 355 R11: the usable cores times the step's weight over the pool, rounded down,
+    never below 1; an unknown count is 1."""
     _cores(monkeypatch, cores)
-    assert factory.cpu_share(jobs) == share
+    assert factory.machine_share(weight, slots) == share
 
 
 @pytest.mark.portable
@@ -1206,15 +1212,16 @@ def test_the_share_falls_back_to_the_affinity_then_the_count(monkeypatch) -> Non
     monkeypatch.delattr(os, "process_cpu_count", raising=False)
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 64)
-    assert factory.cpu_share(2) == 2
+    assert factory.usable_cores() == 4
     monkeypatch.delattr(os, "sched_getaffinity")
-    assert factory.cpu_share(2) == 32
+    assert factory.usable_cores() == 64
 
 
 @pytest.mark.parametrize("how", ["gate", "check", "gate --land --build"])
 def test_the_gate_gives_its_check_the_share(tmp_path, capfd, monkeypatch, how) -> None:
-    """237 R2: the check (or a landing's build) runs with `SDLC_CPUS` set to the share of the base
-    branch's `gate_jobs`, over any `SDLC_CPUS` already in the environment."""
+    """237 R2, 355 R11: the check (or a landing's build) runs with `SDLC_CPUS` set to a gate's
+    share of the base branch's pool, over any `SDLC_CPUS` already in the environment: a pool of
+    6 on 18 cores, a gate weighing 4 of it, is told 12."""
     root = _change(tmp_path)
     seen = tmp_path / "cpus"
     write = f'printf %s "$SDLC_CPUS" > "{seen.as_posix()}"'
@@ -1222,7 +1229,7 @@ def test_the_gate_gives_its_check_the_share(tmp_path, capfd, monkeypatch, how) -
         _gate_config(root, "true", extra=f"build = {json.dumps(write)}\n")
     else:
         _gate_config(root, write)
-    _on_main(root, "gate_jobs = 2\n")
+    _on_main(root, "[machine]\nslots = 6\n")
     _cores(monkeypatch, 18)
     monkeypatch.setenv("SDLC_CPUS", "77")
     folder = root / ".sdlc" / "work" / NAME
@@ -1235,17 +1242,17 @@ def test_the_gate_gives_its_check_the_share(tmp_path, capfd, monkeypatch, how) -
         (folder / "reviews" / "land-1").mkdir(parents=True)
         code = factory.cmd_gate(root, "008", True, build=True)
     assert code == 0, capfd.readouterr()
-    assert seen.read_text(encoding="utf-8") == "9"
+    assert seen.read_text(encoding="utf-8") == "12"
 
 
 def test_check_sees_no_marker(tmp_path, monkeypatch) -> None:
     """293 R10: the check runs with no loop's marker, even one set in this process's environment,
-    and with the share of `gate_jobs` in `SDLC_CPUS`."""
+    and with the share it is given in `SDLC_CPUS`."""
     monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, "held")
     monkeypatch.delenv("SDLC_CPUS", raising=False)
     _cores(monkeypatch, 18)
     name = factory.AUTOPILOT_RUN_ENV
-    done = factory._run_check(tmp_path, f'printf "%s %s" "${{{name}-unset}}" "$SDLC_CPUS"', True, 2)
+    done = factory._run_check(tmp_path, f'printf "%s %s" "${{{name}-unset}}" "$SDLC_CPUS"', True, 9)
     assert (done.returncode, done.stdout) == (0, "unset 9"), done
 
 

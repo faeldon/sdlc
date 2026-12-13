@@ -3019,8 +3019,14 @@ def test_a_train_state_with_one_top_level_fix_still_makes_it(tmp_path, capsys, m
 @pytest.mark.real_processes
 def test_train_run_starts_a_rounds_reviewers_together(tmp_path, capsys, monkeypatch) -> None:
     """147 R10: a resolved conflict's landing round needs every reviewer at the run's depth; the
-    loop starts their sessions together, so each starts before any ends."""
-    root, trees = _conflicting(tmp_path)
+    loop starts their sessions together, so each starts before any ends. Its pool fits them all
+    (355: a pool of 24 keeps 7 slots for agents), whatever this machine's cores."""
+    root = _repo(tmp_path, "true")
+    (root / ".sdlc" / "factory.toml").write_text("[machine]\nslots = 24\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "machine.slots = 24")
+    trees = [_ready(root, "first", {"README.md": "first's one\ntwo\nthree\n"}),
+             _ready(root, "second", {"README.md": "second's one\ntwo\nthree\n"})]  # fmt: skip
     second = trees[1].name
     resolved = {"README.md": "first's one, and second's\ntwo\nthree\n"}
     plan = {f"{second}:resolver": {"write": resolved}}
@@ -4448,12 +4454,12 @@ def test_a_hosts_check_empties_the_memo(tmp_path) -> None:
 @needs_uv
 def test_a_landing_gate_keeps_nothing_across_its_slot_wait(tmp_path, capsys, monkeypatch) -> None:
     """326 R4: a landing's gate asks git anew once its slot is taken: no answer its memo held as it
-    entered `gate_slot()` is still there when the host's check starts."""
+    entered `machine_slots()` is still there when the host's check starts."""
     root, _ = _three(tmp_path, check="true")
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "gate")
     tree, num = Path(readings[-1]["worktree"]), readings[-1]["change"].split("-")[0]
-    real_slot, real_check = factory.gate_slot, factory._run_check
+    real_slot, real_check = factory.machine_slots, factory._run_check
     entered: list[dict] = []
 
     @contextlib.contextmanager
@@ -4468,7 +4474,7 @@ def test_a_landing_gate_keeps_nothing_across_its_slot_wait(tmp_path, capsys, mon
         assert not stale, f"kept across the slot wait: {stale}"
         return real_check(*args, **kwargs)
 
-    monkeypatch.setattr(factory, "gate_slot", slot)
+    monkeypatch.setattr(factory, "machine_slots", slot)
     monkeypatch.setattr(factory, "_run_check", check)
     code, out = _run(capsys, factory.cmd_gate, tree, num, True)
     assert (code, out.get("verdict")) == (0, "PASS"), out

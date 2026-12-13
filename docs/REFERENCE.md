@@ -296,18 +296,25 @@ finds first, or `none on PATH`: an interpreter that isn't the host's shows there
 
 ### The machine's share: `SDLC_CPUS`
 
+With `sdlc-factory`, one budget covers the machine: the base branch's `[machine] slots` in
+`.sdlc/factory.toml`, a pool of slots that every heavy step the factory starts takes a weight from
+before it starts, waiting its turn when the pool is full (`plugins/factory/README.md`, *One
+machine budget*). Unset, the pool is the usable cores. A gate and an acceptance run weigh three
+quarters of the pool (divided by `gate_jobs` when the base branch still sets it, a key now
+deprecated), an agent session one slot, a UI reviewer two.
+
 The host's check and build as the factory runs them (the gate's `[commands] check`, or
-`round_check` in a build round, `factory.py check`, a landing's `[commands] build`), every agent
-session it starts, and the hand gate's check
-(`sdlc.py gate`) run with `SDLC_CPUS` set to their share of the machine: the usable cores divided
-by the base branch's `gate_jobs` (`.sdlc/factory.toml`, 1 by default), rounded down and never
-below 1. With
-`gate_jobs = 2` on 18 cores it is 9; with `gate_jobs = 1`, and for a hand gate without the
-factory, it is every core. The script sets it over any value already in the environment, and
-nothing else the plugin runs is given it: not the factory's other host commands (`open-seed`'s
-`[commands] worktree_setup`, and `shots`' `[ui] serve` and `[ui] shoot`, which see `SDLC_CPUS` only
-as the factory's own environment has it), and not ship's commands, `accept` or the
-retrospective's.
+`round_check` in a build round, `factory.py check`, a landing's `[commands] build`), the
+acceptance checks `factory.py precheck` and `accept` run, every agent session it starts, and the
+hand gate's check (`sdlc.py gate`) run with `SDLC_CPUS` set to their share of the machine: the
+usable cores times the step's weight over the pool, rounded down and never below 1. With the
+default pool of 18 on 18 cores a gate is told 13 and an agent session 1; for a hand gate without
+the factory it is every core. This changed with the machine budget: under `gate_jobs = 1` a gate
+and every agent session were told every core. The script sets it over any value already in the
+environment, and nothing else the plugin runs is given it: not the factory's other host commands
+(`open-seed`'s `[commands] worktree_setup`, and `shots`' `[ui] serve` and `[ui] shoot`, which see
+`SDLC_CPUS` only as the factory's own environment has it), and not ship's commands, a hand
+`sdlc.py accept`, or the retrospective's.
 
 A check may ignore it and behave exactly as before. One that starts a worker per core can take
 its share instead, falling back to every core when run by hand:
@@ -318,13 +325,13 @@ make -j"${SDLC_CPUS:-$(nproc)}"
 cargo build --jobs "${SDLC_CPUS:-0}"      # or a tool's own --jobs, -j or -n
 ```
 
-So `gate_jobs` gates at once fill the machine once, not `gate_jobs` times. Before a factory gate
-takes a free slot it also reads the machine's memory pressure (macOS's kernel pressure level of
+So the steps holding the pool fill the machine once, not once each. Before a factory step takes
+its free slots it also reads the machine's memory pressure (macOS's kernel pressure level of
 warn or worse, Linux's PSI `some avg10` of 10 or more, else `MemAvailable` under a tenth of
 `MemTotal`, Windows' memory load of 90% or more): while the machine reports pressure it lets the
-slot go, prints `NNN-slug: waiting for memory (the machine reports memory pressure)` once, and
-reads again every 5 seconds. A gate behind the head of the gate queue that finds a slot free
-reads it too, and waits on memory rather than on a slot. The slot wait and the memory wait share one clock, at most
+slots go, prints `NNN-slug: waiting for memory (the machine reports memory pressure)` once, and
+reads again every 5 seconds. A step behind the head of the gate queue that finds a slot of its own
+free reads it too, and waits on memory rather than on a slot. The slot wait and the memory wait share one clock, at most
 `SLOT_WAIT` (an hour): past it a build round's gate parks the change on `memory` (held by `other
 processes`), a landing's gate stops the train naming memory, and `factory.py check` exits 1 with
 `no memory came free in …`. A platform with no reading, or a reading that fails, never waits.
@@ -1011,22 +1018,22 @@ a shell command that can reach the git common dir. It is the person's step after
 pre-approved, since it runs a command: no skill runs it, and ship's own gate is unchanged. The board
 and `/sdlc:status` read the record (`· gate green` or `· gate red` on the change's line) only while
 it is current, and ship commits it with the change's folder. While `sdlc-factory` is enabled,
-the hand gate shares the factory's gate slots (`gate_jobs`, read from the base branch's
-`.sdlc/factory.toml`, 1 by default), so a hand gate and the factory's gates never run more checks
-at once than that. A hand gate that finds every slot taken prints `NNN-slug: waiting for a gate
-slot (1 of 1 in use), up to 30 minutes`, and its wait is not in its `Seconds:`; when no slot comes
-free in 30 minutes it refuses with `no gate slot came free in 30 minutes (…): nothing was judged,
-run it again`, exits 1, and leaves the record as it was. Like the factory's gate, it waits out
+the hand gate takes a gate's weight from the factory's pool of machine slots (`[machine] slots`
+and `gate_jobs`, read from the base branch's `.sdlc/factory.toml`, *The machine's share*), as the
+factory's own gate does. A hand gate that finds too few slots free prints `NNN-slug: waiting for 7
+gate slots (9 of 10 in use), up to 30 minutes`, and its wait is not in its `Seconds:`; when its
+weight doesn't come free in 30 minutes it refuses with `no 7 gate slots came free in 30 minutes
+(a pool of 10): nothing was judged, run it again`, exits 1, and leaves the record as it was. Like the factory's gate, it waits out
 memory pressure before it takes a free slot (*The machine's share*), printing `NNN-slug: waiting
 for memory (the machine reports memory pressure), up to 30 minutes` once, on the same 30-minute
 clock as its slot wait: still short of memory at its end, it refuses with `the machine stayed short
 of memory for 30 minutes: nothing was judged, run it again`, exits 1, and leaves the record as it
-was. Its check runs with `SDLC_CPUS`, its share of the machine. Without the factory it takes no
-slot and reads no memory. With it, the hand gate waits its turn in the factory's gate queue as a
+was. Its check runs with `SDLC_CPUS`, a gate's share of the machine. Without the factory it takes
+no slot, reads no memory and is told every core. With it, the hand gate waits its turn in the factory's gate queue as a
 `normal` gate, ranked by the open changes waiting on its change and by how long it has waited,
 behind any landing's gate. It prints its place after its waiting line (`NNN-slug: place 2 in line
-for a gate slot (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:status` lists the
-whole line under `Gate queue` while any gate waits (`plugins/factory/README.md`, *The gate queue*).
+for 7 gate slots (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:status` lists the
+whole line under `Gate queue`, each step's kind and weight with it, while any step waits (`plugins/factory/README.md`, *The gate queue*).
 
 A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: proof that only a
 deliberate revert could break, which the suite shouldn't carry forever. Each `## ` section is one

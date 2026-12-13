@@ -593,7 +593,11 @@ def test_a_hand_gate_is_no_factory_file(repo, capsys) -> None:
 # names and the byte they lock are pinned by behaviour as well as by the copies.
 
 SLOT_FILES = "sdlc-factory-gate-*.lock"
-# A child that holds slot 0 through `factory.gate_slot()`, says so, holds it `argv[3]` seconds,
+# A pool of one slot, or of two with two gates at once, each gate weighing one, as
+# `sdlc._machine_at()` gives it.
+HAND_ONE = {"slots": 1, "gate_jobs": 1, "gate_weight": 1}
+HAND_TWO = {"slots": 2, "gate_jobs": 2, "gate_weight": 1}
+# A child that holds slot 0 through `factory.machine_slots()`, says so, holds it `argv[3]` seconds,
 # stamps when it lets go into `argv[4]`, and exits.
 HOLD_FACTORY = """\
 import importlib.util, sys, time
@@ -601,7 +605,8 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-with factory.gate_slot(Path(sys.argv[2]), 1, "009-other") as (slot, waited):
+one = factory.machine_of(1, 1)
+with factory.machine_slots(Path(sys.argv[2]), one, "009-other") as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(float(sys.argv[3]))
     Path(sys.argv[4]).write_text(repr(time.time()), encoding="utf-8")
@@ -613,7 +618,8 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("sdlc_child", sys.argv[1])
 sdlc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdlc)
-with sdlc._hand_slot(Path(sys.argv[2]), 1, "008-reopen-drafts", 60) as (slot, waited):
+one = {"slots": 1, "gate_jobs": 1, "gate_weight": 1}
+with sdlc._hand_slot(Path(sys.argv[2]), one, "008-reopen-drafts", 60) as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(60)
 """
@@ -669,7 +675,7 @@ def test_a_hand_gate_waits_for_a_factory_gates_slot(repo, capsys, monkeypatch, t
     """R1, R3, R6: with one slot, held by a factory gate, the hand gate says it waits, runs only
     once the slot frees, and times the check alone; with two, it runs at once on the other."""
     _factory_on(monkeypatch)
-    _on_main(repo, f"gate_jobs = {jobs}\n")
+    _on_main(repo, f"gate_jobs = {jobs}\n[machine]\nslots = {jobs}\n")
     started, released = tmp_path / "started", tmp_path / "released"
     _stamp_check(repo, started)
     capsys.readouterr()
@@ -704,6 +710,44 @@ def test_the_slot_copies_are_the_factorys() -> None:
     assert sdlc.SLOT_WAIT == sdlc.GATE_TIMEOUT
 
 
+@pytest.mark.portable
+def test_the_machine_copies_are_the_factorys(monkeypatch) -> None:
+    """355 R14: the hand gate's reading of the machine has the factory's keys and default, and
+    the weight it takes is `factory_records`' copy of `step_weight()`, pinned to the factory's in
+    `tests/test_machine.py`."""
+    monkeypatch.setattr(factory, "usable_cores", lambda: 10)
+    assert set(sdlc._machine_at(ROOT, "no-such-branch")) == set(factory.machine_of(10))
+    assert factory.DEFAULTS["machine"] == {"slots": None}
+    for slots, jobs in ((1, 1), (10, 1), (10, 3)):
+        theirs = factory.machine_of(slots, jobs)["gate_weight"]
+        assert sdlc.factory_records.step_weight("gate", slots, jobs) == theirs
+
+
+def test_the_hand_gate_takes_a_gates_weight(repo, capsys, monkeypatch) -> None:
+    """355 R14: with the factory, the hand gate needs a gate's weight of the pool: in a pool of 4
+    (a gate weighing 3 on slots 0 to 2), with slots 1 and 2 held, it waits and gives up; with
+    only slot 3 held it runs, on slots 0 to 2."""
+    _factory_on(monkeypatch)
+    _on_main(repo, "[machine]\nslots = 4\n")
+    monkeypatch.setattr(sdlc, "SLOT_WAIT", 0.3)
+    common = _common(repo)
+    fds = [os.open(common / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT) for k in (1, 2, 3)]
+    try:
+        assert all(factory._try_lock(fd) for fd in fds)
+        code = sdlc.cmd_gate(repo, "008")
+        got = capsys.readouterr()
+        assert code == 1 and "no 3 gate slots came free" in got.out, got
+        assert "waiting for 3 gate slots" in got.err, got.err
+        for fd in fds[:2]:
+            factory._unlock(fd)
+        code = sdlc.cmd_gate(repo, "008")
+        out = json.loads(capsys.readouterr().out)
+        assert code == 0 and out["slot"] == 0 and out["waited"] == 0.0, out
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
 UI_TABLES = [
     None,
     "",
@@ -736,19 +780,26 @@ def test_the_ui_copies_are_the_factorys(repo, text) -> None:
         assert sdlc._ui_page_name(page) == factory._page_name(page), page
 
 
-def test_the_hand_gate_reads_gate_jobs_as_the_factory_does(repo) -> None:
-    """R3: from the base branch, never the checkout, a value the factory refuses giving 1."""
+def test_the_hand_gate_reads_the_machine_as_the_factory_does(repo, monkeypatch) -> None:
+    """R3, 355 R14: `[machine] slots` and `gate_jobs` from the base branch, never the checkout, a
+    value the factory refuses giving its default, and the same gate weight."""
+    monkeypatch.setattr(sdlc, "usable_cores", lambda: 12)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 12)
     seen = []
     for text in [None, "gate_jobs = 3\n", "gate_jobs = 0\n", "gate_jobs = -1\n",
                  'gate_jobs = "2"\n', "gate_jobs = true\n", "gate_jobs = 2.5\n",
-                 'mode = "auto"\n', "gate_jobs = [\n"]:  # fmt: skip
+                 'mode = "auto"\n', "gate_jobs = [\n", "[machine]\nslots = 4\n",
+                 "gate_jobs = 2\n[machine]\nslots = 20\n", "[machine]\nslots = 0\n",
+                 '[machine]\nslots = "4"\n', "[machine]\nslots = true\n", "machine = 3\n",
+                 "[machine]\nslots = 2.5\n"]:  # fmt: skip
         (repo / ".sdlc" / "factory.toml").unlink(missing_ok=True)
         _on_main(repo, text)
-        _write(repo / ".sdlc" / "factory.toml", "gate_jobs = 8\n")
-        ours = sdlc._gate_jobs_at(repo, "main")
-        assert ours == factory._gate_jobs(repo)[0], text
-        seen.append(ours)
-    assert seen == [1, 3, 1, 1, 1, 1, 1, 1, 1]
+        _write(repo / ".sdlc" / "factory.toml", "gate_jobs = 8\n[machine]\nslots = 99\n")
+        ours = sdlc._machine_at(repo, "main")
+        assert ours == factory.load_config(repo)[0]["machine"], text
+        seen.append((ours["slots"], ours["gate_jobs"], ours["gate_weight"]))
+    assert seen == [(12, 1, 9), (12, 3, 3), *[(12, 1, 9)] * 7, (4, 1, 3), (20, 2, 7),
+                    *[(12, 1, 9)] * 5]  # fmt: skip
 
 
 def test_the_park_deadline_is_read_as_the_factory_does(repo) -> None:
@@ -773,6 +824,7 @@ def test_a_hand_gate_gives_up_after_its_wait_and_records_nothing(
 ) -> None:
     """R4: no slot within `SLOT_WAIT`: a refusal naming the limit, exit 1, the record as it was."""
     _factory_on(monkeypatch)
+    _on_main(repo, "[machine]\nslots = 1\n")
     _gate(repo, capsys)
     before = (_folder(repo) / sdlc.factory_records.HAND_GATE).read_bytes()
     monkeypatch.setattr(sdlc, "SLOT_WAIT", 0.5)
@@ -785,7 +837,7 @@ def test_a_hand_gate_gives_up_after_its_wait_and_records_nothing(
         child.wait()
     assert code == 1
     assert json.loads(got.out)["refusals"] == [
-        "no gate slot came free in 0.5 seconds (1 of 1 in use): nothing was judged, run it again"
+        "no gate slot came free in 0.5 seconds (a pool of 1): nothing was judged, run it again"
     ]
     assert "up to 0.5 seconds" in got.err
     assert (_folder(repo) / sdlc.factory_records.HAND_GATE).read_bytes() == before
@@ -826,7 +878,7 @@ def test_a_killed_hand_gate_frees_its_slot(repo) -> None:
         child.kill()
         child.wait()
     start = time.monotonic()
-    with factory.gate_slot(repo, 1, NAME) as (slot, _):
+    with factory.machine_slots(repo, factory.machine_of(1, 1), NAME) as (slot, _):
         assert slot == 0
     assert time.monotonic() - start < 2, "the slot outlived its gate"
     assert lock.is_file()
@@ -841,6 +893,9 @@ def test_new_claims_a_number_while_a_hand_gate_waits(repo, tmp_path) -> None:
     home = tmp_path / "home"
     _write(home / ".claude" / "settings.json", '{"enabledPlugins": {"sdlc-factory@x": true}}\n')
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"} | {"HOME": str(home)}
+    _on_main(repo, "[machine]\nslots = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "on the branch")
     child = _hold(HOLD_FACTORY, str(FACTORY_PY), str(repo), "60", str(tmp_path / "released"))
     gate = subprocess.Popen(
         [sys.executable, str(SDLC_PY), "gate", "008"], cwd=repo, env=env,
@@ -1052,31 +1107,35 @@ def _cores(monkeypatch, count: int | None) -> None:
 
 @pytest.mark.parametrize("factory_on", [True, False], ids=["factory", "no-factory"])
 def test_the_hand_gate_gives_its_check_the_share(repo, capsys, monkeypatch, tmp_path, factory_on):
-    """237 R4: the hand gate's check runs with `SDLC_CPUS`: the share of the base branch's
-    `gate_jobs` while the factory is enabled, every usable core without it."""
+    """237 R4, 355 R14: the hand gate's check runs with `SDLC_CPUS`: a gate's share of the base
+    branch's pool while the factory is enabled (a pool of 6 on 18 cores, a gate weighing 4: 12),
+    every usable core without it."""
     if factory_on:
         _factory_on(monkeypatch)
-    _on_main(repo, "gate_jobs = 2\n")
+    _on_main(repo, "[machine]\nslots = 6\n")
     seen = tmp_path / "cpus"
     _base_check(repo, f'printf %s "$SDLC_CPUS" > "{seen.as_posix()}"')
     _cores(monkeypatch, 18)
     monkeypatch.setenv("SDLC_CPUS", "77")
     code, out = _gate(repo, capsys)
     assert code == 0, out
-    assert seen.read_text(encoding="utf-8") == ("9" if factory_on else "18")
+    assert seen.read_text(encoding="utf-8") == ("12" if factory_on else "18")
 
 
 @pytest.mark.portable
 def test_the_share_copies_are_the_factorys(monkeypatch) -> None:
-    """237 R5: the variable's name, and the share for the same cores and jobs."""
+    """237 R5, 355 R11: the variable's name, the usable cores, and the share for the same cores,
+    weight and pool."""
     assert sdlc.SDLC_CPUS == factory.SDLC_CPUS == "SDLC_CPUS"
     for cores in (None, 1, 3, 18, 64):
         _cores(monkeypatch, cores)
-        for jobs in (1, 2, 3, 4, 100):
-            assert sdlc.cpu_share(jobs) == factory.cpu_share(jobs), (cores, jobs)
+        assert sdlc.usable_cores() == factory.usable_cores(), cores
+        for weight, slots in ((1, 1), (1, 4), (3, 4), (7, 10), (48, 64), (2, 100)):
+            ours, theirs = sdlc.machine_share(weight, slots), factory.machine_share(weight, slots)
+            assert ours == theirs, (cores, weight, slots)
     monkeypatch.delattr(os, "process_cpu_count", raising=False)
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False)
-    assert sdlc.cpu_share(2) == factory.cpu_share(2) == 2
+    assert sdlc.usable_cores() == factory.usable_cores() == 4
 
 
 # ---------------------------------------------------------- memory pressure (237 R10, R11)
@@ -1188,7 +1247,7 @@ def test_check_sh_takes_the_share() -> None:
     assert any(row.strip() == line for row in text.splitlines()), text
 
 
-# A child waiting for one slot as `factory.gate_slot()` does at `argv[3]`'s level, or through
+# A child waiting for one slot as `factory.machine_slots()` does at `argv[3]`'s level, or through
 # `sdlc._hand_slot()` when `argv[3]` is `hand`, saying when it got it and holding it a moment.
 WAIT_TURN = """\
 import importlib.util, sys, time
@@ -1197,9 +1256,11 @@ spec = importlib.util.spec_from_file_location("child", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 if sys.argv[3] == "hand":
-    slot = mod._hand_slot(Path(sys.argv[2]), 1, "008-reopen-drafts", 60)
+    one = {"slots": 1, "gate_jobs": 1, "gate_weight": 1}
+    slot = mod._hand_slot(Path(sys.argv[2]), one, "008-reopen-drafts", 60)
 else:
-    slot = mod.gate_slot(Path(sys.argv[2]), 1, "009-landing", sys.argv[3])
+    one = mod.machine_of(1, 1)
+    slot = mod.machine_slots(Path(sys.argv[2]), one, "009-landing", "gate", sys.argv[3])
 with slot:
     print(f"got {sys.argv[3]} {time.time()!r}", flush=True)
     time.sleep(0.3)
@@ -1287,8 +1348,8 @@ def test_the_hand_gate_honours_the_urgent_file(repo) -> None:
     """309 R14, C2: a change the person marked urgent ranks `urgent` in the queue the hand gate,
     `status` and the board read, ahead of an older `normal` ticket with more dependents."""
     common = _common(repo)
-    older = sdlc._take_ticket(common, "009-older", 3)
-    mine = sdlc._take_ticket(common, NAME, 0)
+    older = sdlc._take_ticket(common, "009-older", 3, 1)
+    mine = sdlc._take_ticket(common, NAME, 0, 1)
     try:
         assert [q["change"] for q in sdlc.gate_queue(repo)] == ["009-older", NAME]
         (common / sdlc.factory_records.URGENT_FILE).write_text(
@@ -1320,7 +1381,7 @@ def test_the_hand_gate_takes_its_ticket_away_on_every_way_out(repo, tmp_path, mo
     _dead_ahead(repo)
     child = _hold(HOLD_FACTORY, str(FACTORY_PY), str(repo), "60", str(tmp_path / "released"))
     try:
-        with pytest.raises(sdlc.SlotTimeout), sdlc._hand_slot(repo, 1, NAME, 0.5):
+        with pytest.raises(sdlc.SlotTimeout), sdlc._hand_slot(repo, HAND_ONE, NAME, 0.5):
             pass
     finally:
         child.kill()
@@ -1329,7 +1390,7 @@ def test_the_hand_gate_takes_its_ticket_away_on_every_way_out(repo, tmp_path, mo
     _dead_ahead(repo)
     monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.1)
     monkeypatch.setattr(sdlc, "memory_pressure", lambda: True)
-    with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, 1, NAME, 0.5):
+    with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, HAND_ONE, NAME, 0.5):
         pass
     assert _ticket_count(repo) == 0, "a memory timeout, or the dead ticket, left a file"
 
@@ -1337,8 +1398,8 @@ def test_the_hand_gate_takes_its_ticket_away_on_every_way_out(repo, tmp_path, mo
 def test_the_hand_gates_grace_keeps_a_gate_ahead_that_has_just_gone_from_counting_as_a_wait(
     repo, capsys, monkeypatch
 ) -> None:
-    """317, for 309 R12: `_hand_slot()` as `gate_slot()`: two slots, one held, a live ticket ahead
-    dropped just after the hand gate's own appears. Within `SLOT_GRACE` it takes the free slot
+    """317, for 309 R12: `_hand_slot()` as `machine_slots()`: two slots, one held, a live ticket
+    ahead dropped just after the hand gate's own appears. Within `SLOT_GRACE` it takes the free slot
     with no wait and says nothing; with no grace it would say it waits."""
     monkeypatch.setattr(sdlc, "SLOT_GRACE", 5.0)
     where = _common(repo)
@@ -1353,7 +1414,7 @@ def test_the_hand_gates_grace_keeps_a_gate_ahead_that_has_just_gone_from_countin
     try:
         assert sdlc._try_lock(taken)
         thread.start()
-        with sdlc._hand_slot(repo, 2, NAME, 60) as (slot, waited):
+        with sdlc._hand_slot(repo, HAND_TWO, NAME, 60) as (slot, waited):
             assert (slot, waited) == (1, 0.0)
     finally:
         thread.join(timeout=30)
@@ -1362,9 +1423,28 @@ def test_the_hand_gates_grace_keeps_a_gate_ahead_that_has_just_gone_from_countin
     assert _ticket_count(repo) == 0
 
 
+def test_a_hand_gate_with_no_turn_free_never_reads_memory(repo, capsys, monkeypatch) -> None:
+    """355 R10: `_hand_slot()` as `machine_slots()`: with the only gate turn held and the rest of
+    the pool free, it waits on the slot and gives up on it, never reading memory."""
+    monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.05)
+    reads = []
+    monkeypatch.setattr(sdlc, "memory_pressure", lambda: reads.append(1) or True)
+    machine = {"slots": 10, "gate_jobs": 1, "gate_weight": 7}
+    taken = os.open(_common(repo) / sdlc.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        assert sdlc._try_lock(taken)
+        with pytest.raises(sdlc.SlotTimeout) as raised, sdlc._hand_slot(repo, machine, NAME, 0.5):
+            pass
+    finally:
+        os.close(taken)
+    assert not isinstance(raised.value, sdlc.MemoryTimeout) and not reads
+    assert "memory" not in capsys.readouterr().err
+    assert _ticket_count(repo) == 0
+
+
 def test_a_hand_gate_behind_the_head_waits_on_memory(repo, capsys, monkeypatch) -> None:
-    """317: `_hand_slot()` as `gate_slot()`: under pressure, behind the head with a slot free, it
-    says, and gives up on, memory (`MemoryTimeout`), never a busy slot; with every slot held it
+    """317: `_hand_slot()` as `machine_slots()`: under pressure, behind the head with a slot free,
+    it says, and gives up on, memory (`MemoryTimeout`), never a busy slot; with every slot held it
     still waits on the slot."""
     monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.05)
     monkeypatch.setattr(sdlc, "memory_pressure", lambda: True)
@@ -1372,14 +1452,17 @@ def test_a_hand_gate_behind_the_head_waits_on_memory(repo, capsys, monkeypatch) 
     slot_line = f"{NAME}: waiting for a gate slot (1 of 1 in use), up to 0.5 seconds"
     token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
     try:
-        with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, 1, NAME, 0.5):
+        with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, HAND_ONE, NAME, 0.5):
             pass
         err = capsys.readouterr().err.splitlines()
         assert err == [HAND_MEMORY_LINE + "0.5 seconds"], err
         taken = os.open(where / sdlc.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
         try:
             assert sdlc._try_lock(taken)
-            with pytest.raises(sdlc.SlotTimeout) as raised, sdlc._hand_slot(repo, 1, NAME, 0.5):
+            with (
+                pytest.raises(sdlc.SlotTimeout) as raised,
+                sdlc._hand_slot(repo, HAND_ONE, NAME, 0.5),
+            ):
                 pass
         finally:
             os.close(taken)

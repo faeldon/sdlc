@@ -42,6 +42,14 @@ def _load(name: str, path: Path):
 
 records = _load("factory_records_queue", RECORDS_PY)
 
+
+@pytest.fixture(autouse=True)
+def _one_slot(monkeypatch) -> None:
+    """A pool of one slot unless a test sets `[machine] slots` (355): every gate here weighs 1, as
+    under `gate_jobs = 1` before the machine's budget, whatever this machine's cores."""
+    monkeypatch.setattr(factory, "usable_cores", lambda: 1)
+
+
 NOW = 1_000_000.0
 
 
@@ -142,7 +150,8 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-with factory.gate_slot(Path(sys.argv[2]), 1, "001-holder") as (slot, waited):
+one = factory.machine_of(1, 1)
+with factory.machine_slots(Path(sys.argv[2]), one, "001-holder") as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(float(sys.argv[3]))
     Path(sys.argv[4]).write_text(repr(time.time()), encoding="utf-8")
@@ -156,7 +165,8 @@ spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
 factory.gate_dependents = lambda root, change: int(sys.argv[5])
-with factory.gate_slot(Path(sys.argv[2]), 1, sys.argv[3], sys.argv[4]) as (slot, waited):
+one = factory.machine_of(1, 1)
+with factory.machine_slots(Path(sys.argv[2]), one, sys.argv[3], "gate", sys.argv[4]) as (slot, _):
     print(f"got {sys.argv[3]} {time.time()!r}", flush=True)
     time.sleep(float(sys.argv[6]))
 """
@@ -245,7 +255,10 @@ def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch)
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.5)
     holder = _holder(root, tmp_path)
     try:
-        with pytest.raises(factory.SlotWaitExpired), factory.gate_slot(root, 1, NAME):
+        with (
+            pytest.raises(factory.SlotWaitExpired),
+            factory.machine_slots(root, factory.machine_of(1, 1), NAME),
+        ):
             pass
     finally:
         _kill(holder)
@@ -253,7 +266,10 @@ def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch)
 
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.1)
     monkeypatch.setattr(factory, "memory_pressure", lambda: True)
-    with pytest.raises(factory.MemoryWaitExpired), factory.gate_slot(root, 1, NAME):
+    with (
+        pytest.raises(factory.MemoryWaitExpired),
+        factory.machine_slots(root, factory.machine_of(1, 1), NAME),
+    ):
         pass
     assert _tickets(root) == [], "a memory wait that expired left its ticket"
 
@@ -261,7 +277,7 @@ def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch)
         raise RuntimeError("boom")
 
     monkeypatch.setattr(factory, "_short_of_memory", boom)
-    with pytest.raises(RuntimeError), factory.gate_slot(root, 1, NAME):
+    with pytest.raises(RuntimeError), factory.machine_slots(root, factory.machine_of(1, 1), NAME):
         pass
     assert _tickets(root) == [], "an exception left its ticket"
 
@@ -311,11 +327,11 @@ def test_each_gate_asks_its_level(tmp_path, monkeypatch, how, level) -> None:
     _build_report(root, 1)
     asked = []
 
-    def slot(root, jobs, change, level="normal"):
-        asked.append(level)
+    def slot(root, machine, change, kind="gate", level="normal", held=0):
+        asked.append((kind, level))
         raise _Asked
 
-    monkeypatch.setattr(factory, "gate_slot", slot)
+    monkeypatch.setattr(factory, "machine_slots", slot)
     if how.startswith("land"):
         monkeypatch.setattr(factory, "land_round", lambda folder: 1)
         monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
@@ -325,7 +341,7 @@ def test_each_gate_asks_its_level(tmp_path, monkeypatch, how, level) -> None:
             factory.cmd_check(root, "008")
         else:
             factory.cmd_gate(root, "008", how.startswith("land"), build=how == "land-build")
-    assert asked == [level]
+    assert asked == [("gate", level)]
 
 
 def _worktree(root: Path, name: str, front: str, held: str | None = None) -> None:
@@ -380,7 +396,7 @@ def test_a_dead_ticket_is_ignored_and_cleared(tmp_path) -> None:
     dead = common / factory.TICKET_NAME.format("1-deadbeef")
     dead.write_text(json.dumps(ticket), encoding="utf-8")
     (common / factory.TICKET_LOCK.format("1-deadbeef")).write_text("", encoding="utf-8")
-    with factory.gate_slot(root, 1, NAME) as (slot, waited):
+    with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, waited):
         assert (slot, waited) == (0, 0.0)
     assert _tickets(root) == [], "the dead ticket was left"
 
@@ -390,7 +406,10 @@ def test_nothing_preempts_a_running_gate(tmp_path) -> None:
     gate lets it go on its own; the holder ends as it would."""
     root = _repo(tmp_path)
     holder = _holder(root, tmp_path, seconds=1.5)
-    with factory.gate_slot(root, 1, NAME, "land") as (slot, waited):
+    with factory.machine_slots(root, factory.machine_of(1, 1), NAME, "gate", "land") as (
+        slot,
+        waited,
+    ):
         got = time.time()
     holder.wait(timeout=30)
     assert holder.returncode == 0, "the running gate was stopped"
@@ -408,7 +427,7 @@ def test_memory_pressure_holds_the_head_of_the_queue(tmp_path, monkeypatch) -> N
 
     def head() -> None:
         try:
-            with factory.gate_slot(root, 1, NAME, "land"):
+            with factory.machine_slots(root, factory.machine_of(1, 1), NAME, "gate", "land"):
                 pass
         except factory.MemoryWaitExpired:
             raised.append(time.time())
@@ -427,12 +446,12 @@ def test_an_uncontested_gate_starts_as_before(tmp_path, capsys) -> None:
     """R12: alone with a free slot, or with a slot to spare for every ticket ahead, a gate takes a
     slot with no wait and says nothing."""
     root = _repo(tmp_path)
-    with factory.gate_slot(root, 1, NAME) as (slot, waited):
+    with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, waited):
         assert (slot, waited) == (0, 0.0)
     where = _common(root)
     token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
     try:
-        with factory.gate_slot(root, 2, NAME) as (slot, waited):
+        with factory.machine_slots(root, factory.machine_of(2, 2), NAME) as (slot, waited):
             assert slot in (0, 1) and waited == 0.0
     finally:
         factory._drop_ticket(where, token, fd)
@@ -461,7 +480,7 @@ def test_the_grace_keeps_a_gate_ahead_that_has_just_gone_from_counting_as_a_wait
     try:
         assert factory._try_lock(taken)
         thread.start()
-        with factory.gate_slot(root, 2, NAME) as (slot, waited):
+        with factory.machine_slots(root, factory.machine_of(2, 2), NAME) as (slot, waited):
             assert (slot, waited) == (1, 0.0)
     finally:
         thread.join(timeout=30)
@@ -485,14 +504,20 @@ def test_a_gate_behind_the_head_waits_on_memory(tmp_path, capsys, monkeypatch) -
     where = _common(root)
     token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
     try:
-        with pytest.raises(factory.MemoryWaitExpired), factory.gate_slot(root, 1, NAME):
+        with (
+            pytest.raises(factory.MemoryWaitExpired),
+            factory.machine_slots(root, factory.machine_of(1, 1), NAME),
+        ):
             pass
         err = capsys.readouterr().err.splitlines()
         assert err == [MEMORY_LINE], err
         taken = os.open(where / factory.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
         try:
             assert factory._try_lock(taken)
-            with pytest.raises(factory.SlotWaitExpired) as raised, factory.gate_slot(root, 1, NAME):
+            with (
+                pytest.raises(factory.SlotWaitExpired) as raised,
+                factory.machine_slots(root, factory.machine_of(1, 1), NAME),
+            ):
                 pass
         finally:
             os.close(taken)
@@ -519,7 +544,7 @@ def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
     taken = []
 
     def wait() -> None:
-        with factory.gate_slot(root, 1, NAME) as got:
+        with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as got:
             taken.append(got)
 
     thread = threading.Thread(target=wait)
@@ -637,16 +662,16 @@ def _status(root: Path, capsys, monkeypatch) -> list[str]:
     return capsys.readouterr().out.splitlines()
 
 
-def test_status_shows_the_gate_queue(tmp_path, capsys, monkeypatch) -> None:
-    """R15, R9: `status` lists each live ticket in order, with its effective level, dependents
-    and wait; no section with none; a dead ticket is left out and left in place, and no file is
-    made or removed."""
+def test_status_shows_each_kind_waiting(tmp_path, capsys, monkeypatch) -> None:
+    """R15, R9, 355 R15: `status` lists each live ticket in order, with its kind and weight,
+    effective level, dependents and wait; no section with none; a dead ticket is left out and
+    left in place, and no file is made or removed."""
     root = _change(tmp_path)
     assert not any("Gate queue" in line for line in _status(root, capsys, monkeypatch))
     where = _common(root)
     dead = _dead_ticket(root)
-    tickets = [factory._take_ticket(where, "010-build", "normal", 0),
-               factory._take_ticket(where, NAME, "land", 2)]  # fmt: skip
+    tickets = [factory._take_ticket(where, "010-build", "normal", 0, "agent", 1),
+               factory._take_ticket(where, NAME, "land", 2, "gate", 7)]  # fmt: skip
     try:
         before = sorted(p.name for p in where.glob("sdlc-factory-gate-*"))
         assert [(q["change"], q["level"], q["dependents"]) for q in sdlc.gate_queue(root)] == [
@@ -655,11 +680,14 @@ def test_status_shows_the_gate_queue(tmp_path, capsys, monkeypatch) -> None:
         ]
         lines = _status(root, capsys, monkeypatch)
         at = lines.index("■ Gate queue: 2")
-        assert lines[at + 1].split()[:3] == ["1.", NAME, "land"], lines[at + 1]
+        assert lines[at + 1].split()[:5] == ["1.", NAME, "gate", "(7)", "land"], lines[at + 1]
         assert "2 open changes wait on it" in lines[at + 1] and re.search(
             r"waited \d+s", lines[at + 1]
         )
-        assert lines[at + 2].split()[:3] == ["2.", "010-build", "normal"], lines[at + 2]
+        assert lines[at + 2].split()[:5] == ["2.", "010-build", "agent", "(1)", "normal"]
+        assert [(q["kind"], q["weight"]) for q in sdlc.gate_queue(root)] == [
+            ("gate", 7), ("agent", 1)
+        ]  # fmt: skip
         assert sorted(p.name for p in where.glob("sdlc-factory-gate-*")) == before
         assert all(p.exists() for p in dead), "status removed a dead ticket"
     finally:

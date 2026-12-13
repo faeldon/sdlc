@@ -1793,35 +1793,99 @@ TERM_MARK = "<term>"
 #
 # A waiting gate's ticket and the person's urgent marks, in the git common dir beside the slot
 # locks, under `factory.py`'s names; `read_ticket()`, `read_urgent()` and `queue_order()` are
-# copies of its own, pinned by `tests/test_gate_queue.py`. `sdlc.py` tries the ticket locks itself
-# (`gate_queue()`, `_hand_slot()`), so this module still opens no lock and runs no process.
+# copies of its own, pinned by `tests/test_gate_queue.py`, and `step_weight()`, `slot_range()` and
+# `take_plan()`, which slots a step takes from the machine's pool (355), by
+# `tests/test_machine.py`. `sdlc.py` tries the ticket locks itself (`gate_queue()`,
+# `_hand_slot()`), so this module still opens no lock and runs no process.
 TICKET_NAME = "sdlc-factory-gate-ticket-{}.json"
 TICKET_LOCK = "sdlc-factory-gate-ticket-{}.lock"
 TICKET_GLOB = "sdlc-factory-gate-ticket-*.json"
 URGENT_FILE = "sdlc-factory-gate-urgent.json"
 URGENT_AFTER = 30 * 60
 QUEUE_LEVELS = ("land", "urgent", "normal")
+TICKET_KINDS = ("gate", "accept", "agent")
+GATE_SHARE = (3, 4)
+STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
 
 
 def read_ticket(text: str) -> dict | None:
-    """`factory.py`'s `read_ticket()`: a ticket's fields, or None for one that won't read."""
+    """`factory.py`'s `read_ticket()`: a ticket's fields, or None for one that won't read; one
+    without `kind` and `weight` is one gate slot."""
     try:
         data = json.loads(text)
     except ValueError:
         return None
     if not isinstance(data, dict):
         return None
-    whole = [data.get(k) for k in ("dependents", "pid")]
+    data = {"kind": "gate", "weight": 1, **data}
+    whole = [data.get(k) for k in ("dependents", "pid", "weight")]
     if (
         not isinstance(data.get("change"), str)
         or data.get("level") not in ("land", "normal")
         or any(isinstance(v, bool) or not isinstance(v, int) for v in whole)
         or data["dependents"] < 0
+        or data["weight"] < 1
+        or data["kind"] not in TICKET_KINDS
         or isinstance(data.get("since"), bool)
         or not isinstance(data.get("since"), int | float)
     ):
         return None
-    return {k: data[k] for k in ("change", "level", "dependents", "pid", "since")}
+    return {k: data[k] for k in ("change", "level", "dependents", "pid", "since", "kind", "weight")}
+
+
+def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
+    """`factory.py`'s `step_weight()`: the slots a step of `kind` takes from a pool of `slots`."""
+    if kind in ("gate", "accept"):
+        weight = max(1, (slots * GATE_SHARE[0] // GATE_SHARE[1]) // max(1, gate_jobs))
+    elif kind == "agent":
+        weight = 1
+    elif kind == "ui-agent":
+        weight = 2
+    else:
+        raise ValueError(f"no weight for a step of kind {kind!r}: one of {', '.join(STEP_KINDS)}")
+    return max(1, min(weight, slots))
+
+
+def gate_turns(slots: int, gate_jobs: int) -> range:
+    """`factory.py`'s `gate_turns()`: the slots one of which every gate holds."""
+    return range(0, min(slots, max(1, gate_jobs)))
+
+
+def slot_range(kind: str, slots: int, gate_jobs: int) -> range:
+    """`factory.py`'s `slot_range()`: the slots a ticket of `kind` may lock."""
+    if kind == "agent":
+        return range(step_weight("gate", slots, gate_jobs) - 1, slots)
+    return range(0, slots)
+
+
+def slot_pick(kind: str, weight: int, left: set[int], slots: int, gate_jobs: int) -> list[int]:
+    """`factory.py`'s `slot_pick()`: the slots of `left` a ticket of `kind` would take."""
+    if kind == "agent":
+        return [k for k in reversed(slot_range(kind, slots, gate_jobs)) if k in left][:weight]
+    turns = gate_turns(slots, gate_jobs)
+    first = []
+    if kind == "gate":
+        first = [k for k in turns if k in left][:1]
+        if not first:
+            return []
+    rest = [k for k in range(turns.stop, slots) if k in left]
+    rest += [k for k in turns if k in left and k not in first]
+    return (first + rest)[:weight]
+
+
+def take_plan(
+    queue: list[dict], mine: str, free: set[int], slots: int, gate_jobs: int, strict: bool = False
+) -> list[int] | None:
+    """`factory.py`'s `take_plan()`: the slots ticket `mine` takes now, or None while it waits."""
+    left = set(free)
+    for ticket in queue:
+        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, gate_jobs)
+        if ticket["token"] == mine:
+            return avail if len(avail) >= ticket["weight"] else None
+        if strict and len(avail) < ticket["weight"]:
+            continue
+        left -= set(avail)
+    return None
 
 
 def read_urgent(text: str) -> set[str]:

@@ -1,0 +1,39 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): A gate (and accept) weighs ¾ of the pool, so one gate runs beside a few agents. Going ahead with ¾. → decided: the assumed default, confirmed
+  - OPTION: ¾ — one gate at a time beside agents; a gate gets 7 of 10 cores
+  - OPTION: all of the pool — fastest gates; every agent stalls during each one
+  - OPTION: ½ — two gates at once; this repo's own history says that filled swap
+  - WHY: the spec's R2, and the `.sdlc/factory.toml` record of two gates filling swap
+- [x] D2 (builder round 1, default): An agent holds its slot for its whole session. Going ahead with that; on 10 cores the default room is 4 agents at once, so a landing's five reviewers start in turn. → decided: the assumed default, confirmed
+  - OPTION: whole session — simple, enforced by the script; can leave cores idle while sessions wait on the model
+  - OPTION: only around commands — fuller use of the pool; relies on the agent's own promise, since the script can't see its commands
+  - WHY: the spec's R4 and R6, and the nested check covers the heavy part
+- [x] D3 (builder round 1, default): `gate_jobs` keeps its meaning (the most gates at once inside the pool) instead of becoming a plain alias of `slots`. Going ahead with that. → decided: the assumed default, confirmed
+  - OPTION: keep its meaning — no host config breaks; this repo's `gate_jobs = 1` doesn't shrink the pool to one
+  - OPTION: alias of `slots` — closer to the intent's word; `gate_jobs = 1` would run every agent alone
+  - WHY: the spec's "Contracts touched" says the alias would hold every agent behind one slot
+- [x] D4 (builder round 1, default): The `gate-jobs` shim's `remove_in` is 2.0.0. Going ahead unless told otherwise. → decided: a later minor
+  - OPTION: 2.0.0 — the next major, where a config key may go
+  - OPTION: a later minor — sooner cleanup; breaks hosts that still set it
+  - WHY: removing a key hosts set is a breaking change
+- [x] D5 (builder round 1, default): A `check` run from inside an agent's session counts only the tickets ahead that could start in full right now. Going ahead with that; without it, a gate waiting at the head of the queue can deadlock agents whose checks wait behind it until `SLOT_WAIT`. → settled by the approver: R6 requires that an agent's own check is never deadlocked behind the sessions that started it, and `take_plan()`'s `strict` mode does that; `test_a_check_inside_an_agent_starts_past_a_gate_that_cannot` covers it.
+  - OPTION: whole-fit only for nested checks — no deadlock; a waiting gate is delayed by at most the checks the running agents start
+  - OPTION: the same rule for every step — simpler; deadlocks until the one-hour wait expires
+  - WHY: R6's promise that an agent's own check can always start
+- [x] D6 (builder round 1, default): Raise `test_the_selection_on_this_repo_is_bounded`'s `_resolve_trunk` cap from 38 to 39. Going ahead with that. → settled by the approver: `plan.md` ("As built") records that the selector picks the new `tests/test_machine.py` by a name collision, so 39 is the measured count, and `build/round-3.md` reports the full gate passing.
+  - OPTION: 39 — the measured count with the new test file, picked only by a name collision
+  - OPTION: keep 38 — would mean renaming or moving the new tests to dodge the selector
+  - WHY: the cap is a measured count, and the new file legitimately joins it
+- [x] D7 (behaviour round 1, default): R5 asks both that light steps never starve a heavy one and that a ticket which "could not start on what is free" is not counted. The build lets a waiting step ahead claim part of its weight, and leaves out only one that may take no slot. Keep that. → settled by the approver: R5 requires that light steps never starve a heavy one (`test_a_heavy_step_is_not_starved_by_light_ones`), which partial claims keep and a whole-fit-only count would break; `plan.md` describes what was built.
+  - OPTION: keep partial claims — a waiting gate is never starved; a few slots can sit idle while it collects its weight
+  - OPTION: count only tickets whose whole weight fits now — no idle slots; a stream of agents could hold a gate off until `SLOT_WAIT`
+  - WHY: the spec's Design says a step needing more than is free is left out, which read literally breaks R5's no-starvation promise; `plan.md` and the README describe what was built
+- [x] D8 (builder round 2, default): A gate holds one of the first `gate_jobs` slots as its turn, and takes the rest of its weight from any slot, non-turn slots first. Going ahead with that. → settled by the approver: R2's `gate_jobs` bound and the Design's "a gate or `accept` ticket may lock any slot" are both met by the turn slot, which fixed round 1's kept C1; rounds 2 and 3 found no fault in the turn rule itself beyond the memory read, now fixed.
+  - OPTION: a turn slot plus the rest from anywhere — keeps the `gate_jobs` cap with no new lock name, and a stray agent never holds a gate back; with `gate_jobs > 1` and a crowded pool, a gate may take another gate's turn slot as part of its weight
+  - OPTION: open the whole pool to a gate only when a second gate couldn't fit anyway — a smaller change; still fragments with `gate_jobs = 2` on 10 slots
+  - WHY: the verified change's first suggestion, and the spec's Design ("a gate or accept may lock any slot")
+- [x] D9 (builder round 2, default): A gate waiting with no turn slot free claims no slots ahead of the steps behind it. Going ahead with that. → settled by the approver: R5 says no step waits behind one that couldn't start, and a gate with no turn free can't start; `test_a_heavy_step_is_not_starved_by_light_ones` covers an agent and an accept starting behind it.
+  - OPTION: claim nothing — agents keep starting while another gate runs; the waiting gate has to gather its slots once a turn frees
+  - OPTION: claim its other slots anyway — the gate starts sooner after the turn frees; agents behind it stall for a whole gate run
+  - WHY: R5's "one that couldn't start claims nothing"

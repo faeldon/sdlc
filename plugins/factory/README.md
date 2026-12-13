@@ -291,36 +291,54 @@ spec.
   carrying a default or the landing's `issue` signal. The ledger protects against an agent's Edit
   and Write tools, which work in the change's worktree; it does not protect against a shell
   command that can reach the git common dir, which could append to the ledger itself.
-- **One gate at a time, by default.** Gates and `check` runs from every worktree share
-  `gate_jobs` slots (1 unless the base branch's `factory.toml` says more), so parallel runs'
-  checks don't fight over every core. A gate that waits prints `NNN-slug: waiting for a gate slot (1
-  of 1 in use)`, and its wait is not in its `Seconds:`: each attempt records it apart, as
-  `Waited:`, for the retrospective's gate figures. A gate waits at most `SLOT_WAIT` (an hour) for
-  a slot: past it, it parks the change on `gate slot` (below), and a `check` exits 1. A gate run
-  by hand (`sdlc.py gate`) shares the same slots, waiting at most 30 minutes for one. Each check,
-  each landing build and each agent session runs with `SDLC_CPUS`, its share of the machine: the
-  usable cores divided by `gate_jobs`, at least 1, which a check may read (`pytest -n
-  "${SDLC_CPUS:-auto}"`, `make -j`, `--jobs`) or ignore. A gate also waits out memory pressure
-  before it takes a free slot, printing `NNN-slug: waiting for memory (the machine reports memory
-  pressure)` once, on the same `SLOT_WAIT` clock, which `Waited:` counts: past it, a build round's
-  gate parks on `memory` and a landing's stops the train naming memory. A machine with no reading
-  never waits. `docs/REFERENCE.md`, *The machine's share*.
-- **The gate queue.** A freed slot goes to the waiting gate first in line, never to whichever
-  poller wins it. A waiting gate leaves a ticket beside the slot locks in the git common dir, and
-  the line is ordered by level first: `land` (every `gate --land`, with or without `--build`),
-  then `urgent`, then `normal` (a build round's gate, a `check`, a hand gate). Within a level, the
+- **One machine budget.** Every heavy step the factory starts, from every worktree, takes a weight
+  from one pool of machine slots, the base branch's `[machine] slots` (unset, the usable cores),
+  before it starts: a gate (a build round's, a landing's, with or without `--build`) and a `check`
+  three quarters of the pool, divided by `gate_jobs` when the base branch still sets it (one gate at
+  a time by default); a `precheck` or `accept` the same; an agent session one slot (a UI reviewer
+  two, its screenshots included), held for its whole session. The weights are the plugin's; no key
+  sets one. A gate holds one of the pool's first `gate_jobs` slots, its turn, and takes the rest of
+  its weight from any slot, so one gate more than `gate_jobs` waits, and an agent left anywhere in
+  the pool never holds a gate back from the rest of it. Agent sessions together never hold more than
+  the pool less a gate's weight plus one, so a `check` an agent runs from its session, which counts
+  the slot that session holds, always finds room. A full pool never fails a step: it waits its turn,
+  printing `NNN-slug: waiting for 7 gate slots (9 of 10 in use)` (an agent names its own room first:
+  `waiting for an agent slot (4 of the 4 slots agents may hold in use; 4 of 10 in the pool)`), and
+  its wait is not in its time: a gate's `Seconds:` leaves it out and records it apart as `Waited:`,
+  for the retrospective's gate figures, and an agent's cost row and a precheck's ready wait start
+  once it holds its slots. A step waits at most `SLOT_WAIT` (an hour): past it, a build round's gate
+  records no attempt and parks the change on `gate slot` (below), and a landing's gate stops the
+  train; a `check` exits 1, an agent reports a problem naming the machine's slots, and a `precheck`
+  or `accept` refuses, these three recording nothing. A gate run by hand (`sdlc.py gate`) takes a
+  gate's weight from the same pool, waiting at most 30 minutes. Each step runs with `SDLC_CPUS`, its
+  share of the machine: the usable cores times its weight over the pool, at least 1, which a check
+  may read (`pytest -n "${SDLC_CPUS:-auto}"`, `make -j`, `--jobs`) or ignore, and which the agents
+  that run commands are asked to keep within. A step also waits out memory pressure before it takes
+  its slots, printing `NNN-slug: waiting for memory (the machine reports memory pressure)` once, on
+  the same `SLOT_WAIT` clock, which `Waited:` counts: past it, a build round's gate parks on
+  `memory` and a landing's stops the train naming memory. A machine with no reading never waits.
+  `docs/REFERENCE.md`, *The machine's share*.
+- **The gate queue.** Freed slots go to the waiting step first in line, never to whichever poller
+  wins them. A waiting step (a gate, a `check`, a `precheck` or `accept`, an agent session) leaves a
+  ticket beside the slot locks in the git common dir, naming its kind and the slots it waits for,
+  and the line is ordered by level first: `land` (every `gate --land`, with or without `--build`, a
+  landing's `accept`, and an agent's landing task), then `urgent`, then `normal` (a build round's
+  gate, a `check`, a `precheck`, an agent, a hand gate). Each step ahead claims the free slots it
+  may take, up to its weight, so light steps never starve a heavy one, and one that could take none
+  of them claims nothing, so no step waits behind one that couldn't start. Within a level, the
   change more open changes wait on (by `depends_on:` or a hold) goes first, then whoever has waited
-  longest. A `normal` gate that has waited 30 minutes counts as `urgent`, ahead of fresher build
-  gates however many changes wait on them, and still behind every landing's gate. Nothing pre-empts a gate already running, a gate gone (its ticket's lock free) is
-  skipped and cleared, and memory pressure holds the head of the line as it holds any gate; a
-  gate behind the head that finds a slot free reads memory too, and waits on memory, not on a
-  slot, while the machine reports pressure. A
-  waiting gate prints its place after its waiting line, and again when the place or the level
-  changes: `NNN-slug: place 2 in line for a gate slot (normal; 1 open changes wait on it; waited
-  40s)`. `sdlc.py status` lists the line under `Gate queue`, and the board shows it as a strip.
-  To put a change's gates ahead of the other build rounds', run this from a terminal in the repo
-  (its main checkout or the change's worktree), and the same with `--clear` added to take the mark
-  away:
+  longest. A `normal` step that has waited 30 minutes counts as `urgent`, ahead of fresher `normal`
+  steps however many changes wait on them, and still behind every landing's step. Nothing pre-empts
+  a step already running, a step gone (its ticket's lock free) is skipped and cleared, and memory
+  pressure holds the head of the line as it holds any step; a step behind the head that finds a slot
+  of its own free reads memory too, and waits on memory, not on a slot, while the machine reports
+  pressure. A waiting step prints its place after its waiting line, and again when the place or the
+  level changes: `NNN-slug: place 2 in line for an agent slot (normal; 1 open changes wait on it;
+  waited 40s)`. `sdlc.py status` lists the line under `Gate queue`, each step's kind and weight with
+  it, and the board shows it as a strip.
+  To put a change's waiting steps (its gates and agent sessions) ahead of other changes' `normal`
+  ones, run this from a terminal in the repo (its main checkout or the change's worktree), and the
+  same with `--clear` added to take the mark away:
 
   ```bash
   uv run --quiet --script <factory>/scripts/factory.py urgent <NNN>
@@ -347,8 +365,9 @@ spec.
 - **Agents leave the whole suite to the gate.** The builder runs each slice's tests by name, and
   the reviewers read the gate's record rather than run the suite again. A full run an agent still
   wants goes through `factory.py check NNN`, which its prompt names: the base branch's `[commands]
-  check` in the change's worktree, in a gate slot, its output and exit the command's. It records
-  nothing, so it never stands in for the gate.
+  check` in the change's worktree, holding a gate's weight in the machine's pool less what the
+  agent's own session holds, its output and exit the command's. It records nothing, so it never
+  stands in for the gate.
 - **Weighed before reworked.** After each round with a `CHANGES` verdict, the `arbiter` weighs
   every `- CHANGE:` against the code and keeps or drops it, with why. The builder reworks only what
   it keeps; `/sdlc:ship` shows what it dropped.
@@ -740,9 +759,12 @@ rounds = 2                                 # each when the full depth has it; se
 mode = "auto"                              # the permission mode agent sessions run in, read from
                                            # the base branch; one of acceptEdits, auto,
                                            # bypassPermissions, manual, dontAsk, plan
-gate_jobs = 1                              # the most gates running at once across every
-                                           # worktree, read from the base branch; each check
-                                           # and agent gets cores / gate_jobs in SDLC_CPUS
+# gate_jobs = 1                            # deprecated: the most gates at once inside the pool,
+                                           # still read, a top-level key, kept above [machine]
+[machine]                                  # the machine's budget, read from the base branch
+# slots = 10                               # the pool every heavy step takes its weight from:
+                                           # unset, the usable cores; each step gets
+                                           # cores * weight / slots in SDLC_CPUS
 
 [park]                                     # a host resource the check waits on, read from the
                                            # base branch
@@ -811,9 +833,10 @@ timeout = 60                               # seconds the server gets to answer
 # fixture = "fixtures/demo"                # data in the checkout serve is given, as {fixture}
 ```
 
-`mode`, `gate_jobs`, `[park]`, `[evidence]`, `[models]`, `[land]`, `[autopilot]` and `[ui]` are
-read from the base branch's copy of the file, never a change's own, so a change can't widen what
-its agents may do unasked, give its own park a longer deadline, turn its own records' redaction
+`mode`, `gate_jobs`, `[machine]`, `[park]`, `[evidence]`, `[models]`, `[land]`, `[autopilot]` and
+`[ui]` are read from the base branch's copy of the file, never a change's own, so a change can't
+widen what its agents may do unasked, give its own steps more of the machine, give its own park a
+longer deadline, turn its own records' redaction
 off, pick its own agents' models, or choose the command a UI review starts, and a setting
 committed on the base branch reaches every open change at once, its worktree made before it or not.
 `[evidence] redact` is for a host whose `[commands] check` refuses a pattern in its tracked text: a
@@ -980,10 +1003,10 @@ attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --
 through one function (`_run_check()`), the only places it runs a host's command (but for
 `open-seed`, which runs `[commands] worktree_setup` once after build's yes, the question naming it,
 and never under autopilot, `_run_setup()`, and `shots`, which starts `[ui] serve` and runs
-`[ui] shoot` for a UI reviewer's screenshots, `shots()`), each gate holding one of `gate_jobs`
-slots, an OS lock on `sdlc-factory-gate-<k>.lock` in the git common dir that the OS frees
-however the gate ends, and that `sdlc.py gate`, the gate run by hand, takes too, through pinned
-copies; the change brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and
+`[ui] shoot` for a UI reviewer's screenshots, `shots()`), each heavy step holding its weight of
+`[machine] slots` (`machine_slots()`), OS locks on `sdlc-factory-gate-<k>.lock` in the git common
+dir that the OS frees however the step ends, and that `sdlc.py gate`, the gate run by hand, takes
+too, through pinned copies; the change brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and
 `resolve`); a seed's private draft folder before its yes (`seed`, and `seed --discard`), and the
 change opened from it after (`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
@@ -1032,8 +1055,8 @@ a rule there, not here.
 
 Every host command and agent session the factory starts (the check and the build, the worktree
 setup, the UI server, the screenshot command, and `claude`) gets its environment from one helper,
-`child_env()`: this one without the loops' markers, and with `SDLC_CPUS` for the check, the build
-and `claude` alone. It starts from `host_env()`, which leaves out the plugin's own virtual
+`child_env()`: this one without the loops' markers or an agent's `SDLC_MACHINE_HELD`, and with
+`SDLC_CPUS` for the check, the build and `claude` alone. It starts from `host_env()`, which leaves out the plugin's own virtual
 environment (its `VIRTUAL_ENV` and its `PATH` entries), so a bare `python` in a host's command is
 the person's; each gate attempt's `Python:` line names the one its `PATH` finds first.
 

@@ -1409,7 +1409,7 @@ OLD_NAMES = {
 CONSUMER_NAMES = {
     "needs_of", "column", "seen_stage", "answered", "decide_step", "touched_paths", "BY_STAGE",
     "FACTORY_STOP_NEEDS", "hand_gate", "hand_build", "cmd_gate", "GATE_TIMEOUT", "GATE_TAIL",
-    "SLOT_NAME", "_try_lock", "_gate_jobs_at", "FACTORY_CONFIG", "_ui_at", "_current_shots",
+    "SLOT_NAME", "_try_lock", "_machine_at", "FACTORY_CONFIG", "_ui_at", "_current_shots",
     "UI_DEFAULTS", "_park_deadline_at", "mend_running", "waiting_on", "held_step",
 }  # fmt: skip
 

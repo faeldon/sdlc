@@ -2858,7 +2858,7 @@ def test_accept_and_cases_record_their_landing_step(tmp_path, capsys, monkeypatc
     folder = _folder(tree)
     (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
     reply = {"code": 0, "data": {"passed": True, "checks": [], "problems": []}}
-    monkeypatch.setattr(factory, "_sdlc", lambda args, cwd: (reply["code"], reply["data"], ""))
+    monkeypatch.setattr(factory, "_sdlc", lambda args, cwd, **_: (reply["code"], reply["data"], ""))
     assert _land_step(folder) is None
     code, out = _run(capsys, factory.cmd_accept, tree, "001")
     assert (code, out["verdict"]) == (0, "PASS"), out

@@ -51,8 +51,11 @@ ran, in either shell.
   only `factory.py accept` runs them, under the person's prompt.
 - **Run the tests the conflict touched, by name**, to show the merge holds. The gate runs the
   whole suite at the train's tip; for a full run, the `check` command your prompt names, which
-  waits for a gate slot, in the foreground with your shell tool's longest timeout. Never a bare
-  `[commands] check` or the test runner with no test named.
+  waits its turn for the machine, in the foreground with your shell tool's longest timeout. Never
+  a bare `[commands] check` or the test runner with no test named.
+- **Keep within your share of the machine**, the number of cores your session is told in
+  `SDLC_CPUS`: a test runner's workers, or a build's jobs, no more than that. Other builds share
+  the machine.
 
 Every reviewer at the change's depth reads your resolution before the change lands, and the gate
 runs at the train's tip: a wrong merge is caught there, so say plainly what you did.

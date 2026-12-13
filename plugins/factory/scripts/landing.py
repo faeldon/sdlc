@@ -1438,7 +1438,8 @@ def cmd_precheck(root: Path, ident: str) -> int:
     `stage: build`, its decision in, with a `checks.md` and its accept record vouched. When every
     check passes `read_only_command()`, run them through `sdlc.py accept`, as `factory.py
     accept` does (`factory._accept_attempt()`), and record the `PASS` or `FAIL` attempt on
-    `factory.accept_build()`, adding the run's `since` and `until` to `runs/ready-waits.jsonl`
+    `factory.accept_build()`, holding an accept's weight in the machine's pool while they run
+    (355), adding the run's `since` and `until` to `runs/ready-waits.jsonl`
     (`factory.READY_WAITS`, the `checks` cause close splits `ready_wait` by). Otherwise run
     nothing, and record a held attempt on the build as it stands, with why. The landing's checks
     cleared early, so it lives here, beside `_accept_state()`, which reads what it records. Never
@@ -1478,8 +1479,16 @@ def cmd_precheck(root: Path, ident: str) -> int:
         to = path.relative_to(root).as_posix()
         return factory.emit({**out, "ran": False, "verdict": None, "held": held, "attempt": attempt,
                      "to": to})  # fmt: skip
-    since = factory._utc_now()
-    found, why = factory._accept_attempt(root, folder, build, factory.PRECHECK_BY)
+    # An accept's weight in the machine's pool (355 R4), its wait never in `since` (R9); past
+    # the wait, a refusal with nothing recorded (R8).
+    machine = factory.load_config(root)[0]["machine"]
+    try:
+        with factory.machine_slots(root, machine, folder.name, "accept", "normal"):
+            since = factory._utc_now()
+            cpus = factory.accept_share(machine)
+            found, why = factory._accept_attempt(root, folder, build, factory.PRECHECK_BY, cpus)
+    except factory.SlotWaitExpired as e:
+        why = f"{e}, so no check ran and nothing was recorded"
     if why:
         return factory.emit({**out, "refusals": [why]}, 1)
     row = {"cause": "checks", "since": since, "until": factory._utc_now()}

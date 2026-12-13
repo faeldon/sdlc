@@ -174,7 +174,7 @@ def sdlc_stand_in(factory, sdlc):
     file `factory.sdlc_path()` names (R2), under the env the real call gives its child (R1)."""
     real = factory._sdlc
 
-    def _sdlc(args: list[str], cwd: Path, *, pinned: bool = False):
+    def _sdlc(args: list[str], cwd: Path, *, pinned: bool = False, cpus: int | None = None):
         path, why = factory.sdlc_path()
         if path is None:
             return 1, None, why or ""
@@ -192,6 +192,8 @@ def sdlc_stand_in(factory, sdlc):
         env = {k: v for k, v in factory.host_env().items() if k not in factory.UNSET_FOR_SDLC}
         if pinned:
             env[factory.OWN_SCRIPT_ENV] = "factory"
+        if cpus is not None:
+            env[factory.SDLC_CPUS] = str(cpus)
         with _as_a_child(factory, sdlc, [str(path), *args], cwd, env, step=False) as (out, err):
             code = _exit(sdlc.main)
         return code, _json(out.getvalue()), out.getvalue() + err.getvalue()

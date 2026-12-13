@@ -29,6 +29,14 @@ def git_identity(tmp_path_factory):
         yield
 
 
+@pytest.fixture(autouse=True)
+def no_machine_hold(monkeypatch) -> None:
+    """A test never inherits the weight an agent session holds (355 R7): the factory tells every
+    agent it starts `SDLC_MACHINE_HELD`, and a `check` a test runs would count it. A test that
+    needs it sets it itself."""
+    monkeypatch.delenv("SDLC_MACHINE_HELD", raising=False)
+
+
 def _scripts_that_read_memory() -> list[ModuleType]:
     """Every copy of `factory.py` and `sdlc.py` the test modules loaded by path (each a global of
     some module in `sys.modules`, never one itself): those with a `memory_pressure()`."""

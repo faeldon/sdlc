@@ -63,8 +63,13 @@ check of what the round changed; the landing's gate always runs the full `check`
 whole-suite run only for your report adds little, and on a machine running several builds at once
 it slows every gate. When you do want a full run (a change that reaches across the repo, a
 lint the slice's tests don't cover), use the `check` command your prompt names: it runs the repo's
-gate in one of the gate slots, waiting its turn. Run it in the foreground with your shell tool's
-longest timeout; never a bare `[commands] check` or the test runner with no test named.
+gate with a gate's share of the machine, waiting its turn, and counts the share your own session
+already holds. Run it in the foreground with your shell tool's longest timeout; never a bare
+`[commands] check` or the test runner with no test named.
+
+Other builds share this machine. Keep what you run within your share of it, the number of cores
+your session is told in `SDLC_CPUS`: a test runner's workers, or a build's jobs, no more than
+that. The whole check runs only through the `check` command your prompt names.
 
 Never run `sleep` to wait: the harness refuses a `sleep` on its own, so each one is a spent turn.
 To wait for something, give the command its own timeout (your shell tool's `timeout`, or the

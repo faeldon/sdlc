@@ -726,13 +726,14 @@ function autopilotBand(a) {
       `${a.calls} call${a.calls === 1 ? "" : "s"} to review`));
 }
 
-// The gate queue's strip (309), from `st.gate_queue` alone: each waiting gate in the order a freed
-// slot goes to it, its level, the open changes waiting on it, and its wait. Every node by h().
+// The gate queue's strip (309, 355), from `st.gate_queue` alone: each step waiting for the
+// machine's slots in the order freed slots go to it, its kind and weight, its level, the open
+// changes waiting on it, and its wait. Every node by h().
 function gateQueue(q) {
   if (!q || !q.length) return null;
   return h("div", { class: "queue-strip" }, h("strong", {}, `gate queue: ${q.length}`),
     ...q.map((g, i) => h("span", {},
-      `${i + 1}. ${g.change} · ${g.level} · ${plural(g.dependents, "change")} waiting on it · waited ${dur(g.waited)}`)));
+      `${i + 1}. ${g.change} · ${g.kind} (${plural(g.weight, "slot")}) · ${g.level} · ${plural(g.dependents, "change")} waiting on it · waited ${dur(g.waited)}`)));
 }
 
 let last = "";

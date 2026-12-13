@@ -125,7 +125,7 @@ import time
 import tomllib
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from string import Template
@@ -268,8 +268,11 @@ DEFAULTS: dict = {
     },
     # Autopilot's table (216), read from the base branch alone by `autopilot.autopilot_config()`.
     "autopilot": {},
-    # The most `factory.py gate` runs at once across every worktree of the repo: one by default,
-    # so parallel runs' gates never fight each other for every core.
+    # The machine's budget (355), the base branch's alone (`_machine()`): `slots`, the pool every
+    # heavy step takes its weight from (`step_weight()`). Unset, the usable cores.
+    "machine": {"slots": None},
+    # The most `factory.py gate` runs at once, inside the pool: one by default. Deprecated in
+    # favour of `[machine] slots` (`.sdlc/deprecations.toml`'s `gate-jobs`), still read.
     "gate_jobs": 1,
     # A host resource the check waits on (222), the base branch's alone (`parking._park()`): the
     # exit code meaning "busy", opt-in with no default; how many minutes a park may last; and how
@@ -411,7 +414,7 @@ ATTEMPT_VERDICT_RE = re.compile(r"^Verdict: (PASS|FAIL)\s*$")
 BUILD_RE = re.compile(r"^Build: ([0-9a-f]+)\s*$")
 # How long an attempt ran, which the board reads from a closed change's history for its estimates.
 SECONDS_RE = re.compile(r"^Seconds: (\d+(?:\.\d+)?)\s*$")
-# How long it waited for a gate slot first (`gate_slot()`'s `waited`, 0.0 for none), for the
+# How long it waited for its slots first (`machine_slots()`'s `waited`, 0.0 for none), for the
 # retrospective's gate figures: an attempt from before the line has no wait, never 0.
 WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
 # The heading the gate's output tail follows, each of its lines indented by four spaces.
@@ -802,6 +805,8 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     warnings += ui_warnings
     cfg["gate_jobs"], jobs_warnings = _gate_jobs(root)
     warnings += jobs_warnings
+    cfg["machine"], machine_warnings = _machine(root, cfg["gate_jobs"])
+    warnings += machine_warnings
     cfg["park"], park_warnings = parking._park(root)
     warnings += park_warnings
     cfg["evidence"], evidence_warnings = _evidence(root)
@@ -840,6 +845,11 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
         warnings.append(
             f"gate_jobs is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
             f"{data.get('gate_jobs')!r} applies once it lands"
+        )
+    if "machine" in data and data.get("machine") != _base_factory(root).get("machine"):
+        warnings.append(
+            f"machine is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
+            "[machine] applies once it lands"
         )
     if "park" in data and data.get("park") != _base_factory(root).get("park"):
         warnings.append(
@@ -934,6 +944,62 @@ def _gate_jobs(root: Path) -> tuple[int, list[str]]:
             f"gate_jobs must be a whole number of 1 or more, so {DEFAULTS['gate_jobs']} runs"
         ]
     return jobs, []
+
+
+def _machine(root: Path, gate_jobs: int) -> tuple[dict, list[str]]:
+    """The machine's budget as the base branch holds it (355 R1, R2): `machine_of()` its
+    `[machine] slots`, else the usable cores, with `gate_jobs`, read by `_gate_jobs()`. A change
+    can't give its own steps more of the machine. A bad value or key is a warning that leaves the
+    default; a `gate_jobs` the base branch sets is warned of as deprecated."""
+    base = _base_factory(root)
+    table, warnings = base.get("machine", {}), []
+    slots = None
+    if not isinstance(table, dict):
+        warnings.append("machine must be a table holding slots, a whole number of 1 or more")
+        table = {}
+    warnings += [f"unknown key machine.{key}" for key in table if key not in DEFAULTS["machine"]]
+    if "slots" in table:
+        value = table["slots"]
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+            slots = value
+        else:
+            warnings.append(
+                "machine.slots must be a whole number of 1 or more, so the usable cores run"
+            )
+    if "gate_jobs" in base:
+        warnings.append(
+            "gate_jobs is deprecated: [machine] slots sets the machine's budget, and a gate's "
+            "weight in it is the plugin's; gate_jobs still bounds the gates at once"
+        )
+    return machine_of(slots or usable_cores(), gate_jobs), warnings
+
+
+def machine_of(slots: int, gate_jobs: int = 1) -> dict:
+    """The machine's budget a step reads: `slots`, `gate_jobs` and a gate's weight in the pool."""
+    slots = max(1, slots)
+    return {"slots": slots, "gate_jobs": gate_jobs,
+            "gate_weight": step_weight("gate", slots, gate_jobs)}  # fmt: skip
+
+
+# What a gate (or an accept) weighs: three quarters of the pool, shared by `gate_jobs` (355 R2).
+GATE_SHARE = (3, 4)
+STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
+
+
+def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
+    """The slots a step of `kind` takes from a pool of `slots` (355 R3): a gate and an accept the
+    pool's `GATE_SHARE` divided by `gate_jobs`, an agent session 1, a UI reviewer's (whose hold
+    covers its screenshots) 2; each between 1 and `slots`. The plugin's alone: no host key sets
+    one. Pure; `factory_records.py` keeps a copy, pinned."""
+    if kind in ("gate", "accept"):
+        weight = max(1, (slots * GATE_SHARE[0] // GATE_SHARE[1]) // max(1, gate_jobs))
+    elif kind == "agent":
+        weight = 1
+    elif kind == "ui-agent":
+        weight = 2
+    else:
+        raise ValueError(f"no weight for a step of kind {kind!r}: one of {', '.join(STEP_KINDS)}")
+    return max(1, min(weight, slots))
 
 
 def _evidence(root: Path) -> tuple[dict, list[str]]:
@@ -4679,11 +4745,13 @@ def _own_folder(text: str, name: str) -> str:
     return re.sub(rf"\bwork/{re.escape(number)}\*?+(?![\w-])", f"work/{name}", text)
 
 
-# Each of `gate_jobs` slots is a lock on a file of its own in the git common dir, which every
-# worktree shares and no `git status` shows; never `sdlc.py`'s `sdlc.lock`, which `new` claims
-# numbers under. A lock held on an open descriptor, never a file whose existence is the lock, so
-# the OS frees it when its gate ends, however it ends. The files stay. `sdlc.py gate`, the gate
-# run by hand, takes the same slots through copies of these, pinned by `tests/test_hand_gate.py`.
+# The machine's pool (355): each of `[machine] slots` is a lock on a file of its own in the git
+# common dir, which every worktree shares and no `git status` shows; never `sdlc.py`'s
+# `sdlc.lock`, which `new` claims numbers under. A lock held on an open descriptor, never a file
+# whose existence is the lock, so the OS frees it when its step ends, however it ends. The files
+# stay, under the names `gate_jobs` slots had, so a process of the older version shares the pool.
+# `sdlc.py gate`, the gate run by hand, takes the same slots through copies of these, pinned by
+# `tests/test_hand_gate.py`.
 SLOT_NAME = "sdlc-factory-gate-{}.lock"
 SLOT_POLL = 0.25
 # How long a gate that finds too few slots free tries again, every `SLOT_GRACE_POLL`, before it
@@ -4737,8 +4805,9 @@ def _unlock(fd: int) -> None:
     fcntl.flock(fd, fcntl.LOCK_UN)
 
 
-# The queue for the slots (309). A gate that waits leaves a ticket beside the slot locks: its
-# content in `TICKET_NAME` (change, level, dependents, pid, since) and its liveness in
+# The queue for the slots (309). A step that waits leaves a ticket beside the slot locks: its
+# content in `TICKET_NAME` (change, level, dependents, pid, since, and its `kind` and `weight`, the
+# slots it waits to take, 355 R13) and its liveness in
 # `TICKET_LOCK`, a lock held on an open descriptor as a slot is, taken before the content is
 # written, so a ticket whose lock no process holds is a gate gone. A freed slot goes to the best
 # live ticket by `queue_order()`: level (`QUEUE_LEVELS`), then dependents, then the longest wait.
@@ -4751,29 +4820,35 @@ TICKET_GLOB = "sdlc-factory-gate-ticket-*.json"
 URGENT_FILE = "sdlc-factory-gate-urgent.json"
 URGENT_AFTER = GATE_TIMEOUT
 QUEUE_LEVELS = ("land", "urgent", "normal")
+# What a ticket waits for: a UI reviewer's is an `agent` ticket, its weight 2.
+TICKET_KINDS = ("gate", "accept", "agent")
 
 
 def read_ticket(text: str) -> dict | None:
     """A ticket's fields from its JSON, or None for one that won't read: `change` a string,
     `level` `land` or `normal`, `dependents` and `pid` whole numbers, `dependents` never below 0,
-    and `since` a number of seconds."""
+    `since` a number of seconds, `kind` one of `TICKET_KINDS` and `weight` a whole number of 1 or
+    more; a ticket without the last two, an older writer's, is `kind: gate` with `weight: 1`."""
     try:
         data = json.loads(text)
     except ValueError:
         return None
     if not isinstance(data, dict):
         return None
-    whole = [data.get(k) for k in ("dependents", "pid")]
+    data = {"kind": "gate", "weight": 1, **data}
+    whole = [data.get(k) for k in ("dependents", "pid", "weight")]
     if (
         not isinstance(data.get("change"), str)
         or data.get("level") not in ("land", "normal")
         or any(isinstance(v, bool) or not isinstance(v, int) for v in whole)
         or data["dependents"] < 0
+        or data["weight"] < 1
+        or data["kind"] not in TICKET_KINDS
         or isinstance(data.get("since"), bool)
         or not isinstance(data.get("since"), int | float)
     ):
         return None
-    return {k: data[k] for k in ("change", "level", "dependents", "pid", "since")}
+    return {k: data[k] for k in ("change", "level", "dependents", "pid", "since", "kind", "weight")}
 
 
 def read_urgent(text: str) -> set[str]:
@@ -4806,6 +4881,62 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
         key=lambda t: (QUEUE_LEVELS.index(t["effective"]), -t["dependents"], t["since"],
                        t["token"]),
     )  # fmt: skip
+
+
+def gate_turns(slots: int, gate_jobs: int) -> range:
+    """The gates' turns (355 R2): the first `gate_jobs` slots, one of which every gate holds, so
+    one gate more than `gate_jobs` never starts. Pure; `factory_records.py` keeps a copy, pinned."""
+    return range(0, min(slots, max(1, gate_jobs)))
+
+
+def slot_range(kind: str, slots: int, gate_jobs: int) -> range:
+    """The slots a ticket of `kind` may lock in a pool of `slots` (355 R6): an agent only the top
+    `slots - gate_weight + 1`, so a check inside one always finds the rest; a gate or an accept
+    any, a gate's turn among them (`gate_turns()`). Pure; `factory_records.py` keeps a copy,
+    pinned."""
+    if kind == "agent":
+        return range(step_weight("gate", slots, gate_jobs) - 1, slots)
+    return range(0, slots)
+
+
+def slot_pick(kind: str, weight: int, left: set[int], slots: int, gate_jobs: int) -> list[int]:
+    """The slots of `left` a ticket of `kind` would take, at most `weight`, best first: an agent
+    the highest of its range; a gate the lowest free turn, none without one, and then the lowest
+    slots that are no turn before another gate's turn; an accept the same order, with no turn of
+    its own. Pure; `factory_records.py` keeps a copy, pinned."""
+    if kind == "agent":
+        return [k for k in reversed(slot_range(kind, slots, gate_jobs)) if k in left][:weight]
+    turns = gate_turns(slots, gate_jobs)
+    first = []
+    if kind == "gate":
+        first = [k for k in turns if k in left][:1]
+        if not first:
+            return []
+    rest = [k for k in range(turns.stop, slots) if k in left]
+    rest += [k for k in turns if k in left and k not in first]
+    return (first + rest)[:weight]
+
+
+def take_plan(
+    queue: list[dict], mine: str, free: set[int], slots: int, gate_jobs: int, strict: bool = False
+) -> list[int] | None:
+    """The slots ticket `mine` takes now, or None while it waits (355 R5): `queue` in
+    `queue_order()`'s order, each ticket with its `kind` and `weight`; `free`, the slots free now.
+    Each ticket ahead claims, of the free slots, those `slot_pick()` gives it, up to its weight,
+    so a light step behind never starves a heavy one; one that may take none of them (an agent
+    with its room full, a gate with no turn free) claims nothing, so no step waits behind one
+    that couldn't start. With `strict`, a check inside an agent's session, a ticket ahead claims
+    only when its whole weight fits now: the agent waiting on the check holds slots a gate ahead
+    may wait for. Pure; `factory_records.py` keeps a copy, pinned."""
+    left = set(free)
+    for ticket in queue:
+        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, gate_jobs)
+        if ticket["token"] == mine:
+            return avail if len(avail) >= ticket["weight"] else None
+        if strict and len(avail) < ticket["weight"]:
+            continue
+        left -= set(avail)
+    return None
 
 
 def gate_dependents(root: Path, change: str) -> int:
@@ -4843,7 +4974,9 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def _take_ticket(where: Path, change: str, level: str, dependents: int) -> tuple[str, int]:
+def _take_ticket(
+    where: Path, change: str, level: str, dependents: int, kind: str = "gate", weight: int = 1
+) -> tuple[str, int]:
     """Put a ticket in line: its lock taken first, then its content written, so a ticket is never
     readable without a live holder. Returns its token and the lock's descriptor."""
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
@@ -4851,7 +4984,8 @@ def _take_ticket(where: Path, change: str, level: str, dependents: int) -> tuple
     try:
         _try_lock(fd)
         ticket = {"change": change, "level": level, "dependents": dependents,
-                  "pid": os.getpid(), "since": time.time()}  # fmt: skip
+                  "pid": os.getpid(), "since": time.time(), "kind": kind,
+                  "weight": weight}  # fmt: skip
         _write_atomic(where / TICKET_NAME.format(token), json.dumps(ticket))
     except BaseException:
         os.close(fd)
@@ -4991,16 +5125,18 @@ def by_refusal(root: Path, by: str | None) -> str | None:
 
 
 class SlotWaitExpired(Exception):
-    """`gate_slot()` waited `SLOT_WAIT` seconds with every slot held: `waited`, the seconds."""
+    """`machine_slots()` waited `SLOT_WAIT` seconds without its weight free: `waited`, the
+    seconds, and `what`, the slots it waited for (`_slots_text()`)."""
 
-    def __init__(self, waited: float) -> None:
-        super().__init__(f"no gate slot came free in {waited:g}s")
+    def __init__(self, waited: float, what: str = "gate slot") -> None:
+        super().__init__(f"no {what} came free in {waited:g}s")
         self.waited = waited
 
 
 class MemoryWaitExpired(SlotWaitExpired):
-    """`gate_slot()` found a slot free but the machine still short of memory at `SLOT_WAIT`
-    (237 R9): a `SlotWaitExpired`, so every handler of one catches it, naming memory."""
+    """`machine_slots()` found its weight free but the machine still short of memory at
+    `SLOT_WAIT` (237 R9): a `SlotWaitExpired`, so every handler of one catches it, naming
+    memory."""
 
     def __init__(self, waited: float) -> None:
         super().__init__(waited)
@@ -5016,72 +5152,97 @@ def _short_of_memory() -> bool:
         return False
 
 
-def _place_line(change: str, place: int, ticket: dict, waited: float) -> str:
-    """What a waiting gate says of its place in line (309 R13), counted from 1."""
+def _slots_text(kind: str, need: int) -> str:
+    """What a step of `kind` waits for, in words: `a gate slot`, `7 gate slots`, `an agent slot`."""
+    if need == 1:
+        return f"{'an' if kind[0] in 'aeiou' else 'a'} {kind} slot"
+    return f"{need} {kind} slots"
+
+
+def _use_text(kind: str, free: list[int], slots: int, gate_jobs: int) -> str:
+    """How full the pool is, for a waiting step of `kind`: an agent's own room told first, since
+    its room can be full with the pool half free."""
+    if kind != "agent":
+        return f"{slots - len(free)} of {slots} in use"
+    room = slot_range(kind, slots, gate_jobs)
+    busy = sum(k not in free for k in room)
+    pool = f"{slots - len(free)} of {slots} in the pool"
+    return f"{busy} of the {len(room)} slots agents may hold in use; {pool}"
+
+
+def _place_line(change: str, place: int, ticket: dict, waited: float, what: str) -> str:
+    """What a waiting step says of its place in line (309 R13), counted from 1."""
     return (
-        f"{change}: place {place + 1} in line for a gate slot ({ticket['effective']}; "
+        f"{change}: place {place + 1} in line for {what} ({ticket['effective']}; "
         f"{ticket['dependents']} open changes wait on it; waited {int(waited)}s)"
     )
 
 
-def _take_place(fds: list[int], place: int) -> tuple[int | None, int]:
-    """One slot, when at least `place + 1` are free now, and how many it found free, up to
-    `place + 1`: the slots are tried in turn, each one taken held until enough are, then all but
-    the first let go. Too few, and every one taken is let go: a ticket ahead of this one is owed
-    it."""
-    got = []
-    for k, fd in enumerate(fds):
-        if len(got) > place:
-            break
-        if _try_lock(fd):
-            got.append(k)
-    keep = got[0] if len(got) > place else None
-    for k in got:
-        if k != keep:
+def _take_place(
+    fds: list[int], queue: list[dict], mine: str, slots: int, gate_jobs: int, strict: bool
+) -> tuple[list[int] | None, list[int]]:
+    """The slots `take_plan()` gives ticket `mine` now, held, and every slot found free: each slot
+    is tried in turn, the free ones held for a moment while the plan is made, then all but the
+    plan's let go. None while it waits: a ticket ahead of this one is owed them."""
+    free = [k for k, fd in enumerate(fds) if _try_lock(fd)]
+    plan = take_plan(queue, mine, set(free), slots, gate_jobs, strict)
+    for k in free:
+        if k not in (plan or []):
             _unlock(fds[k])
-    return keep, len(got)
+    return plan, free
 
 
 @contextmanager
-def gate_slot(
-    root: Path, jobs: int, change: str, level: str = "normal"
-) -> Iterator[tuple[int | None, float]]:
-    """Hold one of `jobs` gate slots for the `with` block, waiting its turn in the queue (309) and
-    until the machine reports no memory pressure, and yield which (`k`) and how many seconds the
-    wait took (0.0 for none). While it waits it keeps a ticket at `level` (`land` or `normal`),
-    with the dependents `gate_dependents()` counts once, and takes a slot only when its place in
-    `gate_queue_at()`, from 0, is less than the slots it finds free; the ticket goes once it holds
-    a slot, and on every other way out. A slot found free under pressure is let go at once and
-    memory read again every `MEMORY_POLL` (237 R8), by the head and by a gate behind it alike
-    (317): with every slot held, memory is not read. Each wait says so once, on stderr, and the
-    place line again when the place or the level changes; the waits share one clock of at most
-    `SLOT_WAIT` seconds: past it, `SlotWaitExpired` (`MemoryWaitExpired` when a slot was free but
-    memory short) is raised as the block is entered, holding nothing. Outside a git repo there are
-    no slots: `(None, 0.0)`, and the gate runs unlimited, with no memory wait."""
+def machine_slots(
+    root: Path, machine: dict, change: str, kind: str = "gate", level: str = "normal",
+    held: int = 0,
+) -> Iterator[tuple[int | None, float]]:  # fmt: skip
+    """Hold a step's weight in the machine's pool for the `with` block (355 R4), waiting its turn
+    in the queue (309) and until the machine reports no memory pressure, and yield the first slot
+    held (`k`) and how many seconds the wait took (0.0 for none). `machine` is `_machine()`'s;
+    the weight `step_weight(kind, ...)`, less `held`, what the step's caller already holds (an
+    agent's, for a check inside its session, R7): a need of 0 takes nothing and doesn't wait.
+    While it waits it keeps a ticket at `level` (`land` or `normal`), of its kind and need, with
+    the dependents `gate_dependents()` counts once, and takes its slots only when `take_plan()`
+    gives them; the ticket goes once it holds them, and on every other way out. Slots found free
+    under pressure are let go at once and memory read again every `MEMORY_POLL` (237 R8, R10), by
+    the head and by a step behind it alike (317): with none of its slots free, memory is not read.
+    Each wait says so once, on stderr, and the place line again when the place or the level
+    changes; the waits share one clock of at most `SLOT_WAIT` seconds: past it, `SlotWaitExpired`
+    (`MemoryWaitExpired` when its slots were free but memory short) is raised as the block is
+    entered, holding nothing. Outside a git repo there is no pool: `(None, 0.0)`, and the step
+    runs unlimited, with no memory wait."""
     where = _slot_dir(root)
-    if where is None:
+    slots, jobs = machine["slots"], machine["gate_jobs"]
+    need = max(0, step_weight(kind, slots, jobs) - held)
+    if where is None or need == 0:
         yield None, 0.0
         return
-    start, fds, held, token, ticket_fd = time.monotonic(), [], None, None, None
+    kind = "agent" if kind == "ui-agent" else kind
+    what = _slots_text(kind, need)
+    start, fds, taken, token, ticket_fd = time.monotonic(), [], None, None, None
     try:
-        for k in range(jobs):
+        for k in range(slots):
             fds.append(os.open(where / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
-        token, ticket_fd = _take_ticket(where, change, level, gate_dependents(root, change))
+        dependents = gate_dependents(root, change)
+        token, ticket_fd = _take_ticket(where, change, level, dependents, kind, need)
         said = short_said = False
         told = None
-        while held is None:
+        while taken is None:
             queue = gate_queue_at(where, token)
             place = next(i for i, t in enumerate(queue) if t["token"] == token)
-            held, free = _take_place(fds, place)
-            if held is None and not said and time.monotonic() - start < SLOT_GRACE:
+            taken, free = _take_place(fds, queue, token, slots, jobs, held > 0)
+            if taken is None and not said and time.monotonic() - start < SLOT_GRACE:
                 time.sleep(SLOT_GRACE_POLL)
                 continue
-            # A gate behind the head reads memory too while a slot is free (317): under
-            # pressure the head lets its slot go, and the true reason to wait is memory.
-            if (held is not None or free) and _short_of_memory():
-                if held is not None:
-                    _unlock(fds[held])
-                    held = None
+            # A step behind the head reads memory too while it could take a free slot (317, 355
+            # R10): under pressure the head lets its slots go, and the true reason to wait is
+            # memory. A gate with no turn free could take none, so it waits on the slot.
+            mine = slot_pick(kind, need, set(free), slots, jobs)
+            if (taken is not None or mine) and _short_of_memory():
+                for k in taken or []:
+                    _unlock(fds[k])
+                taken = None
                 if not short_said:
                     print(f"{change}: waiting for memory (the machine reports memory pressure)",
                           file=sys.stderr, flush=True)  # fmt: skip
@@ -5090,25 +5251,28 @@ def gate_slot(
                     raise MemoryWaitExpired(round(time.monotonic() - start, 1))
                 time.sleep(MEMORY_POLL)
                 continue
-            if held is None:
+            if taken is None:
                 if not said:
-                    print(f"{change}: waiting for a gate slot ({jobs} of {jobs} in use)",
+                    print(f"{change}: waiting for {what} ({_use_text(kind, free, slots, jobs)})",
                           file=sys.stderr, flush=True)  # fmt: skip
                     said = True
                 if (place, queue[place]["effective"]) != told:
                     told = (place, queue[place]["effective"])
-                    line = _place_line(change, place, queue[place], time.monotonic() - start)
+                    waited = time.monotonic() - start
+                    line = _place_line(change, place, queue[place], waited, what)
                     print(line, file=sys.stderr, flush=True)
                 if time.monotonic() - start >= SLOT_WAIT:
-                    raise SlotWaitExpired(round(time.monotonic() - start, 1))
+                    bare = what.split(" ", 1)[1] if need == 1 else what
+                    raise SlotWaitExpired(round(time.monotonic() - start, 1), bare)
                 time.sleep(SLOT_POLL)
         _drop_ticket(where, token, ticket_fd)
         token = None
         waited = round(time.monotonic() - start, 1) if said or short_said else 0.0
         try:
-            yield held, waited
+            yield taken[0], waited
         finally:
-            _unlock(fds[held])
+            for k in taken:
+                _unlock(fds[k])
     finally:
         if token is not None:
             _drop_ticket(where, token, ticket_fd)
@@ -5116,25 +5280,41 @@ def gate_slot(
             os.close(fd)
 
 
-# The machine's share the check, the build and each agent session are given (237), by
-# `child_env()`: `SDLC_CPUS`, the usable cores divided by the base branch's `gate_jobs`, so
-# `gate_jobs` checks at once, each running one worker per core it is given, fill the machine once
-# rather than `gate_jobs` times. A host's check may read it (`pytest -n "${SDLC_CPUS:-auto}"`) or
-# ignore it. Set by the script over any value already in the environment. `sdlc.py`'s hand gate
-# keeps copies, pinned by `tests/test_hand_gate.py`.
+# The machine's share each step is given (237, 355 R11), by `child_env()`: `SDLC_CPUS`, the
+# usable cores times the step's weight over the pool (`machine_share()`), so the steps holding the
+# pool, each running one worker per core it is given, fill the machine once. A host's check may
+# read it (`pytest -n "${SDLC_CPUS:-auto}"`) or ignore it; an agent is asked to keep within it.
+# Set by the script over any value already in the environment. `sdlc.py`'s hand gate keeps
+# copies, pinned by `tests/test_hand_gate.py`.
 SDLC_CPUS = "SDLC_CPUS"
+# The weight an agent session holds (355 R7), in its environment alone: a `factory.py check` it
+# runs waits only for the gate's weight less this. A scheduling hint, not a boundary: an agent
+# that forged it would only jump its own check's wait. `child_env()` strips it from every host
+# command.
+MACHINE_HELD = "SDLC_MACHINE_HELD"
 
 
-def cpu_share(jobs: int) -> int:
-    """The usable cores divided by `jobs`, rounded down, never below 1: `process_cpu_count()` where
-    Python has it (affinity and limits), else the affinity's size where the platform has one, else
-    `cpu_count()`, else 1."""
+def usable_cores() -> int:
+    """The cores this process may use: `process_cpu_count()` where Python has it (affinity and
+    limits), else the affinity's size where the platform has one, else `cpu_count()`, else 1."""
     count = getattr(os, "process_cpu_count", None)
     cores = count() if count else None
     if not cores and hasattr(os, "sched_getaffinity"):
         cores = len(os.sched_getaffinity(0))
-    cores = cores or os.cpu_count() or 1
-    return max(1, cores // max(1, jobs))
+    return cores or os.cpu_count() or 1
+
+
+def machine_share(weight: int, slots: int) -> int:
+    """A step's share of the machine (355 R11): the usable cores times its `weight` over the
+    pool's `slots`, rounded down, never below 1."""
+    return max(1, usable_cores() * weight // max(1, slots))
+
+
+def held_weight() -> int:
+    """The weight this process's agent session holds, from `MACHINE_HELD`: 0 when unset or not a
+    whole number of 1 or more."""
+    said = os.environ.get(MACHINE_HELD, "")
+    return int(said) if said.isdigit() and int(said) > 0 else 0
 
 
 # Memory pressure, which a gate waits out before it takes a free slot (237 R6, R8): read every
@@ -5226,34 +5406,35 @@ def memory_pressure() -> bool | None:
     return None
 
 
-def child_env(jobs: int | None = None) -> dict[str, str]:
+def child_env(cpus: int | None = None) -> dict[str, str]:
     """The environment for every host command and agent session the factory starts (293): the
     check and the build, the worktree setup, the UI server, the screenshot command and `claude`.
     This one without the loops' markers (`AUTOPILOT_RUN_ENV`, `landing.TRAIN_RUN_ENV`), even when
     they are set here, so no host command or agent, nor anything it runs, is ever one of a loop's
-    own children (216 R2); with `jobs`, `SDLC_CPUS` set to its share over any value already set
-    (237 R3), and without, `SDLC_CPUS` as this process has it. `take_markers()` still guards what
+    own children (216 R2), nor `MACHINE_HELD`, an agent's own hint (355 R7); with `cpus`,
+    `SDLC_CPUS` set to it over any value already set (237 R3, 355 R11), and without, `SDLC_CPUS`
+    as this process has it. `take_markers()` still guards what
     this doesn't reach: git and its hooks, which get `git_env()` (333), and `sdlc.py`. Never
     `ROUND_ENV` either, which only `_run_check()` sets, for a round check (321 R5). It starts
     from `host_env()`, so none of them finds the plugin's own virtual environment on `PATH`
     (332)."""
-    markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV)
+    markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV, MACHINE_HELD)
     env = {k: v for k, v in host_env().items() if k not in markers}
-    if jobs is not None:
-        env[SDLC_CPUS] = str(cpu_share(jobs))
+    if cpus is not None:
+        env[SDLC_CPUS] = str(cpus)
     return env
 
 
 def _run_check(
-    root: Path, command: str, capture: bool, jobs: int, extra: dict[str, str] | None = None
+    root: Path, command: str, capture: bool, cpus: int, extra: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
-    """Run the base branch's `[commands] check` in `root`, within `GATE_TIMEOUT`, with the share of
-    `jobs` in `SDLC_CPUS`: the one function that runs a host's check and build, for `gate`
+    """Run the base branch's `[commands] check` in `root`, within `GATE_TIMEOUT`, with `cpus`, the
+    gate's share, in `SDLC_CPUS`: the one function that runs a host's check and build, for `gate`
     (`capture`, its output into the record) and `check` (its output straight through to the
     caller); and `[commands] build` the same way for `gate --land --build`, once at a landing
     train's tip, and `[commands] round_check` for a build round's `gate` (321). The host's other
     commands are `open-seed`'s worktree setup, `_run_setup()`, and `shots()`'s `[ui] serve` and
-    `[ui] shoot`. A check's environment is `child_env(jobs)`, with `extra` over it: a round check's
+    `[ui] shoot`. A check's environment is `child_env(cpus)`, with `extra` over it: a round check's
     `ROUND_ENV`, given by `gate` alone. An open memo is emptied first: the host's command, or a
     git hook it fires, may move a ref (326). Raises what `subprocess.run` raises."""
     _git_forget()
@@ -5261,11 +5442,11 @@ def _run_check(
         return subprocess.run(
             _sh(command), cwd=root, capture_output=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
-            env={**child_env(jobs), **(extra or {})},
+            env={**child_env(cpus), **(extra or {})},
         )  # fmt: skip
     return subprocess.run(
         _sh(command), cwd=root, stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
-        env={**child_env(jobs), **(extra or {})},
+        env={**child_env(cpus), **(extra or {})},
     )  # fmt: skip
 
 
@@ -5313,7 +5494,8 @@ def _stamp_of(when: datetime) -> str:
 
 def cmd_check(root: Path, ident: str) -> int:
     """Run the base branch's `[commands] check` in the change's worktree, as `gate` does, holding
-    one of the same `gate_jobs` slots while it runs, its output straight through and its exit code
+    a gate's weight in the machine's pool while it runs, less what the agent session that runs it
+    already holds (`MACHINE_HELD`, 355 R7), its output straight through and its exit code
     the command's: an agent's full run of the suite, waiting its turn with the gates. Writes
     nothing and proves nothing to the script: the gate's record stays the one proof of a build.
     With the base branch's `[park] exit` set, the output is caught and printed once the command
@@ -5331,11 +5513,13 @@ def cmd_check(root: Path, ident: str) -> int:
         return emit({"refusals": [why]}, 1)
     cfg = load_config(root)[0]
     catch = cfg["park"]["exit"] is not None
+    machine = cfg["machine"]
+    cpus = machine_share(machine["gate_weight"], machine["slots"])
     try:
-        with gate_slot(root, cfg["gate_jobs"], folder.name, "normal"):
+        with machine_slots(root, machine, folder.name, "gate", "normal", held_weight()):
             sys.stdout.flush()
             try:
-                done = _run_check(root, command, catch, cfg["gate_jobs"])
+                done = _run_check(root, command, catch, cpus)
             except subprocess.TimeoutExpired:
                 print(f"{folder.name}: timed out after {GATE_TIMEOUT}s", file=sys.stderr,
                       flush=True)  # fmt: skip
@@ -5412,14 +5596,16 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
     cfg = load_config(root)[0]
     # A landing's gate goes ahead of every build round's (309 R5).
     level = "land" if land else "normal"
+    machine = cfg["machine"]
+    cpus = machine_share(machine["gate_weight"], machine["slots"])
     try:
-        with gate_slot(root, cfg["gate_jobs"], folder.name, level) as (slot, waited):
+        with machine_slots(root, machine, folder.name, "gate", level) as (slot, waited):
             # Another worktree's close may have moved the base while this gate waited (326).
             _git_forget()
             before = _tree_hashes(root, base)
             start = time.monotonic()
             try:
-                done = _run_check(root, command, True, cfg["gate_jobs"], extra)
+                done = _run_check(root, command, True, cpus, extra)
                 code, output = done.returncode, done.stdout + done.stderr
                 exit_text = str(code)
             except subprocess.TimeoutExpired as e:
@@ -6427,14 +6613,17 @@ def _claude(
     it ran (`session_calls()`, None with no stream). A session fails on a non-zero exit, no
     `result` event, an error on the last one, or no reply with any text, and then returns no
     reply. Text mode in UTF-8 whatever the locale, no shell, nothing read from stdin. Its
-    environment is `child_env()` with the share of the base branch's `gate_jobs`, so a builder's
-    own runs leave room for the gates beside it, and `--by autopilot` and a train's in-loop steps
-    stay the loops' alone, whatever a session runs with its `Bash`."""
+    environment is `child_env()` with the share of the weight `agent_hold()` holds for it in the
+    machine's pool (355 R11), so a builder's own runs leave room for the steps beside it, and
+    that weight in `MACHINE_HELD` (R7), so a `check` it runs counts it; `--by autopilot` and a
+    train's in-loop steps stay the loops' alone, whatever a session runs with its `Bash`."""
+    slots = load_config(cwd)[0]["machine"]["slots"]
+    weight = AGENT_HOLD["weight"] or 1
     try:
         done = subprocess.run(
             argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, timeout=AGENT_TIMEOUT,
-            env=child_env(load_config(cwd)[0]["gate_jobs"]),
+            env={**child_env(machine_share(weight, slots)), MACHINE_HELD: str(weight)},
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return 124, [], f"the agent ran past {AGENT_TIMEOUT // 60} minutes", None, None
@@ -6448,6 +6637,31 @@ def _claude(
         why = f"the agent session failed: {tail or 'no reply'}"
         return done.returncode or 1, [], why, figures, calls
     return 0, replies, None, figures, calls
+
+
+# The weight this process's agent session holds in the machine's pool while `agent_hold()`'s block
+# runs, 0 outside it: what `_claude()` tells the session it may use.
+AGENT_HOLD = {"weight": 0}
+
+
+@contextmanager
+def agent_hold(
+    root: Path, machine: dict, change: str, kind: str = "agent", level: str = "normal"
+) -> Iterator[tuple[int | None, float]]:
+    """`machine_slots()` for an agent session (355 R4): `kind` `agent`, or `ui-agent` for a UI
+    reviewer whose hold covers its screenshots, its weight in `AGENT_HOLD` for the block."""
+    with machine_slots(root, machine, change, kind, level) as got:
+        AGENT_HOLD["weight"] = step_weight(kind, machine["slots"], machine["gate_jobs"])
+        try:
+            yield got
+        finally:
+            AGENT_HOLD["weight"] = 0
+
+
+def _agent_wait_problem(e: SlotWaitExpired) -> str:
+    """What an agent past the machine's wait reports (355 R8): the slots or the memory."""
+    what = "memory" if isinstance(e, MemoryWaitExpired) else "the machine's slots"
+    return f"no agent session ran: {e}, so {what} stayed short past the wait"
 
 
 def holds(role: str, reply: str, task: str | None = None) -> bool:
@@ -7330,21 +7544,9 @@ def cmd_agent(
         prompt += "\n\n" + autopilot_part(task, policy_doc(root))
     # The file the approver judges, hashed before it reads it: the record's first line.
     judged = landing.checks_sha(folder)[:16] if task == "land-checks" else None
-    if role in UI_REVIEWERS and task in ("review", "land-review", REASK, "land-reask"):
-        if not ui_complete(cfg["ui"]):
-            return emit({"refusals": ["the base branch's [ui] needs serve, shoot and paths"]}, 1)
-        rnd = state["round"] if task == "review" else mend_round(state, role)
-        label = f"land-{land_round(folder)}" if task in LAND_TASKS else f"round-{rnd}"
-        paths, record = shots(root, folder, label, cfg["ui"], role)
-        if record["problem"]:
-            why = f"the screenshots failed, so the {role} review doesn't run blind: "
-            return emit({"refusals": [why + record["problem"]], "shots": record}, 1)
-        base = _base(root)
-        changed = _changed_paths(root, base) if base else []
-        prompt += (
-            f" Screenshots: {', '.join(p.as_posix() for p in paths)}. "
-            f"Changed: {', '.join(changed) or 'nothing'}."
-        )
+    shooting = role in UI_REVIEWERS and task in ("review", "land-review", REASK, "land-reask")
+    if shooting and not ui_complete(cfg["ui"]):
+        return emit({"refusals": ["the base branch's [ui] needs serve, shoot and paths"]}, 1)
     # The docs reviewer reads the base branch's list, and the lines the diff left stale.
     reviewing = ("review", "land-review", REASK, "land-reask")
     if role == "docs" and task in reviewing and (base := _base(root)):
@@ -7372,48 +7574,79 @@ def cmd_agent(
         session, how = ids[-1], "--resume"
     else:
         session, how = str(uuid.uuid4()), "--session-id"
-    # Autopilot never runs `start`, so the first agent of a run records `closes:` (219): the last
-    # check that can refuse, so a refused agent leaves no session and no landing step (228 R6).
+    # The session's weight in the machine's pool (355 R4), taken once nothing that needs no hold
+    # is left to refuse it, before the screenshots and anything the run records, and held until
+    # the session ends; past the wait, a problem, the folder as it was (R8).
+    level = "land" if task in LAND_TASKS else "normal"
+    hold = ExitStack()
     try:
-        record_closes(root, folder)
-    except OSError as e:
-        return emit({"refusals": [f"couldn't record the intent's closes: in the ledger: {e}"]}, 1)
-    # A reask's session is never the role's to resume (264 R5): its next step resumes the one
-    # that did the work.
-    if not resumed and task not in (REASK, "land-reask"):
-        sessions.parent.mkdir(parents=True, exist_ok=True)
-        with sessions.open("a", encoding="utf-8", newline="\n") as f:
-            f.write(session + "\n")
-    # Once nothing is left to refuse it, the landing's step this session takes.
-    if task in LAND_TASK_STEP:
-        _record_land(root, folder, LAND_TASK_STEP[task])
-    elif task in ("mend", REASK):
-        step_before = _record_mend(folder, mend_round(state, role), role)
-    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
-    tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
-    model = model_for(role, cfg, tier, state["depth"])
-    argv = ["claude", "-p", prompt, "--agent", f"sdlc-factory:{agent_name(role)}"]
-    argv += ["--model", model, "--permission-mode", cfg["mode"]]
-    argv += ["--output-format", "stream-json", "--verbose", how, session]
-    # What the run is for, fixed now, from the task, its round and the rows before it (174).
-    if task in LAND_TASKS:
-        where = {"land": land_round(folder)}
-    elif task in ("mend", REASK):
-        where = {"round": mend_round(state, role)}
-    elif task in ("decided", "direct"):
-        where = {"round": state["round"] or state["built"]}
-    else:
-        where = {"round": state["round"]}
-    first = state.get("first") or 1
-    rnd, land = where.get("round"), where.get("land")
-    purpose = purpose_of(task, role, rnd, first, land, cost_rows(folder))
-    tagged = {"purpose": purpose, "task": task, **where}
-    # What the person and the script alone write, as the session finds it, for an agent that
-    # can edit: read again the moment it ends, before the script writes anything (276).
-    watched = watched_texts(folder) if role in EDITS_ROLES else None
-    started = _utc_now()
-    # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
-    code, replies, problem, figures, *streamed = _claude(argv, root)
+        hold.enter_context(
+            agent_hold(
+                root, cfg["machine"], folder.name, "ui-agent" if shooting else "agent", level
+            )
+        )
+    except SlotWaitExpired as e:
+        out = {"change": folder.name, "task": task, "role": role}
+        return emit({**out, "problem": _agent_wait_problem(e)}, 1)
+    with hold:
+        if shooting:
+            rnd = state["round"] if task == "review" else mend_round(state, role)
+            label = f"land-{land_round(folder)}" if task in LAND_TASKS else f"round-{rnd}"
+            paths, record = shots(root, folder, label, cfg["ui"], role)
+            if record["problem"]:
+                why = f"the screenshots failed, so the {role} review doesn't run blind: "
+                return emit({"refusals": [why + record["problem"]], "shots": record}, 1)
+            base = _base(root)
+            changed = _changed_paths(root, base) if base else []
+            prompt += (
+                f" Screenshots: {', '.join(p.as_posix() for p in paths)}. "
+                f"Changed: {', '.join(changed) or 'nothing'}."
+            )
+        # Autopilot never runs `start`, so the first agent of a run records `closes:` (219): the
+        # last check that can refuse, so a refused agent leaves no session and no landing step
+        # (228 R6).
+        try:
+            record_closes(root, folder)
+        except OSError as e:
+            return emit(
+                {"refusals": [f"couldn't record the intent's closes: in the ledger: {e}"]}, 1
+            )
+        # A reask's session is never the role's to resume (264 R5): its next step resumes the one
+        # that did the work.
+        if not resumed and task not in (REASK, "land-reask"):
+            sessions.parent.mkdir(parents=True, exist_ok=True)
+            with sessions.open("a", encoding="utf-8", newline="\n") as f:
+                f.write(session + "\n")
+        # Once nothing is left to refuse it, the landing's step this session takes.
+        if task in LAND_TASK_STEP:
+            _record_land(root, folder, LAND_TASK_STEP[task])
+        elif task in ("mend", REASK):
+            step_before = _record_mend(folder, mend_round(state, role), role)
+        meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+        tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
+        model = model_for(role, cfg, tier, state["depth"])
+        argv = ["claude", "-p", prompt, "--agent", f"sdlc-factory:{agent_name(role)}"]
+        argv += ["--model", model, "--permission-mode", cfg["mode"]]
+        argv += ["--output-format", "stream-json", "--verbose", how, session]
+        # What the run is for, fixed now, from the task, its round and the rows before it (174).
+        if task in LAND_TASKS:
+            where = {"land": land_round(folder)}
+        elif task in ("mend", REASK):
+            where = {"round": mend_round(state, role)}
+        elif task in ("decided", "direct"):
+            where = {"round": state["round"] or state["built"]}
+        else:
+            where = {"round": state["round"]}
+        first = state.get("first") or 1
+        rnd, land = where.get("round"), where.get("land")
+        purpose = purpose_of(task, role, rnd, first, land, cost_rows(folder))
+        tagged = {"purpose": purpose, "task": task, **where}
+        # What the person and the script alone write, as the session finds it, for an agent that
+        # can edit: read again the moment it ends, before the script writes anything (276).
+        watched = watched_texts(folder) if role in EDITS_ROLES else None
+        started = _utc_now()
+        # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
+        code, replies, problem, figures, *streamed = _claude(argv, root)
     edited = session_edits(root, folder, role, task, session, watched) if watched else None
     calls = streamed[0] if streamed else None
     if figures:
@@ -7567,17 +7800,23 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
         target = run / "waves" / f"wave-{done + 1}.md"
     else:
         target = run / "intents" / f"{seed}.md"
-    session = str(uuid.uuid4())
-    sessions = run / "runs" / f"{role}.sessions"
-    sessions.parent.mkdir(parents=True, exist_ok=True)
-    with sessions.open("a", encoding="utf-8", newline="\n") as f:
-        f.write(session + "\n")
     cfg, _ = load_config(main)
-    argv = ["claude", "-p", prompt, "--agent", f"sdlc-factory:{role}", "--model", AUTOPILOT_MODEL]
-    argv += ["--permission-mode", cfg["mode"], "--output-format", "stream-json", "--verbose"]
-    argv += ["--session-id", session]
-    started = _utc_now()
-    code, replies, problem, figures, *_ = _claude(argv, main)
+    # Its weight in the machine's pool (355 R4), before anything is written; past the wait, a
+    # problem with nothing recorded (R8).
+    try:
+        with agent_hold(main, cfg["machine"], f"autopilot-{task}"):
+            session = str(uuid.uuid4())
+            sessions = run / "runs" / f"{role}.sessions"
+            sessions.parent.mkdir(parents=True, exist_ok=True)
+            with sessions.open("a", encoding="utf-8", newline="\n") as f:
+                f.write(session + "\n")
+            argv = ["claude", "-p", prompt, "--agent", f"sdlc-factory:{role}"]
+            argv += ["--model", AUTOPILOT_MODEL, "--permission-mode", cfg["mode"]]
+            argv += ["--output-format", "stream-json", "--verbose", "--session-id", session]
+            started = _utc_now()
+            code, replies, problem, figures, *_ = _claude(argv, main)
+    except SlotWaitExpired as e:
+        return emit({"task": task, "role": role, "problem": _agent_wait_problem(e)}, 1)
     if figures:
         record_cost(run, session, role, AUTOPILOT_MODEL, figures, started, _utc_now(),
                     {"purpose": "autopilot", "task": task})  # fmt: skip
@@ -7627,7 +7866,7 @@ OWN_SCRIPT_ENV = "SDLC_OWN_SCRIPT"
 # `preflight` are pinned (`_sdlc(..., pinned=True)`) to this factory's own version, never the
 # change's, so the half of a landing that calls them and the half that answers always come from
 # one tree (269).
-UNSET_FOR_SDLC = ("SDLC_CLOSE_RAN", OWN_SCRIPT_ENV, "VIRTUAL_ENV")
+UNSET_FOR_SDLC = ("SDLC_CLOSE_RAN", OWN_SCRIPT_ENV, "VIRTUAL_ENV", MACHINE_HELD)
 # What the approver proposes as the change's release impact, read by land.
 # The release impacts, a copy of `sdlc.py`'s `IMPACTS`, pinned by `tests/test_train.py`: what a
 # person may give a change at the landing (`train --begin --impact`, 275).
@@ -7712,11 +7951,14 @@ def sdlc_path(factory: Path = FACTORY_ROOT) -> tuple[Path | None, str | None]:
     return None, f"no sdlc {mine} beside this factory: install sdlc, which the factory depends on"
 
 
-def _sdlc(args: list[str], cwd: Path, *, pinned: bool = False) -> tuple[int, dict | None, str]:
+def _sdlc(
+    args: list[str], cwd: Path, *, pinned: bool = False, cpus: int | None = None
+) -> tuple[int, dict | None, str]:
     """Run `sdlc.py <args>` of this factory's own version from `cwd`, and return its exit, its
     JSON when it printed one, and its output. Text mode in UTF-8, no shell, nothing on stdin.
     `pinned` stops `sdlc.py` handing the command to a change's own `scripts/` (`OWN_SCRIPT_ENV`),
-    so this version answers it too."""
+    so this version answers it too; `cpus`, a step's share of the machine, is set as `SDLC_CPUS`
+    over any value already there, for the acceptance checks `accept` runs (355 R11)."""
     path, why = sdlc_path()
     if path is None:
         return 1, None, why or ""
@@ -7726,6 +7968,8 @@ def _sdlc(args: list[str], cwd: Path, *, pinned: bool = False) -> tuple[int, dic
     env = {k: v for k, v in host_env().items() if k not in UNSET_FOR_SDLC}
     if pinned:
         env[OWN_SCRIPT_ENV] = "factory"
+    if cpus is not None:
+        env[SDLC_CPUS] = str(cpus)
     try:
         done = subprocess.run(
             [*argv, str(path), *args], cwd=cwd, capture_output=True, encoding="utf-8",
@@ -7993,7 +8237,8 @@ def cmd_accept(root: Path, ident: str) -> int:
     train. A loop's attempt carries its `By:` line (`_accept_by()`), so only a person's is counted
     as a stop. Before
     the landing's commit it records the landing step `checks` (`_record_land()`), for the board;
-    after, `recheck`, its own step after the gate."""
+    after, `recheck`, its own step after the gate. Both after it holds an accept's weight in the
+    machine's pool at `land` (355 R4): past the wait, a refusal with nothing recorded (R8)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -8001,8 +8246,14 @@ def cmd_accept(root: Path, ident: str) -> int:
     if why := _unvouched_refusal(root, folder, path):
         return emit({"change": folder.name, "refusals": [why]}, 1)
     build = accept_build(root, folder)
-    _record_land(root, folder, "checks" if _before_commit(folder) else "recheck")
-    out, why = _accept_attempt(root, folder, build, _accept_by())
+    machine = load_config(root)[0]["machine"]
+    try:
+        with machine_slots(root, machine, folder.name, "accept", "land"):
+            _record_land(root, folder, "checks" if _before_commit(folder) else "recheck")
+            cpus = accept_share(machine)
+            out, why = _accept_attempt(root, folder, build, _accept_by(), cpus)
+    except SlotWaitExpired as e:
+        why = f"{e}, so no check ran and nothing was recorded"
     if why:
         return emit({"change": folder.name, "refusals": [why]}, 1)
     return emit(out, 0 if out["verdict"] == "PASS" else 1)
@@ -8017,14 +8268,21 @@ def cli_accept(root: Path, args) -> int:
     return cmd_accept(root, args.id)
 
 
+def accept_share(machine: dict) -> int:
+    """An accept's share of the machine, for its acceptance checks' `SDLC_CPUS` (355 R11)."""
+    weight = step_weight("accept", machine["slots"], machine["gate_jobs"])
+    return machine_share(weight, machine["slots"])
+
+
 def _accept_attempt(
-    root: Path, folder: Path, build: str, by: str | None = None
+    root: Path, folder: Path, build: str, by: str | None = None, cpus: int | None = None
 ) -> tuple[dict, str | None]:
-    """Run change `folder`'s acceptance checks through `sdlc.py accept` and add the attempt on
-    `build` to `build/land-accept.md`, vouched: what `cmd_accept()` and `cmd_precheck()` both run.
+    """Run change `folder`'s acceptance checks through `sdlc.py accept`, told `cpus` as their
+    `SDLC_CPUS`, and add the attempt on `build` to `build/land-accept.md`, vouched: what
+    `cmd_accept()` and `cmd_precheck()` both run, each holding its weight in the machine's pool.
     `sdlc.py accept`'s JSON with the `verdict`, `attempt` and `to`; or why nothing was recorded."""
     path = accept_path(folder)
-    code, found, said = _sdlc(["accept", folder.name], root)
+    code, found, said = _sdlc(["accept", folder.name], root, cpus=cpus)
     if found is None:
         return {}, f"sdlc.py accept: {said.strip()[-500:]}"
     verdict = "PASS" if code == 0 and found.get("passed") else "FAIL"
@@ -8925,25 +9183,34 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
         refusals.append("no spec.md template: install sdlc beside the factory")
     if refusals:
         return emit({"seed": seed, "refusals": refusals}, 1)
-    (folder / "runs").mkdir(parents=True, exist_ok=True)
-    if scaffold is not None:
-        (folder / "spec.md").write_text(scaffold, encoding="utf-8", newline="\n")
-    if resumed:
-        session, how = ids[-1], "--resume"
-    else:
-        session, how = str(uuid.uuid4()), "--session-id"
-        with sessions.open("a", encoding="utf-8", newline="\n") as f:
-            f.write(session + "\n")
     cfg, _ = load_config(main)
     role = "spec-writer"
-    model = model_for(role, cfg, 2, "full")
-    argv = ["claude", "-p", seed_spec_prompt(main, folder, words, recheck)]
-    argv += ["--agent", f"sdlc-factory:{role}", "--model", model, "--permission-mode", cfg["mode"]]
-    argv += ["--output-format", "stream-json", "--verbose", how, session]
-    tagged = {"purpose": purpose_of("spec", role, None, 1, None, cost_rows(folder)),
-              "task": "spec", "round": None}  # fmt: skip
-    started = _utc_now()
-    code, replies, problem, figures, *_ = _claude(argv, main)
+    hold = ExitStack()
+    # Its weight in the machine's pool (355 R4), before anything is written (R8).
+    try:
+        hold.enter_context(agent_hold(main, cfg["machine"], f"seed-{seed}"))
+    except SlotWaitExpired as e:
+        return emit({"seed": seed, "task": "spec", "role": role,
+                     "problem": _agent_wait_problem(e)}, 1)  # fmt: skip
+    with hold:
+        (folder / "runs").mkdir(parents=True, exist_ok=True)
+        if scaffold is not None:
+            (folder / "spec.md").write_text(scaffold, encoding="utf-8", newline="\n")
+        if resumed:
+            session, how = ids[-1], "--resume"
+        else:
+            session, how = str(uuid.uuid4()), "--session-id"
+            with sessions.open("a", encoding="utf-8", newline="\n") as f:
+                f.write(session + "\n")
+        model = model_for(role, cfg, 2, "full")
+        argv = ["claude", "-p", seed_spec_prompt(main, folder, words, recheck)]
+        argv += ["--agent", f"sdlc-factory:{role}", "--model", model]
+        argv += ["--permission-mode", cfg["mode"], "--output-format", "stream-json", "--verbose"]
+        argv += [how, session]
+        tagged = {"purpose": purpose_of("spec", role, None, 1, None, cost_rows(folder)),
+                  "task": "spec", "round": None}  # fmt: skip
+        started = _utc_now()
+        code, replies, problem, figures, *_ = _claude(argv, main)
     if figures:
         record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
     out = {"seed": seed, "task": "spec", "role": role, "model": model, "session": session,

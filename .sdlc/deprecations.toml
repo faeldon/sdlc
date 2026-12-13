@@ -9,3 +9,9 @@
 # remove_in = "2.0.0"                     # quoted X.Y.Z: the release that no longer carries it
 # where = "scripts/sdlc.py load_config"   # where the shim is
 # test = "tests/test_sdlc.py::test_old_flag_still_reads"   # optional: the test that goes with it
+
+[[shim]]
+name = "gate-jobs"
+remove_in = "1.16.0"
+where = "plugins/factory/scripts/factory.py _gate_jobs, _machine; scripts/sdlc.py _machine_at"
+test = "tests/test_machine.py::test_gate_jobs_is_deprecated_but_still_read"

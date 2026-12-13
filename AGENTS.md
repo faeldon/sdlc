@@ -306,18 +306,17 @@ and `factory.py`'s docstring describe it. `sdlc`'s cached copy carries the folde
 (`test_sdlc_loads_nothing_from_plugins`), and knows only whether it is enabled, from Claude Code's
 settings files (`factory_enabled()`, `config`'s `factory`, nothing run), for intent's
 `yes, for the factory` and the hand gate. `factory.py` never imports `sdlc.py`, and `sdlc` only
-reads the files a run leaves in a change's folder, the base branch's `gate_jobs` and the gate slots'
-lock files, for the hand gate (`_hand_slot()`), and appends the hand gate's line to the
-factory's records ledger in the git common dir (`_vouch()`, its line `factory_records.py`'s copy,
-pinned), and writes the hand gate's ticket in the gate queue there while it waits (`_hand_slot()`,
-309), the two files core writes for the factory to read, and reads the queue's tickets and the
-person's urgent marks, for the hand gate, `status` and the board (`gate_queue()`), and, at ship's
-yes alone, ticks a run's
-open defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and
-reads the train's run lock, for the board
-(`train_run_held()`), the train log in the git common dir (`TRAIN_LOG`), for close's split of
-`ready_wait` by cause (`_ready_split()`, 308), autopilot's state and run lock in the git common
-dir (`AUTOPILOT_STATE`, `AUTOPILOT_RUN_LOCK`) and its run's report folder,
+reads the files a run leaves in a change's folder, the base branch's `[machine] slots` and
+`gate_jobs` and the machine slots' lock files, for the hand gate (`_machine_at()`,
+`_hand_slot()`), and appends the hand gate's line to the factory's records ledger in the git common
+dir (`_vouch()`, its line `factory_records.py`'s copy, pinned), and writes the hand gate's ticket in
+the gate queue there while it waits (`_hand_slot()`, 309), the two files core writes for the factory
+to read, and reads the queue's tickets and the person's urgent marks, for the hand gate, `status`
+and the board (`gate_queue()`), and, at ship's yes alone, ticks a run's open defaults in
+`decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads the train's
+run lock, for the board (`train_run_held()`), the train log in the git common dir (`TRAIN_LOG`), for
+close's split of `ready_wait` by cause (`_ready_split()`, 308), autopilot's state and run lock in
+the git common dir (`AUTOPILOT_STATE`, `AUTOPILOT_RUN_LOCK`) and its run's report folder,
 `.sdlc/reports/autopilot/<id>/` (its costs,
 `escalations.md` and `summary.md`), for the board's band (`autopilot_band()`), a seed group's
 private folder, `.sdlc/reports/seeds/<lead>/`, for the board's seed cards (`seed_drafts()`), and
@@ -357,9 +356,11 @@ steps; `fresh` moves a change's branch onto the base before a build or a spec, t
 answer starting `upgrade to Tier 2`, through `sdlc`'s own `upgrade`, once, its round counted as a
 restart's (`read_upgrade()`); `move` moves a Tier 2 requirement to the spec's Verification by one
 fixed edit of `spec.md`, only on the person's blocking answer starting `move R<n> to Verification`,
-the spec itself its record (`move_spec()`), so no agent edits an approved spec; a gate holds one
-of `gate_jobs` slots, locks in the git common dir, never `sdlc.lock`, given in the gate queue's
-order (`queue_order()`: landings, then urgent, then dependents and the longest wait); a gate,
+the spec itself its record (`move_spec()`), so no agent edits an approved spec; every heavy step
+(a gate, `check`, `precheck`, `accept`, an agent session) holds its plugin-defined weight of the
+base branch's `[machine] slots` (`step_weight()`, `machine_slots()`), locks in the git common dir,
+never `sdlc.lock`, given in the gate queue's order (`queue_order()`: landings, then urgent, then
+dependents and the longest wait; `take_plan()`), and is told its share in `SDLC_CPUS`; a gate,
 build or accept
 record is read as a verdict only while the records ledger in the git common dir vouches for it
 (`vouched()`, `RECORDS_LEDGER`), which its writer

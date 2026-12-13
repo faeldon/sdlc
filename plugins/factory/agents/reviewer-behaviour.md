@@ -35,6 +35,11 @@ record is the suite's result for this round, and the script already holds it: wh
 rests on the suite, name that record in prose. A file you read with the Read tool is no command:
 name it in prose, never as a `$ ` line.
 
+Other builds share this machine. Keep what you run within your share of it, the number of cores
+your session is told in `SDLC_CPUS`: a test runner's workers, or a build's jobs, no more than
+that. The whole check runs only through the `check` command your prompt names, which waits its
+turn for the machine; never another way.
+
 Run nothing in the background. A background task's notice wakes your session after your
 reply, to answer it again. Everything you run, you run in the foreground.
 

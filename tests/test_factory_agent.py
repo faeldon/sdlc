@@ -174,7 +174,7 @@ def test_gate_jobs_is_read_from_the_base_branch_and_checked(tmp_path, capsys, ba
     _, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert out["gate_jobs"] == 3
     (root / ".sdlc" / "factory.toml").write_text("gate_jobs = 3\n", encoding="utf-8")
-    assert factory.load_config(root)[1] == []
+    assert [w for w in factory.load_config(root)[1] if "deprecated" not in w] == []
     (root / ".sdlc" / "factory.toml").unlink()
     _on_main(root, f"gate_jobs = {bad}\n")
     cfg, warnings = factory.load_config(root)

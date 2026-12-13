@@ -34,6 +34,11 @@ ran it on this build before any reviewer, and its record is
 no review would have started. Read it for the gate's result and its test count; never run the
 gate yourself.
 
+Other builds share this machine. Keep what you run within your share of it, the number of cores
+your session is told in `SDLC_CPUS`: a test runner's workers, or a build's jobs, no more than
+that. The whole check runs only through the `check` command your prompt names, never another
+way; that gives you no leave to run it, which this file forbids you.
+
 Run nothing in the background. A background task's notice wakes your session after your
 reply, to answer it again. A test you run to check a claim is a named one, run in the foreground.
 

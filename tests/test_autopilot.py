@@ -1832,14 +1832,13 @@ def test_take_markers_moves_both_markers_out_of_the_env(monkeypatch, given) -> N
 @pytest.mark.portable
 def test_child_env_drops_the_markers_and_sets_the_share(monkeypatch) -> None:
     """293 R8: `child_env()` starts from `os.environ`, drops both loops' markers even while they
-    are set there, sets `SDLC_CPUS` to the share of `jobs` over any value already set, and with no
-    `jobs` leaves `SDLC_CPUS` as this process has it."""
+    are set there, sets `SDLC_CPUS` to the share it is given over any value already set, and with
+    none leaves `SDLC_CPUS` as this process has it."""
     for name in MARKERS:
         monkeypatch.setenv(name, f"{name}-value")
     monkeypatch.setenv("SDLC_CPUS", "77")
     monkeypatch.setenv("SDLC_SOMETHING_ELSE", "kept")
-    monkeypatch.setattr(factory.os, "process_cpu_count", lambda: 18, raising=False)
-    shared, plain = factory.child_env(2), factory.child_env()
+    shared, plain = factory.child_env(9), factory.child_env()
     for env in (shared, plain):
         assert not [n for n in MARKERS if n in env], env
         assert env["SDLC_SOMETHING_ELSE"] == "kept"
@@ -1868,11 +1867,10 @@ def test_child_env_leaves_out_the_plugins_environment(monkeypatch, tmp_path) -> 
     own, person = _fake_env(monkeypatch, tmp_path)
     for name in MARKERS:
         monkeypatch.setenv(name, f"{name}-value")
-    monkeypatch.setattr(factory.os, "process_cpu_count", lambda: 18, raising=False)
-    for env in (factory.child_env(), factory.child_env(2)):
+    for env in (factory.child_env(), factory.child_env(9)):
         assert env["PATH"] == person and "VIRTUAL_ENV" not in env, env
         assert not [n for n in MARKERS if n in env], env
-    assert factory.child_env(2)["SDLC_CPUS"] == "9"
+    assert factory.child_env(9)["SDLC_CPUS"] == "9"
 
 
 @pytest.mark.parametrize("pinned", [False, True])
@@ -1896,15 +1894,14 @@ def test_sdlc_runs_without_the_factorys_environment(monkeypatch, tmp_path, pinne
 
 @pytest.mark.portable
 def test_an_agent_session_gets_the_share(tmp_path, monkeypatch) -> None:
-    """237 R3: an agent session runs with `SDLC_CPUS` set to the share of the base branch's
-    `gate_jobs`, over any value already set, the loops' markers still left out."""
+    """237 R3, 355 R11: an agent session runs with `SDLC_CPUS` set to an agent's share of the base
+    branch's pool, over any value already set, the loops' markers still left out: a pool of 6 on
+    18 cores, an agent weighing 1 of it, is told 3."""
     root = _change(tmp_path)
-    _on_main(root, "gate_jobs = 2\n")
+    _on_main(root, "[machine]\nslots = 6\n")
     monkeypatch.setattr(factory.os, "process_cpu_count", lambda: 18, raising=False)
     monkeypatch.setenv("SDLC_CPUS", "77")
     monkeypatch.setenv(factory.landing.TRAIN_RUN_ENV, "held")
-    env = factory.child_env(factory.load_config(root)[0]["gate_jobs"])
-    assert env["SDLC_CPUS"] == "9" and factory.landing.TRAIN_RUN_ENV not in env
     real, seen = factory.subprocess.run, []
 
     def run(argv, *a, **k):
@@ -1915,7 +1912,8 @@ def test_an_agent_session_gets_the_share(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(factory.subprocess, "run", run)
     factory._claude(["claude"], root)
-    assert seen and seen[-1]["SDLC_CPUS"] == "9", seen
+    assert seen and seen[-1]["SDLC_CPUS"] == "3", seen
+    assert factory.landing.TRAIN_RUN_ENV not in seen[-1]
 
 
 def test_an_agent_run_reads_the_closes_once(tmp_path, capsys, monkeypatch) -> None:

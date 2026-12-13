@@ -54,7 +54,8 @@ from test_evidence_record import HOST_PATTERN, base_redacts
 # ---------------------------------------------------------------- config
 
 
-def test_config_defaults_and_its_warnings(tmp_path: Path) -> None:
+def test_config_defaults_and_its_warnings(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(factory, "usable_cores", lambda: 8)
     cfg, warnings = factory.load_config(tmp_path)
     assert cfg == {
         "reviewers": FULL,
@@ -65,6 +66,7 @@ def test_config_defaults_and_its_warnings(tmp_path: Path) -> None:
         "land": {"auto": True, "batch": 5, "moves": 3, "behind": 20},
         "ui": factory.DEFAULTS["ui"],
         "gate_jobs": 1,
+        "machine": {"slots": 8, "gate_jobs": 1, "gate_weight": 6},
         "park": {"exit": None, "deadline": 60, "retry": 5},
         "evidence": {"redact": []},
     }

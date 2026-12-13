@@ -4485,3 +4485,25 @@ def test_the_board_shows_the_gate_queue(repo) -> None:
     strip = re.search(r"function gateQueue\(q\) \{(.*?)\n\}", page, re.S)
     assert strip and "h(" in strip.group(1) and "HTML" not in strip.group(1), "drawn by h()"
     assert "st.gate_queue" in page
+
+
+@pytest.mark.portable
+def test_the_board_strip_names_each_kind(repo) -> None:
+    """355 R15: `/state.json`'s `gate_queue` carries each waiting step's `kind` and `weight`, and
+    the page's `gateQueue()` draws both, with `h()`."""
+    common = _common(repo)
+    tickets = [factory._take_ticket(common, "001-reopen-drafts", "normal", 0, "agent", 2),
+               factory._take_ticket(common, "002-draft-history", "land", 0, "accept",
+                                    7)]  # fmt: skip
+    try:
+        queue = board.state(repo)["gate_queue"]
+        assert [(q["change"], q["kind"], q["weight"]) for q in queue] == [
+            ("002-draft-history", "accept", 7),
+            ("001-reopen-drafts", "agent", 2),
+        ], queue
+    finally:
+        for token, fd in tickets:
+            factory._drop_ticket(common, token, fd)
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    strip = re.search(r"function gateQueue\(q\) \{(.*?)\n\}", page, re.S).group(1)
+    assert "${g.kind}" in strip and "g.weight" in strip and "h(" in strip, strip
