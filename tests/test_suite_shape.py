@@ -5,6 +5,8 @@ prints or patches something, and a reviewer has to look to find it doesn't (nit 
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -53,3 +55,57 @@ def test_no_test_takes_a_fixture_it_never_uses() -> None:
         for each in unused_fixtures(path.read_text(encoding="utf-8"))
     ]
     assert found == [], "drop the argument:\n" + "\n".join(found)
+
+
+def _commit_in_scratch(root: Path) -> subprocess.CompletedProcess[str]:
+    """`git init` and one commit in `root`, with whatever config the environment gives git."""
+    root.mkdir()
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "init"]):
+        done = subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, encoding="utf-8", errors="replace"
+        )
+        if done.returncode:
+            return done
+    return done
+
+
+@pytest.mark.portable
+def test_no_test_reads_the_persons_global_or_system_git_config(tmp_path: Path, monkeypatch) -> None:
+    """A person's `commit.gpgsign` (here with a `gpg.program` that doesn't exist, in a stand-in
+    home, never the real one) can't fail a test's commit (353): `conftest.py` points
+    `GIT_CONFIG_GLOBAL` at an empty file and sets `GIT_CONFIG_NOSYSTEM` for every test, and each
+    child a test starts inherits both. The same config does bite once they are taken away, so the
+    stand-in is a real one."""
+    hostile = "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent/gpg\n"
+    home = tmp_path / "home"
+    (home / ".config" / "git").mkdir(parents=True)
+    (home / ".gitconfig").write_text(hostile, encoding="utf-8", newline="\n")
+    (home / ".config" / "git" / "config").write_text(hostile, encoding="utf-8", newline="\n")
+    system = tmp_path / "system-gitconfig"
+    system.write_text(hostile, encoding="utf-8", newline="\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(system))
+
+    done = _commit_in_scratch(tmp_path / "isolated")
+    assert done.returncode == 0, done.stderr
+
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    signed = _commit_in_scratch(tmp_path / "global")
+    assert signed.returncode != 0, "the stand-in global config never asked to sign"
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-such-config"))
+    monkeypatch.delenv("GIT_CONFIG_NOSYSTEM", raising=False)
+    signed = _commit_in_scratch(tmp_path / "system")
+    assert signed.returncode != 0, "the stand-in system config never asked to sign"
+
+
+@pytest.mark.portable
+def test_a_tests_own_undo_keeps_git_from_the_persons_config(monkeypatch) -> None:
+    """A test that calls `monkeypatch.undo()` part way (to run on with its stand-ins gone) still
+    keeps git from the person's global and system config, and keeps the author the suite gives
+    (353): both sit beneath the test's own patches, where its `undo()` can't take them away."""
+    monkeypatch.setenv("SDLC_ANY", "1")
+    monkeypatch.undo()
+    assert os.environ.get("GIT_CONFIG_GLOBAL")
+    assert os.environ.get("GIT_CONFIG_NOSYSTEM") == "1"
+    assert os.environ.get("GIT_AUTHOR_NAME") and os.environ.get("GIT_COMMITTER_EMAIL")

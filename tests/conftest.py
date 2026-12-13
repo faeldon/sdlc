@@ -11,12 +11,22 @@ from types import ModuleType
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def git_identity(monkeypatch) -> None:
-    """`close` commits on main, so the git it runs needs an author, as a host's git has one."""
-    for role in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{role}_NAME", "t")
-        monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@t")
+@pytest.fixture(scope="session", autouse=True)
+def git_identity(tmp_path_factory):
+    """`close` commits on main, so the git it runs needs an author, as a host's git has one. And
+    git, in every test and in every child it starts, reads no global or system config (353): a
+    person's `commit.gpgsign` or `init.defaultBranch` never reaches a test, and a test that needs
+    a setting sets it itself. Set once a session on a `MonkeyPatch` of its own, so a test's own
+    `monkeypatch.undo()` never takes any of it away; a test's own patch still lasts that test."""
+    path = tmp_path_factory.mktemp("git") / "gitconfig"
+    path.write_text("", encoding="utf-8", newline="\n")
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("GIT_CONFIG_GLOBAL", str(path))
+        patched.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        for role in ("AUTHOR", "COMMITTER"):
+            patched.setenv(f"GIT_{role}_NAME", "t")
+            patched.setenv(f"GIT_{role}_EMAIL", "t@t")
+        yield
 
 
 def _scripts_that_read_memory() -> list[ModuleType]:

@@ -1,0 +1,7 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Put the new test in `tests/test_suite_shape.py` rather than a new file. Going ahead with that unless told otherwise. → settled by the approver: the intent asks for "a new test" without naming a file, `tests/test_suite_shape.py`'s docstring covers checks on the suite itself, the test is there, and all three round-1 reviews passed it.
+  - OPTION: `tests/test_suite_shape.py` — it already holds tests about the suite itself; one more test makes the file a bit longer
+  - OPTION: a new `tests/test_git_isolation.py` — easier to find by name; adds one more small file
+  - WHY: that file's docstring says it holds checks on the suite itself, which this test is
+- [x] R1 (person, fix): behaviour: tests/test_train.py:299: with `commit.gpgsign=true` in the global config, `test_the_handoff_passes_the_hold_and_the_child_takes_no_lock` fails (`git … commit -m 'ship 001-reopen'` exits 128), though it passes without that config. Its `monkeypatch.undo()` also removes the autouse fixture's `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`, so the rest of the test reads the person's git config. The intent says every test reads none and the suite passes with signing on. Scope the patch with `with monkeypatch.context() as patched:` instead, or keep the isolation somewhere `undo()` can't remove it. The other `monkeypatch.undo()` calls drop the isolation the same way: `tests/test_train.py:1895`, `tests/test_land.py:4630`, `tests/test_host_cases.py:623`, `tests/test_evidence_record.py:471` and `tests/test_holding.py:393` and `:1078`.
