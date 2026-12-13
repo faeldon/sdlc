@@ -1,4 +1,0 @@
-{"step": "gate", "kind": "gate", "since": "2026-12-13T15:07:16Z", "until": "2026-12-13T15:09:23Z", "pool": 126.9, "memory": 0.0, "took": true}
-{"step": "agent", "kind": "agent", "since": "2026-12-13T15:22:57Z", "until": "2026-12-13T15:23:28Z", "pool": 31.1, "memory": 0.0, "took": true}
-{"step": "agent", "kind": "agent", "since": "2026-12-13T15:22:57Z", "until": "2026-12-13T15:23:39Z", "pool": 41.9, "memory": 0.0, "took": true}
-{"step": "agent", "kind": "agent", "since": "2026-12-13T15:24:14Z", "until": "2026-12-13T15:24:56Z", "pool": 42.2, "memory": 0.0, "took": true}

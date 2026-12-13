@@ -486,22 +486,6 @@ After: 2026-12-13-19
 Theme: factory
 Raised 2026-12-13.
 
-## [2026-12-13-24] [bug] A spec sends a revert-only requirement to a suite test, not checks.md
-
-The spec-writer's instructions and templates/spec.md tell each requirement to name "the test that
-would fail without it", and never say that a requirement only a deliberate revert could break (a
-file removed, a name retired, a sentence added to a doc) goes to a checks.md section. The builder's
-and reviewer-test's instructions do say so, but a builder follows the approved spec's Check: line
-over its own rule, and reviewer-test accepted the suite test because the spec named it. A host landed
-three such tests in one change, and an audit then found about 60 more of the kind. It should: the
-spec-writer and the spec template send revert-only requirements to checks.md, and reviewer-test asks
-for a revert-only suite test to move there even when the spec named it.
-
-Severity: low
-Paths: plugins/factory/agents/spec-writer.md, templates/spec.md, plugins/factory/agents/reviewer-test.md
-Issue: #358
-Theme: tests
-
 ## [2026-12-13-25] [idea] Let a host check a change before the landing's gate
 
 A change can carry a test that can't pass on the base branch's data (for example, an expected-values
@@ -542,3 +526,29 @@ pre-existing: plugins/factory/scripts/factory.py:5086: `_record_write(..., appen
 
 Severity: low
 Paths: plugins/factory/scripts/factory.py
+
+## [2026-12-14-1] [bug] reviewer-code can ask for a suite test for a requirement that checks.md already proves
+
+Found by the review of 362-revert-only-to-checks.
+pre-existing: plugins/factory/agents/reviewer-code.md:67: the code reviewer counts "code but no test that would fail without it" as a finding, and line 100 makes a requirement with no test Required. Neither exempts a requirement proved by a `checks.md` section, as `guide/review.md` (Pass 1) does. It can ask for the very suite test this change tells reviewer-test to reject. Add the same "unless only a revert could fail it and `checks.md` holds the check" clause.
+
+Severity: med
+Paths: plugins/factory/agents/reviewer-code.md
+
+## [2026-12-14-2] [bug] the approver escalates a requirement that checks.md proves as one with no test
+
+Found by the review of 362-revert-only-to-checks.
+pre-existing: plugins/factory/agents/approver.md:55: "a requirement with no test" (also line 112) is always a reason to escalate, with no exemption for a requirement that a sound `checks.md` section proves. Say that such a requirement counts as covered.
+
+Severity: low
+Paths: plugins/factory/agents/approver.md
+
+## [2026-12-14-3] [nit] the bullet still opens "each naming the test that would fail without it", which the new sentence a few lines down then contradicts for revert-only requirements.
+
+Raised by the code review of 362-revert-only-to-checks, round 1: plugins/factory/agents/spec-writer.md:41: the bullet still opens "each naming the test that would fail without it", which the new sentence a few lines down then contradicts for revert-only requirements. Say "the test or check that would fail without it".
+
+Theme: docs
+Paths: plugins/factory/agents/spec-writer.md
+Cost: S
+Value: med
+Raised by: 362-revert-only-to-checks (correctness)
