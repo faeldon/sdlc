@@ -327,7 +327,17 @@ def test_the_ui_and_ux_reviews_of_a_round_run_at_once(
     serve = f'"{sys.executable}" "{tmp_path / "building_serve.py"}" {{port}} {{fixture}}'
     ui = _ui(tmp_path, serve, fixture="fixtures/drafts", pages=["/"], widths=[[390, 844]])
     toml = "[ui]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in ui.items() if v is not None)
-    _on_main(root, toml)
+    # 364: the smallest pool whose agents' part holds both reviewers at once, pinned, so their
+    # meeting never rests on the machine's cores; the pool one core gives (or a 4-core runner's)
+    # holds only one.
+    jobs = factory.DEFAULTS["gate_jobs"]
+    slots = next(
+        n
+        for n in range(1, 65)
+        if len(factory.slot_range("agent", n, jobs)) >= 2 * factory.step_weight("ui-agent", n, jobs)
+    )
+    _on_main(root, toml + f"\n[machine]\nslots = {slots}\n")
+    monkeypatch.setattr(factory, "usable_cores", lambda: 1)
     _touch(root, "web/page.html")
     _build_report(root, 1)
     # Both copy their fixture before either serves, as two reviewers started together may.

@@ -943,13 +943,19 @@ def test_a_call_splits_around_a_heredoc() -> None:
     assert parts(f"{even}\nls") == [("", even), (";", "ls")], "an escaped backslash joins nothing"
 
 
-def test_a_cited_heredoc_and_the_line_after_it_count_as_run(tmp_path) -> None:
+def test_a_cited_heredoc_and_the_line_after_it_count_as_run(tmp_path, monkeypatch) -> None:
     """352: a call that writes a script with a heredoc and runs it on the next line (344's and
     348's behaviour replies), cited as two commands, reads as run; for the builder the exit rule
     stands, so only a part whose exit the call tells clears its claim, and a heredoc call that
-    exited non-zero clears no earlier command's."""
-    written = "cat > /tmp/probe.py <<'EOF'\nimport json\nprint(json.dumps({1: 2}))\nEOF"
-    run = "python3 /tmp/probe.py"
+    exited non-zero clears no earlier command's. 364: the probe's path is one no machine's temp
+    dir or home can hold, so it is recorded word for word; the temp dir is `/tmp` here, as on a
+    Linux runner, where a probe written under `/tmp` would be recorded as `<tmp>/…`."""
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", "/tmp")
+    probe = "scratch/probe.py"
+    written = f"cat > {probe} <<'EOF'\nimport json\nprint(json.dumps({{1: 2}}))\nEOF"
+    run = f"python3 {probe}"
     call = _call(f"{written}\n{run}", 0)
     reply = f"Done.\n\n## Evidence\n\n$ {written}\n$ {run}\n"
     found = _judged(tmp_path, "reviews/round-1/behaviour.md", reply, [call], role="behaviour")
@@ -963,7 +969,7 @@ def test_a_cited_heredoc_and_the_line_after_it_count_as_run(tmp_path) -> None:
     assert factory.evidence.command_parts(chained["command"]) == [("", chained["command"])], (
         "a delimiter line with more on it closes nothing, so the call stays whole"
     )
-    split, opened = factory.evidence.command_parts, "cat > /tmp/probe.py <<'EOF'"
+    split, opened = factory.evidence.command_parts, f"cat > {probe} <<'EOF'"
     rest = written.removeprefix(opened)
     part_exit = factory.evidence._part_exit
     for line, exits in (
