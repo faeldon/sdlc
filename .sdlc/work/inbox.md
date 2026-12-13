@@ -530,14 +530,6 @@ pre-existing: [context] docs/REFERENCE.md:658: lines 658-659, 680, 696, 706, 710
 Severity: low
 Paths: docs/REFERENCE.md
 
-## [2026-12-14-5] [bug] A change's own [git] base can pick the factory.toml its landing recheck reads
-
-Found by the review of 365-land-probe.
-pre-existing: plugins/factory/scripts/factory.py:884: `_base_factory(root)` finds the base by calling `_base(root)`, which reads `[git] base` from the on-disk `.sdlc/config.toml` of whatever checkout `root` is. `_land_readiness()` passes the change's worktree as `root` (landing.py:1906). So during `land`, `[land]` is read from whichever branch the change names, not always from the base branch: `auto` and `batch` today, and now `probe` too, for `land --by auto`. The fix is the same: resolve the base from the main checkout.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
-
 ## [2026-12-14-6] [bug] The factory README's risk-signal list leaves out behind and a person's step
 
 Found by the review of 365-land-probe.
@@ -597,3 +589,11 @@ Paths: plugins/factory/scripts/factory.py
 Cost: S
 Value: med
 Raised by: 363-agent-command-slots (correctness)
+
+## [2026-12-14-15] [bug] `sdlc.py context` run from a worktree takes its default base from that worktree's config
+
+Found by the review of 367-base-from-main-checkout.
+pre-existing: scripts/sdlc.py:12135: `cmd_context()` takes its default base from `load_config(root)`, which reads the config of whatever checkout it is given. From a change's worktree, the change's own `[git] base` picks what the context-doc list is diffed against. I read this in the code and did not run it.
+
+Severity: low
+Paths: scripts/sdlc.py
