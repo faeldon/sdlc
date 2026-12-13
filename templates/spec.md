@@ -17,7 +17,8 @@ updated: YYYY-MM-DD
 
 <Numbered, each one checkable. "R3. Saving a draft twice keeps one draft, and the test asserting it
 fails if a second row appears" — not "should work correctly". These become the review's checklist
-and the test names.>
+and the test names. One only a deliberate revert could break (a file moved, a sentence added) names
+a `checks.md` section, never a suite test: the process doc's *Acceptance*.>
 
 1.
 2.

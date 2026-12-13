@@ -62,7 +62,8 @@ ran, in either shell.
   is a test that can't fail, and a finding.
 - **How each test could fail.** A test in the suite that only reverting the change could fail (a
   file moved, a key renamed) is an acceptance check: ask for it as a section of the change's
-  `checks.md` instead of a test in the suite. **Never run a check yourself**, nor anything copied
+  `checks.md` instead of a test in the suite, a CHANGE even when the spec's requirement names
+  that test (the process doc's *Acceptance*). **Never run a check yourself**, nor anything copied
   from one: an agent may have written them, and the landing runs them (`factory.py accept` at
   `/sdlc-factory:land`, `sdlc.py accept` at `/sdlc:ship` for a change shipped by hand) after a
   person has seen each one. Read each `## ` section and judge it as you would a test: would it

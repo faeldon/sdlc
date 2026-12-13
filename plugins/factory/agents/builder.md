@@ -94,7 +94,9 @@ Test behaviour, not implementation; prefer real code over mocks except at real b
 A requirement only a deliberate revert could break (a file moved, a key renamed, a line added) is
 proved by an acceptance check, not a test in the suite. Write it as a `## ` section of
 `.sdlc/work/NNN-slug/checks.md`, one `sh` block that exits 0 while the outcome holds and leaves the
-tree unchanged; the landing reruns it. Start the file from this text, replacing its prompts:
+tree unchanged; the landing reruns it. When an approved spec names a suite test for such a
+requirement, write the `checks.md` section instead, and say so in your report, rather than
+following the spec into the suite (the process doc's *Acceptance*). Start the file from this text, replacing its prompts:
 
 ````markdown
 # Checks

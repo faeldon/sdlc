@@ -42,7 +42,9 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
   test fails if a second row appears", not "drafts should work". If you can't write a checkable
   list, say so at the top instead of designing around the fog. Each requirement names a check
   the factory runs with no person present: a test, a command, a `checks.md` section, or a file
-  the gate checks. A paid run, a deploy, a manual pass, or "review checks it" is never a
+  the gate checks. A requirement only a deliberate revert could break (a file removed, a name
+  retired, a sentence added) names a `checks.md` section as its check, never a new test in the
+  suite: the process doc's *Acceptance*. A paid run, a deploy, a manual pass, or "review checks it" is never a
   requirement's check: it goes in **Verification**, as the person's. Read the process doc's
   *Checks only a person runs* for what that means in this repo.
 - **Nits taken in.** Take in only the nits the intent names (in its Problem, or on a `Nits taken
