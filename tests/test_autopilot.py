@@ -267,6 +267,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: ["one", "two"])
     monkeypatch.setattr(L, "nit_findings", lambda root, folder, cfg: [])
     monkeypatch.setattr(L, "read_impact", lambda folder: "major")
+    monkeypatch.setattr(L, "run_probe", lambda tree, command: ("refused", '"table empty"'))
     _ledger(
         folder,
         DEFAULT_LINE,
@@ -296,7 +297,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
         folder,
         root,
         "ESCALATE",
-        {"land": {"auto": False}},
+        {"land": {"auto": False, "probe": "sh probe.sh {checkout}"}},
         pre,
         unreviewed=None,
         kinds=kinds,
@@ -358,6 +359,33 @@ def test_autopilot_holds_a_change_with_a_person_step(tmp_path, monkeypatch) -> N
     begun = next(c for c in calls if c[:2] == ["train", "--begin"])
     assert "008" not in begun and "009" in begun, begun
     assert got["landed"] == [plain]
+
+
+def test_autopilot_holds_a_change_the_probe_flags(tmp_path, monkeypatch) -> None:
+    """365 R10: a change whose `land-check` signals include the host's probe is held for the
+    person, never begun or landed, and `probe` is a known risk weight; the rest lands."""
+    probed, plain = "008-probed", "009-plain"
+    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (probed, plain)}}
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    said = 'the host\'s probe refuses it: "table empty"'
+    batch = [
+        {"change": probed, "signal_kinds": ["probe"], "signals": [said]},
+        {"change": plain, "signal_kinds": [], "signals": []},
+    ]
+    outs = {"land-check": {"batch": batch}, "train": {"landed": [plain]}}
+    calls: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        calls.append(list(argv))
+        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, [probed, plain])
+    assert got["held"] == {probed: f"the host's probe flagged it: {said}"}, got["held"]
+    begun = next(c for c in calls if c[:2] == ["train", "--begin"])
+    assert "008" not in begun and "009" in begun, begun
+    assert got["landed"] == [plain]
+    assert "probe" in factory.landing.SIGNAL_KINDS
 
 
 def test_land_batch_skips_a_current_pass(tmp_path, monkeypatch) -> None:

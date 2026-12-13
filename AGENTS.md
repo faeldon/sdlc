@@ -294,9 +294,10 @@ from a worktree session. Every run is a paid model call (by the host's contract,
 `run-cases`, the only caller of a host's `run`, is never in `ALLOW_RULES`, a skill's
 `allowed-tools`, `check.sh` or CI. A host's `scope`, offline and free by its contract, runs from
 a fresh checkout of the base branch inside `preflight` and the factory's `land-check`, the
-change's checkout given to it as `{checkout}`: the one host command a `READ_ONLY` command runs,
-with no prompt (`_base_tree()`, 325; REFERENCE.md, *Your own skills' cases*). A host's run is
-trusted for its last line alone, the `Skill evals:` note.
+change's checkout given to it as `{checkout}`: with the factory's `[land] probe`, which
+`land-check` runs the same way (365), the only host commands a read-only reading
+(`preflight`, `land-check`) runs, each with no prompt (`_base_tree()`, 325; REFERENCE.md,
+*Your own skills' cases*). A host's run is trusted for its last line alone, the `Skill evals:` note.
 `tests/test_evals.py` builds every fixture and runs `vet --strict` on it, so a script change that
 breaks one fails the gate, not a paid run.
 CONTRIBUTING.md, *The skills' cases*.
@@ -341,7 +342,10 @@ through one function (`_run_check()`), the only places it runs a host's command,
 `open-seed`, which runs the base branch's `[commands] worktree_setup` once, after build's yes
 alone, the question naming it, and never under autopilot (`_run_setup()`), and `shots`, which
 starts the base branch's `[ui] serve` and runs its `[ui] shoot` for a UI reviewer's screenshots
-(`shots()`). Landing, in `scripts/landing.py`, is the one place it commits,
+(`shots()`), and `land-check`, which runs the base branch's `[land] probe` for each change from
+a fresh base tree, read-only and with no prompt, reading its `SDLC-PROBE:` last line into a
+`probe` signal, never an exclusion (`run_probe()`, 365). Landing, in `scripts/landing.py`, is the
+one place it commits,
 through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`): a batch lands as a train
 (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
 committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own

@@ -1256,10 +1256,10 @@ def landing_due(state: dict, batch: int) -> list[str]:
 def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     """Land `names` as a train by autopilot: each one's read-only checks run first (`accept`),
     unless its accept record is already a current `PASS` (`precheck`'s, 308), then
-    `land-check` (a change it excludes, or one with skills' cases in scope or a person's step,
-    held), then `train --begin --by autopilot` and `train --run`; a train stop the loop can't
-    take is ended with `train --stop`, which puts every change not landed back, and those are
-    held."""
+    `land-check` (a change it excludes, or one with skills' cases in scope, a person's step or
+    a signal from the host's probe, 365 R10, held), then `train --begin --by autopilot` and
+    `train --run`; a train stop the loop can't take is ended with `train --stop`, which puts
+    every change not landed back, and those are held."""
     held, results, kinds = {}, [], {}
     for name in names:
         mine = state["changes"][name]
@@ -1292,6 +1292,9 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
             held[entry["change"]] = "skills' cases are in its scope: they never run unattended"
         elif any(k == "person" for k, _ in pairs):
             held[entry["change"]] = "a person's step is in it: only the person runs or confirms it"
+        elif probed := [s for k, s in pairs if k == "probe"]:
+            # The host flagged it before the gate (365 R10): only the person weighs that.
+            held[entry["change"]] = "the host's probe flagged it: " + probed[0]
         elif entry["change"] in left:
             batch.append(entry["change"])
     if not batch:

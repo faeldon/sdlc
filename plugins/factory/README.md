@@ -156,7 +156,16 @@ reviewing, and deciding whether to escalate.
   reaches the base branch. A change the gate ejected keeps its stack's conflict resolution
   (`runs/land-resolution`), and its next stack replays it with no resolver when the conflict's
   two sides are the same; one a review or a refusal ejected is resolved afresh. A change at least
-  `[land] behind` commits behind the base branch is a signal, so you see it before the yes. Then the
+  `[land] behind` commits behind the base branch is a signal, so you see it before the yes. So is
+  what your own `[land] probe` says, when the base branch sets one: `land-check` runs that command
+  once for each change, with no prompt, from a fresh checkout of the base branch's tip (so a change
+  can't edit its own answer), `{checkout}` the change's worktree and `{base}` its merge base, each
+  quoted, within 60 seconds, and reads its last line on exit 0: `SDLC-PROBE: pass` is no signal,
+  `SDLC-PROBE: refuse: <reason>` a signal in your words (`Host's probe:` under the change), and
+  anything else (a non-zero exit, a timeout, another line) a signal that it didn't read, never a
+  pass. It is offline and free by your contract, as `[cases] scope` is, holds no machine slot,
+  never ejects, drops or reorders a change, and `land --by auto` runs it again, so a batch it flags
+  never approves itself; autopilot holds such a change for you. Then the
   changes close in order, each by close's fast-forward, so the
   base branch's history reads as a one-at-a-time landing. When the base branch moves under the
   train, every change not landed re-stacks onto it and the tip is gated again, up to `[land] moves`
@@ -203,7 +212,7 @@ reviewing, and deciding whether to escalate.
   kept, acceptance checks not already
   passed on the build as it stands, skills' cases in
   scope (and any that failed, hit the sandbox, were inconclusive or skipped, or a host scope
-  that didn't read), undone notes, nits to file, a
+  that didn't read), your `[land] probe` refusing it or not reading, undone notes, nits to file, a
   hold autopilot recorded in its `runs/autopilot.md`),
   recorded as `Sdlc-Landed: by=auto` on the change's commit and never as your review. Otherwise
   its one question shows what your yes approves, for each change: each acceptance check's name
@@ -819,6 +828,9 @@ batch = 5                                  # the most changes one landing takes
 moves = 3                                  # the most times a landing follows the base branch
 behind = 20                                # commits behind the base branch before land-check
                                            # signals a change (`behind`)
+# probe = "sh scripts/can-land.sh {checkout} {base}"  # your check of each change before the
+                                           # question, run from the base branch's tree; it
+                                           # prints SDLC-PROBE: pass or SDLC-PROBE: refuse: <why>
 
 [autopilot]                                # /sdlc-factory:autopilot, read from the base branch
 # enabled = true                           # off until set: autopilot refuses to begin
@@ -965,7 +977,8 @@ approver's ESCALATE that asks to reconsider the approach or gives a `gate` reaso
 a reviewer or the approver raised that no later builder round says it built (`- BUILT: D<n>`,
 outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check`
 excludes or the train stops on; one with an acceptance check the read-only list refuses, or with
-skills' cases in scope, since neither runs unattended; and a blocking call with no recommendation,
+skills' cases in scope, since neither runs unattended; one your `[land] probe` refuses or can't
+read, which only you weigh; and a blocking call with no recommendation,
 or one recommending `upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE,
 is still handed back at `stage: test`, as the supervisor's own run leaves one, so
 `/sdlc-factory:land` takes it for your landing, its hold a signal there, so the landing always asks;
@@ -1030,7 +1043,9 @@ attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --
 through one function (`_run_check()`), the only places it runs a host's command (but for
 `open-seed`, which runs `[commands] worktree_setup` once after build's yes, the question naming it,
 and never under autopilot, `_run_setup()`, and `shots`, which starts `[ui] serve` and runs
-`[ui] shoot` for a UI reviewer's screenshots, `shots()`), each heavy step holding its weight of
+`[ui] shoot` for a UI reviewer's screenshots, `shots()`, and `land-check`, which runs the base
+branch's `[land] probe` for each change from a fresh base tree, read-only and with no prompt,
+`landing.run_probe()`), each heavy step holding its weight of
 `[machine] slots` (`machine_slots()`), OS locks on `sdlc-factory-gate-<k>.lock` in the git common
 dir that the OS frees however the step ends, and that `sdlc.py gate`, the gate run by hand, takes
 too, through pinned copies; the change brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and
@@ -1081,7 +1096,7 @@ in `scripts/holding.py`, loaded and bound the same way. Its docstring is the hol
 a rule there, not here.
 
 Every host command and agent session the factory starts (the check and the build, the worktree
-setup, the UI server, the screenshot command, and `claude`) gets its environment from one helper,
+setup, the UI server, the screenshot command, the landing's probe, and `claude`) gets its environment from one helper,
 `child_env()`: this one without the loops' markers or an agent's `SDLC_MACHINE_HELD`, and with
 `SDLC_CPUS` for the check, the build and `claude` alone. It starts from `host_env()`, which leaves out the plugin's own virtual
 environment (its `VIRTUAL_ENV` and its `PATH` entries), so a bare `python` in a host's command is

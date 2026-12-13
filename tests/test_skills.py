@@ -1905,6 +1905,20 @@ def test_land_runs_the_cases_before_its_question() -> None:
     assert "approved as shown" in step1
 
 
+def test_the_land_skill_names_the_probe_clause() -> None:
+    """365 R9: the land skill lists the host's probe among Step 1's signals, and Step 2's fullest
+    form holds its clause, right after the skills' cases'."""
+    land = frontmatter.load(BY_ID["sdlc-factory:land"]).content
+    step1 = " ".join(land.split("## Step 1")[1].split("## Step 2")[0].split())
+    assert "the host's probe" in step1 and "[land] probe" in step1
+    step2 = land.split("## Step 2")[1].split("## Step 3")[0]
+    wait = " ".join(w for w in step2.split() if w != ">")
+    assert (
+        "its failed, inconclusive or skipped skills' cases approved as shown, its host probe's "
+        "refusals approved as shown," in wait
+    )
+
+
 def test_the_gate_and_ci_never_run_the_skills_cases() -> None:
     """R13: the cases run only by hand, behind a prompt; never in check.sh or CI."""
     for path in [ROOT / "check.sh", *sorted((ROOT / ".github" / "workflows").glob("*.yml"))]:

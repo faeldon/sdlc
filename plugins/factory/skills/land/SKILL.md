@@ -74,7 +74,8 @@ they were `skipped`, whether a host's run was `inconclusive`, and the `run`), `u
 `shown` line), `assumed` (each assumed decision, by `id`), `recover` (the `How to recover:`
 lines its commit will carry) and `nits` (each agent nit `carry` recorded to file, at most five a
 change, with its `title`, `text`, `theme`, `paths`, `cost`, `value`, `pass`, `role`, `round` and
-`shown` line), each empty when it has none; `excluded`, the changes only
+`shown` line), each empty when it has none, and `probe`, its host probe's signal, there only
+when it has one; `excluded`, the changes only
 `/sdlc:ship` can land, and why (an irreversible path with no `- RECOVER:` line in `decision.md`,
 or a bug proposed on a severity that isn't the process doc's, with no paths, or on an item that
 isn't `pre-existing:`); `over_limit`, those past `batch`; `question`, the batch's question, worded
@@ -129,7 +130,10 @@ rebuilds it on today's base), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), a fix
 made while landing, changes its last landing review kept (`kept`), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
 skills' cases in scope (and any that failed, hit the
-environment, were inconclusive or skipped, or a host scope that didn't read), undone notes, nits to file (and how many fell past the cap of 5), or
+environment, were inconclusive or skipped, or a host scope that didn't read), the host's probe
+refusing it or not reading (`probe`: the base branch's `[land] probe`, run by `land-check` for
+each change from a fresh checkout of the base branch, its reason in the host's words, shown under
+the change as `Host's probe:`, and which autopilot never lands), undone notes, nits to file (and how many fell past the cap of 5), or
 `land.auto` off. A
 change landed with paths no review read says so on its commit (`Sdlc-Landed: by=person
 unreviewed=<n>`). A conflict resolved while landing is seen once every reviewer at the run's depth
@@ -143,7 +147,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 

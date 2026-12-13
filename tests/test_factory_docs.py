@@ -366,3 +366,15 @@ def test_the_docs_name_round_check() -> None:
     assert "round_check" in questions, questions
     readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
     assert "round_check" in readme
+
+
+def test_the_docs_name_the_landing_probe() -> None:
+    """365 R13: the factory README, the reference and AGENTS.md each name `[land] probe` and the
+    `SDLC-PROBE:` lines it answers with."""
+    for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "docs" / "REFERENCE.md",
+                 ROOT / "AGENTS.md"):  # fmt: skip
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert "[land] probe" in text and "SDLC-PROBE:" in text, path.name
+    readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+    block = readme.split("\n[land]", 1)[1].split("\n\n", 1)[0]
+    assert '# probe = "' in block, block

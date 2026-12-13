@@ -5842,3 +5842,432 @@ def test_the_factory_s_git_calls_get_git_env(monkeypatch, tmp_path) -> None:
     factory.landing._git_run(tmp_path, ["cat-file", "blob", "abc"], binary=True)
     assert [env for _, env in seen] == [factory.git_env(editor), plain], seen
     assert seen[0][1]["GIT_EDITOR"] == "true"
+
+
+# ---------------------------------------------------------------- the host's landing probe (365)
+
+
+def _probe_main(root: Path, toml: str) -> None:
+    """Commit `toml` as the base branch's `.sdlc/factory.toml`, from the main checkout."""
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "factory.toml").write_text(toml, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "factory.toml")
+
+
+def test_the_probe_is_the_base_branchs_alone(tmp_path) -> None:
+    """365 R1: `[land] probe` is read from the base branch alone, unset by default; a change that
+    sets or edits its own is never read."""
+    root = _repo(tmp_path)
+    assert factory.load_config(root)[0]["land"]["probe"] is None, "unset by default"
+    _git(root, "checkout", "-q", "-b", "change")
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "factory.toml").write_text('[land]\nprobe = "sh mine.sh"\n', "utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a change sets its own probe")
+    assert factory.load_config(root)[0]["land"]["probe"] is None, "never the change's own"
+    _git(root, "checkout", "-q", "main")
+    _probe_main(root, '[land]\nprobe = "sh probe.sh {checkout}"\n')
+    _git(root, "checkout", "-q", "change")
+    _git(root, "merge", "-q", "-X", "ours", "main", "-m", "edit it")
+    (root / ".sdlc" / "factory.toml").write_text('[land]\nprobe = "true {checkout}"\n', "utf-8")
+    _git(root, "commit", "-q", "-am", "a change edits the base branch's probe")
+    assert factory.load_config(root)[0]["land"]["probe"] == "sh probe.sh {checkout}"
+
+
+@pytest.mark.parametrize("bad", ["3", '""', '"   "', "true", '["sh"]'])
+def test_a_probe_that_isnt_a_command_warns_and_runs_nothing(tmp_path, bad) -> None:
+    """365 R1: a non-string or blank `probe` is a warning, and counts as unset."""
+    root = _repo(tmp_path)
+    _probe_main(root, f"[land]\nprobe = {bad}\n")
+    cfg, warnings = factory.load_config(root)
+    assert cfg["land"]["probe"] is None, bad
+    assert any("land.probe" in w for w in warnings), (bad, warnings)
+
+
+# What a probe script on the base branch says: its first argument must be the change's checkout.
+PROBE_SH = (
+    'test "$#" -eq 1 && test -d "$1" || { echo "SDLC-PROBE: refuse: bad args $#"; exit 0; }\n'
+    'echo "SDLC-PROBE: refuse: base says no to $1"\n'
+)
+
+
+def _probed(tmp_path: Path, name: str = "change tree") -> tuple[Path, Path]:
+    """A main checkout whose base branch holds `probe.sh`, and a worktree for branch `change`
+    at a path holding a space, with one commit of its own."""
+    root = _repo(tmp_path)
+    (root / "probe.sh").write_text(PROBE_SH, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "probe")
+    tree = root / ".claude" / "worktrees" / name
+    _git(root, "worktree", "add", "-q", "-b", "change", str(tree))
+    (tree / "README.md").write_text("changed\n", encoding="utf-8", newline="\n")
+    _git(tree, "commit", "-q", "-am", "change")
+    return root, tree
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "stdout, want",
+    [
+        ("SDLC-PROBE: pass\n", None),
+        ("noise\nSDLC-PROBE: pass\n\n\n", None),
+        ("SDLC-PROBE: pass\r\n\r\n", None),
+        ("SDLC-PROBE: refuse: table empty\n", ("refused", '"table empty"')),
+        ("x\r\nSDLC-PROBE: refuse: table empty  \r\n", ("refused", '"table empty"')),
+        ("SDLC-PROBE: refuse: " + "y" * 300 + "\n", ("refused", '"' + "y" * 200 + '"')),
+    ],
+)
+def test_the_probe_answer_is_read_from_its_last_line(stdout, want) -> None:
+    """365 R5: an exit 0 is read from its last non-empty stdout line: `pass` is no signal, a
+    refusal is the host's reason, quoted and cut to 200 characters."""
+    assert factory.landing.probe_answer(0, stdout, "") == want
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "code, stdout, stderr, said",
+    [
+        (3, "SDLC-PROBE: pass\n", "", 'exit 3, the probe said: "SDLC-PROBE: pass"'),
+        (1, "out\n", "boom\n", 'exit 1, the probe said: "boom"'),
+        (2, "", "", "exit 2"),
+        (0, "", "", "printed nothing"),
+        (0, "all good\n", "", '"all good"'),
+        (0, "SDLC-PROBE: refuse:\n", "", '"SDLC-PROBE: refuse:"'),
+        (0, "SDLC-PROBE: refuse:   \n", "", "SDLC-PROBE: refuse:"),
+        (0, "SDLC-PROBE: maybe\n", "", '"SDLC-PROBE: maybe"'),
+    ],
+)
+def test_a_probe_answer_that_doesnt_read_is_unread(code, stdout, stderr, said) -> None:
+    """365 R6: a non-zero exit, no line, or a last line that is neither answer (a refusal with an
+    empty reason among them) is `unread`, with why, never a pass."""
+    got = factory.landing.probe_answer(code, stdout, stderr)
+    assert got is not None and got[0] == "unread" and said in got[1], got
+
+
+def test_the_probe_runs_the_base_branchs_script(tmp_path) -> None:
+    """365 R3, R4: the probe runs from the base branch's tree, so a change that edits the script
+    it names still gets the base branch's answer, and a worktree path holding a space reaches it
+    as one argument."""
+    root, tree = _probed(tmp_path)
+    (tree / "probe.sh").write_text('echo "SDLC-PROBE: pass"\n', encoding="utf-8")
+    _git(tree, "commit", "-q", "-am", "the change passes itself")
+    got = factory.landing.run_probe(tree, "sh probe.sh {checkout}")
+    assert got == ("refused", json.dumps(f"base says no to {tree.resolve().as_posix()}")), got
+
+
+def test_the_probe_gets_the_merge_base(tmp_path) -> None:
+    """365 R4: `{base}` is the merge base of the change's branch and the base branch."""
+    root, tree = _probed(tmp_path)
+    fork = _git(tree, "merge-base", "main", "HEAD")
+    got = factory.landing.run_probe(tree, 'echo "SDLC-PROBE: refuse: at {base}" # {checkout}')
+    assert got == ("refused", json.dumps(f"at {fork}")), got
+
+
+def test_the_probe_runs_the_base_branchs_tip_given_the_fork(tmp_path) -> None:
+    """365 R3, R4: the base branch moved after the change forked: the probe runs the tip's
+    script, while `{base}` is still the fork, never the tip."""
+    root, tree = _probed(tmp_path)
+    fork = _git(tree, "merge-base", "main", "HEAD")
+    (root / "probe.sh").write_text(
+        'echo "SDLC-PROBE: refuse: tip, given $2"\n', encoding="utf-8", newline="\n"
+    )
+    _git(root, "commit", "-q", "-am", "the base branch's probe moves on")
+    tip = _git(root, "rev-parse", "main")
+    assert tip != fork
+    got = factory.landing.run_probe(tree, "sh probe.sh {checkout} {base}")
+    assert got == ("refused", json.dumps(f"tip, given {fork}")), got
+
+
+def test_a_change_naming_its_own_base_still_gets_the_base_branchs_probe(tmp_path) -> None:
+    """365 R3 (round 1, C1, C4): a change whose own `.sdlc/config.toml` names its own branch as
+    `[git] base`, and which edits the probe's script, still gets the answer of the base branch
+    the main checkout names."""
+    root, tree = _probed(tmp_path)
+    (tree / ".sdlc").mkdir()
+    (tree / ".sdlc" / "config.toml").write_text(
+        '[git]\nbase = "change"\n', encoding="utf-8", newline="\n"
+    )
+    (tree / "probe.sh").write_text('echo "SDLC-PROBE: pass"\n', encoding="utf-8", newline="\n")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "the change names itself the base and passes itself")
+    got = factory.landing.run_probe(tree, "sh probe.sh {checkout}")
+    assert got == ("refused", json.dumps(f"base says no to {tree.resolve().as_posix()}")), got
+
+
+def test_a_probe_with_no_checkout_starts_nothing(tmp_path) -> None:
+    """365 R4: a probe naming no `{checkout}` runs nothing and is unread, saying so."""
+    root, tree = _probed(tmp_path)
+    log = tmp_path / "ran.log"
+    got = factory.landing.run_probe(tree, f"echo ran >> {log.as_posix()}")
+    assert got == ("unread", "the base branch's [land] probe names no {checkout}"), got
+    assert not log.exists(), "nothing ran"
+
+
+@pytest.mark.parametrize("answer", ["pass", "refuse", "exit", "timeout"])
+def test_the_probe_leaves_no_tree_and_writes_no_checkout(tmp_path, monkeypatch, answer) -> None:
+    """365 R3: after a pass, a refusal, a non-zero exit and a timeout, no `sdlc-cases-*` tree is
+    left, and neither checkout's status nor the worktree list has changed."""
+    root, tree = _probed(tmp_path)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(factory.landing.tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(factory.landing, "PROBE_TIMEOUT", 1)
+    command = {
+        "pass": 'echo "SDLC-PROBE: pass" # {checkout}',
+        "refuse": "sh probe.sh {checkout}",
+        "exit": "touch made-here; exit 4 # {checkout}",
+        "timeout": "sleep 20 # {checkout}",
+    }[answer]
+    before = [_git(root, "status", "--porcelain"), _git(tree, "status", "--porcelain"),
+              _git(root, "worktree", "list", "--porcelain")]  # fmt: skip
+    got = factory.landing.run_probe(tree, command)
+    assert (got is None) == (answer == "pass"), got
+    assert list(temp.iterdir()) == [], "the base tree is removed"
+    assert before == [_git(root, "status", "--porcelain"), _git(tree, "status", "--porcelain"),
+                      _git(root, "worktree", "list", "--porcelain")]  # fmt: skip
+
+
+def test_a_probe_that_cant_run_or_find_its_base_is_unread(tmp_path, monkeypatch) -> None:
+    """365 R6: an `OSError` starting it, a base tree git couldn't check out, and no merge base
+    are each unread, with why, never a pass."""
+    root, tree = _probed(tmp_path)
+    command = 'echo "SDLC-PROBE: pass" # {checkout}'
+
+    def no_sh(command):
+        raise OSError("no sh on PATH")
+
+    with monkeypatch.context() as m:
+        m.setattr(factory, "_sh", no_sh)
+        assert factory.landing.run_probe(tree, command) == ("unread", "didn't run: no sh on PATH")
+    with monkeypatch.context() as m:
+        m.setattr(factory.landing, "_git_env", lambda *a, **k: None)
+        got = factory.landing.run_probe(tree, command)
+        assert got[0] == "unread" and "couldn't check out the base branch at" in got[1], got
+    _git(tree, "checkout", "-q", "--orphan", "lone")
+    _git(tree, "commit", "-q", "-m", "no shared history")
+    got = factory.landing.run_probe(tree, command)
+    assert got == ("unread", "no merge base with 'main'"), got
+
+
+def test_a_timed_out_probe_takes_its_children_with_it(tmp_path, monkeypatch) -> None:
+    """365 R6: a probe that times out is unread, and is killed with everything it started, a
+    grandchild holding its stdout included."""
+    import time
+
+    root, tree = _probed(tmp_path)
+    pid_file = tmp_path / "grandchild.pid"
+    monkeypatch.setattr(factory.landing, "PROBE_TIMEOUT", 2)
+    started = time.monotonic()
+    got = factory.landing.run_probe(
+        tree, f"sleep 30 & echo $! > {pid_file.as_posix()}; wait # {{checkout}}"
+    )
+    assert time.monotonic() - started < 10
+    assert got == ("unread", "timed out after 2s"), got
+    pid = int(pid_file.read_text(encoding="utf-8"))
+
+    def alive() -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    deadline = time.monotonic() + 5
+    while alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not alive(), f"grandchild {pid} outlived its probe"
+
+
+def test_the_probe_gets_no_loop_marker(tmp_path, monkeypatch) -> None:
+    """365 R11: the probe gets `child_env()`, so neither loop's marker reaches it, and an empty
+    stdin, even when this process's own stdin holds text."""
+    root, tree = _probed(tmp_path)
+    monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, "1")
+    monkeypatch.setenv(factory.landing.TRAIN_RUN_ENV, "1")
+    out, read = tmp_path / "env.txt", tmp_path / "stdin.txt"
+    r, w = os.pipe()
+    os.write(w, b"the person's own input\n")
+    os.close(w)
+    saved = os.dup(0)
+    os.dup2(r, 0)
+    try:
+        got = factory.landing.run_probe(
+            tree,
+            f"env > {out.as_posix()}; cat > {read.as_posix()}; "
+            'echo "SDLC-PROBE: pass" # {checkout}',
+        )
+    finally:
+        os.dup2(saved, 0)
+        os.close(saved)
+        os.close(r)
+    assert got is None, got
+    names = {ln.split("=", 1)[0] for ln in out.read_text(encoding="utf-8").splitlines()}
+    assert factory.AUTOPILOT_RUN_ENV not in names and factory.landing.TRAIN_RUN_ENV not in names
+    assert read.read_text(encoding="utf-8") == "", "nothing of this process's stdin reaches it"
+
+
+def test_a_probe_printing_bytes_that_arent_utf8_is_still_read(tmp_path) -> None:
+    """365 R11: the probe's output is read with `errors="replace"`, so a line that isn't UTF-8
+    never crashes `land-check`, and its last line is still read."""
+    root, tree = _probed(tmp_path)
+    got = factory.landing.run_probe(
+        tree, "printf '\\377\\376 junk\\n'; echo 'SDLC-PROBE: refuse: odd bytes' # {checkout}"
+    )
+    assert got == ("refused", '"odd bytes"'), got
+    got = factory.landing.run_probe(tree, "printf 'x\\377\\n' # {checkout}")
+    assert got[0] == "unread" and "\ufffd" in got[1], got
+
+
+# A probe that refuses a change whose checkout path names `refused`, and passes the rest, logging
+# each checkout it was given to `$PROBE_LOG`.
+SPLIT_PROBE = (
+    'echo {checkout} >> "$PROBE_LOG"; case {checkout} in *refused*) '
+    'echo "SDLC-PROBE: refuse: table empty";; *) echo "SDLC-PROBE: pass";; esac'
+)
+
+
+@needs_uv
+def test_an_unset_probe_runs_nothing_and_land_check_reads_as_before(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """365 R2: with no `[land] probe`, no probe runs and `land-check` carries no `probe` key or
+    kind; a probe that passes leaves its output exactly as it was unset."""
+    root = _repo(tmp_path)
+    _ready(root, "plain", "plain's one")
+    _probe_main(root, "[land]\nbatch = 5\n")
+
+    def never(*a, **k):
+        raise AssertionError("no probe runs with the key unset")
+
+    with monkeypatch.context() as m:
+        m.setattr(factory.landing, "run_probe", never)
+        _, unset = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = unset["batch"][0]
+    assert "probe" not in entry and "probe" not in entry["signal_kinds"], entry
+    assert sorted(unset) == ["auto", "batch", "clear", "excluded", "limit", "over_limit",
+                             "question", "shown", "warnings"]  # fmt: skip
+    monkeypatch.setenv("PROBE_LOG", str(tmp_path / "probe.log"))
+    _probe_main(root, f"[land]\nbatch = 5\nprobe = '{SPLIT_PROBE}'\n")
+    _, passed = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert (tmp_path / "probe.log").is_file(), "the probe ran"
+    assert passed == unset
+
+
+@needs_uv
+def test_land_check_probes_each_change_once_with_its_own_checkout(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """365 R7: `land-check` over two changes runs the probe twice, each given its own
+    `{checkout}`."""
+    root = _repo(tmp_path)
+    one, two = _ready(root, "one", "one's"), _ready(root, "two", "two's")
+    log = tmp_path / "probe.log"
+    monkeypatch.setenv("PROBE_LOG", str(log))
+    _probe_main(root, f"[land]\nprobe = '{SPLIT_PROBE}'\n")
+    _run(capsys, factory.landing.cmd_land_check, root, [])
+    got = log.read_text(encoding="utf-8").splitlines()
+    assert sorted(got) == sorted(t.resolve().as_posix() for t in (one, two)), got
+
+
+@needs_uv
+def test_a_probe_refusal_is_a_signal_only(tmp_path, capsys, monkeypatch) -> None:
+    """365 R5, R8: a refused change stays in the batch, in its place, with a `probe` signal in
+    the host's words; nothing is excluded or over the limit, and the batch is never clear."""
+    root = _repo(tmp_path)
+    _ready(root, "refused", "refused's")
+    _ready(root, "plain", "plain's")
+    monkeypatch.setenv("PROBE_LOG", str(tmp_path / "probe.log"))
+    _probe_main(root, "[land]\nbatch = 5\n")
+    _, unset = _run(capsys, factory.landing.cmd_land_check, root, [])
+    _probe_main(root, f"[land]\nbatch = 5\nprobe = '{SPLIT_PROBE}'\n")
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert [c["change"] for c in out["batch"]] == [c["change"] for c in unset["batch"]]
+    assert (
+        (out["excluded"], out["over_limit"]) == (unset["excluded"], unset["over_limit"]) == ([], [])
+    )
+    assert out["clear"] is False
+    refused = next(c for c in out["batch"] if c["change"].endswith("refused"))
+    said = 'the host\'s probe refuses it: "table empty"'
+    assert refused["probe"] == said and said in refused["signals"], refused
+    assert refused["signal_kinds"][refused["signals"].index(said)] == "probe"
+    plain = next(c for c in out["batch"] if c["change"].endswith("plain"))
+    assert "probe" not in plain and "probe" not in plain["signal_kinds"], plain
+    assert "Host's probe: the host's probe refuses it" in out["shown"]
+    assert "its host probe's refusals approved as shown" in out["question"]
+    assert factory.landing.SIGNAL_KINDS.index("probe") == (
+        factory.landing.SIGNAL_KINDS.index("cases") + 1
+    )
+
+
+@needs_uv
+def test_land_by_auto_refuses_what_the_probe_refuses_and_by_person_probes_nothing(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """365 R7: `land --by auto` rechecks the probe and refuses a change it refuses, in its
+    words; `land --by person` starts no probe and lands it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "refused", "refused's")
+    monkeypatch.setenv("PROBE_LOG", str(tmp_path / "probe.log"))
+    _probe_main(root, f"[land]\nprobe = '{SPLIT_PROBE}'\n")
+    readiness = factory.landing._land_readiness(tree, _folder(tree), "auto")
+    assert "the gate is the person's" in readiness["refusal"], readiness["refusal"]
+    assert 'the host\'s probe refuses it: "table empty"' in readiness["refusal"]
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "the host's probe refuses it" in out["refusals"][0], out
+    ran: list[str] = []
+    monkeypatch.setattr(factory.landing, "run_probe", lambda *a: ran.append("probe"))
+    readiness = factory.landing._land_readiness(tree, _folder(tree), "autopilot")
+    assert readiness["refusal"] is None and ran == [], "autopilot's land starts no probe"
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert ran == [], "no probe inside the train"
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "probe, why",
+    [
+        ("echo boom >&2; exit 3 # {checkout}", 'exit 3, the probe said: "boom"'),
+        ("echo all fine # {checkout}", "its last line isn't SDLC-PROBE: pass"),
+    ],
+)
+def test_an_unread_probe_is_a_signal_that_stops_an_auto_landing(
+    tmp_path, capsys, probe, why
+) -> None:
+    """365 R6, R7 (round 1, C2): a probe that doesn't read is a `probe` signal saying so, in the
+    batch and its question, the batch never clear, and `land --by auto` refuses with it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "unread", "unread's")
+    _probe_main(root, f"[land]\nprobe = '{probe}'\n")
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    (entry,) = out["batch"]
+    said = entry["probe"]
+    assert said.startswith("the host's probe didn't read: ") and why in said, said
+    assert entry["signal_kinds"][entry["signals"].index(said)] == "probe"
+    assert out["clear"] is False and f"Host's probe: {said}" in out["shown"]
+    readiness = factory.landing._land_readiness(tree, _folder(tree), "auto")
+    assert "the gate is the person's" in readiness["refusal"] and said in readiness["refusal"]
+
+
+def test_the_landing_shows_the_probe_and_its_clause() -> None:
+    """365 R9: a change with a probe signal gets a `Host's probe:` line in what the dialog shows,
+    and the question its clause, after the cases' clauses; neither appears without one."""
+    said = 'the host\'s probe refuses it: "table empty"'
+    plain = [_entry("001-a"), _entry("002-b")]
+    probed = [_entry("001-a", probe=said), _entry("002-b")]
+    assert "Host's probe" not in factory.landing.land_shown(plain)
+    assert "probe" not in factory.landing.land_question(plain, "main")
+    shown = factory.landing.land_shown(probed)
+    assert f"001-a\n  Impact: none proposed\n  Host's probe: {said}" in shown, shown
+    question = factory.landing.land_question(
+        [
+            _entry(
+                "001-a",
+                probe=said,
+                cases={"scope": ["c"], "cap_usd": 1, "failed": [{"case": "c", "graders": []}]},
+            )
+        ],
+        "main",
+    )
+    assert "cases approved as shown, its host probe's refusals approved as shown," in question

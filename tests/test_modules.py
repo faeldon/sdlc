@@ -908,7 +908,10 @@ def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
 FACTORY_SCRIPTS = [
     FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
 ]  # fmt: skip
-OWN_ENV = {"memory_pressure", "_stop", "_sdlc", "run_step", "_run_one", "_run_group"}
+# `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365).
+OWN_ENV = {
+    "memory_pressure", "_stop", "_sdlc", "run_step", "_run_one", "_run_group", "_kill_group",
+}  # fmt: skip
 # The host's commands and `claude`, each of which must take `child_env()`: the check, the build
 # and `claude` with the share of `gate_jobs` (one argument), the setup and the UI commands with no
 # share of the script's (none), as REFERENCE.md's *The machine's share* promises.
@@ -1161,6 +1164,10 @@ GIT_OVERRIDES = {
     ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("landing.py", "_land_close_step"): ["{'GIT_EDITOR': 'true'}"],
     ("landing.py", "cmd_resolve"): ["{'GIT_EDITOR': 'true'}"],
+    # 365: the landing probe's copy of `sdlc.py`'s, pinned in `tests/test_windows.py`.
+    ("landing.py", "_base_tree"): [
+        "{'GIT_INDEX_FILE': str(tmp / 'index'), 'GIT_LFS_SKIP_SMUDGE': '1'}"
+    ],
 }
 GIT_ENV_GIVEN = {
     ("sdlc.py", "_git_env"): ["git_env(env)"],
@@ -1169,6 +1176,7 @@ GIT_ENV_GIVEN = {
     ("closing.py", "_push"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("updates.py", "latest_release"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("landing.py", "_git_run"): ["factory.git_env(env)"] * 2,
+    ("landing.py", "_git_env"): ["factory.git_env(env)"],
 }
 # The wrappers that take a caller's overrides and hand them to `git_env()`.
 GIT_FORWARDERS = {"_git_env", "_go_on", "_git_run", "_rebase_settling"}
@@ -1237,6 +1245,8 @@ GIT_PASSED = {
     ("landing.py", "_rebase_settling"): [("_git_run", "env")] * 2,
     ("landing.py", "_land_close_step"): [("_git_run", "{'GIT_EDITOR': 'true'}")],
     ("landing.py", "cmd_resolve"): [("_git_run", "env")] + [("_rebase_settling", "env")] * 2,
+    ("landing.py", "_git_env"): [("git_env", "env"), ("run", "factory.git_env(env)")],
+    ("landing.py", "_base_tree"): [("_git_env", "env")] * 2,
 }
 # Each wrapper's overrides argument, by position (a keyword `env=` is read for any callee).
 GIT_PASSED_AT = {"_git_env": 1, "_go_on": 1, "_rebase_settling": 3}

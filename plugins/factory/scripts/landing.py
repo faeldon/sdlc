@@ -33,6 +33,8 @@ command. Of those, two run a host's command: `accept` (a change's own checks, as
 while `checks_clearance()` clears them: the file the person's yes covered, or changed commands
 `read_only_command()` passes and the approver judged harmless, never the approver alone) and
 `gate --land --build` (the base branch's `[commands] build`, once at the tip, `build_due()`).
+Before the yes, `land-check` (and `land --by auto`'s recheck) runs one more, the base branch's
+`[land] probe`, from a fresh base tree, read-only, its answer a signal alone (`run_probe()`, 365).
 """
 
 from __future__ import annotations
@@ -42,12 +44,13 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 factory = None  # factory.py's own names, bound by factory.py right after it loads this file
@@ -671,12 +674,12 @@ def land_shown(batch: list[dict]) -> str:
     change by its name and intent's title, its approver's impact (or none proposed) right under
     it (275 R1), then each part `land_parts()` gives it, only those it
     has: its checks (each passed one saying so), its person's steps, its cases and their cap,
-    each undone note with its disposition, each assumed decision with what the build assumed and
-    the approver's reason (`_assumed_shown()`), each
-    default the approver settled with its reason, its `How to recover:` lines, the agents' nits
-    to file, by their `shown` line, what its last landing review kept, with the offer of them as
-    the fix (`kept_at_landing()`, 311 R4), and for an escalation how each of its reasons was
-    cleared."""
+    the host's probe's signal (`Host's probe:`, 365 R9), each undone note with its disposition,
+    each assumed decision with what the build assumed and the approver's reason
+    (`_assumed_shown()`), each default the approver settled with its reason, its `How to
+    recover:` lines, the agents' nits to file, by their `shown` line, what its last landing
+    review kept, with the offer of them as the fix (`kept_at_landing()`, 311 R4), and for an
+    escalation how each of its reasons was cleared."""
 
     def listed(head: str, items: list[str]) -> list[str]:
         return [f"  {head}:", *(f"  - {i}".replace("\n", "\n  ") for i in items)] if items else []
@@ -701,6 +704,8 @@ def land_shown(batch: list[dict]) -> str:
             ceiling = f"at most ${_usd(cap)}" if cap is not None else "cap unknown: scope unread"
             lines.append(f"  Skills' cases ({ceiling}): {scope}")
             lines += _cases_shown(c["cases"])
+        if c.get("probe"):
+            lines.append(f"  Host's probe: {c['probe']}")
         disposed = [
             f"{u['text']} → {u['shown']}" if "bug" in u
             else f"{u['text']} → seed: {u['seed']}" if "seed" in u
@@ -777,7 +782,7 @@ UNREVIEWED_UNKNOWN = "no snapshot of its last review"
 SIGNAL_KINDS = (
     "sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open", "assumed",
     "settled", "resolved", "fixed", "kept", "unreviewed", "auto_off", "undone", "checks",
-    "person", "cases", "nits", "held", "unread",
+    "person", "cases", "probe", "nits", "held", "unread",
 )  # fmt: skip
 
 
@@ -795,6 +800,175 @@ def autopilot_holds(folder: Path) -> list[str]:
     return AUTOPILOT_HELD_RE.findall(text)
 
 
+# The host's landing probe (365): the base branch's `[land] probe`, run by `land-check` for each
+# change from a fresh checkout of the base branch, read-only and offline by the host's contract,
+# as `sdlc.py` runs `[cases] scope` (325). Its answer is its last non-empty stdout line on exit 0.
+PROBE_TIMEOUT = 60
+PROBE_RE = re.compile(r"^SDLC-PROBE: (pass|refuse: (.*\S))\s*$")
+PROBE_LINES = "SDLC-PROBE: pass or SDLC-PROBE: refuse: <reason>"
+NO_PROBE_CHECKOUT = "the base branch's [land] probe names no {checkout}"
+# How long a timed-out probe's output is waited for once its process group is killed: a copy of
+# `sdlc.py`'s, pinned by a test with the functions below.
+CASE_KILL_GRACE = 2
+
+
+def _fill(command: str, **values: str) -> str:
+    """A host's `[cases]` command with each `{name}` filled in, quoted for `sh`. A copy of
+    `sdlc.py`'s, pinned by a test: never `factory._fill()`, which doesn't quote."""
+    for name, value in values.items():
+        command = command.replace("{" + name + "}", shlex.quote(value))
+    return command
+
+
+def _git_env(root: Path, env: dict[str, str], *args: str) -> str | None:
+    """`_git()` with `env` over `git_env()`'s, for `_base_tree()`'s own index. A copy of
+    `sdlc.py`'s, pinned by a test."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True,
+            env=factory.git_env(env),
+        )  # fmt: skip
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return out.stdout.strip()
+
+
+def _remove_workspace(ws: Path) -> bool:
+    """Remove a folder made writable first, never through a link. A copy of `sdlc.py`'s, pinned
+    by a test. False when it stays."""
+    try:
+        os.chmod(ws, 0o700)
+        for top, dirs, _ in os.walk(ws):
+            for d in dirs:
+                if not os.path.islink(os.path.join(top, d)):
+                    os.chmod(os.path.join(top, d), 0o700)
+        shutil.rmtree(ws)
+    except OSError:
+        return False
+    return not ws.exists()
+
+
+@contextmanager
+def _base_tree(home: Path, commit: str) -> Iterator[Path | None]:
+    """A fresh checkout of `commit`'s tracked files under the system temp dir, from a throwaway
+    index, LFS unfetched, removed when the block ends: nothing written into a checkout, an index
+    or the worktree list. A copy of `sdlc.py`'s, pinned by a test. None when git couldn't."""
+    tmp = Path(tempfile.mkdtemp(prefix="sdlc-cases-"))
+    try:
+        tree = tmp / "tree"
+        tree.mkdir()
+        env = {"GIT_INDEX_FILE": str(tmp / "index"), "GIT_LFS_SKIP_SMUDGE": "1"}
+        made = _git_env(home, env, "read-tree", commit) is not None and _git_env(
+            home, env, "checkout-index", "-a", f"--prefix={tree.as_posix()}/"
+        ) is not None  # fmt: skip
+        yield tree if made else None
+    finally:
+        _remove_workspace(tmp)
+
+
+def _their_words(line: str) -> str:
+    """A host command's own last line, cut to 200 characters and quoted, so none poses as the
+    plugin's words in a question. A copy of `sdlc.py`'s, pinned by a test."""
+    return json.dumps(line.strip()[:200], ensure_ascii=False)
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """End a timed-out probe and everything it started: its process group, by `killpg` on POSIX,
+    by `taskkill /T` on Windows, then a bounded wait for its output. A copy of `sdlc.py`'s, pinned
+    by a test."""
+    if os.name == "nt":
+        with suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                timeout=CASE_KILL_GRACE,
+            )  # fmt: skip
+    else:
+        import signal
+
+        with suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    with suppress(OSError):
+        proc.kill()
+    try:
+        proc.communicate(timeout=CASE_KILL_GRACE)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            return
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                with suppress(OSError):
+                    pipe.close()
+
+
+def probe_answer(code: int, stdout: str, stderr: str) -> tuple[str, str] | None:
+    """What a probe that ran says (365 R5, R6): None for `SDLC-PROBE: pass`, `("refused", <the
+    reason, quoted>)` for `SDLC-PROBE: refuse: <reason>`, each read only on exit 0 from the last
+    non-empty stdout line; anything else `("unread", <why>)`, never a pass."""
+    if code != 0:
+        said = ((stderr or "").strip() or (stdout or "").strip()).splitlines()
+        return "unread", f"exit {code}" + (
+            f", the probe said: {_their_words(said[-1])}" if said else ""
+        )
+    lines = [ln for ln in (stdout or "").splitlines() if ln.strip()]
+    if not lines:
+        return "unread", "printed nothing"
+    m = PROBE_RE.match(lines[-1])
+    if m is None:
+        return "unread", f"its last line isn't {PROBE_LINES}: {_their_words(lines[-1])}"
+    return None if m.group(1) == "pass" else ("refused", _their_words(m.group(2)))
+
+
+def run_probe(worktree: Path, command: str) -> tuple[str, str] | None:
+    """Run the base branch's `[land] probe` once for the change in `worktree` (365 R3–R6, R11):
+    from a fresh checkout of the base branch's tip (`_base_tree()`), the base branch the main
+    checkout names, so a change can't edit or pick what answers for it, `{checkout}` the
+    worktree and `{base}` the merge base, each quoted; in a process group of its own that a
+    timeout kills whole after `PROBE_TIMEOUT`; with `child_env()`, an empty stdin and no machine
+    slot. Its answer is `probe_answer()`'s; a probe
+    that names no `{checkout}` (nothing runs), no merge base, or no tree is unread."""
+    if "{checkout}" not in command:
+        return "unread", NO_PROBE_CHECKOUT
+    # The base branch as the main checkout names it, never the change's own config, which could
+    # name a branch holding the change's own script (round 1, C1).
+    home = factory.main_checkout(worktree)
+    base = factory._base(home)
+    fork = factory._git(worktree, "merge-base", f"refs/heads/{base}", "HEAD") if base else None
+    if fork is None:
+        return "unread", f"no merge base with {base!r}" if base else "no base branch"
+    commit = factory._git(home, "rev-parse", "--verify", "-q", f"refs/heads/{base}^{{commit}}")
+    if commit is None:
+        return "unread", f"{base!r} isn't a commit"
+    group = (
+        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
+    argv = _fill(command, base=fork, checkout=worktree.resolve().as_posix())
+    with _base_tree(home, commit) as tree:
+        if tree is None:
+            return "unread", f"couldn't check out the base branch at {commit[:12]}"
+        try:
+            proc = subprocess.Popen(
+                factory._sh(argv), cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                env=factory.child_env(), **group,
+            )  # fmt: skip
+        except OSError as e:
+            return "unread", f"didn't run: {e}"
+        try:
+            stdout, stderr = proc.communicate(timeout=PROBE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            return "unread", f"timed out after {PROBE_TIMEOUT}s"
+        except BaseException:
+            # In a session of its own, a Ctrl-C never reaches the probe: end it here, before
+            # `_base_tree()` removes its working directory.
+            _kill_group(proc)
+            raise
+    return probe_answer(proc.returncode, stdout, stderr)
+
+
 def land_signals(
     folder: Path,
     worktree: Path,
@@ -804,6 +978,7 @@ def land_signals(
     unreviewed: list[str] | None = (),
     kinds: list[str] | None = None,
     behind: tuple[int, list[str]] | None = None,
+    probe: bool = True,
 ) -> tuple[list, list]:
     """Why change `folder` needs the person at the batch's gate (`signals`), and why it can't land
     in a batch at all, only by hand (`excluded`): what `sdlc.py preflight` reads of its risk, its
@@ -820,7 +995,9 @@ def land_signals(
     `kinds`, when given, gets each signal's kind (`SIGNAL_KINDS`) added, one for each string, in
     the same order (216 R25). `behind` is how far the change's branch is behind the base branch
     and the paths both changed since they parted (`_behind_base()`), a signal at `[land] behind`
-    commits or more (289 R1): advice, never an exclusion."""
+    commits or more (289 R1): advice, never an exclusion. With `probe`, the base branch's
+    `[land] probe` runs once for the change when set (`run_probe()`, 365 R7): a refusal, or an
+    answer it couldn't read, is a signal, never an exclusion (R8)."""
     signals, excluded = [], []
     kinds = [] if kinds is None else kinds
 
@@ -925,6 +1102,10 @@ def land_signals(
         said = (f"skills' cases' scope unread: {pre['cases']['unread']}"
                 if pre["cases"].get("unread") else f"skills' cases in scope: {n}")  # fmt: skip
         add("cases", said, *_cases_signals(parts["cases"]))
+    if probe and (command := cfg["land"].get("probe")) and (got := run_probe(worktree, command)):
+        state, said = got
+        add("probe", f"the host's probe refuses it: {said}" if state == "refused"
+            else f"the host's probe didn't read: {said}")  # fmt: skip
     if n := len(parts["nits"]):
         past = sum(i["reason"] == factory.CAP_REASON for i in nit_findings(worktree, folder, cfg))
         add(
@@ -968,7 +1149,7 @@ def land_question(
     308 R11; else run as shown, and again as stacked), the person's steps (run or confirmed by
     the person), the cases, the base branch's build at the tip (a change
     whose `build` is true, `build_due()`), for failed, inconclusive or skipped cases approved as
-    shown, for the
+    shown, for a host probe's refusal or unread answer approved as shown (365 R9), for the
     dispositions and confirmations, for the agents' nits to file, and for `How to recover:`, each
     only when some change in the batch has one, and the cases' total ceiling, the sum of each
     change's own cap (313 R16); what the train does (stacked in this order, gated once at the
@@ -1004,6 +1185,8 @@ def land_question(
         inconclusive = any((c["cases"] or {}).get("inconclusive") for c in batch)
         parts.append(f"its failed{', inconclusive' if inconclusive else ''} or skipped skills' "
                      "cases approved as shown")  # fmt: skip
+    if any(c.get("probe") for c in batch):
+        parts.append("its host probe's refusals approved as shown")
     undone = any(c["undone"] for c in batch)
     assumed = any(c["assumed"] for c in batch)
     bugs = any("bug" in u for c in batch for u in c["undone"])
@@ -1056,7 +1239,8 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
     """The batch: the ready changes in `ready`'s order (or those named), at most `land.batch`, each
     with its signals, what it is (`intent_parts()`), what the yes approves for it (`land_parts()`),
     what its last landing review kept and the offer of it as the fix (`kept`, 311 R4), whether
-    it calls for the base branch's build (`build`, `build_due()`) and why any is left out, the
+    it calls for the base branch's build (`build`, `build_due()`), its host probe's signal
+    (`probe`, only when it has one, 365 R2) and why any is left out, the
     question to ask (`land_question()`), the text the dialog shows beside it
     (`land_shown()`), and `clear`: true when no change in it has a signal, so
     the gate passes itself. Read-only."""
@@ -1095,6 +1279,10 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
             "kept": kept_at_landing(folder),
             "build": bool(base) and build_due(worktree, base),
         }  # fmt: skip
+        # Only a change with a probe signal carries the key, so an unset probe changes nothing
+        # (365 R2).
+        if "probe" in kinds:
+            entry["probe"] = signals[kinds.index("probe")]
         if excluded:
             left_out.append({**entry, "excluded": excluded})
         elif len(batch) >= cfg["land"]["batch"]:
@@ -1725,7 +1913,10 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
         return {**out, "refusal": f"preflight couldn't be read: {said.strip()[-300:]}"}
     out["pre"] = pre
     out["unreviewed"] = unreviewed = _unreviewed_at_test(root, folder, cfg)
-    signals, excluded = land_signals(folder, root, decision, cfg, pre, unreviewed=unreviewed)
+    # Only `auto` reads the signals, so only its recheck runs the host's probe (365 R7).
+    signals, excluded = land_signals(
+        folder, root, decision, cfg, pre, unreviewed=unreviewed, probe=by == "auto"
+    )
     if excluded:
         return {**out, "refusal": f"ship it by hand: {'; '.join(excluded)}"}
     if by == "auto" and signals:

@@ -614,6 +614,30 @@ def test_the_factory_s_streams_are_sdlc_s() -> None:
     assert _function(factory, "_utf8_streams") == _function(SDLC_PY, "_utf8_streams")
 
 
+def test_the_landing_probe_s_copies_are_sdlc_s() -> None:
+    """365 R12: the landing's probe runs from a fresh base tree as `sdlc.py`'s `[cases] scope`
+    does, and the factory can't import `sdlc.py`, so landing.py keeps copies, pinned here: each
+    the same but for its `factory.` qualifier, `CASE_KILL_GRACE` the same value, and `signal`
+    imported only inside `_kill_group()`, since `os.killpg` and `SIGKILL` are POSIX's."""
+    landing = REPO / "plugins" / "factory" / "scripts" / "landing.py"
+    for name in ("_base_tree", "_git_env", "_remove_workspace", "_kill_group", "_their_words",
+                 "_fill"):  # fmt: skip
+        assert _function(landing, name).replace("factory.", "") == _function(SDLC_PY, name), name
+    values = {}
+    for path in (landing, SDLC_PY):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        (node,) = [
+            n
+            for n in tree.body
+            if isinstance(n, ast.Assign)
+            and any(getattr(t, "id", None) == "CASE_KILL_GRACE" for t in n.targets)
+        ]
+        values[path.name] = ast.literal_eval(node.value)
+        top = {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+        assert "signal" not in top, path.name
+    assert values["landing.py"] == values["sdlc.py"], values
+
+
 def test_paths_shown_are_posix(tmp_path: Path) -> None:
     """R9: a repo path is what git prints, forward slashes, whatever the platform's separator."""
     root = tmp_path / "r"

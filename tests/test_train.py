@@ -4356,15 +4356,20 @@ def test_the_landings_git_writes_empty_the_memo(tmp_path) -> None:
 @pytest.mark.portable
 def test_landing_starts_git_only_through_its_runner() -> None:
     """326 R2: no call in `landing.py` starts git but `_git_run()`'s own: a `subprocess` call whose
-    argv is a list starting with `"git"` anywhere else would read stale under a step's memo."""
+    argv is a list starting with `"git"` anywhere else would read stale under a step's memo. But
+    for `_git_env()`, the landing probe's pinned copy of `sdlc.py`'s (365 R12), which reads no
+    memo and writes only a throwaway index under the temp dir (`_base_tree()`)."""
     import ast
 
     path = ROOT / "plugins" / "factory" / "scripts" / "landing.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    runner = next(
-        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_git_run"
-    )
-    inside = {id(n) for n in ast.walk(runner)}
+    runners = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name in ("_git_run", "_git_env")
+    ]
+    assert sorted(n.name for n in runners) == ["_git_env", "_git_run"]
+    inside = {id(n) for runner in runners for n in ast.walk(runner)}
     found = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):

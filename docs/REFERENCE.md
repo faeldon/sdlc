@@ -1993,7 +1993,16 @@ read-only sub-agents as runs of theirs, never as the person's stages. A change `
 landed owes `land` in place of `ship` and `close`: one approval per batch, which approves itself on
 a batch with no risk signal (`[land] auto` in `.sdlc/factory.toml`, read from the base branch,
 default on; `[land] batch`, default 5; `[land] behind`, default 20, the commits a change's branch
-may be behind the base branch before `land-check` signals it). The batch lands as a train: stacked
+may be behind the base branch before `land-check` signals it; `[land] probe`, unset by default,
+the host's own check of each change before the question). `land-check` runs the base branch's
+`[land] probe` once for each change, with no prompt, from a fresh checkout of the base branch's
+tip, `{checkout}` the change's worktree and `{base}` its merge base, each quoted, within 60
+seconds; offline and free by the host's contract, as `[cases] scope` is, holding no machine slot.
+On exit 0 its last non-empty line is read: `SDLC-PROBE: pass` is no signal, and
+`SDLC-PROBE: refuse: <reason>` is a `probe` signal quoting the host's reason; a non-zero exit, a
+timeout, a probe naming no `{checkout}` or any other last line is a `probe` signal that it didn't
+read, never a pass. A signal only: it never ejects, drops or reorders a change, `land --by auto`
+runs it again, and autopilot holds a change it flags. The batch lands as a train: stacked
 in order, the base branch's check run once at the tip, each change closed in order by close's
 fast-forward, so the base branch's first-parent line reads as it does for changes landed one at a
 time. Its commit says who passed it, `Sdlc-Landed: by=person|auto|autopilot`; a pass

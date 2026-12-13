@@ -257,7 +257,9 @@ DEFAULTS: dict = {
     "light": {"reviewers": ["code"], "rounds": 2},
     "models": {},
     "mode": "auto",
-    "land": {"auto": True, "batch": 5, "moves": 3, "behind": 20},
+    # `probe`: the host's command `land-check` runs for each change from the base branch's tree
+    # (365), unset by default.
+    "land": {"auto": True, "batch": 5, "moves": 3, "behind": 20, "probe": None},
     # A repo's front end: the dev server to start (`{port}`), where it answers, the pages to shoot,
     # the paths that count as UI, the screenshot command (`{url}`, `{width}`, `{height}`, `{out}`),
     # the window sizes, how long the server gets to answer, and the data it serves: a path in the
@@ -920,12 +922,13 @@ def _land(root: Path) -> tuple[dict, list[str]]:
     """`[land]` as the base branch holds it: `auto`, whether a batch with no risk signal lands
     without asking, `batch`, the most changes one landing takes, `moves`, the most times a
     landing follows the base branch moving under a change before it closes, and `behind`, how
-    many commits behind the base branch a change is before `land-check` signals it (289 R1). A
-    change can't turn any of them for itself."""
+    many commits behind the base branch a change is before `land-check` signals it (289 R1), and
+    `probe`, the host's command `land-check` runs for each change (`landing.run_probe()`, 365 R1),
+    a non-blank string. A change can't turn any of them for itself."""
     table = _base_factory(root).get("land", {})
     out, warnings = dict(DEFAULTS["land"]), []
     if not isinstance(table, dict):
-        return out, ["land must be a table of auto, batch, moves and behind"]
+        return out, ["land must be a table of auto, batch, moves, behind and probe"]
     for key, value in table.items():
         if key == "auto" and isinstance(value, bool):
             out["auto"] = value
@@ -936,9 +939,12 @@ def _land(root: Path) -> tuple[dict, list[str]]:
             and value > 0
         ):
             out[key] = value
+        elif key == "probe" and isinstance(value, str) and value.strip():
+            out["probe"] = value
         else:
             warnings.append(
-                f"land.{key} must be auto = true|false, batch, moves or behind = a whole number"
+                f"land.{key} must be auto = true|false, batch, moves or behind = a whole number, "
+                "or probe = a command"
             )
     return out, warnings
 
