@@ -364,21 +364,6 @@ Left undone by 339-tests-pruned-1-14, carried forward when it landed: `scripts/t
 See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
 
-## [2026-12-12-8] [bug] The evidence check reads a cited part of a heredoc call as never run
-
-An agent runs one Bash call that writes a script with a heredoc and runs it on the next line, and
-cites it in its `## Evidence`. `command_parts()` keeps a call holding a heredoc whole, so the cited
-heredoc command and the line after it each match no call or part, and `evidence_problems()` reports
-both as never run. The mend repeats the same citation, so a change whose review passed stops at
-`reask`. A citation of one command from a longer `;` or `&&` chain can read the same way. A
-citation that is one of a call's newline-, `&&`- or `;`-separated commands, with a heredoc's body
-kept with the command that opens it, should match that call.
-
-Severity: med
-Paths: plugins/factory/scripts/evidence.py
-Issue: #347
-Theme: factory
-
 ## [2026-12-12-9] [bug] A model can run a user-only skill's write steps by hand
 
 `disable-model-invocation: true` stops only the Skill tool. A model can read a user-only skill's
@@ -467,3 +452,11 @@ Paths: tests/conftest.py
 Cost: S
 Value: med
 Raised by: 353-tests-ignore-global-git-config (correctness)
+
+## [2026-12-13-10] [bug] A `#` comment stops command_parts() splitting the rest of the call, so a command that ran reads as never ran
+
+Found by the review of 352-evidence-heredoc-parts.
+pre-existing: plugins/factory/scripts/evidence.py:665: An unquoted `#` stops splitting for the rest of the whole call, not just its line. `# probe\ncat > x <<EOF\na\nEOF\npython3 x` is one part, so citing `python3 x` reads as never ran. A comment should end at its newline. A comment on the heredoc's opening line also keeps the call whole for the same reason.
+
+Severity: med
+Paths: plugins/factory/scripts/evidence.py
