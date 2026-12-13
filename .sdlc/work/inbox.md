@@ -415,15 +415,6 @@ Cost: S
 Value: med
 Raised by: 350-landing-fix-in-own-folder (correctness)
 
-## [2026-12-13-4] [bug] Evidence records commit what a host's content guard forbids
-
-The factory writes each command a session ran, verbatim, into `build/*.evidence.md`, which the change commits. When a builder runs a command holding text a host's own content check forbids in tracked files (a grep for a forbidden pattern in its fixtures, say), the record holds that text, the host's check fails at the landing gate on the record rather than on anything the change built, and the train ejects the change. The record can't be edited to remove it: it is in `RECORD_GLOBS`, vouched by the records ledger, so the landing refuses an edited one. Only credential shapes are redacted today (`SECRET_SHAPES`). It should let a host declare patterns the factory redacts from evidence records before writing and vouching them (for example `[factory] evidence_redact`, a match written as `<redacted>` in commands and output alike), or run the host's content guards over a record before vouching it and mend the reply then, never at the landing.
-
-Severity: med
-Paths: plugins/factory/scripts/evidence.py
-Issue: #351
-Theme: factory
-
 ## [2026-12-13-6] [idea] Narrow the round gate's test pick for evidence.py changes
 
 352's round gate changed command_parts() in evidence.py and .sdlc/round-tests.py picked nearly every test file (adoption, autopilot, board, ...), so a "round" gate took as long as ./check.sh. Measure which caller chain widened it (evidence_problems → agent → every command?) and tighten the rule, e.g. stop following callers through the agent/verdicts hubs for a pure module like evidence.py, so a change there runs test_evidence*.py and the factory tests that read evidence. Follows the picker's earlier narrowing in 336-round-selector-reach and 348-round-gate-narrower.
@@ -460,3 +451,9 @@ pre-existing: plugins/factory/scripts/evidence.py:665: An unquoted `#` stops spl
 
 Severity: med
 Paths: plugins/factory/scripts/evidence.py
+
+## [2026-12-13-11] [idea] Redact a host's [evidence] redact patterns in filed replies too
+
+Left undone by 354-evidence-redact-host-patterns, carried forward when it landed: A reply (`build/round-N.md`, a behaviour check) is filed through `_placeholders()` but not `[evidence] redact`, so a citation holding a host's pattern stays in the committed reply; it can be edited by hand, unlike the record. Redacting filed replies too (in `_defused()`'s path, with `forbidden_lines()` naming the host's matches before approve) would close it; see the build's `[default]` decision.
+See .sdlc/work/354-evidence-redact-host-patterns/notes.md in its commit.
+Raised 2026-12-13.
