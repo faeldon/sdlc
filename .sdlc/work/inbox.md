@@ -444,3 +444,9 @@ Severity: med
 Paths: plugins/factory/scripts/evidence.py
 Issue: #351
 Theme: factory
+
+## [2026-12-13-5] [idea] Cap the factory agents' pytest workers
+
+Builders and behaviour reviewers run pytest with -n auto while a gate holds the machine, so three agents and a gate pushed a 10-core laptop's load average to 92 and every gate ran several times slower. The gate already gets its share through SDLC_CPUS; give agent sessions a small share too (e.g. SDLC_CPUS=2 in child_env() for agent sessions, or a [factory] agent_cpus key), and tell the builder and reviewers to run pytest with -n "${SDLC_CPUS}".
+Theme: factory
+Raised 2026-12-13.
