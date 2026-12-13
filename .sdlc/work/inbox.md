@@ -484,3 +484,9 @@ Raised by: 359-board-machine-waits (correctness)
 Measure the cores and memory each heavy factory step actually uses. When a gate, check, precheck, accept or agent's command exits, factory.py reads its children's getrusage (user+sys CPU over wall time = cores used, and maxrss) and records it with the step's kind beside the wait rows in runs/machine-waits.jsonl, and close and the retrospective report it per kind of step. Today the slot weights are guesses: a 7-slot gate drove load to 20–35 on 10 cores while running alone, and the board can't tell a host whether its weights fit. Measuring makes the budget fit any host's load profile without tuning.
 Theme: factory
 Raised 2026-12-13.
+
+## [2026-12-13-20] [idea] Charge machine slots for an agent's commands, not its whole session
+
+Charge machine slots for an agent's commands, not its whole session. Agent sessions hold a slot from start to end though they mostly wait on the model, while the commands they run (a reviewer's pytest) take none: in a run of three builds load reached 82 on 10 cores with nothing queued for slots, when seven reviewers started together, and gates waited 5–8 minutes behind slots held by idle sessions. Take the command's weight of [machine] slots around each Bash call in a factory agent session (a PreToolUse/PostToolUse hook through factory.py), with SDLC_CPUS set to its share, and release it after; the session itself holds none.
+Theme: factory
+Raised 2026-12-13.
