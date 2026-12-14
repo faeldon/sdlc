@@ -241,19 +241,6 @@ See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: autonomy
 
-## [2026-12-10-9] [nit] `_joined()`'s guard can still lose a path no single part of which names a script
-
-Past 256 combinations, `.sdlc/round-tests.py`'s `_joined()` returns the product so far and each
-side's strings unjoined, so `ROOT / "scripts" / "app.py"` with a many-valued `ROOT` gives
-`"scripts"` and `"app.py"` but never `"scripts/app.py"`, and the test isn't picked; return
-`out | {"--script"}` instead, which `_names_script()` reads as starting a script.
-
-Theme: robustness
-Paths: .sdlc/round-tests.py
-Cost: S
-Value: low
-Raised by: 327-round-selector-runs-script (correctness)
-
 ## [2026-12-10-10] [nit] 327's notes.md rule (e) counts predate its F1 fix
 
 327's notes.md gives rule (e)'s count as 15 and names five files it newly picks, measured before
@@ -288,27 +275,6 @@ Paths: tests/test_factory_agent.py
 Cost: S
 Value: med
 Raised by: 330-agents-shell-on-windows (correctness)
-
-## [2026-12-11-14] [idea] Cache the round selector's parsed graph for the tests that run it on the whole checkout
-
-Left undone by 336-round-selector-reach, carried forward when it landed: The R5 and R6 tests each run `select_names()` on the whole checkout (about 3–12 s a call, ten calls); a per-root cache of the parsed graph and test reads would cut that, but it must not go stale on the scratch repos that change between calls.
-See .sdlc/work/336-round-selector-reach/notes.md in its commit.
-Raised 2026-12-11.
-Theme: round-selector
-
-## [2026-12-11-15] [idea] Apply the round selector's entry-point rule to modules loaded by path
-
-Left undone by 336-round-selector-reach, carried forward when it landed: Rule (e) keeps every process-starting test on any change to a module loaded by path (`evidence.py`, `landing.py`, `closing.py`, …), since none defines `main()`: the factory's own rounds touch those most. The name graph does reach them from `factory.py`'s `main()`.
-See .sdlc/work/336-round-selector-reach/notes.md in its commit.
-Raised 2026-12-11.
-Theme: round-selector
-
-## [2026-12-11-16] [idea] Keep failed round gate attempts so the selector's misses can be measured
-
-Left undone by 336-round-selector-reach, carried forward when it landed: No round gate record in the window holds a `Verdict: FAIL`, though rounds did go red; if a fixed round's record keeps only its last attempt, R6's corpus can grow only from land gates.
-See .sdlc/work/336-round-selector-reach/notes.md in its commit.
-Raised 2026-12-11.
-Theme: round-selector
 
 ## [2026-12-11-17] [bug] Reading a held change with start spends its approving hold while it still waits
 
@@ -375,27 +341,6 @@ Severity: med
 Paths: tests/test_adoption.py
 Theme: tests
 
-## [2026-12-12-14] [idea] Round selector matches a shared file name by its path
-
-Left undone by 348-round-gate-narrower, carried forward when it landed: `plugins/factory/README.md` still picks 53 of 74 test files: its file name, `README.md`, is also the core README's, which many tests name. R1 drops the `factory` folder word as the spec asks, but the file-name needle stays. A file name shared across folders could match on its path below the top level instead (`factory/README.md`); out of this change's scope.
-See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
-Raised 2026-12-12.
-Theme: round-selector
-
-## [2026-12-12-15] [idea] Round selector reads parameters across modules and in rule (e)
-
-Left undone by 348-round-gate-narrower, carried forward when it landed: A parameter is read as what calls in the same module pass it (round 1), but not across modules: a function in a `tests/` helper taking a path reads nothing for its callers in a test file. Rule (e)'s `_starts()` still reads no parameter at all; reading them with `_arguments()` would widen it the same way.
-See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
-Raised 2026-12-12.
-Theme: round-selector
-
-## [2026-12-12-16] [idea] Round selector treats an unreadable listed folder as the checkout, not scratch
-
-Left undone by 348-round-gate-narrower, carried forward when it landed: code: [correctness] .sdlc/round-tests.py:618: the kept local-variable fix works only when the passed value, and each value it resolves to, is a bare name. A larger expression is handed to the helper's scope with the caller's locals unresolved, so the folder still reads as scratch. With `def _f(d): d.glob("*.md")`, `lists()` returns False for `skills/ship/SKILL.md` in these cases: `skills = ROOT / "skills"; for d in skills.iterdir(): _f(d)`; `base = ROOT / "skills"; d = base / "ship"; _f(d)`; `base = ROOT / "skills"; _f(base / "ship")`; and `r = ROOT; _f(r / "skills" / "ship")`. The same loop with `d.glob` written inline returns True. This drops a test the diff can affect, against R3, although no test in this repo has the shape today. Fix: for every name a passed expression reads (not only when the expression is that name), resolve the caller's `_assigned()` values or passed parameter, recursively and guarded by `seen`, and make them readable where the callee evaluates the expression (adding to the values, so it only widens). Add the loop-over-a-local case and one local-inside-an-expression case to `WIDE_LISTERS`.
-See .sdlc/work/348-round-gate-narrower/notes.md in its commit.
-Raised 2026-12-12.
-Theme: round-selector
-
 ## [2026-12-13-3] [nit] no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
 
 Raised by the test review of 350-landing-fix-in-own-folder, round 1: tests/test_land.py:5528: no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
@@ -405,12 +350,6 @@ Paths: tests/test_land.py
 Cost: S
 Value: med
 Raised by: 350-landing-fix-in-own-folder (correctness)
-
-## [2026-12-13-6] [idea] Narrow the round gate's test pick for evidence.py changes
-
-352's round gate changed command_parts() in evidence.py and .sdlc/round-tests.py picked nearly every test file (adoption, autopilot, board, ...), so a "round" gate took as long as ./check.sh. Measure which caller chain widened it (evidence_problems → agent → every command?) and tighten the rule, e.g. stop following callers through the agent/verdicts hubs for a pure module like evidence.py, so a change there runs test_evidence*.py and the factory tests that read evidence. Follows the picker's earlier narrowing in 336-round-selector-reach and 348-round-gate-narrower.
-Theme: tests
-Raised 2026-12-13.
 
 ## [2026-12-13-9] [nit] git's default global ignore and attributes files (`$XDG_CONFIG_HOME/git/ignore` and `attributes`, else `~/.config/git/…`) are still read, because an empty `GIT_CONFIG_GLOBAL` doesn't turn them off.
 
@@ -568,3 +507,14 @@ Raised 2026-12-14.
 A person can already steer a running build: a `(person, direction)` line in the change's ledger, which `verdicts` sends to the builder as its own `direct` step. Only that last step is formal. Nothing surfaces a builder's finding mid-run: a builder that finds the work's scope is wrong files it as a default, which the person sees only in the approver's decision after every round, unless the supervisor happens to read the build report. A direction that adds scope has no requirement to land in, so reviewers can't check it and the spec stops describing what was built. The mechanism is documented only in the build skill, not in the factory README or REFERENCE.md. Under autopilot, no person is there, and a scope finding goes through on its default. Add a finding kind beside default and blocking, which surfaces to the person at once without stopping the run; a spec amendment step, the counterpart of `move`, that makes an accepted direction a numbered requirement by one fixed edit of `spec.md`, recorded in the ledger; an autopilot rule that holds a change with a finding; and the docs for all of it.
 Theme: factory
 Raised 2026-12-14.
+
+## [2026-12-14-26] [nit] Read only a gate tail's failing-test lines into the round corpus
+
+Left undone by 373-round-gate-narrows, filed as a nit when it landed: `FAILING_RE` in `.sdlc/round-corpus.py` takes every `tests/test_*.py` a failed tail names, so a path in an assertion's message (349's `test_land.py`, a parameter of `test_windows.py`) is a case too; reading only `FAILED tests/...` and `tests/...:<line>:` lines would be exact.
+See .sdlc/work/373-round-gate-narrows/notes.md in its commit.
+
+Theme: robustness
+Paths: .sdlc/round-corpus.py, .sdlc/round-corpus.json
+Cost: S
+Value: low
+Raised by: 373-round-gate-narrows
