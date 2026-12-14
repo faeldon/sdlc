@@ -619,12 +619,6 @@ Left undone by 366-admit-by-measured-fit, carried forward when it landed: `by me
 See .sdlc/work/366-admit-by-measured-fit/notes.md in its commit.
 Raised 2026-12-14.
 
-## [2026-12-14-21] [idea] Record the machine each change ran on, so the retrospective compares durations like with like
-
-The retrospective reads stage and step times (gates, builds, reviews, waits) as wall-clock seconds pooled across every change, but nothing records which machine a change ran on: a change built on a machine with fewer cores looks slower, and a trend can come from a change in machine mix rather than from the process. `Sdlc-Use`'s CPU seconds are the work done, not the time waited, but nothing names the machine's cores or memory, and `[machine] slots` is only what the base branch's config said. Two parts: (1) close writes an `Sdlc-Machine:` trailer on each change's `Close` commit, e.g. `Sdlc-Machine: cores=<n> mem_gb=<n> class=<hash>`, the class a hash of the machine's facts, never its name or path, added beside the existing trailers per the metrics contract (extend, never redefine); (2) the retrospective compares like with like: each duration broken down by machine class, a per-core figure (CPU seconds, or wall × cores) beside wall time, and a note when a trend comes only from a change of machine mix ("gates 40% slower, all on the 8-core class"). A `Close` commit from before the trailer is "machine unknown", never guessed, as `unmeasured` already works.
-Theme: machine
-Raised 2026-12-14.
-
 ## [2026-12-14-22] [idea] Qualify the factory README's "never starts ahead" claim to the default gate_jobs
 
 Left undone by 370-gates-share-the-turn, carried forward when it landed: docs: [context] plugins/factory/README.md:350-351: the rework's new sentence, "While it waits for cores it keeps a free turn from the steps behind it, so a gate on its fixed weight never starts ahead of it", is true only under the default `gate_jobs = 1`. `take_plan()` holds back one free turn, so with `gate_jobs = 2`, which is deprecated but still read, a fixed-weight gate behind takes the second turn and starts. I ran `factory_records.take_plan()` on 10 slots, with a fit gate of weight 2 waiting on `cpu` ahead of a fixed gate of weight 3: `gate_jobs = 1` gave `None`, and `gate_jobs = 2` gave `[1, 4, 5]`. Edit the end to "so under the default `gate_jobs` a gate on its fixed weight never starts ahead of it".
