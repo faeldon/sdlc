@@ -624,3 +624,9 @@ Raised 2026-12-14.
 Left undone by 366-admit-by-measured-fit, carried forward when it landed: `by measured fit 1, by fixed weight 7` counts slots and could be read as counts of steps. `slots by measured fit …` would be clearer, but R13 fixes the words (UX review's nit 3).
 See .sdlc/work/366-admit-by-measured-fit/notes.md in its commit.
 Raised 2026-12-14.
+
+## [2026-12-14-20] [idea] The approver files nit-sized undone notes as nits, and the factory offers them to the next change on their paths
+
+A factory landing files every undone note in the approver's `decision.md` as an `[idea]` seed, so the register grows by 3 to 7 entries a landing, most of them nit-sized follow-ups that will never be built as a change of their own (it reached 70, 35 of them carried forward from landings). Two parts, built together: (1) the approver gets a fourth disposition, `→ nit`, for a nit-sized undone note (a small, local fix on named paths), which landing files as a `[nit]` entry with its `Paths:`, `Cost:` and `Value:` lines instead of an `[idea]` seed; today `UNDONE_RE` allows only `seed`, `dropped` and `bug`, and the approver's prompt says when to use `nit` rather than `seed`. (2) The factory offers the open nits touching a change's paths, as `/sdlc:intent` and `/sdlc:spec` already do for a change built by hand: today nothing in the factory path runs `sdlc.py nits --touching` (the seed path's intent drafting takes "no nit but the group's", the spec-writer only those the intent names), so a nit on a file is never offered to the next factory change that edits it; those taken go on its `Nits taken in:` line and leave the register when it lands. Part 1 without part 2 only moves the pile from ideas to nits. Related: 2026-11-21-47 (let autopilot take `next_up`'s cheap-nits lines), which drains them another way.
+Theme: factory
+Raised 2026-12-14.
