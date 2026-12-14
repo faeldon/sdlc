@@ -1499,3 +1499,152 @@ def test_a_hand_gate_behind_the_head_waits_on_memory(repo, capsys, monkeypatch) 
     finally:
         factory._drop_ticket(where, token, fd)
     assert _ticket_count(repo) == 0
+
+
+# ---------------------------------------------------------------- 374: the hand gate on the board
+
+HAND_FOUR = {"slots": 4, "gate_jobs": 1, "gate_weight": 3}
+
+
+def _hold_files(repo: Path) -> list[Path]:
+    return sorted(_common(repo).glob("sdlc-factory-gate-hold-*"))
+
+
+def test_the_hand_gates_slots_count_as_used(repo, monkeypatch) -> None:
+    """374 R14: while the hand gate holds its slots, it keeps a hold in the factory's shape, so
+    `machine_use()` counts its weight in `used` and under `gate`, and the factory reads it; it is
+    gone once the block ends, by an exception too."""
+    monkeypatch.setattr(sdlc, "usable_cores", lambda: 8)
+    with sdlc._hand_slot(repo, HAND_FOUR, NAME, 60) as (slot, waited):
+        use = sdlc.machine_use(repo)
+        assert (use["used"], use["by_kind"]) == (3, {"gate": 3}), use
+        assert use["by_admission"] == {"fit": 0, "weight": 3}, use
+        [path] = _common(repo).glob(sdlc.factory_records.HOLD_GLOB)
+        hold = factory.read_hold(path.read_text(encoding="utf-8"))
+        assert (hold["change"], hold["kind"], hold["step"], hold["weight"]) == (
+            NAME, "gate", "gate", 3
+        ), hold  # fmt: skip
+        assert hold["slots"] == [0, 1, 2] and slot == 0 and hold["admitted"] == "weight"
+        assert hold["cores"] == sdlc.machine_share(3, 4) == 6, hold
+    assert _hold_files(repo) == []
+    with pytest.raises(RuntimeError), sdlc._hand_slot(repo, HAND_FOUR, NAME, 60):
+        assert len(_hold_files(repo)) == 2
+        raise RuntimeError("the check failed")
+    assert _hold_files(repo) == []
+
+
+def test_the_hand_gates_wait_shows_its_cause(repo, monkeypatch) -> None:
+    """374 R15: a waiting hand gate's ticket says why it waits: `slots` while its slot is held,
+    then `memory` once the slot is free and memory short; once it says a cause, `gate_queue()`
+    never shows `unknown` for it."""
+    monkeypatch.setattr(sdlc, "SLOT_GRACE", 0.0)
+    monkeypatch.setattr(sdlc, "SLOT_POLL", 0.05)
+    monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.05)
+    short = {"now": False}
+    monkeypatch.setattr(sdlc, "memory_pressure", lambda: short["now"])
+    taken = os.open(_common(repo) / sdlc.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
+    seen: list[str] = []
+    done: list[object] = []
+
+    def gate() -> None:
+        try:
+            with sdlc._hand_slot(repo, HAND_ONE, NAME, 20) as got:
+                done.append(got)
+        except Exception as e:  # noqa: BLE001 - the thread's failure is the test's
+            done.append(e)
+
+    def watch(until) -> None:
+        end = time.monotonic() + 20
+        while not until():
+            assert time.monotonic() < end, f"timed out; saw {seen}"
+            seen.extend(q["cause"] for q in sdlc.gate_queue(repo) if q["change"] == NAME)
+            time.sleep(0.02)
+
+    thread = threading.Thread(target=gate)
+    try:
+        assert sdlc._try_lock(taken)
+        thread.start()
+        watch(lambda: "slots" in seen)
+        short["now"] = True
+        sdlc._slot_unlock(taken)
+        watch(lambda: "memory" in seen)
+        short["now"] = False
+        thread.join(timeout=30)
+    finally:
+        os.close(taken)
+    assert done and not isinstance(done[0], Exception), done
+    shown = [c for i, c in enumerate(seen) if i == 0 or c != seen[i - 1]]
+    while shown and shown[0] == "unknown":
+        shown.pop(0)
+    assert shown == ["slots", "memory"], seen
+    assert _ticket_count(repo) == 0 and _hold_files(repo) == []
+
+
+@pytest.mark.portable
+def test_the_hold_copies_are_the_factorys(repo) -> None:
+    """374 R16: a hold core writes reads through `factory.read_hold()` as one `machine_slots()`
+    writes for a gate does, the same fields; the factory's `_clear_dead_holds()` leaves a live
+    one and removes one whose lock is let go; a ticket core notes with a cause reads through
+    `factory.read_ticket()` with that cause, every other field kept."""
+    common = _common(repo)
+    with factory.machine_slots(repo, factory.machine_of(4), "009-other", "gate"):
+        [path] = common.glob(factory.HOLD_GLOB)
+        theirs = json.loads(path.read_text(encoding="utf-8"))
+    with sdlc._hand_slot(repo, HAND_FOUR, NAME, 60):
+        [path] = common.glob(factory.HOLD_GLOB)
+        hold = json.loads(path.read_text(encoding="utf-8"))
+    assert set(hold) == set(theirs), "the hand gate's hold has the factory's fields"
+    token, fd = sdlc._take_hold(common, hold)
+    assert token is not None
+    read = factory.read_hold((common / factory.HOLD_NAME.format(token)).read_text("utf-8"))
+    assert read == sdlc.factory_records.read_hold(json.dumps(hold)) and read["weight"] == 3
+    assert (read["kind"], read["step"], read["admitted"]) == ("gate", "gate", "weight")
+    factory._clear_dead_holds(common)
+    assert (common / factory.HOLD_NAME.format(token)).exists(), "a live hold was cleared"
+    sdlc._slot_unlock(fd)
+    os.close(fd)
+    factory._clear_dead_holds(common)
+    assert not list(common.glob("sdlc-factory-gate-hold-*")), "a dead hold stayed"
+    ticket, ticket_fd = sdlc._take_ticket(common, NAME, 2, 3)
+    try:
+        before = json.loads((common / factory.TICKET_NAME.format(ticket)).read_text("utf-8"))
+        for cause in factory.TICKET_CAUSES:
+            sdlc._note_cause(common, ticket, cause)
+            text = (common / factory.TICKET_NAME.format(ticket)).read_text(encoding="utf-8")
+            assert factory.read_ticket(text)["cause"] == cause
+            assert json.loads(text) == {**before, "cause": cause}
+    finally:
+        sdlc._drop_ticket(common, ticket, ticket_fd)
+    assert not list(common.glob(".sdlc-factory-tmp-*")), "a temp file stayed"
+
+
+def test_a_hold_that_cant_be_kept_never_fails_the_gate(repo, monkeypatch) -> None:
+    """374 R14: a hold whose write fails leaves neither its lock nor its content, and the hand
+    gate still takes its slots and runs its block."""
+    real = sdlc._replace_json
+
+    def refuse(common, path, data):
+        if path.name.startswith("sdlc-factory-gate-hold-"):
+            raise OSError("read-only")
+        real(common, path, data)
+
+    monkeypatch.setattr(sdlc, "_replace_json", refuse)
+    with sdlc._hand_slot(repo, HAND_FOUR, NAME, 60) as (slot, waited):
+        assert (slot, waited) == (0, 0.0)
+        assert _hold_files(repo) == [], "a hold that couldn't be kept left a file"
+    assert _hold_files(repo) == [] and _ticket_count(repo) == 0
+
+
+def test_a_cause_for_a_ticket_gone_or_unread_is_dropped(repo) -> None:
+    """374 R15: noting a cause on a ticket that is gone, or that won't read as an object, raises
+    nothing and writes nothing."""
+    common = _common(repo)
+    sdlc._note_cause(common, "1-gone", "slots")
+    assert not (common / factory.TICKET_NAME.format("1-gone")).exists()
+    for text in ("{not json", "[1]"):
+        path = common / factory.TICKET_NAME.format("1-odd")
+        path.write_text(text, encoding="utf-8")
+        sdlc._note_cause(common, "1-odd", "memory")
+        assert path.read_text(encoding="utf-8") == text
+        path.unlink()
+    assert not list(common.glob(".sdlc-factory-tmp-*"))

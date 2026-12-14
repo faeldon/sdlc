@@ -301,15 +301,19 @@ With `sdlc-factory`, one budget covers the machine: the base branch's `[machine]
 before it starts, waiting its turn when the pool is full (`plugins/factory/README.md`, *One
 machine budget*). Unset, the pool is the usable cores. A gate and an acceptance run weigh three
 quarters of the pool (divided by `gate_jobs` when the base branch still sets it, a key now
-deprecated), an agent session one slot, a UI reviewer two, each held for the whole session. As a
-trial the person turns on with `SDLC_FACTORY_COMMAND_SLOTS=1`, an agent's slot is taken instead by
-each Bash call its session runs, for as long as that call runs, never by the session while it
-waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`, so permission rules still match the
-agent's own command; a UI reviewer's two slots then cover only its screenshots. Wherever that
-can't be relied on (Windows, a `CLAUDE_CODE_SHELL_PREFIX` of the host's own, a `mode` neither
-`bypassPermissions` nor `auto`, a Bash permission rule in any settings file the session reads, a
-`claude` older than 2.1.346, or one a session's audit found a call running without its slot under),
-the session holds its slot whole, as before (`plugins/factory/README.md`, *Per-command slots*).
+deprecated), an agent one slot, a UI reviewer two. Agents hold per command by default: an
+agent's slot is taken by each Bash call its session runs, for as long as that call runs, never by
+the session while it waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`, so permission rules
+still match the agent's own command; a UI reviewer's two slots cover only its screenshots. A
+call's own timeout is raised by the wait for its slot, by a `PreToolUse` hook the session is
+given. Wherever per-command holds can't be relied on (Windows, a `CLAUDE_CODE_SHELL_PREFIX` of
+the host's own, in the environment or a settings file's `env`, a `mode` neither
+`bypassPermissions` nor `auto`, a Bash permission rule in any settings file the session reads,
+the main checkout's included, a `claude` older than 2.1.346, or one a session's audit found a
+call running without its slot under), the session holds its slot whole, as before
+(`plugins/factory/README.md`, *Per-command slots*). A gate run by hand (`sdlc.py gate`) keeps a
+hold in the factory's shape while it runs, so the hand gate's hold counts on the board's machine
+strip, and its ticket says why it waits.
 
 Those weights are a ceiling and a fallback. A step whose kind has history is admitted by
 **measured fit**: every measured block adds the cores it used to
@@ -1076,16 +1080,15 @@ no slot, reads no memory and is told every core. With it, the hand gate waits it
 behind any landing's gate. It prints its place after its waiting line (`NNN-slug: place 2 in line
 for 7 gate slots (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:status` lists the
 whole line under `Gate queue`, each step's kind and weight with it, and why it waits (`slots
-full`, `memory pressure`, `cores busy`, or `cause unknown` for a step that doesn't say, a hand
-gate's), while any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
+full`, `memory pressure`, `cores busy`, or `cause unknown` for a step that doesn't say), while
+any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
 slots, `status` also prints `Machine: <used> of <slots> slots in use (…); by measured fit <n>, by
 fixed weight <n>`. The board shows the same line as a
 strip above its columns, headed by the pool in use: `8 of 10 slots in use (gate 7, agent 1);
-by measured fit 0, by fixed weight 8 · memory: no pressure at <time>`, from the holds the factory's running steps keep and the memory
+by measured fit 0, by fixed weight 8 · memory: no pressure at <time>`, from the holds the running steps keep, a hand gate's among them, and the memory
 reading the last wait decided on. A card whose change has a step in the line says `waiting for
 the machine: place 2 · agent · 3m · slots full`. The board and `status` only read the queue, the
-holds and the reading: they make, take or remove none (a hand gate holds slots without a hold, so
-the strip's count leaves it out).
+holds and the reading: they make, take or remove none.
 
 A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: proof that only a
 deliberate revert could break, which the suite shouldn't carry forever. Each `## ` section is one
@@ -2231,8 +2234,7 @@ covers the session and the commands it ran. Per command, each Bash call adds a `
 row has `weight` 0, its `nested` the weight its commands take though no caller held it, and its
 `cpu` still includes its commands', which their `command` rows count again: size `[machine] slots`
 from the `command` line, not the `agent` one. A step that never held its slots writes none, a
-change with no `runs/` folder gets none (a `check` on a change built by hand leaves it as it was,
-unless it had to wait for the machine, when its wait row has already made `runs/`), and where the
+change with no `runs/` folder gets none (a `check` on a change built by hand leaves it as it was), and where the
 platform has no such accounting (Windows) none is written. On the line, `wall` and `cpu`
 are the step's seconds summed, `share` the core-seconds it was given, `slots` the slot-seconds it
 held and `peak_mb` the largest peak, left out when unknown, never 0. Steps are never summed into

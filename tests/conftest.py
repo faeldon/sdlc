@@ -37,14 +37,22 @@ def no_machine_hold(monkeypatch) -> None:
     monkeypatch.delenv("SDLC_MACHINE_HELD", raising=False)
 
 
+def _factory_scripts() -> list[ModuleType]:
+    """Every copy of `factory.py` the test modules loaded by path: those with a
+    `COMMAND_SLOTS_FROM`, found as `_scripts_that_read_memory()` finds them."""
+    return [s for s in _scripts_that_read_memory() if hasattr(s, "COMMAND_SLOTS_FROM")]
+
+
 @pytest.fixture(autouse=True)
 def no_command_slots(monkeypatch) -> None:
-    """A test never takes per-command holds unasked (363): they are a trial the person turns on
-    with `SDLC_FACTORY_COMMAND_SLOTS=1` (the script's `COMMAND_SLOTS_TRIAL`), so a developer's own
-    trial never reaches a test, nor a session's `CLAUDE_CODE_SHELL_PREFIX`; a test of
-    per-command holds sets the switch itself."""
-    monkeypatch.delenv("SDLC_FACTORY_COMMAND_SLOTS", raising=False)
+    """A test never takes per-command holds unasked, nor runs `claude --version` (374 R3): per
+    command is the default (363), so each loaded `factory.py`'s `_claude_version()` gives no
+    version, and every session falls back to its whole-session hold; nor does a session's
+    `CLAUDE_CODE_SHELL_PREFIX` reach a test. A test of per-command holds stands in its own
+    version (`slots_on`)."""
     monkeypatch.delenv("CLAUDE_CODE_SHELL_PREFIX", raising=False)
+    for script in _factory_scripts():
+        monkeypatch.setattr(script, "_claude_version", lambda: None)
 
 
 def _scripts_that_read_memory() -> list[ModuleType]:

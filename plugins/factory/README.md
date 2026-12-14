@@ -307,11 +307,10 @@ spec.
   from one pool of machine slots, the base branch's `[machine] slots` (unset, the usable cores),
   before it starts: a gate (a build round's, a landing's, with or without `--build`) and a `check`
   three quarters of the pool, divided by `gate_jobs` when the base branch still sets it (one gate on
-  its fixed weight at a time by default); a `precheck` or `accept` the same; an agent session one
-  slot, held for its whole session (a UI reviewer two, its screenshots included). As a trial, which the person turns
-  on by starting the factory with `SDLC_FACTORY_COMMAND_SLOTS=1` until a real run confirms it, an
-  agent's slot is taken by each Bash call its session runs, not by the session (*Per-command
-  slots*, below). The weights are the plugin's; no key sets one. A gate on its fixed weight holds
+  its fixed weight at a time by default); a `precheck` or `accept` the same; an agent one slot
+  (a UI reviewer two). Agents hold per command by default: an agent's slot is taken by each Bash
+  call its session runs, for as long as it runs, not by the session while it thinks (*Per-command
+  slots*, below); only where that can't be relied on does the session hold its slot whole. The weights are the plugin's; no key sets one. A gate on its fixed weight holds
   one of the pool's first `gate_jobs` slots, its turn, and takes the rest of its weight from any
   slot, so one such gate more than `gate_jobs` waits, and an agent left anywhere in the pool never
   holds a gate back from the rest of it. Agents together never hold more than the pool less a gate's weight plus one, so a
@@ -327,7 +326,9 @@ spec.
   the machine's slots, and a `precheck` or `accept` refuses, these three recording nothing. An
   agent's command, per command, is the one exception: it prints nothing of its wait and gives up
   after 5 minutes (below). A gate run by hand (`sdlc.py gate`) takes a gate's weight from the same
-  pool, waiting at most 30 minutes. Each step runs with `SDLC_CPUS`, its share of the machine: the
+  pool, waiting at most 30 minutes; its ticket says why it waits (`slots` or `memory`), and while
+  it runs it keeps a hold in the factory's shape, so the hand gate's hold counts on the board's
+  machine strip in `used`, as a factory gate's does. Each step runs with `SDLC_CPUS`, its share of the machine: the
   usable cores times its weight over the pool, at least 1, which a check may read
   (`pytest -n "${SDLC_CPUS:-auto}"`, `make -j`, `--jobs`) or ignore, and which the agents that run
   commands are asked to keep within. A step also waits out memory pressure before it takes its
@@ -345,7 +346,8 @@ spec.
   holds declare). Otherwise it waits on the same `SLOT_WAIT` clock, printing `NNN-slug: waiting
   for cores (9.5 of 10 in use, this step needs 2.0)` once, and past it gives up as a slot wait
   does. A step alone in the pool never waits on cores unless a step ahead of it in line is waiting
-  for them, nor does a check inside an agent's session (its session holds slots for it), and the
+  for them, nor does a check inside an agent's session (its session, or per command the command that runs
+  it, holds a slot for it), and the
   cores a step ahead in line waits for count as in use for every step behind it, so a light step
   never overtakes a heavy one on CPU. A gate admitted by fit takes no turn: its cores already
   bound it, so two gates whose cores fit together run at once under the default `gate_jobs`; it
@@ -356,8 +358,8 @@ spec.
   exactly as before. Either way it is told its fixed weight's share in `SDLC_CPUS`, so a check
   given fewer slots never measures itself lighter and lighter. `[machine] slots` stays the bound,
   and the hand gate always takes a gate's fixed weight.
-- **Per-command slots.** With the trial on, `factory.py agent` starts each session with
-  `CLAUDE_CODE_SHELL_PREFIX` naming a wrapper of its own in the git common dir
+- **Per-command slots.** Agents hold per command by default: `factory.py agent` starts each
+  session with `CLAUDE_CODE_SHELL_PREFIX` naming a wrapper of its own in the git common dir
   (`sdlc-factory-command-run-<key>.sh`), so Claude Code hands every shell command the session runs
   to `factory.py command-run`. A Bash call takes the agent's slot for as long as it runs: it prints
   nothing of its wait, its output and exit pass through unchanged, and it runs in the shell the
@@ -365,15 +367,22 @@ spec.
   (a host's hook, an MCP server) runs as it would, holding nothing, as the session itself holds
   nothing while it thinks. So a gate waits only behind commands that are running, never behind a
   session thinking. The prefix is applied as the command runs, so the host's permission rules still
-  match the agent's own command. A command whose slot doesn't come free in 5 minutes never runs: it
+  match the agent's own command. A Bash call with a heredoc or a `<` of its own is held as any
+  other. A command whose slot doesn't come free in 5 minutes never runs: it
   exits 75, with one line on stderr naming the machine's slots or memory, and the session's Bash
   timeouts (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, the host's own or the tool's
-  defaults) are raised by those 5 minutes, so a command never has less time to run. A UI reviewer
+  defaults) are raised by those 5 minutes, so a command never has less time to run. A call's own
+  timeout, which the model sets on the call, is raised by the wait too: the session is started
+  with `--settings` holding one `PreToolUse` hook, matcher `Bash`, naming a second wrapper of its
+  own (`sdlc-factory-command-timeout-<key>.sh`), which runs `factory.py command-timeout`; it
+  raises the call's `timeout` by those 5 minutes, capped at the raised `BASH_MAX_TIMEOUT_MS`,
+  changes nothing else and decides no permission. A UI reviewer
   takes its two slots around its screenshots alone. The session holds its slot whole, as before,
   wherever this can't be relied on: on Windows; where the host set a `CLAUDE_CODE_SHELL_PREFIX` of
-  its own; where the base branch's `mode` is neither `bypassPermissions` nor `auto`, or any
-  settings file the session reads (the user's, the project's or a managed one) holds a Bash
-  permission rule; with a `claude` older than 2.1.346; or once a session's audit found a Bash call
+  its own, in the environment or in any settings file's `env`; where the base branch's `mode` is
+  neither `bypassPermissions` nor `auto`, or any settings file the session reads (the user's, the
+  project's, from a linked worktree the main checkout's, or a managed one) holds a Bash permission
+  rule; with a `claude` older than 2.1.346; or once a session's audit found a Bash call
   that ran without its slot. That audit writes `sdlc-factory-command-slots-off.json` in the git
   common dir, naming the `claude` version, and `agent` says so in a `note`. A newer `claude` tries
   again; deleting the file does too. With no pool, neither way holds anything.
@@ -408,10 +417,9 @@ spec.
   them how many of the pool's slots are in use, by kind of step and by measured fit or fixed
   weight (each hold says how it was admitted, and the cores it declares; `sdlc.py status` prints
   the same as its `Machine` line while any step holds slots), and the last reading. Only the
-  factory removes a dead hold. A step with a change folder that waited (a gate, a `check`, a
-  `precheck`, an `accept`, an agent session or, per command, an agent's command, a UI review's
-  screenshots) adds a row to the change's
-  `runs/machine-waits.jsonl`: its step and kind, when it began and ended, its seconds waiting for
+  factory removes a dead hold. A step that waited (a gate, a `check`, a `precheck`, an `accept`,
+  an agent session or, per command, an agent's command, a UI review's screenshots), in a change
+  whose folder has `runs/`, adds a row to the change's `runs/machine-waits.jsonl`: its step and kind, when it began and ended, its seconds waiting for
   slots or, admitted by measured fit, for cores (`pool`, the two together) and for memory
   (`memory`), and whether it took its slots (`took`, `false` for a
   wait that ran out). Close reads the rows into `Sdlc-Lead`'s `wait_pool`, `wait_memory`,
@@ -428,8 +436,7 @@ spec.
   `shots` row, and the session's own `agent` row records weight 0, with the weight its commands
   take as the weight its caller held; its CPU still includes its commands', which their rows count
   again. Where the platform has no such accounting (Windows) no row is written, nor in
-  a change with no `runs/` folder: a `check` on a change built by hand leaves it as it was, unless
-  it had to wait for the machine, when its wait row has already made `runs/`. Close
+  a change with no `runs/` folder: a `check` on a change built by hand leaves it as it was. Close
   sums the rows by step into `Sdlc-Use` lines, and the retrospective reports, by step, the cores
   used against the share given and the slots held: the evidence for sizing `[machine] slots`.
   To put a change's waiting steps (its gates and agent sessions, or per command its agents'

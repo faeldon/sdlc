@@ -805,6 +805,7 @@ def test_a_wait_that_cant_be_recorded_still_runs_its_step(tmp_path, monkeypatch)
     before."""
     root = _repo(tmp_path)
     folder = root / "folder"
+    (folder / "runs").mkdir(parents=True)  # a factory run's (374 R13)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
     reads = iter([True, True, True])
     monkeypatch.setattr(factory, "_short_of_memory", lambda: next(reads, False))
@@ -824,7 +825,7 @@ def test_a_wait_that_cant_be_recorded_still_runs_its_step(tmp_path, monkeypatch)
     assert factory.MACHINE_READING in names and "machine-waits.jsonl" in names
     assert any(n.startswith("sdlc-factory-gate-ticket-") for n in names)
     assert any(n.startswith("sdlc-factory-gate-hold-") for n in names)
-    assert not folder.exists() and _tickets(root) == []
+    assert not (folder / factory.MACHINE_WAITS).exists() and _tickets(root) == []
     assert not list(_common(root).glob("sdlc-factory-gate-hold-*"))
 
 
@@ -833,6 +834,7 @@ def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, mon
     ticket's cause each time it changes, and its row splits its seconds between the two."""
     root = _repo(tmp_path)
     folder = tmp_path / "folder"
+    (folder / "runs").mkdir(parents=True)  # a factory run's (374 R13)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.1)
     reads = iter([True, True, True, True])
     monkeypatch.setattr(factory, "_short_of_memory", lambda: next(reads, False))

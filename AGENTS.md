@@ -312,12 +312,14 @@ reads the files a run leaves in a change's folder, the base branch's `[machine] 
 `_hand_slot()`), the base branch's `factory.toml` for setup's drift of the keys the factory is
 dropping (`FACTORY_KEYS`, `_factory_drift()`, its copy of `DEPRECATED_KEYS` and `key_line()`
 pinned), and appends the hand gate's line to the factory's records ledger in the git common
-dir (`_vouch()`, its line `factory_records.py`'s copy, pinned), and writes the hand gate's ticket in
-the gate queue there while it waits (`_hand_slot()`, 309), the two files core writes for the factory
-to read, and reads the queue's tickets and the person's urgent marks, for the hand gate, `status`
-and the board (`gate_queue()`), and the holds of the steps holding slots and the last memory
-reading (`HOLD_NAME`, `MACHINE_READING`), for the board's strip and `status`'s `Machine` line
-(`machine_use()`, 359, 366), never removing one, and, at ship's yes alone, ticks a run's open
+dir (`_vouch()`, its line `factory_records.py`'s copy, pinned), writes the hand gate's ticket in
+the gate queue there while it waits, its cause noted (`_note_cause()`), and the hand gate's hold
+there while it holds its slots (`_take_hold()`, `_hand_slot()`, 309, 374), the three files core
+writes for the factory to read, its copies pinned, and reads the queue's tickets and the person's
+urgent marks, for the hand gate, `status` and the board (`gate_queue()`), and the holds of the
+steps holding slots and the last memory reading (`HOLD_NAME`, `MACHINE_READING`), for the board's
+strip and `status`'s `Machine` line (`machine_use()`, 359, 366), never removing one but the hand
+gate's own, and, at ship's yes alone, ticks a run's open
 defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
 the train's run lock, for the board (`train_run_held()`), the train log in the git common dir
 (`TRAIN_LOG`), for
@@ -366,9 +368,10 @@ answer starting `upgrade to Tier 2`, through `sdlc`'s own `upgrade`, once, its r
 restart's (`read_upgrade()`); `move` moves a Tier 2 requirement to the spec's Verification by one
 fixed edit of `spec.md`, only on the person's blocking answer starting `move R<n> to Verification`,
 the spec itself its record (`move_spec()`), so no agent edits an approved spec; every heavy step
-(a gate, `check`, `precheck`, `accept`, an agent session, or in the per-command trial each Bash
-call it runs, through the `CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and
-`command-run`, the session whole wherever that can't be relied on, `command_slots()`, 363) holds
+(a gate, `check`, `precheck`, `accept`, or an agent's each Bash call, per command by default,
+through the `CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and `command-run`, a
+call's own timeout raised by its wait by a `PreToolUse` hook, `command-timeout`, the session whole
+wherever that can't be relied on, `command_slots()`, 363, 374) holds
 its measured fit weight, capped by its plugin-defined weight and falling back to that weight with
 no history or CPU reading (`sdlc-factory-machine-history.jsonl`, `measured_cores()`, 366), of the
 base branch's `[machine] slots` (`step_weight()`, `machine_slots()`), locks in the git common dir,

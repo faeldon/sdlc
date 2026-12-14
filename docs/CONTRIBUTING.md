@@ -94,9 +94,10 @@ and sets `SDLC_NO_MEMORY_READING=1`, which turns the reading off in any gate a t
 child process, unless the test is marked `real_memory`. It sets `SDLC_NO_CPU_READING=1` the
 same way, so no step a test starts reads this machine's CPU and each admits by its fixed weight,
 unless the test stands a reading in or is marked `real_cpu`. That variable is the suite's own switch,
-not a host's: a real gate never has it set. It also unsets `SDLC_FACTORY_COMMAND_SLOTS`, the
-factory's per-command trial switch (363), so a developer's own trial never reaches a test; a test
-of per-command slots sets it itself. `pyproject.toml` only gives the tests an
+not a host's: a real gate never has it set. Agents hold per command by default (363, 374), so
+`conftest.py` also stands in `_claude_version()` giving no version for every loaded copy of
+`factory.py`: no test runs `claude --version`, and every session a test starts falls back to its
+whole-session hold; a test of per-command slots stands in a version of its own (`slots_on`). `pyproject.toml` only gives the tests an
 environment; the script declares its own dependencies inline, and the two lists are kept in step.
 
 `tests/test_train.py` and `tests/test_land.py` run the landing in-process (`tests/in_process.py`):

@@ -5236,7 +5236,12 @@ def _clear_dead_holds(where: Path) -> None:
 
 
 def _append_wait(record: Path, row: dict) -> None:
-    """Add a step's wait to its change's `MACHINE_WAITS` (359 R10)."""
+    """Add a step's wait to its change's `MACHINE_WAITS` (359 R10), only into a `runs/` the change
+    already has, as `_use_end()` writes (374 R13): core reads that folder as the mark of a factory
+    run, so a `check` on a change built by hand that waits leaves it as it was. A factory run has
+    its `runs/` before its first held step."""
+    if not (record / MACHINE_WAITS).parent.is_dir():
+        return
     with suppress(OSError):
         _record_write(record / MACHINE_WAITS, json.dumps(row) + "\n", append=True)
 
@@ -7282,9 +7287,11 @@ def _claude(
     started with `CLAUDE_CODE_SHELL_PREFIX` naming a wrapper of its own (`command_prefix()`), so
     each shell command it runs goes through `command-run`, and each Bash call takes an agent's
     weight for as long as it runs; its environment is `child_env()` with an agent's share, no
-    `MACHINE_HELD`, and the Bash tool's timeouts raised by `COMMAND_WAIT` (`bash_timeouts()`).
-    Once it ends, its stream is audited (`command_audit()`, R11), the note left in
-    `AGENT_HOLD["note"]`, and its wrapper and log are removed. Under the fallback, its
+    `MACHINE_HELD`, and the Bash tool's timeouts raised by `COMMAND_WAIT` (`bash_timeouts()`); a
+    call's own `timeout` is raised as much by a `PreToolUse` hook of its own, given in
+    `--settings` (`command_timeout_hook()`, 374 R7). Once it ends, its stream is audited
+    (`command_audit()`, R11), the note left in `AGENT_HOLD["note"]`, and its wrappers and log are
+    removed. Under the fallback, its
     environment is `child_env()` with the share of the weight `agent_hold()` holds for it for
     its whole life (355 R11), so a builder's own runs leave room for the steps beside it, and
     that weight in `MACHINE_HELD` (R7), so a `check` it runs counts it. Either way `--by
@@ -7292,19 +7299,26 @@ def _claude(
     its `Bash`."""
     slots = load_config(cwd)[0]["machine"]["slots"]
     plan = AGENT_HOLD.get("commands")
-    log = prefix = None
+    log = prefix = hook = None
     if plan is not None:
         key = uuid.uuid4().hex
         log = plan["where"] / COMMAND_LOG.format(key)
         prefix = plan["where"] / COMMAND_PREFIX.format(key)
+        hook = plan["where"] / COMMAND_TIMEOUT_HOOK.format(key)
+        timeouts = bash_timeouts()
         try:
             prefix.write_text(command_prefix(plan, log), encoding="utf-8", newline="\n")
             prefix.chmod(0o700)
+            hook.write_text(command_timeout_hook(int(timeouts["BASH_MAX_TIMEOUT_MS"])),
+                            encoding="utf-8", newline="\n")  # fmt: skip
+            hook.chmod(0o700)
         except OSError as e:
-            with suppress(OSError):
-                prefix.unlink(missing_ok=True)
+            for made in (prefix, hook):
+                with suppress(OSError):
+                    made.unlink(missing_ok=True)
             return 127, [], f"the session's command wrapper couldn't be written: {e}", None, None
-        weight, told = 1, {SHELL_PREFIX_ENV: str(prefix), **bash_timeouts()}
+        argv = [*argv, "--settings", hook_settings(hook)]
+        weight, told = 1, {SHELL_PREFIX_ENV: str(prefix), **timeouts}
     else:
         weight = AGENT_HOLD["weight"] or 1
         told = {MACHINE_HELD: str(weight)}
@@ -7324,6 +7338,8 @@ def _claude(
             AGENT_HOLD["note"] = command_audit(plan, log, done)
             with suppress(OSError):
                 prefix.unlink(missing_ok=True)
+            with suppress(OSError):
+                hook.unlink(missing_ok=True)
     replies, results = _stream(done.stdout or "")
     figures = _figures(results)
     calls = evidence.session_calls(done.stdout or "")
@@ -7351,9 +7367,6 @@ AGENT_HOLD: dict = {"weight": 0}
 # The Claude Code release whose prefix shape (one argument, the Bash tool's whole script) was
 # seen working; an older `claude` keeps the whole-session hold.
 COMMAND_SLOTS_FROM = (2, 1, 346)
-# Until a real run confirms the prefix (D7), per-command holds are a trial: on only when the
-# factory's own process is started with this set to `1`, by the person running that trial.
-COMMAND_SLOTS_TRIAL = "SDLC_FACTORY_COMMAND_SLOTS"
 # Written only by the audit (`command_audit()`, R11) when a session's command ran unheld: the
 # `claude` version it ran under, so a newer one tries again; a person may delete it.
 COMMAND_SLOTS_OFF = "sdlc-factory-command-slots-off.json"
@@ -7363,10 +7376,16 @@ COMMAND_LOG = "sdlc-factory-command-log-{}.txt"
 # Each session's wrapper, the executable `CLAUDE_CODE_SHELL_PREFIX` names, removed with its log.
 COMMAND_PREFIX = "sdlc-factory-command-run-{}.sh"
 COMMAND_PREFIX_RE = re.compile(r"^sdlc-factory-command-run-[0-9a-f]+\.sh$")
+# Each per-command session's `PreToolUse` hook (374 R7), beside its prefix with the same key: it
+# runs `command-timeout`, so a call's own timeout is raised by its wait for a slot. Removed with
+# the prefix; a fallback session has none.
+COMMAND_TIMEOUT_HOOK = "sdlc-factory-command-timeout-{}.sh"
+COMMAND_TIMEOUT_HOOK_RE = re.compile(r"^sdlc-factory-command-timeout-[0-9a-f]+\.sh$")
 SHELL_PREFIX_ENV = "CLAUDE_CODE_SHELL_PREFIX"
 # The Bash tool's script as Claude Code hands it to the prefix: the agent's command `eval`'d, then
-# the shell's directory written for the next call. Only such a script takes a slot.
-BASH_TOOL_RE = re.compile(r"\beval .* < /dev/null && pwd -P >\| \S+\s*$", re.S)
+# the shell's directory written for the next call. Only such a script takes a slot. The
+# ` < /dev/null` is left out for a command with a heredoc or a `<` of its own (374 R5).
+BASH_TOOL_RE = re.compile(r"\beval .* (?:< /dev/null )?&& pwd -P >\| \S+\s*$", re.S)
 # How long an agent's command waits for its slot before it gives up, never running (R7), in
 # seconds; the Bash tool's timeouts are raised by as much (`bash_timeouts()`).
 COMMAND_WAIT = 5 * 60
@@ -7409,59 +7428,101 @@ def _version_text(version: tuple[int, ...]) -> str:
 
 
 def settings_sources(root: Path) -> list[Path]:
-    """Every settings file a session in `root` reads permission rules from (D6): the user's
-    (`CLAUDE_CONFIG_DIR`, else `~/.claude`), the project's and the managed ones
-    (`MANAGED_SETTINGS`, the file and each in its `.d` folder), whether or not each exists."""
+    """Every settings file a session in `root` reads permission rules and `env` from (D6): the
+    user's (`CLAUDE_CONFIG_DIR`, else `~/.claude`), the project's, and, from a linked worktree,
+    the main checkout's (`main_checkout()`, 374 R9: a linked worktree shares its project config,
+    and `settings.local.json` is gitignored, so it lives there alone), and the managed ones
+    (`MANAGED_SETTINGS`, the file and each in its `.d` folder), whether or not each exists, none
+    listed twice."""
     user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     found = [user / "settings.json", user / "settings.local.json"]
-    found += [root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"]
+    for project in (root, main_checkout(root)):
+        found += [
+            project / ".claude" / "settings.json",
+            project / ".claude" / "settings.local.json",
+        ]
     managed = MANAGED_SETTINGS.get("linux" if sys.platform.startswith("linux") else sys.platform)
     if managed is not None:
         found.append(managed / "managed-settings.json")
         folder = managed / "managed-settings.d"
         with suppress(OSError):
             found += sorted(folder.glob("*.json")) if folder.is_dir() else []
-    return found
+    seen, out = set(), []
+    for path in found:
+        try:
+            key = path.resolve()
+        except (OSError, RuntimeError):
+            key = path
+        if key not in seen:
+            seen.add(key)
+            out.append(path)
+    return out
 
 
-def bash_rules(root: Path) -> list[str]:
-    """The settings files a session in `root` reads (`settings_sources()`) that hold a permission
-    rule for the Bash tool, in `allow`, `deny` or `ask`; a file there that won't read as a JSON
-    object is named too, since its rules can't be known (D6)."""
-    named = []
+def _settings_files(root: Path) -> Iterator[tuple[Path, dict | None]]:
+    """Each settings file a session in `root` reads (`settings_sources()`) that exists, with what
+    it holds: its JSON object, or None for one that won't read as one (374 R11)."""
     for path in settings_sources(root):
         try:
             if not path.is_file():
                 continue
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            yield path, None
+            continue
+        yield path, data if isinstance(data, dict) else None
+
+
+def bash_rules(root: Path) -> list[str]:
+    """The settings files a session in `root` reads (`_settings_files()`) that hold a permission
+    rule for the Bash tool, in `allow`, `deny` or `ask`; a file whose rules can't be known (no
+    JSON object, a `permissions` that is no object, or an `allow`, `deny` or `ask` present and no
+    list, 374 R12) is named too (D6)."""
+    named = []
+    for path, data in _settings_files(root):
+        rules = data.get("permissions") if data is not None else None
+        if data is None or (rules is not None and not isinstance(rules, dict)):
             named.append(path.as_posix())
             continue
-        rules = data.get("permissions") if isinstance(data, dict) else None
-        if not isinstance(data, dict) or (rules is not None and not isinstance(rules, dict)):
+        lists = [(rules or {}).get(k) for k in ("allow", "deny", "ask")]
+        if any(v is not None and not isinstance(v, list) for v in lists):
             named.append(path.as_posix())
             continue
-        listed = [r for k in ("allow", "deny", "ask") for r in (rules or {}).get(k) or []]
+        listed = [r for v in lists for r in v or []]
         if any(not isinstance(r, str) or BASH_RULE_RE.match(r) for r in listed):
             named.append(path.as_posix())
     return named
 
 
+def prefix_settings(root: Path) -> list[str]:
+    """The settings files a session in `root` reads (`_settings_files()`) that set
+    `CLAUDE_CODE_SHELL_PREFIX` in their `env`, which would replace the factory's own prefix (374
+    R11); a file that won't read, or whose `env` is present and no object, is named too, since
+    what it sets can't be known."""
+    named = []
+    for path, data in _settings_files(root):
+        env = data.get("env") if data is not None else None
+        unknown = data is None or (env is not None and not isinstance(env, dict))
+        if unknown or (isinstance(env, dict) and SHELL_PREFIX_ENV in env):
+            named.append(path.as_posix())
+    return named
+
+
 def command_slots(root: Path, change: str, level: str, record: Path | None) -> dict | None:
-    """The per-command plan for a session about to start (R1), or None for the fallback, the
-    whole-session hold: None unless the person's trial switch `COMMAND_SLOTS_TRIAL` is `1` (D7);
-    with no pool (`_slot_dir()`), on Windows, or with a `CLAUDE_CODE_SHELL_PREFIX` of the host's
-    own already set; with the base branch's `mode` neither `bypassPermissions` nor `auto`, or a
-    Bash permission rule in any settings file the session reads (`bash_rules()`, D6); with a
-    `claude` whose version won't read or is older than `COMMAND_SLOTS_FROM`, or one
-    `COMMAND_SLOTS_OFF` names. The plan names the session's checkout, change, level and change
-    folder, the git common dir and the version."""
-    if os.environ.get(COMMAND_SLOTS_TRIAL) != "1" or _windows() or SHELL_PREFIX_ENV in os.environ:
+    """The per-command plan for a session about to start (R1), on by default (374 R1), or None
+    for the fallback, the whole-session hold: with no pool (`_slot_dir()`), on Windows, or with a
+    `CLAUDE_CODE_SHELL_PREFIX` of the host's own already set, in this process's environment or in
+    a settings file's `env` (`prefix_settings()`, 374 R11); with the base branch's `mode` neither
+    `bypassPermissions` nor `auto`, or a Bash permission rule in any settings file the session
+    reads (`bash_rules()`, D6); with a `claude` whose version won't read or is older than
+    `COMMAND_SLOTS_FROM`, or one `COMMAND_SLOTS_OFF` names. The plan names the session's
+    checkout, change, level and change folder, the git common dir and the version."""
+    if _windows() or SHELL_PREFIX_ENV in os.environ:
         return None
     where = _slot_dir(root)
     if where is None or load_config(root)[0]["mode"] not in COMMAND_SLOTS_MODES:
         return None
-    if bash_rules(root):
+    if bash_rules(root) or prefix_settings(root):
         return None
     version = _claude_version()
     if version is None or version < COMMAND_SLOTS_FROM:
@@ -7486,6 +7547,66 @@ def command_prefix(plan: dict, log: Path) -> str:
     if plan["record"] is not None:
         words += ["--record", str(plan["record"])]
     return f'#!/bin/sh\nexec {shlex.join(words)} -- "$@"\n'
+
+
+def command_timeout_hook(cap: int) -> str:
+    """The wrapper a per-command session's `PreToolUse` hook names (374 R7): a `sh` script that
+    hands the hook's stdin to this very file's `command-timeout`, its cap the session's raised
+    `BASH_MAX_TIMEOUT_MS`. Pure but for finding `uv` on PATH."""
+    words = [shutil.which("uv") or "uv", "run", "--quiet", "--script", str(FACTORY_SCRIPT),
+             "command-timeout", "--max", str(cap)]  # fmt: skip
+    return f"#!/bin/sh\nexec {shlex.join(words)}\n"
+
+
+def hook_settings(hook: Path) -> str:
+    """The `--settings` a per-command session is started with (374 R7): one `PreToolUse` hook,
+    matcher `Bash`, running `hook`. A `command` hook is run by a shell, so the path is quoted: a
+    git common dir whose path holds a space or `(` still runs it."""
+    entry = {"matcher": "Bash", "hooks": [{"type": "command", "command": shlex.quote(str(hook))}]}
+    return json.dumps({"hooks": {"PreToolUse": [entry]}})
+
+
+def raised_input(text: str, cap: int) -> dict | None:
+    """What `command-timeout` prints for the hook's JSON `text` (374 R8): for a Bash call with a
+    positive number `timeout`, a `PreToolUse` `hookSpecificOutput` whose `updatedInput` is the
+    tool input with `timeout` raised by `COMMAND_WAIT`, capped at `cap` and never lowered, every
+    other field as given; None for anything else. Never a `permissionDecision`. Pure."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+        return None
+    given = data.get("tool_input")
+    timeout = given.get("timeout") if isinstance(given, dict) else None
+    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not timeout > 0:
+        return None
+    raised = max(timeout, min(timeout + COMMAND_WAIT * 1000, cap))
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "updatedInput": {**given, "timeout": raised}}}  # fmt: skip
+
+
+def cmd_command_timeout(text: str, cap: int) -> int:
+    """Print `raised_input()`'s answer for the hook's JSON, when there is one; exit 0 always, so
+    a broken hook never blocks a call (374 R8)."""
+    out = raised_input(text, cap)
+    if out is not None:
+        print(json.dumps(out), flush=True)
+    return 0
+
+
+@command(
+    "command-timeout",
+    "raise a per-command session's Bash call's own timeout by its wait for a slot (a hook)",
+    arg("--max", type=int, help="the session's raised BASH_MAX_TIMEOUT_MS, the cap"),
+)
+def cli_command_timeout(root: Path, args) -> int:
+    try:
+        text = sys.stdin.read()
+    except (OSError, ValueError):
+        return 0
+    cap = args.max if args.max else int(bash_timeouts()["BASH_MAX_TIMEOUT_MS"])
+    return cmd_command_timeout(text, cap)
 
 
 def bash_timeouts() -> dict[str, str]:

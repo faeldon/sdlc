@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -28,6 +29,7 @@ from factory_helpers import (
     _run,
     _touch,
     factory,
+    sdlc,
 )
 
 
@@ -540,8 +542,11 @@ BUILT = "Built it.\n\n## Evidence\n\n$ true\n"
 
 
 def _agent_change(tmp_path: Path, monkeypatch, slots: int = 4) -> Path:
+    """A factory run's change, with its `runs/` (374 R13: a wait row goes only into one), on a
+    host whose base branch sets `[machine] slots`."""
     root = _change(tmp_path)
     _on_main(root, f"[machine]\nslots = {slots}\n")
+    (root / ".sdlc" / "work" / NAME / "runs").mkdir()
     monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
     return root
 
@@ -562,7 +567,6 @@ def _agent_task(root: Path, monkeypatch, task: str) -> tuple[str, str | None]:
     if task == "mend":
         _round(root, 1)
         (folder / "reviews" / "round-1" / "code.md").write_text(DISAGREEING, encoding="utf-8")
-        (folder / "runs").mkdir()
         (folder / "runs" / "reviewer-code.sessions").write_text("s-code\n", encoding="utf-8")
         return task, "code"
     return task, None
@@ -1551,10 +1555,12 @@ def _hold_slots(stack: ExitStack, root: Path, ks) -> list[int]:
     return fds
 
 
-def _tool(command: str, cwd_file: str = "/dev/null") -> str:
+def _tool(command: str, cwd_file: str = "/dev/null", redirect: bool = True) -> str:
     """`command` as Claude Code's Bash tool hands it to the shell prefix: `eval`'d, the shell's
-    directory written after it."""
-    return f"eval {shlex.quote(command)} < /dev/null && pwd -P >| {cwd_file}"
+    directory written after it; with no ` < /dev/null` for a command with a heredoc or a `<` of
+    its own (`redirect` False, 374 R5)."""
+    stdin = " < /dev/null" if redirect else ""
+    return f"eval {shlex.quote(command)}{stdin} && pwd -P >| {cwd_file}"
 
 
 def _command_run(root: Path, command: str, record: bool = True, log: Path | None = None) -> int:
@@ -1672,6 +1678,69 @@ def test_a_script_that_is_no_bash_call_runs_unheld(tmp_path, monkeypatch) -> Non
     assert not (folder / factory.MACHINE_USE).exists()
 
 
+def _held_and_logged(root: Path, script: str, capfd) -> str:
+    """Run `script` through `command-run` as the prefix would, asserting it was held (374 R5):
+    one line in the session's log and a use row with step `command`. Its stdout."""
+    folder = root / ".sdlc" / "work" / NAME
+    log = root.parent / "log.txt"
+    log.unlink(missing_ok=True)
+    capfd.readouterr()
+    assert factory.cmd_command_run(root, NAME, "normal", folder, script, log) == 0
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+    rows = (folder / factory.MACHINE_USE).read_text(encoding="utf-8").splitlines()
+    assert json.loads(rows[-1])["step"] == "command"
+    return capfd.readouterr().out
+
+
+def test_a_heredoc_command_holds_its_slot(tmp_path, capfd, monkeypatch) -> None:
+    """374 R5: a heredoc call, which the Bash tool hands over with no ` < /dev/null`, holds its
+    slot and is logged, its output its own."""
+    root = _pool(tmp_path, monkeypatch)
+    command = "cat <<'EOF'\nfrom a heredoc\nEOF"
+    assert _held_and_logged(root, _tool(command, redirect=False), capfd) == "from a heredoc\n"
+
+
+def test_a_redirected_command_holds_its_slot(tmp_path, capfd, monkeypatch) -> None:
+    """374 R5: a call with its own `<` redirect, handed over with no ` < /dev/null`, holds its
+    slot and is logged, its output its own."""
+    root = _pool(tmp_path, monkeypatch)
+    given = tmp_path / "input.txt"
+    given.write_text("from a file\n", encoding="utf-8")
+    command = f"cat < {shlex.quote(str(given))}"
+    assert _held_and_logged(root, _tool(command, redirect=False), capfd) == "from a file\n"
+
+
+# The scripts Claude Code handed a real `CLAUDE_CODE_SHELL_PREFIX` (374 R6), the harness's own
+# paths swapped for placeholders; `captured.json` names the `claude` they came from.
+CAPTURED = ROOT / "tests" / "fixtures" / "shell-prefix"
+CAPTURED_OUT = {
+    "plain": "captured\n",
+    "heredoc": "from a heredoc\n",
+    "redirect": "captured input\n",
+}
+
+
+@pytest.mark.parametrize("name", list(CAPTURED_OUT))
+def test_the_captured_prefix_scripts_are_held(tmp_path, capfd, monkeypatch, name) -> None:
+    """374 R6: each script captured from a real `claude` (a plain call, a heredoc, a `< file`)
+    matches `BASH_TOOL_RE`, and `command-run` holds and logs it, its output its own."""
+    captured = json.loads((CAPTURED / "captured.json").read_text(encoding="utf-8"))
+    assert re.match(r"\d+(\.\d+)+$", captured.get("claude", "")) and captured.get("date")
+    root = _pool(tmp_path, monkeypatch)
+    snapshot, cwd_file = tmp_path / "snapshot.sh", tmp_path / "cwd"
+    snapshot.write_text("", encoding="utf-8")
+    text = (CAPTURED / f"{name}.txt").read_text(encoding="utf-8")
+    assert "@SNAPSHOT@" in text and "@CWD_FILE@" in text
+    script = text.replace("@SNAPSHOT@", str(snapshot)).replace("@CWD_FILE@", str(cwd_file))
+    assert factory.BASH_TOOL_RE.search(script), name
+    here = tmp_path / "here"
+    here.mkdir()
+    (here / "input.txt").write_text("captured input\n", encoding="utf-8")
+    monkeypatch.chdir(here)
+    assert _held_and_logged(root, script, capfd) == CAPTURED_OUT[name]
+    assert cwd_file.read_text(encoding="utf-8").strip() == str(here.resolve())
+
+
 # ---------------------------------------------------------------- R6, R7: its output, its wait
 
 
@@ -1694,6 +1763,33 @@ def test_a_held_command_prints_what_the_bare_command_prints(tmp_path, capfd, mon
     assert (held.out, held.err) == (bare.out, bare.err)
     rows = (root / ".sdlc" / "work" / NAME / factory.MACHINE_WAITS).read_text(encoding="utf-8")
     assert json.loads(rows.splitlines()[-1])["step"] == "command", "it waited"
+
+
+def test_a_check_on_a_hand_built_change_that_waits_makes_no_runs(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """374 R13: a step that waits past the grace for a change built by hand (no `runs/`) writes
+    no wait row and makes no `runs/`, so `sdlc.py`'s hand gate still takes the change as built
+    by hand."""
+    root = _change(tmp_path)
+    _on_main(root, "[machine]\nslots = 4\n")
+    _gate_config(root, "echo checked")
+    monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+    folder = root / ".sdlc" / "work" / NAME
+    with ExitStack() as stack:
+        fds = _hold_slots(stack, root, [0])
+        timer = threading.Timer(0.6, lambda: [factory._unlock(fd) for fd in fds])
+        timer.start()
+        stack.callback(timer.cancel)
+        with factory.machine_slots(root, factory.machine_of(4), NAME, "gate", record=folder) as (
+            _,
+            waited,
+        ):
+            assert waited > 0, "it waited past the grace"
+    assert not (folder / "runs").exists()
+    capsys.readouterr()
+    assert sdlc.cmd_gate(root, "008") == 0, capsys.readouterr().out
 
 
 def test_a_command_past_its_wait_never_runs(tmp_path, capfd, monkeypatch) -> None:
@@ -1763,14 +1859,15 @@ def test_a_check_inside_a_held_command_counts_its_hold(tmp_path, capfd, monkeypa
 # ---------------------------------------------------------------- R1, R2, R3: the switch
 
 NEW = factory.COMMAND_SLOTS_FROM
+# The real `_claude_version()`, taken as this module loads, before conftest stands in for it.
+CLAUDE_VERSION = factory._claude_version
 
 
 @pytest.fixture
 def slots_on(tmp_path, monkeypatch):
-    """Per-command holds as the person's trial gets them: the trial switch on, no prefix of the
-    host's, no settings file with a Bash rule (a user's of its own, no managed one), and a
-    supported `claude`'s version a stand-in, so no test runs `claude --version`."""
-    monkeypatch.setenv(factory.COMMAND_SLOTS_TRIAL, "1")
+    """Per-command holds as a factory run gets them by default (374 R1): no prefix of the host's,
+    no settings file with a Bash rule (a user's of its own, no managed one), and a supported
+    `claude`'s version a stand-in over conftest's, so no test runs `claude --version`."""
     monkeypatch.delenv(factory.SHELL_PREFIX_ENV, raising=False)
     user = tmp_path / "claude-config"
     user.mkdir()
@@ -1806,8 +1903,22 @@ def _settings(path: Path, permissions: dict) -> None:
     path.write_text(json.dumps({"permissions": permissions}), encoding="utf-8")
 
 
+def _env_settings(path: Path, env: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"env": env}), encoding="utf-8")
+
+
+def _linked(root: Path) -> Path:
+    """A linked worktree of `root`'s repo, beside it, on a branch of its own."""
+    linked = root.parent / "linked"
+    subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "-b", "linked", str(linked)],
+                   check=True, capture_output=True)  # fmt: skip
+    return linked
+
+
 FALLBACKS = [
-    "no trial", "no pool", "windows", "a host's prefix", "mode acceptEdits", "a user's Bash rule",
+    "no pool", "windows", "a host's prefix", "a settings file's prefix", "mode acceptEdits",
+    "a user's Bash rule",
     "a project's Bash rule", "a managed Bash rule", "no version", "an old version", "turned off",
 ]  # fmt: skip
 
@@ -1816,20 +1927,20 @@ FALLBACKS = [
 def test_command_slots_fall_back_to_the_whole_session_hold(
     tmp_path, capsys, monkeypatch, slots_on, why
 ) -> None:
-    """R1, D6, D7: without the person's trial switch; with no pool, on Windows, or with a
+    """R1, D6, D7, 374 R2: with no pool, on Windows, or with a
     `CLAUDE_CODE_SHELL_PREFIX` of the host's; with a `mode` neither `bypassPermissions` nor
     `auto`, or a Bash rule in any settings file the session reads; with a `claude` whose version
     won't read or is older than `COMMAND_SLOTS_FROM`, or one `COMMAND_SLOTS_OFF` names: the
     session holds its weight for its whole life, as before."""
     root = _pool(tmp_path, monkeypatch, mode="acceptEdits" if why.startswith("mode") else None)
-    if why == "no trial":
-        monkeypatch.delenv(factory.COMMAND_SLOTS_TRIAL)
-    elif why == "no pool":
+    if why == "no pool":
         monkeypatch.setattr(factory, "_slot_dir", lambda root: None)
     elif why == "windows":
         monkeypatch.setattr(factory, "_windows", lambda: True)
     elif why == "a host's prefix":
         monkeypatch.setenv(factory.SHELL_PREFIX_ENV, "/usr/local/bin/audit-log")
+    elif why == "a settings file's prefix":
+        _env_settings(root / ".claude" / "settings.json", {factory.SHELL_PREFIX_ENV: "/x"})
     elif why == "a user's Bash rule":
         _settings(slots_on["user"] / "settings.json", {"allow": ["Bash(ls:*)"]})
     elif why == "a project's Bash rule":
@@ -1871,14 +1982,85 @@ def test_command_slots_are_on_at_their_version_and_modes(
      ('{"permissions": {"deny": [" Bash "]}}', True),
      ('{"permissions": {"allow": ["Read", "Bashful(x)"]}}', False),
      ('{"permissions": {"allow": [7]}}', True), ('{"permissions": []}', True),
-     ('{"model": "x"}', False), ("[]", True), ("{not json", True)],
+     ('{"model": "x"}', False), ("[]", True), ("{not json", True),
+     ('{"permissions": {"allow": "Bash"}}', True), ('{"permissions": {"deny": 7}}', True),
+     ('{"permissions": {"ask": "Read"}}', True), ('{"permissions": {"allow": null}}', False)],
 )  # fmt: skip
 def test_a_settings_file_is_read_for_bash_rules(tmp_path, slots_on, text, named) -> None:
     """D6: a settings file holding a Bash rule in `allow`, `deny` or `ask` is named; one whose
-    rules can't be known (not a JSON object, rules of another shape) is named too."""
+    rules can't be known (not a JSON object, rules of another shape, a list that is no list,
+    374 R12) is named too."""
     _settings(slots_on["user"] / "settings.json", {})
     (slots_on["user"] / "settings.json").write_text(text, encoding="utf-8")
     assert bool(factory.bash_rules(tmp_path)) is named
+
+
+def test_a_rule_in_the_main_checkouts_settings_falls_back(tmp_path, monkeypatch, slots_on) -> None:
+    """374 R9: from a linked worktree, a Bash rule in the main checkout's `settings.local.json`,
+    then in its `settings.json`, makes the session fall back; with neither it doesn't."""
+    root = _pool(tmp_path, monkeypatch)
+    linked = _linked(root)
+    assert factory.command_slots(linked, NAME, "normal", None) is not None
+    local, shared = root / ".claude" / "settings.local.json", root / ".claude" / "settings.json"
+    _settings(local, {"allow": ["Bash(ls:*)"]})
+    assert factory.command_slots(linked, NAME, "normal", None) is None
+    local.unlink()
+    _settings(shared, {"deny": ["Bash(rm:*)"]})
+    assert factory.command_slots(linked, NAME, "normal", None) is None
+
+
+SOURCES = ["user", "user local", "project", "project local", "main", "main local", "managed",
+           "managed folder", "home"]  # fmt: skip
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_every_settings_source_is_read_for_bash_rules(
+    tmp_path, monkeypatch, slots_on, source
+) -> None:
+    """374 R10: a Bash rule in any one source `settings_sources()` lists is named by `bash_rules()`:
+    the user's two, the project's two, the main checkout's two from a linked worktree, the managed
+    file and one in its folder; and, with `CLAUDE_CONFIG_DIR` unset, the `~/.claude` default."""
+    root = _pool(tmp_path, monkeypatch)
+    linked = _linked(root)
+    home = tmp_path / "home"
+    path = {
+        "user": slots_on["user"] / "settings.json",
+        "user local": slots_on["user"] / "settings.local.json",
+        "project": linked / ".claude" / "settings.json",
+        "project local": linked / ".claude" / "settings.local.json",
+        "main": root / ".claude" / "settings.json",
+        "main local": root / ".claude" / "settings.local.json",
+        "managed": slots_on["managed"] / "managed-settings.json",
+        "managed folder": slots_on["managed"] / "managed-settings.d" / "20-team.json",
+        "home": home / ".claude" / "settings.json",
+    }[source]
+    if source == "home":
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+        monkeypatch.setattr(factory.Path, "home", classmethod(lambda cls: home))
+    assert factory.bash_rules(linked) == []
+    _settings(path, {"allow": ["Bash(npm test)"]})
+    assert factory.bash_rules(linked) == [path.as_posix()]
+
+
+@pytest.mark.parametrize("source", ["user", "project", "managed", "not an object"])
+def test_a_settings_env_prefix_falls_back(tmp_path, monkeypatch, slots_on, source) -> None:
+    """374 R11: a settings file whose `env` sets `CLAUDE_CODE_SHELL_PREFIX` (the user's, the
+    project's, a managed one), or whose `env` isn't an object, is named, and the session falls
+    back before it starts; an `env` setting other names leaves holds per command."""
+    root = _pool(tmp_path, monkeypatch)
+    project = root / ".claude" / "settings.json"
+    _env_settings(project, {"OTHER": "1"})
+    assert factory.prefix_settings(root) == []
+    assert factory.command_slots(root, NAME, "normal", None) is not None
+    path, env = {
+        "user": (slots_on["user"] / "settings.local.json", {factory.SHELL_PREFIX_ENV: "/a"}),
+        "project": (project, {factory.SHELL_PREFIX_ENV: "/a"}),
+        "managed": (slots_on["managed"] / "managed-settings.json", {factory.SHELL_PREFIX_ENV: ""}),
+        "not an object": (slots_on["user"] / "settings.json", []),
+    }[source]
+    _env_settings(path, env)
+    assert factory.prefix_settings(root) == [path.as_posix()]
+    assert factory.command_slots(root, NAME, "normal", None) is None
 
 
 def test_a_marker_for_another_version_leaves_command_slots_on(
@@ -1900,6 +2082,7 @@ def test_a_marker_for_another_version_leaves_command_slots_on(
 )  # fmt: skip
 def test_the_claude_version_is_read_as_dotted_numbers(monkeypatch, text, version) -> None:
     """R1: `claude --version`'s first dotted number, None for anything else or a failed run."""
+    monkeypatch.setattr(factory, "_claude_version", CLAUDE_VERSION)
 
     def ran(argv, **k):
         return subprocess.CompletedProcess(argv, 0, text, "")
@@ -1912,6 +2095,18 @@ def test_the_claude_version_is_read_as_dotted_numbers(monkeypatch, text, version
 
     monkeypatch.setattr(factory.subprocess, "run", fails)
     assert factory._claude_version() is None
+
+
+def test_the_suite_never_reads_claudes_version(tmp_path, monkeypatch) -> None:
+    """374 R3: conftest's stand-in gives no `claude` version in every loaded `factory.py`, so no
+    test runs `claude --version` and every session a test starts falls back, holding its weight
+    whole, unless the test stands in a version of its own."""
+    root = _pool(tmp_path, monkeypatch, mode="auto")
+    ran = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(factory.subprocess, "run", lambda argv, **k: ran.append(argv))
+        assert factory._claude_version() is None and ran == []
+    assert factory.command_slots(root, NAME, "normal", None) is None
 
 
 def test_a_session_with_command_slots_waits_for_nothing(
@@ -1953,10 +2148,11 @@ def _real_session(monkeypatch, stdout: str = "", during=None) -> list[dict]:
 def test_a_session_is_given_its_command_wrapper_as_its_shell_prefix(
     tmp_path, monkeypatch, slots_on, level
 ) -> None:
-    """R3, D7: the session's argv is left as it was; its env names a wrapper of its own in the git
-    common dir as `CLAUDE_CODE_SHELL_PREFIX`, an executable that runs this very script's
-    `command-run` for the change, its level, its folder and a log of its own; the session holds
-    nothing, so its env has no `SDLC_MACHINE_HELD`. Wrapper and log are gone once it ends."""
+    """R3, D7: the session's argv is left as it was but for its timeout hook (374 R7); its env
+    names a wrapper of its own in the git common dir as `CLAUDE_CODE_SHELL_PREFIX`, an executable
+    that runs this very script's `command-run` for the change, its level, its folder and a log of
+    its own; the session holds nothing, so its env has no `SDLC_MACHINE_HELD`. Wrapper and log
+    are gone once it ends."""
     root = _pool(tmp_path, monkeypatch)
     folder = root / ".sdlc" / "work" / NAME
 
@@ -1970,7 +2166,8 @@ def test_a_session_is_given_its_command_wrapper_as_its_shell_prefix(
     with factory.agent_hold(root, machine, NAME, "agent", level, record=folder):
         factory._claude(list(argv), root)
     [call] = calls
-    assert call["argv"] == argv and factory.MACHINE_HELD not in call["env"]
+    assert call["argv"][: len(argv)] == argv and factory.MACHINE_HELD not in call["env"]
+    assert call["argv"][len(argv)] == "--settings" and len(call["argv"]) == len(argv) + 2
     prefix, text, executable = call["during"]
     assert prefix.parent == _common(root) and executable
     assert factory.COMMAND_PREFIX_RE.match(prefix.name)
@@ -2017,8 +2214,8 @@ def test_a_sessions_wrapper_runs_a_bash_call_through_the_real_script(
 
 
 def test_a_fallback_session_has_no_prefix(tmp_path, monkeypatch) -> None:
-    """R3: under the fallback (here, no trial) the env names no prefix, and the session is told
-    the weight it holds."""
+    """R3: under the fallback (here, no `claude` version) the env names no prefix, and the session
+    is told the weight it holds."""
     root = _pool(tmp_path, monkeypatch)
     calls = _real_session(monkeypatch)
     machine = factory.load_config(root)[0]["machine"]
@@ -2061,6 +2258,127 @@ def test_only_a_sessions_own_prefix_is_kept_from_what_it_runs(monkeypatch, tmp_p
     assert factory.child_env()[factory.SHELL_PREFIX_ENV] == "/usr/local/bin/audit-log"
 
 
+# ---------------------------------------------------------------- 374 R7, R8: a call's own timeout
+
+
+def _hook_of(argv: list[str]) -> str:
+    """The one `PreToolUse` hook's command a session's `--settings` names, matcher `Bash`, as the
+    harness hands it to a shell."""
+    settings = json.loads(argv[argv.index("--settings") + 1])
+    [entry] = settings["hooks"]["PreToolUse"]
+    [hook] = entry["hooks"]
+    assert entry["matcher"] == "Bash" and hook["type"] == "command"
+    return hook["command"]
+
+
+@pytest.mark.parametrize(
+    ("timeout", "raised"), [(1000, 1000 + factory.COMMAND_WAIT * 1000),
+                            (800_000, 700_000 + factory.COMMAND_WAIT * 1000)],
+)  # fmt: skip
+def test_a_per_command_session_raises_its_calls_timeouts(
+    tmp_path, monkeypatch, slots_on, timeout, raised
+) -> None:
+    """374 R7, R8: a per-command session is started with `--settings` holding one `PreToolUse`
+    hook, matcher `Bash`, naming a wrapper of its own beside its prefix that runs this very
+    script's `command-timeout`, its cap the session's raised `BASH_MAX_TIMEOUT_MS`. Run as the
+    harness runs a hook, through a shell, from a repo whose path holds a space, it raises a call's
+    timeout, capped. The wrapper is gone once the session ends."""
+    root = _pool(tmp_path / "a repo (x)", monkeypatch)
+    monkeypatch.setenv("BASH_MAX_TIMEOUT_MS", "700000")
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    call = {"tool_name": "Bash", "tool_input": {"command": "make", "timeout": timeout}}
+
+    def during(session_env):
+        command = _hook_of(calls[-1]["argv"])
+        [hook] = _common(root).glob("sdlc-factory-command-timeout-*")
+        prefix = Path(session_env[factory.SHELL_PREFIX_ENV])
+        done = subprocess.run(["sh", "-c", command], input=json.dumps(call), capture_output=True,
+                              encoding="utf-8", timeout=120, env=env)  # fmt: skip
+        return hook, prefix, os.access(hook, os.X_OK), done
+
+    calls = _real_session(monkeypatch, during=during)
+    with factory.agent_hold(root, factory.load_config(root)[0]["machine"], NAME):
+        factory._claude(["claude", "-p", "x"], root)
+    hook, prefix, executable, done = calls[0]["during"]
+    assert hook.parent == prefix.parent == _common(root) and executable
+    assert " " in str(hook), "the hook's path holds a space"
+    assert factory.COMMAND_TIMEOUT_HOOK_RE.match(hook.name), hook.name
+    assert hook.name.split("-")[-1] == prefix.name.split("-")[-1], "one key for both"
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)["hookSpecificOutput"]["updatedInput"]
+    assert out == {"command": "make", "timeout": raised}
+    assert not hook.exists() and not prefix.exists()
+
+
+def test_a_fallback_session_has_no_timeout_hook(tmp_path, monkeypatch) -> None:
+    """374 R7: a session under the fallback gets no `--settings` hook and no hook wrapper."""
+    root = _pool(tmp_path, monkeypatch)
+    seen = []
+    calls = _real_session(
+        monkeypatch, during=lambda env: seen.extend(_common(root).glob("sdlc-factory-command-*"))
+    )
+    with factory.agent_hold(root, factory.load_config(root)[0]["machine"], NAME):
+        factory._claude(["claude", "-p", "x"], root)
+    assert calls[0]["argv"] == ["claude", "-p", "x"] and seen == []
+
+
+def _timeout_hook(capsys, given: object, cap: int = 900_000) -> tuple[int, dict | None]:
+    """`command-timeout` given `given` on stdin (a dict as JSON, else the text as it is)."""
+    text = json.dumps(given) if isinstance(given, dict) else str(given)
+    code = factory.cmd_command_timeout(text, cap)
+    out = capsys.readouterr().out
+    return code, json.loads(out) if out.strip() else None
+
+
+WAIT_MS = factory.COMMAND_WAIT * 1000
+
+
+@pytest.mark.parametrize(
+    ("timeout", "cap", "raised"),
+    [(1000, 900_000, 1000 + WAIT_MS), (60_000.5, 900_000, 60_000.5 + WAIT_MS),
+     (800_000, 900_000, 900_000), (950_000, 900_000, 950_000)],
+)  # fmt: skip
+def test_command_timeout_raises_a_set_timeout_by_the_wait(capsys, timeout, cap, raised) -> None:
+    """374 R8: a Bash call's positive `timeout` is raised by `COMMAND_WAIT`, capped at the
+    session's raised maximum and never lowered; the command and every other field are kept."""
+    tool = {"command": "make test", "timeout": timeout, "description": "d"}
+    given = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": tool}
+    code, out = _timeout_hook(capsys, given, cap)
+    assert code == 0
+    assert out == {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "updatedInput": {"command": "make test", "timeout": raised, "description": "d"},
+    }}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "given",
+    [{"tool_name": "Bash", "tool_input": {"command": "ls"}},
+     {"tool_name": "Bash", "tool_input": {"command": "ls", "timeout": 0}},
+     {"tool_name": "Bash", "tool_input": {"command": "ls", "timeout": -5}},
+     {"tool_name": "Bash", "tool_input": {"command": "ls", "timeout": True}},
+     {"tool_name": "Bash", "tool_input": {"command": "ls", "timeout": "1000"}},
+     {"tool_name": "Bash", "tool_input": "ls"},
+     {"tool_name": "Read", "tool_input": {"file_path": "x", "timeout": 1000}},
+     "{not json", "[]", ""],
+    ids=["no timeout", "zero", "negative", "a bool", "text", "no object", "another tool",
+         "no json", "a list", "nothing"],
+)  # fmt: skip
+def test_command_timeout_leaves_any_other_call_as_it_is(capsys, given) -> None:
+    """374 R8: no positive timeout, input it can't read, or a tool but Bash: nothing printed, exit
+    0, so a broken hook never blocks a call."""
+    assert _timeout_hook(capsys, given) == (0, None)
+
+
+def test_command_timeout_never_decides_a_permission(capsys) -> None:
+    """374 R8: whatever it prints carries no `permissionDecision`, so a host's rules and the
+    classifier decide the call as they would."""
+    given = {"tool_name": "Bash", "tool_input": {"command": "rm -rf x", "timeout": 5}}
+    code, out = _timeout_hook(capsys, given)
+    assert code == 0 and out is not None
+    assert "permissionDecision" not in json.dumps(out)
+
+
 # ---------------------------------------------------------------- R8: a gate and a session
 
 
@@ -2088,7 +2406,7 @@ def test_a_gate_never_waits_behind_a_thinking_session(
         _hold_slots(stack, root, [3])
         _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
         assert gates == [0.0]
-        monkeypatch.delenv(factory.COMMAND_SLOTS_TRIAL)
+        monkeypatch.setattr(factory, "_claude_version", lambda: None)
         with factory.agent_hold(root, machine, NAME):
             session(["claude"], root)
         assert gates == [0.0, "waited past its wait"], "the fallback's session held slot 2"
@@ -2629,6 +2947,7 @@ def test_a_cpu_wait_past_its_limit_is_a_slot_wait(tmp_path, monkeypatch) -> None
     _seed(root, "gate", "normal", 2.0)
     _readings(monkeypatch, 1.0, 9.5)
     record = tmp_path / "change"
+    (record / "runs").mkdir(parents=True)  # a factory run's (374 R13)
     with factory.machine_slots(root, machine, "001-other", "agent"):
         with (
             pytest.raises(factory.SlotWaitExpired) as e,

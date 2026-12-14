@@ -1,0 +1,10 @@
+{
+  "claude": "2.1.346",
+  "date": "2026-12-14",
+  "how": "a nested `claude -p` session with CLAUDE_CODE_SHELL_PREFIX naming a script that copied its one argument to a file, then ran it; the shell snapshot's path and the cwd file's swapped for @SNAPSHOT@ and @CWD_FILE@",
+  "commands": {
+    "plain.txt": "echo captured",
+    "heredoc.txt": "cat <<'EOF'\nfrom a heredoc\nEOF",
+    "redirect.txt": "cat < input.txt"
+  }
+}

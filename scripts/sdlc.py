@@ -3779,21 +3779,28 @@ def _ticket_alive(lock: Path) -> bool:
         os.close(fd)
 
 
-def _drop_ticket(common: Path, token: str, fd: int | None) -> None:
-    """`factory.py`'s `_drop_ticket()`: the ticket's content first, then its lock let go and its
-    file removed; `fd` None for a dead ticket's."""
-    records = factory_records
+def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
+    """`factory.py`'s `_drop_pair()`: a ticket's or a hold's `content` first, then its `lock` let
+    go (`fd`, when this process holds it) and removed, each step on its own."""
     for step in ("json", "fd", "lock"):
         try:
             if step == "json":
-                (common / records.TICKET_NAME.format(token)).unlink(missing_ok=True)
+                content.unlink(missing_ok=True)
             elif step == "fd" and fd is not None:
                 _slot_unlock(fd)
                 os.close(fd)
             elif step == "lock":
-                (common / records.TICKET_LOCK.format(token)).unlink(missing_ok=True)
+                lock.unlink(missing_ok=True)
         except OSError:
             pass  # another reader cleared it first, or Windows holds it open a moment longer
+
+
+def _drop_ticket(common: Path, token: str, fd: int | None) -> None:
+    """`factory.py`'s `_drop_ticket()`: the ticket's content first, then its lock let go and its
+    file removed; `fd` None for a dead ticket's."""
+    records = factory_records
+    _drop_pair(common / records.TICKET_NAME.format(token),
+               common / records.TICKET_LOCK.format(token), fd)  # fmt: skip
 
 
 def _queue_tickets(common: Path, mine: str | None = None, clear: bool = False) -> list[dict]:
@@ -3901,6 +3908,19 @@ def _hand_dependents(home: Path, change: str) -> int:
     return count
 
 
+def _replace_json(common: Path, path: Path, data: dict) -> None:
+    """Write `data` to `path` in the git common dir by temp file and `os.replace()`, so a reader
+    never sees half of it, as `factory.py`'s `_record_write()` does; raises OSError."""
+    tmp_fd, tmp = tempfile.mkstemp(dir=common, prefix=".sdlc-factory-tmp-")
+    os.close(tmp_fd)
+    try:
+        Path(tmp).write_text(json.dumps(data), encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def _take_ticket(common: Path, change: str, dependents: int, weight: int) -> tuple[str, int]:
     """`factory.py`'s `_take_ticket()` at `normal`, a gate's of `weight`: the lock taken first,
     then the content written by temp file and `os.replace()`. Returns the token and the lock's
@@ -3914,18 +3934,47 @@ def _take_ticket(common: Path, change: str, dependents: int, weight: int) -> tup
         ticket = {"change": change, "level": "normal", "dependents": dependents,
                   "pid": os.getpid(), "since": time.time(), "kind": "gate",
                   "weight": weight}  # fmt: skip
-        tmp_fd, tmp = tempfile.mkstemp(dir=common, prefix=".sdlc-factory-tmp-")
-        os.close(tmp_fd)
-        try:
-            Path(tmp).write_text(json.dumps(ticket), encoding="utf-8", newline="\n")
-            os.replace(tmp, common / records.TICKET_NAME.format(token))
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        _replace_json(common, common / records.TICKET_NAME.format(token), ticket)
     except BaseException:
         os.close(fd)
         lock.unlink(missing_ok=True)
         raise
+    return token, fd
+
+
+def _note_cause(common: Path, token: str, cause: str) -> None:
+    """`factory.py`'s `_note_cause()`: rewrite ticket `token` with why it waits (`slots` or
+    `memory`, 374 R15), every other field as written; an `OSError` or a ticket that won't read
+    is dropped, so noting never stops the gate. Pinned by `tests/test_hand_gate.py`."""
+    path = common / factory_records.TICKET_NAME.format(token)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            _replace_json(common, path, {**data, "cause": cause})
+    except (OSError, ValueError):
+        pass
+
+
+def _take_hold(common: Path, hold: dict) -> tuple[str | None, int | None]:
+    """`factory.py`'s `_take_hold()`: keep `hold` beside the hand gate's slots (374 R14), in the
+    factory's shape, so the board counts them in `used`: its lock (`HOLD_LOCK`) taken first, then
+    its content (`HOLD_NAME`) written. Its token and the lock's descriptor, or `(None, None)`,
+    having removed what it made, when it couldn't be kept: no hold is never a failed gate. Only
+    the hand gate removes its own; a dead one, of a killed gate, the factory clears. Pinned by
+    `tests/test_hand_gate.py`."""
+    records = factory_records
+    token = f"{os.getpid()}-{os.urandom(4).hex()}"
+    lock = common / records.HOLD_LOCK.format(token)
+    try:
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        return None, None
+    try:
+        _try_lock(fd)
+        _replace_json(common, common / records.HOLD_NAME.format(token), hold)
+    except OSError:
+        _drop_pair(common / records.HOLD_NAME.format(token), lock, fd)
+        return None, None
     return token, fd
 
 
@@ -3956,7 +4005,11 @@ def _hand_slot(
     as at it (317); with none of its slots free, memory is not read. Each wait says so once on
     stderr, naming its limit, and its place again when it changes; the two share one clock: past
     `wait` without its weight, `SlotTimeout`, or `MemoryTimeout` when its slots were free but
-    memory short, every descriptor closed. Outside a git repo there are no slots: `(None, 0.0)`."""
+    memory short, every descriptor closed. Its ticket says why it waits each time that changes
+    (`_note_cause()`: `slots`, or `memory`), and while it holds its slots it keeps a hold in the
+    factory's shape (`_take_hold()`), removed before its slots are let go on every way out, so
+    the board counts them in `used` (374 R14, R15). Outside a git repo there are no slots:
+    `(None, 0.0)`."""
     common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         yield None, 0.0
@@ -3965,6 +4018,14 @@ def _hand_slot(
     slots, need = machine["slots"], machine["gate_weight"]
     what = "a gate slot" if need == 1 else f"{need} gate slots"
     start, fds, taken, token, ticket_fd = time.monotonic(), [], None, None, None
+    cause = None
+
+    def note(now: str) -> None:
+        nonlocal cause
+        if now != cause:
+            cause = now
+            _note_cause(where, token, now)
+
     try:
         for k in range(slots):
             fds.append(os.open(where / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
@@ -3987,6 +4048,7 @@ def _hand_slot(
                 taken = None
                 if time.monotonic() - start >= wait:
                     raise MemoryTimeout
+                note("memory")
                 if not short_said:
                     print(f"{change}: waiting for memory (the machine reports memory pressure), "
                           f"up to {_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
@@ -3996,6 +4058,7 @@ def _hand_slot(
             if taken is None:
                 if time.monotonic() - start >= wait:
                     raise SlotTimeout
+                note("slots")
                 if not said:
                     print(f"{change}: waiting for {what} ({slots - len(free)} of {slots} in use), "
                           f"up to {_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
@@ -4011,9 +4074,17 @@ def _hand_slot(
         _drop_ticket(where, token, ticket_fd)
         token = None
         waited = round(time.monotonic() - start, 1) if said or short_said else 0.0
+        hold_token, hold_fd = _take_hold(where, {
+            "change": change, "kind": "gate", "step": "gate", "weight": need, "slots": taken,
+            "since": time.time(), "admitted": "weight", "cores": machine_share(need, slots),
+        })  # fmt: skip
         try:
             yield taken[0], waited
         finally:
+            if hold_token is not None:
+                records = factory_records
+                _drop_pair(where / records.HOLD_NAME.format(hold_token),
+                           where / records.HOLD_LOCK.format(hold_token), hold_fd)  # fmt: skip
             for k in taken:
                 _slot_unlock(fds[k])
     finally:
