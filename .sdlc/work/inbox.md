@@ -533,3 +533,64 @@ Paths: tests/test_machine.py
 Cost: S
 Value: med
 Raised by: 378-mid-run-findings
+
+## [2026-12-15-5] [idea] Bring a far-behind change up to date before the train stacks it
+
+A change past `[land] behind` gets only the `behind` signal from `land-check`; `train --begin` stacks it as it is, so each train resolves the same conflicts again through the resolver and meets the base's newer rules (a test the base added, an ignore line it added) for the first time at the gate. `train --begin`, or `land-check` past the threshold, could run `fresh` before the first stack, so the conflict is resolved once. The resolver should also read a side that deletes lines as a deletion, never "keep both": one resolution kept a test the base had deliberately deleted, caught only by a later review.
+
+Paths: plugins/factory/scripts/landing.py, plugins/factory/agents/resolver.md
+Issue: #384
+Theme: landing
+
+## [2026-12-15-6] [bug] A refusal stays an eject after its cause is gone
+
+A train stopped on a refusal (untracked files outside the change's folder). With the cause removed by hand, rerunning `/sdlc-factory:land` still reads `next: eject`, cause `refusal`, so the only way on is to eject or stop and begin a new train, with a new question for the same batch. `_train_cleared()` forgets a refusal only when a `resolve --continue` or a commit finishes on a rerun. Expected: a rerun re-checks a `refusal` stop, and when the condition no longer holds resumes at the step it refused (`stack`), with no eject and no new question.
+
+Severity: med
+Paths: plugins/factory/scripts/landing.py
+Issue: #383
+Theme: landing
+
+## [2026-12-15-7] [bug] The landing gate's own untracked output refuses the next stack
+
+A slow gate wrote generated output into the worktree (about 54 MB). The base branch's `.gitignore` ignores that folder, but the change's branch predates the line, so the next `stack` refused: "uncommitted outside the change's folder". The landing's own gate made the files that blocked it. Expected: the untracked check before `stack` and `commit` honours the base branch's ignore rules too, or the train cleans what its gate wrote; a file the base would ignore can never land anyway.
+
+Severity: med
+Paths: plugins/factory/scripts/landing.py
+Issue: #382
+Theme: landing
+
+## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
+
+Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
+
+Paths: plugins/factory/scripts/landing.py
+Issue: #381
+Theme: landing
+
+## [2026-12-15-9] [bug] A landing fix is lost when the train ejects or stops the change
+
+A fix given at landing (`yes, with a change`, an `R<n> (person, fix)` line) is made by `land-fix` on the stacked commit. When that train then ejects or stops the change (a red slow gate, a kept landing review, a refusal), `train --eject`/`--stop` resets the branch to its pre-train commit and the fix is gone; only the change's own records (a new `checks.md` section) survive, so the next landing's acceptance check fails until the fix is resent. One landing needed four resends, each longer. Expected: an approved landing fix survives a failed landing, either committed on the change's branch so an eject keeps it, or stored and replayed on the next landing as a resolved conflict is.
+
+Severity: high
+Paths: plugins/factory/scripts/landing.py
+Issue: #380
+Theme: landing
+
+## [2026-12-15-10] [bug] A train the loop stopped stays under Landing, not Needs you
+
+When `train --run` stops on its own (a red build at the tip, a refusal, `accept` not cleared, `reask`), its card stays under Landing showing the last `runs/land-step.md` step, the same as a train in flight. The stop lives in the train's state in the git common dir, which the board never reads; `_mark_unattended()` only adds `unattended` while the run lock is held. Expected: a train card with no run lock whose `train` reading names a person's step goes under Needs you with the reading's `reason` and `way_on`, as a factory build does with `runs/stopped.md`. Test: one live change, no lock, a `next: stop` reading after a red build is under Needs you; the same with the lock held stays under Landing, unattended.
+
+Severity: med
+Paths: scripts/board.py, scripts/sdlc.py
+Issue: #379
+Theme: landing
+
+## [2026-12-15-11] [bug] A default decided after the approver's decision skips review
+
+The approver wrote `DECISION: READY` while a builder default was open; the person then answered it, and `agent --task decided` resumed the builder, whose report went to `build/round-2.md` and changed the build. `verdicts` then named `handback` with no gate and no reviewer for that round, since `decision.md` reads as decided. Expected: a builder report after the decision either voids it (kept as `decision-<n>.md`, as `restart` does) and goes through gate, review and approve again, or `--task decided` refuses once a decision is in and points to `/sdlc-factory:decide`.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
+Issue: #369
+Theme: factory
