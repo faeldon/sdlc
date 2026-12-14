@@ -5278,7 +5278,8 @@ def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None
     into a `runs/` the change already has: core reads that folder as the mark of a factory run
     (the hand gate, the board, `status`), so a `check` on a change built by hand leaves it as it
     was. And, with `where`, the git common dir, its cores added to `MACHINE_HISTORY` first, with
-    or without a `record` (366 R4), so a `check` by hand teaches the history too."""
+    or without a `record` (366 R4), so a `check` by hand teaches the history too, but only for a
+    block that held `HISTORY_MIN_WALL` or longer (375)."""
     keep = record is not None and (record / MACHINE_USE).parent.is_dir()
     if not keep and where is None:
         return
@@ -5289,7 +5290,7 @@ def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None
             return
         wall = round(time.monotonic() - t0, 3)
         cpu = round(max(0.0, after[0] - before[0]), 3)
-        if where is not None and wall > 0:
+        if where is not None and wall >= HISTORY_MIN_WALL:
             _append_history(where, {"step": fields["step"], "level": fields["level"],
                                     "cores": round(cpu / wall, 3), "at": _utc_now()})  # fmt: skip
         if not keep:
@@ -5862,6 +5863,9 @@ def held_weight() -> int:
 # never exceeds the fixed one (R2), so a forged history buys no more slots than today.
 HISTORY_ROWS = 20
 HISTORY_MIN = 5
+# A held block shorter than this, in seconds, adds no history row (375): a command that never
+# started or failed at once would pull its step's measure, and so its fit weight, down to 1.
+HISTORY_MIN_WALL = 2.0
 HISTORY_PERCENTILE = 90
 # Past this size the history is rewritten keeping the last `HISTORY_ROWS` rows of each key (R4).
 HISTORY_BYTES = 256 * 1024

@@ -2890,6 +2890,44 @@ def test_a_measured_block_adds_to_the_machine_history(tmp_path, monkeypatch, rec
     assert len(_use_rows(record)) == (1 if recorded else 0)
 
 
+def _end_block(monkeypatch, root: Path, record: Path, step: str, wall: float, cpu: float) -> None:
+    """Run `_use_end()` on a block of `step` that held for `wall` seconds and used `cpu`."""
+    monkeypatch.setattr(factory, "_children_usage", lambda: (10.0 + cpu, 1))
+    monkeypatch.setattr(factory.time, "monotonic", lambda: 1000.0)
+    fields = {"step": step, "level": "normal", "kind": step, "share": 1, "weight": 1}
+    factory._use_end(record, ((10.0, 1), 1000.0 - wall, factory._utc_now()), fields,
+                     _common(root))  # fmt: skip
+
+
+def test_a_block_under_the_floor_adds_no_history_row(tmp_path, monkeypatch) -> None:
+    """375: a held block whose `wall` is under `HISTORY_MIN_WALL` adds no row to the machine's
+    history, so a step that barely ran (a command that never started) can't pull its measure
+    down; its use still reaches the change's `MACHINE_USE`. A block at the floor or past it adds
+    its row as before."""
+    assert factory.HISTORY_MIN_WALL == 2.0
+    root = _repo(tmp_path)
+    record = tmp_path / "change"
+    (record / "runs").mkdir(parents=True)
+    _end_block(monkeypatch, root, record, "gate", 0.05, 0.01)
+    assert _history(root) == []
+    _end_block(monkeypatch, root, record, "gate", factory.HISTORY_MIN_WALL, 4.0)
+    _end_block(monkeypatch, root, record, "gate", 60.0, 240.0)
+    assert [r["cores"] for r in _history(root)] == [2.0, 4.0]
+    assert [r["wall"] for r in _use_rows(record)] == [0.05, 2.0, 60.0]
+
+
+def test_instant_blocks_leave_the_measured_cores_as_they_were(tmp_path, monkeypatch) -> None:
+    """375: a string of near-instant blocks, each an instant failure, leaves a step's
+    `measured_cores()`, and so its fit weight, as it was."""
+    root = _repo(tmp_path)
+    _seed(root, "gate", "normal", 6.0)
+    before = factory.measured_cores(_history(root), "gate", "normal")
+    assert before == 6.0
+    for _ in range(factory.HISTORY_ROWS):
+        _end_block(monkeypatch, root, tmp_path / "none", "gate", 0.2, 0.0)
+    assert factory.measured_cores(_history(root), "gate", "normal") == before
+
+
 def test_history_trim_keeps_recent_rows_per_step(tmp_path, monkeypatch) -> None:
     """366 R4: past `HISTORY_BYTES` the history is rewritten keeping the last `HISTORY_ROWS`
     rows of each `(step, level)`, in order."""
@@ -2919,17 +2957,25 @@ def test_a_history_that_cannot_be_written_never_stops_a_step(tmp_path, monkeypat
     (record / "runs").mkdir(parents=True)
     _fake_resource(monkeypatch, [_Usage(1.0, 1), _Usage(3.0, 1)])
     real = factory._record_write
+    tried = []
 
     def write(path, text, append=False):
         if Path(path).name == factory.MACHINE_HISTORY:
+            tried.append(path)
             raise PermissionError(path)
         return real(path, text, append)
 
     monkeypatch.setattr(factory, "_record_write", write)
+    clock = iter([100.0, 110.0])  # past `HISTORY_MIN_WALL`, so the history write is tried (375)
+    real_clock = factory.time.monotonic
+    monkeypatch.setattr(factory, "_use_start", lambda: (factory._children_usage(), next(clock),
+                                                        factory._utc_now()))  # fmt: skip
     ran = []
     with factory.machine_slots(root, factory.machine_of(4), "008-x", "gate", record=record):
         ran.append(1)
-    assert ran and _history(root) == []
+        monkeypatch.setattr(factory.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(factory.time, "monotonic", real_clock)
+    assert ran and tried and _history(root) == []
     [row] = _use_rows(record)
     assert row["cpu"] == 2.0 and row["step"] == "gate", row
 

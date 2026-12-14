@@ -319,7 +319,7 @@ hold in the factory's shape while it runs, so the hand gate's hold counts on the
 strip, and its ticket says why it waits.
 
 Those weights are a ceiling and a fallback. A step whose kind has history is admitted by
-**measured fit**: every measured block adds the cores it used to
+**measured fit**: every measured block that held 2 seconds or more adds the cores it used to
 `sdlc-factory-machine-history.jsonl` in the git common dir, and a step with 5 runs of its step and
 level there takes only the slots the 90th percentile of its last 20 needs (never more than its
 fixed weight), and starts once those cores fit under the usable cores beside the other live

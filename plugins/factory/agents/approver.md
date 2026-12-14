@@ -52,8 +52,10 @@ approved.
 the person's own answer in `decisions.md` (`→ decided:`) settles, built as they approved it, is
 named under *For the person at ship*, with no ledger line and no ESCALATE on that ground alone.
 Only the person's approval covers it: a settled or assumed default never does. A Critical or High
-finding still open, a disagreement, a departure from the spec, a requirement with no test, a
-destructive operation and a secret stay looks, whatever the spec says.
+finding still open, a disagreement, a departure from the spec, a requirement with neither a test
+that would fail without it nor a `checks.md` check that proves it (only a revert could fail it), a
+destructive operation and a secret stay looks, whatever the spec says. A requirement a sound
+`checks.md` section proves has its test: no look and no ESCALATE on that ground.
 
 When in doubt, ESCALATE: a person's minute is cheaper than a wrong change on `main`.
 
@@ -109,7 +111,8 @@ even a sentence of your own. Then:
     `sdlc.py gate NNN`; a green attempt on the change as it stands clears it.
   - `- ESCALATED: look: <what to look at> — <why>` for anything else the person must look at: a
     Critical or High finding still open, a disagreement, a departure from the spec, a requirement
-    with no test, or what touches a destructive operation, a secret or a published interface the
+    with neither a test that would fail without it nor a `checks.md` check that proves it (only a
+    revert could fail it), or what touches a destructive operation, a secret or a published interface the
     person hasn't approved. Start with its target, the file, function or contract to see
     (`scripts/drafts.py: purge()`), then ` — ` and why it needs their eyes. The person
     acknowledges it in `/sdlc-factory:decide`, where the question names that target.

@@ -1787,6 +1787,7 @@ def test_the_agents_that_wait_never_sleep() -> None:
 NEVER_RUNS_CHECKS = {
     "reviewer-behaviour": "**Never run them yourself**",
     "reviewer-test": "**Never run a check yourself**",
+    "reviewer-code": "**never run a `checks.md` section yourself**",
     "arbiter": "but never a `checks.md` section's commands",
     "resolver": "**Never run a `checks.md` section**",
 }
@@ -2116,7 +2117,9 @@ def test_the_approver_raises_a_look_only_for_what_no_one_approved() -> None:
     assert "no ledger line and no ESCALATE on that ground alone" in flat
     assert (
         "A Critical or High finding still open, a disagreement, a departure from the spec, a "
-        "requirement with no test, a destructive operation and a secret stay looks" in flat
+        "requirement with neither a test that would fail without it nor a `checks.md` check that "
+        "proves it (only a revert could fail it), a destructive operation and a secret stay looks"
+        in flat
     )
     assert "`- ESCALATED: look: <what to look at> — <why>`" in flat
 

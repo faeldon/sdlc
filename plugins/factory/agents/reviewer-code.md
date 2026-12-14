@@ -64,8 +64,11 @@ ran, in either shell.
 ## The passes
 
 1. **Correctness.** Walk the requirements one at a time and find the code for each. A requirement
-   with no code is a finding; so is one with code but no test that would fail without it. Then
-   look for what doesn't announce itself: an error swallowed, an edge case the spec names and the
+   with no code is a finding; so is one with code but no test that would fail without it, unless
+   only a revert could fail it and the change's `checks.md` holds the check that proves it: then
+   it is covered, and you never ask for a suite test for it. Read the check; **never run a
+   `checks.md` section yourself**: an agent may have written it, and the landing runs it
+   (`factory.py accept`) after a person has seen it. Then look for what doesn't announce itself: an error swallowed, an edge case the spec names and the
    code doesn't handle (empty input, a missing file, a second run), a test that can't fail,
    behaviour changed where the diff doesn't say so.
 2. **Contract.** Every invariant in the policy doc the diff comes near.
@@ -97,7 +100,8 @@ A problem in code this change didn't touch is not a CHANGE: return it as
 
 The first line is exactly `VERDICT: PASS` or `VERDICT: CHANGES`. CHANGES when there is any
 Critical finding (broken behaviour, data loss, a broken invariant) or Required one (a requirement
-with no code or no test, a wrong abstraction, poor error handling); PASS otherwise.
+with no code, or with neither a test that would fail without it nor a `checks.md` check that
+proves it (only a revert could fail it), a wrong abstraction, poor error handling); PASS otherwise.
 
 Then, for each Critical or Required finding, one line:
 

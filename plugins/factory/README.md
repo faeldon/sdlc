@@ -338,7 +338,9 @@ spec.
   Those weights are the ceiling and the fallback; a step is admitted by **measured fit** where it
   can be. Every measured block appends the cores it used (its CPU seconds over its wall seconds) to
   `sdlc-factory-machine-history.jsonl` in the git common dir, by step and level (a round's gate
-  and a landing's apart), whether or not the change has a `runs/`. A step whose step and level have
+  and a landing's apart), whether or not the change has a `runs/`; a block that held under 2
+  seconds (a command that never started, an instant failure) adds none, so it can't pull its
+  step's measure down. A step whose step and level have
   5 runs there, on a machine that gives a CPU reading (the load average, and on Linux CPU pressure
   from `/proc/pressure/cpu` as a veto), takes only the slots the 90th percentile of its last 20
   runs needs, never more than its fixed weight, and starts once that many cores fit under the
