@@ -241,13 +241,6 @@ See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: autonomy
 
-## [2026-12-10-7] [idea] Weigh the next retro's question figures before changing question rules
-
-Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Questions: this reading gives no case for restoring questions as such (the changes that escaped were asked more); weigh the next retrospective's figures against it before any question rule changes on escape grounds.
-See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
-Raised 2026-12-10.
-Theme: autonomy
-
 ## [2026-12-10-9] [nit] `_joined()`'s guard can still lose a path no single part of which names a script
 
 Past 256 combinations, `.sdlc/round-tests.py`'s `_joined()` returns the product so far and each
