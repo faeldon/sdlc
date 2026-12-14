@@ -401,24 +401,6 @@ Severity: low
 Paths: plugins/factory/scripts/factory.py
 Theme: robustness
 
-## [2026-12-14-1] [bug] reviewer-code can ask for a suite test for a requirement that checks.md already proves
-
-Found by the review of 362-revert-only-to-checks.
-pre-existing: plugins/factory/agents/reviewer-code.md:67: the code reviewer counts "code but no test that would fail without it" as a finding, and line 100 makes a requirement with no test Required. Neither exempts a requirement proved by a `checks.md` section, as `guide/review.md` (Pass 1) does. It can ask for the very suite test this change tells reviewer-test to reject. Add the same "unless only a revert could fail it and `checks.md` holds the check" clause.
-
-Severity: med
-Paths: plugins/factory/agents/reviewer-code.md
-Theme: factory
-
-## [2026-12-14-2] [bug] the approver escalates a requirement that checks.md proves as one with no test
-
-Found by the review of 362-revert-only-to-checks.
-pre-existing: plugins/factory/agents/approver.md:55: "a requirement with no test" (also line 112) is always a reason to escalate, with no exemption for a requirement that a sound `checks.md` section proves. Say that such a requirement counts as covered.
-
-Severity: low
-Paths: plugins/factory/agents/approver.md
-Theme: factory
-
 ## [2026-12-14-3] [nit] the bullet still opens "each naming the test that would fail without it", which the new sentence a few lines down then contradicts for revert-only requirements.
 
 Raised by the code review of 362-revert-only-to-checks, round 1: plugins/factory/agents/spec-writer.md:41: the bullet still opens "each naming the test that would fail without it", which the new sentence a few lines down then contradicts for revert-only requirements. Say "the test or check that would fail without it".
@@ -455,12 +437,6 @@ pre-existing: scripts/sdlc.py:12135: `cmd_context()` takes its default base from
 Severity: low
 Paths: scripts/sdlc.py
 Theme: robustness
-
-## [2026-12-14-17] [idea] Keep barely-run blocks out of the machine history
-
-Left undone by 366-admit-by-measured-fit, carried forward when it landed: A block that barely ran (a gate that never started its command, an instant failure) adds a near-zero cores row to the history, and several in a row pull that step's fit weight down to 1. Consider skipping rows under a minimum wall time (code review's nit).
-See .sdlc/work/366-admit-by-measured-fit/notes.md in its commit.
-Raised 2026-12-14.
 
 ## [2026-12-14-18] [idea] Announce the fallback to fixed weight during a wait
 
@@ -548,3 +524,14 @@ Paths: plugins/factory/README.md
 Cost: S
 Value: med
 Raised by: 376-bash-rules-keep-holds (context)
+
+## [2026-12-14-32] [nit] Let the arbiter count a checks.md check as a requirement's proof, as the code reviewer and approver do
+
+Left undone by 375-checks-count-and-quiet-history, filed as a nit when it landed: pre-existing: plugins/factory/agents/arbiter.md:56: the arbiter keeps a change when "a requirement it names really has no code or no test", with no exemption for one that only a revert could fail and that `checks.md` proves. It could still keep a "no test" finding for such a requirement. Add the same clause the code reviewer and approver now carry. The intent's title says "every factory role", but its Outcome names only those two, so I've filed this instead of sending it back.
+See .sdlc/work/375-checks-count-and-quiet-history/notes.md in its commit.
+
+Theme: robustness
+Paths: plugins/factory/agents/arbiter.md
+Cost: S
+Value: med
+Raised by: 375-checks-count-and-quiet-history
