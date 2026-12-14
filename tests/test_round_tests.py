@@ -7,7 +7,9 @@ script is run with a fake `uv` and `claude` on `PATH`, which log their argv.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import json
 import os
 import shutil
 import stat
@@ -99,12 +101,35 @@ def _edit(root: Path, old: str, new: str) -> None:
 @pytest.mark.parametrize(
     "path",
     ["pyproject.toml", "uv.lock", "check.sh", "round-check.sh", ".sdlc/round-tests.py",
-     "tests/conftest.py", "tests/factory_helpers.py", "tests/fixtures/a.txt", "hooks/run.py"],
+     "tests/conftest.py", "tests/factory_helpers.py", "tests/fixtures/a.py", "tests/data.txt",
+     "hooks/run.py"],
 )  # fmt: skip
 def test_an_unmapped_path_runs_everything(repo, path) -> None:
-    """R11a: a path no rule maps selects the whole suite."""
+    """R11a: a path no rule maps selects the whole suite: Python under `tests/` that isn't a
+    test, and a file at `tests/`'s top level, among them (373, the person's R1)."""
     _write(repo, path, "changed\n")
     assert _picked(repo, path) == ["tests/"]
+
+
+def test_a_test_fixture_is_read_as_a_text_path(repo) -> None:
+    """373, the person's R1: a file in a folder under `tests/` that isn't Python (a fixture, a
+    recorded prompt) is read as any other text path: the tests naming it, its file name or its
+    folder, or listing it, run; not every test."""
+    _commit(repo, {
+        "tests/fixtures/close.json": "{}\n",
+        "tests/test_reads_fixture.py": (
+            "from pathlib import Path\n\nHERE = Path(__file__).parent\n\n\n"
+            'def test_it():\n    assert (HERE / "fixtures" / "close.json").read_text()\n'
+        ),
+        "tests/test_lists_fixtures.py": (
+            "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\n\n\n"
+            'def test_it():\n    assert list((ROOT / "tests").rglob("*.json"))\n'
+        ),
+    })  # fmt: skip
+    _write(repo, "tests/fixtures/close.json", '{"changed": 1}\n')
+    picked = set(_picked(repo, "tests/fixtures/close.json"))
+    assert {"tests/test_reads_fixture.py", "tests/test_lists_fixtures.py"} <= picked, picked
+    assert "tests/" not in picked and "tests/test_helper.py" not in picked, picked
 
 
 def test_a_missing_input_runs_everything(repo, capsys, monkeypatch) -> None:
@@ -463,20 +488,13 @@ def test_a_live_docstring_read_disables_prose(repo, show) -> None:
 
 def test_a_loose_comment_is_no_module_change(repo) -> None:
     """348 R10: a comment line outside every definition is no module-level change, so it runs
-    neither the tests naming the script nor those that start one; a module docstring still is,
-    and so is a line of the PEP 723 block or the `#!` line, which change how the script runs."""
+    neither the tests naming the script nor those that start one; a line of the PEP 723 block or
+    the `#!` line still is, as they change how the script runs. (A module docstring was one too,
+    until 373 R1: `test_a_module_docstring_edit_is_prose`.)"""
     gap = "    return LIMIT\n\n\ndef caller"
     _edit(repo, gap, gap.replace("\n\n\n", "\n\n\n# A loose note.\n\n\n"))
     picked = _picked(repo, "scripts/app.py")
     assert "tests/test_by_file.py" not in picked and "tests/test_whole.py" not in picked, picked
-    _git(repo, "checkout", "-q", "--", "scripts/app.py")
-    _edit(repo, "import os\n", '"""The app."""\n\nimport os\n')
-    picked = _picked(repo, "scripts/app.py")
-    assert "tests/test_by_file.py" in picked and "tests/test_whole.py" in picked, "a docstring"
-    _commit(repo, {"scripts/app.py": '"""The app.\n\n# Not a comment.\n"""\n\n' + APP})
-    _git(repo, "branch", "-f", "main")
-    _edit(repo, "# Not a comment.", "# Still not one.")
-    assert "tests/test_by_file.py" in _picked(repo, "scripts/app.py"), "a `#` line in a docstring"
     header = "#!/usr/bin/env python3\n# /// script\n# dependencies = []\n# ///\n"
     _commit(repo, {"scripts/app.py": header + APP})
     _git(repo, "branch", "-f", "main")
@@ -484,6 +502,39 @@ def test_a_loose_comment_is_no_module_change(repo) -> None:
         _git(repo, "checkout", "-q", "--", "scripts/app.py")
         _edit(repo, old, new)
         assert "tests/test_by_file.py" in _picked(repo, "scripts/app.py"), new
+
+
+DOCUMENTED = '"""The app.\n\n# Not a comment.\n"""\n\n' + APP
+
+
+def test_a_module_docstring_edit_is_prose(repo) -> None:
+    """373 R1: a line of a script's module docstring, while the module's own code is the same on
+    both sides, is prose: it runs the tests reading a docstring or the script's source, and
+    neither those naming the script nor those starting one; added, edited or a `#` line inside
+    it. With an import beside it, the module changed, and both run again."""
+    reader = {"tests/test_doc_attr.py": DOC_READERS["tests/test_doc_attr.py"]}
+    _commit(repo, reader)
+    _edit(repo, "import os\n", '"""The app."""\n\nimport os\n')
+    picked = _picked(repo, "scripts/app.py")
+    assert "tests/test_doc_attr.py" in picked, "a docstring added"
+    assert "tests/test_by_file.py" not in picked and "tests/test_whole.py" not in picked, picked
+    _commit(repo, {"scripts/app.py": DOCUMENTED})
+    _git(repo, "branch", "-f", "main")
+    for old, new in [("The app.", "The app, said again."), ("# Not a comment.", "# Nor this.")]:
+        _git(repo, "checkout", "-q", "--", "scripts/app.py")
+        _edit(repo, old, new)
+        picked = _picked(repo, "scripts/app.py")
+        assert "tests/test_doc_attr.py" in picked, new
+        assert "tests/test_by_file.py" not in picked, new
+        assert "tests/test_whole.py" not in picked, new
+    _edit(repo, "import os\n", "import os\nimport sys\n")
+    picked = _picked(repo, "scripts/app.py")
+    assert "tests/test_by_file.py" in picked and "tests/test_whole.py" in picked, "an import"
+    _git(repo, "checkout", "-q", "--", "scripts/app.py")
+    _commit(repo, {"scripts/show.py": "import app\n\n\ndef show():\n    return app.__doc__\n"})
+    _git(repo, "branch", "-f", "main")
+    _edit(repo, "The app.", "The app, said again.")
+    assert "tests/test_by_file.py" in _picked(repo, "scripts/app.py"), "a live docstring read"
 
 
 def test_a_changed_test_runs(repo) -> None:
@@ -773,6 +824,22 @@ def test_only_a_test_starting_a_script_follows_every_script(repo) -> None:
     assert not set(QUIET) & picked, set(QUIET) & picked
 
 
+GO = (
+    "import subprocess\nimport sys\n\n\ndef _go(path):\n"
+    "    subprocess.run([sys.executable, path])\n\n\n"
+    'def test_it():\n    _go("scripts/tool.py")\n'
+)
+
+
+def test_a_starting_parameter_is_read_from_its_callers(repo) -> None:
+    """373 R6: rule (e) reads a test file's own function's parameter as what the file's calls pass
+    it, so `_go("scripts/tool.py")` starts a script, and runs on a module-level change."""
+    _commit(repo, {"tests/test_go.py": GO})
+    assert rounds.starts_script(GO, rounds.runners(repo))
+    _edit(repo, "import os\n", "import os\nimport sys\n")
+    assert "tests/test_go.py" in _picked(repo, "scripts/app.py")
+
+
 def test_a_text_path_selects_the_tests_naming_it(repo) -> None:
     """R11f, as 348 narrows it: a doc selects the tests naming its path or its file name, and
     never an unrelated one."""
@@ -925,59 +992,69 @@ def test_main_prints_the_selection_one_a_line(repo, capsys, monkeypatch) -> None
 # ---------------------------------------------------------------- this repo's selection (336)
 
 
-# The window's real failures: every round or land gate attempt with `Verdict: FAIL` in changes
-# 321–335 whose tail names a failing `tests/test_*.py`, one case a failing file, as
-# `(change, definitions, file)`. Drawn once by git reads of each `Close` commit's first parent
-# (`build/*.gate.md`, one attempt each), the definitions by `_touched()` on both sides of the
-# change's landed commit against its parent, kept only where they still exist (322's `_stayed`
-# is gone). Two attempts qualify, both at a land gate; 324's landed diff touched no script
-# definition.
+# The real gate failures since the round check began (373 R10): every round or land gate attempt
+# with `Verdict: FAIL` whose tail names a `tests/test_*.py`, read from each `Close` commit's first
+# parent by `.sdlc/round-corpus.py` and saved as `.sdlc/round-corpus.json`, one case a failing
+# file, as `(change, definitions, file)`. Regenerate it with
+# `uv run --quiet --script .sdlc/round-corpus.py > .sdlc/round-corpus.json`.
+CORPUS_FILE = ROOT / ".sdlc" / "round-corpus.json"
 CORPUS = [
-    ("322", {"CITED_REFUSED", "CWD_RESET", "MEND_CAUSE_NAMES", "MEND_MARKERS",
-             "REFUSED_BEFORE_RUN", "_home_calls", "_refused", "_refused_why",
-             "evidence_problems"}, "tests/test_modules.py"),
-    ("322", {"CITED_REFUSED", "CWD_RESET", "MEND_CAUSE_NAMES", "MEND_MARKERS",
-             "REFUSED_BEFORE_RUN", "_home_calls", "_refused", "_refused_why",
-             "evidence_problems"}, "tests/test_windows.py"),
-    ("324", set(), "tests/test_modules.py"),
-]  # fmt: skip
-# The cases the narrowed selector misses, by `(change, file)`, each with its reason.
-KNOWN_MISSES: dict[tuple[str, str], str] = {}
+    (change, set(names), file)
+    for change, names, file in json.loads(CORPUS_FILE.read_text(encoding="utf-8"))["cases"]
+]
+# The cases the selector's names alone miss, by `(change, file)`, each with its reason.
+KNOWN_MISSES: dict[tuple[str, str], str] = {
+    ("343", "tests/test_adoption.py"): (
+        "a round's whole select() at 343's landed commit picks it (replayed, 34 files); its "
+        "definitions alone, on this checkout, don't reach it"
+    ),
+    ("349", "tests/test_land.py"): (
+        "the tail names test_land.py as test_windows.py's parameter, the test that failed; and "
+        "349 changed pyproject.toml, which runs every test"
+    ),
+    ("366", "tests/test_feature_map.py"): (
+        "366 changed pyproject.toml and tests/conftest.py, which run every test"
+    ),
+}
 
 
 @pytest.mark.parametrize("case", CORPUS, ids=lambda c: f"{c[0]}-{Path(c[2]).stem}")
 def test_a_window_failure_is_picked(case) -> None:
-    """R6: each of the window's real gate failures is picked from its change's definitions, but
-    for a known miss, which is not. The landed diff stands in for the round's tree, which history
-    doesn't hold: it is a superset of any round's, so this errs toward picking."""
+    """R6, over 373 R10's corpus: each real gate failure is picked from its change's definitions,
+    but for a known miss, which is not. The landed diff stands in for the round's tree, which
+    history doesn't hold: it is a superset of any round's, so this errs toward picking."""
     change, names, file = case
     picked = file in rounds.select_names(ROOT, names)
     assert picked != ((change, file) in KNOWN_MISSES), (change, file)
 
 
 def test_the_known_misses_are_bounded() -> None:
-    """R6: the corpus isn't empty, every known miss is one of its cases, and they are at most a
-    fifth of it."""
+    """R6, over 373 R10's corpus: the corpus isn't empty, every known miss is one of its cases with
+    its reason, and they are at most a fifth of it."""
     cases = {(change, file) for change, _, file in CORPUS}
     assert CORPUS and set(KNOWN_MISSES) <= cases
+    assert all(reason.strip() for reason in KNOWN_MISSES.values())
     assert len(KNOWN_MISSES) * 5 <= len(CORPUS)
 
 
 @pytest.mark.parametrize(
     ("name", "cap"),
     [("evidence_problems", 21), ("queue_order", 13), ("cmd_ready", 24), ("render_issue", 8),
-     ("folder_ignores", 61), ("_resolve_trunk", 39)],
+     ("folder_ignores", 61), ("_resolve_trunk", 39), ("command_parts", 8)],
 )  # fmt: skip
 def test_the_selection_on_this_repo_is_bounded(name, cap) -> None:
     """R5, its caps D1's: one changed definition in a shared script picks at most its measured
     count on this checkout, `ALWAYS` included (the intent's before: 42, 57, 24, 29, 63, 68). This
     file names each one as this test's own data, so it picks itself, and isn't counted.
     `_resolve_trunk`'s rose by one with 355's `tests/test_machine.py`, which calls the factory's
-    `cmd_gate` and `cmd_accept`, names `sdlc.py` defines too."""
+    `cmd_gate` and `cmd_accept`, names `sdlc.py` defines too. 373 R3 added `command_parts`,
+    `evidence.py`'s leaf, measured as built, below `evidence_problems`' cap."""
     picked = set(rounds.select_names(ROOT, {name})) - {"tests/test_round_tests.py"}
     assert len(picked) <= cap, sorted(picked)
 
 
+# A module function listing the folder it is passed (373 R7).
+F_MD = 'def _f(d):\n    return list(d.glob("*.md"))\n\n\n'
 WIDE_LISTERS = {
     # Each lists `skills/ship/SKILL.md` through a part, a tuple or a listing it can't fully read.
     "tests/test_list_part.py": (
@@ -1008,17 +1085,163 @@ WIDE_LISTERS = {
         HEAD + 'def _all(r):\n    return list(r.rglob("*.md"))\n\n\n'
         "def test_it():\n    r = ROOT\n    assert _all(r)\n"
     ),
+    # 373 R7: a passed value whose names only the caller can read.
+    "tests/test_list_passed_local_loop.py": (
+        HEAD + F_MD + 'def test_it():\n    base = ROOT / "skills"\n'
+        "    for d in base.iterdir():\n        assert _f(d)\n"
+    ),
+    "tests/test_list_passed_joined_local.py": (
+        HEAD + F_MD + 'def test_it():\n    base = ROOT / "skills"\n    d = base / "ship"\n'
+        "    assert _f(d)\n"
+    ),
+    "tests/test_list_passed_expression.py": (
+        HEAD + F_MD + 'def test_it():\n    base = ROOT / "skills"\n    assert _f(base / "ship")\n'
+    ),
+    "tests/test_list_passed_alias_joined.py": (
+        HEAD + F_MD + 'def test_it():\n    r = ROOT\n    assert _f(r / "skills" / "ship")\n'
+    ),
+    # Round 1's review: a name the passed value reads that is also the callee's parameter.
+    "tests/test_list_passed_same_name.py": (
+        HEAD + F_MD + 'def test_it():\n    d = ROOT / "skills"\n    assert _f(d / "ship")\n'
+    ),
+    "tests/test_list_passed_same_keyword.py": (
+        HEAD + F_MD + 'def test_it():\n    d = ROOT / "skills"\n    assert _f(d=d / "ship")\n'
+    ),
+    "tests/test_list_passed_through.py": (
+        HEAD + F_MD + 'def _g(d):\n    return _f(d / "ship")\n\n\n'
+        'def test_it():\n    assert _g(ROOT / "skills")\n'
+    ),
 }
 
 
 def test_a_listing_it_cant_read_fully_widens(repo) -> None:
     """Round 1: a folder part it can't read is any folders under the ones before it, a tuple of
-    folders is each of them, and a name a listing binds is any folder under the listed one."""
+    folders is each of them, and a name a listing binds is any folder under the listed one. 373
+    R7: a value passed to a module function is read with the caller's names, so each passed
+    shape lists the file, whatever names its folder."""
     for rel, text in WIDE_LISTERS.items():
         _write(repo, rel, text)
     _write(repo, "skills/ship/SKILL.md", "# Ship\n")
     picked = set(_picked(repo, "skills/ship/SKILL.md"))
     assert set(WIDE_LISTERS) <= picked, set(WIDE_LISTERS) - picked
+    # 373 R7: each passed shape is read as a listing, not only by the folder's name `ship`.
+    shared = rounds.shared_assigned(repo)
+    passed = [rel for rel in WIDE_LISTERS if rel.startswith("tests/test_list_passed_")]
+    unread = [rel for rel in passed
+              if not rounds.lists(WIDE_LISTERS[rel], "skills/ship/SKILL.md", shared)]  # fmt: skip
+    assert not unread, unread
+
+
+HELPED = {
+    "tests/list_help.py": 'def md(d):\n    return list(d.glob("*.md"))\n',
+    "tests/start_help.py": (
+        "import subprocess\nimport sys\n\n\ndef go(script):\n"
+        "    subprocess.run([sys.executable, script])\n"
+    ),
+    "tests/test_md_helper.py": (
+        HEAD + "from list_help import md\n\n\n"
+        'def test_it():\n    assert md(ROOT / "skills" / "ship")\n'
+    ),
+    "tests/test_md_docs.py": (
+        HEAD + 'from list_help import md\n\n\ndef test_it():\n    assert md(ROOT / "docs")\n'
+    ),
+    "tests/test_go_helper.py": (
+        'import start_help\n\n\ndef test_it():\n    start_help.go("scripts/app.py")\n'
+    ),
+}
+
+
+def test_a_helper_parameter_is_read_from_its_callers(repo) -> None:
+    """373 R5: a tests' helper's function reads its parameters as what the test files' calls pass
+    it, imported by name or through its module: `md(ROOT / "skills" / "ship")` lists the skill's
+    files, and `start_help.go("scripts/app.py")` starts a script."""
+    _commit(repo, HELPED)
+    _write(repo, "skills/ship/SKILL.md", "# Ship\n")
+    assert "md" in rounds.helper_listers(repo, "skills/ship/SKILL.md")
+    assert "tests/test_md_helper.py" in _picked(repo, "skills/ship/SKILL.md")
+    _write(repo, "docs/guide.md", "# Guide, again\n")
+    assert "tests/test_md_docs.py" in _picked(repo, "docs/guide.md"), "by the helper alone"
+    assert "go" in rounds.runners(repo)[0]
+    assert rounds.starts_script(HELPED["tests/test_go_helper.py"], rounds.runners(repo))
+
+
+SHARED_READERS = {
+    # Each reads `plugins/factory/README.md`, by its parent folder's name, its path, or a module's
+    # own folder: it runs for that file.
+    "tests/test_factory_join.py": (
+        HEAD + "def test_it():\n"
+        '    assert (ROOT / "plugins" / "factory" / "README.md").read_text()\n'
+    ),
+    "tests/test_factory_path.py": 'DOC = "plugins/factory/README.md"\n',
+    "tests/test_factory_suffix.py": (
+        HEAD + 'def test_it():\n    assert (ROOT / "plugins" / "factory/README.md").read_text()\n'
+    ),
+    "tests/test_via_readme_helper.py": (
+        "from readme_help import factory_readme\n\n\ndef test_it():\n    assert factory_readme()\n"
+    ),
+    "tests/test_factory_module.py": (
+        "from pathlib import Path\n\nimport app\n\n\n"
+        'def test_it():\n    assert (Path(app.__file__).parent / "README.md").read_text()\n'
+    ),
+}
+NOT_SHARED_READERS = {
+    # Each says `README.md`, but of a scratch folder or of the checkout's root.
+    "tests/test_scratch_readme.py": (
+        'def test_it(tmp_path):\n    (tmp_path / "README.md").write_text("x")\n'
+    ),
+    "tests/test_root_readme.py": (
+        HEAD + 'def test_it():\n    assert (ROOT / "README.md").read_text()\n'
+    ),
+}
+
+
+def test_a_shared_file_name_matches_by_its_path(repo) -> None:
+    """373 R4: a file name another tracked path shares picks a test by its path alone: a string
+    constant naming its parent folder or ending in `<parent>/<name>`, the name joined onto a
+    module's own folder, or a tests' helper's function reading it so, which the test calls;
+    never `tmp_path / "README.md"` or the root's `README.md`."""
+    helper = HEAD + (
+        "def factory_readme():\n"
+        '    return (ROOT / "plugins" / "factory" / "README.md").read_text()\n'
+    )
+    _commit(repo, {"README.md": "# App\n", "plugins/factory/README.md": "# Factory\n",
+                   "tests/readme_help.py": helper,
+                   **SHARED_READERS, **NOT_SHARED_READERS})  # fmt: skip
+    _write(repo, "plugins/factory/README.md", "# Factory, again\n")
+    picked = set(_picked(repo, "plugins/factory/README.md"))
+    assert set(SHARED_READERS) <= picked, set(SHARED_READERS) - picked
+    assert not set(NOT_SHARED_READERS) & picked, set(NOT_SHARED_READERS) & picked
+    _write(repo, "README.md", "# App, again\n")
+    picked = set(_picked(repo, "README.md"))
+    assert {"tests/test_root_readme.py", "tests/test_scratch_readme.py"} <= picked, "top level"
+
+
+# `plugins/factory/README.md`'s pick on this checkout, measured as built (373 R4; 53 before).
+FACTORY_README_CAP = 36
+
+
+def test_the_factory_readme_picks_its_readers() -> None:
+    """373 R4: the factory's README picks the tests reading it, and no longer every test naming
+    the core `README.md`."""
+    picked = rounds.select(ROOT, ["plugins/factory/README.md"], "HEAD")
+    assert {"tests/test_factory_docs.py", "tests/test_factory_depth.py"} <= set(picked)
+    assert len(picked) <= FACTORY_README_CAP, len(picked)
+
+
+def test_a_joined_overflow_still_names_a_script() -> None:
+    """373 R8: past `_joined()`'s guard, `_strings()` keeps a `--script` marker, which names a
+    script, and `_folders()` a `**`, which is any folder, so an overflow never loses either."""
+    roots = [ast.Constant(f"r{i}") for i in range(300)]
+    script = ast.parse('ROOT / "scripts" / "app.py"', mode="eval").body
+    strings = rounds._strings(script, {"ROOT": roots})
+    assert any(rounds._names_script(s) for s in strings), sorted(strings)[:5]
+    folder = ast.parse('ROOT / "skills" / "ship"', mode="eval").body
+    folders = rounds._folders(folder, {"ROOT": roots})
+    assert "**" in folders, sorted(folders)[:5]
+    assert any(rounds._listed("skills/ship/SKILL.md", f, "*.md") for f in folders)
+    many = "".join(f'ROOT = "r{i}"\n' for i in range(300))
+    reader = many + '\n\ndef test_it():\n    assert (ROOT / "scripts" / "app.py").read_text()\n'
+    assert rounds.reads_source(reader, ["scripts/unnamed.py"], {}), "the marker names any script"
 
 
 def test_a_guide_edit_on_this_repo_runs_the_feature_map() -> None:
@@ -1089,6 +1312,28 @@ def test_a_retro_leaf_skips_the_landing_tests() -> None:
     assert {"tests/test_train.py", "tests/test_land.py"} <= set(picked)
 
 
+EVIDENCE_SCRIPT = "plugins/factory/scripts/evidence.py"
+
+
+def test_an_evidence_leaf_picks_the_evidence_readers() -> None:
+    """373 R2: a `command_parts()` change picks `test_evidence_record.py`, and no test but
+    `ALWAYS` and those naming or reading in code a definition its bounded reach holds: no hub's
+    readers, and, `evidence.py` being bound, no process-starting test for its own sake."""
+    names = {"command_parts"}
+    starters = _starters(EVIDENCE_SCRIPT, names)
+    assert starters is False
+    picked = rounds.select_names(ROOT, names, starters=starters)
+    assert "tests/test_evidence_record.py" in picked
+    tests, bounded = rounds._tests(ROOT), rounds.reach(ROOT, names)
+    for test in picked:
+        text = tests[test]
+        assert (
+            test in rounds.ALWAYS
+            or set(rounds.WORD_RE.findall(text)) & names
+            or rounds.code_names(text) & bounded
+        ), test
+
+
 def test_this_repos_scripts_read_no_docstring() -> None:
     """348 R11: no script or helper here reads a live docstring, so prose-only edits narrow."""
     assert not rounds.reads_live_doc(ROOT)
@@ -1098,8 +1343,10 @@ FACTORY_SCRIPT = "plugins/factory/scripts/factory.py"
 # 348 R12: a prose-only edit to `cmd_verdicts` picks at most this many files, `ALWAYS` included
 # and this file not counted (327 measured 51 of 73 for it as a code change). The spec's 20 is
 # below what R9 picks here, 27, measured as built (D1): the tests reading a docstring or source,
-# and since round 1 those reading the scripts through a folder listing (`reads_source()`).
-PROSE_CAP = 27
+# and since round 1 those reading the scripts through a folder listing (`reads_source()`). 373's
+# R8 made it 28: `test_resolve.py` reads a path whose strings pass `_joined()`'s guard, which now
+# reads as any script rather than none (a default in 373's decisions, the spec's cap being 27).
+PROSE_CAP = 28
 
 
 def test_a_docstring_edit_on_this_repo_is_bounded() -> None:
@@ -1125,6 +1372,41 @@ def test_select_names_runs_no_process(monkeypatch) -> None:
     assert rounds.select_names(ROOT, set(), prose={"cmd_verdicts"}, files=[FACTORY_SCRIPT])
 
 
+def test_a_second_selection_parses_nothing(monkeypatch) -> None:
+    """373 R12: a whole-checkout selection is parsed once per process: a second one for the same
+    names, on the same texts, calls neither `ast.parse` nor `symtable.symtable`, and returns the
+    first one's list."""
+    first = rounds.select_names(ROOT, {"queue_order"})
+    calls = []
+    parse, table = rounds.ast.parse, rounds.symtable.symtable
+
+    def counted_parse(*args, **kwargs):
+        calls.append("parse")
+        return parse(*args, **kwargs)
+
+    def counted_table(*args, **kwargs):
+        calls.append("symtable")
+        return table(*args, **kwargs)
+
+    monkeypatch.setattr(rounds.ast, "parse", counted_parse)
+    monkeypatch.setattr(rounds.symtable, "symtable", counted_table)
+    assert rounds.select_names(ROOT, {"queue_order"}) == first
+    assert not calls, calls
+
+
+def test_the_cache_follows_an_edited_file(repo) -> None:
+    """373 R13: the cache is keyed on the texts read, never a path or a time, so a test file
+    rewritten to the same length within the same second is read anew."""
+    _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
+    assert "tests/test_caller.py" in rounds.select_names(repo, {"helper"})
+    path = repo / "tests" / "test_caller.py"
+    before = path.read_text(encoding="utf-8")
+    after = before.replace("caller", "callee")
+    assert len(after) == len(before)
+    path.write_text(after, encoding="utf-8", newline="\n")
+    assert "tests/test_caller.py" not in rounds.select_names(repo, {"helper"})
+
+
 def test_the_docstring_states_the_bounded_rules() -> None:
     """R9: the module docstring names the bounds and the narrowed rules; the bounds are ints of
     at least 1."""
@@ -1133,6 +1415,111 @@ def test_the_docstring_states_the_bounded_rules() -> None:
     assert all(word in doc for word in ("prose-only", "bound_modules", "glob")), "348 R14"
     for bound in (rounds.CALLER_DEPTH, rounds.HUB_READERS):
         assert type(bound) is int and bound >= 1
+
+
+# ---------------------------------------------------------------- the corpus script (373)
+
+
+CORPUS_SCRIPT = ROOT / ".sdlc" / "round-corpus.py"
+_corpus_spec = importlib.util.spec_from_file_location("sdlc_round_corpus_test", CORPUS_SCRIPT)
+corpus = importlib.util.module_from_spec(_corpus_spec)
+_corpus_spec.loader.exec_module(corpus)
+
+
+def _attempt(k: int, verdict: str, *tail: str) -> str:
+    """One attempt as `factory.py`'s `_gate_step()` writes it."""
+    lines = "".join(f"    {line}\n" for line in tail) or "    (no output)\n"
+    return (
+        f"## Attempt {k}\n\nVerdict: {verdict}\nCommand: ./round-check.sh\nScope: round\n"
+        f"Build: 0123abcd\nExit: {0 if verdict == 'PASS' else 1}\nPython: python\n"
+        f"Seconds: 1.0\nWaited: 0.0\nTree: unchanged\n\nLast 80 lines of its output:\n\n{lines}"
+    )
+
+
+def _record(*attempts: str) -> str:
+    verdict = "FAIL" if "Verdict: FAIL" in attempts[-1] else "PASS"
+    return f"GATE: {verdict}\n" + "\n".join(attempts)
+
+
+def test_the_corpus_is_read_from_gate_records(repo, monkeypatch, capsys) -> None:
+    """373 R9: each `Close` commit's first parent is read for its gate records, and a FAIL attempt
+    naming a test file, even behind a later PASS, is a case with the definitions the landed diff
+    touched; a PASS-only record, a FAIL naming no test file and a file `tests/` no longer holds
+    give none; and nothing but `git` runs."""
+    _git(repo, "checkout", "-q", "main")
+    folder = ".sdlc/work/400-thing/build"
+    _edit(repo, "    return LIMIT\n", "    return LIMIT + 1\n")
+    _commit(repo, {
+        f"{folder}/round-1.gate.md": _record(
+            _attempt(1, "FAIL", "FAILED tests/test_helper.py::test_it - assert 0",
+                     "FAILED tests/test_gone.py::test_it"),
+            _attempt(2, "PASS", "3 passed"),
+        ),
+        f"{folder}/round-2.gate.md": _record(_attempt(1, "PASS", "tests/test_other.py passed")),
+        f"{folder}/land-1.gate.md": _record(_attempt(1, "FAIL", "ruff: 1 error")),
+    })  # fmt: skip
+    _git(repo, "rm", "-q", "-r", ".sdlc/work/400-thing")
+    _git(repo, "commit", "-q", "-m", "Close 400-thing")
+    real = subprocess.run
+
+    def git_only(argv, *args, **kwargs):
+        assert argv[0] == "git", argv
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(corpus.subprocess, "run", git_only)
+    monkeypatch.chdir(repo)
+    assert corpus.main(["--since", "400"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {"since": 400, "cases": [["400", ["helper"], "tests/test_helper.py"]]}
+    assert "dropped 1: test file gone" in err
+    assert corpus.main(["--since", "401"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"since": 401, "cases": []}
+
+
+def test_the_corpus_reads_land_records_and_drops_gone_definitions(
+    repo, monkeypatch, capsys
+) -> None:
+    """373 R9: a land gate's failed attempt is a case as a round's is, and a case whose every
+    touched definition the checkout no longer defines is dropped and counted on stderr."""
+    _git(repo, "checkout", "-q", "main")
+    _edit(repo, "    return os.sep\n", "    return os.linesep\n")
+    land = _record(_attempt(1, "FAIL", "FAILED tests/test_other.py::test_it"))
+    _commit(repo, {".sdlc/work/401-land/build/land-1.gate.md": land})
+    _git(repo, "rm", "-q", "-r", ".sdlc/work/401-land")
+    _git(repo, "commit", "-q", "-m", "Close 401-land")
+    app = (repo / "scripts" / "app.py").read_text(encoding="utf-8")
+    round_record = _record(_attempt(1, "FAIL", "FAILED tests/test_helper.py::test_it"))
+    _commit(repo, {"scripts/app.py": app + "\n\ndef gone():\n    return 1\n",
+                   ".sdlc/work/402-gone/build/round-1.gate.md": round_record})  # fmt: skip
+    _git(repo, "rm", "-q", "-r", ".sdlc/work/402-gone")
+    _git(repo, "commit", "-q", "-m", "Close 402-gone")
+    _commit(repo, {"scripts/app.py": app})
+    monkeypatch.chdir(repo)
+    assert corpus.main(["--since", "401"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {"since": 401, "cases": [["401", ["other"], "tests/test_other.py"]]}
+    assert "dropped 1: definitions gone" in err
+
+
+def test_the_corpus_reads_gate_records_as_the_factory_does(tmp_path) -> None:
+    """373 R11: the corpus's split of a gate record (FAIL, FAIL, PASS) gives the verdicts and
+    tails `factory.py`'s `read_gate_file()` gives."""
+    spec = importlib.util.spec_from_file_location(
+        "factory_for_corpus_test", ROOT / "plugins" / "factory" / "scripts" / "factory.py"
+    )
+    factory = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(factory)
+    text = _record(
+        _attempt(1, "FAIL", "FAILED tests/test_a.py::test_x", "    indented in the output"),
+        _attempt(2, "FAIL"),
+        _attempt(3, "PASS", "## Attempt 9 in the output", "Verdict: FAIL in the output"),
+    )
+    path = tmp_path / "round-1.gate.md"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    theirs = [(a["verdict"], a["tail"]) for a in factory.read_gate_file(path)["attempts"]]
+    ours = [(a["verdict"], a["tail"]) for a in corpus.attempts(text)]
+    assert ours == theirs and [v for v, _ in ours] == ["FAIL", "FAIL", "PASS"]
+    assert corpus.failing_files(text) == {"tests/test_a.py"}
 
 
 # ---------------------------------------------------------------- round-check.sh (R10)

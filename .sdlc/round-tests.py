@@ -10,8 +10,9 @@ merge base in `SDLC_FORK`. It prints the test files to run, one a line, sorted, 
 for the whole suite. Every rule widens on doubt, and any error prints `tests/`; rule (e) alone
 reads what a test starts, and a start it can't read is left to the other rules.
 
-- A path no rule maps runs everything: the project's files (`WIDEN`), anything under `tests/`
-  that isn't a `tests/test_*.py`, and Python outside the scripts' folders.
+- A path no rule maps runs everything: the project's files (`WIDEN`), Python under `tests/`
+  that isn't a `tests/test_*.py` and any other file at `tests/`'s top level, and Python outside
+  the scripts' folders.
 - A script is a `.py` under `SCRIPT_DIRS`. Its top-level definitions (functions, classes,
   constants) whose lines `git diff -U0 $SDLC_FORK` touches, on either side, are changed; a
   definition owns the comment lines directly above it, and a blank line counts nowhere. Each
@@ -33,7 +34,9 @@ reads what a test starts, and a start it can't read is left to the other rules.
 - A changed line outside every definition, a script that won't parse, or one git doesn't track,
   runs the tests naming the script's file name or its stem. A comment line outside every
   statement is no change, but for the `#!` line and the PEP 723 block (`_inert()`); it runs the
-  tests `reads_doc()` picks, as a prose-only definition does.
+  tests `reads_doc()` picks, as a prose-only definition does. So does a line of the module
+  docstring while the module's own code (what defines nothing, its docstring removed) is the same
+  on both sides, unless a script reads a live docstring: then it is a module-level change.
 - Any change to a script runs the tests reading it as a file (`reads_source()`): `read_text`,
   `read_bytes` or `open` on a path naming it, or such a read in a file that lists a checkout
   folder holding it (`for p in SCRIPTS.glob("*.py")`, `lists()`).
@@ -45,27 +48,42 @@ reads what a test starts, and a start it can't read is left to the other rules.
   through `retro.<name>`), or that won't parse (`starts_script()`): it
   imports `uv_run`, or a `subprocess` call in it, or in a function of the tests' own helpers it
   reads, has an argv naming `--script` or a script's path, through the values its scope, the
-  module or the helpers assign a name, or a loaded module's own path (`<module>.__file__`, or a
-  name a script assigns its own file, `FACTORY_SCRIPT`). A test that won't parse counts; a
-  docstring, a comment or an asserted string never does. An argv it can't read (a parameter, an
-  unknown call's result, an alias of `subprocess.run`) starts nothing here; the name graph still
-  reaches what the test calls.
-- Any other path (a skill, an agent, a doc) runs the tests naming the path, its file name, or a
+  module or the helpers assign a name, a parameter's values (below), or a loaded module's own
+  path (`<module>.__file__`, or a name a script assigns its own file, `FACTORY_SCRIPT`). A test
+  that won't parse counts; a docstring, a comment or an asserted string never does. An argv it
+  can't read (an unknown call's result, an alias of `subprocess.run`) starts nothing here; the
+  name graph still reaches what the test calls.
+- A parameter reads as what calls pass it: a test file's own function's, from that file's calls,
+  and a tests' helper's function's across modules, from every test file's calls to it, imported
+  by name or through its module (`helper_params()`); a passed expression's names are read where
+  the caller has them (`base` in `_f(base / "ship")`). This only adds values. A join with more
+  than 256 readings reads as any script, or any folder (`_joined()`).
+- Any other path (a skill, an agent, a doc, a fixture or a recorded prompt in a folder under
+  `tests/`) runs the tests naming the path, its file name, or a
   folder name below its top level (`ship` in `skills/ship/SKILL.md`; `plugins/factory/` removed
   first), never the top-level folder's (`docs`); and the tests whose code lists a checkout folder
   holding it (`lists()`: `glob`, `rglob`, `iterdir`, `os.walk`, …, the folder read as an argv
-  is, a module function's parameter as what the module's calls pass it, a scratch folder such
-  as `tmp_path` listing nothing, and a part, a pattern or a listed name it can't read any
-  folders or files under what it can).
+  is, a scratch folder such as `tmp_path` listing nothing, and a part, a pattern or a listed
+  name it can't read any folders or files under what it can), itself or through a tests'
+  helper's function it reads (`helper_listers()`). A path below the top level whose file name
+  another tracked path shares (`plugins/factory/README.md`, `README.md`) matches its name only
+  in a test reading it by its path (`_shared_name_read()`): a string constant naming its parent
+  folder or ending in `<parent>/<name>`, or the name joined onto a module's own folder, itself
+  or through a tests' helper's function it reads (`helper_path_readers()`).
 - `ALWAYS` runs every time.
 
-It runs nothing but `git`, and writes nothing.
+It runs nothing but `git`, and writes nothing. What it reads from a file's text is cached
+in-process on that text alone, and what it reads from the whole checkout on every text it read,
+never on a path, a time or a git call, so a second selection on the same tree parses nothing and a
+changed file is read anew. `.sdlc/round-corpus.py` draws the real gate failures it is checked
+against from history.
 """
 
 from __future__ import annotations
 
 import ast
 import copy
+import functools
 import os
 import re
 import subprocess
@@ -110,6 +128,18 @@ READ_CALLS = {"read_text", "read_bytes"}
 # The path methods that list a folder, and the calls a listing passes through unchanged.
 LISTINGS = ("glob", "rglob", "iterdir")
 WRAPPERS = {"sorted", "list", "tuple", "set", "reversed", "iter"}
+# How many results the selector keeps in-process (373 R12): what one file's text gives (its tree,
+# spans, references, names, argv strings), and what the whole root's texts give (the helpers'
+# runners, the commands, the bound modules). Keyed on the texts alone, so a changed file is a new
+# key; a cached tree is never changed by a reader (`_stripped()` copies before it edits).
+TEXT_CACHE = 1024
+WHOLE_CACHE = 16
+# And what a scope of a cached tree gives (its assignments, its module's calls' arguments), keyed
+# on the node itself, which a cached tree keeps; never read as anything but its own.
+NODE_CACHE = 1 << 16
+# What `_strings()` holds for the joins past `_joined()`'s guard: `_names_script()` reads it as
+# starting a script, and `reads_source()` as naming every one of its scripts.
+LOST_SCRIPT = "--script"
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -125,8 +155,11 @@ def kind(path: str) -> str:
         return "widen"
     if path.startswith("tests/"):
         name = path[len("tests/") :]
-        test = "/" not in name and name.startswith("test_") and name.endswith(".py")
-        return "test" if test else "widen"
+        if "/" not in name:
+            return "test" if name.startswith("test_") and name.endswith(".py") else "widen"
+        # A fixture or a recorded prompt in a folder under `tests/` is data its readers name or
+        # list; Python there may be imported by any test.
+        return "widen" if path.endswith(".py") else "text"
     if path.endswith(".py"):
         own = path.startswith(".sdlc/") and path.count("/") == 1
         return "script" if path.startswith(SCRIPT_DIRS) or own else "widen"
@@ -142,6 +175,7 @@ def _defined(node: ast.stmt) -> set[str]:
     return {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)}
 
 
+@functools.lru_cache(maxsize=TEXT_CACHE)
 def _parse(text: str) -> ast.Module | None:
     try:
         return ast.parse(text)
@@ -149,6 +183,7 @@ def _parse(text: str) -> ast.Module | None:
         return None
 
 
+@functools.lru_cache(maxsize=TEXT_CACHE)
 def spans(text: str) -> list[tuple[int, int, set[str]]] | None:
     """Each top-level statement as `(first, last, names)`, 1-based and inclusive, a definition's
     span taking its decorators and the comment lines directly above it; None when it won't
@@ -182,25 +217,39 @@ def _inert(lines: list[str]) -> set[int]:
     return out
 
 
-def _touched(text: str, numbers: list[int]) -> tuple[set[str], bool, bool]:
+def _is_docstring(node: ast.stmt) -> bool:
+    return (
+        isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    )
+
+
+def _touched(text: str, numbers: list[int]) -> tuple[set[str], bool, bool, bool]:
     """The names whose spans hold any of `numbers` in `text`, whether any non-blank one lies
     outside every definition (or the text won't parse), a comment line outside every statement
-    (`_inert()`) excepted, and whether any is such a comment line."""
+    (`_inert()`) and a line of the module's docstring excepted, whether any is such a line, and
+    whether any is a docstring line (373 R1: loose again when the module's code changed, or a
+    script reads a live docstring)."""
     lines = text.splitlines()
     numbers = [n for n in numbers if n <= len(lines) and lines[n - 1].strip()]
     found = spans(text)
     if found is None:
-        return set(), bool(numbers), False
-    names, loose, comment, inert = set(), False, False, _inert(lines)
+        return set(), bool(numbers), False, False
+    tree = _parse(text)
+    doc = found[0] if tree is not None and tree.body and _is_docstring(tree.body[0]) else None
+    names, loose, comment, documented, inert = set(), False, False, False, _inert(lines)
     for n in numbers:
         owner = next((s for s in found if s[0] <= n <= s[1]), None)
         if owner and owner[2]:
             names |= owner[2]
+        elif owner is not None and owner is doc:
+            comment = documented = True
         elif owner or n not in inert:  # a `#` line inside a statement may be in a string
             loose = True
         else:
             comment = True
-    return names, loose, comment
+    return names, loose, comment, documented
 
 
 def _stripped(node: ast.stmt) -> str:
@@ -209,7 +258,7 @@ def _stripped(node: ast.stmt) -> str:
     being in no AST."""
     node = copy.deepcopy(node)
     for n in ast.walk(node):
-        body = getattr(n, "body", None) if isinstance(n, DOC_SCOPES) else None
+        body = getattr(n, "body", None) if isinstance(n, (*DOC_SCOPES, ast.Module)) else None
         first = body[0] if body and isinstance(body[0], ast.Expr) else None
         if first and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
             n.body = body[1:]
@@ -226,33 +275,47 @@ def _prose_only(old: ast.Module | None, new: ast.Module | None, name: str) -> bo
     return _stripped(sides[0][0]) == _stripped(sides[1][0])
 
 
-def changed_names(root: Path, path: str, fork: str) -> tuple[set[str], set[str], bool, bool]:
+def _module_code(tree: ast.Module | None) -> str | None:
+    """A module's own code: its statements that define nothing (imports, a `__main__` block),
+    its docstring removed (`_stripped()`); None when it won't parse."""
+    if tree is None:
+        return None
+    own = [n for n in tree.body if not _defined(n)]
+    return _stripped(ast.Module(body=own, type_ignores=[]))
+
+
+def changed_names(root: Path, path: str, fork: str) -> tuple[set[str], set[str], bool, bool, bool]:
     """The definitions `path`'s diff against `fork` touches on either side, as code changes and
-    prose-only ones (`_prose_only()`), whether it made a module-level change, and whether it
-    touched a comment line outside every statement; an untracked script counts whole."""
+    prose-only ones (`_prose_only()`), whether it made a module-level change, whether it
+    touched a comment line outside every statement or the module's docstring, and whether the
+    docstring was among them; an untracked script counts whole."""
     file = root / path
     new = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
     if file.is_file() and not (_git(root, "ls-files", "--", path) or "").strip():
         everything = list(range(1, len(new.splitlines()) + 1))
-        names, _, _ = _touched(new, everything)
-        return names, set(), True, False
+        names = _touched(new, everything)[0]
+        return names, set(), True, False, False
     old = _git(root, "show", f"{fork}:{path}") or ""
     diff = _git(root, "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", fork, "--",
                 path)  # fmt: skip
     if diff is None:
-        return set(), set(), True, False
+        return set(), set(), True, False, False
     before, after = [], []
     for m in HUNK_RE.finditer(diff):
         a, b = int(m.group(1)), int(m.group(2) or 1)
         c, d = int(m.group(3)), int(m.group(4) or 1)
         before += range(a, a + b)
         after += range(c, c + d)
-    old_names, old_loose, old_comment = _touched(old, before)
-    new_names, new_loose, new_comment = _touched(new, after)
+    old_names, old_loose, old_comment, old_doc = _touched(old, before)
+    new_names, new_loose, new_comment, new_doc = _touched(new, after)
     names = old_names | new_names
     old_tree, new_tree = _parse(old), _parse(new)
     prose = {n for n in names if _prose_only(old_tree, new_tree, n)}
-    return names - prose, prose, old_loose or new_loose, old_comment or new_comment
+    comment = old_comment or new_comment
+    loose = old_loose or new_loose
+    if comment and _module_code(old_tree) != _module_code(new_tree):
+        loose = True  # the module's own code changed: its docstring is no longer prose alone
+    return names - prose, prose, loose, comment, old_doc or new_doc
 
 
 def _graph_files(root: Path) -> list[Path]:
@@ -271,6 +334,7 @@ def _globals(table: symtable.SymbolTable) -> set[str]:
     return found
 
 
+@functools.lru_cache(maxsize=TEXT_CACHE)
 def references(text: str) -> list[tuple[set[str], set[str]]]:
     """Each top-level definition in `text` as `(names, refs)`: the module-level names it reads
     (`symtable`'s globals, its decorators' and defaults' names, which the module evaluates) and
@@ -318,9 +382,14 @@ def _root_name(node: ast.Attribute) -> str | None:
 def commands(root: Path) -> dict[str, str]:
     """Each definition decorated `@command("<name>", …)` across the scripts, as its command name:
     `main()` dispatches by the name from argv, never by naming the definition."""
+    return dict(_commands(_graph_texts(root)))
+
+
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _commands(graph: Texts) -> dict[str, str]:
     found = {}
-    for path in _graph_files(root):
-        tree = _parse(path.read_text(encoding="utf-8", errors="replace"))
+    for _, text in graph:
+        tree = _parse(text)
         for node in tree.body if tree else []:
             for d in getattr(node, "decorator_list", []):
                 func = d.func if isinstance(d, ast.Call) else None
@@ -375,6 +444,7 @@ def _reach(defs: list[tuple[set[str], set[str]]], names: set[str]) -> set[str]:
     return found
 
 
+@functools.lru_cache(maxsize=TEXT_CACHE)
 def code_names(text: str) -> set[str]:
     """The module-level names a test file reads (`references()`) and the parameters of its
     top-level functions, which ask for fixtures; every word of it when it won't parse."""
@@ -403,6 +473,7 @@ def _own(scope: ast.AST):
             todo.extend(ast.iter_child_nodes(node))
 
 
+@functools.lru_cache(maxsize=NODE_CACHE)
 def _assigned(scope: ast.AST) -> dict[str, list[ast.expr]]:
     """Every value a scope assigns to each bare name, outside its nested scopes, a loop's names
     included: a variable's argv is read through all of them, which only widens."""
@@ -422,12 +493,16 @@ def _assigned(scope: ast.AST) -> dict[str, list[ast.expr]]:
     return found
 
 
-def _joined(sides: list[set[str]], sep: str) -> set[str]:
+def _joined(sides: list[set[str]], sep: str, lost: str | None = None) -> set[str]:
+    """Every join of one string from each side, `sep` between. Past 256 (a guard on a
+    pathological product) it is what it has so far, every side's strings unjoined, and `lost`, a
+    marker its caller reads as whatever the joins could have named (`--script`, `**`)."""
     out = {""}
     for side in sides:
         out = {f"{a}{sep}{b}" if a and b else a or b for a in out for b in side or {""}}
-        if len(out) > 256:  # a guard on a pathological product: every side's strings, unjoined,
-            return out | {s for side in sides for s in side}  # which only widens
+        if len(out) > 256:
+            marker = {lost} if lost else set()
+            return out | {s for side in sides for s in side} | marker
     return out
 
 
@@ -438,10 +513,11 @@ def _strings(node: ast.AST, assigned: dict, seen: frozenset = frozenset()) -> se
         return {node.value} if isinstance(node.value, str) else set()
     if isinstance(node, ast.JoinedStr):
         parts = [v.value if isinstance(v, ast.FormattedValue) else v for v in node.values]
-        return _joined([_strings(p, assigned, seen) for p in parts], "")
+        return _joined([_strings(p, assigned, seen) for p in parts], "", LOST_SCRIPT)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div | ast.Add):
         sep = "/" if isinstance(node.op, ast.Div) else ""
-        return _joined([_strings(s, assigned, seen) for s in (node.left, node.right)], sep)
+        sides = [_strings(s, assigned, seen) for s in (node.left, node.right)]
+        return _joined(sides, sep, LOST_SCRIPT)
     if isinstance(node, ast.Attribute) and node.attr in {"__file__", *assigned.get(SELF_KEY, ())}:
         return {f"scripts/{node.attr}.py"}  # a loaded script's own path, whichever script it is
     if isinstance(node, ast.Name):
@@ -457,7 +533,7 @@ def _strings(node: ast.AST, assigned: dict, seen: frozenset = frozenset()) -> se
             parts = list(node.args)  # `Path(ROOT, "scripts", "app.py")`, `str(SCRIPT)`
         else:
             return set()  # any other call's result is unknown here
-        return _joined([_strings(p, assigned, seen) for p in parts], "/")
+        return _joined([_strings(p, assigned, seen) for p in parts], "/", LOST_SCRIPT)
     if isinstance(node, ast.List | ast.Tuple | ast.Set):
         return {s for e in node.elts for s in _strings(e, assigned, seen)}
     if isinstance(node, ast.Starred):
@@ -476,18 +552,14 @@ def _names_script(text: str) -> bool:
     return False
 
 
-def _starts(scope: ast.AST, outer: dict) -> bool:
+def _starts(scope: ast.AST, outer: dict, extra: dict | None = None) -> bool:
     """Whether a `subprocess` call (`run`, `Popen`, `check_output`, `check_call` or `call`, as an
     attribute or an imported name) in `scope` or a scope nested in it has an argv naming a script,
-    a name read from its own scope's assignments, else the enclosing ones' (`outer`)."""
-    assigned = {**outer, **_assigned(scope)}
-    own = list(_own(scope))
-    if any(isinstance(n, SCOPES) and _starts(n, assigned) for n in own):
-        return True
-    for call in (n for n in own if isinstance(n, ast.Call)):
-        func = call.func
-        named = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-        if named not in STARTERS:
+    a name read from its own scope's assignments, else the enclosing ones' (`outer`), and a
+    top-level function's parameter as what its module's calls pass it (`_scoped_calls()`, 373
+    R6)."""
+    for call, assigned in _scoped_calls(scope, outer, extra):
+        if _call_name(call) not in STARTERS:
             continue
         argv = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "args")]
         if any(_names_script(s) for a in argv for s in _strings(a, assigned)):
@@ -504,15 +576,33 @@ def _imports_uv_run(tree: ast.AST) -> bool:
     return False
 
 
+# The texts a whole-root product reads, as `((path relative to the checkout, text), ...)`: its
+# cache key (373 R12), so a file rewritten between calls is a new key, whatever its time or size.
+Texts = tuple[tuple[str, str], ...]
+
+
+def _graph_texts(root: Path) -> Texts:
+    """Every graph file's text (`_graph_files()`), read now, and never parsed here."""
+    return tuple(
+        (p.relative_to(root).as_posix(), p.read_text(encoding="utf-8", errors="replace"))
+        for p in _graph_files(root)
+    )
+
+
 def self_paths(root: Path) -> set[str]:
     """The module-level names a script assigns its own file from `__file__` (`FACTORY_SCRIPT =
     Path(__file__).resolve()`), never a folder (`.parent`, `.parents`): a test reading one on the
     module it loaded starts that script."""
+    return set(_self_paths(_graph_texts(root)))
+
+
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _self_paths(graph: Texts) -> frozenset[str]:
     found = set()
-    for path in _graph_files(root):
-        if kind(path.relative_to(root).as_posix()) != "script":
+    for rel, text in graph:
+        if kind(rel) != "script":
             continue
-        tree = _parse(path.read_text(encoding="utf-8", errors="replace"))
+        tree = _parse(text)
         for node in tree.body if tree is not None else []:
             walked = list(ast.walk(node.value)) if isinstance(node, ast.Assign) else []
             if any(isinstance(n, ast.Name) and n.id == "__file__" for n in walked) and not any(
@@ -520,23 +610,77 @@ def self_paths(root: Path) -> set[str]:
             ):
                 targets = [n for t in node.targets for n in ast.walk(t)]
                 found |= {n.id for n in targets if isinstance(n, ast.Name)}
+    return frozenset(found)
+
+
+def _helpers(graph: Texts) -> list[tuple[str, str, ast.Module]]:
+    """The tests' own helpers among the graph's files that parse, as `(module name, text,
+    tree)`."""
+    found = []
+    for rel, text in graph:
+        pure = PurePosixPath(rel)
+        if pure.parent.as_posix() != "tests" or pure.name.startswith("test_"):
+            continue
+        tree = _parse(text)
+        if tree is not None:
+            found.append((pure.stem, text, tree))
     return found
 
 
-def _helper_trees(root: Path) -> list[tuple[str, ast.Module]]:
-    """The tests' own helpers (`tests/*.py` that aren't a test) that parse, as `(text, tree)`."""
-    trees = []
-    for path in sorted((root / "tests").glob("*.py")):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        tree = None if path.name.startswith("test_") else _parse(text)
-        if tree is not None:
-            trees.append((text, tree))
-    return trees
+def helper_params(root: Path) -> dict[tuple[str, str], Passed]:
+    """What the test files pass each tests' helper's top-level function, keyed `(module,
+    function)`: its parameters' values, and the names those read, each test file's calls
+    appended (`_arguments()`'s `foreign`, 373 R5)."""
+    return _helper_params(_graph_texts(root), tuple(_tests(root).items()))
 
 
-def _shared(root: Path, trees: list[tuple[str, ast.Module]]) -> dict:
-    shared: dict = {SELF_KEY: self_paths(root)}
-    for _, tree in trees:
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _helper_params(graph: Texts, tests: Texts) -> dict[tuple[str, str], Passed]:
+    foreign = {
+        stem: {n.name: n.args for n in tree.body if isinstance(n, ast.FunctionDef)}
+        for stem, _, tree in _helpers(graph)
+    }
+    found: dict[tuple[str, str], Passed] = {}
+    for _, text in tests:
+        tree = _parse(text)
+        if tree is None:
+            continue
+        for key, (given, names) in _arguments(tree, foreign).items():
+            if isinstance(key, tuple):
+                held = found.setdefault(key, ({}, {}))
+                _merged(held[0], given)
+                _merged(held[1], names)
+    return found
+
+
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _helper_scopes(graph: Texts, tests: Texts) -> tuple:
+    """Each tests' helper's top-level function or class, with the names read inside it: the
+    helpers' and its module's assignments, and its parameters as what its own module and the
+    test files pass it (`helper_params()`), the names those values read appended."""
+    helpers = _helpers(graph)
+    shared = _shared_of(graph)
+    params = _helper_params(graph, tests)
+    out = []
+    for stem, _, tree in helpers:
+        own = {**shared, **_assigned(tree)}
+        passed = _arguments(tree)
+        for node in tree.body:
+            if not isinstance(node, SCOPES):
+                continue
+            given, names = passed.get(getattr(node, "name", ""), ({}, {}))
+            given, names = {**given}, {**names}
+            more = params.get((stem, getattr(node, "name", "")), ({}, {}))
+            _merged(given, more[0])
+            _merged(names, more[1])
+            out.append((node, {**own, **given}, names))
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _shared_of(graph: Texts) -> dict:
+    shared: dict = {SELF_KEY: set(_self_paths(graph))}
+    for _, _, tree in _helpers(graph):
         for name, values in _assigned(tree).items():
             shared.setdefault(name, []).extend(values)
     return shared
@@ -545,22 +689,42 @@ def _shared(root: Path, trees: list[tuple[str, ast.Module]]) -> dict:
 def shared_assigned(root: Path) -> dict:
     """The names the tests' helpers assign at module level, which a test importing one
     (`FACTORY_PY`) reads a path through, with the scripts' own paths under `SELF_KEY`."""
-    return _shared(root, _helper_trees(root))
+    return _shared_of(_graph_texts(root))
 
 
 def runners(root: Path) -> tuple[set[str], dict]:
     """The tests' own helpers, read for the test files: the top-level definitions that start a
     script as a process (`_starts()`), with each helper definition reading one, to a fixed point;
     and the names they assign at module level (`shared_assigned()`)."""
-    trees = _helper_trees(root)
-    shared = _shared(root, trees)
-    starting, defs = set(), []
-    for text, tree in trees:
-        own = {**shared, **_assigned(tree)}
-        starting |= {node.name for node in tree.body
-                     if isinstance(node, SCOPES) and _starts(node, own)}  # fmt: skip
-        defs += references(text)
-    return _reach(defs, starting), shared
+    return _runners(_graph_texts(root), tuple(_tests(root).items()))
+
+
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _runners(graph: Texts, tests: Texts) -> tuple[set[str], dict]:
+    starting = {node.name for node, assigned, names in _helper_scopes(graph, tests)
+                if _starts(node, assigned, names)}  # fmt: skip
+    defs = [d for _, text, _ in _helpers(graph) for d in references(text)]
+    return _reach(defs, starting), _shared_of(graph)
+
+
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _starting(graph: Texts, tests: Texts) -> frozenset[str]:
+    """The test files that start a script as a process (`starts_script()`)."""
+    helpers = _runners(graph, tests)
+    return frozenset(rel for rel, text in tests if starts_script(text, helpers))
+
+
+def helper_listers(root: Path, path: str) -> set[str]:
+    """The tests' helpers' definitions that list a checkout folder holding `path` (`lists()`'s
+    reading, a parameter as what its callers pass it), with each helper definition reading one,
+    to a fixed point: a test reading one lists it too (373 R5)."""
+    graph = _graph_texts(root)
+    scopes = _helper_scopes(graph, tuple(_tests(root).items()))
+    listing = {node.name for node, assigned, names in scopes
+               if _lists_in(_scoped_calls(node, assigned, names), path)}  # fmt: skip
+    if not listing:
+        return set()
+    return _reach([d for _, text, _ in _helpers(graph) for d in references(text)], listing)
 
 
 def starts_script(text: str, helpers: tuple[set[str], dict]) -> bool:
@@ -587,13 +751,43 @@ def _inner(path: str) -> list[str]:
     return list(parts[1:-1])
 
 
-def _arguments(tree: ast.Module) -> dict[str, dict[str, list[ast.expr]]]:
+# What `_arguments()` gives a function: its parameters' values, and the names those values read,
+# each as the values the caller gives it (373 R7), which the callee reads on top of its own.
+Passed = tuple[dict[str, list[ast.expr]], dict[str, list[ast.expr]]]
+
+
+def _merged(into: dict[str, list[ast.expr]], more: dict[str, list[ast.expr]]) -> None:
+    """Append `more`'s values to `into`'s, never replacing one, and never into a list `into`
+    shares with a cached product."""
+    for name, values in more.items():
+        into[name] = [*into.get(name, []), *values]
+
+
+def _arguments(tree: ast.Module, foreign: dict | None = None) -> dict:
     """Each top-level function's parameters, as the values its calls in the same module pass
     them (`_prose(ROOT)` gives `_prose(root)`'s `root` the value `ROOT`), positionally or by
     keyword. A name the calling function assigns (a local, a loop's name) is read as the values
     it assigns, and a caller's own parameter passed on as what its callers pass it. A parameter
-    no call passes has none, and reads as a value it can't read (`tmp_path`)."""
+    no call passes has none, and reads as a value it can't read (`tmp_path`). Each name a passed
+    value reads that the caller assigns or is passed (`base` in `_f(base / "ship")`) is given
+    too, as the caller's values for it (373 R7), so the callee reads the value as the caller
+    would: the second dict. With `foreign`, each tests' helper's top-level functions' parameters
+    by module (`{"factory_helpers": {"x": <arguments>}}`), a call to one imported by name or
+    through its module is read too, keyed `(module, function)` (373 R5), and the module's own
+    names its value reads are given as well, which the helper can't read itself."""
+    return _own_arguments(tree) if foreign is None else _passed_arguments(tree, foreign)
+
+
+@functools.lru_cache(maxsize=NODE_CACHE)
+def _own_arguments(tree: ast.Module) -> dict:
+    """`_arguments()` with no `foreign`, kept for the tree."""
+    return _passed_arguments(tree, None)
+
+
+def _passed_arguments(tree: ast.Module, foreign: dict | None) -> dict:
     defs = {n.name: n.args for n in tree.body if isinstance(n, ast.FunctionDef)}
+    spelled = _foreign_spellings(tree, foreign) if foreign else ({}, {})
+    module = _assigned(tree) if foreign else {}
     local = {n.name: _assigned(n) for n in tree.body if isinstance(n, ast.FunctionDef)}
     params = {f: {a.arg for a in (*x.posonlyargs, *x.args, *x.kwonlyargs)} for f, x in defs.items()}
     raw: dict[tuple[str, str], list[tuple[ast.expr, str | None]]] = {}
@@ -601,51 +795,146 @@ def _arguments(tree: ast.Module) -> dict[str, dict[str, list[ast.expr]]]:
         caller = top.name if isinstance(top, ast.FunctionDef) else None
         for call in (n for n in ast.walk(top) if isinstance(n, ast.Call)):
             callee = getattr(call.func, "id", None)
-            if callee not in defs:
-                continue
-            names = [a.arg for a in (*defs[callee].posonlyargs, *defs[callee].args)]
-            pairs = []
-            for name, value in zip(names, call.args, strict=False):
-                if isinstance(value, ast.Starred):
-                    break
-                pairs.append((name, value))
-            pairs += [(k.arg, k.value) for k in call.keywords if k.arg]
-            for name, value in pairs:
+            if callee in defs:
+                args = defs[callee]
+            else:
+                callee = _foreign_callee(call, *spelled)
+                if callee is None:
+                    continue
+                args = foreign[callee[0]][callee[1]]
+            for name, value in _pairs(args, call):
                 raw.setdefault((callee, name), []).append((value, caller))
+    empty: dict[str, list[ast.expr]] = {}
 
-    def expand(value: ast.expr, caller: str | None, seen: frozenset) -> list[ast.expr]:
-        mark = ("local", caller, getattr(value, "id", None))
-        if not (isinstance(value, ast.Name) and caller) or mark in seen:
-            return [value]
-        if value.id in local[caller]:
-            names = seen | {mark}
-            return [e for v in local[caller][value.id] for e in expand(v, caller, names)]
-        if value.id in params[caller] and (caller, value.id) not in seen:
-            return resolve((caller, value.id), seen | {(caller, value.id)})
-        return [value]
+    def lookup(name: str, caller: str | None, seen: frozenset) -> Passed | None:
+        """`name`'s values where `caller` reads it, a local or a parameter, or, read for a tests'
+        helper, a module-level one; None for any other (a module's name, which a callee in the
+        same module reads itself)."""
+        if caller and name in local[caller]:
+            mark = ("local", caller, name)
+            return ([], {}) if mark in seen else gather(local[caller][name], caller, seen | {mark})
+        if caller and name in params[caller]:
+            key = (caller, name)
+            return ([], {}) if key in seen else resolve(key, seen | {key})
+        if name in module:
+            mark = ("module", name)
+            return ([], {}) if mark in seen else gather(module[name], None, seen | {mark})
+        return None
 
-    def resolve(key: tuple[str, str], seen: frozenset) -> list[ast.expr]:
-        return [
-            e for value, caller in raw.get(key, []) for e in expand(value, caller, seen | {key})
-        ]
+    def expand(value: ast.expr, caller: str | None, seen: frozenset) -> Passed:
+        if isinstance(value, ast.Name):
+            return lookup(value.id, caller, seen) or ([value], empty)
+        env: dict[str, list[ast.expr]] = {}
+        renamed: dict[str, str] = {}
+        for name in {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}:
+            found = lookup(name, caller, seen)
+            if found is not None:
+                # Given under a name no code can spell, so the callee's own `d` never hides the
+                # caller's `d` in `_f(d / "ship")`.
+                renamed[name] = f"{name}@{caller or ''}"
+                _merged(env, {renamed[name]: found[0]})
+                _merged(env, found[1])
+        return [_renamed(value, renamed) if renamed else value], env
 
-    found: dict[str, dict[str, list[ast.expr]]] = {}
+    def gather(values: list[ast.expr], caller: str | None, seen: frozenset) -> Passed:
+        exprs: list[ast.expr] = []
+        env: dict[str, list[ast.expr]] = {}
+        for value in values:
+            more, names = expand(value, caller, seen)
+            exprs += more
+            _merged(env, names)
+        return exprs, env
+
+    def resolve(key: tuple[str, str], seen: frozenset) -> Passed:
+        exprs: list[ast.expr] = []
+        env: dict[str, list[ast.expr]] = {}
+        for value, caller in raw.get(key, []):
+            more, names = expand(value, caller, seen | {key})
+            exprs += more
+            _merged(env, names)
+        return exprs, env
+
+    found: dict[str, Passed] = {}
     for callee, name in raw:
-        found.setdefault(callee, {})[name] = resolve((callee, name), frozenset())
+        values, env = resolve((callee, name), frozenset())
+        given, names = found.setdefault(callee, ({}, {}))
+        given[name] = values
+        _merged(names, env)
     return found
 
 
-def _scoped_calls(scope: ast.AST, outer: dict):
+def _foreign_spellings(tree: ast.Module, foreign: dict) -> tuple[dict, dict]:
+    """How a test file spells the tests' helpers' functions: each name imported from a helper
+    (`from factory_helpers import x as y`: `y` → `(factory_helpers, x)`), and each helper module
+    imported whole, by the name it is bound to."""
+    names: dict[str, tuple[str, str]] = {}
+    modules: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in foreign:
+            for alias in node.names:
+                if alias.name in foreign[node.module]:
+                    names[alias.asname or alias.name] = (node.module, alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in foreign:
+                    modules[alias.asname or alias.name] = alias.name
+    return names, modules
+
+
+def _foreign_callee(call: ast.Call, names: dict, modules: dict) -> tuple[str, str] | None:
+    """The helper's `(module, function)` a call reaches by a name `_foreign_spellings()` gives,
+    or None."""
+    func = call.func
+    if isinstance(func, ast.Name):
+        return names.get(func.id)
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        held = modules.get(func.value.id)
+        return (held, func.attr) if held else None
+    return None
+
+
+def _renamed(value: ast.expr, names: dict[str, str]) -> ast.expr:
+    """A copy of `value` with each bare name in `names` spelled as its value there."""
+    value = copy.deepcopy(value)
+    for node in ast.walk(value):
+        if isinstance(node, ast.Name) and node.id in names:
+            node.id = names[node.id]
+    return value
+
+
+def _pairs(args: ast.arguments, call: ast.Call) -> list[tuple[str, ast.expr]]:
+    """Each parameter of `args` a call passes, with the value it passes, positionally up to a
+    `*` or by keyword."""
+    names = [a.arg for a in (*args.posonlyargs, *args.args)]
+    pairs = []
+    for name, value in zip(names, call.args, strict=False):
+        if isinstance(value, ast.Starred):
+            break
+        pairs.append((name, value))
+    return pairs + [(k.arg, k.value) for k in call.keywords if k.arg]
+
+
+def _scoped_calls(scope: ast.AST, outer: dict, extra: dict | None = None):
     """Each call in `scope` and the scopes nested in it, with the names read where it is: its own
-    scope's assignments over the enclosing ones' (`outer`), and a top-level function's parameters
-    read as the values its module's calls pass them (`_arguments()`)."""
+    scope's assignments over the enclosing ones' (`outer`), a top-level function's parameters
+    read as the values its module's calls pass them (`_arguments()`), and the names those values
+    read (`extra`), appended to the scope's own."""
+    for node, assigned in _scoped_nodes(scope, outer, extra):
+        if isinstance(node, ast.Call):
+            yield node, assigned
+
+
+def _scoped_nodes(scope: ast.AST, outer: dict, extra: dict | None = None):
+    """Each node in `scope` and the scopes nested in it, but a scope itself, with the names read
+    where it is (`_scoped_calls()`)."""
     assigned = {**outer, **_assigned(scope)}
+    _merged(assigned, extra or {})
     passed = _arguments(scope) if isinstance(scope, ast.Module) else {}
     for node in _own(scope):
         if isinstance(node, SCOPES):
-            given = passed.get(getattr(node, "name", ""), {})
-            yield from _scoped_calls(node, {**assigned, **given})
-        elif isinstance(node, ast.Call):
+            given, names = passed.get(getattr(node, "name", ""), ({}, {}))
+            yield from _scoped_nodes(node, {**assigned, **given}, names)
+        else:
             yield node, assigned
 
 
@@ -690,7 +979,7 @@ def _folders(node: ast.AST, assigned: dict, seen: frozenset = frozenset()) -> se
         base = _folders(node.left, assigned, seen)
         if base is None:
             return None
-        return _joined([base, _exact(node.right, assigned)], "/")
+        return _joined([base, _exact(node.right, assigned)], "/", "**")
     if isinstance(node, ast.List | ast.Tuple | ast.Set):
         found = [_folders(e, assigned, seen) for e in node.elts]
         found = [f for f in found if f is not None]
@@ -703,7 +992,7 @@ def _folders(node: ast.AST, assigned: dict, seen: frozenset = frozenset()) -> se
             return _folders(node.args[0], assigned, seen)
         if isinstance(func, ast.Attribute) and func.attr in LISTINGS:  # a name a listing binds
             found = _folders(func.value, assigned, seen)
-            return None if found is None else _joined([found, {"**"}], "/")
+            return None if found is None else _joined([found, {"**"}], "/", "**")
         if isinstance(func, ast.Attribute) and func.attr == "joinpath":
             base, rest = func.value, node.args
         elif getattr(func, "id", None) in PATH_CALLS and node.args:
@@ -713,7 +1002,7 @@ def _folders(node: ast.AST, assigned: dict, seen: frozenset = frozenset()) -> se
         found = _folders(base, assigned, seen)
         if found is None:
             return None
-        return _joined([found, *(_exact(a, assigned) for a in rest)], "/")
+        return _joined([found, *(_exact(a, assigned) for a in rest)], "/", "**")
     return None
 
 
@@ -785,9 +1074,12 @@ def lists(text: str, path: str, shared: dict) -> bool:
     read through the names its scope, the module and the helpers (`shared`) assign
     (`_folders()`); True when it won't parse."""
     tree = _parse(text)
-    if tree is None:
-        return True
-    for call, assigned in _scoped_calls(tree, shared):
+    return True if tree is None else _lists_in(_scoped_calls(tree, shared), path)
+
+
+def _lists_in(calls, path: str) -> bool:
+    """Whether a listing among `calls`, each with the names read where it is, holds `path`."""
+    for call, assigned in calls:
         func, first = call.func, call.args[0] if call.args else None
         named = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
         module = getattr(func.value, "id", None) if isinstance(func, ast.Attribute) else None
@@ -808,6 +1100,62 @@ def lists(text: str, path: str, shared: dict) -> bool:
     return False
 
 
+def _shared_name_read(text: str, path: str, shared: dict) -> bool:
+    """Whether a test file's code reads `path`, whose file name another tracked path shares, by
+    more than the name (373 R4): a string constant naming its parent folder (`"factory"` for
+    `plugins/factory/README.md`) or ending in `<parent>/<name>`, or the name joined onto a folder
+    `_folders()` can't place (`**`: a module's `__file__`, a script's own path); never the name
+    joined onto the checkout's root or a scratch folder. True when it won't parse."""
+    tree = _parse(text)
+    return True if tree is None else _reads_by_path(tree, shared, None, path)
+
+
+def _reads_by_path(scope: ast.AST, assigned: dict, extra: dict | None, path: str) -> bool:
+    """`_shared_name_read()`'s reading of one scope, its names as `_scoped_nodes()` reads them."""
+    pure = PurePosixPath(path)
+    name, parent = pure.name, pure.parent.name
+    for node in ast.walk(scope):
+        value = node.value if isinstance(node, ast.Constant) else None
+        if isinstance(value, str) and (value == parent or value.endswith(f"{parent}/{name}")):
+            return True
+    for node, names in _scoped_nodes(scope, assigned, extra):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            last = node.right
+        elif isinstance(node, ast.Call) and _call_name(node) in ("joinpath", *PATH_CALLS):
+            last = node.args[-1] if node.args else None
+        else:
+            continue
+        if last is None or name not in _exact(last, names):
+            continue
+        folders = _folders(node, names) or set()
+        if any("**" in f.split("/") for f in folders):
+            return True
+    return False
+
+
+def helper_path_readers(root: Path, path: str) -> set[str]:
+    """The tests' helpers' definitions that name `path`'s file name and read it by its path
+    (`_reads_by_path()`), with each helper definition reading one, to a fixed point: a test
+    reading one reads the file, though its own code never says the name (round 1's review:
+    `_upgraded()` reads `ROOT / "templates" / "spec.md"` for its callers)."""
+    name = PurePosixPath(path).name
+    graph = _graph_texts(root)
+    scopes = _helper_scopes(graph, tuple(_tests(root).items()))
+    reading = {
+        node.name
+        for node, assigned, names in scopes
+        if any(
+            isinstance(c, ast.Constant) and isinstance(c.value, str) and _names(c.value, name)
+            for c in ast.walk(node)
+        )
+        and _reads_by_path(node, assigned, names, path)
+    }
+    if not reading:
+        return set()
+    return _reach([d for _, text, _ in _helpers(graph) for d in references(text)], reading)
+
+
+@functools.lru_cache(maxsize=TEXT_CACHE)
 def argv_strings(text: str) -> set[str]:
     """The string constants a test file holds where an argv is built: a call's positional
     argument, an element of a list or tuple passed to a call (positionally or as `args=`), or
@@ -857,6 +1205,8 @@ def reads_source(text: str, paths: list[str], shared: dict, wide: bool = False) 
             continue
         reads = True
         for s in _strings(target, assigned):
+            if s == LOST_SCRIPT:  # a path past `_joined()`'s guard: it could be any of them
+                return True
             pure = PurePosixPath(s)
             if pure.name in held or (s.startswith("scripts/") and pure.stem in own):
                 return True
@@ -882,8 +1232,13 @@ def reads_live_doc(root: Path) -> bool:
     `getdoc` call): then a docstring can change what runs, and no edit is prose-only.
     `ast.get_docstring` over parsed text reads a file as data and doesn't count. True when one
     won't parse."""
-    for path in _graph_files(root):
-        tree = _parse(path.read_text(encoding="utf-8", errors="replace"))
+    return _reads_live_doc(_graph_texts(root))
+
+
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _reads_live_doc(graph: Texts) -> bool:
+    for _, text in graph:
+        tree = _parse(text)
         if tree is None:
             return True
         for n in ast.walk(tree):
@@ -931,8 +1286,7 @@ def select_names(
     bounded = reach(root, names) if names else set()
     found = commands(root)
     if starters or bounded & ({"main"} | set(found)):
-        helpers = runners(root)
-        picked |= {t for t, text in tests.items() if starts_script(text, helpers)}
+        picked |= _starting(_graph_texts(root), tuple(tests.items()))
     if names:
         run = {c for d, c in found.items() if d in bounded}
         picked |= {
@@ -956,16 +1310,20 @@ def bound_modules(root: Path) -> set[str]:
     a graph file assigns that function's call to a name at its top level (`retro =
     _load_retro()`). Its definitions reach the loader's commands through the binding
     (`retro.<name>`), so the name graph can tell what reaches them."""
+    return set(_bound_modules(_graph_texts(root)))
+
+
+@functools.lru_cache(maxsize=WHOLE_CACHE)
+def _bound_modules(graph: Texts) -> frozenset[str]:
     held: set[str] = set()
     candidates: dict[str, str] = {}
-    for path in _graph_files(root):
-        tree = _parse(path.read_text(encoding="utf-8", errors="replace"))
+    for rel, text in graph:
+        tree = _parse(text)
         if tree is None:
             continue
-        rel = path.relative_to(root).as_posix()
         own_entry = any(_is_main_block(n) or "main" in _defined(n) for n in tree.body)
         if kind(rel) == "script" and not own_entry:
-            candidates[rel] = path.name
+            candidates[rel] = PurePosixPath(rel).name
         loaders = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
         for node in tree.body:
             call = node.value if isinstance(node, ast.Assign) else None
@@ -973,8 +1331,8 @@ def bound_modules(root: Path) -> set[str]:
             if name in loaders and not call.args:
                 held |= {n.value for n in ast.walk(loaders[name])
                          if isinstance(n, ast.Constant) and isinstance(n.value, str)}  # fmt: skip
-    return {rel for rel, name in candidates.items()
-            if any(s == name or s.endswith(f"/{name}") for s in held)}  # fmt: skip
+    return frozenset(rel for rel, name in candidates.items()
+                     if any(s == name or s.endswith(f"/{name}") for s in held))  # fmt: skip
 
 
 def _entry_known(file: Path, changed: set[str], bound: bool = False) -> bool:
@@ -997,13 +1355,15 @@ def select(root: Path, changed: list[str], fork: str) -> list[str]:
     picked = {p for p, k in kinds.items() if k == "test" and p in tests}
     scripts = [p for p, k in kinds.items() if k == "script"]
     read = {path: changed_names(root, path, fork) for path in scripts}
-    if any(r[1] for r in read.values()) and reads_live_doc(root):
-        read = {path: (code | prose, set(), *rest) for path, (code, prose, *rest) in read.items()}
+    if any(r[1] or r[4] for r in read.values()) and reads_live_doc(root):
+        # A live docstring read: no edit is prose-only, and a module docstring's is loose.
+        read = {path: (code | prose, set(), loose or doc, comment, doc)
+                for path, (code, prose, loose, comment, doc) in read.items()}  # fmt: skip
     bound = bound_modules(root) if scripts else set()
     names: set[str] = set()
     prose_names: set[str] = set()
     starters = False
-    for path, (found, prose, loose, _) in read.items():
+    for path, (found, prose, loose, _, _) in read.items():
         names |= found
         prose_names |= prose
         entry = not found or _entry_known(root / path, found, path in bound)
@@ -1013,15 +1373,24 @@ def select(root: Path, changed: list[str], fork: str) -> list[str]:
             picked |= {t for t, text in tests.items()
                        if stem.name in text or _names(text, stem.stem)}  # fmt: skip
     # A docstring or a comment changed: its readers run (R9), a loose comment's too (R10).
-    files = [path for path, (_, prose, _, comment) in read.items() if prose or comment]
+    files = [path for path, (_, prose, _, comment, _) in read.items() if prose or comment]
     picked |= set(select_names(root, names, starters, prose_names, files, scripts))
     texts = [p for p, k in kinds.items() if k == "text"]
     shared = shared_assigned(root) if texts else {}
+    tracked = (_git(root, "ls-files") or "").splitlines() if texts else []
     for path in texts:
-        needles = [path, PurePosixPath(path).name, *_inner(path)]
+        name = PurePosixPath(path).name
+        # A name another tracked path shares, below the top level, matches by its path (R4).
+        by_path = "/" in path and any(PurePosixPath(t).name == name and t != path for t in tracked)
+        needles = [path, *_inner(path)] if by_path else [path, name, *_inner(path)]
+        listers = helper_listers(root, path)
+        readers = helper_path_readers(root, path) if by_path else set()
         picked |= {
             t for t, text in tests.items()
             if any(_names(text, n) for n in needles) or lists(text, path, shared)
+            or code_names(text) & listers
+            or by_path and _names(text, name) and _shared_name_read(text, path, shared)
+            or code_names(text) & readers
         }  # fmt: skip
     return sorted(picked)
 

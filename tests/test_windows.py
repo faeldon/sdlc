@@ -44,6 +44,7 @@ SCRIPTS = [
     # anywhere.
     REPO / ".sdlc" / "function-heat.py",
     REPO / ".sdlc" / "round-tests.py",
+    REPO / ".sdlc" / "round-corpus.py",
     REPO / ".sdlc" / "comment-health.py",
     REPO / ".sdlc" / "evidence.py",
 ]
