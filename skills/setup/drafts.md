@@ -197,7 +197,9 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
   `docs.policy` to a separate file instead.
 - **`.claude/settings.json`**: the rules `readiness` lists under `permissions.missing`, merged into
   `permissions.allow`, keeping everything already there. They cover only the script's read-only
-  subcommands; everything that writes keeps asking. With attribution off, also the object
+  subcommands; everything that writes keeps asking. A skill's own steps need no rule of setup's
+  to stay the person's: the hook ships with the plugin and refuses them outside the skill the
+  person started, so setup writes nothing for it. With attribution off, also the object
   `readiness` gives as `attribution.merge`, as the file's `attribution` key, exactly as given:
   never `"attribution": false`, which older Claude Code rejects along with the whole file. Say
   that the file is shared: it is committed and applies to everyone who works in the repo. A

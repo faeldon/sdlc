@@ -1039,8 +1039,8 @@ def test_the_known_misses_are_bounded() -> None:
 
 @pytest.mark.parametrize(
     ("name", "cap"),
-    [("evidence_problems", 21), ("queue_order", 13), ("cmd_ready", 24), ("render_issue", 8),
-     ("folder_ignores", 61), ("_resolve_trunk", 39), ("command_parts", 8)],
+    [("evidence_problems", 21), ("queue_order", 13), ("cmd_ready", 25), ("render_issue", 8),
+     ("folder_ignores", 62), ("_resolve_trunk", 39), ("command_parts", 8)],
 )  # fmt: skip
 def test_the_selection_on_this_repo_is_bounded(name, cap) -> None:
     """R5, its caps D1's: one changed definition in a shared script picks at most its measured
@@ -1048,7 +1048,9 @@ def test_the_selection_on_this_repo_is_bounded(name, cap) -> None:
     file names each one as this test's own data, so it picks itself, and isn't counted.
     `_resolve_trunk`'s rose by one with 355's `tests/test_machine.py`, which calls the factory's
     `cmd_gate` and `cmd_accept`, names `sdlc.py` defines too. 373 R3 added `command_parts`,
-    `evidence.py`'s leaf, measured as built, below `evidence_problems`' cap."""
+    `evidence.py`'s leaf, measured as built, below `evidence_problems`' cap. `cmd_ready`'s and
+    `folder_ignores`' rose by one with 377's `tests/test_guard.py`, which starts `guard.py` as a
+    process and names `status` and `vet` in the commands it hands the guard."""
     picked = set(rounds.select_names(ROOT, {name})) - {"tests/test_round_tests.py"}
     assert len(picked) <= cap, sorted(picked)
 

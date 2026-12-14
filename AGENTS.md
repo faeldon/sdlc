@@ -77,7 +77,8 @@ are pure: no subprocess and no import of `sdlc.py`; the board, close and retro r
 `factory_records.py` through their binding, as `sdlc.factory_records`. `closing.py` and `landing.py`
 are apart so `[review] sensitive` can name them: a function lives there when it is close's, the
 push's, the lock's or the landing's, or only code there calls it (`tests/test_modules.py`). Each
-module's docstring is its contract.
+module's docstring is its contract. `guard.py`, the user-only guard, is a script of its own with
+no dependencies, and loads `metrics.py` by path as its transcript reader, never `sdlc.py`.
 
 **The base branch: `git.base`.** `main` in this file means the base branch a host names in
 `[git] base`, or that `_resolve_trunk()` detects (`main`, else `origin/HEAD`'s branch). The code
@@ -247,10 +248,11 @@ true skips a host's setup without a word. The `setup` case's fixture must stay c
 (`test_the_set_up_fixture_is_complete`). A nudge in `status` is never a problem: `vet --strict`
 refuses. REFERENCE.md, *After an update*; `cmd_record()`, `cmd_readiness()`.
 
-**Updates: `cmd_update()` and the one hook.** The plugin's only hook, `hooks/hooks.json`, runs
-`sdlc.py update --hook` at a session's `startup` (`test_sdlc_loads_nothing_from_plugins` pins it
-as the one). It only advises: one line or nothing, exit 0 always, never an update; the line is
-the release's, else setup's (`setup_nudge()`). The check (`scripts/updates.py`) is one
+**Updates: `cmd_update()` and the update hook.** The plugin's two hooks are in
+`hooks/hooks.json` (`test_sdlc_loads_nothing_from_plugins` pins both, and no third): the user-only
+guard's (`scripts/guard.py`, below) and the update check's, which runs `sdlc.py update --hook` at
+a session's `startup`. It only advises: one line or nothing, exit 0 always, never an update; the
+line is the release's, else setup's (`setup_nudge()`). The check (`scripts/updates.py`) is one
 `git ls-remote` on the running manifest's `repository` and one `claude plugin list --json`
 (`plugin_installs()`, its one reader), at most once a day: the answer is cached in
 `sdlc-update.json` in the git common dir (`UPDATE_CACHE`). That cache and the base branch's CI
@@ -268,6 +270,14 @@ and reaches the tracker for CI at most once in `CI_EVERY` per tip; a copy read i
 network, so it is not in `READ_ONLY`. `/sdlc:update` runs the `claude plugin` steps the script
 lists behind its WAIT, and setup stops on `update --installed`'s `restart_first`.
 REFERENCE.md, *After an update*.
+
+**The user-only guard: `scripts/guard.py`.** The plugin's `PreToolUse` hook on `Bash` and
+`PowerShell` denies an `sdlc.py` step a skill grants (its rules less `READ_ONLY`, `guarded()`,
+read from the skills, never a list kept by hand) unless the newest skill the person started grants
+it, asks when the transcript can't be read, and prints nothing otherwise, never `allow`. Its
+`READ_ONLY` is a pinned copy. The factory never meets it: `factory.py` runs `sdlc.py` as a
+subprocess, which no hook sees, and no factory skill or agent runs `sdlc.py` by hand
+(`tests/test_guard.py`). Its docstring; REFERENCE.md, *After an update* (The user-only guard).
 
 **Ship.** Context docs are checked at ship, not close: `sdlc.py context` lists them, and ship
 shows an edit with its findings and commits it with the change; close has no `Edit`. Ship reads a

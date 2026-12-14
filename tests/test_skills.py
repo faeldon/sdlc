@@ -1393,6 +1393,7 @@ def _manifest(root: Path) -> dict:
 
 
 UPDATE_HOOK = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py update --hook'
+GUARD_HOOK = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/guard.py'
 
 
 def test_sdlc_loads_nothing_from_plugins() -> None:
@@ -1405,9 +1406,12 @@ def test_sdlc_loads_nothing_from_plugins() -> None:
         f"{name}.md" for name in ("reviewer", "insight", *SHIP_AGENTS)
     }
     assert not (ROOT / "commands").exists()
-    # One hook, the update check's (206): advisory, at a session's start, running sdlc's script.
+    # Two hooks (377): the update check's (206), advisory at a session's start, and the
+    # user-only guard's, before every shell call; each runs a script of sdlc's own.
     assert {p.name for p in (ROOT / "hooks").iterdir()} == {"hooks.json"}
     hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    update = hooks["hooks"]["SessionStart"][0]["hooks"][0]
+    guard = hooks["hooks"]["PreToolUse"][0]["hooks"][0]
     assert hooks == {
         "description": hooks.get("description"),
         "hooks": {
@@ -1415,18 +1419,23 @@ def test_sdlc_loads_nothing_from_plugins() -> None:
                 {
                     "matcher": "startup",
                     "hooks": [
-                        {
-                            "type": "command",
-                            "command": UPDATE_HOOK,
-                            "timeout": hooks["hooks"]["SessionStart"][0]["hooks"][0]["timeout"],
-                        }
+                        {"type": "command", "command": UPDATE_HOOK, "timeout": update["timeout"]}
                     ],
                 }
-            ]
+            ],
+            "PreToolUse": [
+                {
+                    "matcher": "Bash|PowerShell",
+                    "hooks": [
+                        {"type": "command", "command": GUARD_HOOK, "timeout": guard["timeout"]}
+                    ],
+                }
+            ],
         },
     }
     assert isinstance(hooks["description"], str) and hooks["description"]
-    assert 0 < hooks["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] <= 30
+    assert 0 < update["timeout"] <= 30
+    assert 0 < guard["timeout"] <= 10
 
 
 def test_the_factory_depends_on_sdlc_and_shares_its_version() -> None:

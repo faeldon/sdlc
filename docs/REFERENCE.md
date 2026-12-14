@@ -531,7 +531,8 @@ changed under them, and drafts the changes you haven't made yourself, behind its
    `git add <uncommitted> && git commit -m "Refresh the sdlc setup for <plugin version>"`, from
    `readiness`'s `uncommitted` (the paths setup owns with uncommitted changes).
 
-**How a release is noticed.** The plugin ships one hook, `hooks/hooks.json`: at a session's
+**How a release is noticed.** The plugin ships two hooks, in `hooks/hooks.json`; the first, the
+update check, is this one, and the second is the user-only guard, below. At a session's
 `startup` it runs `sdlc.py update --hook`, which prints one line when a newer release is out,
 `sdlc 1.11.0 is out (this session runs 1.10.0): /sdlc:update`, or, when this session is current
 but an install here isn't, `sdlc 1.11.0 is out (sdlc-factory 1.10.0 at project scope):
@@ -549,6 +550,31 @@ is read from a folder, or when the plugin itself is a clone read in place, which
 update and never checked. Other repos' project and local installs are listed in `update`'s
 `elsewhere`, never updated from here. `update` is not in the read-only allowlist: it writes the
 cache and reaches the network.
+
+**The user-only guard.** Every skill is the person's to start (`disable-model-invocation: true`),
+but that flag stops only the Skill tool: a model could read a `SKILL.md` and run its steps itself,
+skipping the skill's later steps and its WAIT. So the plugin's second hook, a `PreToolUse` hook on
+the `Bash` and `PowerShell` tools, runs `scripts/guard.py` before every shell call in a session
+where `sdlc` is enabled:
+
+- **What is guarded:** each `sdlc.py` subcommand some skill's `allowed-tools` grants that isn't
+  read-only (`new`, `sync`, `ship`, `close`, `drop`, `base`, `release` and the rest), read from
+  the skills themselves. The read-only subcommands, and those no skill runs as its step
+  (`upgrade`, `accept`, `gate`, `run-cases`, `hosts`), are left to your rules and the session's
+  mode, as before.
+- **Inside its skill**, it prints nothing: when the newest slash command you typed (or sent as
+  text, ` /sdlc:intent`) is a skill that grants every guarded step in the call, the skill's own
+  rules decide, with no prompt beyond its WAIT. Your plain replies after it keep it the skill's;
+  any other slash command you type ends it.
+- **Outside it**, it denies the call, in every permission mode, `auto` included, naming the skill
+  that owns the step and telling the model to ask you to start it. A host's `allow` rule doesn't
+  override it.
+- **When it can't tell**, because the session's transcript can't be read, it asks you.
+- **`!`, the person's own way to run a step:** a command you type after `!` is never a tool call,
+  so the guard never sees it.
+
+It writes nothing and runs nothing; setup writes nothing for it. It keeps a helpful model to the
+skills, and is no boundary against a command built to dodge it.
 
 **Setup refuses a stale session.** Its Step 0 runs `sdlc.py update --installed`, which compares
 the running copy with the sdlc install that applies here at the most specific scope (`local`,

@@ -1,5 +1,5 @@
 {
-  "description": "Says once, at a session's start, when a newer sdlc release is out than this repo runs, else when this repo's setup has something to draft. Advisory: it updates nothing, checks the network at most once a day, and prints nothing when it can't tell.",
+  "description": "Two hooks. At a session's start, says once when a newer sdlc release is out than this repo runs, else when this repo's setup has something to draft: advisory, it updates nothing, checks the network at most once a day, and prints nothing when it can't tell. Before every shell call, the user-only guard refuses a step of an sdlc skill unless the person started that skill, and asks when it can't tell; it prints nothing on any other call.",
   "hooks": {
     "SessionStart": [
       {
@@ -9,6 +9,18 @@
             "type": "command",
             "command": "uv run --quiet --script \"${CLAUDE_PLUGIN_ROOT}\"/scripts/sdlc.py update --hook",
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --quiet --script \"${CLAUDE_PLUGIN_ROOT}\"/scripts/guard.py",
+            "timeout": 10
           }
         ]
       }
