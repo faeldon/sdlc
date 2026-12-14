@@ -495,13 +495,6 @@ Left undone by 371-undone-notes-as-nits, carried forward when it landed: `open-s
 See .sdlc/work/371-undone-notes-as-nits/notes.md in its commit.
 Raised 2026-12-14.
 
-## [2026-12-14-24] [idea] Narrow D6's Bash-rule fallback so per-command holds reach hosts that have allow rules
-
-After 374, per-command holds are the default, but `command_slots()` still falls back to the whole-session hold whenever any settings file the session reads has a Bash permission rule (363's D6). This repo's `.claude/settings.json` has some, and so does any host `/sdlc:setup` gave the plugin's read-only allow rules, so the default rarely applies. D6 rests on a finding that the shell prefix makes Claude Code match Bash rules against the wrapper rather than the agent's own command; the code's comment beside `COMMAND_SLOTS_TRIAL` says the opposite, that rules still match the model's command since the prefix is applied as the command runs. Check which is true in a live session, then fall back only for rules the wrapper could change the answer to (a `deny` or `ask`, or an `allow` a held command would no longer match), keeping the whole-session hold where that can't be told.
-After: 2026-12-14-7
-Theme: machine
-Raised 2026-12-14.
-
 ## [2026-12-14-25] [idea] Mid-run findings and directions as a native part of the factory
 
 A person can already steer a running build: a `(person, direction)` line in the change's ledger, which `verdicts` sends to the builder as its own `direct` step. Only that last step is formal. Nothing surfaces a builder's finding mid-run: a builder that finds the work's scope is wrong files it as a default, which the person sees only in the approver's decision after every round, unless the supervisor happens to read the build report. A direction that adds scope has no requirement to land in, so reviewers can't check it and the spec stops describing what was built. The mechanism is documented only in the build skill, not in the factory README or REFERENCE.md. Under autopilot, no person is there, and a scope finding goes through on its default. Add a finding kind beside default and blocking, which surfaces to the person at once without stopping the run; a spec amendment step, the counterpart of `move`, that makes an accepted direction a numbered requirement by one fixed edit of `spec.md`, recorded in the ledger; an autopilot rule that holds a change with a finding; and the docs for all of it.
@@ -518,3 +511,49 @@ Paths: .sdlc/round-corpus.py, .sdlc/round-corpus.json
 Cost: S
 Value: low
 Raised by: 373-round-gate-narrows
+
+## [2026-12-14-27] [idea] Catch Bash rule matcher drift when `claude` updates
+
+Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matcher drift on a later `claude`: since D1, `deny` and `ask` rules always fall back, so drift can no longer unbind one; a later release that matched the wrapper could still make a host's narrow `allow` rule stop matching under `auto`, sending a call to the classifier. A follow-up could rerun the capture's recipe as a person's step on each `claude` update. Not in this change's scope.
+See .sdlc/work/376-bash-rules-keep-holds/notes.md in its commit.
+Raised 2026-12-14.
+
+## [2026-12-14-28] [nit] "a `claude` older than 2.1.346, with a Bash `allow` rule falling back too below that version, which no finding covers" says nothing new, because any `claude` below `COMMAND_SLOTS_FROM` (the same 2.1.346) already falls back whatever its rules.
+
+Raised by the code review of 376-bash-rules-keep-holds, round 1: docs/REFERENCE.md:314: "a `claude` older than 2.1.346, with a Bash `allow` rule falling back too below that version, which no finding covers" says nothing new, because any `claude` below `COMMAND_SLOTS_FROM` (the same 2.1.346) already falls back whatever its rules. The same clause is in `plugins/factory/README.md` (around line 390) and in `command_slots()`'s docstring ("and before it, any Bash rule does"). Cut it to "a `claude` older than 2.1.346" in all three; `RULES_MATCH_FROM` only starts to matter if the two constants diverge.
+
+Theme: docs
+Paths: docs/REFERENCE.md
+Cost: S
+Value: med
+Raised by: 376-bash-rules-keep-holds (correctness)
+
+## [2026-12-14-29] [nit] no synthetic capture has `plain` running under `default` (the `echo` case the builder hit) or `plain` not running under `bypassPermissions`, so dropping either `plain` condition from `rules_finding()` fails no test; add one capture for each that expects None
+
+Raised by the test review of 376-bash-rules-keep-holds, round 1: tests/test_machine.py:1786: no synthetic capture has `plain` running under `default` (the `echo` case the builder hit) or `plain` not running under `bypassPermissions`, so dropping either `plain` condition from `rules_finding()` fails no test; add one capture for each that expects None
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 376-bash-rules-keep-holds (correctness)
+
+## [2026-12-14-30] [nit] every test that expects holds to stay on with a Bash rule runs at exactly `RULES_MATCH_FROM`, so `version == RULES_MATCH_FROM` in place of `>=` would pass the suite, though R5 and R6 say "at or above"; add one case with a newer `claude` and an `allow` rule
+
+Raised by the test review of 376-bash-rules-keep-holds, round 1: tests/test_machine.py:2136: every test that expects holds to stay on with a Bash rule runs at exactly `RULES_MATCH_FROM`, so `version == RULES_MATCH_FROM` in place of `>=` would pass the suite, though R5 and R6 say "at or above"; add one case with a newer `claude` and an `allow` rule
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 376-bash-rules-keep-holds (correctness)
+
+## [2026-12-14-31] [nit] "nothing is newly allowed or refused" rests on the 2.1.346 capture, but newer versions also hold per command.
+
+Raised by the docs review of 376-bash-rules-keep-holds, round 1: plugins/factory/README.md:372: "nothing is newly allowed or refused" rests on the 2.1.346 capture, but newer versions also hold per command. Say that they are taken to match the same way until the capture is rerun with the recipe in the fixture's `how`. The `factory.py` comment only calls the version a lower bound, and `notes.md` already records the drift risk for `allow` rules under `auto`.
+
+Theme: docs
+Paths: plugins/factory/README.md
+Cost: S
+Value: med
+Raised by: 376-bash-rules-keep-holds (context)
