@@ -1795,7 +1795,7 @@ each factory run left in its change's own commit (the gate records `build/round-
 `build/land-<n>.gate.md`, `runs/step.md`, `runs/land-step.md`, `runs/land-train.md`,
 `runs/land-times.jsonl`, `runs/ejections.jsonl`, `runs/machine-waits.jsonl`,
 `runs/machine-use.jsonl`, `build/land-accept.md` and `conflicts.md`) and from its `Sdlc-Landed`. `factory` and `by_hand` are as in `autonomy`; a change built by hand is in
-no other figure. Every figure carries `n`, and a rate, share, median or percentile is null when
+no other figure but `classes` and `unknown`, which count every change. Every figure carries `n`, and a rate, share, median or percentile is null when
 `n` is 0. `gates.window` and `gates.previous` (the window before this one; null with no
 retrospective before it) give the `round` and `land` gates' attempts, each its `seconds` and
 `wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
@@ -1803,7 +1803,19 @@ and nearest-rank `p85`, and `round_check` the same over the round attempts that 
 `commands.round_check` (their `Scope: round` line); an attempt from before `Waited:` counts in
 `seconds` alone, and the hand gate's `build/gate.md` is in neither. `machine` is those changes'
 waits for the machine, by step and by cause, from `runs/machine-waits.jsonl`, and `use` what
-each kind of step used against the share it was given, from `runs/machine-use.jsonl` (*Metrics*). `round_check`, over the landed
+each kind of step used against the share it was given, from `runs/machine-use.jsonl` (*Metrics*),
+each step's `cpu_per_run` its CPU seconds over its runs. Each change's machine is its `Close`
+commit's `Sdlc-Machine` class: `classes` lists the window's, each with its `cores`, `mem_gb`,
+`arch` and `changes`, and `unknown` counts the changes with none (closed before the line, or read
+only in part), never folded into a class. Each gate kind gains `core_seconds`, its attempts'
+seconds times their change's cores, over the attempts whose cores are known, and the gates, the
+waits and the use gain `by_class`, the same figure per class and `unknown`, only when their rows
+span two or more. `gates.mix` holds a note per gate kind whose median moved 20% or more since the
+last window while either spans two or more groups: the move, each class's own move, and `mix`:
+true when no class moved as far the same way (a trend the machine mix made rather than the
+process), null when no class ran in both windows (whether the mix made it can't be told), else
+false. Every note carries each window's `shares`, which the report prints unless `mix` is false.
+`round_check`, over the landed
 changes whose round gate ran a round check (`changes`, `n`): those a landing's gate then ejected
 (`missed`), their gate ejections (`ejections`) and `rate`. It is an upper bound on the round
 check's misses: a train's prefix can fail on two changes meeting as well as on a test it skipped.
@@ -2232,7 +2244,7 @@ was given and `slots` it held (each over its wall time), `ratio` (cores over sha
 `peak_mb`, and the changes it ran in, of `n`, so a host can see which kinds use more or less than
 they hold.
 
-What the change ran on goes on the line after it, on every `Close` and `Drop` commit:
+What the change ran on goes on the line after `Sdlc-Lead`, on every `Close` and `Drop` commit:
 `Sdlc-Runtime: claude=<v>[,<v>…] models=<m>[,<m>…] plugin=<v>`. `claude` is each Claude Code
 version the change's transcript entries carry (the main session's, each factory agent's session's
 and each sub-agent's), and `models` each model they ran (never the harness's `<synthetic>`), with
@@ -2269,6 +2281,20 @@ distinct requirements the builder reports marked `UNTESTABLE`; `escalations` the
 and those whose archived decision cited one. A field that can't be known is left out, never 0.
 Numbers, model words and `R<n>` ids only. When building it fails, the line is left out and
 `Sdlc-Coverage` gains ` spec=failed`; the close still lands.
+
+The machine the change ran on goes on a line of its own, on every `Close` commit of a change that
+isn't dropped, built by the factory or by hand, last of the lines measuring writes: `Sdlc-Machine:
+cores=<n> mem_gb=<n> arch=<word> class=<8 hex>`. `cores` is the machine's logical cores, `mem_gb`
+its whole GiB of physical memory and `arch` one word (`arm64`, `x86_64`); `class` is the first 8
+hex digits of the SHA-256 of the cores, the memory rounded to the nearest power of two and the
+arch, so two readings of one machine agree and the class says no more than the line does. It
+never names a host, user, path or CPU model. A fact that couldn't be read is left out, never 0,
+and the class is written only when all three were read. It is the machine close runs on, which
+stands for the change's: every timed record close reads counts only while this clone's ledger
+vouches for it, so a clone moved between machines mid-change, or on a disk two machines share, is
+the limit of it. A partial reading adds ` machine=partial` to `Sdlc-Coverage`, none read
+` machine=none` and no line, and a failure ` machine=failed` and no line. A `Close` commit without
+it is machine unknown, never a class, and never guessed.
 
 Where a change started is recorded as `Sdlc-Base: <sha>`: the base branch's tip just before close
 merged it, which close keeps in `refs/sdlc/base/<branch>` between its runs and removes with the

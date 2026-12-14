@@ -7,6 +7,7 @@ entry per line, `gitBranch` and `timestamp` on each); nothing reads this machine
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import re
@@ -2716,3 +2717,60 @@ def test_docs_name_the_use_record() -> None:
     readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
     assert "runs/machine-use.jsonl" in reference and "Sdlc-Use" in reference
     assert "runs/machine-use.jsonl" in readme
+
+
+def test_a_machine_class_reads_back_as_written() -> None:
+    """372 R4: `Sdlc-Machine` reads back as `machine`, its numbers as ints and its class as the
+    text it was written as, so an all-digit class keeps its leading zero."""
+    back = metrics.parse_trailers(
+        "Close 001-reopen-drafts\n\nSdlc-Machine: cores=8 mem_gb=16 arch=arm64 class=01234567"
+    )
+    assert back["machine"] == {"cores": 8, "mem_gb": 16, "arch": "arm64", "class": "01234567"}
+
+
+def test_the_machine_line_names_only_what_was_read() -> None:
+    """372 R1: the line names the facts read, in order, never a missing one as 0, and a class only
+    when all three are known; with none known there is no line."""
+    full = metrics.machine_trailer({"cores": 8, "mem_gb": 16, "arch": "arm64"})
+    cls = metrics.machine_class(8, 16, "arm64")
+    assert full == f"Sdlc-Machine: cores=8 mem_gb=16 arch=arm64 class={cls}"
+    partial = metrics.machine_trailer({"cores": 8, "mem_gb": None, "arch": "arm64"})
+    assert partial == "Sdlc-Machine: cores=8 arch=arm64"
+    assert "=0" not in partial and "class=" not in partial
+    assert metrics.machine_trailer({"cores": None, "mem_gb": 16, "arch": None}) == (
+        "Sdlc-Machine: mem_gb=16"
+    )
+    assert metrics.machine_trailer({"cores": None, "mem_gb": None, "arch": None}) is None
+    assert metrics.machine_trailer({}) is None
+
+
+def test_a_machine_class_is_stable_and_ignores_small_memory_differences() -> None:
+    """372 R2: the class is the first 8 hex digits of a hash of the cores, the memory rounded to
+    the nearest power of two and the arch: 15 and 16 GB share one, 16 and 32 don't, and the same
+    facts always give the same class."""
+    one = metrics.machine_class(8, 16, "arm64")
+    assert re.fullmatch(r"[0-9a-f]{8}", one)
+    hashed = hashlib.sha256(b"cores=8 mem=16 arch=arm64").hexdigest()[:8]
+    assert metrics.machine_class(8, 15, "arm64") == hashed
+    assert metrics.machine_class(8, 16, "arm64") == one
+    assert metrics.machine_class(8, 15, "arm64") == one
+    assert metrics.machine_class(8, 32, "arm64") != one
+    assert metrics.machine_class(16, 16, "arm64") != one
+    assert metrics.machine_class(8, 16, "x86_64") != one
+
+
+def test_the_machine_line_matches_its_fixed_shape() -> None:
+    """372 R3: the line holds numbers, one arch word and a hex hash, nothing else: an arch holding
+    a path and a space loses both, and the common spellings are made one."""
+    shape = re.compile(
+        r"^Sdlc-Machine: cores=\d+ mem_gb=\d+ arch=[A-Za-z0-9_.:,-]{1,16} class=[0-9a-f]{8}$"
+    )
+    line = metrics.machine_trailer({"cores": 4, "mem_gb": 8, "arch": "/srv/rig 7/x86 box"})
+    assert shape.match(line), line
+    arch = line.split("arch=")[1].split()[0]
+    assert "/" not in arch and len(arch) <= 16, arch
+    assert line.count(" ") == 4, line
+    assert metrics.arch_word("AMD64") == "x86_64"
+    assert metrics.arch_word("aarch64") == "arm64"
+    assert metrics.arch_word("ARM64") == "arm64"
+    assert metrics.arch_word("") is None and metrics.arch_word(None) is None

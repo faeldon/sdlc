@@ -1367,22 +1367,155 @@ def _spread(values: list[float]) -> dict:
     }
 
 
-def _gate_spreads(read: list[dict]) -> dict:
-    """The round and landing gates' attempts over `read` (each a factory change's counts), as
-    their seconds and slot waits, and `round_check`, the round attempts that ran a round check
-    (321), apart; an attempt without a `Waited:` line counts in `seconds` alone."""
+# A change whose `Close` commit names no machine class (closed before `Sdlc-Machine`, or read only
+# in part) is in this group alone, never guessed into a class (372 R9).
+UNKNOWN_MACHINE = "unknown"
+
+# A gate kind's pooled median moving by this share between two windows is a trend worth telling
+# apart from a change in which machines did the work (372 R12).
+MIX_MOVE = 0.2
+
+
+def _machine_of(rec: dict | None) -> dict:
+    """A record's `Sdlc-Machine` fields, or `{}` with none."""
+    machine = ((rec or {}).get("metrics") or {}).get("machine")
+    return machine if isinstance(machine, dict) else {}
+
+
+def _class_of(rec: dict | None) -> str:
+    """A record's machine class as written, or `UNKNOWN_MACHINE` with no `class=`."""
+    cls = _machine_of(rec).get("class")
+    return cls if isinstance(cls, str) and cls else UNKNOWN_MACHINE
+
+
+def _cores_of(rec: dict | None) -> int | None:
+    """A record's machine's cores, or None when its line named none."""
+    cores = _machine_of(rec).get("cores")
+    return cores if type(cores) is int and cores > 0 else None
+
+
+def _classes(changes: list[dict]) -> dict:
+    """The window's machine classes (372 R9): each class's facts, from its first change, and the
+    changes closed on it. A change with no class counts in none."""
+    out: dict = {}
+    for rec in changes:
+        cls = _class_of(rec)
+        if cls == UNKNOWN_MACHINE:
+            continue
+        if cls not in out:
+            m = _machine_of(rec)
+            out[cls] = {k: m.get(k) for k in ("cores", "mem_gb", "arch")} | {"changes": 0}
+        out[cls]["changes"] += 1
+    return out
+
+
+def _grouped(items: list[tuple[str, object]]) -> dict[str, list]:
+    """`(group, item)` pairs as each group's items, in the order each group first appears, the
+    unknown machine last."""
+    groups: dict[str, list] = {}
+    for group, item in items:
+        groups.setdefault(group, []).append(item)
+    return {g: groups[g] for g in sorted(groups, key=lambda g: g == UNKNOWN_MACHINE)}
+
+
+def _by_class(items: list[tuple[str, object]], figure) -> dict | None:
+    """`figure` over each group's items (372 R10), or None when the items span one group or
+    none: a window on one machine keeps its figure as it was."""
+    groups = _grouped(items)
+    return {g: figure(mine) for g, mine in groups.items()} if len(groups) >= 2 else None
+
+
+def _kind_attempts(read: list[dict], recs: list[dict] | None, kind: str) -> list[tuple]:
+    """Each `kind` gate attempt over `read`, as `(group, (attempt, cores))` by its change's
+    record in `recs` (each unknown without one)."""
 
     def kind_of(g: dict) -> list[str]:
         return [g["kind"]] + (["round_check"] if g["kind"] == "round" == g["scope"] else [])
 
+    recs = recs if recs is not None else [None] * len(read)
+    return [(_class_of(rec), (g, _cores_of(rec))) for c, rec in zip(read, recs, strict=True)
+            for g in c["gates"] if kind in kind_of(g)]  # fmt: skip
+
+
+def _gate_figure(attempts: list[tuple]) -> dict:
+    tried = [g for g, _ in attempts]
+    return {
+        "seconds": _spread([g["seconds"] for g in tried if g["seconds"] is not None]),
+        "wait": _spread([g["waited"] for g in tried if g["waited"] is not None]),
+    }
+
+
+def _gate_spreads(read: list[dict], recs: list[dict] | None = None) -> dict:
+    """The round and landing gates' attempts over `read` (each a factory change's counts), as
+    their seconds and slot waits, and `round_check`, the round attempts that ran a round check
+    (321), apart; an attempt without a `Waited:` line counts in `seconds` alone. With `recs`,
+    each change's record, `core_seconds` is each attempt's seconds times its change's cores,
+    over the attempts whose cores are known (372 R11), and `by_class` the same figures per
+    machine class when the attempts span two or more (R10)."""
     out = {}
     for kind in ("round", "land", "round_check"):
-        tried = [g for c in read for g in c["gates"] if kind in kind_of(g)]
-        out[kind] = {
-            "seconds": _spread([g["seconds"] for g in tried if g["seconds"] is not None]),
-            "wait": _spread([g["waited"] for g in tried if g["waited"] is not None]),
-        }
+        attempts = _kind_attempts(read, recs, kind)
+        core = [g["seconds"] * cores for _, (g, cores) in attempts
+                if g["seconds"] is not None and cores]  # fmt: skip
+        out[kind] = {**_gate_figure([a for _, a in attempts]), "core_seconds": _spread(core)}
+        split = _by_class(attempts, _gate_figure)
+        if split:
+            out[kind]["by_class"] = split
     return out
+
+
+def _gate_seconds(read: list[dict], recs: list[dict]) -> dict:
+    """Each gate kind's attempt seconds by machine group, for `_mix_notes()`."""
+    return {
+        kind: {g: [a["seconds"] for a, _ in mine if a["seconds"] is not None]
+               for g, mine in _grouped(_kind_attempts(read, recs, kind)).items()}
+        for kind in ("round", "land", "round_check")
+    }  # fmt: skip
+
+
+def _move(now: list[float], last: list[float]) -> float | None:
+    """How far `now`'s median moved from `last`'s, as a share of `last`'s, or None with either
+    empty or nothing to divide by."""
+    if not now or not last or not statistics.median(last):
+        return None
+    before = statistics.median(last)
+    return (statistics.median(now) - before) / before
+
+
+def _mix_notes(window: dict, previous: dict | None) -> list[dict]:
+    """A note per gate kind whose pooled median moved by `MIX_MOVE` or more between the last
+    window and this one, when either spans two or more machine groups (372 R12), from
+    `_gate_seconds()` of each: the pooled move, each class's own move where it ran in both,
+    `mix` true when no class moved that far the same way, and each group's share of the
+    attempts in each window. With no class's move in both windows (the first window after the
+    line, its last all unknown), `mix` is None: nothing says whether the mix made it. None with
+    no last window."""
+    if previous is None:
+        return []
+    notes = []
+    for kind, now in window.items():
+        last = previous.get(kind, {})
+        if len(now) < 2 and len(last) < 2:
+            continue
+        pooled = _move([s for v in now.values() for s in v], [s for v in last.values() for s in v])
+        if pooled is None or abs(pooled) < MIX_MOVE:
+            continue
+        moves = {g: _move(now[g], last[g]) for g in now if g in last and g != UNKNOWN_MACHINE}
+        followed = any(m is not None and abs(m) >= MIX_MOVE and (m > 0) == (pooled > 0)
+                       for m in moves.values())  # fmt: skip
+
+        def shares(groups: dict) -> dict:
+            total = sum(len(v) for v in groups.values())
+            return {g: round(len(v) / total, 2) for g, v in groups.items() if v}
+
+        compared = any(m is not None for m in moves.values())
+        notes.append({
+            "kind": kind, "pooled_move": round(pooled, 2),
+            "classes": {g: None if m is None else round(m, 2) for g, m in moves.items()},
+            "mix": (not followed) if compared else None,
+            "shares": {"window": shares(now), "previous": shares(last)},
+        })  # fmt: skip
+    return notes
 
 
 # The steps that wait for the machine (359 R10), a landing's build its own (360 R7), in the order
@@ -1394,20 +1527,31 @@ def _wait_seconds(row: dict) -> float:
     return row["pool"] + row["memory"] + row["unknown"]
 
 
-def _machine_waits(found: list[dict]) -> dict:
+def _machine_waits(found: list[dict], recs: list[dict] | None = None) -> dict:
     """The factory changes' waits for the machine (359 R15), from the rows each committed
     (`pipeline_counts()`' `machine_waits`): `steps`, per step that waited, its waits and the
     spread of their seconds; `seconds`, the seconds by cause (`pool`, `memory`, `unknown`);
     `dominant`, `slots` or `memory`, whichever held the more, or `none` when neither did;
     `changes`, the changes that waited, of `n`, the factory changes; and `per_change`, the
-    seconds over them, null with none."""
-    rows = [r for c in found for r in c["machine_waits"]]
+    seconds over them, null with none. With `recs`, each change's record, a step's waits over
+    two or more machine groups gain `by_class`, the same figures per group (372 R10)."""
+    recs = recs if recs is not None else [None] * len(found)
+    tagged = [(_class_of(rec), r) for c, rec in zip(found, recs, strict=True)
+              for r in c["machine_waits"]]  # fmt: skip
+    rows = [r for _, r in tagged]
     named = {r["step"] for r in rows}
+
+    def figure(mine: list[dict]) -> dict:
+        return {"waits": len(mine), "seconds": _spread([_wait_seconds(r) for r in mine])}
+
     steps = {}
     for step in [*WAIT_STEPS, *sorted(named - set(WAIT_STEPS))]:
-        mine = [_wait_seconds(r) for r in rows if r["step"] == step]
+        mine = [(g, r) for g, r in tagged if r["step"] == step]
         if mine:
-            steps[step] = {"waits": len(mine), "seconds": _spread(mine)}
+            steps[step] = figure([r for _, r in mine])
+            split = _by_class(mine, figure)
+            if split:
+                steps[step]["by_class"] = split
     seconds = {cause: round(sum(r[cause] for r in rows), 1) for cause in ("pool", "memory",
                                                                          "unknown")}  # fmt: skip
     dominant = (
@@ -1429,30 +1573,49 @@ def _ratio(part: float, whole: float) -> float | None:
 
 def _use_figures(sums: dict) -> dict:
     """One step's `use_by_step()` sums as rates over its wall time (360 R13): `cores` used,
-    `share` given, `slots` held, `ratio` (cores over share) and the largest `peak_mb`."""
+    `share` given, `slots` held, `ratio` (cores over share) and the largest `peak_mb`; and
+    `cpu_per_run`, its CPU seconds over its runs, which no machine's size changes (372 R11)."""
     cores, share = _ratio(sums["cpu"], sums["wall"]), _ratio(sums["share_s"], sums["wall"])
     return {
         "runs": sums["runs"], "cores": cores, "share": share,
+        "cpu_per_run": _ratio(sums["cpu"], sums["runs"]),
         "slots": _ratio(sums["slots_s"], sums["wall"]),
         "ratio": _ratio(cores, share) if cores is not None and share is not None else None,
         "peak_mb": sums["peak_kb"] // 1024 if sums["peak_kb"] is not None else None,
     }  # fmt: skip
 
 
-def _machine_use(found: list[dict]) -> dict:
+def _machine_use(found: list[dict], recs: list[dict] | None = None) -> dict:
     """What the factory changes' heavy steps used of the machine (360 R13), from the rows each
     committed (`pipeline_counts()`' `machine_use`), summed by `factory_records.use_by_step()`:
     `steps`, per step that ran, `_use_figures()` with `changes`, the changes it ran in, of `n`,
     the factory changes; and `changes`, those with any row. A change with no rows is unmeasured,
-    never a use of 0. Steps are never summed into one another, so there is no total."""
+    never a use of 0. Steps are never summed into one another, so there is no total. With
+    `recs`, each change's record, a step run on two or more machine groups gains `by_class`, the
+    same figures per group (372 R10)."""
     records = sdlc.factory_records
+    recs = recs if recs is not None else [None] * len(found)
     rows = [r for c in found for r in c["machine_use"]]
     sums = records.use_by_step(rows)
+
+    def figure(step: str):
+        def of(changes: list[dict]) -> dict:
+            mine = [r for c in changes for r in c["machine_use"] if r["step"] == step]
+            ran = sum(1 for c in changes if any(r["step"] == step for r in c["machine_use"]))
+            return {**_use_figures(records.use_by_step(mine)[step]), "changes": ran}
+
+        return of
+
     steps = {}
     for step in [*WAIT_STEPS, *sorted(set(sums) - set(WAIT_STEPS))]:
         if step in sums:
             ran = sum(1 for c in found if any(r["step"] == step for r in c["machine_use"]))
             steps[step] = {**_use_figures(sums[step]), "changes": ran, "n": len(found)}
+            mine = [(_class_of(rec), c) for c, rec in zip(found, recs, strict=True)
+                    if any(r["step"] == step for r in c["machine_use"])]  # fmt: skip
+            split = _by_class(mine, figure(step))
+            if split:
+                steps[step]["by_class"] = split
     return {"steps": steps, "changes": sum(1 for c in found if c["machine_use"]), "n": len(found)}
 
 
@@ -1466,16 +1629,23 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
     (321), over the landed changes whose round gate ran a round check, those a landing's gate
     then ejected: an upper bound on the round check's misses, since a train's prefix can fail on
     two changes meeting as well as on a test it skipped. A change built by hand counts only in
-    `by_hand`; every figure carries its `n` and is null, never 0, with nothing to divide by.
-    Mends are `autonomy.spurious_stops`', never counted twice. `changes`, each change's own
-    figures, is printed only with `--metrics`. Read-only."""
+    `by_hand`, and in `classes` and `unknown`, which count every change; every figure carries
+    its `n` and is null, never 0, with nothing to divide by. Mends are
+    `autonomy.spurious_stops`', never counted twice. `changes`, each change's own figures, is
+    printed only with `--metrics`. Each change's machine is its `Close` commit's
+    `Sdlc-Machine` class (372): `classes` lists them, `unknown` counts the changes with none, the
+    duration figures split by class only when mixed, and `gates.mix` notes a trend the machine
+    mix may have made (`_mix_notes()`). Read-only."""
     counts = sdlc.factory_records.pipeline_counts
     window = [{"rec": rec, "counts": counts(*_records_at(home, rec))} for rec in changes]
     found = [c["counts"] for c in window if c["counts"] is not None]
-    before = None
+    recs = [c["rec"] for c in window if c["counts"] is not None]
+    before, before_seconds = None, None
     if previous is not None:
-        read = (counts(*_records_at(home, rec)) for rec in previous)
-        before = _gate_spreads([c for c in read if c is not None])
+        read = [(counts(*_records_at(home, rec)), rec) for rec in previous]
+        last = [(c, rec) for c, rec in read if c is not None]
+        before = _gate_spreads([c for c, _ in last], [rec for _, rec in last])
+        before_seconds = _gate_seconds([c for c, _ in last], [rec for _, rec in last])
 
     builds = [red for c in found for red in c["builds"]]
 
@@ -1505,14 +1675,20 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
 
     scoped = [c for c in lands if c["scoped"]]
     missed = [c for c in scoped if c["gate_ejections"]]
-    machine = _machine_waits(found)
+    machine = _machine_waits(found, recs)
     landings = [c for c in window if by_landing(c)]
     said = [c["rec"]["landed"]["unreviewed"] for c in landings if recorded(c)]
     paths = [v for v in said if isinstance(v, int) and v > 0]
     return {
         "factory": len(found),
         "by_hand": len(changes) - len(found),
-        "gates": {"window": _gate_spreads(found), "previous": before},
+        "classes": _classes(changes),
+        "unknown": sum(1 for rec in changes if _class_of(rec) == UNKNOWN_MACHINE),
+        "gates": {
+            "window": _gate_spreads(found, recs),
+            "previous": before,
+            "mix": _mix_notes(_gate_seconds(found, recs), before_seconds),
+        },
         "round_check": {
             "changes": len(scoped),
             "missed": len(missed),
@@ -1521,7 +1697,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
             "n": len(scoped),
         },
         "machine": machine,
-        "use": _machine_use(found),
+        "use": _machine_use(found, recs),
         "red_gate": {
             "builds": len(builds),
             "red": sum(builds),
@@ -2528,19 +2704,28 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
         return ""
     if not pipeline["factory"]:
         return _no_factory_text(window).strip()
-    lines = []
+    lines = _classes_text(pipeline)
+    named = (("round", "round"), ("land", "landing"), ("round_check", "round check"))
     for side, gates in (("this window", pipeline["gates"]["window"]),
                         ("the last", pipeline["gates"]["previous"])):  # fmt: skip
         if gates is None:
             lines.append(f"- Gates, {side}: no earlier window to compare.")
             continue
-        named = (("round", "round"), ("land", "landing"), ("round_check", "round check"))
         for kind, said in named:
             g = gates[kind]
+            core = g.get("core_seconds")
+            per_core = f"; core-seconds {_spread_text(core, '')}" if core and core["n"] else ""
             lines.append(
-                f"- {said.capitalize()} gates, {side}: {_spread_text(g['seconds'])}; slot wait "
-                f"{_spread_text(g['wait'])}."
+                f"- {said.capitalize()} gates, {side}: {_spread_text(g['seconds'])}{per_core}; "
+                f"slot wait {_spread_text(g['wait'])}."
             )
+            for group, f in (g.get("by_class") or {}).items():
+                lines.append(
+                    f"  - {_group_name(group)}: {_spread_text(f['seconds'])}; slot wait "
+                    f"{_spread_text(f['wait'])}."
+                )
+    lines += [_mix_text(note, dict(named)[note["kind"]])
+              for note in pipeline["gates"].get("mix") or []]  # fmt: skip
     land = pipeline["landing"]
     e, n = land["ejections"], land["n"]
     causes = ", ".join(f"{c} {e.get(c, 0)}" for c in EJECT_CAUSES)
@@ -2565,6 +2750,59 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
     return "Pipeline:\n\n" + "\n".join(lines)
 
 
+def _group_name(group: str) -> str:
+    return "machine unknown" if group == UNKNOWN_MACHINE else f"class {group}"
+
+
+def _classes_text(pipeline: dict) -> list[str]:
+    """The `Machines:` line (372 R13): each class with its facts and changes, then the changes
+    on no known class; none for a report from before classes were counted."""
+    if "classes" not in pipeline:
+        return []
+
+    def changes(k: int) -> str:
+        return f"{k} change" + ("" if k == 1 else "s")
+
+    said = [
+        f"{_group_name(cls)} ({_num(c['cores'])} cores, {_num(c['mem_gb'])} GB, {c['arch']}), "
+        f"{changes(c['changes'])}"
+        for cls, c in pipeline["classes"].items()
+    ]
+    if pipeline.get("unknown"):
+        said.append(f"machine unknown, {changes(pipeline['unknown'])}")
+    return [f"- Machines: {'; '.join(said)}."] if said else []
+
+
+def _mix_text(note: dict, said: str) -> str:
+    """One mix note (372 R12) as a line: the pooled move, then each class's own move, that the
+    mix made it, or, with no class in both windows, that it can't be told, the last two with
+    each window's shares."""
+
+    def pct(move: float | None, flat: bool = False) -> str:
+        if move is None:
+            return "unknown"
+        if flat and not round(move * 100):
+            return "flat"
+        return f"{round(abs(move) * 100)}% {'slower' if move > 0 else 'faster'}"
+
+    head = f"- {said.capitalize()} gates: {pct(note['pooled_move'])} than the last window"
+    classes = ", ".join(f"{_group_name(g)} {pct(m, flat=True)}" for g, m in note["classes"].items())
+    if note["mix"] is False:
+        return f"{head}: {classes}."
+
+    def shares(side: str) -> str:
+        return ", ".join(f"{_group_name(g)} {round(s * 100)}%"
+                         for g, s in note["shares"][side].items())  # fmt: skip
+
+    both = f"attempts this window {shares('window')}, the last {shares('previous')}."
+    if note["mix"] is None:
+        return (
+            f"{head}; no class ran in both windows, so whether the machine mix made it can't be "
+            f"told; {both}"
+        )
+    return f"{head}, from the machine mix: no class moved as much ({classes}); {both}"
+
+
 def _machine_text(machine: dict | None) -> list[str]:
     """The pipeline's lines on the waits for the machine (359 R15): how many, over how many
     changes, the seconds by cause and which dominates, then each step's waits."""
@@ -2581,6 +2819,10 @@ def _machine_text(machine: dict | None) -> list[str]:
     ]
     for step, figures in machine["steps"].items():
         lines.append(f"  - {step}: {figures['waits']} waits, {_spread_text(figures['seconds'])}.")
+        for group, f in (figures.get("by_class") or {}).items():
+            lines.append(
+                f"    - {_group_name(group)}: {f['waits']} waits, {_spread_text(f['seconds'])}."
+            )
     return lines
 
 
@@ -2594,9 +2836,20 @@ def _use_text(use: dict | None) -> list[str]:
         peak = f"; peak {f['peak_mb']} MB" if f["peak_mb"] is not None else ""
         lines.append(
             f"  - {step}: {f['runs']} runs, {_num(f['cores'])} cores used of {_num(f['share'])} "
-            f"given (ratio {_num(f['ratio'])}), {_num(f['slots'])} slots held{peak}."
+            f"given (ratio {_num(f['ratio'])}), {_num(f['slots'])} slots held{peak}"
+            f"{_per_run(f)}."
         )
+        for group, g in (f.get("by_class") or {}).items():
+            lines.append(
+                f"    - {_group_name(group)}: {g['runs']} runs, {_num(g['cores'])} cores used of "
+                f"{_num(g['share'])} given{_per_run(g)}."
+            )
     return lines
+
+
+def _per_run(f: dict) -> str:
+    """A use figure's CPU seconds per run (372 R11), or nothing for one from before it."""
+    return f"; {_num(f['cpu_per_run'])} CPU s per run" if f.get("cpu_per_run") is not None else ""
 
 
 def _pipeline_quality_text(pipeline: dict | None) -> str:

@@ -3639,3 +3639,56 @@ def test_status_names_what_a_held_change_waits_on(tmp_path: Path, capsys, monkey
     out = _status_text(root, capsys, monkeypatch)
     planned = out.split("■ Planned", 1)[1].split("■ Designing", 1)[0]
     assert "→ /sdlc-factory:build 008" in planned and "waits on" not in planned, out
+
+
+@pytest.mark.portable
+def test_machine_facts_never_raises(monkeypatch) -> None:
+    """372 R5: the machine's cores, memory and arch, each None when it can't be read, never an
+    exception and never a subprocess, on either platform's means of reading memory."""
+
+    def boom(*_a, **_k):
+        raise OSError("unreadable")
+
+    started: list[tuple] = []
+
+    def spawned(*a, **_k):
+        started.append(a)
+        raise OSError("no subprocess")
+
+    monkeypatch.setattr(sdlc.closing.subprocess, "run", spawned)
+    monkeypatch.setattr(sdlc.closing.subprocess, "Popen", spawned)
+    facts = sdlc.closing.machine_facts()
+    assert set(facts) == {"cores", "mem_gb", "arch"}
+    if os.name == "nt":
+        # The real reading through `GlobalMemoryStatusEx`, on the Windows job.
+        assert facts["mem_gb"] is not None and facts["mem_gb"] >= 1, facts
+
+    monkeypatch.setattr(sdlc.closing.os, "cpu_count", lambda: 12)
+    pages = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 4194304}
+    monkeypatch.setattr(sdlc.closing.os, "sysconf", pages.__getitem__, raising=False)
+    monkeypatch.setattr(sdlc.closing.sys, "platform", "linux")
+    read = sdlc.closing.machine_facts()
+    assert (read["cores"], read["mem_gb"]) == (12, 16), read
+    assert started == [], started
+
+    monkeypatch.setattr(sdlc.closing.os, "cpu_count", boom)
+    assert sdlc.closing.machine_facts()["cores"] is None
+    monkeypatch.setattr(sdlc.closing.os, "cpu_count", lambda: None)
+    assert sdlc.closing.machine_facts()["cores"] is None
+
+    monkeypatch.setattr(sdlc.closing.os, "sysconf", boom, raising=False)
+    monkeypatch.setattr(sdlc.closing.sys, "platform", "linux")
+    assert sdlc.closing.machine_facts()["mem_gb"] is None
+    monkeypatch.setattr(sdlc.closing.os, "sysconf", lambda _name: None, raising=False)
+    assert sdlc.closing.machine_facts()["mem_gb"] is None
+    if os.name != "nt":
+        # Windows' means, where there is no `windll`: None, never an exception.
+        monkeypatch.setattr(sdlc.closing.sys, "platform", "win32")
+        assert sdlc.closing.machine_facts()["mem_gb"] is None
+
+    monkeypatch.setattr(sdlc.closing.platform, "machine", boom)
+    assert sdlc.closing.machine_facts()["arch"] is None
+    monkeypatch.setattr(sdlc.closing.platform, "machine", lambda: "")
+    assert sdlc.closing.machine_facts()["arch"] is None
+    monkeypatch.setattr(sdlc.closing.platform, "machine", lambda: "AMD64")
+    assert sdlc.closing.machine_facts()["arch"] == "x86_64"

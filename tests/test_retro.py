@@ -6926,6 +6926,7 @@ def test_pipeline_use_per_step(tmp_path: Path) -> None:
         "runs": 3,
         "cores": 3.0,
         "share": 6.0,
+        "cpu_per_run": 400.0,
         "slots": 6.0,
         "ratio": 0.5,
         "peak_mb": 4,
@@ -6936,6 +6937,7 @@ def test_pipeline_use_per_step(tmp_path: Path) -> None:
         "runs": 1,
         "cores": 0.2,
         "share": 1.0,
+        "cpu_per_run": 120.0,
         "slots": 1.0,
         "ratio": 0.2,
         "peak_mb": None,
@@ -6986,3 +6988,197 @@ def test_memory_dominates_when_it_held_the_more() -> None:
     assert machine["dominant"] == "memory" and machine["per_change"] == 60.0, machine
     text = "\n".join(sdlc.retro._machine_text(machine))
     assert "slots 10s, memory 50s" in text and "memory dominates" in text, text
+
+
+SMALL, LARGE = "aaaa1111", "bbbb2222"
+
+
+def _on(cls: str | None, cores: int = 8, mem: int = 16, arch: str = "arm64") -> tuple[str, ...]:
+    """The `Close` commit's `Sdlc-Machine` line for a change run on `cls` (a partial reading,
+    with no class, when `cls` is None)."""
+    tail = f" class={cls}" if cls else ""
+    return (f"Sdlc-Machine: cores={cores} mem_gb={mem} arch={arch}{tail}",)
+
+
+def _fresh(path: Path) -> Path:
+    """A repo of its own under `path`, for a test that builds more than one."""
+    path.mkdir(parents=True, exist_ok=True)
+    return _repo(path)
+
+
+def _gated(root: Path, name: str, seconds: tuple[float, ...], machine: tuple = (), **kw) -> None:
+    """A factory change whose round gates each took `seconds`, closed on `machine`."""
+    files = {"decision.md": READY}
+    for i, s in enumerate(seconds, 1):
+        files[f"build/round-{i}.gate.md"] = _gate_file(("PASS", s, 1.0))
+    files.update(kw.pop("files", {}))
+    _factory(root, name, files, trailers=machine, **kw)
+
+
+def test_a_change_without_a_machine_class_is_unknown_never_guessed(tmp_path: Path) -> None:
+    """372 R9: the pipeline lists the window's classes, each with its facts and changes, and
+    counts in `unknown` alone a change closed before the line and one whose reading had no class:
+    never a class guessed for it."""
+    root = _repo(tmp_path)
+    _gated(root, "001-before-the-line", (10.0,))
+    _gated(root, "002-reopen-drafts", (10.0,), _on(SMALL))
+    _gated(root, "003-draft-titles", (10.0,), _on(LARGE, cores=16, mem=64))
+    _gated(root, "004-partial", (10.0,), ("Sdlc-Machine: cores=8",))
+    out = _pipeline(root)
+    assert out["classes"] == {
+        SMALL: {"cores": 8, "mem_gb": 16, "arch": "arm64", "changes": 1},
+        LARGE: {"cores": 16, "mem_gb": 64, "arch": "arm64", "changes": 1},
+    }
+    assert out["unknown"] == 2
+
+
+def test_durations_split_by_machine_class_only_when_mixed(tmp_path: Path) -> None:
+    """372 R10: a window on one class keeps each figure as it was, with no `by_class`; a window
+    over two classes and an unknown machine splits the gates, the waits and the use by group,
+    each group's `n` adding up to the pooled one."""
+    rows = _wait_row("gate", "2026-10-01T10:00:00Z", "2026-10-01T10:00:10Z", 10, 0)
+    use = _use_row("gate", "10:00:00", 100, 400, 6, 6)
+    files = {"runs/machine-waits.jsonl": rows, "runs/machine-use.jsonl": use}
+    one = _fresh(tmp_path / "one")
+    _gated(one, "001-reopen-drafts", (10.0, 30.0), _on(SMALL), files=files)
+    _gated(one, "002-draft-titles", (20.0,), _on(SMALL), files=files)
+    out = _pipeline(one)
+    assert out["gates"]["window"]["round"]["seconds"] == {"n": 3, "median": 20.0, "p85": 30.0}
+    assert "by_class" not in out["gates"]["window"]["round"]
+    assert "by_class" not in out["machine"]["steps"]["gate"]
+    assert "by_class" not in out["use"]["steps"]["gate"]
+
+    two = _fresh(tmp_path / "two")
+    _gated(two, "001-reopen-drafts", (10.0, 30.0), _on(SMALL), files=files)
+    _gated(two, "002-draft-titles", (20.0,), _on(LARGE, cores=16), files=files)
+    _gated(two, "003-before-the-line", (40.0,), files=files)
+    out = _pipeline(two)
+    gate = out["gates"]["window"]["round"]
+    assert gate["seconds"] == {"n": 4, "median": 25.0, "p85": 40.0}
+    assert set(gate["by_class"]) == {SMALL, LARGE, "unknown"}
+    assert gate["by_class"][SMALL]["seconds"] == {"n": 2, "median": 20.0, "p85": 30.0}
+    assert sum(g["seconds"]["n"] for g in gate["by_class"].values()) == gate["seconds"]["n"]
+    assert sum(g["wait"]["n"] for g in gate["by_class"].values()) == gate["wait"]["n"]
+    waits = out["machine"]["steps"]["gate"]
+    assert set(waits["by_class"]) == {SMALL, LARGE, "unknown"}
+    assert sum(g["waits"] for g in waits["by_class"].values()) == waits["waits"] == 3
+    step = out["use"]["steps"]["gate"]
+    assert set(step["by_class"]) == {SMALL, LARGE, "unknown"}
+    assert sum(g["runs"] for g in step["by_class"].values()) == step["runs"] == 3
+    assert step["by_class"][LARGE]["changes"] == 1
+
+
+def test_per_core_figures_leave_out_unknown_machines(tmp_path: Path) -> None:
+    """372 R11: a gate's `core_seconds` is each attempt's seconds times its change's cores, over
+    the attempts whose cores are known: 100 s on 8 cores and 50 s on 16 are both 800, and an
+    attempt on an unknown machine counts in `seconds` alone; a use step's `cpu_per_run` is its
+    CPU seconds over its runs."""
+    root = _repo(tmp_path)
+    use = _use_row("gate", "10:00:00", 100, 400, 6, 6)
+    use += _use_row("gate", "10:10:00", 100, 200, 6, 6)
+    _gated(root, "001-reopen-drafts", (100.0,), _on(SMALL, cores=8),
+           files={"runs/machine-use.jsonl": use})  # fmt: skip
+    _gated(root, "002-draft-titles", (50.0,), _on(LARGE, cores=16))
+    _gated(root, "003-before-the-line", (70.0,))
+    gate = _pipeline(root)["gates"]["window"]["round"]
+    assert gate["seconds"]["n"] == 3
+    assert gate["core_seconds"] == {"n": 2, "median": 800.0, "p85": 800.0}
+    assert _pipeline(root)["use"]["steps"]["gate"]["cpu_per_run"] == 300.0
+
+
+def _mixed(path: Path, before: list[tuple], now: list[tuple]) -> dict:
+    """A repo under `path` with a window and the last, each a list of `(class, seconds)` round
+    gates, one change each, the small class on 8 cores and the large on 16, a class of None a
+    reading with no class; returns the pipeline's gates."""
+    root = _fresh(path)
+    for i, (cls, s) in enumerate(before, 1):
+        _gated(root, f"{i:03}-before-{i}", (s,), _on(cls, cores=8 if cls == SMALL else 16),
+               closed="2026-10-01")  # fmt: skip
+    _retrospective(root, "2026-10-05", "# Direction\n")
+    for i, (cls, s) in enumerate(now, len(before) + 1):
+        _gated(root, f"{i:03}-now-{i}", (s,), _on(cls, cores=8 if cls == SMALL else 16),
+               closed="2026-10-06")  # fmt: skip
+    return _pipeline(root)["gates"]
+
+
+def test_a_trend_from_the_machine_mix_is_named(tmp_path: Path) -> None:
+    """372 R12: a pooled move of 20% or more over a mixed window gets a note: each class's own
+    move, and, when no class moved that way by as much, that the move comes from the mix, with
+    each window's shares; under 20%, or with no last window, no note."""
+    # (a) Each class flat, the window shifted toward the small, slower class.
+    gates = _mixed(tmp_path / "a", [(LARGE, 50), (LARGE, 50), (LARGE, 50), (SMALL, 100)],
+                   [(SMALL, 100), (SMALL, 100), (SMALL, 100), (LARGE, 50)])  # fmt: skip
+    [note] = gates["mix"]
+    assert note["kind"] == "round" and note["mix"] is True
+    assert note["pooled_move"] == 1.0
+    assert note["classes"] == {SMALL: 0.0, LARGE: 0.0}
+    assert note["shares"] == {"window": {SMALL: 0.75, LARGE: 0.25},
+                              "previous": {LARGE: 0.75, SMALL: 0.25}}  # fmt: skip
+    # (b) The small class 60% slower, the large flat, the same mix.
+    gates = _mixed(tmp_path / "b", [(SMALL, 100), (SMALL, 100), (LARGE, 50)],
+                   [(SMALL, 160), (SMALL, 160), (LARGE, 50)])  # fmt: skip
+    [note] = gates["mix"]
+    assert note["mix"] is False and note["classes"] == {SMALL: 0.6, LARGE: 0.0}
+    said = sdlc.retro._mix_text(note, "round")
+    assert said == (f"- Round gates: 60% slower than the last window: class {SMALL} 60% slower, "
+                    f"class {LARGE} flat."), said  # fmt: skip
+    # (c) A 10% move: no note.
+    gates = _mixed(tmp_path / "c", [(SMALL, 100), (LARGE, 100)], [(SMALL, 110), (LARGE, 110)])
+    assert gates["mix"] == []
+    # (d) No last window: no note.
+    root = _fresh(tmp_path / "d")
+    _gated(root, "001-reopen-drafts", (100.0,), _on(SMALL))
+    _gated(root, "002-draft-titles", (50.0,), _on(LARGE, cores=16))
+    assert _pipeline(root)["gates"]["mix"] == []
+    # (e) No class ran in both windows (the last all closed before the line): the note can't
+    # say the mix made the move, and keeps the shares.
+    gates = _mixed(tmp_path / "e", [(None, 100), (None, 100)],
+                   [(SMALL, 100), (None, 200), (None, 200)])  # fmt: skip
+    [note] = gates["mix"]
+    assert note["mix"] is None and note["classes"] == {}
+    assert note["shares"] == {"window": {SMALL: 0.33, "unknown": 0.67},
+                              "previous": {"unknown": 1.0}}  # fmt: skip
+    said = sdlc.retro._mix_text(note, "round")
+    assert "from the machine mix" not in said, said
+    assert "no class ran in both windows, so whether the machine mix made it can't be told" in said
+    assert f"attempts this window class {SMALL} 33%, machine unknown 67%" in said, said
+    # (f) One class in both windows, 40% slower: no note.
+    gates = _mixed(tmp_path / "f", [(SMALL, 100), (SMALL, 100)], [(SMALL, 140), (SMALL, 140)])
+    assert gates["mix"] == []
+    # (g) A mixed last window and a one-class window now: a note.
+    gates = _mixed(tmp_path / "g", [(SMALL, 100), (LARGE, 100)], [(SMALL, 150), (SMALL, 150)])
+    [note] = gates["mix"]
+    assert note["classes"] == {SMALL: 0.5} and note["mix"] is False
+
+
+def test_the_speed_text_names_classes_and_the_mix(tmp_path: Path) -> None:
+    """372 R13: the Speed pipeline part names each class with its facts and changes and the
+    unknown count, a line per group under the gates, the core-seconds beside the seconds, and
+    each mix note."""
+    _mixed(tmp_path, [(LARGE, 50), (LARGE, 50), (LARGE, 50), (SMALL, 100)],
+           [(SMALL, 100), (SMALL, 100), (SMALL, 100), (LARGE, 50)])  # fmt: skip
+    root = tmp_path / "repo"
+    _gated(root, "009-before-the-line", (70.0,), closed="2026-10-07")
+    for name, cls, cores, wait, cpu in (("010-small-rows", SMALL, 8, 10, 400),
+                                        ("011-large-rows", LARGE, 16, 30, 200)):  # fmt: skip
+        rows = {
+            "runs/machine-waits.jsonl": _wait_row(
+                "gate", "2026-10-01T10:00:00Z", "2026-10-01T10:01:00Z", wait, 0
+            ),
+            "runs/machine-use.jsonl": _use_row("gate", "10:00:00", 100, cpu, 6, 6),
+        }
+        _gated(root, name, (), _on(cls, cores=cores), files=rows, closed="2026-10-07")
+    text = sdlc.retro._pipeline_speed_text(_pipeline(root), {})
+    assert (
+        f"- Machines: class {SMALL} (8 cores, 16 GB, arm64), 4 changes; class {LARGE} "
+        "(16 cores, 16 GB, arm64), 2 changes; machine unknown, 1 change." in text
+    ), text
+    assert f"    - class {SMALL}: 1 waits, median 10s, 85th percentile 10s, over 1." in text, text
+    assert f"    - class {LARGE}: 1 waits, median 30s" in text, text
+    assert f"    - class {SMALL}: 1 runs, 4 cores used of 6 given; 400 CPU s per run." in text
+    assert f"    - class {LARGE}: 1 runs, 2 cores used of 6 given; 200 CPU s per run." in text
+    assert "6 slots held; 300 CPU s per run." in text, text
+    assert f"  - class {SMALL}: median 100s, 85th percentile 100s, over 3" in text, text
+    assert "  - machine unknown: median 70s" in text, text
+    assert "core-seconds median 800" in text, text
+    assert "- Round gates: 100% slower than the last window, from the machine mix" in text, text

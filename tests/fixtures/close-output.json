@@ -49,7 +49,8 @@
         "      \"Sdlc-Rework: final=0\",",
         "      \"Sdlc-Happy: intent=unknown build=unknown test=unknown ship=unknown close=unknown first=0 of=0\",",
         "      \"Sdlc-Lead: lead=N ready_wait=N source=git\",",
-        "      \"Sdlc-Runtime: plugin=<version>\"",
+        "      \"Sdlc-Runtime: plugin=<version>\",",
+        "      \"Sdlc-Machine: <machine>\"",
         "    ]",
         "  }",
         "}"
@@ -67,6 +68,7 @@
         "Sdlc-Happy: intent=unknown build=unknown test=unknown ship=unknown close=unknown first=0 of=0",
         "Sdlc-Lead: lead=N ready_wait=N source=git",
         "Sdlc-Runtime: plugin=<version>",
+        "Sdlc-Machine: <machine>",
         "Sdlc-Base: <sha>"
       ],
       "tree": [
@@ -241,7 +243,8 @@
         "      \"Sdlc-Rework: final=0\",",
         "      \"Sdlc-Happy: intent=unknown build=unknown test=unknown ship=unknown close=unknown first=0 of=0\",",
         "      \"Sdlc-Lead: lead=N ready_wait=N source=git\",",
-        "      \"Sdlc-Runtime: plugin=<version>\"",
+        "      \"Sdlc-Runtime: plugin=<version>\",",
+        "      \"Sdlc-Machine: <machine>\"",
         "    ]",
         "  }",
         "}"
@@ -303,7 +306,8 @@
         "      \"Sdlc-Rework: final=0\",",
         "      \"Sdlc-Happy: intent=unknown build=unknown test=unknown ship=unknown close=unknown first=0 of=0\",",
         "      \"Sdlc-Lead: lead=N ready_wait=N source=git\",",
-        "      \"Sdlc-Runtime: plugin=<version>\"",
+        "      \"Sdlc-Runtime: plugin=<version>\",",
+        "      \"Sdlc-Machine: <machine>\"",
         "    ]",
         "  }",
         "}"
@@ -321,6 +325,7 @@
         "Sdlc-Happy: intent=unknown build=unknown test=unknown ship=unknown close=unknown first=0 of=0",
         "Sdlc-Lead: lead=N ready_wait=N source=git",
         "Sdlc-Runtime: plugin=<version>",
+        "Sdlc-Machine: <machine>",
         "Sdlc-Base: <sha>"
       ],
       "tree": [
@@ -390,7 +395,8 @@
         "      \"Sdlc-Rework: final=0\",",
         "      \"Sdlc-Happy: intent=unknown build=unknown test=unknown ship=unknown close=unknown first=0 of=0\",",
         "      \"Sdlc-Lead: lead=N ready_wait=N source=git\",",
-        "      \"Sdlc-Runtime: plugin=<version>\"",
+        "      \"Sdlc-Runtime: plugin=<version>\",",
+        "      \"Sdlc-Machine: <machine>\"",
         "    ]",
         "  }",
         "}"
@@ -407,6 +413,7 @@
         "Sdlc-Happy: intent=unknown build=unknown test=unknown ship=unknown close=unknown first=0 of=0",
         "Sdlc-Lead: lead=N ready_wait=N source=git",
         "Sdlc-Runtime: plugin=<version>",
+        "Sdlc-Machine: <machine>",
         "Sdlc-Base: <sha>"
       ],
       "tree": [

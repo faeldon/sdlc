@@ -210,6 +210,25 @@ both). Close writes them on a factory change's `Close` commit, never a dropped o
 leaves them out and `Sdlc-Coverage` gains ` use=failed`. A `Close` commit without any was closed
 before use was recorded, or recorded none: unmeasured, never a use of 0.
 
+The machine a change ran on goes on a line of its own (372):
+
+    machine_trailer(facts)                        -> line|None `Sdlc-Machine`
+    machine_class(cores, mem_gb, arch)            -> str       its class, 8 hex digits
+
+`Sdlc-Machine: cores=<n> mem_gb=<n> arch=<word> class=<8 hex>`, read back as `machine: {cores:
+int, mem_gb: int, arch: str, class: str}`, the class kept as the text it was written as. `cores`
+is the machine's logical cores, `mem_gb` its whole GiB of physical memory, `arch` one word
+(`arm64`, `x86_64`); the class is the first 8 hex digits of the SHA-256 of the cores, the memory
+rounded to the nearest power of two, and the arch, so it says no more than the line does. Never
+a host name, user, path or CPU model. A fact that couldn't be read is left out, never 0, and the
+class is written only when all three were read. Close writes it on every `Close` commit of a
+change that isn't dropped, built by the factory or by hand, last of the lines measuring writes,
+from the machine close runs on: that machine stands for the change's, since every timed record
+close reads counts only while this clone's ledger vouches for it (a clone moved between machines
+mid-change, or on a disk two machines share, is the limit of that). A partial reading gives
+`Sdlc-Coverage` ` machine=partial`, none read ` machine=none` and no line, and a failure
+` machine=failed` and no line. A `Close` commit without it is machine unknown, never a class.
+
 Where a change's finding came from goes on a line of its own, `Sdlc-Origin: <host|self>`, read
 back as `origin`, its text. Close writes it on `Close` commits only, from the intent's `origin:`
 line, and only for one of the two words. A `Close` commit without it was closed before origins
@@ -222,6 +241,7 @@ still looks like something the person typed.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import re
 import shlex
@@ -1714,6 +1734,48 @@ def use_trailers(by_step: dict) -> list[str]:
     return lines
 
 
+# The common spellings of one architecture, made one so a machine read two ways has one class.
+ARCH_NAMES = {"amd64": "x86_64", "aarch64": "arm64"}
+
+
+def arch_word(raw: str | None) -> str | None:
+    """`platform.machine()`'s word as `Sdlc-Machine` writes it (372 R3): lowercased, its common
+    spellings made one, safe in a trailer (`_word()`) and cut at 16 characters; None for none."""
+    if not raw or not str(raw).strip():
+        return None
+    word = str(raw).strip().lower()
+    return _word(ARCH_NAMES.get(word, word))[:16]
+
+
+def _power_of_two(value: int) -> int:
+    """`value` rounded to the nearest power of two, at least 1."""
+    if value <= 1:
+        return 1
+    low = 1 << (int(value).bit_length() - 1)
+    return low * 2 if value - low > low * 2 - value else low
+
+
+def machine_class(cores: int, mem_gb: int, arch: str) -> str:
+    """A machine's class (372 R2): the first 8 hex digits of the SHA-256 of its cores, its memory
+    rounded to the nearest power of two (so two readings a few hundred MB apart agree) and its
+    arch. It hashes only what the line already says, so it says no more."""
+    said = f"cores={cores} mem={_power_of_two(mem_gb)} arch={arch_word(arch)}"
+    return hashlib.sha256(said.encode("utf-8")).hexdigest()[:8]
+
+
+def machine_trailer(facts: dict) -> str | None:
+    """The `Sdlc-Machine` line (372 R1): the facts read, in order, a missing one left out and never
+    written as 0, and `class` only when all three are known; None with none known."""
+    arch = arch_word(facts.get("arch"))
+    fields = {k: v for k, v in (("cores", facts.get("cores")), ("mem_gb", facts.get("mem_gb")),
+                                ("arch", arch)) if v is not None}  # fmt: skip
+    if not fields:
+        return None
+    if len(fields) == 3:
+        fields["class"] = machine_class(fields["cores"], fields["mem_gb"], arch)
+    return f"Sdlc-Machine: {_pairs(fields)}"
+
+
 def trailers(summary: dict) -> list[str]:
     """The summary as `Sdlc-*` trailer lines: minutes and token counts as whole numbers."""
     clocks = ("elapsed", "agent", "response", "away", "blocked")
@@ -2157,6 +2219,10 @@ def parse_trailers(body: str | None) -> dict | None:
             out.setdefault("reviews", {})[name] = fields
         elif key in ("fixes", "retired", "triaged") and name:
             out.setdefault(key, {})[name] = fields
+        elif key == "machine":
+            # The class is a hash, kept as written: `01234567` read as an int is another class.
+            raw = [w.partition("=")[2] for w in words if w.startswith("class=")]
+            out[key] = {**fields, **({"class": raw[-1]} if raw else {})}
         else:
             out[key] = fields
     return out if found else None

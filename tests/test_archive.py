@@ -2464,12 +2464,15 @@ def test_close_times_a_factory_change_from_its_run_files(tmp_path, gh, capsys, m
     summary, lines = _measure(root, name)
     assert _lead(lines) == {"lead": 240, "queued": 60, "agents": 85, "idle": 15,
                             "ready_wait": 20, "landing": 60, "source": "runs"}  # fmt: skip
-    # 170: `Sdlc-Runtime` follows it, the one line written after it.
-    assert lines[-2].startswith("Sdlc-Lead:") and "lead=" not in summary["coverage"]
-    assert lines[-1].startswith("Sdlc-Runtime:")
+    # 170: `Sdlc-Runtime` follows it, the one line written after it but the machine's (372 R8),
+    # each found by its prefix.
+    lead = next(i for i, ln in enumerate(lines) if ln.startswith("Sdlc-Lead:"))
+    assert "lead=" not in summary["coverage"]
+    assert lines[lead + 1].startswith("Sdlc-Runtime:")
     real = sdlc.closing._lead_line
     monkeypatch.setattr(sdlc.closing, "_lead_line", lambda *_: (None, None))
-    assert _measure(root, name)[1] == lines[:-2] + lines[-1:], "every other line as it was"
+    without = lines[:lead] + lines[lead + 1 :]
+    assert _measure(root, name)[1] == without, "every other line as it was"
     monkeypatch.setattr(sdlc.closing, "_lead_line", real)
 
     code, out = _close(root, capsys, "001")
@@ -2991,9 +2994,11 @@ CLOSE_OUTPUT = ROOT / "tests" / "fixtures" / "close-output.json"
 
 def _normal(text: str, tmp_path: Path) -> str:
     """`text` with what differs run to run replaced: temp paths, shas, the plugin's version, which
-    every release moves, and the clock's numbers in `Sdlc-Totals` and `Sdlc-Lead`."""
+    every release moves, the clock's numbers in `Sdlc-Totals` and `Sdlc-Lead`, and the machine
+    running the suite, its `Sdlc-Machine` values (372 R8)."""
     for path in sorted({str(tmp_path.resolve()), str(tmp_path)}, key=len, reverse=True):
         text = text.replace(path, "<tmp>")
+    text = re.sub(r"(Sdlc-Machine: )[^\"\n]*", r"\1<machine>", text)
     text = re.sub(r"\b[0-9a-f]{7,40}\b", "<sha>", text)
     text = re.sub(r"\bplugin=\d+\.\d+\.\d+\b", "plugin=<version>", text)
     return re.sub(
@@ -3247,3 +3252,89 @@ def test_a_spec_line_that_fails_never_stops_close(tmp_path, gh, capsys, monkeypa
     body = _git(root, "log", "-1", "--format=%B", "main")
     assert "Sdlc-Spec" not in body and "Sdlc-Runtime:" in body
     assert sdlc.metrics.parse_trailers(body)["coverage"].endswith(" spec=failed")
+
+
+# ---------------------------------------------------------------- the machine (372)
+
+MACHINE = {"cores": 8, "mem_gb": 16, "arch": "arm64"}
+
+
+def test_close_records_the_machine_on_every_landed_change(tmp_path, gh, capsys, monkeypatch):
+    """372 R6: a change built by hand and one the factory built each land with `Sdlc-Machine` as
+    the last of the lines measuring writes, after any `Sdlc-Use` and right before close's own
+    `Sdlc-Base`; a dropped change's `Drop` commit carries none."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "machine_facts", lambda: dict(MACHINE))
+    want = sdlc.metrics.machine_trailer(MACHINE)
+    use = json.dumps({"step": "gate", "kind": "gate", "level": "normal",
+                      "since": "2026-10-01T10:00:00Z", "until": "2026-10-01T10:01:40Z",
+                      "wall": 100, "cpu": 600, "peak_kb": 2048, "share": 12, "weight": 4,
+                      "nested": 0, "pool": 8}) + "\n"  # fmt: skip
+    for way, make in (
+        ("hand", _shipped),
+        ("factory", lambda r: _factory_shipped(r, {**FACTORY_FILES,
+                                                    "runs/machine-use.jsonl": use})),
+    ):  # fmt: skip
+        (tmp_path / way).mkdir()
+        root = _repo(tmp_path / way)
+        name = make(root)
+        code, out = _close(root, capsys, name.split("-")[0])
+        assert code == 0, out
+        lines = _git(root, "log", "-1", "--format=%B", "main").strip().splitlines()
+        assert lines.count(want) == 1, (way, lines)
+        at = lines.index(want)
+        assert lines[at + 1].startswith(f"{sdlc.BASE_KEY}:"), (way, lines)
+        assert not any(ln.startswith("Sdlc-Use:") for ln in lines[at:]), (way, lines)
+        if way == "factory":
+            assert lines[at - 1].startswith("Sdlc-Use:"), lines
+    (tmp_path / "dropped").mkdir()
+    root = _repo(tmp_path / "dropped")
+    name = _dropped(root)
+    code, out = _close(root, capsys, name.split("-")[0])
+    assert code == 0, out
+    body = _git(root, "log", "-1", "--format=%B", "main")
+    assert body.startswith("Drop ") and "Sdlc-Machine" not in body, body
+
+
+def test_a_machine_reading_that_fails_leaves_every_other_line(tmp_path, gh, monkeypatch):
+    """372 R7: a partial reading writes the facts it has and `machine=partial`; none read writes
+    no line and `machine=none`; a reading that raises writes no line and `machine=failed`; and in
+    every case every other line is exactly as it would have been."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    name = _shipped(root)
+
+    def measured(facts) -> tuple[list[str], list[str]]:
+        monkeypatch.setattr(sdlc.closing, "machine_facts", facts)
+        lines = _measure(root, name)[1]
+        rest = [re.sub(r" machine=\w+", "", ln) for ln in lines
+                if not ln.startswith("Sdlc-Machine:")]  # fmt: skip
+        return [ln for ln in lines if ln.startswith("Sdlc-Machine:")], rest
+
+    def coverage(facts) -> str:
+        monkeypatch.setattr(sdlc.closing, "machine_facts", facts)
+        return _measure(root, name)[0]["coverage"]
+
+    line, whole = measured(lambda: dict(MACHINE))
+    assert line == [sdlc.metrics.machine_trailer(MACHINE)]
+    assert "machine=" not in coverage(lambda: dict(MACHINE))
+
+    partial = {"cores": 8, "mem_gb": None, "arch": "arm64"}
+    line, rest = measured(lambda: dict(partial))
+    assert line == ["Sdlc-Machine: cores=8 arch=arm64"] and rest == whole
+    assert coverage(lambda: dict(partial)).endswith(" machine=partial")
+    [said] = [ln for ln in _measure(root, name)[1] if ln.startswith("Sdlc-Coverage:")]
+    assert said.endswith(" machine=partial"), said
+
+    nothing = {"cores": None, "mem_gb": None, "arch": None}
+    line, rest = measured(lambda: dict(nothing))
+    assert line == [] and rest == whole
+    assert coverage(lambda: dict(nothing)).endswith(" machine=none")
+
+    def boom():
+        raise RuntimeError("unreadable")
+
+    line, rest = measured(boom)
+    assert line == [] and rest == whole
+    assert coverage(boom).endswith(" machine=failed")

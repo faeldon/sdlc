@@ -37,11 +37,13 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import subprocess
+import sys
 import threading
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dtime
 from pathlib import Path
@@ -538,6 +540,86 @@ def _use_lines(main: Path, branch: str, folder: str, way: str, summary: dict) ->
         return []
 
 
+def _physical_memory() -> int | None:
+    """The machine's physical memory in bytes, or None: `GlobalMemoryStatusEx` on Windows, its
+    `ctypes` imported here alone, else `sysconf`'s page size times its physical pages, which
+    macOS and Linux both give. Never a subprocess."""
+    if sys.platform == "win32":
+        import ctypes  # Windows' alone
+
+        class Status(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]  # fmt: skip
+
+        status = Status()
+        status.dwLength = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return int(status.ullTotalPhys) or None
+    page, pages = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_PHYS_PAGES")
+    return page * pages if page and pages and page > 0 and pages > 0 else None
+
+
+def machine_facts() -> dict:
+    """The machine close runs on, for `Sdlc-Machine` (372 R5): `cores`, its logical cores
+    (`cpu_count()`, never `usable_cores()`, which a process's affinity changes), `mem_gb`, its
+    whole GiB of physical memory, and `arch`, `metrics.arch_word()` of `platform.machine()`. Each
+    fact that can't be read is None, on its own: never an exception, never a subprocess, and
+    never a host name, user or path."""
+    out: dict = {"cores": None, "mem_gb": None, "arch": None}
+    try:
+        cores = os.cpu_count()
+        out["cores"] = cores if isinstance(cores, int) and cores > 0 else None
+    except Exception:
+        pass
+    try:
+        total = _physical_memory()
+        out["mem_gb"] = total // (1 << 30) if total else None
+    except Exception:
+        pass
+    with suppress(Exception):
+        out["arch"] = sdlc.metrics.arch_word(platform.machine())
+    return out
+
+
+def _machine_line(main: Path, branch: str, folder: str, summary: dict) -> list[str]:
+    """The `Sdlc-Machine` line of a change that isn't dropped (372 R6), built by the factory or by
+    hand: the machine close runs on (`machine_facts()`), which stands for the change's,
+    since every timed record close reads counts only while this clone's ledger vouches for it
+    (372 D1). Reading it never fails close or changes another line (R7): a partial reading
+    writes what it has and `Sdlc-Coverage` gains ` machine=partial`, none read writes no line
+    and ` machine=none`, and an exception no line and ` machine=failed`."""
+    try:
+        intent = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
+        if sdlc.frontmatter_list(intent, "stage") == ["dropped"]:
+            return []
+        facts = machine_facts()
+        line = sdlc.metrics.machine_trailer(facts)
+    except Exception:
+        summary["coverage"] += " machine=failed"
+        return []
+    if line is None:
+        summary["coverage"] += " machine=none"
+        return []
+    if any(facts.get(k) is None for k in ("cores", "mem_gb", "arch")):
+        summary["coverage"] += " machine=partial"
+    return [line]
+
+
+def _last_lines(main: Path, branch: str, folder: str, way: str, summary: dict) -> list[str]:
+    """The lines measuring writes last: `Sdlc-Use` (`_use_lines()`), then `Sdlc-Machine`
+    (`_machine_line()`), the last of all, so no line before it moves (372 R6)."""
+    return _use_lines(main, branch, folder, way, summary) + _machine_line(
+        main, branch, folder, summary
+    )
+
+
 def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]:
     """What a change cost, as a summary and its `Sdlc-*` trailer lines: from this repo's
     transcripts when `metrics.transcripts` allows and they hold the change, else what history
@@ -603,7 +685,7 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
             summary["coverage"] += " runtime=failed"
             ran = None
         spec = _spec_trailer(main, branch, folder, text, tier, summary)
-        tail = [x for x in (lead, ran, spec) if x] + _use_lines(main, branch, folder, way, summary)
+        tail = [x for x in (lead, ran, spec) if x] + _last_lines(main, branch, folder, way, summary)
         return summary, sdlc.metrics.trailers(summary) + extra + tail
 
     def from_history(reason: str) -> tuple[dict, list[str]]:
