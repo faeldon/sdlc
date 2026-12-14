@@ -317,21 +317,6 @@ See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
 Theme: docs
 
-## [2026-12-12-9] [bug] A model can run a user-only skill's write steps by hand
-
-`disable-model-invocation: true` stops only the Skill tool. A model can read a user-only skill's
-`SKILL.md` and run its `sdlc.py` writes itself (`new`, `sync`, `ship`, `close`, `drop`,
-`upgrade`), and a session in `auto` mode runs them unprompted. A change opened that way skips the
-skill's later steps (its `serves:`, `origin:` and issue fields) and its WAIT, so only the person
-should start one. Possible fixes: `/sdlc:setup` writes `ask` rules for the write commands, the write
-commands refuse without a marker their skill passes, or the guide says plainly that a user-only
-skill's steps aren't run by hand.
-
-Severity: med
-Paths: scripts/sdlc.py, skills/setup/SKILL.md, guide/process.md
-Issue: #236
-Theme: permissions
-
 ## [2026-12-13-3] [nit] no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
 
 Raised by the test review of 350-landing-fix-in-own-folder, round 1: tests/test_land.py:5528: no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
@@ -535,3 +520,25 @@ Paths: plugins/factory/agents/arbiter.md
 Cost: S
 Value: med
 Raised by: 375-checks-count-and-quiet-history
+
+## [2026-12-15-1] [nit] COMMAND_RE misses a typed command recorded with command-message first
+
+Left undone by 377-user-only-writes-ask, filed as a nit when it landed: pre-existing: scripts/metrics.py:292: `COMMAND_RE` only matches an entry that starts with `<command-name>`. A non-`sdlc` command written `<command-message>` first is therefore not counted as a command, and its tags may be counted as the person's words.
+See .sdlc/work/377-user-only-writes-ask/notes.md in its commit.
+
+Theme: metrics
+Paths: scripts/metrics.py
+Cost: S
+Value: med
+Raised by: 377-user-only-writes-ask
+
+## [2026-12-15-2] [nit] Clear inherited Bash timeout variables in the sessions timeout test
+
+Left undone by 377-user-only-writes-ask, filed as a nit when it landed: pre-existing: tests/test_machine.py:2402: `test_a_sessions_bash_timeouts_make_room_for_the_wait` doesn't clear inherited `BASH_DEFAULT_TIMEOUT_MS` or `BASH_MAX_TIMEOUT_MS`, so it fails in a builder session (from `notes.md`; I didn't rerun it).
+See .sdlc/work/377-user-only-writes-ask/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 377-user-only-writes-ask
