@@ -94,6 +94,11 @@ default and why it was chosen (`why`), and each alternative with its notes. Its 
   what they checked, as text. A look is never answered for them, and never by an agent. The
   approver's `## Reconsider the approach` section is filed as one of them, its question
   `reconsider the approach — <the section's first sentence>`: show the whole section with it.
+- A `finding` item (`kind: finding`, what an agent told the person in `question`, its `reply` the
+  report that raised it): it asks nothing of the build and stopped nothing, but no person has
+  read it yet. Show its words and who raised it, and ask whether they have read it, as a look is
+  asked: `seen`, or their own words on it, as text. A finding is never answered for them, and
+  never by an agent; an answer to one sends nothing back to the build.
 
 When an item asks the person to approve something kept outside the repo (a design, a board, a
 document), the question also asks which version they approved, as text: one token with no spaces,
@@ -132,7 +137,8 @@ On `change one`, ask which, ask that item again as in Step 1, and come back to t
 `- WHY:` lines under it left as they are. The answer is exactly `the assumed default, confirmed`
 when the person kept the default; the option's text when they chose an alternative (or, on a
 blocking line, the recommendation); and their own words, as they gave them, for anything typed.
-A look's answer is `→ decided: seen`, or the words they gave for what they checked.
+A look's answer is `→ decided: seen`, or the words they gave for what they checked; a finding's is
+`→ decided: seen`, or the words they gave on it.
 A version the person gave goes after the answer as ` @ <version>` (`→ decided: approved @
 fig-v12`), so the builder is told to build from it and a build naming another is flagged; an answer
 they typed already ending ` @ <token>` is written as typed, and is read as versioned. The preview

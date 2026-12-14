@@ -377,11 +377,16 @@ steps; `fresh` moves a change's branch onto the base before a build or a spec, t
 answer starting `upgrade to Tier 2`, through `sdlc`'s own `upgrade`, once, its round counted as a
 restart's (`read_upgrade()`); `move` moves a Tier 2 requirement to the spec's Verification by one
 fixed edit of `spec.md`, only on the person's blocking answer starting `move R<n> to Verification`,
-the spec itself its record (`move_spec()`), so no agent edits an approved spec; every heavy step
-(a gate, `check`, `precheck`, `accept`, or an agent's each Bash call, per command by default,
-through the `CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and `command-run`, a
-call's own timeout raised by its wait by a `PreToolUse` hook, `command-timeout`, the session whole
-wherever that can't be relied on, `command_slots()`, 363, 374) holds
+the spec itself its record (`move_spec()`), and `amend`, the second fixed edit, adds one numbered
+requirement, only on the person's blocking answer starting `add a requirement:`, marked `(added by
+D<n>)` (`amend_spec()`), so no agent edits an approved spec; `tell` is the person's write of
+`decisions.md` mid-run (a direction, or a finding's answer), which records a person's-write row in
+the records ledger first, so `session_edits()` reads a change chaining through those rows as the
+person's, never the agent's, and refuses inside an agent's session (`AGENT_SESSION_ENV`); every
+heavy step (a gate, `check`, `precheck`, `accept`, or an agent's each Bash call, per command by
+default, through the `CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and
+`command-run`, a call's own timeout raised by its wait by a `PreToolUse` hook, `command-timeout`,
+the session whole wherever that can't be relied on, `command_slots()`, 363, 374) holds
 its measured fit weight, capped by its plugin-defined weight and falling back to that weight with
 no history or CPU reading (`sdlc-factory-machine-history.jsonl`, `measured_cores()`, 366), of the
 base branch's `[machine] slots` (`step_weight()`, `machine_slots()`), locks in the git common dir,

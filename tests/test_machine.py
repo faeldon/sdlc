@@ -1588,6 +1588,17 @@ def test_a_command_holds_its_slot_while_it_runs(tmp_path, monkeypatch) -> None:
     assert _holds(root) == [] and len(log.read_text(encoding="utf-8").splitlines()) == 1
 
 
+def test_a_held_command_keeps_the_agent_session_marker(tmp_path, monkeypatch) -> None:
+    """378 R4: `child_env()` strips the agent-session marker, and `command-run` gives it back to
+    the agent's own held command, so a `tell` run from an agent's Bash call is refused."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    seen = tmp_path / "seen.txt"
+    marker = factory.AGENT_SESSION_ENV
+    assert _command_run(root, f'printf %s "${marker}" > {shlex.quote(str(seen))}') == 0
+    assert seen.read_text(encoding="utf-8") == "1"
+
+
 @pytest.mark.parametrize("code", [0, 3])
 def test_a_command_run_passes_its_exit_through(tmp_path, monkeypatch, code) -> None:
     """R5: `command-run` exits with the command's own exit code."""

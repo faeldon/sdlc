@@ -384,6 +384,11 @@ UPGRADE_ANSWER_RE = re.compile(r"^upgrade to tier 2\b", re.I)
 # builder's round-1 blocking decision, which starts `move R<n> to Verification` in any case:
 # `move` edits `spec.md` (`move_spec()`), and the spec itself is the record of it.
 MOVE_ANSWER_RE = re.compile(r"^move (R\d+) to verification\b", re.I)
+# A requirement added to a Tier 2 spec (378 R11), on the person's answer to a blocking decision,
+# which starts `add a requirement:` in any case, its words after it, read before any ` @ <version>`:
+# `amend` adds one numbered item to `## Requirements` (`amend_spec()`), marked `(added by D<n>)`,
+# and the spec itself is the record of it.
+AMEND_ANSWER_RE = re.compile(r"^add a requirement:\s*(\S.*?)\s*$", re.I)
 # A requirement's first line in `## Requirements`: a list marker and `**` may come before `R<n>.`.
 REQ_ITEM_RE = re.compile(r"^(\s*(?:\d+\.\s+|[-*]\s+)?(\*\*)?(R\d+)\.(?(2)\*\*)?)\s*(.*)$")
 # A line that starts another item, any list marker or a requirement's id, ending the one before.
@@ -433,8 +438,14 @@ TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
 RAISED_RE = re.compile(r"^\s*- DECISION:\s*\[(blocking|default)\]\s*(.+?)\s*$")
 # The ledger, `decisions.md`: one line each, ticked once a person has decided it.
 # A third kind, `look`, is an approver's reason only the person can clear by acknowledging it
-# (`escalation_reasons()`), filed by `decisions`, never raised by an agent.
-LEDGER_RE = re.compile(r"^- \[( |x)\] (D\d+) \(([^,)]+), (blocking|default|look)\): (.+?)\s*$")
+# (`escalation_reasons()`), filed by `decisions`, never raised by an agent. A fourth, `finding`,
+# is what an agent tells the person at once and asks nothing of them (378 R6, R7): never pending,
+# assumed or a reason, so it stops nothing; open until the person ticks it.
+LEDGER_RE = re.compile(
+    r"^- \[( |x)\] (D\d+) \(([^,)]+), (blocking|default|look|finding)\): (.+?)\s*$"
+)
+# A finding in an agent's reply, read where `- DECISION:` lines are (`raised_findings()`).
+FINDING_RE = re.compile(r"^\s*- FINDING:\s*(.+?)\s*$")
 DECIDED = " → decided: "
 # A line autopilot answered (216 R5): ticked, so the run goes on, but never the person's word.
 # `answer --by autopilot` alone writes it, and every reader keeps it apart from `DECIDED`.
@@ -2671,6 +2682,48 @@ def move_answers(ledger: list[dict], by: str = "person") -> list[dict]:
     ]  # fmt: skip
 
 
+def amend_answers(ledger: list[dict], by: str = "person") -> list[dict]:
+    """Every ledger line that adds a requirement to the spec (378 R11): blocking, ticked and
+    decided by `by`, the person unless asked otherwise (never superseded), its answer, before any
+    ` @ <version>`, starting `add a requirement:` with words after it. Each with `words`, those
+    words. Only the person's add a requirement; `amend` and autopilot's holds ask for
+    autopilot's."""
+    found = []
+    for d in ledger:
+        m = AMEND_ANSWER_RE.match(answer_version(d["answer"] or "")[0])
+        if d["kind"] == "blocking" and d["decided_by"] == by and m:
+            found.append(d | {"words": m.group(1)})
+    return found
+
+
+def added_by(decision: str) -> str:
+    """The mark that ends an item `amend` added on `decision`: its record and its rerun's guard."""
+    return f"(added by {decision})"
+
+
+def amend_spec(text: str, words: str, decision: str) -> tuple[str, str] | None:
+    """`text` with one requirement added by `decision` (378 R12), and its id: `R<k>. <words>
+    (added by D<n>)`, `<k>` one past the highest requirement number, its prefix the last item's
+    with the id changed (its list marker and bold kept), on its own line right after the last
+    item's block (the item and any lines straight after it, up to a blank line or a heading, so
+    its sub-bullets stay its own). None when `## Requirements` holds no item."""
+    items = requirement_items(text)
+    if not items:
+        return None
+    last, lines = items[-1], text.splitlines(keepends=True)
+    k = 1 + max(int(x["id"][1:]) for x in items)
+    prefix = re.sub(r"R\d+", f"R{k}", last["prefix"], count=1)
+    head = next(i for i, x in enumerate(lines) if x.rstrip() == "## Requirements")
+    end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    at = last["end"]
+    while at < end and lines[at].strip() and not HEADING_LINE_RE.match(lines[at]):
+        at += 1
+    if not lines[at - 1].endswith("\n"):
+        lines[at - 1] += "\n"
+    lines[at:at] = [f"{prefix} {words} {added_by(decision)}\n"]
+    return "".join(lines), f"R{k}"
+
+
 def requirement_items(text: str) -> list[dict]:
     """`spec.md`'s `## Requirements` items, each its id, its first and past-last line (in
     `text.splitlines(keepends=True)`), its prefix (marker and `R<n>.`), its text with the prefix
@@ -2875,7 +2928,8 @@ def read_ledger(folder: Path) -> list[dict]:
             look = m.group(4) == "look"
             current = look_current(folder, m.group(3), text.strip()) if look else True
             person = ticked and not by and not settled and not robot
-            version = answer_version(answer.strip())[1] if person and not look else None
+            asks = m.group(4) in ("blocking", "default")
+            version = answer_version(answer.strip())[1] if person and asks else None
             found.append(
                 {"id": m.group(2), "source": m.group(3), "kind": m.group(4), "text": text.strip()}
                 | {
@@ -2945,6 +2999,20 @@ def raised_decisions(
     `sub_lines()` straight after them: the builder's reports in `build/round-<N>.md`, and the
     reviews in `reviews/round-<N>/<role>.md`."""
     found = []
+    for path, source in _reply_sources(folder):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            m = RAISED_RE.match(line)
+            if m:
+                more, taken = question_lines(line, lines[i + 1 :])
+                text, rest = " ".join([m.group(2), *more]), lines[i + 1 + taken :]
+                found.append((source, m.group(1), text, *sub_lines(rest), m.group(2)))
+    return found
+
+
+def _reply_sources(folder: Path) -> list[tuple[Path, str]]:
+    """The replies an agent's raised lines are read from, oldest first, each with its source: the
+    builder's reports, `build/round-<N>.md`, then each round's `reviews/round-<N>/*.md`."""
 
     def rounds(base: Path, pattern: str) -> list[Path]:
         hits = [p for p in base.glob(pattern) if p.stem.split("-")[-1].isdigit()]
@@ -2953,14 +3021,28 @@ def raised_decisions(
     sources = [(p, f"builder round {p.stem[6:]}") for p in rounds(folder / "build", "round-*.md")]
     for path in rounds(folder / "reviews", "round-*"):
         sources += [(f, f"{f.stem} round {path.name[6:]}") for f in sorted(path.glob("*.md"))]
-    for path, source in sources:
-        lines = path.read_text(encoding="utf-8").splitlines()
+    return sources
+
+
+def raised_findings(folder: Path) -> list[tuple[str, str]]:
+    """Every `- FINDING:` line an agent's reply holds (378 R6), from the replies
+    `raised_decisions()` reads, oldest first, as (source, text): a line in one pair of backticks
+    read unwrapped (`unwrapped()`), its text with the lines it continues in folded in
+    (`question_lines()`), up to the next raised line."""
+    found = []
+    for path, source in _reply_sources(folder):
+        lines = [unwrapped(x) for x in path.read_text(encoding="utf-8").splitlines()]
         for i, line in enumerate(lines):
-            m = RAISED_RE.match(line)
-            if m:
-                more, taken = question_lines(line, lines[i + 1 :])
-                text, rest = " ".join([m.group(2), *more]), lines[i + 1 + taken :]
-                found.append((source, m.group(1), text, *sub_lines(rest), m.group(2)))
+            m = FINDING_RE.match(line)
+            if not m:
+                continue
+            rest = lines[i + 1 :]
+            stop = next(
+                (j for j, x in enumerate(rest) if FINDING_RE.match(x) or RAISED_RE.match(x)),
+                len(rest),
+            )
+            more, _ = question_lines(line, rest[:stop])
+            found.append((source, " ".join([m.group(1), *more])))
     return found
 
 
@@ -3116,7 +3198,7 @@ def _settle_refusal(ledger: list[dict], target: str) -> str | None:
     entry = next((d for d in ledger if d["id"] == target), None)
     if entry is None:
         return f"there is no {target} in decisions.md"
-    if entry["kind"] == "look":
+    if entry["kind"] in ("look", "finding"):
         return f"{target} is the person's to acknowledge"
     if entry["kind"] != "default":
         return f"{target} is blocking: only the person answers it"
@@ -3198,7 +3280,8 @@ def cmd_decisions(root: Path, ident: str) -> int:
     if refusal:
         return emit({"refusals": [refusal]}, 1)
     ledger = read_ledger(folder)
-    by_text = {d["text"]: d for d in ledger if d["kind"] != "look"}
+    asks = ("blocking", "default")
+    by_text = {d["text"]: d for d in ledger if d["kind"] in asks}
     added, new_lines, marks, unmarked, fills, reraised = [], [], {}, [], {}, []
 
     def fill(entry: dict, options: list[dict], why: str | None) -> None:
@@ -3212,7 +3295,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
     # Only a real choice, two options or more, is matched by its alternatives: one shared option
     # and why could stand under two different decisions (nit 2026-11-20-8).
     by_alts = {alternatives(d["source"], d["kind"], d["options"], d["why"]): d
-               for d in ledger if d["kind"] != "look" and len(d["options"]) >= 2}  # fmt: skip
+               for d in ledger if d["kind"] in asks and len(d["options"]) >= 2}  # fmt: skip
     for source, kind, raised, options, why, first in raised_decisions(folder):
         named = SUPERSEDES_RE.match(raised) if kind == "default" else None
         text = named.group(2) if named else raised
@@ -3250,6 +3333,20 @@ def cmd_decisions(root: Path, ident: str) -> int:
             entry = next(d for d in ledger if d["id"] == named.group(1))
             entry.update(superseded_by=added[-1], open=False)
             marks[entry["id"]] = f"{SUPERSEDED}{added[-1]}"
+    # Each finding once, by its text, after the decisions (378 R6): never a re-raise, since a
+    # finding the person has seen is in the ledger by that text already.
+    found = {d["text"] for d in ledger if d["kind"] == "finding"}
+    for source, text in raised_findings(folder):
+        if text in found:
+            continue
+        found.add(text)
+        added.append(f"D{len(ledger) + 1}")
+        ledger.append(
+            {"id": added[-1], "source": source, "kind": "finding", "text": text}
+            | {"decided": False, "open": True, "answer": None, "current": True}
+            | {"superseded_by": None, "settled": None, "options": [], "why": None}
+        )
+        new_lines.append(f"- [ ] {added[-1]} ({source}, finding): {text}\n")
     settles, escalated, confirms = approver_weighing(folder)
     # A CONFIRM marks nothing: its line stays open, assumed, for the landing's yes. An id given two
     # of SETTLED, ESCALATED and CONFIRM is named twice.
@@ -3465,7 +3562,7 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
         if items:
             out["next"] = "decide"
         elif out["unbuilt"] or any(
-            by_id[i]["kind"] != "look" and words[i] != KEPT_ANSWER for i in ids
+            by_id[i]["kind"] in ("blocking", "default") and words[i] != KEPT_ANSWER for i in ids
         ):
             out["next"] = "rebuild"
             out["then"] = (
@@ -3494,6 +3591,10 @@ AUTOPILOT_UPGRADES = (
 
 AUTOPILOT_MOVES = "moving a requirement to Verification is the person's"
 
+AUTOPILOT_FINDINGS = "a finding is the person's to read: autopilot never answers one"
+
+AUTOPILOT_AMENDS = "adding a requirement to the spec is the person's"
+
 
 def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
     """What autopilot answers an open ledger line with, and why it can't: a default its assumed
@@ -3504,6 +3605,8 @@ def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
         return KEPT_ANSWER, None
     if entry["kind"] == "look":
         return LOOK_SEEN, None
+    if entry["kind"] == "finding":
+        return None, AUTOPILOT_FINDINGS
     if not entry["options"]:
         return None, f"{entry['id']} is blocking with no option recommended: it is the person's"
     answer = entry["options"][0]["option"]
@@ -3831,6 +3934,10 @@ def cmd_verdicts(
     - `approve`: carry what's unresolved to notes.md and run the approver; `exhausted` when the
       rounds ran out with changes kept or the run stopped early, and the approver must escalate.
     - `decide`: a blocking decision in `decisions.md` is waiting for the person (`pending`).
+    - `move`: the person answered `moving`, a blocking decision, `move R<n> to Verification`, on
+      a Tier 2 change: run `move`.
+    - `amend`: the person answered `amending`, a blocking decision, `add a requirement: <words>`,
+      on a Tier 2 change whose spec doesn't hold it yet: run `amend`, then `decided` (378 R11).
     - `upgrade`: the person answered `upgrading`, a blocking decision, `upgrade to Tier 2`, on a
       Tier 1 change: run `upgrade`. A record left with the tier still 1 names it again, to finish.
     - `spec`: an upgraded change (`upgraded`) owes its spec before round `round` builds: draft it
@@ -4375,6 +4482,70 @@ EDITED = Path("runs") / "edited.md"
 WATCHED = ("decisions.md", "spec.md", EDITED.as_posix(), "runs/unrecorded")
 
 
+# The marker of an agent's own session (378 R4): `_claude()` gives it to every session, an agent's
+# own commands keep it (`session_marker()`), and `child_env()` strips it from every host command.
+# `tell`, the person's write, refuses while it is set. Like `AUTOPILOT_RUN_ENV`, a guard against
+# an agent running `tell` by accident, not a boundary against one that unsets it on purpose.
+AGENT_SESSION_ENV = "SDLC_FACTORY_AGENT_SESSION"
+# The ledger's third row (378 R2): the person's write of `decisions.md` through `tell`, from the
+# text it read (`from`, its `_record_digest()`, or `PERSON_FROM_MISSING`) to the text it wrote
+# (`sha256`). With `from`, it never equals a `_ledger_line()` row, so it vouches for no record.
+PERSON_FROM_MISSING = "missing"
+
+
+def session_marker() -> dict[str, str]:
+    """`AGENT_SESSION_ENV` as this process has it, to give back to an agent's own command, which
+    `child_env()` would strip; empty outside a session."""
+    value = os.environ.get(AGENT_SESSION_ENV)
+    return {AGENT_SESSION_ENV: value} if value else {}
+
+
+def _text_digest(text: bytes | str | None) -> str:
+    """A text's `_record_digest()`, `PERSON_FROM_MISSING` for a file that isn't there."""
+    if text is None:
+        return PERSON_FROM_MISSING
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", errors="replace")
+    return _record_digest(text)
+
+
+def _write_row(root: Path, folder: Path, record: str, was: str | None, text: str) -> None:
+    """Append the person's-write row for `record` in change `folder`, from `was` (None: it wasn't
+    there) to `text`, before the write. Raises OSError when it can't, so nothing is written."""
+    row = {"change": folder.name, "record": record, "from": _text_digest(was)}
+    _append_ledger(root, json.dumps(row | {"sha256": _text_digest(text)}) + "\n")
+
+
+def person_chain(root: Path, folder: Path, before: bytes | None, now: bytes | None) -> bool:
+    """Whether `decisions.md` went from `before` to `now` by the person's writes alone (378 R3):
+    a chain of this change's person's-write rows, each one's `from` the last one's `sha256`, from
+    `before`'s digest to `now`'s. An agent's edit anywhere on the way breaks it. Bounded by the
+    rows; False without a ledger."""
+    where = _slot_dir(root)
+    try:
+        lines = (where / RECORDS_LEDGER).read_text(encoding="utf-8").splitlines() if where else []
+    except (OSError, UnicodeDecodeError):
+        return False
+    steps: dict[str, set[str]] = {}
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(row, dict) and row.get("change") == folder.name
+            and row.get("record") == "decisions.md" and "from" in row
+        ):  # fmt: skip
+            steps.setdefault(str(row["from"]), set()).add(str(row.get("sha256")))
+    reached, edge, goal = {_text_digest(before)}, {_text_digest(before)}, _text_digest(now)
+    for _ in range(sum(len(v) for v in steps.values())):
+        edge = {n for e in edge for n in steps.get(e, ())} - reached
+        if not edge:
+            break
+        reached |= edge
+    return goal in reached and goal != _text_digest(before)
+
+
 def watched_texts(folder: Path) -> dict[str, bytes | None]:
     """Each of `WATCHED` as it stands in change `folder`, its bytes, or None when it isn't there."""
     out: dict[str, bytes | None] = {}
@@ -4399,6 +4570,11 @@ def session_edits(
     can't take is said in the stop, never a pass."""
     now = watched_texts(folder)
     changed = [rel for rel in WATCHED if now[rel] != before.get(rel)]
+    # The person's own words, written by `tell` while the session ran (378 R3): never the agent's.
+    if "decisions.md" in changed and person_chain(
+        root, folder, before.get("decisions.md"), now["decisions.md"]
+    ):
+        changed.remove("decisions.md")
     if not changed:
         return None
     path = folder / EDITED
@@ -6061,7 +6237,9 @@ def child_env(cpus: int | None = None) -> dict[str, str]:
     check and the build, the worktree setup, the UI server, the screenshot command and `claude`.
     This one without the loops' markers (`AUTOPILOT_RUN_ENV`, `landing.TRAIN_RUN_ENV`), even when
     they are set here, so no host command or agent, nor anything it runs, is ever one of a loop's
-    own children (216 R2), nor `MACHINE_HELD`, an agent's own hint (355 R7); with `cpus`,
+    own children (216 R2), nor `MACHINE_HELD`, an agent's own hint (355 R7), nor
+    `AGENT_SESSION_ENV`, which an agent's own commands get back (`session_marker()`, 378 R4); with
+    `cpus`,
     `SDLC_CPUS` set to it over any value already set (237 R3, 355 R11), and without, `SDLC_CPUS`
     as this process has it. `take_markers()` still guards what
     this doesn't reach: git and its hooks, which get `git_env()` (333), and `sdlc.py`. Never
@@ -6069,7 +6247,9 @@ def child_env(cpus: int | None = None) -> dict[str, str]:
     from `host_env()`, so none of them finds the plugin's own virtual environment on `PATH`
     (332). Nor a session's own `CLAUDE_CODE_SHELL_PREFIX` (363): a wrapper `_claude()` wrote is
     taken out, a host's own kept."""
-    markers = (AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV, MACHINE_HELD)
+    markers = (
+        AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV, MACHINE_HELD, AGENT_SESSION_ENV,
+    )  # fmt: skip
     env = {k: v for k, v in host_env().items() if k not in markers}
     # A session's own command wrapper (363) reaches nothing it runs; a host's own prefix does.
     if COMMAND_PREFIX_RE.match(PurePosixPath(env.get(SHELL_PREFIX_ENV, "")).name):
@@ -6637,6 +6817,134 @@ def cli_move(root: Path, args) -> int:
     return cmd_move(root, args.id)
 
 
+def cmd_amend(root: Path, ident: str) -> int:
+    """Add a requirement to a Tier 2 spec, once the person's answer to a blocking decision said
+    so (378 R11, R12): refused unless `verdicts` names `amend`, and for a line autopilot decided
+    or a Tier 1 change. One fixed edit of `spec.md` (`amend_spec()`), no model in it; a rerun finds
+    the `(added by D<n>)` item, and `verdicts` names `amend` no more. Commits nothing, and writes
+    nothing else."""
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    out = {"change": folder.name}
+    if change_tier(folder) != 2:
+        return emit({**out, "refusals": ["amend takes a Tier 2 change: a Tier 1 has no "
+                                         "numbered requirements to add to"]}, 1)  # fmt: skip
+    robot = [d["id"] for d in amend_answers(read_ledger(folder), "autopilot")]
+    state, refusal = run_state.loop_state(root, ident, None)
+    if refusal:
+        return emit({**out, "refusals": [refusal]}, 1)
+    if state["next"] != "amend":
+        why = f"verdicts says {state['next']!r}, not 'amend'"
+        if robot:
+            why += (f": {', '.join(robot)} was decided by autopilot, and a requirement is the "
+                    "person's to add")  # fmt: skip
+        return emit({**out, "refusals": [why]}, 1)
+    amending = state["amending"]
+    out["decision"] = amending["decision"]
+    spec = folder / "spec.md"
+    done = amend_spec(spec.read_text(encoding="utf-8"), amending["words"], amending["decision"])
+    if done is None:
+        why = "spec.md's ## Requirements holds no requirement to add after: edit it by hand"
+        return emit({**out, "refusals": [why]}, 1)
+    text, out["requirement"] = done
+    spec.write_text(text, encoding="utf-8", newline="\n")
+    return emit({**out, "spec": spec.relative_to(root).as_posix(), "refusals": []})
+
+
+@command(
+    "amend",
+    "add a requirement to a Tier 2 spec on the person's answer",
+    arg("id"),
+)
+def cli_amend(root: Path, args) -> int:
+    return cmd_amend(root, args.id)
+
+
+# Where the build skill puts the person's words for `tell`, with `Write`: never on a command line.
+TELL_FILE = Path("runs") / "tell.md"
+# The person's direction line `tell` appends, and any `R<n>` line it counts past.
+R_LINE_RE = re.compile(r"^- \[[ x]\] R(\d+) \(")
+
+
+def cmd_tell(root: Path, ident: str, to: str) -> int:
+    """Write the person's words from `runs/tell.md` into `decisions.md` (378 R1, R10): with `to`
+    `direction`, `- [x] R<n> (person, direction): <words>` at the end, `<n>` one past the highest
+    `R` there, under a `# Decisions` heading where there is no ledger; with `to` an open finding's
+    `D<n>`, that line ticked with ` → decided: <words>`. The person's-write row goes to the records
+    ledger first (`_write_row()`), so a session running meanwhile reads the change as the
+    person's (`person_chain()`), then the words file is removed; its output gives the `words` it
+    wrote, for the supervisor to show the person. Refused, writing nothing, inside
+    an agent's session (`AGENT_SESSION_ENV`, R4), at any stage but `build`, with no words, words
+    over more than one line, an `R` id that would clash, or a `D<n>` that isn't an open finding.
+    The person's own write: nothing else runs it, and it commits nothing."""
+    if os.environ.get(AGENT_SESSION_ENV):
+        why = f"tell is the person's write, never an agent's: {AGENT_SESSION_ENV} is set"
+        return emit({"refusals": [why]}, 1)
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    out = {"change": folder.name, "to": to}
+    stage = frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+    if stage != "build":
+        why = (f"{folder.name} is at stage: {stage}: tell writes to a run at stage: build; at "
+               "stage: test the person answers through /sdlc-factory:decide")  # fmt: skip
+        return emit({**out, "refusals": [why]}, 1)
+    words_path = folder / TELL_FILE
+    try:
+        words = words_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return emit({**out, "refusals": [f"there is no {TELL_FILE.as_posix()} to read"]}, 1)
+    if not words:
+        return emit({**out, "refusals": [f"{TELL_FILE.as_posix()} is empty"]}, 1)
+    if "\n" in words:
+        why = f"{TELL_FILE.as_posix()} runs over more than one line: give the words as one line"
+        return emit({**out, "refusals": [why]}, 1)
+    path = folder / "decisions.md"
+    was = path.read_text(encoding="utf-8") if path.is_file() else None
+    lines = (was or "").splitlines(keepends=True)
+    if to == "direction":
+        n = 1 + max((int(m.group(1)) for m in map(R_LINE_RE.match, lines) if m), default=0)
+        ident_r = f"R{n}"
+        if re.search(rf"\b{ident_r} \(", was or ""):
+            why = f"{ident_r} is in decisions.md already, in a line tell doesn't read: fix it"
+            return emit({**out, "refusals": [why]}, 1)
+        body = was if was is not None else "# Decisions\n\n"
+        body += "" if not body or body.endswith("\n") else "\n"
+        text = f"{body}- [x] {ident_r} (person, direction): {words}\n"
+        out["id"] = ident_r
+    else:
+        entry = next((d for d in read_ledger(folder) if d["id"] == to), None)
+        if entry is None or entry["kind"] != "finding" or not entry["open"]:
+            why = f"{to} isn't an open finding in decisions.md: tell answers a finding or directs"
+            return emit({**out, "refusals": [why]}, 1)
+        for i, line in enumerate(lines):
+            m = LEDGER_RE.match(line)
+            if m and m.group(2) == to:
+                body = line.rstrip("\r\n").replace("- [ ] ", "- [x] ", 1)
+                lines[i] = f"{body}{DECIDED}{words}\n"
+                break
+        text = "".join(lines)
+        out["id"] = to
+    try:
+        _write_row(root, folder, "decisions.md", was, text)
+    except OSError as e:
+        return emit({**out, "refusals": [f"the records ledger couldn't take the write: {e}"]}, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    words_path.unlink()
+    return emit({**out, "words": words, "refusals": []})
+
+
+@command(
+    "tell",
+    "write the person's words from runs/tell.md into decisions.md, mid-run",
+    arg("id"),
+    arg("--to", required=True, help="`direction`, or an open finding's D<n>"),
+)
+def cli_tell(root: Path, args) -> int:
+    return cmd_tell(root, args.id, args.to)
+
+
 def cmd_restart(root: Path, ident: str, words: str | None) -> int:
     """Send an escalated change back to the factory, once the person said yes: the checks `start`
     made (`restart_state()`), then `build/round-<R>.restart.md`, then `decision.md` renamed to
@@ -6790,8 +7098,9 @@ LAND_TASK_STEP = {
     "land-reask": "mend",
 }  # fmt: skip
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at: a
-# decision to answer, and an upgrade with the spec it owes. The board keeps a copy, pinned.
-PAUSES = ("decide", "move", "upgrade", "spec")
+# decision to answer, a move or an amendment of the spec, and an upgrade with the spec it owes. The
+# board keeps a copy, pinned.
+PAUSES = ("decide", "move", "amend", "upgrade", "spec")
 # What moves a stopped run on, by its way: the record's `NEXT:` line, the command and a few words,
 # so it reads in two lines of a card at phone width (the board's `next:`, `status`'s `→` line).
 WAYS = {
@@ -6840,7 +7149,7 @@ WAYS_WHY = {
 # `run_state.py` gives `out["next"]` and holds it to this list and the table.
 STEPS = (
     "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "move",
-    "upgrade", "spec", "parked", "direct", "precheck", "handback", "done", "stop",
+    "amend", "upgrade", "spec", "parked", "direct", "precheck", "handback", "done", "stop",
 )  # fmt: skip
 # The run's own token counts, as `runs/costs.jsonl` names them, from the result's `usage`.
 USAGE_FIELDS = {
@@ -7326,6 +7635,7 @@ def _claude(
     else:
         weight = AGENT_HOLD["weight"] or 1
         told = {MACHINE_HELD: str(weight)}
+    told[AGENT_SESSION_ENV] = "1"
     done = None
     try:
         done = subprocess.run(
@@ -7590,7 +7900,7 @@ def command_slots(root: Path, change: str, level: str, record: Path | None) -> d
     prefix could change the answer to (`bash_rules()`, `rules_fall_back()`, D6, 376): Bash
     permission rules match the agent's own command, not the wrapper, as seen on Claude Code 2.1.346
     (`RULES_MATCH`), so from that `claude` on only a file with a `deny` or `ask` Bash rule, or
-    whose rules can't be known, falls back (D1), and before it, any Bash rule does; or with a
+    whose rules can't be known, falls back (D1); or with a
     `claude` `COMMAND_SLOTS_OFF` names. The plan names the session's checkout, change, level and
     change folder, the git common dir and the version."""
     if _windows() or SHELL_PREFIX_ENV in os.environ:
@@ -7827,7 +8137,7 @@ def _run_unheld(command: str) -> int:
     server), run as it would run without the prefix, holding nothing: the session holds
     nothing either (R2)."""
     sys.stdout.flush()
-    done = subprocess.run(_agent_shell(command), env=child_env())
+    done = subprocess.run(_agent_shell(command), env={**child_env(), **session_marker()})
     return 128 - done.returncode if done.returncode < 0 else done.returncode
 
 
@@ -7866,7 +8176,7 @@ def cmd_command_run(
                 done = subprocess.run(
                     _agent_shell(command),
                     env={**child_env(machine_share(weight, machine["slots"])),
-                         MACHINE_HELD: str(weight)},
+                         MACHINE_HELD: str(weight), **session_marker()},
                 )  # fmt: skip
             except OSError as e:
                 print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)

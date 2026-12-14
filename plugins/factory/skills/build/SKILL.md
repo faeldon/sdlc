@@ -26,6 +26,8 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py restart *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py upgrade *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py amend *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py tell *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py ready *)'
   - 'Bash(git diff *)'
 disable-model-invocation: true
@@ -640,6 +642,21 @@ the next step for that change. A `problem` is a stop, reported for that change a
    `stop`, removed on any other step. It also writes the step it read, with since when, to
    `.sdlc/work/NNN-slug/runs/step.md`, which the board's step track reads; leave both to it.
 
+   **Findings.** Whatever `next` names, the reading lists `findings`: each open finding line an
+   agent raised (`- FINDING:`), as `id`, `source` and `text`. A finding stops nothing and asks
+   nothing. Tell the person each id the first time a reading lists it, naming the change, who
+   raised it and its words, without stopping the run or asking a question. When the person answers
+   one while the change is at `stage: build`, `Write` their words, as they gave them, to
+   `.sdlc/work/NNN-slug/runs/tell.md` and record them on that line:
+
+   ```bash
+   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py tell <NNN> --to <D>
+   ```
+
+   It ticks the finding with their words, and refuses any line that isn't an open finding. Show
+   the person the `words` it reports it wrote, exactly. A
+   finding still open at `stage: test` is asked by `/sdlc-factory:decide`.
+
    - **`build`**: no builder report exists yet (a run that stopped before the first), or a
      restart's or an upgrade's round has none: go back to step 1. At an upgrade's round the
      builder is resumed, told the decision, its answer and the approved spec, rewrites `plan.md`
@@ -715,6 +732,13 @@ the next step for that change. A `problem` is a stop, reported for that change a
      names `move`. Only the person's answer moves a requirement, never an agent's question or your
      reading of it, and you never edit `spec.md` yourself.
 
+     **An answer that adds a requirement.** When the person chooses, or types, that a Tier 2 spec
+     gains a requirement (a builder offers it as `add a requirement: <the requirement>`, for a
+     direction no numbered requirement covers), write their answer starting with exactly those
+     words, `→ decided: add a requirement: <the requirement, in their words or the option's>`, and
+     run no `decided` yet: the next `verdicts` names `amend`. Only the person's answer adds a
+     requirement, never an agent's question or your reading of it.
+
    - **`direct`**: the builder has a direction of the person's it hasn't been sent (`directing`'s
      `R` ids), or raised again a line the person already answered (its `D` ids, `again`): never
      ask the person that one again. The builder is resumed, told the words or the answer, and
@@ -734,6 +758,17 @@ the next step for that change. A `problem` is a stop, reported for that change a
 
      ```bash
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move <NNN> && uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task decided --decision <D>
+     ```
+
+   - **`amend`**: the person's answer to `amending`'s `decision` adds a requirement to the spec.
+     The script makes one fixed edit to `spec.md`: one line after the last item of
+     `## Requirements`, `R<k>. <the words> (added by D<n>)`, `<k>` the next number. It commits
+     nothing, and a rerun finds the requirement there and adds nothing. Then the builder carries on
+     with the answer, and the next review checks the new requirement with the rest. A refusal from
+     either is a stop for the change, reported.
+
+     ```bash
+     uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py amend <NNN> && uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task decided --decision <D>
      ```
 
    - **`upgrade`**: the person's answer to `upgrading` makes this Tier 1 change a Tier 2. The script
@@ -863,17 +898,25 @@ the next step for that change. A `problem` is a stop, reported for that change a
 ### Words for a running change
 
 When the person gives words for a change at `stage: build` that answer no question you asked
-them (*keep the screen in this change, build it in mock mode*), they are a direction. Write them
-with `Edit` at the end of that change's `decisions.md` (`Write` it with a `# Decisions` heading
-first when it doesn't exist) as `- [x] R<n> (person, direction): <their words, as they gave
-them>`, `<n>` one past the highest `R` there, and say back which change they are for and that
-they reach its builder at its next builder step (a rework, a fix, an answer, a mend, or the
-`direct` step `verdicts` then names). When their words don't name the change and more than one
-is building, ask which first. Never put the words on a command line, never write words they
+them (*keep the screen in this change, build it in mock mode*), they are a direction. `Write`
+them, as they gave them, on one line, to that change's `.sdlc/work/NNN-slug/runs/tell.md`, then
+have the script write them into its ledger:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py tell <NNN> --to direction
+```
+
+It appends `- [x] R<n> (person, direction): <their words>` to `decisions.md` and removes the
+words file. It records the write as the person's, so an agent session running meanwhile is never
+stopped for it. Never `Edit` `decisions.md` for a direction. Say back which change the words are
+for, the `words` the script reports it wrote, exactly, and that they reach its builder at its next builder step (a rework, a fix, an answer, a mend,
+or the `direct` step `verdicts` then names). When their words don't name the change and more than
+one is building, ask which first. Never put the words on a command line, never write words they
 didn't give, and never add your own reading of them. The builder raises a direction that
-contradicts a numbered requirement as a blocking decision, which comes to the person as any
-`decide` does. At `stage: test` write none: point them to `/sdlc-factory:decide`, or to a
-restart's `yes, <words>`.
+contradicts a numbered requirement as a blocking decision, and at Tier 2 one that asks for what no
+requirement covers as a blocking decision offering `add a requirement: …`; each comes to the
+person as any `decide` does. A refusal from `tell` is reported, and nothing is written. At
+`stage: test` write none: point them to `/sdlc-factory:decide`, or to a restart's `yes, <words>`.
 
 ## Step 4 — Report it ready to land
 

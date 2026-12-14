@@ -335,3 +335,14 @@ def test_agents_md_fits_100_columns() -> None:
     """187 R20 (nit 2026-11-19-41): no line of AGENTS.md runs past 100 columns."""
     lines = _text(ROOT / "AGENTS.md").splitlines()
     assert [n for n, line in enumerate(lines, 1) if len(line) > 100] == []
+
+
+def test_tell_and_amend_are_on_both_maps() -> None:
+    """378 R16: the person's write mid-run, `tell`, and the spec's second fixed edit, `amend`,
+    each have an entry in the feature map and a place on the process map."""
+    entries = _entries()
+    [build] = [ln for ln in _text(PROCESS).splitlines() if 'fbuild["/sdlc-factory:build' in ln]
+    calls = build.split("calls: ", 1)[1].split("<br/>", 1)[0].split(", ")
+    for term in ("tell", "amend"):
+        assert term in entries, term
+        assert term in calls, term

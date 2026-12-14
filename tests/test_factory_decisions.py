@@ -2092,3 +2092,198 @@ def test_an_autopilot_spec_prompt_offers_no_nits(tmp_path, capsys, claude, monke
     prompt = claude()[-1]["argv"][1]
     assert "never break or relax one yourself" in prompt, "autopilot's own part is there"
     assert "These open nits" not in prompt and OFFERED_NIT not in prompt
+
+
+# ---------------------------------------------------------------- the person's words mid-run (378)
+
+
+def _tell(root: Path, words: str) -> Path:
+    """The words file the build skill writes with `Write` before it runs `tell`."""
+    path = root / ".sdlc" / "work" / NAME / "runs" / "tell.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(words, encoding="utf-8", newline="\n")
+    return path
+
+
+@pytest.mark.portable
+def test_tell_appends_a_direction_and_removes_the_words_file(tmp_path, capsys) -> None:
+    """378 R1: `tell --to direction` writes a `# Decisions` heading where there is no ledger, then
+    `- [x] R<n> (person, direction): <words>`, `<n>` one past the highest `R`, and removes
+    `runs/tell.md`; the direction is one `read_directions()` reads."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    words = _tell(root, "Keep the screen in this change.\n")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 0 and out["id"] == "R1", out
+    assert not words.exists()
+    ledger = (folder / "decisions.md").read_text(encoding="utf-8")
+    assert ledger == (
+        "# Decisions\n\n- [x] R1 (person, direction): Keep the screen in this change.\n"
+    )
+    (folder / "decisions.md").write_text(
+        ledger + "- [ ] D1 (builder round 1, default): Page at 50?\n"
+        "- [x] R4 (person, restart): Build it in mock mode.",
+        encoding="utf-8",
+    )
+    _tell(root, "Build it in mock mode.")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 0 and out["id"] == "R5", out
+    lines = (folder / "decisions.md").read_text(encoding="utf-8").splitlines()
+    assert lines[-2:] == [
+        "- [x] R4 (person, restart): Build it in mock mode.",
+        "- [x] R5 (person, direction): Build it in mock mode.",
+    ], lines
+    assert [d["id"] for d in factory.read_directions(folder)] == ["R1", "R5"]
+
+
+@pytest.mark.portable
+def test_tell_refuses_outside_build(tmp_path, capsys) -> None:
+    """378 R1: refused, writing nothing and keeping the words file, at any stage but `build`, with
+    no words file or an empty one, with words over two lines, and where the next `R` id is taken."""
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    words = _tell(root, "Keep the screen.\n")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 1 and "stage: test" in out["refusals"][0], out
+    assert words.exists() and not (folder / "decisions.md").exists()
+    intent = folder / "intent.md"
+    text = intent.read_text(encoding="utf-8").replace("stage: test", "stage: build")
+    intent.write_text(text, encoding="utf-8", newline="\n")
+    for text, said in (("  \n", "empty"), ("One.\nTwo.\n", "one line")):
+        _tell(root, text)
+        code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+        assert code == 1 and said in out["refusals"][0], out
+    words.unlink()
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 1 and "runs/tell.md" in out["refusals"][0], out
+    clash = "# Decisions\n\n- [x] R1 (person, direction): One.\n  R2 (person, direction): Two.\n"
+    (folder / "decisions.md").write_text(clash, encoding="utf-8")
+    _tell(root, "Three.")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 1 and "R2" in out["refusals"][0], out
+    assert (folder / "decisions.md").read_text(encoding="utf-8") == clash
+
+
+# ---------------------------------------------------------------- findings (378)
+
+# A finding in each shape an agent writes one: bare, continued, backticked, indented.
+FINDINGS = (
+    "- FINDING: The spec's R2 assumes one draft per user; the code allows many.\n"
+    "- FINDING: The scope is wrong: the list view\n"
+    "  also needs the archive page.\n"
+    "`- FINDING: The approach misses the import path.`\n"
+    "  - FINDING: R4 names a table that doesn't exist.\n"
+)
+FOUND = [
+    "The spec's R2 assumes one draft per user; the code allows many.",
+    "The scope is wrong: the list view also needs the archive page.",
+    "The approach misses the import path.",
+    "R4 names a table that doesn't exist.",
+]
+
+
+def test_findings_are_filed_once_in_every_shape(tmp_path, capsys) -> None:
+    """378 R6: a `- FINDING:` line, bare, continued, backticked or indented, in a builder report
+    and in a review, is filed once by its text as `(<source>, finding)`, after the decisions the
+    same pass files; never a re-raise, and the same text from a later round files nothing."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, "- DECISION: [default] Page at 50? Going ahead with 50.\n", FINDINGS)
+    _review(root, 1, "code", "VERDICT: PASS")
+    review = folder / "reviews" / "round-1" / "code.md"
+    review.write_text(review.read_text() + FINDINGS.replace("R4", "R5").replace("R2", "R3"))
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["added"] == [f"D{n}" for n in range(1, 8)], out
+    assert (out["pending"], out["assumed"], out["reraised"]) == ([], ["D1"], []), out
+    ledger = factory.read_ledger(folder)
+    findings = [d for d in ledger if d["kind"] == "finding"]
+    assert [d["text"] for d in findings[:4]] == FOUND
+    assert {d["source"] for d in findings} == {"builder round 1", "code round 1"}
+    assert all(d["open"] and not d["decided"] for d in findings)
+    lines = (folder / "decisions.md").read_text(encoding="utf-8").splitlines()
+    assert f"- [ ] D2 (builder round 1, finding): {FOUND[0]}" in lines
+    _build_report(root, 2, FINDINGS)
+    assert _run(capsys, factory.cmd_decisions, root, "008")[1]["added"] == [], "once, by text"
+    _answer(root, "D2", "seen")
+    _build_report(root, 3, FINDINGS)
+    _, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert (out["added"], out["reraised"]) == ([], []), out
+
+
+def test_tell_ticks_an_open_finding_and_refuses_any_other_line(tmp_path, capsys) -> None:
+    """378 R10: `tell --to D<n>` ticks that open finding with the person's words, under a
+    person's-write row; a default, a blocking line, a ticked finding or no line at all is refused,
+    writing nothing."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, "- DECISION: [default] Page at 50? Going ahead with 50.\n", FINDINGS)
+    _run(capsys, factory.cmd_decisions, root, "008")
+    _tell(root, "Seen: one draft per user is right.")
+    before = (folder / "decisions.md").read_bytes()
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "D2")
+    assert code == 0 and out["id"] == "D2", out
+    assert out["words"] == "Seen: one draft per user is right.", "shown back exactly"
+    after = (folder / "decisions.md").read_bytes()
+    assert factory.person_chain(root, folder, before, after), "under a person's-write row"
+    d2 = next(d for d in factory.read_ledger(folder) if d["id"] == "D2")
+    assert (d2["decided"], d2["answer"], d2["decided_by"]) == (
+        True, "Seen: one draft per user is right.", "person"
+    )  # fmt: skip
+    ledger = (folder / "decisions.md").read_text(encoding="utf-8")
+    for target in ("D1", "D2", "D9"):
+        words = _tell(root, "Seen.")
+        code, out = _run(capsys, factory.cmd_tell, root, "008", target)
+        assert code == 1 and "isn't an open finding" in out["refusals"][0], out
+        assert words.exists()
+    assert (folder / "decisions.md").read_text(encoding="utf-8") == ledger
+
+
+def test_the_landing_reads_an_unread_finding_as_no_decision(tmp_path, capsys, monkeypatch) -> None:
+    """378 R7: an open finding is no open or assumed decision at the landing; it asks for it in
+    its own words, `a finding no person has read: D<n>`, and once read the landing names none."""
+    monkeypatch.setattr(factory, "_sdlc", lambda args, cwd, **kw: (0, {}, ""))
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, FINDINGS.splitlines(keepends=True)[0])
+    _run(capsys, factory.cmd_decisions, root, "008")
+    _decision(root, "", head="DECISION: READY")
+    cfg = factory.load_config(root)[0]
+    kinds: list[str] = []
+    signals = factory.landing.land_signals(folder, root, "READY", cfg, pre={}, kinds=kinds)[0]
+    assert "decisions still open or assumed in decisions.md" not in signals, signals
+    assert kinds[signals.index("a finding no person has read: D1")] == "finding", signals
+    _answer(root, "D1", "seen")
+    signals = factory.landing.land_signals(folder, root, "READY", cfg, pre={})[0]
+    assert not [s for s in signals if "D1" in s or "decisions still open" in s], signals
+
+
+def test_an_escalation_never_lists_a_finding_as_its_reason(tmp_path, capsys) -> None:
+    """378 R7: on an ESCALATE change, `escalation_lines()` names each reason and never a finding,
+    open or read."""
+    root = _escalated_for(tmp_path, capsys, LOOK_REASON)
+    folder = root / ".sdlc" / "work" / NAME
+    ledger = folder / "decisions.md"
+    ledger.write_text(ledger.read_text(encoding="utf-8") + f"- [ ] D2 (code round 1, finding): "
+                      f"{FOUND[0]}\n", encoding="utf-8")  # fmt: skip
+    assert factory.read_ledger(folder)[1]["kind"] == "finding"
+    assert factory.landing.escalation_lines(root, folder) == ["D1: not cleared"]
+    _answer(root, "D2", "seen")
+    assert factory.landing.escalation_lines(root, folder) == ["D1: not cleared"]
+
+
+def test_ask_lists_open_findings(tmp_path, capsys) -> None:
+    """378 R10: at `stage: test`, `ask` lists each open finding as an item, `kind: finding`, its
+    reply the report that raised it; one answered with words reads as a look does, no rebuild."""
+    root = _change(tmp_path, stage="test")
+    _build_report(root, 1, FINDINGS.splitlines(keepends=True)[0])
+    _run(capsys, factory.cmd_decisions, root, "008")
+    _decision(root, "")
+    code, out = _run(capsys, factory.cmd_ask, root, "008", None)
+    assert code == 0 and out["items"] == [
+        {"id": "D1", "kind": "finding", "source": "builder round 1",
+         "reply": "build/round-1.md", "question": FOUND[0], "options": [], "why": None,
+         "escalated": None, "confirm": None},
+    ], out  # fmt: skip
+    _answer(root, "D1", "seen, and it is right")
+    code, out = _run(capsys, factory.cmd_ask, root, "008", "D1")
+    assert code == 0 and out["items"] == [] and out["next"] == "ship", out

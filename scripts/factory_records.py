@@ -82,7 +82,9 @@ SPEC_DRAFT = Path("runs") / "spec-draft.md"
 VERDICT_RE = re.compile(r"^VERDICT: (PASS|CHANGES)\s*$")
 DECISION_RE = re.compile(r"^DECISION: (READY|ESCALATE)\s*$")
 CHANGE_RE = re.compile(r"^\s*- CHANGE:\s*(.+?)\s*$")
-LEDGER_RE = re.compile(r"^- \[( |x)\] (D\d+) \(([^,)]+), (blocking|default|look)\): (.+?)\s*$")
+LEDGER_RE = re.compile(
+    r"^- \[( |x)\] (D\d+) \(([^,)]+), (blocking|default|look|finding)\): (.+?)\s*$"
+)
 # The approver's reasons beyond the ledger, `- ESCALATED: gate: …` or `look: …` (any other word
 # but `D<n>` a look), and the source `decisions` files a look line under; with the factory's
 # `newest_round()`, what tells a current look line from history.
@@ -178,7 +180,7 @@ HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
 APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
 RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at.
-PAUSES = ("decide", "move", "upgrade", "spec")
+PAUSES = ("decide", "move", "amend", "upgrade", "spec")
 # A run upgraded to Tier 2 part way: `build/round-<P>.upgraded.md`, round P the upgraded run's
 # first, which `upgraded_build()` reads.
 UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")
@@ -586,12 +588,13 @@ def reading(folder: Path) -> dict:
     open box the ledger can't read, or a file that won't. `reasons` are the current decision's
     `gate` and `look` reasons, each with whether it is `filed` (a look with a current ledger line)
     and `cleared` (a look acknowledged; a gate never here: `needs_of()` reads the hand gate), and
-    `looks` the current look lines still open, and `specifying`, whether its spec is under way
+    `looks` the current look lines still open, `findings` the open finding lines (378 R9), never
+    pending, assumed or a decision line, and `specifying`, whether its spec is under way
     (`specifying()`). A look line is current only while it names the newest round and the
     current decision gives it word for word. Never raises."""
     found = {"decision": None, "reconsider": False, "pending": [], "assumed": [],
              "ledger_lines": 0, "problems": [], "reasons": [], "looks": [],
-             "specifying": False}  # fmt: skip
+             "specifying": False, "findings": []}  # fmt: skip
     try:
         lines = _text_or_empty(folder / DECISION_FILE).splitlines()
         answer = opening(lines, DECISION_RE)
@@ -618,6 +621,11 @@ def reading(folder: Path) -> dict:
                 seen.add(words)
             else:
                 found["looks"].append({"id": m.group(2), "by": m.group(3), "text": words})
+            continue
+        if m.group(4) == "finding":
+            # What an agent told the person (378 R7): no decision, never pending or assumed.
+            if m.group(1) == " ":
+                found["findings"].append({"id": m.group(2), "by": m.group(3), "text": m.group(5)})
             continue
         found["ledger_lines"] += SETTLED not in line
         if m.group(1) == " ":
@@ -657,8 +665,9 @@ def open_ledger(folder: Path) -> dict:
     as `{"id", "by", "text", "options", "why", "line"}` (`sub_lines()`, `line` from 1), `blocking`,
     each unticked blocking line as `{"id", "by", "text", "line"}`, and `problems`: `GARBLED_LEDGER`
     for an open box that won't read, a line for each open blocking line (ship's yes can't answer
-    one), or a file that won't read. A look line is never listed, open or not, nor is any ticked
-    line: superseded, settled, decided or autopilot's. Empty with no ledger. Never raises."""
+    one), or a file that won't read. A look or finding line is never listed, open or not, nor is
+    any ticked line: superseded, settled, decided or autopilot's. Empty with no ledger. Never
+    raises."""
     found: dict = {"assumed": [], "blocking": [], "problems": []}
     path = folder / LEDGER_FILE
     # Strict, not `_text_or_empty()`: ship's yes ticks defaults in this file, so a byte that
@@ -672,7 +681,7 @@ def open_ledger(folder: Path) -> dict:
     for i, line in enumerate(lines):
         m = LEDGER_RE.match(line)
         garbled = garbled or not m and line.startswith(OPEN_BOX)
-        if not m or m.group(1) != " " or m.group(4) == "look":
+        if not m or m.group(1) != " " or m.group(4) in ("look", "finding"):
             continue
         item = {"id": m.group(2), "by": m.group(3), "text": m.group(5)}
         if m.group(4) == "default":
@@ -750,8 +759,9 @@ def card_reading(folder: Path, problems: list[str]) -> dict:
     for line in _text_or_empty(folder / LEDGER_FILE).splitlines():
         m = LEDGER_RE.match(line)
         garbled = garbled or not m and line.startswith(OPEN_BOX)
-        # A look line is the approver's reason, read with the decision (`reading()`).
-        if m and m.group(4) == "look":
+        # A look line is the approver's reason, read with the decision (`reading()`); a finding
+        # asks nothing (378 R7), and `reading()` gives it.
+        if m and m.group(4) in ("look", "finding"):
             continue
         ledger_lines += bool(m) and SETTLED not in line
         if m and m.group(1) == " ":
@@ -768,6 +778,7 @@ def card_reading(folder: Path, problems: list[str]) -> dict:
         "assumed": assumed, "cost": cost(folder), "reconsider": read["reconsider"],
         "ledger_lines": ledger_lines, "reasons": read["reasons"], "looks": read["looks"],
         "accept": accept_verdict(folder), "specifying": read["specifying"],
+        "findings": read["findings"],
     }  # fmt: skip
 
 
@@ -1000,6 +1011,8 @@ def autonomy_counts(show, listing) -> dict | None:
     for e in filter(None, map(LEDGER_RE.match, (show(LEDGER_FILE) or "").splitlines())):
         by_id[e.group(2)] = e
         kind, text = e.group(4), e.group(5)
+        if kind == "finding":
+            continue  # what an agent told the person (378): no call, so none of these counts
         answer = text.split(DECIDED, 1)[1].strip() if DECIDED in text else ""
         if DECIDED_AUTOPILOT in text and e.group(1) == "x":
             # Autopilot's call, never the person's answer nor an override (216 R23).

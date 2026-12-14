@@ -6812,7 +6812,9 @@ def needs_of(rec: dict) -> list[str]:
     acknowledged, each current `look` to acknowledge, and
     `gate it green` while a `gate` reason has no current green hand gate), or, with no reason and
     no ledger line at all, or a look reason not yet filed, the escalation itself; a Tier 2 at
-    `plan` whose `spec.md` is written but whose stage never moved, its approval."""
+    `plan` whose `spec.md` is written but whose stage never moved, its approval; and last, at
+    `build` (stopped or not) and at `test` (READY or ESCALATE), each open finding in `findings`,
+    `read finding D<n>`, which stops nothing but is the person's to read (378 R9)."""
     needs = [f"fix: {p}" for p in rec.get("problems") or []]
     stage = rec.get("stage")
     if ship := rec.get("shipping"):
@@ -6823,6 +6825,8 @@ def needs_of(rec: dict) -> list[str]:
     if stage in ("shipped", "dropped"):
         return needs
     pending = [f"decide {d['id']}" for d in rec.get("pending") or []]
+    # What an agent told the person, unread (378 R9): theirs at `build` and at `test` alike.
+    findings = [f"read finding {d['id']}" for d in rec.get("findings") or []]
     if stage == "build":
         stop, mend = rec.get("stopped"), rec.get("mending")
         if stop and mend_running(rec):
@@ -6857,6 +6861,8 @@ def needs_of(rec: dict) -> list[str]:
             needs.append("read the escalation")
     elif stage == "plan" and rec.get("tier") == 2 and rec.get("spec_filled"):
         needs.append("approve its spec")
+    if stage in ("build", "test"):
+        needs += findings
     return needs
 
 
@@ -6897,7 +6903,7 @@ def decide_step(rec: dict) -> str | None:
     factory's `/sdlc-factory:decide NNN`, while they hold a decision to make, defaults to confirm
     or a look to acknowledge; None otherwise. Status and the board both name it."""
     needs = rec.get("needs") or []
-    asks = ("decide ", "confirm ", "acknowledge ")
+    asks = ("decide ", "confirm ", "acknowledge ", "read finding ")
     if rec.get("stage") != "test" or not any(n.startswith(asks) for n in needs):
         return None
     return f"/sdlc-factory:decide {rec['id']}"

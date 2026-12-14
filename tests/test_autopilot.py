@@ -272,6 +272,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
         folder,
         DEFAULT_LINE,
         "- [x] D2 (code round 1, default): Log it? → settled by the approver: the spec says",
+        "- [ ] D3 (code round 1, finding): The spec's R2 assumes one draft per user.",
     )
     (folder / "build").mkdir()
     (folder / "build" / "land-1.ask.md").write_text("Rename it.\n", encoding="utf-8")
@@ -3111,3 +3112,52 @@ def test_autopilot_holds_a_change_at_direct(tmp_path, monkeypatch) -> None:
     got = ap.build_step(tmp_path, NAME, {"head": "abc"}, tmp_path, "008")
     assert got["hold"] == "the loop can't take the step 'direct'", got
     assert [c[0] for c in calls] == ["decisions", "verdicts"], calls
+
+
+@pytest.mark.portable
+def test_child_env_strips_the_agent_session_marker(monkeypatch) -> None:
+    """378 R4: no host command the factory starts is given `AGENT_SESSION_ENV`, even while it is
+    set here, as a session's own `factory.py check` would have it."""
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    assert factory.AGENT_SESSION_ENV not in factory.child_env()
+    assert factory.AGENT_SESSION_ENV not in factory.child_env(2)
+    assert factory.os.environ[factory.AGENT_SESSION_ENV] == "1", "it never edits this environment"
+
+
+def test_autopilot_never_answers_a_finding(tmp_path, capsys, monkeypatch) -> None:
+    """378 R10: a finding is the person's to read: `answer --by autopilot` refuses its line,
+    writing nothing, inside a live run's children too."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    path = _ledger(folder, "- [ ] D1 (builder round 1, finding): The scope is wrong.")
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    before = path.read_text(encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_answer, root, "008", "D1", "autopilot")
+    assert code == 1 and "person" in out["refusals"][0], out
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_autopilot_holds_an_unseen_finding(tmp_path) -> None:
+    """378 R14: an open finding is one no person has seen, so `hold_causes()` holds on it by id;
+    once the person ticks it, it holds no more."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    path = _ledger(folder, "- [ ] D3 (code round 1, finding): The scope is wrong.")
+    causes = ap.hold_causes(root, root, folder, {"guards": []})
+    assert "a finding no person has seen: D3" in causes, causes
+    path.write_text(path.read_text().replace("- [ ] D3", "- [x] D3").rstrip("\n")
+                    + " → decided: seen\n", encoding="utf-8")  # fmt: skip
+    assert not any("finding" in c for c in ap.hold_causes(root, root, folder, {"guards": []}))
+
+
+def test_autopilot_holds_its_own_amendment_answer(tmp_path) -> None:
+    """378 R14: a blocking line autopilot answered `add a requirement: …` is the person's to
+    make, so `hold_causes()` holds on it by id; the person's own answer holds nothing."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    line = "- [x] D2 (builder round 1, blocking): Add one? → decided{}: add a requirement: X"
+    path = _ledger(folder, line.format(" by autopilot"))
+    causes = ap.hold_causes(root, root, folder, {"guards": []})
+    assert "a requirement only the person adds: D2" in causes, causes
+    path.write_text(f"# Decisions\n\n{line.format('')}\n", encoding="utf-8")
+    assert not any("requirement" in c for c in ap.hold_causes(root, root, folder, {"guards": []}))

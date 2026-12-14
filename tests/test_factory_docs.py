@@ -346,12 +346,12 @@ def test_the_direction_part_says_a_departure_is_a_blocking_decision() -> None:
 
 
 def test_the_build_skill_writes_directions_as_the_persons_line() -> None:
-    """273 R10: the build skill writes the person's words as their direction line and runs the
-    step that sends them."""
+    """273 R10, 378 R15: the build skill has the person's words written as their direction line,
+    by `tell`, and runs the step that sends them."""
     skill = (ROOT / "plugins" / "factory" / "skills" / "build" / "SKILL.md").read_text(
         encoding="utf-8"
     )
-    assert "- [x] R<n> (person, direction): <their words, as they gave" in skill
+    assert "- [x] R<n> (person, direction): <their words>" in skill
     assert "factory.py agent <NNN> --task direct\n" in skill
     assert "### Words for a running change" in skill and "/sdlc-factory:decide" in skill
 
@@ -378,3 +378,59 @@ def test_the_docs_name_the_landing_probe() -> None:
     readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
     block = readme.split("\n[land]", 1)[1].split("\n\n", 1)[0]
     assert '# probe = "' in block, block
+
+
+# ---------------------------------------------------------------- directions and findings (378)
+
+FACTORY = ROOT / "plugins" / "factory"
+BUILD_SKILL = FACTORY / "skills" / "build" / "SKILL.md"
+SCRIPT = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py'
+
+
+def _joined(path: Path) -> str:
+    """A file's text with its lines joined and its spaces squeezed, so a rewrap reads alike."""
+    return " ".join(path.read_text(encoding="utf-8").split())
+
+
+def test_the_direction_part_offers_a_requirement_for_added_scope() -> None:
+    """378 R13: the builder's direction prompt, and its own file, raise added scope at Tier 2 as a
+    blocking decision whose first option is `add a requirement:`, and keep the contradiction
+    rule."""
+    told = factory.direction_text({"directions": [{"id": "R1", "words": "add an archive page"}]})
+    for text in (told, _joined(FACTORY / "agents" / "builder.md")):
+        assert "Tier 2" in text and "first option is `add a requirement:" in text, text
+        assert "follow R<k> over R<n>" in text
+
+
+def test_every_raising_prompt_names_the_finding_line() -> None:
+    """378 R13: the builder and every reviewer, the behaviour check among them, say when to write
+    a `- FINDING:` line, and that it stops nothing."""
+    files = [FACTORY / "agents" / "builder.md", *sorted((FACTORY / "agents").glob("reviewer-*.md"))]
+    assert FACTORY / "agents" / "reviewer-behaviour.md" in files
+    for path in files:
+        text = _joined(path)
+        assert "`- FINDING: <what you found" in text and "stops nothing" in text, path.name
+
+
+def test_the_build_skill_tells_directions_through_the_script() -> None:
+    """378 R15: a direction is `Write`n to `runs/tell.md` and written by `tell --to direction`,
+    never by `Edit` on decisions.md; a finding is reported once, without a stop, and answered by
+    `tell --to <D>`."""
+    text = _joined(BUILD_SKILL)
+    words = text.split("### Words for a running change", 1)[1].split("## Step 4", 1)[0]
+    assert "runs/tell.md" in words and f"{SCRIPT} tell <NNN> --to direction" in words
+    assert "Never `Edit` `decisions.md` for a direction" in words
+    assert "with `Edit` at the end" not in words
+    assert "**Findings.**" in text and "the first time a reading lists it" in text
+    assert "without stopping the run" in text and f"{SCRIPT} tell <NNN> --to <D>" in text
+
+
+def test_the_build_skill_names_the_amend_step() -> None:
+    """378 R15, R16: the `amend` step runs `amend`, then `decided`; an answer that adds a
+    requirement starts with exactly `add a requirement:`; `amend` is a step of the loop."""
+    text = _joined(BUILD_SKILL)
+    assert "- **`amend`**:" in text
+    assert f"{SCRIPT} amend <NNN> && {SCRIPT} agent <NNN> --task decided --decision <D>" in text
+    assert "`→ decided: add a requirement:" in text
+    assert factory.AMEND_ANSWER_RE.match("add a requirement: it lists drafts")
+    assert "amend" in factory.STEPS

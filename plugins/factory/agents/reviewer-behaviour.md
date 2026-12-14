@@ -111,6 +111,11 @@ chose it. The ledger keeps them under the line, and the approver and the person 
   - WHY: the spec's reopen keeps one draft
 ```
 
+Something the person should know now, that stops nothing and asks them nothing (the spec's scope
+is wrong, a premise in it doesn't hold), is neither a CHANGE nor a decision: write it as one line,
+`- FINDING: <what you found, and why it matters>`. The supervisor tells the person at once, and the
+run goes on.
+
 Then `## Notes`: each check in `checks.md` and what you expect of it, and anything you couldn't
 run and why. **End with `## Evidence`:** every command your verdict rests on, as `$ <command>`;
 cite only a command you ran in a shell, written exactly as you ran it. A path in it may say

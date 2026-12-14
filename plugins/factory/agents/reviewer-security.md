@@ -119,6 +119,11 @@ A finding is filed under the contract pass; one that belongs to another may open
 the colon (`- CHANGE: [correctness] path/to/file.py:42: …`), as may a `- PREEXISTING:` or
 `- NIT:` line.
 
+Something the person should know now, that stops nothing and asks them nothing (the spec's scope
+is wrong, a premise in it doesn't hold), is neither a CHANGE nor a decision: write it as one line,
+`- FINDING: <what you found, and why it matters>`. The supervisor tells the person at once, and the
+run goes on.
+
 Then `## Notes`: Medium, Low and Info findings with their fixes, each Low or Info one that is a nit
 (at most five) on a line of its own as `- NIT: path/to/file.py:42: what {<theme> <cost> <value>}`
 (never a reason for CHANGES, never verified: recorded in the change's `findings.md`), what is

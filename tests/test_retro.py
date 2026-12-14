@@ -3745,10 +3745,16 @@ not a ledger line
 
 def test_autonomy_counts_read_each_ledger_answer_by_its_mark() -> None:
     """169 R3: a landing's blanket yes is never a kept default (`KEPT_ANSWER` is a prefix of
-    `CONFIRMED`), and an approver's settled or superseded line is never the person's answer."""
+    `CONFIRMED`), and an approver's settled or superseded line is never the person's answer; a
+    finding, open or read, is no call and counts nowhere (378 R7)."""
     fr = sdlc.factory_records
     assert fr.CONFIRMED.startswith(fr.KEPT_ANSWER)
-    counts = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": LEDGER}))
+    findings = (
+        "- [ ] D12 (code round 1, finding): R2 assumes one draft per user\n"
+        "- [x] D13 (builder round 1, finding): the import path is missed → decided: seen\n"
+    )
+    ledger = LEDGER + findings
+    counts = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": ledger}))
     assert counts["defaults"] == {
         "kept": 1, "confirmed": 1, "changed": 1, "settled": 1, "superseded": 1, "open": 1,
         "autopilot": 0,

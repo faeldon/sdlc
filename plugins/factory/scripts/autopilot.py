@@ -755,8 +755,9 @@ def build_step(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
             main, commands("mend", num=num, roles=reading.get("mend")), tree, together=True
         )
         return out
-    if nxt in ("stop", "upgrade", "spec", "move"):
+    if nxt in ("stop", "upgrade", "spec", "move", "amend"):
         why = {"upgrade": factory.AUTOPILOT_UPGRADES, "move": factory.AUTOPILOT_MOVES,
+               "amend": factory.AUTOPILOT_AMENDS,
                "spec": "an upgraded change's spec is the person's"}.get(nxt)  # fmt: skip
         return {
             **out,
@@ -837,7 +838,8 @@ def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
     ESCALATE whose approver asks to reconsider the approach or gives a `gate` reason, an open
     default a reviewer or the approver raised that no later build made (`unbuilt_defaults()`,
     218), which `finish()` would otherwise answer and land unbuilt, or an acceptance check
-    `read_only_command()` refuses. Skills' cases, and what `land-check`
+    `read_only_command()` refuses, an open finding (378 R14), which no person has seen, or a
+    blocking line autopilot answered `add a requirement:`. Skills' cases, and what `land-check`
     excludes, are read at landing (`land_batch()`)."""
     causes = contract_lines(folder)
     base = factory._base(tree)
@@ -854,10 +856,18 @@ def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
             causes.append("the approver asks to reconsider the approach")
         if any(r["kind"] == "gate" for r in factory.escalation_reasons(folder)):
             causes.append("the approver escalated on the gate")
-    open_lines = [d for d in factory.read_ledger(folder) if d["open"]]
+    ledger = factory.read_ledger(folder)
+    open_lines = [d for d in ledger if d["open"]]
     if unbuilt := factory.unbuilt_defaults(folder, open_lines):
         ids = ", ".join(d["id"] for d in unbuilt)
         causes.append(f"a reviewer's or the approver's default no build made: {ids}")
+    # Autopilot never ticks a finding, so an open one is one no person has seen; and a requirement
+    # added to the spec is the person's alone, never autopilot's answer (378 R14).
+    for d in open_lines:
+        if d["kind"] == "finding":
+            causes.append(f"a finding no person has seen: {d['id']}")
+    for d in factory.amend_answers(ledger, "autopilot"):
+        causes.append(f"a requirement only the person adds: {d['id']}")
     checks, why = factory.landing._checks_now(folder, tree)
     if why:
         causes.append(f"its acceptance checks can't be read: {why}")

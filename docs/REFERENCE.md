@@ -311,8 +311,7 @@ given. Wherever per-command holds can't be relied on (Windows, a `CLAUDE_CODE_SH
 the host's own, in the environment or a settings file's `env`, a `mode` neither
 `bypassPermissions` nor `auto`, a settings file the session reads, the main checkout's included,
 holding a Bash `deny` or `ask` rule, whatever the finding, or whose rules can't be known, a
-`claude` older than 2.1.346, with a Bash `allow` rule falling back too below that version, which
-no finding covers, or one a session's audit found a
+`claude` older than 2.1.346, or one a session's audit found a
 call running without its slot under), the session holds its slot whole, as before
 (`plugins/factory/README.md`, *Per-command slots*). A gate run by hand (`sdlc.py gate`) keeps a
 hold in the factory's shape while it runs, so the hand gate's hold counts on the board's machine
@@ -920,8 +919,10 @@ line here and never counted as an answer, nor as a default to confirm), the line
 `/sdlc-factory:decide NNN`, where the person answers them one at a time, while it holds a
 decision, a default or a look; `landing stopped at <step>` for a factory landing that stopped
 (`runs/land-step.md`), at `test` before its commit or on a shipped change, whose Landing card says
-so too; and `approve its spec` for a Tier 2 at `plan` whose `spec.md` is written
-but whose stage never moved. `status` reads the board's reading of a landing (`runs/land-step.md`,
+so too; `approve its spec` for a Tier 2 at `plan` whose `spec.md` is written
+but whose stage never moved; and last, at `build` (stopped or not) and at `test` (READY or
+ESCALATE), `read finding D<n>` for each finding still open, the `/sdlc-factory:decide NNN` step
+named for it at `test` (below, *A factory run's words mid-run*). `status` reads the board's reading of a landing (`runs/land-step.md`,
 whether it is in flight and whether its record reads), but no more, so a problem only the board
 finds (a reply that isn't a review, a findings file that won't read) is on the board alone, and
 that change is under its stage's state in `status`.
@@ -939,8 +940,10 @@ landing or train in flight), and **Needs you** for one with a file that won't re
 whatever else it needs from the person, each card naming it on a `needs you:` line (the texts
 `/sdlc:status`'s `■ Needs you` gives, above): a run that stopped or a blocking decision at `build`,
 an ESCALATE at `test` while its ledger holds an unticked line, a look is unacknowledged (its
-reconsider note's among them), a gate reason isn't green, or it holds no decision at all, a landing
-that stopped, before its commit or after, and a written spec waiting on its approval. Each card's
+reconsider note's among them), a gate reason isn't green, or it holds no decision at all, an open
+finding at `build` or `test` (`read finding D<n>`), a READY change's included, which is then in
+Needs you rather than Ready until the person ticks it, a landing that stopped, before its commit
+or after, and a written spec waiting on its approval. Each card's
 `next:` line names its own tool's command.
 An escalation whose every reason is cleared (each ledger line ticked, each look acknowledged in
 `/sdlc-factory:decide`, each gate reason by a current green hand gate) moves to Ready, badged
@@ -2092,6 +2095,39 @@ person changed at the landing (`yes, with a change`) says so on the same line,
 before any `unreviewed=`; a landing without them shipped the approver's impact. Close carries
 the unreviewed count to `Sdlc-Totals` as `unreviewed=`, beside `auto=`, on a landed change whose
 commit has it; no other change has the field.
+
+**A factory run's words mid-run.** Three kinds of words reach a run while it builds, each recorded
+in the change's `decisions.md`.
+
+- **Directions.** The person's words for a change at `stage: build`, given to the supervisor, are a
+  direction, `- [x] R<n> (person, direction): <words>`. The supervisor writes them to the change's
+  `runs/tell.md` and `factory.py tell NNN --to direction` appends the line, recording a
+  person's-write row in the records ledger first, from the ledger's text it read to the text it
+  wrote (`{"change", "record", "from", "sha256"}`, a row that vouches for no record). So a
+  direction given while a builder's session runs never stops the change: the guard that stops a
+  session which changed `decisions.md` reads a change chaining from the session's starting text,
+  row by row, to the text now as the person's, and an agent's own edit before or after breaks the
+  chain and still stops it. `tell` refuses inside an agent's session (`SDLC_FACTORY_AGENT_SESSION`,
+  given to every session the factory starts and to no host command), outside `stage: build`, and
+  with no words or words over more than one line. The builder's next step carries the direction.
+- **Findings.** What an agent tells the person at once, asking nothing, is a `- FINDING: <text>`
+  line in its reply. Any of the builder, a reviewer, the behaviour check or the arbiter may write
+  one, and `decisions` files each once by its text as `- [ ] D<n> (<source>, finding): <text>`,
+  a fourth kind beside `blocking`, `default` and `look`. It stops nothing and is never pending,
+  assumed or a reason. `verdicts` lists the open ones in `findings`, the supervisor reports each
+  when first seen, and the board and `status` show `read finding D<n>` under Needs you. Only the
+  person clears one, by ticking it: at `build` through `tell NNN --to D<n>`, at `test` through
+  `/sdlc-factory:decide`, `seen` or their words.
+- **Requirements added.** At Tier 2, a direction asking for what no numbered requirement covers
+  comes back as a blocking decision offering `add a requirement: <words>`. The person's answer
+  starting with those words makes `verdicts` name `amend`, and `factory.py amend NNN` adds one line
+  to `spec.md`'s `## Requirements`, `R<k>. <words> (added by D<n>)`, editing nothing else, before
+  the builder resumes. It is the second fixed edit of an approved spec beside `move`, made only on
+  the person's answer, never an agent's or autopilot's.
+
+Autopilot never answers a finding, and holds a change carrying an open one (`a finding no person has
+seen: D<n>`) or a blocking line it answered `add a requirement:` itself (`a requirement only the
+person adds: D<n>`).
 
 A stop is the person: an entry the harness sent (a background task's notice, a compaction summary)
 is counted as `harness=`, and a slash command other than the plugins' skills (`/reload-plugins`)

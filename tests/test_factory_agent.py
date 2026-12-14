@@ -2024,3 +2024,49 @@ def test_mend_causes_decide_nothing(tmp_path, capsys) -> None:
     for path in FACTORY_PY.parent.glob("*.py"):
         if path != FACTORY_PY:
             assert not named.search(path.read_text(encoding="utf-8")), path.name
+
+
+@pytest.mark.portable
+def test_an_agent_session_is_marked_and_tell_refuses_inside_one(tmp_path, capsys, monkeypatch):
+    """378 R4: every `claude` session `_claude()` starts is given `AGENT_SESSION_ENV`, and an
+    agent's own commands keep it (`_run_unheld()`, as `command-run` runs them); `tell` run with it
+    set refuses, writing nothing and keeping the words file."""
+    seen = []
+
+    def run(argv, *args, **kwargs):
+        seen.append(kwargs.get("env") or {})
+        return _Done(_event("result", "Built it."))
+
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV, raising=False)
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    factory._claude(["claude"], tmp_path)
+    assert seen[-1].get(factory.AGENT_SESSION_ENV), seen[-1].keys()
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    factory._run_unheld("true")
+    assert seen[-1].get(factory.AGENT_SESSION_ENV) == "1"
+    monkeypatch.undo()
+    root = _change(tmp_path / "x", stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    words = folder / "runs" / "tell.md"
+    words.parent.mkdir(parents=True)
+    words.write_text("Keep the screen.\n", encoding="utf-8")
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 1 and "agent" in out["refusals"][0], out
+    assert words.exists() and not (folder / "decisions.md").exists()
+
+
+def test_the_shell_note_follows_the_cut_of_a_long_upgraded_preview() -> None:
+    """378 R19 (nit 2026-12-10-14): an upgraded `start` whose spec runs past `PREVIEW_LINES` is
+    cut, and the shell note is still the preview's last line, after the cut's closing line."""
+    start = {
+        "light": {"rounds": 1, "reviewers": ["code"]}, "rounds": 3, "reviewers": ["code", "test"],
+        "max_runs": 12, "models_at": {"full": {"builder": "opus"}, "light": {"builder": "sonnet"}},
+        "upgraded": {"round": 2, "decision": "D1", "answer": "upgrade to Tier 2"},
+    }  # fmt: skip
+    spec = "\n".join(f"R{n}. It holds {n}." for n in range(1, factory.PREVIEW_LINES + 10))
+    text = factory.build_preview(start, "./check.sh", spec, note=factory.SHELL_UNKNOWN)
+    lines = text.splitlines()
+    assert lines[-1] == factory.SHELL_UNKNOWN, lines[-3:]
+    assert len(lines) == factory.PREVIEW_LINES + 2, "the cut, its closing line, then the note"
+    assert f"R{factory.PREVIEW_LINES + 9}." not in text, "the spec's tail is past the cut"

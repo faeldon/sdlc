@@ -170,8 +170,17 @@ it runs: `- [x] R<n> (person, direction): ...` lines in `decisions.md`. Build to
 the later word where two differ. A direction inside the spec (or a Tier 1's Approach) is built
 to. One that contradicts a numbered requirement is not yours to settle and never edits `spec.md`:
 stop where the tree still works and raise a `[blocking]` decision naming both ids, its first
-option `follow R<k> over R<n>`. A prompt telling you a line you raised again is decided gives you
+option `follow R<k> over R<n>`. At Tier 2, a direction that asks for what no numbered requirement
+covers is added scope the reviewers can't check: stop where the tree still works and raise a
+`[blocking]` decision whose first option is `add a requirement: <the requirement, worded to be
+checkable>`. On the person's answer the script adds it to `spec.md` as the next `R<n>`, and you
+are resumed with it. A prompt telling you a line you raised again is decided gives you
 its answer: build on it, and never raise it a third time.
+
+**A finding.** Something the person should know now, that stops nothing and asks them nothing (the
+spec's scope is wrong, a premise in it doesn't hold), is one line, `- FINDING: <what you found,
+and why it matters>`. `factory.py decisions` files it, and the supervisor tells the person at once
+while the run goes on. It is never a decision: what needs their answer is a `- DECISION:` line.
 
 **A Tier 1 change that needs a spec.** If building it shows the change is bigger than its
 Approach (requirements a reviewer would need numbered, a design the intent doesn't settle), don't

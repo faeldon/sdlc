@@ -3692,3 +3692,35 @@ def test_machine_facts_never_raises(monkeypatch) -> None:
     assert sdlc.closing.machine_facts()["arch"] is None
     monkeypatch.setattr(sdlc.closing.platform, "machine", lambda: "AMD64")
     assert sdlc.closing.machine_facts()["arch"] == "x86_64"
+
+
+FINDINGS = [{"id": "D6", "by": "builder round 1", "text": "The scope is wrong."}]
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("fields", "needs"),
+    [
+        ({"stage": "build"}, ["read finding D6"]),
+        ({"stage": "build", "stopped": {"way": "rerun"}},
+         ["stopped: fix its cause and rerun", "read finding D6"]),
+        ({"stage": "build", "pending": _d("D2")}, ["decide D2", "read finding D6"]),
+        ({"stage": "test", "decision": "READY"}, ["read finding D6"]),
+        ({"stage": "test", "decision": "ESCALATE", "ledger_lines": 1}, ["read finding D6"]),
+        ({"stage": "shipped"}, []),
+    ],
+    ids=["build", "stopped", "pending", "ready", "escalate", "shipped"],
+)  # fmt: skip
+def test_an_open_finding_is_a_need_at_build_and_test(fields, needs) -> None:
+    """378 R9: each open finding is `read finding D<n>` at `build`, stopped or not, and at `test`,
+    READY or ESCALATE, so the card is in Needs you, the escalation isn't answered, and status
+    names `/sdlc-factory:decide` at `test`; past `test` it is no need."""
+    rec = _rec(findings=FINDINGS, mode="factory") | fields
+    got = sdlc.needs_of(rec)
+    assert got == needs, got
+    assert ("read finding D6" in got) == (fields["stage"] != "shipped")
+    if got:
+        assert sdlc.column(rec | {"needs": got}) == "needs-you"
+    assert not sdlc.answered(rec)
+    step = sdlc.decide_step(rec | {"id": "008", "needs": got})
+    assert (step is not None) == (fields["stage"] == "test"), step

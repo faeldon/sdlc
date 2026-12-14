@@ -711,14 +711,15 @@ def _usd(amount: float) -> str:
 def escalation_lines(root: Path, folder: Path, ledger: list[dict] | None = None) -> list[str]:
     """For a change the approver escalated, one line per reason saying how it was cleared, read
     beside `decision.md`, which no one rewrites: each blocking or default line it holds (never one
-    the approver settled, nor a superseded one) `D2: decided: <answer>`, each current look
+    the approver settled, nor a superseded one, nor a finding, which is no reason, 378 R7)
+    `D2: decided: <answer>`, each current look
     `D7: acknowledged: <words>`, each `gate` reason `gate: green on the build as it stands
     (attempt <n>)`, and `<id>: not cleared` or `gate: not cleared` while it isn't. [] for READY."""
     if factory.read_decision(folder)[0] != "ESCALATE":
         return []
     lines = []
     for d in factory.read_ledger(folder) if ledger is None else ledger:
-        if d["settled"] or d["superseded_by"] or not d["current"]:
+        if d["settled"] or d["superseded_by"] or not d["current"] or d["kind"] == "finding":
             continue
         said = "acknowledged" if d["kind"] == "look" else "decided"
         lines.append(f"{d['id']}: {said}: {d['answer']}" if d["decided"]
@@ -855,8 +856,8 @@ UNREVIEWED_UNKNOWN = "no snapshot of its last review"
 # change-risk budget weighs (`[autopilot.risk]`), counted by the script, never judged by a model.
 # `unread` is a preflight that couldn't be read, so nothing else is known.
 SIGNAL_KINDS = (
-    "sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open", "assumed",
-    "settled", "resolved", "fixed", "kept", "unreviewed", "auto_off", "undone", "checks",
+    "sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open", "finding",
+    "assumed", "settled", "resolved", "fixed", "kept", "unreviewed", "auto_off", "undone", "checks",
     "person", "cases", "probe", "nits", "held", "unread",
 )  # fmt: skip
 
@@ -1139,8 +1140,11 @@ def land_signals(
     if decision == "ESCALATE":
         add("escalated", "the approver escalated")
     ledger = factory.read_ledger(folder)
-    if [d for d in ledger if d["open"]]:
+    if [d for d in ledger if d["open"] and d["kind"] != "finding"]:
         add("open", "decisions still open or assumed in decisions.md")
+    # A finding is no decision (378 R7), but one no person has read still makes the landing ask.
+    if unread := [d["id"] for d in ledger if d["open"] and d["kind"] == "finding"]:
+        add("finding", *(f"a finding no person has read: {i}" for i in unread))
     assumed = [d["id"] for d in ledger if d["open"] and d["kind"] == "default"]
     if assumed:
         add("assumed", f"assumed decisions to confirm: {', '.join(assumed)}")

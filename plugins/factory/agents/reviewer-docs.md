@@ -93,6 +93,11 @@ lines, your own first, then one `- WHY:` line. Read `decisions.md` first: an ans
 is settled. A default that replaces an earlier open one names it,
 `- DECISION: [default] (supersedes D<n>) <the new default>`.
 
+Something the person should know now, that stops nothing and asks them nothing (the spec's scope
+is wrong, a premise in it doesn't hold), is neither a CHANGE nor a decision: write it as one line,
+`- FINDING: <what you found, and why it matters>`. The supervisor tells the person at once, and the
+run goes on.
+
 Then `## Notes`: nits (at most five), each as
 `- NIT: <doc>:<line>: what {<theme> <cost> <value>}`, weighed by the Nits rubric in the repo's
 process doc (`docs.process` in `.sdlc/config.toml`, else the plugin's process guide): a one-word

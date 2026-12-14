@@ -2364,3 +2364,221 @@ def test_a_blocking_reraise_resumes_the_builder_with_the_answer(tmp_path, capsys
     _, out = _run(capsys, factory.cmd_decisions, root, "008")
     assert out["added"] == [] and out["pending"] == []
     assert _verdicts(root, capsys)["next"] == "gate", "a third raise moves the run on"
+
+
+# ---------------------------------------------------------------- the person's words mid-run (378)
+
+
+def _told(root: Path, capsys, words: str) -> None:
+    """The person's direction as the build skill gives it: the words file, then `tell`."""
+    path = root / ".sdlc" / "work" / NAME / "runs" / "tell.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(words, encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 0, out
+
+
+def test_a_direction_told_during_a_review_reads_as_direct_not_stop(tmp_path, capsys, monkeypatch):
+    """378 R5: a direction told while the builder's session runs, and another told while a round's
+    reviews are in flight, each reach `directing` once the session ends; `next` is `direct`,
+    never `stop`, and the builder's `direct` prompt carries the words."""
+    root = _change(tmp_path, stage="build")
+    reply = "Built it.\n" + EVIDENCE
+
+    def builder(argv, cwd):
+        _told(root, capsys, "keep the screen in this change")
+        _touch(root, "src/drafts.py")
+        return 0, [reply], None, None, said_calls(reply)
+
+    monkeypatch.setattr(factory, "_claude", builder)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and "problem" not in out, out
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["directing"]) == ("direct", ["R1"]), out
+    seen = _session(root, monkeypatch)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "direct", None, None)
+    assert code == 0 and out["directed"] == ["R1"], out
+    assert "R1: keep the screen in this change" in seen[-1]
+    out = _verdicts(root, capsys)
+    _review(root, 1, out["missing"][0], "VERDICT: PASS")
+    _told(root, capsys, "build it in mock mode")
+    for role in out["missing"][1:]:
+        _review(root, 1, role, "VERDICT: PASS")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["directing"], out["problems"]) == ("direct", ["R2"], []), out
+
+
+FINDING_LINE = "- FINDING: The spec's R2 assumes one draft per user; the code allows many.\n"
+
+
+def test_an_open_finding_stops_nothing(tmp_path, capsys) -> None:
+    """378 R7: an open finding is never `pending` or `assumed`, never a reason, and the loop goes
+    on past it: a build with one reads `review`, its reviewed round `approve`."""
+    root = _change(tmp_path)
+    _build_report(root, 1, FINDING_LINE)
+    _run(capsys, factory.cmd_decisions, root, "008")
+    found = [{"id": "D1", "source": "builder round 1", "text": FINDING_LINE[11:].strip()}]
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["pending"], out["assumed"]) == ("review", [], []), out
+    assert out["findings"] == found, out
+    _round(root, 1)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["problems"], out["findings"]) == ("approve", [], found), out
+
+
+def test_verdicts_lists_open_findings_beside_any_step(tmp_path, capsys) -> None:
+    """378 R8: `findings` lists each open finding as `{"id", "source", "text"}`, at a `review`, at
+    a `decide` and at a `stop`; a ticked one is gone from it."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, FINDING_LINE)
+    _run(capsys, factory.cmd_decisions, root, "008")
+    want = [{"id": "D1", "source": "builder round 1", "text": FINDING_LINE[11:].strip()}]
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["findings"]) == ("review", want), out
+    _review(root, 1, "code", "VERDICT: PASS")
+    review = folder / "reviews" / "round-1" / "code.md"
+    review.write_text(review.read_text() + "- DECISION: [blocking] Keep drafts forever?\n")
+    _run(capsys, factory.cmd_decisions, root, "008")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["findings"]) == ("decide", want), out
+    _git(root, "commit", "-q", "--allow-empty", "-m", "an agent committed")
+    out = _verdicts(root, capsys, head="0000000")
+    assert (out["next"], out["findings"]) == ("stop", want), out
+    ledger = folder / "decisions.md"
+    ledger.write_text(ledger.read_text().replace("- [ ] D1", "- [x] D1"), encoding="utf-8")
+    assert _verdicts(root, capsys)["findings"] == []
+
+
+# ---------------------------------------------------------------- a requirement added (378)
+
+AMEND_Q = "R1 doesn't cover the archive page the person asked for. Add a requirement?"
+AMEND_WORDS = "The archive page lists drafts older than 30 days, and `test_archive` fails without."
+AMEND_LINE = (
+    f"- [x] D1 (builder round 1, blocking): {AMEND_Q} → decided: add a requirement: {AMEND_WORDS}\n"
+)
+AMENDED_SPEC = MOVE_SPEC.replace(
+    "`test_old_drafts` fails if one stays.\n\n## Design",
+    f"`test_old_drafts` fails if one stays.\nR4. {AMEND_WORDS} (added by D1)\n\n## Design",
+)
+
+
+def _amend_run(tmp_path: Path, ledger: str | None = AMEND_LINE, spec: str = MOVE_SPEC) -> Path:
+    """A Tier 2 run whose builder asked to add a requirement in round 1, with the answer."""
+    root = _move_run(tmp_path, None, spec)
+    if ledger is not None:
+        (root / ".sdlc" / "work" / NAME / "decisions.md").write_text(
+            f"# Decisions\n\n{ledger}", encoding="utf-8", newline="\n"
+        )
+    return root
+
+
+def _amend(root, capsys) -> tuple[int, dict]:
+    return _run(capsys, factory.cmd_amend, root, "008")
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "ledger, amends",
+    [
+        (AMEND_LINE, ["D1"]),
+        (AMEND_LINE.replace("add a requirement:", "Add A Requirement:"), ["D1"]),
+        (AMEND_LINE.replace(AMEND_WORDS, AMEND_WORDS + " @ fig-v2"), ["D1"]),
+        (f"- [ ] D1 (builder round 1, blocking): {AMEND_Q}\n", []),
+        (AMEND_LINE.replace("blocking", "default"), []),
+        (AMEND_LINE.replace("→ decided:", "→ decided by autopilot:"), []),
+        (AMEND_LINE.replace("→ decided:", "→ superseded by D2 → decided:"), []),
+        (AMEND_LINE.replace("add a requirement:", "keep the scope:"), []),
+        (AMEND_LINE.replace(f"add a requirement: {AMEND_WORDS}", "add a requirement:  "), []),
+    ],
+    ids=["person", "any-case", "version", "open", "default", "autopilot", "superseded",
+         "other", "no-words"],
+)  # fmt: skip
+def test_only_the_persons_answer_amends_the_spec(tmp_path, ledger, amends) -> None:
+    """378 R11: a blocking line ticked with the person's `add a requirement: <words>` answer, read
+    before any ` @ <version>`, and nothing else: never autopilot's, an open line, a default, a
+    superseded one or an answer with no words."""
+    root = _amend_run(tmp_path, ledger)
+    found = factory.amend_answers(factory.read_ledger(root / ".sdlc" / "work" / NAME))
+    assert [d["id"] for d in found] == amends, found
+
+
+@pytest.mark.portable
+def test_a_decided_amendment_names_the_amend_step(tmp_path, capsys) -> None:
+    """378 R11: a decided amendment the spec doesn't hold yet names `amend` before any gate or
+    review, with the decision and the words; a move answered beside it goes first; once added,
+    the run goes on. A spec with no requirement items is a stop; a Tier 1 never amends."""
+    root = _amend_run(tmp_path)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["amending"]) == ("amend", {"decision": "D1", "words": AMEND_WORDS})
+    assert "amend" in factory.STEPS and "amend" in factory.PAUSES
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    spec.write_text(AMENDED_SPEC, encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["amending"]) == ("review", None), out
+    root = _amend_run(tmp_path / "both", AMEND_LINE + MOVE_LINE.replace("D1", "D2"))
+    assert _verdicts(root, capsys)["next"] == "move"
+    root = _amend_run(tmp_path / "bare", spec=MOVE_SPEC.split("R1. ")[0] + "## Design\n\nA.\n")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    problem = next(p for p in out["problems"] if "D1" in p)
+    assert "no requirement" in problem and "edit spec.md by hand" in problem, problem
+    root = _amend_run(tmp_path / "tier1")
+    intent = root / ".sdlc" / "work" / NAME / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace("tier: 2", "tier: 1"), "utf-8")
+    assert _verdicts(root, capsys)["next"] == "review"
+
+
+@pytest.mark.portable
+def test_amend_adds_one_numbered_requirement_and_nothing_else(tmp_path, capsys) -> None:
+    """378 R12: one line after the last item, its list marker, the next number and `(added by
+    D<n>)`; every other byte kept. A last item with sub-bullets keeps them; a list-marked item's
+    marker is the new one's."""
+    root = _amend_run(tmp_path)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    code, out = _amend(root, capsys)
+    assert code == 0 and out["refusals"] == [], out
+    assert (out["decision"], out["requirement"]) == ("D1", "R4"), out
+    assert spec.read_bytes() == AMENDED_SPEC.encode("utf-8")
+    assert _verdicts(root, capsys)["next"] == "review"
+    bullets = (
+        MOVE_SPEC.replace(
+            "fails if one stays.\n\n",
+            "fails if one stays:\n- `test_old_drafts`\n- a dated draft\n\n",
+        )
+        .replace("R2. The drafts", "- **R2.** The drafts")
+        .replace("R3. A draft", "- **R3.** A draft")
+    )
+    root = _amend_run(tmp_path / "bullets", spec=bullets)
+    assert _amend(root, capsys)[0] == 0
+    text = (root / ".sdlc" / "work" / NAME / "spec.md").read_text(encoding="utf-8")
+    assert text == bullets.replace(
+        "- a dated draft\n\n", f"- a dated draft\n- **R4.** {AMEND_WORDS} (added by D1)\n\n"
+    ), text
+
+
+@pytest.mark.portable
+def test_amend_rerun_adds_nothing(tmp_path, capsys) -> None:
+    """378 R12: a second `amend` finds the `(added by D1)` item: refused, writing nothing."""
+    root = _amend_run(tmp_path)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    assert _amend(root, capsys)[0] == 0
+    code, out = _amend(root, capsys)
+    assert code == 1 and "not 'amend'" in out["refusals"][0], out
+    assert spec.read_bytes() == AMENDED_SPEC.encode("utf-8")
+
+
+@pytest.mark.portable
+def test_amend_refuses_autopilots_line_and_tier_1(tmp_path, capsys) -> None:
+    """378 R12: refused, writing nothing, for a line autopilot decided (saying so) and for a
+    Tier 1 change."""
+    root = _amend_run(tmp_path, AMEND_LINE.replace("→ decided:", "→ decided by autopilot:"))
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    code, out = _amend(root, capsys)
+    assert code == 1 and "autopilot" in out["refusals"][0], out
+    assert spec.read_bytes() == MOVE_SPEC.encode("utf-8")
+    root = _amend_run(tmp_path / "tier1")
+    intent = root / ".sdlc" / "work" / NAME / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace("tier: 2", "tier: 1"), "utf-8")
+    code, out = _amend(root, capsys)
+    assert code == 1 and "Tier 2" in out["refusals"][0], out

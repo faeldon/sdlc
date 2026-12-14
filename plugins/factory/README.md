@@ -207,7 +207,7 @@ reviewing, and deciding whether to escalate.
   the last review round any other way is a signal, and the commit says so (`unreviewed=<n>`).
   One approval covers the batch, and it **passes itself when no change in it carries a risk
   signal** (a sensitive or irreversible path, `impact: major`, an ESCALATE, an open or assumed
-  decision, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
+  decision, a finding no person has read, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
   has seen, a path no review read, a fix made while landing, changes the last landing review
   kept, acceptance checks not already
   passed on the build as it stands, skills' cases in
@@ -389,9 +389,8 @@ spec.
   neither `bypassPermissions` nor `auto`; where any settings file the session reads (the user's,
   the project's, from a linked worktree the main checkout's, or a managed one) holds a Bash
   `deny` or `ask` rule, or has rules that can't be known (no JSON object, or permission lists of
-  another shape); with a `claude` older than 2.1.346, which no finding covers, so a Bash `allow`
-  rule would fall back there too; or once a session's audit found a Bash call that ran without its
-  slot. That audit writes `sdlc-factory-command-slots-off.json` in the git common dir, naming the
+  another shape); with a `claude` older than 2.1.346; or once a session's audit found a Bash call
+  that ran without its slot. That audit writes `sdlc-factory-command-slots-off.json` in the git common dir, naming the
   `claude` version, and `agent` says so in a `note`. A newer `claude` tries
   again; deleting the file does too. With no pool, neither way holds anything.
   `docs/REFERENCE.md`, *The machine's share*.
@@ -612,6 +611,7 @@ in `/sdlc:status`.
 | `approve` | `build` | the approver's `decision.md` | `AGENT_TIMEOUT` |
 | `decide` | `build` | your answer to a blocking decision, in `decisions.md` | you |
 | `move` | `build` | `factory.py move`, run on your `move R<n> to Verification` answer | you |
+| `amend` | `build` | `factory.py amend`, run on your `add a requirement: <words>` answer, then the builder resumed with it | you |
 | `upgrade` | `build` | `factory.py upgrade`, run on your `upgrade to Tier 2` answer | you |
 | `spec` | `plan` or `design` | your yes to the upgraded change's spec | you |
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
@@ -640,9 +640,10 @@ They're gathered into the change's ledger, `.sdlc/work/NNN-slug/decisions.md`, e
 
 - **Blocking**: the run pauses, and the session running it, the only one that can talk to you,
   asks you. Your answer is written into the ledger (`- [x] D1 ... → decided: ...`) and the agent is
-  resumed with it. Two answers change the change before the agent resumes: `upgrade to Tier 2`
-  (`factory.py upgrade`), and `move R<n> to Verification` (`factory.py move`, which moves the
-  requirement to the spec's Verification as yours to check). Approving something kept outside
+  resumed with it. Three answers change the change before the agent resumes: `upgrade to Tier 2`
+  (`factory.py upgrade`), `move R<n> to Verification` (`factory.py move`, which moves the
+  requirement to the spec's Verification as yours to check), and `add a requirement: <words>`
+  (`factory.py amend`, below). Approving something kept outside
   the repo (a design, a board, a document), you can give the version you approved, and the line
   records it, `→ decided: approved @ <version>`: one token, the version as your tools name it.
   Every builder prompt of the run names it, the builder's report says which it built from
@@ -669,7 +670,15 @@ lists it in `reraised`), and the builder that raised it is told the answer by th
 **Your direction for a running build.** Words you give the supervisor for a change at `stage:
 build` that answer no question it asked (*keep the screen in this change*) go into the ledger as
 `- [x] R<n> (person, direction): <your words>`, in the `R` ids a revision and a restart's words
-use, never a `D` line. The builder's next step carries every direction its session hasn't been
+use, never a `D` line. The supervisor writes your words to `runs/tell.md` and `factory.py tell
+<NNN> --to direction` appends the line. Before it writes, it records a person's-write row in the
+records ledger, from the ledger's text it read to the text it wrote. So a direction you give while
+a builder session is running never stops the change: the guard that stops a session which changed
+`decisions.md` reads a change that chains, row by row, from the text the session started with to
+the text now as yours. An agent's own edit before or after it breaks the chain and still stops
+the run. `tell` refuses inside an agent's own session (`SDLC_FACTORY_AGENT_SESSION`, which every
+session `agent` starts is given), at any stage but `build`, and with no words or words over more
+than one line. The builder's next step carries every direction its session hasn't been
 sent (a rework, a fix, an answer, a mend), and when no builder step is ahead (a build waiting
 for its gate, or one ready for the approver) `verdicts` names `direct`, which resumes it with
 them; a review or an arbitration in flight finishes first. The round it went to records it in
@@ -677,6 +686,34 @@ them; a review or an arbitration in flight finishes first. The round it went to 
 direction the build followed, as your word and not a finding. A direction that contradicts a
 numbered requirement comes back to you as a blocking decision; nothing in the run edits the
 approved spec. Autopilot holds a change at `direct` for you.
+
+**A direction that adds scope becomes a requirement.** At Tier 2, a direction that asks for what no
+numbered requirement covers is something the reviewers can't check. The builder raises it as a
+blocking decision whose first option is `add a requirement: <the requirement, worded to be
+checkable>`. When your answer starts with those words, `verdicts` names `amend` (after a `move`,
+before an `upgrade`), and `factory.py amend` makes one fixed edit to `spec.md`. It adds one line
+after the last item of `## Requirements`, `R<k>. <your words> (added by D<n>)`, `<k>` the next
+number, and edits nothing else and commits nothing. The `(added by D<n>)` mark is both its record and
+what a rerun finds, so a rerun adds nothing. The builder is then resumed with your answer, and
+the next review checks the new requirement with the rest, since reviewers read `spec.md` as it
+stands. Only your answer amends the spec: never an agent, never the supervisor's own reading, and
+never autopilot, whose answer of that kind holds the change. It only adds; changing an approved
+requirement's words stays a blocking decision, then a restart or a new spec by hand.
+
+**A finding reaches you at once.** Something an agent thinks you should know now, but that stops
+nothing and asks nothing (the scope is wrong, a premise of the spec doesn't hold), is a
+`- FINDING: <what, and why it matters>` line in any reply `decisions` reads: the builder's report,
+a reviewer's or the behaviour check's reply, `verified.md`. A finding is read with its continued
+lines, indented or in one pair of backticks, as a decision is. `decisions` files each once, by its
+text, as `- [ ] D<n> (<source>, finding): <text>`, never as a raise asked again. It is never
+pending or assumed and never a reason, so it stops nothing and names no `decide`. `verdicts` lists
+the open ones in `findings` beside any step, and the supervisor tells you each the first time it
+sees it. Until you read it, the card sits in Needs you on the board and under `/sdlc:status`'s
+*Needs you* (`read finding D<n>`, at `build` and at `test`). Only you clear one: at `build`, the
+supervisor writes your words with `factory.py tell <NNN> --to D<n>`, which ticks that line alone;
+at `test`, `/sdlc-factory:decide` asks it as it asks a look, `seen` or your words, and an answer
+to one sends nothing back to the build. Autopilot never answers a finding, and holds a change
+that carries one.
 
 ## The agents
 
@@ -1056,8 +1093,10 @@ a reviewer or the approver raised that no later builder round says it built (`- 
 outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check`
 excludes or the train stops on; one with an acceptance check the read-only list refuses, or with
 skills' cases in scope, since neither runs unattended; one your `[land] probe` refuses or can't
-read, which only you weigh; and a blocking call with no recommendation,
-or one recommending `upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE,
+read, which only you weigh; an open finding (`- FINDING:`), which no person has seen, held as `a
+finding no person has seen: D<n>`; a blocking line autopilot itself answered `add a requirement:`,
+held as `a requirement only the person adds: D<n>`, and a run that names `amend`; and a blocking
+call with no recommendation, or one recommending `upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE,
 is still handed back at `stage: test`, as the supervisor's own run leaves one, so
 `/sdlc-factory:land` takes it for your landing, its hold a signal there, so the landing always asks;
 a move the hold couldn't make is retried as the run ends.

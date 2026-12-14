@@ -139,6 +139,11 @@ it. The ledger keeps them under the line, and the approver and the person weigh 
   - WHY: the spec keeps personal data out of the logs
 ```
 
+Something the person should know now, that stops nothing and asks them nothing (the spec's scope
+is wrong, a premise in it doesn't hold), is neither a CHANGE nor a decision: write it as one line,
+`- FINDING: <what you found, and why it matters>`. The supervisor tells the person at once, and the
+run goes on.
+
 Then `## Notes`: Optional findings and Nits (at most five), each nit on a line of its own as
 `- NIT: path/to/file.py:42: what {<theme> <cost> <value>}` (they never make the verdict CHANGES,
 and no arbiter reads them: they are recorded in the change's `findings.md`), what is done well

@@ -4649,3 +4649,26 @@ def test_a_park_on_the_machine_reads_apart_from_a_host_park(repo) -> None:
     _write(folder / factory.PARKED, factory.parking.park_text(fields, []))
     gate = _cards(repo)["016-draft-tags"]["progress"]["steps"][board.TRACK.index("gate")]
     assert gate["label"].startswith("waited past the limit for the machine: slots;"), gate
+
+
+@pytest.mark.portable
+def test_a_finding_is_neither_pending_nor_assumed_in_any_reader(tmp_path) -> None:
+    """378 R7, R9: an open finding is never `pending`, `assumed` or a ledger line in `reading()` or
+    `card_reading()`, both of which give it in `findings`; `open_ledger()`, as ship reads the
+    ledger, lists it nowhere and calls it no problem. A ticked finding is in none of them."""
+    folder = tmp_path / "008-reopen-drafts"
+    folder.mkdir()
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n"
+        "- [ ] D1 (builder round 1, finding): The scope is wrong.\n"
+        "- [x] D2 (code round 1, finding): R4 names no table. → decided: seen\n",
+        encoding="utf-8",
+    )
+    records = sdlc.factory_records
+    want = [{"id": "D1", "by": "builder round 1", "text": "The scope is wrong."}]
+    problems: list[str] = []
+    for found in (records.reading(folder), records.card_reading(folder, problems)):
+        assert (found["pending"], found["assumed"], found["ledger_lines"]) == ([], [], 0), found
+        assert found["findings"] == want, found
+    assert problems == [] and records.reading(folder)["problems"] == []
+    assert records.open_ledger(folder) == {"assumed": [], "blocking": [], "problems": []}

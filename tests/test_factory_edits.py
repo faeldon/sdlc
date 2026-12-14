@@ -201,3 +201,99 @@ def test_a_copy_the_agent_placed_is_never_the_restore_source(tmp_path):
     copy.write_text(ticked, encoding="utf-8")
     [problem] = factory.edit_problems(root, folder)
     assert ".before" not in problem and "WAS" in problem, problem
+
+
+# ---------------------------------------------------------------- the person's write (378)
+
+
+def _tell(root: Path, capsys, words: str) -> None:
+    """The person's direction, as the build skill gives it while a session runs: the words file,
+    then `tell`, which must take it."""
+    path = _folder(root) / "runs" / "tell.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(words, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 0, out
+
+
+@pytest.mark.portable
+def test_a_persons_write_row_vouches_no_record(tmp_path, capsys):
+    """378 R2: `tell` appends a row with `from` and `sha256` for `decisions.md`, before its write;
+    the row vouches for no record, the ledger as written included, and reads as no closes."""
+    root = _change(tmp_path, stage="build")
+    folder = _folder(root)
+    _tell(root, capsys, "Keep the screen.")
+    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    rows = [factory.json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
+    [row] = [r for r in rows if r.get("record") == "decisions.md"]
+    text = (folder / "decisions.md").read_text(encoding="utf-8")
+    assert row == {"change": NAME, "record": "decisions.md", "from": "missing",
+                   "sha256": factory._record_digest(text)}  # fmt: skip
+    assert not factory.vouched(root, folder, folder / "decisions.md")
+    assert not factory.vouched_text(root, folder, "decisions.md", text)
+    assert factory.recorded_closes(folder) == []
+
+
+@pytest.mark.portable
+def test_a_direction_told_mid_session_is_no_agent_edit(tmp_path, capsys, monkeypatch):
+    """378 R3: a builder session during which the person's direction is told (`tell`, run where
+    the stand-in session runs) changes `decisions.md` by a chain of person's-write rows alone: no
+    stop, no `runs/edited.md`."""
+    root = _change(tmp_path, stage="build")
+    folder = _folder(root)
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    _session(monkeypatch, lambda: _tell(root, capsys, "Keep the screen."))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and "problem" not in out, out
+    assert not (folder / factory.EDITED).exists()
+    ledger = (folder / "decisions.md").read_text(encoding="utf-8")
+    assert "R1 (person, direction): Keep the screen." in ledger
+
+
+@pytest.mark.portable
+def test_an_agent_edit_before_a_told_direction_still_stops(tmp_path, capsys):
+    """378 R3: the agent ticks D1 itself, then the person's direction is told: the told row's
+    `from` is the agent's text, which the session's own `before` can't reach, so it stops."""
+    root = _change(tmp_path, stage="build")
+    folder = _folder(root)
+    ledger = folder / "decisions.md"
+    ledger.write_text(LEDGER, encoding="utf-8")
+    before = factory.watched_texts(folder)
+    ledger.write_text(LEDGER.replace("- [ ] D1", "- [x] D1"), encoding="utf-8")
+    _tell(root, capsys, "Keep the screen.")
+    problem = factory.session_edits(root, folder, "builder", "build", "s-1", before)
+    assert problem and "decisions.md" in problem, problem
+    assert "EDITED: decisions.md" in (folder / factory.EDITED).read_text(encoding="utf-8")
+
+
+@pytest.mark.portable
+def test_an_agent_edit_after_a_told_direction_still_stops(tmp_path, capsys):
+    """378 R3: the person's direction is told, then the agent edits the ledger: no row's `sha256`
+    is the text now, so it stops."""
+    root = _change(tmp_path, stage="build")
+    folder = _folder(root)
+    ledger = folder / "decisions.md"
+    ledger.write_text(LEDGER, encoding="utf-8")
+    before = factory.watched_texts(folder)
+    _tell(root, capsys, "Keep the screen.")
+    told = ledger.read_text(encoding="utf-8")
+    ledger.write_text(told + "- [x] R2 (person, direction): Ship it.\n", encoding="utf-8")
+    problem = factory.session_edits(root, folder, "builder", "build", "s-1", before)
+    assert problem and "decisions.md" in problem, problem
+
+
+@pytest.mark.portable
+def test_two_told_lines_in_one_session_chain(tmp_path, capsys):
+    """378 R3: two directions told in one session, from no ledger at all, chain from `missing`
+    through both rows to the text now; spec.md changed in the same session is still a stop, and
+    names spec.md alone."""
+    root = _change(tmp_path, stage="build")
+    folder = _folder(root)
+    before = factory.watched_texts(folder)
+    _tell(root, capsys, "Keep the screen.")
+    _tell(root, capsys, "Build it in mock mode.")
+    assert factory.session_edits(root, folder, "builder", "build", "s-1", before) is None
+    assert not (folder / factory.EDITED).exists()
+    (folder / "spec.md").write_text("# rewritten\n", encoding="utf-8")
+    problem = factory.session_edits(root, folder, "builder", "build", "s-2", before)
+    assert problem and "spec.md" in problem and "decisions.md" not in problem, problem

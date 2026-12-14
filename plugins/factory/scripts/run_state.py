@@ -182,7 +182,7 @@ def loop_state(
     out["limit"] = first - 1 + run["rounds"] + (1 if docs else 0)
     out["first"] = first
     out["restart"] = restart
-    out.update(upgraded=upgrade, upgrading=None, written=None, moving=None)
+    out.update(upgraded=upgrade, upgrading=None, written=None, moving=None, amending=None)
     meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier, stage = factory.change_tier(folder), meta.get("stage") or None
     ledger = factory.read_ledger(folder)
@@ -190,8 +190,16 @@ def loop_state(
         moving, unplaced = _moves(folder, ledger)
         out["moving"] = moving
         problems += unplaced
+        out["amending"], unplaced = _amends(folder, ledger)
+        problems += unplaced
     out["pending"] = [d["id"] for d in ledger if d["kind"] == "blocking" and d["open"]]
     out["assumed"] = [d["id"] for d in ledger if d["kind"] == "default" and d["open"]]
+    # What an agent told the person, still unread (378 R8): beside any step, deciding none.
+    out["findings"] = [
+        {"id": d["id"], "source": d["source"], "text": d["text"]}
+        for d in ledger
+        if d["kind"] == "finding" and d["open"]
+    ]
     built = factory.build_round(folder)
     out["built"] = built
     # A build no review round has read yet is gated first; a reviewed one never is again.
@@ -306,6 +314,8 @@ def loop_state(
         out["next"] = "decide"
     elif out["moving"]:
         out["next"] = "move"
+    elif out["amending"]:
+        out["next"] = "amend"
     elif tier == 1 and not decision and (upgrade or factory.upgrade_answer(ledger)):
         # A record with the tier still 1 is an upgrade cut short: the same one, finished.
         out["next"] = "upgrade"
@@ -426,6 +436,26 @@ def _moves(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:
         elif not found[0]["moved"] and moving is None:
             moving = {"decision": d["id"], "requirement": req}
     return moving, problems
+
+
+def _amends(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:
+    """The first requirement the person answered to add that `spec.md` doesn't hold yet (no item
+    ends `(added by D<n>)`), as `{"decision", "words"}` (378 R11), and a problem for each one the
+    spec can't take: a `## Requirements` with no item to add after."""
+    spec = folder / "spec.md"
+    items = factory.requirement_items(spec.read_text(encoding="utf-8") if spec.is_file() else "")
+    amending, problems = None, []
+    for d in factory.amend_answers(ledger):
+        if any(x["text"].endswith(factory.added_by(d["id"])) for x in items):
+            continue
+        if not items:
+            problems.append(
+                f"{d['id']} adds a requirement, but spec.md's ## Requirements holds no "
+                "requirement item to add after: edit spec.md by hand, then rerun"
+            )
+        elif amending is None:
+            amending = {"decision": d["id"], "words": d["words"]}
+    return amending, problems
 
 
 def park_problem(park: dict) -> str:
