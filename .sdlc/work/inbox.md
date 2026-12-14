@@ -488,13 +488,6 @@ Cost: S
 Value: med
 Raised by: 359-board-machine-waits (correctness)
 
-## [2026-12-13-21] [idea] Admit heavy factory steps by measured fit instead of fixed weights
-
-Admit heavy factory steps by measured fit instead of fixed weights. Start a step when the cores in use plus what its kind measured (from 2026-12-13-19's per-step measurement) fit under a target near the core count, with no memory pressure (the check machine_slots() already makes: macOS's pressure level, Linux's PSI), reading CPU pressure too (Linux's /proc/pressure/cpu, else the load average), keeping [machine] slots as an upper bound and the fallback before any history. Today admission counts fixed weights and no CPU reading, so load reached 82 on 10 cores with nothing queued.
-After: 2026-12-13-19
-Theme: factory
-Raised 2026-12-13.
-
 ## [2026-12-13-22] [bug] A check on a hand-built change that waits for slots creates runs/, so the hand gate refuses it as a factory run
 
 Found by the review of 360-measure-step-cores.
@@ -626,3 +619,27 @@ pre-existing: scripts/sdlc.py:12135: `cmd_context()` takes its default base from
 Severity: low
 Paths: scripts/sdlc.py
 Theme: robustness
+
+## [2026-12-14-16] [idea] Let gates admitted by measured fit share or skip the gate turn
+
+Left undone by 366-admit-by-measured-fit, carried forward when it landed: The gate turn (D2, decided "land as built and file the gate turn"). With the default `gate_jobs = 1`, two gates still can't run at once under measured fit, because every gate needs one of the first `gate_jobs` slots (`gate_turns()`, `slot_pick()`). A follow-up should let gates admitted by fit share or skip the turn, with `slot_range()`'s room for a nested check kept. The spec's Verification step 2 ("Gates sometimes run two at once") can't hold until it lands.
+See .sdlc/work/366-admit-by-measured-fit/notes.md in its commit.
+Raised 2026-12-14.
+
+## [2026-12-14-17] [idea] Keep barely-run blocks out of the machine history
+
+Left undone by 366-admit-by-measured-fit, carried forward when it landed: A block that barely ran (a gate that never started its command, an instant failure) adds a near-zero cores row to the history, and several in a row pull that step's fit weight down to 1. Consider skipping rows under a minimum wall time (code review's nit).
+See .sdlc/work/366-admit-by-measured-fit/notes.md in its commit.
+Raised 2026-12-14.
+
+## [2026-12-14-18] [idea] Announce the fallback to fixed weight during a wait
+
+Left undone by 366-admit-by-measured-fit, carried forward when it landed: A reading that fails mid-wait switches to the fixed weight without announcing the new slot count (UX review's nit 2).
+See .sdlc/work/366-admit-by-measured-fit/notes.md in its commit.
+Raised 2026-12-14.
+
+## [2026-12-14-19] [idea] Say the admission split counts slots
+
+Left undone by 366-admit-by-measured-fit, carried forward when it landed: `by measured fit 1, by fixed weight 7` counts slots and could be read as counts of steps. `slots by measured fit …` would be clearer, but R13 fixes the words (UX review's nit 3).
+See .sdlc/work/366-admit-by-measured-fit/notes.md in its commit.
+Raised 2026-12-14.
