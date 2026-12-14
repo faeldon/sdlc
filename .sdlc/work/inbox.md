@@ -637,3 +637,9 @@ After 374, per-command holds are the default, but `command_slots()` still falls 
 After: 2026-12-14-7
 Theme: machine
 Raised 2026-12-14.
+
+## [2026-12-14-25] [idea] Mid-run findings and directions as a native part of the factory
+
+A person can already steer a running build: a `(person, direction)` line in the change's ledger, which `verdicts` sends to the builder as its own `direct` step. Only that last step is formal. Nothing surfaces a builder's finding mid-run: a builder that finds the work's scope is wrong files it as a default, which the person sees only in the approver's decision after every round, unless the supervisor happens to read the build report. A direction that adds scope has no requirement to land in, so reviewers can't check it and the spec stops describing what was built. The mechanism is documented only in the build skill, not in the factory README or REFERENCE.md. Under autopilot, no person is there, and a scope finding goes through on its default. Add a finding kind beside default and blocking, which surfaces to the person at once without stopping the run; a spec amendment step, the counterpart of `move`, that makes an accepted direction a numbered requirement by one fixed edit of `spec.md`, recorded in the ledger; an autopilot rule that holds a change with a finding; and the docs for all of it.
+Theme: factory
+Raised 2026-12-14.
