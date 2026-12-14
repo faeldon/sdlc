@@ -630,3 +630,10 @@ Raised 2026-12-14.
 Left undone by 371-undone-notes-as-nits, carried forward when it landed: `open-seed` doesn't check again that a nit the drafts take in beyond the group is still free at the yes: `start` refuses one claimed when it asks (R14), but a change opened between the question and the yes could claim it, and both would then retire it.
 See .sdlc/work/371-undone-notes-as-nits/notes.md in its commit.
 Raised 2026-12-14.
+
+## [2026-12-14-24] [idea] Narrow D6's Bash-rule fallback so per-command holds reach hosts that have allow rules
+
+After 374, per-command holds are the default, but `command_slots()` still falls back to the whole-session hold whenever any settings file the session reads has a Bash permission rule (363's D6). This repo's `.claude/settings.json` has some, and so does any host `/sdlc:setup` gave the plugin's read-only allow rules, so the default rarely applies. D6 rests on a finding that the shell prefix makes Claude Code match Bash rules against the wrapper rather than the agent's own command; the code's comment beside `COMMAND_SLOTS_TRIAL` says the opposite, that rules still match the model's command since the prefix is applied as the command runs. Check which is true in a live session, then fall back only for rules the wrapper could change the answer to (a `deny` or `ask`, or an `allow` a held command would no longer match), keeping the whole-session hold where that can't be told.
+After: 2026-12-14-7
+Theme: machine
+Raised 2026-12-14.
