@@ -619,12 +619,6 @@ Left undone by 366-admit-by-measured-fit, carried forward when it landed: `by me
 See .sdlc/work/366-admit-by-measured-fit/notes.md in its commit.
 Raised 2026-12-14.
 
-## [2026-12-14-20] [idea] The approver files nit-sized undone notes as nits, and the factory offers them to the next change on their paths
-
-A factory landing files every undone note in the approver's `decision.md` as an `[idea]` seed, so the register grows by 3 to 7 entries a landing, most of them nit-sized follow-ups that will never be built as a change of their own (it reached 70, 35 of them carried forward from landings). Two parts, built together: (1) the approver gets a fourth disposition, `→ nit`, for a nit-sized undone note (a small, local fix on named paths), which landing files as a `[nit]` entry with its `Paths:`, `Cost:` and `Value:` lines instead of an `[idea]` seed; today `UNDONE_RE` allows only `seed`, `dropped` and `bug`, and the approver's prompt says when to use `nit` rather than `seed`. (2) The factory offers the open nits touching a change's paths, as `/sdlc:intent` and `/sdlc:spec` already do for a change built by hand: today nothing in the factory path runs `sdlc.py nits --touching` (the seed path's intent drafting takes "no nit but the group's", the spec-writer only those the intent names), so a nit on a file is never offered to the next factory change that edits it; those taken go on its `Nits taken in:` line and leave the register when it lands. Part 1 without part 2 only moves the pile from ideas to nits. Related: 2026-11-21-47 (let autopilot take `next_up`'s cheap-nits lines), which drains them another way.
-Theme: factory
-Raised 2026-12-14.
-
 ## [2026-12-14-21] [idea] Record the machine each change ran on, so the retrospective compares durations like with like
 
 The retrospective reads stage and step times (gates, builds, reviews, waits) as wall-clock seconds pooled across every change, but nothing records which machine a change ran on: a change built on a machine with fewer cores looks slower, and a trend can come from a change in machine mix rather than from the process. `Sdlc-Use`'s CPU seconds are the work done, not the time waited, but nothing names the machine's cores or memory, and `[machine] slots` is only what the base branch's config said. Two parts: (1) close writes an `Sdlc-Machine:` trailer on each change's `Close` commit, e.g. `Sdlc-Machine: cores=<n> mem_gb=<n> class=<hash>`, the class a hash of the machine's facts, never its name or path, added beside the existing trailers per the metrics contract (extend, never redefine); (2) the retrospective compares like with like: each duration broken down by machine class, a per-core figure (CPU seconds, or wall × cores) beside wall time, and a note when a trend comes only from a change of machine mix ("gates 40% slower, all on the 8-core class"). A `Close` commit from before the trailer is "machine unknown", never guessed, as `unmeasured` already works.
@@ -635,4 +629,10 @@ Raised 2026-12-14.
 
 Left undone by 370-gates-share-the-turn, carried forward when it landed: docs: [context] plugins/factory/README.md:350-351: the rework's new sentence, "While it waits for cores it keeps a free turn from the steps behind it, so a gate on its fixed weight never starts ahead of it", is true only under the default `gate_jobs = 1`. `take_plan()` holds back one free turn, so with `gate_jobs = 2`, which is deprecated but still read, a fixed-weight gate behind takes the second turn and starts. I ran `factory_records.take_plan()` on 10 slots, with a fit gate of weight 2 waiting on `cpu` ahead of a fixed gate of weight 3: `gate_jobs = 1` gave `None`, and `gate_jobs = 2` gave `[1, 4, 5]`. Edit the end to "so under the default `gate_jobs` a gate on its fixed weight never starts ahead of it".
 See .sdlc/work/370-gates-share-the-turn/notes.md in its commit.
+Raised 2026-12-14.
+
+## [2026-12-14-23] [idea] Have open-seed recheck that nits taken in beyond the group are still free
+
+Left undone by 371-undone-notes-as-nits, carried forward when it landed: `open-seed` doesn't check again that a nit the drafts take in beyond the group is still free at the yes: `start` refuses one claimed when it asks (R14), but a change opened between the question and the yes could claim it, and both would then retire it.
+See .sdlc/work/371-undone-notes-as-nits/notes.md in its commit.
 Raised 2026-12-14.
