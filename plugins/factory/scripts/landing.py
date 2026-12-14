@@ -339,10 +339,22 @@ def read_proposals(folder: Path) -> tuple[dict[str, tuple], list[tuple[str, str]
     """What the approver proposed in `decision.md`: each undone item's disposition by its exact
     text, as (`seed`, title), (`dropped`, reason) or (`bug`, severity, paths, title), a bug line
     that doesn't read as one with no severity and no paths, and each `- RECOVER:` item as (the
-    path or group it covers, the way back with the lines under it, `read_recover()`)."""
+    path or group it covers, the way back with the lines under it, `read_recover()`). An item
+    wrapped onto the lines indented under it (`item_lines()`) reads as written on one line, and a
+    line in one pair of backticks as the bare one (`factory.unwrapped()`), as a `- RECOVER:` does
+    (368)."""
     path = folder / "decision.md"
-    undone = {}
-    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    undone, i = {}, 0
+    while i < len(lines):
+        line, i = lines[i], i + 1
+        bare = factory.unwrapped(line)
+        if not UNDONE_START.match(bare):
+            continue
+        # A wrapped item reads as its one-line twin: its lines joined, whitespace collapsed,
+        # as `note_items()` joins a note's, so its text matches the note's (368).
+        under, i = item_lines(lines, i, len(line) - len(line.lstrip()))
+        line = " ".join(" ".join([bare, *under]).split()) if under else bare
         if (m := factory.UNDONE_RE.match(line)) and m.group(2) == "bug":
             b = factory.BUG_PROPOSAL_RE.match(m.group(3))
             paths = [p.strip().strip("`") for p in b.group(2).split(",") if p.strip()] if b else []
@@ -355,18 +367,41 @@ def read_proposals(folder: Path) -> tuple[dict[str, tuple], list[tuple[str, str]
 
 
 RECOVER_START = re.compile(r"^\s*- RECOVER:")
+UNDONE_START = re.compile(r"^\s*- UNDONE:")
+ITEM_START = re.compile(r"^\s*- (?:RECOVER|UNDONE):")
+
+
+def item_lines(lines: list[str], i: int, indent: int) -> tuple[list[str], int]:
+    """The lines under an item of `decision.md` whose line, indented `indent`, ends before
+    `lines[i]`: each line indented deeper than it, right-stripped, up to the first that isn't,
+    blank lines between them skipped, and a line starting `- RECOVER:` or `- UNDONE:` (read
+    through `factory.unwrapped()`) never one of them; and the index after the last one taken.
+    How `read_proposals()` and `read_recover()` read an item wrapped onto the lines below it."""
+    under, j = [], i
+    while j < len(lines):
+        nxt = lines[j]
+        if not nxt.strip():
+            j += 1
+            continue
+        bare = factory.unwrapped(nxt)
+        if len(nxt) - len(nxt.lstrip()) <= indent or ITEM_START.match(bare):
+            break
+        under.append(nxt.rstrip())
+        i = j = j + 1
+    return under, i
 
 
 def read_recover(folder: Path) -> tuple[list[tuple[str, str]], list[str]]:
     """`decision.md`'s `- RECOVER:` items, each as (its subject, its way back), and the lines
     starting `- RECOVER:` that don't read as one, verbatim. An item is its line and every line
-    under it indented deeper, up to the first that isn't (blank lines between them skipped, and
-    another `- RECOVER:` or `- UNDONE:` line never one of them): those lines follow the first
-    line's way back, each on its own line, dedented and indented two spaces, so a numbered list of
-    steps is shown and committed whole. An item with no way back on its line or under it doesn't
-    read. A line in one pair of backticks reads as the bare one, as an `- ESCALATED:` line does
-    (`factory.unwrapped()`), and is quoted as written when it doesn't read (298 R1, R2). Read by
-    the landing's `recover`, its preview and the commit's `How to recover:`."""
+    under it indented deeper, up to the first that isn't (`item_lines()`: blank lines between
+    them skipped, and another `- RECOVER:` or `- UNDONE:` line never one of them, wrapped or not,
+    368): those lines follow the first line's way back, each on its own line, dedented and
+    indented two spaces, so a numbered list of steps is shown and committed whole. An item with
+    no way back on its line or under it doesn't read. A line in one pair of backticks reads as
+    the bare one, as an `- ESCALATED:` line does (`factory.unwrapped()`), and is quoted as written
+    when it doesn't read (298 R1, R2). Read by the landing's `recover`, its preview and the
+    commit's `How to recover:`."""
     path = folder / "decision.md"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     items, unread, i = [], [], 0
@@ -375,20 +410,7 @@ def read_recover(folder: Path) -> tuple[list[tuple[str, str]], list[str]]:
         bare = factory.unwrapped(line)
         if not RECOVER_START.match(bare):
             continue
-        indent, under, j = len(line) - len(line.lstrip()), [], i
-        while j < len(lines):
-            nxt = lines[j]
-            if not nxt.strip():
-                j += 1
-                continue
-            if len(nxt) - len(nxt.lstrip()) <= indent or RECOVER_START.match(
-                factory.unwrapped(nxt)
-            ):
-                break
-            if factory.UNDONE_RE.match(nxt):
-                break
-            under.append(nxt.rstrip())
-            i = j = j + 1
+        under, i = item_lines(lines, i, len(line) - len(line.lstrip()))
         m = factory.RECOVER_RE.match(bare)
         first = (m.group(2) or "") if m else ""
         if not m or not (first or under):

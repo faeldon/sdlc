@@ -3272,6 +3272,110 @@ def test_the_approver_may_propose_a_preexisting_item_as_a_bug(tmp_path) -> None:
     assert "- UNDONE: <item text> → bug: <severity>: <path>[, <path>…]: <title>" in approver
 
 
+WRAP_NOTE = "Rename the flag to what the docs call it, once the docs settle on a name"
+
+
+@pytest.mark.parametrize(
+    "item, wrapped",
+    [
+        (
+            f"- UNDONE: {WRAP_NOTE} → seed: Rename the flag",
+            f"- UNDONE: {WRAP_NOTE}\n  → seed: Rename the flag",
+        ),
+        (
+            f"- UNDONE: {WRAP_NOTE} → dropped: the flag went away in round 2",
+            "- UNDONE: Rename the flag to what the docs call it,\n"
+            "    once the docs settle on a name → dropped: the flag went\n"
+            "    away in round 2",
+        ),
+        (
+            BUG.rstrip("\n"),
+            f"- UNDONE: {PRE}\n  → bug: med: README.md,\n\n"
+            "  docs/a.md: The second line is never read",
+        ),
+        (
+            f"- UNDONE: {WRAP_NOTE} → seed: Rename the flag",
+            f"`- UNDONE: {WRAP_NOTE} → seed: Rename the flag`",
+        ),
+    ],
+    ids=["seed", "dropped", "bug", "backticked"],
+)
+def test_a_wrapped_undone_item_reads_as_its_one_line_twin(tmp_path, item, wrapped) -> None:
+    """368 (2026-12-12-1): an `- UNDONE:` item wrapped onto indented lines, blank ones between them
+    skipped, reads as the same item on one line: its text, joined with single spaces, and its
+    disposition, a bug's severity, paths and title included; and a line in one pair of backticks
+    reads as the bare one (`factory.unwrapped()`)."""
+    folder = tmp_path / "001-wrapped"
+    folder.mkdir()
+    decision = folder / "decision.md"
+    decision.write_text(f"DECISION: READY\n\n{item}\n", encoding="utf-8")
+    one_line = factory.landing.read_proposals(folder)
+    assert one_line[0], "the one-line twin reads"
+    decision.write_text(f"DECISION: READY\n\n{wrapped}\n", encoding="utf-8")
+    assert factory.landing.read_proposals(folder) == one_line
+
+
+def test_a_wrapped_undone_item_stops_at_the_next_item(tmp_path) -> None:
+    """368: an item's continuation never takes the next `- UNDONE:` or `- RECOVER:` line, even one
+    indented deeper, nor a line at the item's own indent; a `- RECOVER:` item stops at a wrapped
+    `- UNDONE:` line, whose first line alone doesn't read; a backticked next item stops it too,
+    and reads as the bare one."""
+    folder = tmp_path / "001-wrapped"
+    folder.mkdir()
+    (folder / "decision.md").write_text(
+        "DECISION: READY\n\n"
+        "- UNDONE: Page the list\n"
+        "  → seed: Paging\n"
+        "  - UNDONE: Rename the flag → dropped: gone\n"
+        "    - RECOVER: deploy/: fix forward: redeploy\n"
+        "- UNDONE: Trim the docs\n"
+        "  → dropped: done\n"
+        "  `- UNDONE: Ship the docs → seed: Shipping`\n"
+        "  - `RECOVER: secrets/: fix forward: rotate`\n"
+        "Fine.\n"
+        "- RECOVER: db/: as the admin:\n"
+        "  1. Open the console.\n"
+        "  - UNDONE: Sort the list\n"
+        "    → seed: Sorting\n",
+        encoding="utf-8",
+    )
+    undone, recover = factory.landing.read_proposals(folder)
+    assert undone == {
+        "Page the list": ("seed", "Paging"),
+        "Rename the flag": ("dropped", "gone"),
+        "Trim the docs": ("dropped", "done"),
+        "Ship the docs": ("seed", "Shipping"),
+        "Sort the list": ("seed", "Sorting"),
+    }, undone
+    assert recover == [
+        ("deploy/", "fix forward: redeploy"),
+        ("secrets/", "fix forward: rotate"),
+        ("db/", "as the admin:\n  1. Open the console."),
+    ], recover
+
+
+@needs_uv
+def test_land_check_shows_a_wrapped_undone_items_disposition(tmp_path, capsys) -> None:
+    """368: `land-check` on a change whose `decision.md` wraps an undone item shows the approver's
+    disposition, a drop here, never the seed it falls back to with no proposal read."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "noted", "noted's one")
+    folder = _folder(tree)
+    (folder / "notes.md").write_text(f"# Notes\n\n- [ ] {WRAP_NOTE}\n", encoding="utf-8")
+    decision = folder / "decision.md"
+    decision.write_text(
+        decision.read_text(encoding="utf-8")
+        + "\n- UNDONE: Rename the flag to what the docs call it,\n"
+        "  once the docs settle on a name\n"
+        "  → dropped: the flag went away in round 2\n",
+        encoding="utf-8",
+    )
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert entry["undone"][0].get("dropped") == "the flag went away in round 2", entry["undone"]
+    assert "seed" not in entry["undone"][0], entry["undone"]
+
+
 @needs_uv
 def test_a_landing_files_each_approved_bug_once(tmp_path, capsys) -> None:
     """114 R18: land-check checks a bug's severity against the process doc's words, its paths and

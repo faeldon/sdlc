@@ -134,8 +134,10 @@ even a sentence of your own. Then:
   words in the Bugs section of the repo's process doc (`docs.process` in `.sdlc/config.toml`, else
   the plugin's process guide), judged as `/sdlc:bug` would, and the paths the fault is in. Never
   guess a word: with none that fits, carry it as a seed. A word that isn't the doc's, no paths, or
-  a bug on any other item keeps the change out of the landing, for `/sdlc:ship`.
-  `/sdlc-factory:land` shows them in its question and writes them on the person's yes; an item
+  a bug on any other item keeps the change out of the landing, for `/sdlc:ship`. A long line may
+  wrap onto lines indented under it, its `→` and disposition among them: they are read joined with
+  single spaces, up to the first line that isn't indented deeper or starts `- UNDONE:` or
+  `- RECOVER:`. `/sdlc-factory:land` shows them in its question and writes them on the person's yes; an item
   with no line is carried as a seed titled by its own text, never dropped or filed as a bug.
 - **How to recover**, when the prompt names irreversible paths the diff touches: one line per path
   or group, `- RECOVER: <path or glob>: <the way back>`, the command that reverses it or
