@@ -91,7 +91,9 @@ a gate gives it one (the factory's gate, `factory.py check`, `sdlc.py gate`: a g
 the machine's pool, `[machine] slots`), else one per core. No test reads this machine's memory pressure:
 `conftest.py` stands in a reading of none for every copy of the scripts a test module loaded,
 and sets `SDLC_NO_MEMORY_READING=1`, which turns the reading off in any gate a test starts as a
-child process, unless the test is marked `real_memory`. That variable is the suite's own switch,
+child process, unless the test is marked `real_memory`. It sets `SDLC_NO_CPU_READING=1` the
+same way, so no step a test starts reads this machine's CPU and each admits by its fixed weight,
+unless the test stands a reading in or is marked `real_cpu`. That variable is the suite's own switch,
 not a host's: a real gate never has it set. It also unsets `SDLC_FACTORY_COMMAND_SLOTS`, the
 factory's per-command trial switch (363), so a developer's own trial never reaches a test; a test
 of per-command slots sets it itself. `pyproject.toml` only gives the tests an

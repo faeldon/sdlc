@@ -331,6 +331,24 @@ spec.
   slots, printing `NNN-slug: waiting for memory (the machine reports memory pressure)` once, on the
   same `SLOT_WAIT` clock, which `Waited:` counts: past it, a build round's gate parks on `memory`
   and a landing's stops the train naming memory. A machine with no reading never waits.
+  Those weights are the ceiling and the fallback; a step is admitted by **measured fit** where it
+  can be. Every measured block appends the cores it used (its CPU seconds over its wall seconds) to
+  `sdlc-factory-machine-history.jsonl` in the git common dir, by step and level (a round's gate
+  and a landing's apart), whether or not the change has a `runs/`. A step whose step and level have
+  5 runs there, on a machine that gives a CPU reading (the load average, and on Linux CPU pressure
+  from `/proc/pressure/cpu` as a veto), takes only the slots the 90th percentile of its last 20
+  runs needs, never more than its fixed weight, and starts once that many cores fit under the
+  usable cores beside what the other live steps use (the larger of the load and the cores their
+  holds declare). Otherwise it waits on the same `SLOT_WAIT` clock, printing `NNN-slug: waiting
+  for cores (9.5 of 10 in use, this step needs 2.0)` once, and past it gives up as a slot wait
+  does. A step alone in the pool never waits on cores unless a step ahead of it in line is waiting
+  for them, nor does a check inside an agent's session (its session holds slots for it), and the
+  cores a step ahead in line waits for count as in use for every step behind it, so a light step
+  never overtakes a heavy one on CPU. With no history, too little, no reading
+  (Windows has none) or a reading that fails, even mid-wait, it falls back to its fixed weight
+  exactly as before. Either way it is told its fixed weight's share in `SDLC_CPUS`, so a check
+  given fewer slots never measures itself lighter and lighter. `[machine] slots` stays the bound,
+  and the hand gate always takes a gate's fixed weight.
 - **Per-command slots.** With the trial on, `factory.py agent` starts each session with
   `CLAUDE_CODE_SHELL_PREFIX` naming a wrapper of its own in the git common dir
   (`sdlc-factory-command-run-<key>.sh`), so Claude Code hands every shell command the session runs
@@ -371,18 +389,24 @@ spec.
   pressure. A waiting step prints its place after its waiting line, and again when the place or the
   level changes: `NNN-slug: place 2 in line for an agent slot (normal; 1 open changes wait on it;
   waited 40s)`. A waiting step writes why into its ticket each time the reason changes: `slots`
-  while the slots it needs aren't free, `memory` while they are but the machine reports pressure.
+  while the slots it needs aren't free, `memory` while they are but the machine reports pressure,
+  `cpu` while they are but, admitted by measured fit, its cores don't fit (`cores busy`). A step
+  admitted by fit waits in line at its fit weight; a reading that fails rewrites its ticket to its
+  fixed weight. The order is never changed: a step reads the cores where it reads memory.
   `sdlc.py status` lists the line under `Gate queue`, each step's kind, weight and cause with it,
   and the board shows it as a strip, and on each waiting change's card.
   Once a step holds its slots it keeps a hold beside them (`sdlc-factory-gate-hold-<token>.json`
   and its lock, held as a ticket's is) until it ends, and each memory reading is kept in
   `sdlc-factory-machine-reading.json`, both in the git common dir: the board's strip shows from
-  them how many of the pool's slots are in use, by kind of step, and the last reading. Only the
+  them how many of the pool's slots are in use, by kind of step and by measured fit or fixed
+  weight (each hold says how it was admitted, and the cores it declares; `sdlc.py status` prints
+  the same as its `Machine` line while any step holds slots), and the last reading. Only the
   factory removes a dead hold. A step with a change folder that waited (a gate, a `check`, a
   `precheck`, an `accept`, an agent session or, per command, an agent's command, a UI review's
   screenshots) adds a row to the change's
   `runs/machine-waits.jsonl`: its step and kind, when it began and ended, its seconds waiting for
-  slots (`pool`) and for memory (`memory`), and whether it took its slots (`took`, `false` for a
+  slots or, admitted by measured fit, for cores (`pool`, the two together) and for memory
+  (`memory`), and whether it took its slots (`took`, `false` for a
   wait that ran out). Close reads the rows into `Sdlc-Lead`'s `wait_pool`, `wait_memory`,
   `idle_pool` and `idle_memory`, and the retrospective reports them by step and by cause. None of
   this changes when a step starts: a record that can't be written is left unwritten.

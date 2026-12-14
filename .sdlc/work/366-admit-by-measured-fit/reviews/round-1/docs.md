@@ -1,0 +1,22 @@
+VERDICT: CHANGES
+
+- CHANGE: [context] docs/REFERENCE.md:347: it says "So the steps holding the pool fill the machine once, not once each." That no longer holds under measured fit. A step can hold fewer slots than its fixed weight while `SDLC_CPUS` still comes from the fixed weight, so the shares of the steps running together can add up to more than the cores. For example, a gate and an acceptance run on a pool of 10 can each hold 3 slots and each be told 7 cores. Edit to: "So steps admitted by fixed weight fill the machine once, not once each; steps admitted by measured fit may be told more cores between them than the machine has, and the cores check on what they measured is what holds them back." At lines 328-329, also change "the step's weight over the pool" to "the step's fixed weight over the pool".
+- CHANGE: [context] docs/REFERENCE.md:1072-1074: it lists why a step waits as `slots full`, `memory pressure` or `cause unknown`. `status` and the board's card can now also say `cores busy`. `status` also now prints a `Machine` line while any step holds slots. Edit to: "(`slots full`, `memory pressure`, `cores busy`, or `cause unknown` …)", and add: "While any step holds slots, `status` also prints `Machine: <used> of <slots> slots in use (…); by measured fit <n>, by fixed weight <n>`."
+- CHANGE: [context] docs/REFERENCE.md:1075-1076: it gives the board's strip as `8 of 10 slots in use (gate 7, agent 1) · memory: no pressure at <time>`. While slots are in use, `machineLine()` now puts the admission split between the two. Edit the example to `8 of 10 slots in use (gate 7, agent 1); by measured fit 0, by fixed weight 8 · memory: no pressure at <time>`.
+- CHANGE: [context] docs/REFERENCE.md:2160-2161 (and 2175-2176): it defines `wait_pool` and `idle_pool` as a step waiting for the machine's slots. The wait row's `pool` seconds now include the wait for cores (`spent["slots"] + spent["cpu"]`), so both figures do too. Edit both to "waiting for the machine's slots, or for cores when admitted by measured fit, or for memory".
+- CHANGE: [context] plugins/factory/README.md:404-405: it says `runs/machine-waits.jsonl` holds the seconds waiting for "slots (`pool`) and for memory (`memory`)". `pool` now counts the wait for cores too. Edit to "its seconds waiting for slots or, admitted by measured fit, for cores (`pool`, the two together) and for memory (`memory`)".
+
+## Notes
+
+- NIT: AGENTS.md:318-319: it says core reads the holds "for the board's strip (`machine_use()`, 359)", but `status` now reads them through `machine_use()` too; make it "for the board's strip and `status`'s `Machine` line" {docs S low}
+- NIT: docs/CONTRIBUTING.md:91: it covers the suite's memory switch but not the new CPU one (`SDLC_NO_CPU_READING=1`, marker `real_cpu`); the `conftest.py` docstring does say it, so one clause would do {docs S low}
+- NIT: docs/REFERENCE.md:2204: the list of fields in a `runs/machine-use.jsonl` row leaves out the new `admitted` {docs S low}
+
+**Done well**
+- The factory README's *One machine budget* matches the code on the history file, the 5-run and 20-run window, the 90th percentile, the lone-step rule, the fallbacks, the waiting line and the unchanged share. *The gate queue* covers the new `cpu` cause and the ticket rewrite.
+- The `AGENTS.md` sentence about what each step holds was updated in place, with pointers rather than a repeat of the detail.
+- The docstrings of `step_weight()` and `machine_slots()` were updated as R16 asks.
+
+**Outside this pass:** the spec's *Verification* step 2 expects "Gates sometimes run two at once". From `gate_turns()` and `slot_pick()`, every gate still needs one of the first `gate_jobs` slots. With the default of one gate at a time, two gates shouldn't overlap whatever their fit weight; an acceptance run or a `check` can. No doc I read promises otherwise, but whoever runs that verification should know.
+
+**Read:** `intent.md`, `spec.md`, `plan.md`, `decisions.md` and `notes.md`, plus the diff of `AGENTS.md`, `docs/REFERENCE.md`, the factory README, `factory.py`, `sdlc.py`, `factory_records.py`, `board.html` and `pyproject.toml`. I read the relevant sections of `docs/REFERENCE.md`, `docs/CONTRIBUTING.md`, the factory README, `tests/conftest.py` and `AGENTS.md`, and only searched the root `README.md`, where nothing was affected. I ran only `git status`, `git diff`, `grep`, `sed`, `cat` and `ls`, and no tests or gate.

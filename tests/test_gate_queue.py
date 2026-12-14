@@ -878,3 +878,96 @@ def test_the_board_counts_a_commands_hold(tmp_path) -> None:
     finally:
         for fd in fds:
             os.close(fd)
+
+
+# ---------------------------------------------------------------- 366: how a held step was admitted
+
+
+def _live_holds(root: Path, holds: dict[str, dict]) -> list[int]:
+    """Write each of `holds` (token: content) beside the slots with its lock held, as a step
+    holding its slots keeps it; the descriptors, for the caller to close."""
+    where, fds = _common(root), []
+    for token, hold in holds.items():
+        (where / factory.HOLD_NAME.format(token)).write_text(json.dumps(hold), encoding="utf-8")
+        fd = os.open(where / factory.HOLD_LOCK.format(token), os.O_RDWR | os.O_CREAT)
+        fds.append(fd)
+        assert factory._try_lock(fd)
+    return fds
+
+
+HELD = {
+    "1-a": {"change": "008-x", "kind": "gate", "step": "gate", "weight": 2, "slots": [0, 1],
+            "since": 1.0, "admitted": "fit", "cores": 2.0},
+    # An older writer's hold, with neither field: by weight.
+    "1-b": {"change": "010-y", "kind": "agent", "step": "agent", "weight": 1, "slots": [3],
+            "since": 1.0},
+}  # fmt: skip
+
+
+def test_the_board_counts_holds_by_admission(tmp_path) -> None:
+    """366 R13: `machine_use()` gives the slots live holds take by how each was admitted, an
+    older writer's by weight; the board's line says the same split."""
+    root = _change(tmp_path)
+    assert sdlc.machine_use(root)["by_admission"] == {"fit": 0, "weight": 0}
+    fds = _live_holds(root, HELD)
+    try:
+        used = sdlc.machine_use(root)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    assert used["by_admission"] == {"fit": 2, "weight": 1}, used
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    line = re.search(r"function machineLine\(m\) \{(.*?)\n\}", page, re.S).group(1)
+    assert "by_admission" in line and "by measured fit" in line and "by fixed weight" in line
+
+
+def test_status_says_how_each_held_step_was_admitted(tmp_path, capsys, monkeypatch) -> None:
+    """366 R13: while a hold is live, `status` prints the slots in use, by kind, and how many
+    were admitted by measured fit and by fixed weight."""
+    root = _change(tmp_path)
+    fds = _live_holds(root, HELD)
+    try:
+        lines = _status(root, capsys, monkeypatch)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    [line] = [ln for ln in lines if ln.startswith("■ Machine:")]
+    slots = sdlc.machine_use(root)["slots"]
+    assert line == (f"■ Machine: 3 of {slots} slots in use (gate 2, agent 1); "
+                    "by measured fit 2, by fixed weight 1"), line  # fmt: skip
+
+
+def test_status_prints_no_machine_line_with_nothing_held(tmp_path, capsys, monkeypatch) -> None:
+    """366 R13: with no live hold, `status` prints no machine line; a dead hold is no hold."""
+    root = _change(tmp_path)
+    where = _common(root)
+    (where / factory.HOLD_NAME.format("1-dead")).write_text(json.dumps(HELD["1-a"]))
+    (where / factory.HOLD_LOCK.format("1-dead")).write_text("")
+    assert not [ln for ln in _status(root, capsys, monkeypatch) if "Machine" in ln]
+
+
+def test_status_names_a_cpu_wait(tmp_path, capsys, monkeypatch) -> None:
+    """366 R13: a ticket waiting on the cores reads `cpu` in both copies, and `status` says
+    `cores busy`."""
+    assert "cpu" in factory.TICKET_CAUSES and "cpu" in records.TICKET_CAUSES
+    root = _change(tmp_path)
+    where = _common(root)
+    token, fd = factory._take_ticket(where, "010-x", "normal", 0, "gate", 1)
+    try:
+        factory._note_cause(where, token, "cpu")
+        assert [q["cause"] for q in sdlc.gate_queue(root)] == ["cpu"]
+        lines = _status(root, capsys, monkeypatch)
+    finally:
+        factory._drop_ticket(where, token, fd)
+    [line] = [ln for ln in lines if "010-x" in ln and "waited" in ln]
+    assert line.endswith("cores busy"), line
+
+
+@pytest.mark.portable
+def test_the_boards_cause_words_are_statuss() -> None:
+    """366 R13: the board's `CAUSE_WORDS` are `status`'s, key for key and word for word."""
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    body = re.search(r"const CAUSE_WORDS = \{(.*?)\};", page).group(1)
+    theirs = dict(re.findall(r'(\w+): "([^"]*)"', body))
+    assert theirs == sdlc.CAUSE_WORDS
+    assert set(sdlc.CAUSE_WORDS) == {*factory.TICKET_CAUSES, "unknown"}

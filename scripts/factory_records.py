@@ -1815,8 +1815,9 @@ URGENT_FILE = "sdlc-factory-gate-urgent.json"
 URGENT_AFTER = 30 * 60
 QUEUE_LEVELS = ("land", "urgent", "normal")
 TICKET_KINDS = ("gate", "accept", "agent")
-# Why a waiting step waits (359 R2): its slots not free, or free with the machine short of memory.
-TICKET_CAUSES = ("slots", "memory")
+# Why a waiting step waits (359 R2): its slots not free, free with the machine short of memory,
+# or free with its cores not fitting (366 R6).
+TICKET_CAUSES = ("slots", "memory", "cpu")
 GATE_SHARE = (3, 4)
 STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
 
@@ -1947,6 +1948,8 @@ HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
 MACHINE_READING = "sdlc-factory-machine-reading.json"
 MACHINE_WAITS = Path("runs") / "machine-waits.jsonl"
 MACHINE_USE = Path("runs") / "machine-use.jsonl"
+# How a hold was admitted (366 R12): by its measured fit, or by its fixed weight.
+ADMISSIONS = ("fit", "weight")
 SLOT_BUSY = {"resource": "gate slot", "holder": "another gate", "until": None}
 MEMORY_BUSY = {"resource": "memory", "holder": "other processes", "until": None}
 # Why a wait went on, as `machine_waits()` gives a row's seconds: the pool's slots, memory, or a
@@ -1961,7 +1964,10 @@ def _whole(value: object) -> bool:
 def read_hold(text: str) -> dict | None:
     """A hold's fields from its JSON, or None for one that won't read: `change` and `step`
     strings, `kind` one of `TICKET_KINDS`, `weight` a whole number of 1 or more, `slots` a list
-    of whole numbers and `since` a number of seconds."""
+    of whole numbers and `since` a number of seconds. And how it was admitted (366 R12):
+    `admitted`, one of `ADMISSIONS` as written, else `weight`, and `cores`, a finite number of 0
+    or more as written, else None, which an older writer's hold is. `factory.py` and
+    `factory_records.py` hold the same source, pinned by `tests/test_modules.py`."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -1981,7 +1987,15 @@ def read_hold(text: str) -> dict | None:
         or not isinstance(data.get("since"), int | float)
     ):
         return None
-    return {k: data[k] for k in ("change", "kind", "step", "weight", "slots", "since")}
+    cores = data.get("cores")
+    if isinstance(cores, bool) or not isinstance(cores, int | float) or not 0 <= cores < 1e9:
+        cores = None
+    admitted = data.get("admitted")
+    return {
+        **{k: data[k] for k in ("change", "kind", "step", "weight", "slots", "since")},
+        "admitted": admitted if admitted in ADMISSIONS else "weight",
+        "cores": cores,
+    }
 
 
 def read_reading(text: str) -> dict | None:

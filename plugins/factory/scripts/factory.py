@@ -1040,7 +1040,9 @@ def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
     pool's `GATE_SHARE` divided by `gate_jobs`, an agent 1, taken by each command its session runs
     (`command-run`, 363) or, under the fallback, by the whole session, a UI reviewer's (whose hold
     covers its screenshots) 2; each between 1 and `slots`. The plugin's alone: no host key sets
-    one. Pure; `factory_records.py` keeps a copy, pinned."""
+    one. The fixed weight: a step admitted by measured fit takes `fit_weight()`, never more than
+    this, and falls back to this with no history or CPU reading (366). Pure; `factory_records.py`
+    keeps a copy, pinned."""
     if kind in ("gate", "accept"):
         weight = max(1, (slots * GATE_SHARE[0] // GATE_SHARE[1]) // max(1, gate_jobs))
     elif kind == "agent":
@@ -4873,8 +4875,9 @@ URGENT_AFTER = GATE_TIMEOUT
 QUEUE_LEVELS = ("land", "urgent", "normal")
 # What a ticket waits for: a UI reviewer's is an `agent` ticket, its weight 2.
 TICKET_KINDS = ("gate", "accept", "agent")
-# Why a waiting step waits (359 R2): its slots not free, or free with the machine short of memory.
-TICKET_CAUSES = ("slots", "memory")
+# Why a waiting step waits (359 R2): its slots not free, or free with the machine short of memory,
+# or, for a step admitted by fit, free with its cores not fitting (366 R6).
+TICKET_CAUSES = ("slots", "memory", "cpu")
 
 
 def read_ticket(text: str) -> dict | None:
@@ -5089,6 +5092,49 @@ HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
 MACHINE_READING = "sdlc-factory-machine-reading.json"
 MACHINE_WAITS = Path("runs") / "machine-waits.jsonl"
 MACHINE_USE = Path("runs") / "machine-use.jsonl"
+# How a hold was admitted (366 R12): by its measured fit, or by its fixed weight.
+ADMISSIONS = ("fit", "weight")
+
+
+def _whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def read_hold(text: str) -> dict | None:
+    """A hold's fields from its JSON, or None for one that won't read: `change` and `step`
+    strings, `kind` one of `TICKET_KINDS`, `weight` a whole number of 1 or more, `slots` a list
+    of whole numbers and `since` a number of seconds. And how it was admitted (366 R12):
+    `admitted`, one of `ADMISSIONS` as written, else `weight`, and `cores`, a finite number of 0
+    or more as written, else None, which an older writer's hold is. `factory.py` and
+    `factory_records.py` hold the same source, pinned by `tests/test_modules.py`."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    slots = data.get("slots")
+    if (
+        not isinstance(data.get("change"), str)
+        or not isinstance(data.get("step"), str)
+        or data.get("kind") not in TICKET_KINDS
+        or not _whole(data.get("weight"))
+        or data["weight"] < 1
+        or not isinstance(slots, list)
+        or not all(_whole(k) for k in slots)
+        or isinstance(data.get("since"), bool)
+        or not isinstance(data.get("since"), int | float)
+    ):
+        return None
+    cores = data.get("cores")
+    if isinstance(cores, bool) or not isinstance(cores, int | float) or not 0 <= cores < 1e9:
+        cores = None
+    admitted = data.get("admitted")
+    return {
+        **{k: data[k] for k in ("change", "kind", "step", "weight", "slots", "since")},
+        "admitted": admitted if admitted in ADMISSIONS else "weight",
+        "cores": cores,
+    }
 
 
 def _record_write(path: Path, text: str, append: bool = False) -> None:
@@ -5109,6 +5155,18 @@ def _note_cause(where: Path, token: str, cause: str) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             _record_write(path, json.dumps({**data, "cause": cause}))
+    except (OSError, ValueError):
+        pass
+
+
+def _note_ticket(where: Path, token: str, **fields: object) -> None:
+    """Rewrite ticket `token` with `fields` over it, everything else as written: a step admitted
+    by fit that falls back to its fixed weight rewrites its `weight` (366 R8)."""
+    path = where / TICKET_NAME.format(token)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            _record_write(path, json.dumps({**data, **fields}))
     except (OSError, ValueError):
         pass
 
@@ -5189,29 +5247,78 @@ def _use_start() -> tuple[tuple[float, int] | None, float, str]:
     return _children_usage(), time.monotonic(), _utc_now()
 
 
-def _use_end(record: Path | None, start: tuple, fields: dict) -> None:
+def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None = None) -> None:
     """Add a held block's use to its change's `MACHINE_USE` (360 R1): `fields` (step, kind,
-    level, share, weight, nested, pool) with when it ran, its `wall` and `cpu` seconds, and
-    `peak_kb`, null unless the block raised the children's peak (R2). Nothing with no `record`
-    or no accounting at either end (R5); a failure of any kind writes nothing (R6). Only into a
-    `runs/` the change already has: core reads that folder as the mark of a factory run (the hand
-    gate, the board, `status`), so a `check` on a change built by hand leaves it as it was."""
-    if record is None or not (record / MACHINE_USE).parent.is_dir():
+    level, share, weight, nested, pool, admitted) with when it ran, its `wall` and `cpu` seconds,
+    and `peak_kb`, null unless the block raised the children's peak (R2). Nothing with no
+    `record` or no accounting at either end (R5); a failure of any kind writes nothing (R6). Only
+    into a `runs/` the change already has: core reads that folder as the mark of a factory run
+    (the hand gate, the board, `status`), so a `check` on a change built by hand leaves it as it
+    was. And, with `where`, the git common dir, its cores added to `MACHINE_HISTORY` first, with
+    or without a `record` (366 R4), so a `check` by hand teaches the history too."""
+    keep = record is not None and (record / MACHINE_USE).parent.is_dir()
+    if not keep and where is None:
         return
     try:
         before, t0, since = start
         after = _children_usage()
         if before is None or after is None:
             return
+        wall = round(time.monotonic() - t0, 3)
+        cpu = round(max(0.0, after[0] - before[0]), 3)
+        if where is not None and wall > 0:
+            _append_history(where, {"step": fields["step"], "level": fields["level"],
+                                    "cores": round(cpu / wall, 3), "at": _utc_now()})  # fmt: skip
+        if not keep:
+            return
         row = {
-            **fields, "since": since, "until": _utc_now(),
-            "wall": round(time.monotonic() - t0, 3),
-            "cpu": round(max(0.0, after[0] - before[0]), 3),
+            **fields, "since": since, "until": _utc_now(), "wall": wall, "cpu": cpu,
             "peak_kb": after[1] if after[1] > before[1] else None,
         }  # fmt: skip
         _record_write(record / MACHINE_USE, json.dumps(row) + "\n", append=True)
     except Exception:  # measuring never stops a step, nor masks what the step raised
         pass
+
+
+def _append_history(where: Path, row: dict) -> None:
+    """Add `row` to `MACHINE_HISTORY` in `where` (366 R4), and past `HISTORY_BYTES` rewrite it,
+    atomically, keeping the last `HISTORY_ROWS` rows of each `(step, level)` in order. A trim that
+    races another step's append may drop that row: history is a measure, never a verdict. A
+    failure of any kind writes nothing more and raises nothing."""
+    path = where / MACHINE_HISTORY
+    try:
+        _record_write(path, json.dumps(row) + "\n", append=True)
+        if path.stat().st_size <= HISTORY_BYTES:
+            return
+        rows = _history_rows(where)
+        counts: dict[tuple, int] = {}
+        kept = []
+        for old in reversed(rows):
+            key = (old.get("step"), old.get("level"))
+            counts[key] = counts.get(key, 0) + 1
+            if counts[key] <= HISTORY_ROWS:
+                kept.append(old)
+        _record_write(path, "".join(json.dumps(r) + "\n" for r in reversed(kept)))
+    except Exception:  # the history never stops a step
+        pass
+
+
+def _history_rows(where: Path) -> list[dict]:
+    """`MACHINE_HISTORY`'s rows in `where`, each line a JSON object; a line that won't read is
+    skipped, and a file that won't read is no rows."""
+    try:
+        text = (where / MACHINE_HISTORY).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
 
 
 def _ticket_alive(lock: Path) -> bool:
@@ -5427,7 +5534,21 @@ def machine_slots(
     folder `record`, the wait's row once it waited past the grace, taken or run out (R10).
     And, with a `record`, what the block used once it held it, on every way out of it (360 R1,
     R3), by `_use_end()`: a wait that ran out held nothing and writes none (R4). Measuring adds
-    no wait and no lock, and changes no weight, share or slot taken (R6)."""
+    no wait and no lock, and changes no weight, share or slot taken (R6).
+
+    Admitted by measured fit (366): as it enters, with `measured_cores()` of its step and level
+    from `MACHINE_HISTORY` and a CPU reading (`cpu_reading()`), its weight is `fit_weight()` of
+    them, never above the fixed one, and once its slots are free it starts only while the CPU is
+    not stalled and the cores in use (`_cpu_busy()`, with those the steps ahead of it in line wait
+    for on CPU, `_waiting_cores()`, so it never overtakes them) plus its own fit `usable_cores()`;
+    else it lets them go, says `cpu` and its cores on its ticket and `waiting for cores` once, and
+    reads again every `CPU_POLL`, on the same clock, past which it is a `SlotWaitExpired`. Alone in
+    the pool it never waits on cores (R7) but behind a step ahead of it in line waiting for them,
+    which then has none ahead and starts, so every CPU wait ends; nor does a check inside an
+    agent's session (`held`).
+    With no measure or no reading as it enters it admits by the fixed weight exactly as before,
+    and a reading that fails mid-wait falls back to it for good (R5, R8). Its hold and its use
+    row say `admitted`; its share stays the fixed weight's (R10)."""
     where = _slot_dir(root)
     limit = SLOT_WAIT if wait is None else wait
     slots, jobs = machine["slots"], machine["gate_jobs"]
@@ -5437,20 +5558,32 @@ def machine_slots(
         "step": step or ("agent" if kind == "ui-agent" else kind),
         "kind": "agent" if kind == "ui-agent" else kind, "level": level,
         "share": machine_share(weight, slots), "weight": need, "nested": held, "pool": slots,
+        "admitted": "weight",
     }  # fmt: skip
+    # Its mode, decided once as it enters (366 R5): `fit` only with a measure for its step and
+    # level and a CPU reading now; else `weight`, today's, with no CPU read past this one.
+    cores = None
+    if where is not None and need > 0:
+        cores = measured_cores(_history_rows(where), used["step"], level)
+        if cores is not None and _read_cpu() is None:
+            cores = None
+    fixed_need = need
+    if cores is not None:
+        need = max(0, fit_weight(cores, slots, weight) - held)
+        used.update(weight=need, admitted="fit")
     if where is None or need == 0:
         measured = _use_start()
         try:
             yield None, 0.0
         finally:
-            _use_end(record, measured, used)
+            _use_end(record, measured, used, where)
         return
     kind = "agent" if kind == "ui-agent" else kind
     what = _slots_text(kind, need)
     start, fds, taken, token, ticket_fd = time.monotonic(), [], None, None, None
     hold_token, hold_fd, since = None, None, _utc_now()
     # The seconds waited under each cause, each poll's time charged to the cause it decided.
-    spent, cause, mark = {"slots": 0.0, "memory": 0.0}, None, start
+    spent, cause, mark = {"slots": 0.0, "memory": 0.0, "cpu": 0.0}, None, start
 
     def charge(now_cause: str | None) -> None:
         nonlocal cause, mark
@@ -5466,8 +5599,8 @@ def machine_slots(
         if record is not None:
             _append_wait(record, {
                 "step": step or kind, "kind": kind, "since": since, "until": _utc_now(),
-                "pool": round(spent["slots"], 1), "memory": round(spent["memory"], 1),
-                "took": took,
+                "pool": round(spent["slots"] + spent["cpu"], 1),
+                "memory": round(spent["memory"], 1), "took": took,
             })  # fmt: skip
 
     try:
@@ -5475,7 +5608,7 @@ def machine_slots(
             fds.append(os.open(where / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
         dependents = gate_dependents(root, change)
         token, ticket_fd = _take_ticket(where, change, level, dependents, kind, need)
-        said = short_said = False
+        said = short_said = cpu_said = False
         told = None
         while taken is None:
             queue = gate_queue_at(where, token)
@@ -5503,6 +5636,53 @@ def machine_slots(
                     raise MemoryWaitExpired(round(time.monotonic() - start, 1))
                 time.sleep(MEMORY_POLL)
                 continue
+            # Admitted by fit, its cores must fit too, read where memory is (366 R6, R9). Never a
+            # check inside an agent's session (`held > 0`): the session waits on it, so a CPU wait
+            # behind another session doing the same could last until `SLOT_WAIT`, and the slots
+            # its session holds already bound it.
+            if cores is not None and held == 0 and (taken is not None or mine):
+                reading = _read_cpu()
+                if reading is None:
+                    # No reading now: the fixed weight for the rest of the wait (R8).
+                    for k in taken or []:
+                        _unlock(fds[k])
+                    taken, cores, need = None, None, fixed_need
+                    used.update(weight=need, admitted="weight")
+                    what = _slots_text(kind, need)
+                    _note_ticket(where, token, weight=need)
+                    continue
+                busy = _cpu_busy(where, reading, slots)
+                # A step waiting for cores ahead in line is owed them first: its declared cores
+                # count as in use, so a lighter step behind never overtakes it on CPU (R9).
+                owed = _waiting_cores(where, queue[:place])
+                if busy is None:
+                    # Alone in the pool it starts whatever the reading says (R7), but only with
+                    # no step ahead waiting for cores: the first of those has none ahead of it,
+                    # so it starts, and every CPU wait still ends.
+                    busy, short, stalled = reading["load"] + owed, owed > 0, False
+                else:
+                    busy, stalled = busy + owed, reading["stalled"]
+                    short = stalled or busy + cores > usable_cores()
+                if short:
+                    for k in taken or []:
+                        _unlock(fds[k])
+                    taken = None
+                    if cause != "cpu":
+                        _note_ticket(where, token, cores=cores)
+                    charge("cpu")
+                    if not cpu_said:
+                        stall = "; CPU is stalled" if stalled else ""
+                        print(f"{change}: waiting for cores ({busy:.1f} of {usable_cores()} in "
+                              f"use, this step needs {cores:.1f}{stall})", file=sys.stderr,
+                              flush=True)  # fmt: skip
+                        cpu_said = True
+                    if time.monotonic() - start >= limit:
+                        charge(None)
+                        row(False)
+                        bare = what.split(" ", 1)[1] if need == 1 else what
+                        raise SlotWaitExpired(round(time.monotonic() - start, 1), bare)
+                    time.sleep(CPU_POLL)
+                    continue
             if taken is None:
                 charge("slots")
                 if not said:
@@ -5523,19 +5703,20 @@ def machine_slots(
         _drop_ticket(where, token, ticket_fd)
         token = None
         charge(None)
-        waited = round(time.monotonic() - start, 1) if said or short_said else 0.0
+        waited = round(time.monotonic() - start, 1) if said or short_said or cpu_said else 0.0
         if waited:
             row(True)
         _clear_dead_holds(where)
         hold_token, hold_fd = _take_hold(where, {
             "change": change, "kind": kind, "step": step or kind, "weight": need,
-            "slots": taken, "since": time.time(),
+            "slots": taken, "since": time.time(), "admitted": used["admitted"],
+            "cores": cores if cores is not None else used["share"],
         })  # fmt: skip
         measured = _use_start()
         try:
             yield taken[0], waited
         finally:
-            _use_end(record, measured, used)
+            _use_end(record, measured, used, where)
             if hold_token is not None:
                 _drop_pair(where / HOLD_NAME.format(hold_token),
                            where / HOLD_LOCK.format(hold_token), hold_fd)  # fmt: skip
@@ -5546,6 +5727,68 @@ def machine_slots(
             _drop_ticket(where, token, ticket_fd)
         for fd in fds:
             os.close(fd)
+
+
+def _read_cpu() -> dict | None:
+    """`cpu_reading()`, with a stand-in's or a failing reading's answer checked: a dict with a
+    finite number `load` and a bool `stalled`, else None (366 R3, R5, R8)."""
+    try:
+        reading = cpu_reading()
+    except Exception:  # any failure to read is no reading, never a failed step
+        return None
+    if not isinstance(reading, dict):
+        return None
+    load, stalled = reading.get("load"), reading.get("stalled")
+    if isinstance(load, bool) or not isinstance(load, int | float) or load != load:
+        return None
+    if load in (float("inf"), float("-inf")) or not isinstance(stalled, bool):
+        return None
+    return {"load": float(load), "stalled": stalled}
+
+
+def _cpu_busy(where: Path, reading: dict, slots: int) -> float | None:
+    """The cores in use now, for a step admitted by fit (366 R6, R7): the larger of the load and
+    the cores every other live hold declares (`read_hold()`'s, an older writer's estimated from
+    its weight, R12). None while no other live hold exists: a lone step waits on CPU only behind a
+    step ahead in line waiting for cores (`_waiting_cores()`)."""
+    head, tail = HOLD_NAME.split("{}")
+    total, found = 0.0, False
+    try:
+        paths = sorted(where.glob(HOLD_GLOB))
+    except OSError:
+        paths = []
+    for path in paths:
+        token = path.name[len(head) : -len(tail)]
+        if not _ticket_alive(where / HOLD_LOCK.format(token)):
+            continue
+        try:
+            hold = read_hold(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            hold = None
+        if hold is None:
+            continue
+        found = True
+        cores = hold["cores"]
+        total += cores if cores is not None else usable_cores() * hold["weight"] / max(1, slots)
+    return max(reading["load"], total) if found else None
+
+
+def _waiting_cores(where: Path, ahead: list[dict]) -> float:
+    """The cores the tickets `ahead` (the queue before a step, `gate_queue_at()`'s) wait for on
+    CPU: each whose `cause` is `cpu`, by the `cores` its writer put in it as it began to wait.
+    A ticket that won't read, or has no such number, counts none."""
+    total = 0.0
+    for ticket in ahead:
+        if ticket.get("cause") != "cpu":
+            continue
+        try:
+            data = json.loads((where / TICKET_NAME.format(ticket["token"])).read_text("utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        value = data.get("cores") if isinstance(data, dict) else None
+        if isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value < 1e9:
+            total += value
+    return total
 
 
 # The machine's share each step is given (237, 355 R11), by `child_env()`: `SDLC_CPUS`, the
@@ -5583,6 +5826,63 @@ def held_weight() -> int:
     whole number of 1 or more."""
     said = os.environ.get(MACHINE_HELD, "")
     return int(said) if said.isdigit() and int(said) > 0 else 0
+
+
+# Admission by measured fit (366): what a step's `(step, level)` has used, from the history every
+# measured block adds to (`MACHINE_HISTORY`, in the git common dir, R4): the 90th percentile by
+# nearest rank of its last `HISTORY_ROWS` runs, once `HISTORY_MIN` exist (R1). High on purpose:
+# 360's CPU figure is a lower bound. A measure, never a verdict: it is not vouched, and a fit weight
+# never exceeds the fixed one (R2), so a forged history buys no more slots than today.
+HISTORY_ROWS = 20
+HISTORY_MIN = 5
+HISTORY_PERCENTILE = 90
+# Past this size the history is rewritten keeping the last `HISTORY_ROWS` rows of each key (R4).
+HISTORY_BYTES = 256 * 1024
+MACHINE_HISTORY = "sdlc-factory-machine-history.jsonl"
+
+
+def _row_cores(row: object) -> float | None:
+    """A history row's cores: its `cores`, else its `cpu / wall` with `wall` above 0; None for a
+    row that gives neither as a finite number of 0 or more."""
+    if not isinstance(row, dict):
+        return None
+    value = row.get("cores")
+    if value is None:
+        cpu, wall = row.get("cpu"), row.get("wall")
+        numbers = all(isinstance(v, int | float) and not isinstance(v, bool) for v in (cpu, wall))
+        if not numbers or wall <= 0:
+            return None
+        value = cpu / wall
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    value = float(value)
+    return value if value >= 0 and value != float("inf") and value == value else None
+
+
+def measured_cores(rows: list, step: str, level: str) -> float | None:
+    """The cores a step of `step` at `level` has used (366 R1): of the rows of that step and level
+    whose cores read (`_row_cores()`), the last `HISTORY_ROWS`, and their `HISTORY_PERCENTILE`th
+    percentile by nearest rank; None with fewer than `HISTORY_MIN`. Pure."""
+    found = []
+    for row in rows:
+        if isinstance(row, dict) and row.get("step") == step and row.get("level") == level:
+            cores = _row_cores(row)
+            if cores is not None:
+                found.append(cores)
+    found = found[-HISTORY_ROWS:]
+    if len(found) < HISTORY_MIN:
+        return None
+    ranked = sorted(found)
+    rank = -(-HISTORY_PERCENTILE * len(ranked) // 100)  # the ceiling, so nearest rank
+    return ranked[max(1, rank) - 1]
+
+
+def fit_weight(cores: float, slots: int, fixed: int) -> int:
+    """The slots a step measured at `cores` takes from a pool of `slots` (366 R2): its cores'
+    share of the pool, rounded up, never below 1 and never above `fixed`, `step_weight()`'s, so
+    `slot_range()`'s room for a check inside an agent still holds."""
+    share = -(-cores * slots // usable_cores())
+    return max(1, min(int(share), fixed))
 
 
 # Memory pressure, which a gate waits out before it takes a free slot (237 R6, R8): read every
@@ -5672,6 +5972,57 @@ def memory_pressure() -> bool | None:
     except Exception:  # any failure to read is no reading, never a failed gate
         return None
     return None
+
+
+# The CPU a step admitted by fit reads (366 R3): the 1-minute load average, the one figure every
+# POSIX platform gives with no subprocess, and on Linux, where it reads, whether CPU PSI's `some
+# avg10` is `CPU_PSI` or more (`stalled`), a veto: PSI is stall time, never cores. A step whose
+# cores don't fit reads again every `CPU_POLL` (R6). None wherever there is no reading, which
+# admits by the fixed weight (R5, R8). Like memory's, the suite's own switch is
+# `NO_CPU_READING`, which `tests/conftest.py` sets for every test not marked `real_cpu` (R15).
+CPU_PSI = 50.0
+CPU_PSI_FILE = Path("/proc/pressure/cpu")
+CPU_POLL = 5.0
+NO_CPU_READING = "SDLC_NO_CPU_READING"
+
+
+def cpu_of(text: str) -> bool | None:
+    """Whether `/proc/pressure/cpu`'s `text` says CPU is stalled: its `some avg10` of `CPU_PSI` or
+    more. None for text that won't parse. Pure."""
+    for line in text.splitlines():
+        if line.startswith("some "):
+            fields = dict(f.split("=", 1) for f in line.split()[1:] if "=" in f)
+            try:
+                return float(fields["avg10"]) >= CPU_PSI
+            except (KeyError, ValueError):
+                return None
+    return None
+
+
+def cpu_reading() -> dict | None:
+    """This machine's CPU now (366 R3): `{"load": float, "stalled": bool}`, `load` from
+    `os.getloadavg()` (reached by `getattr`: Windows has none), `stalled` True only on Linux when
+    `cpu_of()` says so. None with no `getloadavg`, on any failure, with a load that is no finite
+    number, and while `NO_CPU_READING` is `1`. Never a subprocess."""
+    try:
+        if os.environ.get(NO_CPU_READING) == "1":
+            return None
+        loadavg = getattr(os, "getloadavg", None)
+        if loadavg is None:
+            return None
+        load = float(loadavg()[0])
+        if load != load or load in (float("inf"), float("-inf")):
+            return None
+        stalled = False
+        if sys.platform.startswith("linux"):
+            try:
+                text = CPU_PSI_FILE.read_text(encoding="utf-8")
+            except OSError:
+                text = ""
+            stalled = cpu_of(text) is True
+        return {"load": load, "stalled": stalled}
+    except Exception:  # any failure to read is no reading, never a failed step
+        return None
 
 
 def child_env(cpus: int | None = None) -> dict[str, str]:

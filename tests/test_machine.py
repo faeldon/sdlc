@@ -2211,3 +2211,613 @@ def test_sessions_outside_a_change_report_the_audits_note(tmp_path, capsys, monk
     monkeypatch.setattr(factory, "_claude", session)
     _, out = _run(capsys, ENTRIES[which], root)
     assert out["note"].startswith("3 of the session's 4"), out
+
+
+# ---------------------------------------------------------------- 366: admission by measured fit
+
+
+def _hist(step: str, level: str, cores: list[float]) -> list[dict]:
+    return [{"step": step, "level": level, "cores": c, "at": "2026-12-14T00:00:00Z"} for c in cores]
+
+
+@pytest.mark.portable
+def test_measured_cores_is_the_ninetieth_percentile_of_recent_rows() -> None:
+    """366 R1: the 90th percentile, by nearest rank, of the last `HISTORY_ROWS` rows of the
+    step and level, each row's cores its `cores` or `cpu / wall`; rows of another step or level,
+    with no wall, or that won't parse are skipped."""
+    assert (factory.HISTORY_ROWS, factory.HISTORY_MIN) == (20, 5)
+    rows = _hist("gate", "normal", [100.0] * 5)  # older than the last 20: dropped
+    rows += _hist("gate", "normal", [float(n) for n in range(1, 21)])
+    rows += _hist("gate", "land", [50.0] * 9) + _hist("agent", "normal", [60.0] * 9)
+    rows += [{"step": "gate", "level": "normal", "cpu": 9.0, "wall": 0}, {"step": "gate"}, "x"]
+    # 1..20: the 90th percentile by nearest rank is the 18th, 18.0.
+    assert factory.measured_cores(rows, "gate", "normal") == 18.0
+    assert factory.measured_cores(rows, "gate", "land") == 50.0
+    by_wall = [{"step": "agent", "level": "land", "cpu": 3.0 * n, "wall": 3.0} for n in range(5)]
+    assert factory.measured_cores(by_wall, "agent", "land") == 4.0
+
+
+@pytest.mark.portable
+def test_too_little_history_measures_nothing() -> None:
+    """366 R1: fewer than `HISTORY_MIN` rows that count measure nothing."""
+    rows = _hist("gate", "normal", [2.0] * 4) + _hist("gate", "land", [2.0] * 9)
+    rows += [{"step": "gate", "level": "normal", "cpu": 1.0, "wall": 0.0}] * 3
+    assert factory.measured_cores(rows, "gate", "normal") is None
+    assert factory.measured_cores([], "gate", "normal") is None
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("cores", "fixed", "want"), [
+    (0.0, 7, 1),  # nothing measured still takes a slot
+    (1.0, 7, 1),  # one slot's worth, on 10 cores and 10 slots
+    (3.2, 7, 4),  # rounded up
+    (500.0, 7, 7),  # more than the pool: never past the fixed weight
+    (500.0, 1, 1),
+])  # fmt: skip
+def test_a_fit_weight_never_exceeds_the_fixed_weight(monkeypatch, cores, fixed, want) -> None:
+    """366 R2: `ceil(cores * slots / usable_cores())`, between 1 and the fixed weight."""
+    monkeypatch.setattr(factory, "usable_cores", lambda: 10)
+    assert factory.fit_weight(cores, 10, fixed) == want
+
+
+@pytest.mark.portable
+def test_cpu_of_reads_psi() -> None:
+    """366 R3: `some avg10` of `CPU_PSI` or more is stalled; less is not; anything else None."""
+    assert factory.CPU_PSI == 50.0
+    text = "some avg10={} avg60=1.00 avg300=0.50 total=12345\nfull avg10=0.00 total=0\n"
+    assert factory.cpu_of(text.format("50.00")) is True
+    assert factory.cpu_of(text.format("49.99")) is False
+    for bad in ("", "full avg10=90.00", "some avg10=x", "some avg60=1"):
+        assert factory.cpu_of(bad) is None, bad
+
+
+def _loadavg(value):
+    def read():
+        if isinstance(value, Exception):
+            raise value
+        return (value, value, value)
+
+    return read
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("case", ["switch", "no-getloadavg", "raises", "nan", "inf"])
+def test_cpu_reading_is_none_where_it_fails(monkeypatch, case) -> None:
+    """366 R3: no reading under the suite's switch, with no `getloadavg` (Windows), when reading
+    raises, or when the load is no finite number; else the load and whether CPU is stalled."""
+    monkeypatch.delenv(factory.NO_CPU_READING, raising=False)
+    monkeypatch.setattr(factory.os, "getloadavg", _loadavg(2.5), raising=False)
+    monkeypatch.setattr(factory.sys, "platform", "darwin")
+    assert factory.cpu_reading() == {"load": 2.5, "stalled": False}
+    if case == "switch":
+        monkeypatch.setenv(factory.NO_CPU_READING, "1")
+    elif case == "no-getloadavg":
+        monkeypatch.delattr(factory.os, "getloadavg")
+    else:
+        bad = {"raises": OSError("no"), "nan": float("nan"), "inf": float("inf")}[case]
+        monkeypatch.setattr(factory.os, "getloadavg", _loadavg(bad))
+    assert factory.cpu_reading() is None
+
+
+@pytest.mark.real_cpu
+def test_cpu_reading_runs_no_subprocess(monkeypatch) -> None:
+    """366 R3: the reading is a syscall and, on Linux, a file: no subprocess, on this machine."""
+    if not hasattr(os, "getloadavg"):
+        pytest.skip("no load average on this platform")
+
+    def refused(*a, **k):
+        raise AssertionError("cpu_reading() started a subprocess")
+
+    monkeypatch.setattr(factory.subprocess, "run", refused)
+    monkeypatch.setattr(factory.subprocess, "Popen", refused)
+    reading = factory.cpu_reading()
+    assert reading is not None and reading["load"] >= 0 and isinstance(reading["stalled"], bool)
+
+
+def test_the_suite_reads_no_cpu() -> None:
+    """366 R15: every test not marked `real_cpu` runs with `SDLC_NO_CPU_READING=1`, so no gate a
+    test starts, in its process or a child, reads this machine's CPU."""
+    assert os.environ.get(factory.NO_CPU_READING) == "1"
+    assert factory.cpu_reading() is None
+
+
+def _history(root: Path) -> list[dict]:
+    path = _common(root) / factory.MACHINE_HISTORY
+    if not path.is_file():
+        return []
+    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_measured_block_adds_to_the_machine_history(tmp_path, monkeypatch, recorded) -> None:
+    """366 R4: a block measured at both ends adds `{step, level, cores, at}` to the history in
+    the git common dir, with or without a change `record`; the change's own use row is written
+    as before."""
+    root = _repo(tmp_path)
+    record = tmp_path / "change"
+    (record / "runs").mkdir(parents=True)
+    _fake_resource(monkeypatch, [_Usage(10.0, 1), _Usage(14.0, 1)])
+    clock = iter([100.0, 102.0])
+    real = factory.time.monotonic
+    monkeypatch.setattr(factory, "_use_start", lambda: (factory._children_usage(), next(clock),
+                                                        factory._utc_now()))  # fmt: skip
+    monkeypatch.setattr(factory.time, "monotonic", lambda: real())
+    machine = factory.machine_of(4)
+    with factory.machine_slots(root, machine, "008-x", "gate", "land",
+                               record=record if recorded else None):  # fmt: skip
+        monkeypatch.setattr(factory.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(factory.time, "monotonic", real)
+    [row] = _history(root)
+    assert set(row) == {"step", "level", "cores", "at"}, row
+    assert (row["step"], row["level"], row["cores"]) == ("gate", "land", 2.0), row
+    datetime.strptime(row["at"], "%Y-%m-%dT%H:%M:%SZ")
+    assert len(_use_rows(record)) == (1 if recorded else 0)
+
+
+def test_history_trim_keeps_recent_rows_per_step(tmp_path, monkeypatch) -> None:
+    """366 R4: past `HISTORY_BYTES` the history is rewritten keeping the last `HISTORY_ROWS`
+    rows of each `(step, level)`, in order."""
+    root = _repo(tmp_path)
+    where = _common(root)
+    rows = _hist("gate", "normal", [float(n) for n in range(30)])
+    rows += _hist("agent", "normal", [float(n) for n in range(3)])
+    rows += _hist("gate", "land", [float(n) for n in range(25)])
+    (where / factory.MACHINE_HISTORY).write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setattr(factory, "HISTORY_BYTES", 100)
+    factory._append_history(where, _hist("agent", "normal", [9.0])[0])
+    kept = _history(root)
+    by = {}
+    for r in kept:
+        by.setdefault((r["step"], r["level"]), []).append(r["cores"])
+    assert by[("gate", "normal")] == [float(n) for n in range(10, 30)]
+    assert by[("gate", "land")] == [float(n) for n in range(5, 25)]
+    assert by[("agent", "normal")] == [0.0, 1.0, 2.0, 9.0]
+    assert not list(where.glob(".sdlc-factory-tmp-*"))
+
+
+def test_a_history_that_cannot_be_written_never_stops_a_step(tmp_path, monkeypatch) -> None:
+    """366 R4: a history write that fails writes nothing and raises nothing: the step runs and
+    its change's use row is written exactly as before."""
+    root = _repo(tmp_path)
+    record = tmp_path / "change"
+    (record / "runs").mkdir(parents=True)
+    _fake_resource(monkeypatch, [_Usage(1.0, 1), _Usage(3.0, 1)])
+    real = factory._record_write
+
+    def write(path, text, append=False):
+        if Path(path).name == factory.MACHINE_HISTORY:
+            raise PermissionError(path)
+        return real(path, text, append)
+
+    monkeypatch.setattr(factory, "_record_write", write)
+    ran = []
+    with factory.machine_slots(root, factory.machine_of(4), "008-x", "gate", record=record):
+        ran.append(1)
+    assert ran and _history(root) == []
+    [row] = _use_rows(record)
+    assert row["cpu"] == 2.0 and row["step"] == "gate", row
+
+
+def _seed(root: Path, step: str, level: str, cores: float, n: int = 6) -> None:
+    """Give `(step, level)` `n` runs of `cores` each in the machine's history."""
+    path = _common(root) / factory.MACHINE_HISTORY
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        f.writelines(json.dumps(r) + "\n" for r in _hist(step, level, [cores] * n))
+
+
+def _readings(monkeypatch, *values) -> list:
+    """Stand `cpu_reading()` in with `values` in turn, the last kept; a load, None, an exception
+    (raised) or a whole reading. What was read, one item a reading."""
+    read: list = []
+    queue = list(values)
+
+    def reading():
+        value = queue.pop(0) if len(queue) > 1 else queue[0]
+        read.append(value)
+        if isinstance(value, Exception):
+            raise value
+        if isinstance(value, int | float):
+            return {"load": float(value), "stalled": False}
+        return value
+
+    monkeypatch.setattr(factory, "cpu_reading", reading)
+    return read
+
+
+def _fit_pool(tmp_path: Path, monkeypatch) -> tuple[Path, dict]:
+    """A pool of 10 slots on 10 cores, its waits short, and nothing measured yet."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 10)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.5)
+    monkeypatch.setattr(factory, "CPU_POLL", 0.05)
+    return root, factory.machine_of(10)
+
+
+def _mine(root: Path, change: str) -> dict:
+    [hold] = [h for h in _holds(root) if h["change"] == change]
+    return hold
+
+
+@pytest.mark.parametrize("case", ["no history", "too little", "no reading", "raises"])
+def test_without_a_measure_or_a_reading_a_step_admits_by_fixed_weight(
+    tmp_path, monkeypatch, capsys, case
+) -> None:
+    """366 R5: with no measure for its step and level, or no CPU reading as it enters, a step
+    takes its fixed weight as today, holds it `by weight`, and reads no CPU past its entry."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    if case != "no history":
+        _seed(root, "gate", "normal", 2.0, 4 if case == "too little" else 6)
+    _seed(root, "gate", "land", 2.0)
+    value = {"no reading": None, "raises": OSError("no reading")}.get(case, 9.0)
+    read = _readings(monkeypatch, value)
+    with factory.machine_slots(root, machine, "008-x", "gate") as (slot, waited):
+        hold = _mine(root, "008-x")
+    assert (slot, waited) == (0, 0.0)
+    assert hold["weight"] == 7 and hold["admitted"] == "weight", hold
+    assert hold["cores"] == factory.machine_share(7, 10), hold
+    assert len(read) == (1 if case in ("no reading", "raises") else 0), read
+    assert "cores" not in capsys.readouterr().err
+
+
+def test_a_step_starts_when_its_cores_fit(tmp_path, monkeypatch) -> None:
+    """366 R6: admitted by fit, a step's ticket and slots are its fit weight, and it starts at
+    once while the load, or the cores the live holds declare, plus its own fit the cores."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 3.0)
+    with (
+        factory.machine_slots(root, machine, "001-other", "agent"),
+        factory.machine_slots(root, machine, "008-x", "gate") as (slot, waited),
+    ):
+        hold = _mine(root, "008-x")
+    assert waited == 0.0 and slot == 0
+    assert (hold["weight"], hold["admitted"], hold["cores"]) == (2, "fit", 2.0), hold
+    assert len(hold["slots"]) == 2
+
+
+def test_a_step_waits_while_its_cores_dont_fit(tmp_path, monkeypatch, capsys) -> None:
+    """366 R6: with another step holding, a step whose cores don't fit lets its slots go, says
+    `cpu` on its ticket, says so once, reads again every `CPU_POLL`, and starts once they fit;
+    a stalled CPU waits as a full one does."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    stalled = {"load": 0.0, "stalled": True}
+    read = _readings(monkeypatch, 1.0, 9.5, stalled, 9.5, 1.0)
+    noted, real = [], factory._note_cause
+    monkeypatch.setattr(factory, "_note_cause",
+                        lambda w, t, c: noted.append(c) or real(w, t, c))  # fmt: skip
+    with (
+        factory.machine_slots(root, machine, "001-other", "agent"),
+        factory.machine_slots(root, machine, "008-x", "gate") as (slot, waited),
+    ):
+        hold = _mine(root, "008-x")
+    assert waited > 0 and slot == 0 and hold["admitted"] == "fit", hold
+    assert len(read) == 5 and noted == ["cpu"], (read, noted)
+    err = capsys.readouterr().err
+    assert err.count("008-x: waiting for cores (9.5 of 10 in use, this step needs 2.0)") == 1, err
+
+
+def test_a_lone_step_never_waits_on_cpu(tmp_path, monkeypatch) -> None:
+    """366 R7: with no other live hold in the pool, a step admitted by fit starts whatever the
+    reading says: load from outside the factory never holds it back."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, {"load": 100.0, "stalled": True})
+    with factory.machine_slots(root, machine, "008-x", "gate") as (_, waited):
+        hold = _mine(root, "008-x")
+    assert waited == 0.0 and hold["admitted"] == "fit", hold
+
+
+def test_a_reading_that_fails_mid_wait_falls_back_to_the_fixed_weight(
+    tmp_path, monkeypatch
+) -> None:
+    """366 R8: a step admitted by fit whose reading fails while it waits rewrites its ticket to
+    its fixed weight and takes that, by weight, and never reads CPU again."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    read = _readings(monkeypatch, 1.0, 9.5, None, 1.0)
+    weights, real = [], factory.gate_queue_at
+
+    def queue(where, mine=None):
+        got = real(where, mine)
+        weights.extend(t["weight"] for t in got if t["change"] == "008-x")
+        return got
+
+    monkeypatch.setattr(factory, "gate_queue_at", queue)
+    with (
+        factory.machine_slots(root, machine, "001-other", "agent"),
+        factory.machine_slots(root, machine, "008-x", "gate") as (_, waited),
+    ):
+        hold = _mine(root, "008-x")
+    assert waited > 0
+    assert (hold["weight"], hold["admitted"]) == (7, "weight"), hold
+    assert hold["cores"] == factory.machine_share(7, 10), hold
+    assert weights[0] == 2 and weights[-1] == 7, weights
+    assert read == [1.0, 9.5, None], read
+
+
+def test_a_cpu_wait_keeps_the_queue_order(tmp_path, monkeypatch) -> None:
+    """366 R9: a step behind the head reads CPU while it could take a free slot, as it reads
+    memory, and is never given the head's claim: it waits on the slots while its cores fit and on
+    the cores while they don't, and takes nothing either way."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    where = _common(root)
+    with ExitStack() as stack:
+        stack.enter_context(factory.machine_slots(root, machine, "001-other", "agent"))  # slot 9
+        fds = [os.open(where / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT)
+               for k in range(4, 9)]  # fmt: skip
+        for fd in fds:
+            stack.callback(os.close, fd)
+            assert factory._try_lock(fd)
+        head = factory._take_ticket(where, "002-head", "land", 0, "gate", 7)
+        stack.callback(factory._drop_ticket, where, *head)
+        noted, real = [], factory._note_cause
+        monkeypatch.setattr(factory, "_note_cause",
+                            lambda w, t, c: noted.append(c) or real(w, t, c))  # fmt: skip
+        # The head, a landing's gate of 7, is owed slots 0 to 3, the only ones free: this one
+        # takes none of them, though its cores fit, and though they don't.
+        for load, cause in ((0.0, "slots"), (9.5, "cpu")):
+            noted.clear()
+            read = _readings(monkeypatch, 0.0, load)
+            with (
+                pytest.raises(factory.SlotWaitExpired),
+                factory.machine_slots(root, machine, "008-x"),
+            ):
+                raise AssertionError("it took the head's claim")
+            assert noted == [cause] and len(read) > 1, (noted, read)
+            assert [h["change"] for h in _holds(root)] == ["001-other"]
+
+
+def test_a_cpu_wait_past_its_limit_is_a_slot_wait(tmp_path, monkeypatch) -> None:
+    """366 R11: a CPU wait runs on the slot wait's clock; past it, `SlotWaitExpired` (never a
+    memory wait), holding nothing, and its wait row counts the seconds under `pool`."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 1.0, 9.5)
+    record = tmp_path / "change"
+    with factory.machine_slots(root, machine, "001-other", "agent"):
+        with (
+            pytest.raises(factory.SlotWaitExpired) as e,
+            factory.machine_slots(root, machine, "008-x", record=record, step="gate"),
+        ):
+            raise AssertionError("it ran")
+        assert [h["change"] for h in _holds(root)] == ["001-other"]
+    assert not isinstance(e.value, factory.MemoryWaitExpired)
+    assert "gate slots came free" in str(e.value)
+    [row] = _rows(record)
+    assert row["took"] is False and row["pool"] >= 0.4 and row["memory"] == 0, row
+
+
+@pytest.mark.parametrize("kind", ["gate", "agent"])
+def test_a_step_admitted_by_fit_is_told_its_fixed_share(tmp_path, capfd, monkeypatch, kind):
+    """366 R10: a step admitted by fit is told the fixed weight's share in `SDLC_CPUS`, as one
+    admitted by weight is."""
+    root, told, seen = _step_change(tmp_path, monkeypatch, kind)
+    monkeypatch.setattr(factory, "usable_cores", lambda: 18)
+    monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
+    _seed(root, kind, "normal", 1.0)
+    _readings(monkeypatch, 0.0)
+    holds, real = [], factory._take_hold
+    monkeypatch.setattr(factory, "_take_hold", lambda w, h: holds.append(h) or real(w, h))
+    STEPS[kind](root)
+    assert _ran(told, seen) == [SHARES[kind]], capfd.readouterr()
+    assert [h["admitted"] for h in holds] == ["fit"], holds
+
+
+def test_a_hold_says_how_it_was_admitted(tmp_path, monkeypatch) -> None:
+    """366 R12: a hold carries `admitted` and `cores` (the measure under fit, the share under
+    weight); a use row carries `admitted`; a hold an older writer left reads `by weight`, its
+    cores estimated from its weight."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    record = tmp_path / "change"
+    (record / "runs").mkdir(parents=True)
+    _seed(root, "gate", "normal", 3.0)
+    _readings(monkeypatch, 0.0)
+    with factory.machine_slots(root, machine, "008-x", "gate", record=record):
+        fit = _mine(root, "008-x")
+    with factory.machine_slots(root, machine, "008-x", "agent", record=record):
+        by_weight = _mine(root, "008-x")
+    assert (fit["admitted"], fit["cores"], fit["weight"]) == ("fit", 3.0, 3), fit
+    assert (by_weight["admitted"], by_weight["cores"]) == ("weight", 1), by_weight
+    if factory._children_usage() is not None:  # no accounting writes no row (360 R5)
+        assert [r["admitted"] for r in _use_rows(record)] == ["fit", "weight"]
+    old = {"change": "009-old", "kind": "gate", "step": "gate", "weight": 4, "slots": [0, 1, 2, 3],
+           "since": 1.0}  # fmt: skip
+    for mod in (factory, RECORDS):
+        got = mod.read_hold(json.dumps(old))
+        assert (got["admitted"], got["cores"]) == ("weight", None), got
+        odd = mod.read_hold(json.dumps({**old, "admitted": "x", "cores": "2"}))
+        assert (odd["admitted"], odd["cores"]) == ("weight", None), odd
+    where = _common(root)
+    (where / factory.HOLD_NAME.format("1-old")).write_text(json.dumps(old))
+    fd = os.open(where / factory.HOLD_LOCK.format("1-old"), os.O_RDWR | os.O_CREAT)
+    try:
+        assert factory._try_lock(fd)
+        # 10 cores times 4 of 10 slots: 4.0, over a load of 1.0.
+        assert factory._cpu_busy(where, {"load": 1.0, "stalled": False}, 10) == 4.0
+    finally:
+        os.close(fd)
+
+
+def _cpu_file(monkeypatch, tmp_path: Path, text: str | None) -> None:
+    """Linux, its load 1.0, and its CPU PSI file holding `text` (None: no file)."""
+    monkeypatch.delenv(factory.NO_CPU_READING, raising=False)
+    monkeypatch.setattr(factory.sys, "platform", "linux")
+    monkeypatch.setattr(factory.os, "getloadavg", _loadavg(1.0), raising=False)
+    path = tmp_path / "pressure-cpu"
+    if text is not None:
+        path.write_text(text, encoding="utf-8", newline="\n")
+    monkeypatch.setattr(factory, "CPU_PSI_FILE", path)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("avg10", "stalled"), [("50.00", True), ("49.99", False), (None, False)])
+def test_on_linux_cpu_pressure_says_stalled(tmp_path, monkeypatch, avg10, stalled) -> None:
+    """366 R3: on Linux the reading's `stalled` is the PSI file's `some avg10` of `CPU_PSI` or
+    more; a file that can't be read is not stalled, and still a reading."""
+    text = None if avg10 is None else f"some avg10={avg10} avg60=0 avg300=0 total=1\n"
+    _cpu_file(monkeypatch, tmp_path, text)
+    assert factory.cpu_reading() == {"load": 1.0, "stalled": stalled}
+
+
+@contextmanager
+def _declared(root: Path, holds: dict[str, dict]):
+    """Each of `holds` (token: content) beside the slots, its lock held unless its token starts
+    `dead`, as live and gone steps leave them; no slot is taken."""
+    where, fds = _common(root), []
+    try:
+        for token, hold in holds.items():
+            (where / factory.HOLD_NAME.format(token)).write_text(json.dumps(hold))
+            fd = os.open(where / factory.HOLD_LOCK.format(token), os.O_RDWR | os.O_CREAT)
+            fds.append(fd)
+            if not token.startswith("dead"):
+                assert factory._try_lock(fd)
+        yield
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def _held_by(change: str, cores: float, kind: str = "gate", weight: int = 1) -> dict:
+    return {"change": change, "kind": kind, "step": kind, "weight": weight, "slots": [5],
+            "since": 1.0, "admitted": "fit", "cores": cores}  # fmt: skip
+
+
+@pytest.mark.parametrize(("second", "waits"), [(4.0, True), (3.0, False)])
+def test_declared_cores_count_above_the_load(tmp_path, monkeypatch, capsys, second, waits):
+    """366 R6, R7: the cores in use are the larger of the load and the sum the live holds
+    declare: with 5 and 4 declared on a load of 0, a step measured at 2 waits, saying `9.0 of 10
+    in use`; with 5 and 3 it fits exactly and starts; a dead hold declaring 100 counts nothing."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 0.0)
+    holds = {"1-a": _held_by("001-a", 5.0), "1-b": _held_by("002-b", second),
+             "dead-c": _held_by("003-c", 100.0)}  # fmt: skip
+    with _declared(root, holds):
+        if waits:
+            with (
+                pytest.raises(factory.SlotWaitExpired),
+                factory.machine_slots(root, machine, "008-x"),
+            ):
+                raise AssertionError("it started past the cores")
+        else:
+            with factory.machine_slots(root, machine, "008-x") as (_, waited):
+                assert waited == 0.0
+    err = capsys.readouterr().err
+    assert ("008-x: waiting for cores (9.0 of 10 in use, this step needs 2.0)" in err) is waits
+
+
+@pytest.mark.parametrize("others", [False, True])
+def test_a_check_inside_an_agent_never_waits_on_cpu(tmp_path, monkeypatch, capsys, others):
+    """366 R6, R7: a check inside an agent's session (`held > 0`) admitted by fit takes its fit
+    weight less what its session holds and starts at once, whatever the reading, beside its own
+    session's hold and beside another change's session waiting on its own check alike: the
+    sessions wait on their checks, so a CPU wait between them would last until `SLOT_WAIT`."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "check", "normal", 3.0)
+    read = _readings(monkeypatch, 9.5)
+    holds = {"1-own": _held_by("008-x", 4.0, "agent")}
+    if others:
+        holds["1-other"] = _held_by("009-y", 4.0, "agent")
+    with (
+        _declared(root, holds),
+        factory.machine_slots(root, machine, "008-x", "gate", held=1, step="check") as (_, waited),
+    ):
+        [hold] = [h for h in _holds(root) if h["step"] == "check"]
+    assert waited == 0.0 and hold["admitted"] == "fit", hold
+    assert hold["weight"] == factory.fit_weight(3.0, 10, 7) - 1 == 2, hold
+    assert len(read) == 1, "it read CPU past its entry"
+    assert "cores" not in capsys.readouterr().err
+
+
+def test_a_later_step_never_overtakes_a_head_waiting_for_cores(tmp_path, monkeypatch) -> None:
+    """366 R6, R9: the cores a step ahead in line waits for on CPU count as in use for a step
+    behind it, so a light agent that would fit beside the live holds alone waits rather than
+    starting ahead of a landing's gate waiting for its cores; with no such head it starts."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    _seed(root, "agent", "normal", 2.0)
+    _readings(monkeypatch, 0.0)
+    where = _common(root)
+    with _declared(root, {"1-a": _held_by("001-a", 5.0)}):
+        _behind_a_head_waiting_for_cores(root, machine, where)
+        with factory.machine_slots(root, machine, "008-x", "agent") as (_, waited):
+            assert waited == 0.0 and _mine(root, "008-x")["admitted"] == "fit"
+
+
+def test_a_lone_step_never_overtakes_a_head_waiting_for_cores(tmp_path, monkeypatch) -> None:
+    """366 R7, R9: with no live hold in the pool, a step starts whatever the reading says only
+    while no step ahead of it in line waits for cores: the head, about to start, goes first."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    _seed(root, "agent", "normal", 2.0)
+    _readings(monkeypatch, 0.0)
+    _behind_a_head_waiting_for_cores(root, machine, _common(root))
+    assert _holds(root) == []
+    with factory.machine_slots(root, machine, "008-x", "agent") as (_, waited):
+        assert waited == 0.0 and _mine(root, "008-x")["admitted"] == "fit"
+
+
+def _behind_a_head_waiting_for_cores(root: Path, machine: dict, where: Path) -> None:
+    """Assert `008-x`'s agent, behind a landing's gate whose ticket says `cpu` and 4 cores, waits
+    until `SLOT_WAIT` runs out rather than start ahead of it."""
+    token, fd = factory._take_ticket(where, "002-head", "land", 0, "gate", 2)
+    try:
+        factory._note_ticket(where, token, cores=4.0)
+        factory._note_cause(where, token, "cpu")
+        with (
+            pytest.raises(factory.SlotWaitExpired),
+            factory.machine_slots(root, machine, "008-x", "agent"),
+        ):
+            raise AssertionError("it overtook the head waiting for its cores")
+    finally:
+        factory._drop_ticket(where, token, fd)
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["live hold", "no live hold"])
+def test_a_step_never_counts_the_cores_a_step_behind_it_waits_for(
+    tmp_path, monkeypatch, live
+) -> None:
+    """366 R6, R7, R9: only the steps ahead of a step in line count against it: a landing's
+    agent with a `cpu`-waiting ticket behind it starts at once, with a live hold or none."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    _seed(root, "agent", "land", 2.0)
+    _readings(monkeypatch, 0.0)
+    where = _common(root)
+    holds = {"1-a": _held_by("001-a", 5.0)} if live else {}
+    token, fd = factory._take_ticket(where, "002-behind", "normal", 0, "gate", 2)
+    try:
+        factory._note_ticket(where, token, cores=4.0)
+        factory._note_cause(where, token, "cpu")
+        with (
+            _declared(root, holds),
+            factory.machine_slots(root, machine, "008-x", "agent", "land") as (_, waited),
+        ):
+            assert waited == 0.0 and _mine(root, "008-x")["admitted"] == "fit"
+    finally:
+        factory._drop_ticket(where, token, fd)
+
+
+def test_a_step_waiting_for_cores_puts_them_in_its_ticket(tmp_path, monkeypatch) -> None:
+    """366 R6: a step that begins to wait for cores writes the cores it waits for into its
+    ticket beside its `cpu` cause, for the steps behind it to count."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 0.0, 9.5)
+    seen, real = [], factory._note_cause
+
+    def note(where, token, cause):
+        real(where, token, cause)
+        seen.append(json.loads((where / factory.TICKET_NAME.format(token)).read_text()))
+
+    monkeypatch.setattr(factory, "_note_cause", note)
+    with (
+        _declared(root, {"1-a": _held_by("001-a", 1.0)}),
+        pytest.raises(factory.SlotWaitExpired),
+        factory.machine_slots(root, machine, "008-x"),
+    ):
+        raise AssertionError("it ran")
+    assert [(t["cause"], t["cores"]) for t in seen] == [("cpu", 2.0)], seen

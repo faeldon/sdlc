@@ -73,6 +73,18 @@ def no_memory_reading(request, monkeypatch) -> None:
         monkeypatch.setattr(script, "memory_pressure", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def no_cpu_reading(request, monkeypatch) -> None:
+    """A step in a test never reads this machine's CPU (366 R15): `SDLC_NO_CPU_READING=1` (the
+    factory's `NO_CPU_READING`) makes `cpu_reading()` give none, in this process and every child,
+    so every step admits by its fixed weight unless a test stands a reading in; a test marked
+    `real_cpu` reads the machine."""
+    if request.node.get_closest_marker("real_cpu"):
+        monkeypatch.delenv("SDLC_NO_CPU_READING", raising=False)
+        return
+    monkeypatch.setenv("SDLC_NO_CPU_READING", "1")
+
+
 # GitHub, as a fake `gh` on PATH that keeps its issues in a JSON file, so the tests that
 # reach the tracker run offline: test_archive.py's, and the adoption test that closes one.
 FAKE_GH = r"""#!/usr/bin/env python3

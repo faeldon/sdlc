@@ -748,6 +748,32 @@ def test_the_hand_gate_takes_a_gates_weight(repo, capsys, monkeypatch) -> None:
             os.close(fd)
 
 
+def test_the_hand_gate_admits_by_fixed_weight_alone(repo, capsys, monkeypatch) -> None:
+    """366 R14: with a history that measures its gate light and the factory's CPU reading
+    standing in, the hand gate still needs a gate's fixed weight (3 of a pool of 4) and gives up
+    on less; core reads neither the history nor the CPU."""
+    _factory_on(monkeypatch)
+    _on_main(repo, "[machine]\nslots = 4\n")
+    monkeypatch.setattr(sdlc, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "cpu_reading", lambda: {"load": 0.0, "stalled": False})
+    common = _common(repo)
+    rows = [{"step": s, "level": "normal", "cores": 0.1, "at": "2026-12-14T00:00:00Z"}
+            for s in ("gate", "check") for _ in range(20)]  # fmt: skip
+    (common / factory.MACHINE_HISTORY).write_text("".join(json.dumps(r) + "\n" for r in rows))
+    fds = [os.open(common / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT) for k in (1, 2)]
+    try:
+        assert all(factory._try_lock(fd) for fd in fds)
+        code = sdlc.cmd_gate(repo, "008")
+        got = capsys.readouterr()
+        assert code == 1 and "no 3 gate slots came free" in got.out, got
+    finally:
+        for fd in fds:
+            os.close(fd)
+    for path in (ROOT / "scripts" / "sdlc.py", ROOT / "scripts" / "factory_records.py"):
+        text = path.read_text(encoding="utf-8")
+        assert factory.MACHINE_HISTORY not in text and "getloadavg" not in text, path.name
+
+
 UI_TABLES = [
     None,
     "",

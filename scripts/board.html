@@ -730,7 +730,7 @@ function autopilotBand(a) {
 }
 
 // Why a step waits for the machine (359), in the words `status` says (`sdlc.py`'s `CAUSE_WORDS`).
-const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", unknown: "cause unknown" };
+const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", cpu: "cores busy", unknown: "cause unknown" };
 
 // A card's wait for the machine (359 R8), from `c.machine_wait` alone: its place in the gate
 // queue, the kind of step, how long and why. Built by h().
@@ -741,14 +741,17 @@ function machineWait(w) {
 }
 
 // The band's line (359 R8), from `st.machine` alone: the slots the live holds take out of the
-// pool, by kind of step, and the last memory reading a wait decided on, with when it was taken.
+// pool, by kind of step and by how each was admitted (366 R13), and the last memory reading a
+// wait decided on, with when it was taken.
 function machineLine(m) {
   if (!m) return null;
   const kinds = Object.entries(m.by_kind || {}).map(([k, n]) => `${k} ${n}`).join(", ");
   const r = m.reading;
   const memory = !r ? "no memory reading yet"
     : `memory: ${r.pressure === true ? "under pressure" : r.pressure === false ? "no pressure" : "no reading"} at ${r.at}`;
-  return h("span", {}, `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""} · ${memory}`);
+  const by = m.by_admission;
+  const admitted = by && m.used ? `; by measured fit ${by.fit}, by fixed weight ${by.weight}` : "";
+  return h("span", {}, `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""}${admitted} · ${memory}`);
 }
 
 // The gate queue's strip (309, 355), from `st.gate_queue` and `st.machine` alone: the pool in use

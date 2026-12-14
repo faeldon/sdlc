@@ -4533,7 +4533,9 @@ def test_the_band_shows_the_slots_in_use_by_kind(repo) -> None:
     assert got["slots"] == 10 and got["used"] == 8, got
     assert got["by_kind"] == {"gate": 7, "agent": 1}, got
     assert got["reading"]["pressure"] is None and got["reading"]["at"], got
-    assert sdlc.machine_use(repo) == {**got, "used": 0, "by_kind": {}}
+    assert got["by_admission"] == {"fit": 0, "weight": 8}, got
+    nothing = {"used": 0, "by_kind": {}, "by_admission": {"fit": 0, "weight": 0}}
+    assert sdlc.machine_use(repo) == {**got, **nothing}
 
 
 def test_reading_the_machine_writes_nothing(repo) -> None:

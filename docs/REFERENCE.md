@@ -311,12 +311,22 @@ can't be relied on (Windows, a `CLAUDE_CODE_SHELL_PREFIX` of the host's own, a `
 `claude` older than 2.1.346, or one a session's audit found a call running without its slot under),
 the session holds its slot whole, as before (`plugins/factory/README.md`, *Per-command slots*).
 
+Those weights are a ceiling and a fallback. A step whose kind has history is admitted by
+**measured fit**: every measured block adds the cores it used to
+`sdlc-factory-machine-history.jsonl` in the git common dir, and a step with 5 runs of its step and
+level there takes only the slots the 90th percentile of its last 20 needs (never more than its
+fixed weight), and starts once those cores fit under the usable cores beside the other live
+steps, reading the load average (and on Linux CPU pressure) with no subprocess. With no history,
+no reading or a reading that fails, it falls back to its fixed weight. `[machine] slots` stays
+the bound, and no key is added. A step admitted by fit is still told its fixed weight's share in
+`SDLC_CPUS`, below: its share never shrinks with what it measured.
+
 The host's check and build as the factory runs them (the gate's `[commands] check`, or
 `round_check` in a build round, `factory.py check`, a landing's `[commands] build`), the
 acceptance checks `factory.py precheck` and `accept` run, every agent session it starts and each
 command such a session runs, and the hand gate's check (`sdlc.py gate`) run with `SDLC_CPUS` set
 to their share of the machine: the
-usable cores times the step's weight over the pool, rounded down and never below 1. With the
+usable cores times the step's fixed weight over the pool, rounded down and never below 1. With the
 default pool of 18 on 18 cores a gate is told 13 and an agent session 1; for a hand gate without
 the factory it is every core. This changed with the machine budget: under `gate_jobs = 1` a gate
 and every agent session were told every core. The script sets it over any value already in the
@@ -334,7 +344,9 @@ make -j"${SDLC_CPUS:-$(nproc)}"
 cargo build --jobs "${SDLC_CPUS:-0}"      # or a tool's own --jobs, -j or -n
 ```
 
-So the steps holding the pool fill the machine once, not once each. Before a factory step takes
+So steps admitted by fixed weight fill the machine once, not once each; steps admitted by
+measured fit may be told more cores between them than the machine has, and the cores check on
+what they measured is what holds them back. Before a factory step takes
 its free slots it also reads the machine's memory pressure (macOS's kernel pressure level of
 warn or worse, Linux's PSI `some avg10` of 10 or more, else `MemAvailable` under a tenth of
 `MemTotal`, Windows' memory load of 90% or more): while the machine reports pressure it lets the
@@ -1060,10 +1072,12 @@ no slot, reads no memory and is told every core. With it, the hand gate waits it
 behind any landing's gate. It prints its place after its waiting line (`NNN-slug: place 2 in line
 for 7 gate slots (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:status` lists the
 whole line under `Gate queue`, each step's kind and weight with it, and why it waits (`slots
-full`, `memory pressure`, or `cause unknown` for a step that doesn't say, a hand gate's), while
-any step waits (`plugins/factory/README.md`, *The gate queue*). The board shows the same line as a
-strip above its columns, headed by the pool in use: `8 of 10 slots in use (gate 7, agent 1) ·
-memory: no pressure at <time>`, from the holds the factory's running steps keep and the memory
+full`, `memory pressure`, `cores busy`, or `cause unknown` for a step that doesn't say, a hand
+gate's), while any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
+slots, `status` also prints `Machine: <used> of <slots> slots in use (…); by measured fit <n>, by
+fixed weight <n>`. The board shows the same line as a
+strip above its columns, headed by the pool in use: `8 of 10 slots in use (gate 7, agent 1);
+by measured fit 0, by fixed weight 8 · memory: no pressure at <time>`, from the holds the factory's running steps keep and the memory
 reading the last wait decided on. A card whose change has a step in the line says `waiting for
 the machine: place 2 · agent · 3m · slots full`. The board and `status` only read the queue, the
 holds and the reading: they make, take or remove none (a hand gate holds slots without a hold, so
@@ -2148,7 +2162,7 @@ checks, run by the build's `precheck` before it was handed back, from its `runs/
 `wait_asked` (a question naming the change, the landing's included, while it waited for your
 answer), `wait_train` (any landing train under way, from the train log in the git common dir,
 `sdlc-factory-trains.jsonl`), `wait_pool` and `wait_memory` (a factory step waiting for the
-machine's slots, or for memory, from its `runs/machine-waits.jsonl`), `wait_gate` (the hand gate
+machine's slots, or for cores when admitted by measured fit, or for memory, from its `runs/machine-waits.jsonl`), `wait_gate` (the hand gate
 running, its `Seconds:` lines), `wait_slot` (the hand gate's wait for a slot, its `Waited:` lines)
 and `wait_rest`, the minutes the others leave, so they add up to `ready_wait`. A moment two of the timed ones share counts
 once, for the first in that order. A change built by hand, or one with no events, gets none of
@@ -2163,7 +2177,8 @@ splits `idle` the same way, as fields right after `idle=`: `idle_decide` (a run 
 only on an answer, a `decided`, `direct` or `reask` run, waiting from the end of the latest run
 before it to its own start: a blocking decision, a direction or a reask, yours or autopilot's),
 `idle_asked` (a question naming the change, while it waited for your answer), `idle_pool` and
-`idle_memory` (a step waiting for the machine's slots, or for memory, from the branch's
+`idle_memory` (a step waiting for the machine's slots, or for cores when admitted by measured fit,
+or for memory, from the branch's
 `runs/machine-waits.jsonl`), `idle_gate` (the round gates running, the `Seconds:` lines of
 `build/round-<N>.gate.md` for the rounds up to the one that made it ready), `idle_slot` (their
 `Waited:` lines, for a change whose branch has no `runs/machine-waits.jsonl`: with it, those waits
@@ -2192,7 +2207,8 @@ timed out included: its step, kind and level, when it ran, its `wall` seconds, t
 (user plus system) of the children that ended during it, from the operating system's own
 accounting (`getrusage(RUSAGE_CHILDREN)`), their `peak_kb` (the largest single process's peak,
 null when the step didn't raise it), its `share` (`SDLC_CPUS`), the `weight` it took, the weight
-its caller already held (`nested`, a check inside an agent's session) and the pool. `cpu` is a
+its caller already held (`nested`, a check inside an agent's session), the pool, and how it was
+admitted (`admitted`, `fit` or `weight`). `cpu` is a
 lower bound: a process orphaned or left in the background isn't counted. An agent session's row
 covers the session and the commands it ran. Per command, each Bash call adds a `command` row
 (`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, and the session's own `agent`

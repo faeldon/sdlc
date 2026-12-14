@@ -3849,14 +3849,17 @@ def gate_queue(home: Path) -> list[dict]:
 def machine_use(home: Path, trunk: str | None = None) -> dict:
     """The machine's pool as the board's band shows it (359 R7): `slots`, the pool's size from the
     base branch's `[machine]` (`_machine_at()`); `used`, the slots the live holds take, and
-    `by_kind`, those slots by kind of step; and `reading`, the last memory reading
+    `by_kind`, those slots by kind of step, and `by_admission`, by how each was admitted (`fit`
+    or `weight`, 366 R13; a hold with no `admitted` is an older writer's, by weight); and
+    `reading`, the last memory reading
     (`factory_records.read_reading()`), or None. Read-only: each hold's lock is opened read-only
     and never created, as `gate_queue()` tries a ticket's; no slot lock is opened, and no file is
     removed or written. A dead hold is left for the factory to clear, and not counted."""
     records = factory_records
     if trunk is None:
         trunk = load_config(home)[0]["git"]["base"]
-    out = {"slots": _machine_at(home, trunk)["slots"], "used": 0, "by_kind": {}, "reading": None}
+    out = {"slots": _machine_at(home, trunk)["slots"], "used": 0, "by_kind": {},
+           "by_admission": {"fit": 0, "weight": 0}, "reading": None}  # fmt: skip
     common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return out
@@ -3873,6 +3876,7 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
         if hold is not None:
             out["used"] += hold["weight"]
             out["by_kind"][hold["kind"]] = out["by_kind"].get(hold["kind"], 0) + hold["weight"]
+            out["by_admission"][hold["admitted"]] += hold["weight"]
     with suppress(OSError, UnicodeDecodeError):
         out["reading"] = records.read_reading(
             (where / records.MACHINE_READING).read_text(encoding="utf-8")
@@ -6405,7 +6409,8 @@ MENDING_WAYS = ("mend", "reask")
 
 
 # Why a step waits for the machine (359 R6, R8), in the words `status` and the board's card say.
-CAUSE_WORDS = {"slots": "slots full", "memory": "memory pressure", "unknown": "cause unknown"}
+CAUSE_WORDS = {"slots": "slots full", "memory": "memory pressure", "cpu": "cores busy",
+               "unknown": "cause unknown"}  # fmt: skip
 
 
 def park_line(park: dict) -> str:
@@ -12338,6 +12343,16 @@ def print_status(a: dict) -> None:
                   f"{q['dependents']} open changes wait on it  waited {q['waited']}s  "
                   f"{CAUSE_WORDS.get(q.get('cause'), CAUSE_WORDS['unknown'])}")  # fmt: skip
 
+    # The slots live holds take, by kind, and how they were admitted (366 R13): left out while
+    # nothing holds any, which is most of the time.
+    if (m := a.get("machine")) and m["used"]:
+        kinds = ", ".join(f"{k} {n}" for k, n in m["by_kind"].items())
+        by = m["by_admission"]
+        print(
+            f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
+            f"by measured fit {by['fit']}, by fixed weight {by['weight']}"
+        )
+
     # Left out where releasing isn't set up and nothing has landed: most repos, most of the time.
     rel = a.get("release")
     shims = rel.get("deprecations", {}) if rel else {}
@@ -12610,6 +12625,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["setup"] = setup_nudge(root)
     a["update"] = updates.update_nudge(root)
     a["gate_queue"] = gate_queue(home)
+    a["machine"] = machine_use(home, cfg["git"]["base"])
     print_status(a)
     return 0
 

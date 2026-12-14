@@ -316,10 +316,11 @@ dir (`_vouch()`, its line `factory_records.py`'s copy, pinned), and writes the h
 the gate queue there while it waits (`_hand_slot()`, 309), the two files core writes for the factory
 to read, and reads the queue's tickets and the person's urgent marks, for the hand gate, `status`
 and the board (`gate_queue()`), and the holds of the steps holding slots and the last memory
-reading (`HOLD_NAME`, `MACHINE_READING`), for the board's strip (`machine_use()`, 359), never
-removing one, and, at ship's yes alone, ticks a run's open defaults in
-`decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads the train's
-run lock, for the board (`train_run_held()`), the train log in the git common dir (`TRAIN_LOG`), for
+reading (`HOLD_NAME`, `MACHINE_READING`), for the board's strip and `status`'s `Machine` line
+(`machine_use()`, 359, 366), never removing one, and, at ship's yes alone, ticks a run's open
+defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
+the train's run lock, for the board (`train_run_held()`), the train log in the git common dir
+(`TRAIN_LOG`), for
 close's split of `ready_wait` by cause (`_ready_split()`, 308), autopilot's state and run lock in
 the git common dir (`AUTOPILOT_STATE`, `AUTOPILOT_RUN_LOCK`) and its run's report folder,
 `.sdlc/reports/autopilot/<id>/` (its costs,
@@ -368,7 +369,8 @@ the spec itself its record (`move_spec()`), so no agent edits an approved spec; 
 (a gate, `check`, `precheck`, `accept`, an agent session, or in the per-command trial each Bash
 call it runs, through the `CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and
 `command-run`, the session whole wherever that can't be relied on, `command_slots()`, 363) holds
-its plugin-defined weight of the
+its measured fit weight, capped by its plugin-defined weight and falling back to that weight with
+no history or CPU reading (`sdlc-factory-machine-history.jsonl`, `measured_cores()`, 366), of the
 base branch's `[machine] slots` (`step_weight()`, `machine_slots()`), locks in the git common dir,
 never `sdlc.lock`, given in the gate queue's order (`queue_order()`: landings, then urgent, then
 dependents and the longest wait; `take_plan()`), and is told its share in `SDLC_CPUS`; a gate,
