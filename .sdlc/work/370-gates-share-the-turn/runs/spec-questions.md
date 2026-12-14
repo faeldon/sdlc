@@ -1,8 +1,0 @@
-
-Open questions resolved:
-- **Share or skip?** Skip. A gate admitted by fit takes no turn. It picks like an accept: slots past the turns first, a turn only when it must. Sharing would make the turns depend on a live reading that the hand gate, `status`, the board and older processes don't have (`gate_turns()` is worked out from `gate_jobs` alone in both `factory.py` and `factory_records.py`). The cores check (`_cpu_busy()`, `_waiting_cores()`) already bounds fit gates, and `SLOT_WAIT` still ends every wait.
-- **Does a fit gate still count against `gate_jobs` for the hand gate?** The hand gate never admits by fit: `_hand_slot()` in `sdlc.py` reads no history and no CPU, and always takes `machine["gate_weight"]` with `slot_pick("gate", …)`. So it still needs a turn and counts against `gate_jobs`. A fit gate counts against `gate_jobs` only when the pool past the turns is full and it has to take a turn slot. Then it holds the turn like any gate, and the hand gate, ahead in line, claims the turn first when it frees.
-
-Left for the person:
-- **A check inside an agent's session keeps its turn (R6).** I chose this because the cores check doesn't run for it. Letting it skip the turn would let an agent's check run beside a gate, bounded by slots alone. Say if you'd rather it skip too.
-- **"Never overtakes" keeps `take_plan()`'s meaning (R7).** A ticket ahead that can start claims first, but a fixed gate ahead that has no turn free claims nothing, so a fit gate behind it may start, as an accept already may. Making that fixed gate claim slots against fit gates alone would be stricter, but it adds a per-kind exception to 355 R5. Say if you want it.
