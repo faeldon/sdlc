@@ -266,16 +266,6 @@ See .sdlc/work/330-agents-shell-on-windows/notes.md in its commit.
 Raised 2026-12-10.
 Theme: tests
 
-## [2026-12-10-14] [nit] R8's test uses only a short preview, so it would still pass if the note went in before the 40-line cut, which would drop it from a long upgraded preview; call `build_preview(..., note=SHELL_UNKNOWN)` with a spec over `PREVIEW_LINES` and assert the last line is the note
-
-Raised by the test review of 330-agents-shell-on-windows, round 1: tests/test_factory_agent.py:1634: R8's test uses only a short preview, so it would still pass if the note went in before the 40-line cut, which would drop it from a long upgraded preview; call `build_preview(..., note=SHELL_UNKNOWN)` with a spec over `PREVIEW_LINES` and assert the last line is the note
-
-Theme: tests
-Paths: tests/test_factory_agent.py
-Cost: S
-Value: med
-Raised by: 330-agents-shell-on-windows (correctness)
-
 ## [2026-12-11-17] [bug] Reading a held change with start spends its approving hold while it still waits
 
 `factory.py start <NNN> --for build` on a change held by an approving hold (`hold --approves`)
@@ -447,12 +437,6 @@ Left undone by 371-undone-notes-as-nits, carried forward when it landed: `open-s
 See .sdlc/work/371-undone-notes-as-nits/notes.md in its commit.
 Raised 2026-12-14.
 
-## [2026-12-14-25] [idea] Mid-run findings and directions as a native part of the factory
-
-A person can already steer a running build: a `(person, direction)` line in the change's ledger, which `verdicts` sends to the builder as its own `direct` step. Only that last step is formal. Nothing surfaces a builder's finding mid-run: a builder that finds the work's scope is wrong files it as a default, which the person sees only in the approver's decision after every round, unless the supervisor happens to read the build report. A direction that adds scope has no requirement to land in, so reviewers can't check it and the spec stops describing what was built. The mechanism is documented only in the build skill, not in the factory README or REFERENCE.md. Under autopilot, no person is there, and a scope finding goes through on its default. Add a finding kind beside default and blocking, which surfaces to the person at once without stopping the run; a spec amendment step, the counterpart of `move`, that makes an accepted direction a numbered requirement by one fixed edit of `spec.md`, recorded in the ledger; an autopilot rule that holds a change with a finding; and the docs for all of it.
-Theme: factory
-Raised 2026-12-14.
-
 ## [2026-12-14-26] [nit] Read only a gate tail's failing-test lines into the round corpus
 
 Left undone by 373-round-gate-narrows, filed as a nit when it landed: `FAILING_RE` in `.sdlc/round-corpus.py` takes every `tests/test_*.py` a failed tail names, so a path in an assertion's message (349's `test_land.py`, a parameter of `test_windows.py`) is a case too; reading only `FAILED tests/...` and `tests/...:<line>:` lines would be exact.
@@ -469,16 +453,6 @@ Raised by: 373-round-gate-narrows
 Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matcher drift on a later `claude`: since D1, `deny` and `ask` rules always fall back, so drift can no longer unbind one; a later release that matched the wrapper could still make a host's narrow `allow` rule stop matching under `auto`, sending a call to the classifier. A follow-up could rerun the capture's recipe as a person's step on each `claude` update. Not in this change's scope.
 See .sdlc/work/376-bash-rules-keep-holds/notes.md in its commit.
 Raised 2026-12-14.
-
-## [2026-12-14-28] [nit] "a `claude` older than 2.1.346, with a Bash `allow` rule falling back too below that version, which no finding covers" says nothing new, because any `claude` below `COMMAND_SLOTS_FROM` (the same 2.1.346) already falls back whatever its rules.
-
-Raised by the code review of 376-bash-rules-keep-holds, round 1: docs/REFERENCE.md:314: "a `claude` older than 2.1.346, with a Bash `allow` rule falling back too below that version, which no finding covers" says nothing new, because any `claude` below `COMMAND_SLOTS_FROM` (the same 2.1.346) already falls back whatever its rules. The same clause is in `plugins/factory/README.md` (around line 390) and in `command_slots()`'s docstring ("and before it, any Bash rule does"). Cut it to "a `claude` older than 2.1.346" in all three; `RULES_MATCH_FROM` only starts to matter if the two constants diverge.
-
-Theme: docs
-Paths: docs/REFERENCE.md
-Cost: S
-Value: med
-Raised by: 376-bash-rules-keep-holds (correctness)
 
 ## [2026-12-14-29] [nit] no synthetic capture has `plain` running under `default` (the `echo` case the builder hit) or `plain` not running under `bypassPermissions`, so dropping either `plain` condition from `rules_finding()` fails no test; add one capture for each that expects None
 
@@ -542,3 +516,20 @@ Paths: tests/test_machine.py
 Cost: S
 Value: med
 Raised by: 377-user-only-writes-ask
+
+## [2026-12-15-3] [idea] Stop when an agent removes a direction told during its session
+
+Left undone by 378-mid-run-findings, carried forward when it landed: `session_edits()` compares each watched file's text as the session started with its text as it ended. A builder that removed a direction `tell` wrote mid-session, putting back exactly the text its session started with, reads as no change at all, so the direction is lost without a stop. Closing it needs the records ledger's length (or the newest person's-write row for the change) noted when the session starts, and a stop when a row was added during the session but the ledger ends where it began. Out of R3's scope; follow-up.
+See .sdlc/work/378-mid-run-findings/notes.md in its commit.
+Raised 2026-12-15.
+
+## [2026-12-15-4] [nit] Clear BASH_DEFAULT_TIMEOUT_MS and BASH_MAX_TIMEOUT_MS in the bash-timeouts test before it runs
+
+Left undone by 378-mid-run-findings, filed as a nit when it landed: pre-existing: tests/test_machine.py:2414: `test_a_sessions_bash_timeouts_make_room_for_the_wait[host0-told0]` and `[host2-told2]` fail when `BASH_DEFAULT_TIMEOUT_MS` or `BASH_MAX_TIMEOUT_MS` is set in the shell running the tests, as in an agent session. The test doesn't clear them first.
+See .sdlc/work/378-mid-run-findings/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 378-mid-run-findings
