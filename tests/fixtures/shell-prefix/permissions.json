@@ -1,0 +1,43 @@
+{
+  "claude": "2.1.346",
+  "date": "2026-12-14",
+  "how": "a nested `claude -p --output-format stream-json --verbose --setting-sources '' --strict-mcp-config --permission-prompts none --permission-mode <mode>` session in an empty scratch folder, its `--settings` holding allow `Bash(touch sdlc-allowed:*)`, deny `Bash(touch sdlc-denied:*)` and ask `Bash(touch sdlc-asked:*)`, and CLAUDE_CODE_SHELL_PREFIX naming a script that appended its argument to a log, then ran it; asked to run `touch sdlc-allowed`, `touch sdlc-denied`, `touch sdlc-asked` and `touch sdlc-plain`, one Bash call each; `ran` is whether the command's script reached the prefix's log, `refused` whether the result event's `permission_denials` listed it (`touch`, since `echo` is read-only and runs unasked)",
+  "runs": {
+    "default": {
+      "allowed": {
+        "ran": true,
+        "refused": false
+      },
+      "denied": {
+        "ran": false,
+        "refused": true
+      },
+      "asked": {
+        "ran": false,
+        "refused": true
+      },
+      "plain": {
+        "ran": false,
+        "refused": true
+      }
+    },
+    "bypassPermissions": {
+      "allowed": {
+        "ran": true,
+        "refused": false
+      },
+      "denied": {
+        "ran": false,
+        "refused": true
+      },
+      "asked": {
+        "ran": false,
+        "refused": true
+      },
+      "plain": {
+        "ran": true,
+        "refused": false
+      }
+    }
+  }
+}

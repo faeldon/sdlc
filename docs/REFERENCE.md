@@ -303,13 +303,16 @@ machine budget*). Unset, the pool is the usable cores. A gate and an acceptance 
 quarters of the pool (divided by `gate_jobs` when the base branch still sets it, a key now
 deprecated), an agent one slot, a UI reviewer two. Agents hold per command by default: an
 agent's slot is taken by each Bash call its session runs, for as long as that call runs, never by
-the session while it waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`, so permission rules
-still match the agent's own command; a UI reviewer's two slots cover only its screenshots. A
+the session while it waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`. Bash permission
+rules match the agent's own command, not the wrapper, as seen on Claude Code 2.1.346, so a host's
+Bash `allow` rules leave holds per command; a UI reviewer's two slots cover only its screenshots. A
 call's own timeout is raised by the wait for its slot, by a `PreToolUse` hook the session is
 given. Wherever per-command holds can't be relied on (Windows, a `CLAUDE_CODE_SHELL_PREFIX` of
 the host's own, in the environment or a settings file's `env`, a `mode` neither
-`bypassPermissions` nor `auto`, a Bash permission rule in any settings file the session reads,
-the main checkout's included, a `claude` older than 2.1.346, or one a session's audit found a
+`bypassPermissions` nor `auto`, a settings file the session reads, the main checkout's included,
+holding a Bash `deny` or `ask` rule, whatever the finding, or whose rules can't be known, a
+`claude` older than 2.1.346, with a Bash `allow` rule falling back too below that version, which
+no finding covers, or one a session's audit found a
 call running without its slot under), the session holds its slot whole, as before
 (`plugins/factory/README.md`, *Per-command slots*). A gate run by hand (`sdlc.py gate`) keeps a
 hold in the factory's shape while it runs, so the hand gate's hold counts on the board's machine

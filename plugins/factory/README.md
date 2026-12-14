@@ -366,9 +366,13 @@ spec.
   Bash tool uses, so a `cd` still carries to the next call. Anything else the harness runs that way
   (a host's hook, an MCP server) runs as it would, holding nothing, as the session itself holds
   nothing while it thinks. So a gate waits only behind commands that are running, never behind a
-  session thinking. The prefix is applied as the command runs, so the host's permission rules still
-  match the agent's own command. A Bash call with a heredoc or a `<` of its own is held as any
-  other. A command whose slot doesn't come free in 5 minutes never runs: it
+  session thinking. Bash permission rules match the agent's own command, not the wrapper, as seen on
+  Claude Code 2.1.346: a recorded capture (`tests/fixtures/shell-prefix/permissions.json`) shows
+  an `allow`, `deny` and `ask` rule each binding as it would with no prefix, so a host's Bash
+  `allow` rules leave holds per command, and nothing is newly allowed or refused. A host's `deny`
+  and `ask` Bash rules still hold the session whole, whatever the finding, so a later `claude`
+  that matched the wrapper could never unbind one. A Bash call with a heredoc or a `<` of its own
+  is held as any other. A command whose slot doesn't come free in 5 minutes never runs: it
   exits 75, with one line on stderr naming the machine's slots or memory, and the session's Bash
   timeouts (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, the host's own or the tool's
   defaults) are raised by those 5 minutes, so a command never has less time to run. A call's own
@@ -380,11 +384,13 @@ spec.
   takes its two slots around its screenshots alone. The session holds its slot whole, as before,
   wherever this can't be relied on: on Windows; where the host set a `CLAUDE_CODE_SHELL_PREFIX` of
   its own, in the environment or in any settings file's `env`; where the base branch's `mode` is
-  neither `bypassPermissions` nor `auto`, or any settings file the session reads (the user's, the
-  project's, from a linked worktree the main checkout's, or a managed one) holds a Bash permission
-  rule; with a `claude` older than 2.1.346; or once a session's audit found a Bash call
-  that ran without its slot. That audit writes `sdlc-factory-command-slots-off.json` in the git
-  common dir, naming the `claude` version, and `agent` says so in a `note`. A newer `claude` tries
+  neither `bypassPermissions` nor `auto`; where any settings file the session reads (the user's,
+  the project's, from a linked worktree the main checkout's, or a managed one) holds a Bash
+  `deny` or `ask` rule, or has rules that can't be known (no JSON object, or permission lists of
+  another shape); with a `claude` older than 2.1.346, which no finding covers, so a Bash `allow`
+  rule would fall back there too; or once a session's audit found a Bash call that ran without its
+  slot. That audit writes `sdlc-factory-command-slots-off.json` in the git common dir, naming the
+  `claude` version, and `agent` says so in a `note`. A newer `claude` tries
   again; deleting the file does too. With no pool, neither way holds anything.
   `docs/REFERENCE.md`, *The machine's share*.
 - **The gate queue.** Freed slots go to the waiting step first in line, never to whichever poller

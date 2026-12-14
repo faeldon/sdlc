@@ -7361,12 +7361,21 @@ AGENT_HOLD: dict = {"weight": 0}
 # in the git common dir (`command_prefix()`), so Claude Code runs every shell command of the
 # session through `command-run`: a Bash call's script holds an agent's weight for as long as it
 # runs, and anything else the harness runs that way (a host's hook, an MCP server) runs as it
-# would, holding nothing, as the session itself holds nothing. Permission rules still match the
-# model's own command, since the prefix is applied as the command runs. Where that can't be
-# relied on (`command_slots()`), the session holds its weight for its whole life, as before.
+# would, holding nothing, as the session itself holds nothing. Where that can't be relied on
+# (`command_slots()`), the session holds its weight for its whole life, as before.
 # The Claude Code release whose prefix shape (one argument, the Bash tool's whole script) was
 # seen working; an older `claude` keeps the whole-session hold.
 COMMAND_SLOTS_FROM = (2, 1, 346)
+# How Claude Code matches Bash permission rules with a prefix set (376), as a recorded capture
+# shows (`tests/fixtures/shell-prefix/permissions.json`, `rules_finding()`): Bash permission
+# rules match the agent's own command, not the wrapper, as seen on Claude Code 2.1.346. So a
+# host's `allow` rules leave holds per command; its `deny` and `ask` rules still fall back
+# whatever the finding (D1), so a later `claude` that matched the wrapper could never unbind one,
+# and so does a settings file whose rules can't be known (`rules_fall_back()`).
+# `RULES_MATCH_FROM` is a lower bound, as `COMMAND_SLOTS_FROM` is: an older `claude` has no
+# finding, and any Bash rule falls back.
+RULES_MATCH = "command"
+RULES_MATCH_FROM = (2, 1, 346)
 # Written only by the audit (`command_audit()`, R11) when a session's command ran unheld: the
 # `claude` version it ran under, so a newer one tries again; a person may delete it.
 COMMAND_SLOTS_OFF = "sdlc-factory-command-slots-off.json"
@@ -7386,6 +7395,30 @@ SHELL_PREFIX_ENV = "CLAUDE_CODE_SHELL_PREFIX"
 # the shell's directory written for the next call. Only such a script takes a slot. The
 # ` < /dev/null` is left out for a command with a heredoc or a `<` of its own (374 R5).
 BASH_TOOL_RE = re.compile(r"\beval .* (?:< /dev/null )?&& pwd -P >\| \S+\s*$", re.S)
+
+
+def rules_finding(capture: dict) -> str | None:
+    """What a permission capture (376 R1) shows Bash rules match with a prefix set: `"command"`
+    when, under `default`, the allowed command ran and the plain one was refused, and, under
+    `bypassPermissions`, the denied one was refused and the plain one ran; `"wrapper"` when the
+    allowed one was refused under `default` and the denied one ran under `bypassPermissions`;
+    None for anything else, a missing mode or command included. Pure."""
+    runs = capture.get("runs") if isinstance(capture, dict) else None
+    modes, commands = ("default", "bypassPermissions"), ("allowed", "denied", "asked", "plain")
+    try:
+        seen = {(m, c, k): runs[m][c][k] is True
+                for m in modes for c in commands for k in ("ran", "refused")}  # fmt: skip
+    except (KeyError, TypeError):
+        return None
+    if (seen["default", "allowed", "ran"] and seen["default", "plain", "refused"]
+            and seen["bypassPermissions", "denied", "refused"]
+            and seen["bypassPermissions", "plain", "ran"]):  # fmt: skip
+        return "command"
+    if seen["default", "allowed", "refused"] and seen["bypassPermissions", "denied", "ran"]:
+        return "wrapper"
+    return None
+
+
 # How long an agent's command waits for its slot before it gives up, never running (R7), in
 # seconds; the Bash tool's timeouts are raised by as much (`bash_timeouts()`).
 COMMAND_WAIT = 5 * 60
@@ -7473,25 +7506,60 @@ def _settings_files(root: Path) -> Iterator[tuple[Path, dict | None]]:
         yield path, data if isinstance(data, dict) else None
 
 
-def bash_rules(root: Path) -> list[str]:
+def bash_rules(root: Path) -> list[tuple[str, frozenset[str]]]:
     """The settings files a session in `root` reads (`_settings_files()`) that hold a permission
-    rule for the Bash tool, in `allow`, `deny` or `ask`; a file whose rules can't be known (no
-    JSON object, a `permissions` that is no object, or an `allow`, `deny` or `ask` present and no
-    list, 374 R12) is named too (D6)."""
+    rule for the Bash tool, each with its kinds (376 R4): the lists holding one, of `allow`,
+    `deny` and `ask`, and `allow-narrow` when a Bash `allow` rule is other than the bare `Bash`
+    (`Bash` or `Bash()`; `Bash(*)` is narrow). A file whose rules can't be known (no JSON object,
+    a `permissions` that is no object, an `allow`, `deny` or `ask` present and no list, or a rule
+    that is no string, 374 R12) is named as `unknown` alone (D6). Bash permission rules match the
+    agent's own command, not the wrapper, as seen on Claude Code 2.1.346 (`RULES_MATCH`), so what
+    each kind means for the per-command hold is `rules_fall_back()`'s."""
+    unknown = frozenset({"unknown"})
     named = []
     for path, data in _settings_files(root):
         rules = data.get("permissions") if data is not None else None
         if data is None or (rules is not None and not isinstance(rules, dict)):
-            named.append(path.as_posix())
+            named.append((path.as_posix(), unknown))
             continue
-        lists = [(rules or {}).get(k) for k in ("allow", "deny", "ask")]
-        if any(v is not None and not isinstance(v, list) for v in lists):
-            named.append(path.as_posix())
+        lists = {k: (rules or {}).get(k) for k in ("allow", "deny", "ask")}
+        if any(v is not None and not isinstance(v, list) for v in lists.values()):
+            named.append((path.as_posix(), unknown))
             continue
-        listed = [r for v in lists for r in v or []]
-        if any(not isinstance(r, str) or BASH_RULE_RE.match(r) for r in listed):
-            named.append(path.as_posix())
+        if any(not isinstance(r, str) for v in lists.values() for r in v or []):
+            named.append((path.as_posix(), unknown))
+            continue
+        kinds = set()
+        for kind, listed in lists.items():
+            bash = [r for r in listed or [] if BASH_RULE_RE.match(r)]
+            if bash:
+                kinds.add(kind)
+            bare = ("Bash", "Bash()")
+            if kind == "allow" and any(re.sub(r"\s", "", r) not in bare for r in bash):
+                kinds.add("allow-narrow")
+        if kinds:
+            named.append((path.as_posix(), frozenset(kinds)))
     return named
+
+
+def rules_fall_back(
+    found: list[tuple[str, frozenset[str]]], finding: str | None, mode: str
+) -> list[str]:
+    """The settings files, of `bash_rules()`'s `found`, whose Bash rules a prefix could change the
+    answer to, so the session holds its weight whole (376 R5–R7): a file whose rules can't be
+    known, or with a `deny` or `ask` Bash rule, always, whatever the finding (D1: only `allow`
+    rules are lifted, so a later matcher could never unbind a deny); with no `finding`, every
+    file; where rules match the agent's own command, no other; where they match the wrapper,
+    under `auto` one with an `allow` other than the bare `Bash` (it could stop matching and newly
+    send a call to the classifier; under `bypassPermissions` an allow rule changes no answer).
+    Pure."""
+
+    def falls(kinds: frozenset[str]) -> bool:
+        if kinds & {"unknown", "deny", "ask"} or finding not in ("command", "wrapper"):
+            return True
+        return finding == "wrapper" and mode == "auto" and "allow-narrow" in kinds
+
+    return [path for path, kinds in found if falls(kinds)]
 
 
 def prefix_settings(root: Path) -> list[str]:
@@ -7513,19 +7581,27 @@ def command_slots(root: Path, change: str, level: str, record: Path | None) -> d
     for the fallback, the whole-session hold: with no pool (`_slot_dir()`), on Windows, or with a
     `CLAUDE_CODE_SHELL_PREFIX` of the host's own already set, in this process's environment or in
     a settings file's `env` (`prefix_settings()`, 374 R11); with the base branch's `mode` neither
-    `bypassPermissions` nor `auto`, or a Bash permission rule in any settings file the session
-    reads (`bash_rules()`, D6); with a `claude` whose version won't read or is older than
-    `COMMAND_SLOTS_FROM`, or one `COMMAND_SLOTS_OFF` names. The plan names the session's
-    checkout, change, level and change folder, the git common dir and the version."""
+    `bypassPermissions` nor `auto`; with a `claude` whose version won't read or is older than
+    `COMMAND_SLOTS_FROM`; with a settings file the session reads whose Bash permission rules a
+    prefix could change the answer to (`bash_rules()`, `rules_fall_back()`, D6, 376): Bash
+    permission rules match the agent's own command, not the wrapper, as seen on Claude Code 2.1.346
+    (`RULES_MATCH`), so from that `claude` on only a file with a `deny` or `ask` Bash rule, or
+    whose rules can't be known, falls back (D1), and before it, any Bash rule does; or with a
+    `claude` `COMMAND_SLOTS_OFF` names. The plan names the session's checkout, change, level and
+    change folder, the git common dir and the version."""
     if _windows() or SHELL_PREFIX_ENV in os.environ:
         return None
     where = _slot_dir(root)
-    if where is None or load_config(root)[0]["mode"] not in COMMAND_SLOTS_MODES:
+    mode = load_config(root)[0]["mode"] if where is not None else None
+    if mode not in COMMAND_SLOTS_MODES:
         return None
-    if bash_rules(root) or prefix_settings(root):
+    if prefix_settings(root):
         return None
     version = _claude_version()
     if version is None or version < COMMAND_SLOTS_FROM:
+        return None
+    finding = RULES_MATCH if version >= RULES_MATCH_FROM else None
+    if rules_fall_back(bash_rules(root), finding, mode):
         return None
     with suppress(OSError, ValueError, AttributeError):
         off = json.loads((where / COMMAND_SLOTS_OFF).read_text(encoding="utf-8"))

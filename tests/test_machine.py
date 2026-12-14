@@ -1741,6 +1741,76 @@ def test_the_captured_prefix_scripts_are_held(tmp_path, capfd, monkeypatch, name
     assert cwd_file.read_text(encoding="utf-8").strip() == str(here.resolve())
 
 
+# How a real `claude` matched Bash permission rules with a `CLAUDE_CODE_SHELL_PREFIX` set (376 R1).
+PERMISSIONS = CAPTURED / "permissions.json"
+RULE_MODES = ("default", "bypassPermissions")
+RULE_COMMANDS = ("allowed", "denied", "asked", "plain")
+
+
+@pytest.mark.portable
+def test_the_permission_capture_is_well_formed() -> None:
+    """376 R1: the capture names its `claude`, date and recipe, and for each mode and command
+    whether it ran and whether it was refused, each a bool."""
+    captured = json.loads(PERMISSIONS.read_text(encoding="utf-8"))
+    assert re.match(r"\d+(\.\d+)+$", captured.get("claude", ""))
+    assert captured.get("date") and captured.get("how")
+    runs = captured.get("runs")
+    assert isinstance(runs, dict) and set(RULE_MODES) <= set(runs)
+    for mode in RULE_MODES:
+        for command in RULE_COMMANDS:
+            seen = runs[mode][command]
+            assert isinstance(seen["ran"], bool), (mode, command)
+            assert isinstance(seen["refused"], bool), (mode, command)
+
+
+def _capture(default: dict, bypass: dict | None) -> dict:
+    """A synthetic capture: each mode's commands as `(ran, refused)`; a mode of None is missing."""
+    runs = {}
+    for mode, seen in (("default", default), ("bypassPermissions", bypass)):
+        if seen is not None:
+            runs[mode] = {c: {"ran": r, "refused": f} for c, (r, f) in seen.items()}
+    return {"claude": "2.1.346", "date": "2026-12-14", "how": "x", "runs": runs}
+
+
+RAN, REFUSED = (True, False), (False, True)
+AS_COMMAND = (
+    {"allowed": RAN, "denied": REFUSED, "asked": REFUSED, "plain": REFUSED},
+    {"allowed": RAN, "denied": REFUSED, "asked": REFUSED, "plain": RAN},
+)
+AS_WRAPPER = (
+    {"allowed": REFUSED, "denied": REFUSED, "asked": REFUSED, "plain": REFUSED},
+    {"allowed": RAN, "denied": RAN, "asked": RAN, "plain": RAN},
+)
+FINDINGS = {
+    "command": (_capture(*AS_COMMAND), "command"),
+    "wrapper": (_capture(*AS_WRAPPER), "wrapper"),
+    "mixed default": (_capture(AS_WRAPPER[0], AS_COMMAND[1]), None),
+    "mixed bypass": (_capture(AS_COMMAND[0], AS_WRAPPER[1]), None),
+    "a missing mode": (_capture(AS_COMMAND[0], None), None),
+    "a missing command": (
+        _capture({k: v for k, v in AS_COMMAND[0].items() if k != "plain"}, AS_COMMAND[1]),
+        None,
+    ),
+}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("case", list(FINDINGS))
+def test_a_capture_gives_its_finding(case) -> None:
+    """376 R2: rules matching the model's command, or the wrapper, read as such; anything else
+    (mixed results, a missing mode or command) reads as no finding."""
+    capture, finding = FINDINGS[case]
+    assert factory.rules_finding(capture) == finding
+
+
+@pytest.mark.portable
+def test_the_finding_is_the_captures() -> None:
+    """376 R3: `RULES_MATCH` is what the recorded capture shows, from the version it ran on."""
+    captured = json.loads(PERMISSIONS.read_text(encoding="utf-8"))
+    assert factory.rules_finding(captured) == factory.RULES_MATCH
+    assert tuple(int(n) for n in captured["claude"].split(".")) == factory.RULES_MATCH_FROM
+
+
 # ---------------------------------------------------------------- R6, R7: its output, its wait
 
 
@@ -1921,18 +1991,36 @@ FALLBACKS = [
     "a user's Bash rule",
     "a project's Bash rule", "a managed Bash rule", "no version", "an old version", "turned off",
 ]  # fmt: skip
+RULE_CASES = ("a user's Bash rule", "a project's Bash rule", "a managed Bash rule")
+# How a Bash rule's finding goes missing (376 R7): none recorded, or a `claude` older than it.
+UNFOUND = ("no finding", "older than the finding")
 
 
-@pytest.mark.parametrize("why", FALLBACKS)
+def _unfound(monkeypatch, how: str) -> None:
+    """Take the finding away as `how` says: `RULES_MATCH` None, or `RULES_MATCH_FROM` just past
+    the running `claude` (which `slots_on` gives as `COMMAND_SLOTS_FROM`)."""
+    if how == "no finding":
+        monkeypatch.setattr(factory, "RULES_MATCH", None)
+    else:
+        monkeypatch.setattr(factory, "RULES_MATCH_FROM", (*NEW[:-1], NEW[-1] + 1))
+
+
+@pytest.mark.parametrize(
+    ("why", "unfound"),
+    [(w, u) for w in FALLBACKS for u in (UNFOUND if w in RULE_CASES else (None,))],
+)
 def test_command_slots_fall_back_to_the_whole_session_hold(
-    tmp_path, capsys, monkeypatch, slots_on, why
+    tmp_path, capsys, monkeypatch, slots_on, why, unfound
 ) -> None:
-    """R1, D6, D7, 374 R2: with no pool, on Windows, or with a
+    """R1, D6, D7, 374 R2, 376 R7, R9: with no pool, on Windows, or with a
     `CLAUDE_CODE_SHELL_PREFIX` of the host's; with a `mode` neither `bypassPermissions` nor
-    `auto`, or a Bash rule in any settings file the session reads; with a `claude` whose version
-    won't read or is older than `COMMAND_SLOTS_FROM`, or one `COMMAND_SLOTS_OFF` names: the
-    session holds its weight for its whole life, as before."""
+    `auto`; with a Bash rule in any settings file the session reads where no finding holds for
+    the running `claude` (none recorded, or one from a newer `claude`); with a `claude` whose
+    version won't read or is older than `COMMAND_SLOTS_FROM`, or one `COMMAND_SLOTS_OFF` names:
+    the session holds its weight for its whole life, as before."""
     root = _pool(tmp_path, monkeypatch, mode="acceptEdits" if why.startswith("mode") else None)
+    if unfound is not None:
+        _unfound(monkeypatch, unfound)
     if why == "no pool":
         monkeypatch.setattr(factory, "_slot_dir", lambda root: None)
     elif why == "windows":
@@ -1976,29 +2064,45 @@ def test_command_slots_are_on_at_their_version_and_modes(
     assert seen[0]["commands"] is not None and seen[0]["weight"] == 0
 
 
+NARROW = {"allow", "allow-narrow"}
+
+
 @pytest.mark.parametrize(
-    ("text", "named"),
-    [('{"permissions": {"allow": ["Bash(npm test)"]}}', True),
-     ('{"permissions": {"deny": [" Bash "]}}', True),
-     ('{"permissions": {"allow": ["Read", "Bashful(x)"]}}', False),
-     ('{"permissions": {"allow": [7]}}', True), ('{"permissions": []}', True),
-     ('{"model": "x"}', False), ("[]", True), ("{not json", True),
-     ('{"permissions": {"allow": "Bash"}}', True), ('{"permissions": {"deny": 7}}', True),
-     ('{"permissions": {"ask": "Read"}}', True), ('{"permissions": {"allow": null}}', False)],
+    ("text", "kinds"),
+    [('{"permissions": {"allow": ["Bash(npm test)"]}}', NARROW),
+     ('{"permissions": {"deny": [" Bash "]}}', {"deny"}),
+     ('{"permissions": {"allow": ["Read", "Bashful(x)"]}}', None),
+     ('{"permissions": {"allow": [7]}}', {"unknown"}), ('{"permissions": []}', {"unknown"}),
+     ('{"model": "x"}', None), ("[]", {"unknown"}), ("{not json", {"unknown"}),
+     ('{"permissions": {"allow": "Bash"}}', {"unknown"}),
+     ('{"permissions": {"deny": 7}}', {"unknown"}),
+     ('{"permissions": {"ask": "Read"}}', {"unknown"}),
+     ('{"permissions": {"allow": null}}', None),
+     ('{"permissions": {"allow": ["Bash", " Bash() "]}}', {"allow"}),
+     ('{"permissions": {"allow": ["Bash(*)"]}}', NARROW),
+     ('{"permissions": {"allow": ["Bash"], "ask": ["Bash(git push:*)"]}}', {"allow", "ask"}),
+     ('{"permissions": {"allow": ["Bash(ls)", 7]}}', {"unknown"})],
 )  # fmt: skip
-def test_a_settings_file_is_read_for_bash_rules(tmp_path, slots_on, text, named) -> None:
-    """D6: a settings file holding a Bash rule in `allow`, `deny` or `ask` is named; one whose
-    rules can't be known (not a JSON object, rules of another shape, a list that is no list,
-    374 R12) is named too."""
-    _settings(slots_on["user"] / "settings.json", {})
-    (slots_on["user"] / "settings.json").write_text(text, encoding="utf-8")
-    assert bool(factory.bash_rules(tmp_path)) is named
+def test_a_settings_file_is_read_for_bash_rules(tmp_path, slots_on, text, kinds) -> None:
+    """D6, 376 R4: a settings file holding a Bash rule is named with the lists that hold one
+    (`allow`, `deny`, `ask`), and `allow-narrow` unless every Bash `allow` rule is the bare `Bash`;
+    one whose rules can't be known (not a JSON object, rules of another shape, a list that is no
+    list, a rule that is no string, 374 R12) is named as `unknown`; one with no Bash rule isn't."""
+    path = slots_on["user"] / "settings.json"
+    _settings(path, {})
+    path.write_text(text, encoding="utf-8")
+    assert factory.bash_rules(tmp_path) == ([] if kinds is None else [(path.as_posix(), kinds)])
 
 
-def test_a_rule_in_the_main_checkouts_settings_falls_back(tmp_path, monkeypatch, slots_on) -> None:
-    """374 R9: from a linked worktree, a Bash rule in the main checkout's `settings.local.json`,
-    then in its `settings.json`, makes the session fall back; with neither it doesn't."""
+@pytest.mark.parametrize("unfound", UNFOUND)
+def test_a_rule_in_the_main_checkouts_settings_falls_back(
+    tmp_path, monkeypatch, slots_on, unfound
+) -> None:
+    """374 R9, 376 R7: from a linked worktree, with no finding for the running `claude`, a Bash
+    rule in the main checkout's `settings.local.json`, then in its `settings.json`, makes the
+    session fall back; with neither it doesn't."""
     root = _pool(tmp_path, monkeypatch)
+    _unfound(monkeypatch, unfound)
     linked = _linked(root)
     assert factory.command_slots(linked, NAME, "normal", None) is not None
     local, shared = root / ".claude" / "settings.local.json", root / ".claude" / "settings.json"
@@ -2007,6 +2111,68 @@ def test_a_rule_in_the_main_checkouts_settings_falls_back(tmp_path, monkeypatch,
     local.unlink()
     _settings(shared, {"deny": ["Bash(rm:*)"]})
     assert factory.command_slots(linked, NAME, "normal", None) is None
+
+
+# A settings file's permissions, by the kind of Bash rule it holds (376 R5, R6).
+RULE_KINDS = {
+    "allow": {"allow": ["Bash(ls:*)"]},
+    "bare allow": {"allow": ["Bash"]},
+    "deny": {"deny": ["Bash(git push:*)"]},
+    "ask": {"ask": ["Bash(rm:*)"]},
+    "unknown": {"allow": "Bash"},
+}
+
+
+def _rules_plan(tmp_path, monkeypatch, finding, mode: str, permissions: dict) -> dict | None:
+    """The plan `command_slots()` gives a session with `permissions` in the project's settings,
+    under `finding`, in `mode`."""
+    root = _pool(tmp_path, monkeypatch, mode=mode)
+    monkeypatch.setattr(factory, "RULES_MATCH", finding)
+    _settings(root / ".claude" / "settings.json", permissions)
+    return factory.command_slots(root, NAME, "normal", None)
+
+
+@pytest.mark.parametrize("mode", ["auto", "bypassPermissions"])
+@pytest.mark.parametrize("kind", list(RULE_KINDS))
+def test_rules_matching_the_command_keep_holds(tmp_path, monkeypatch, slots_on, kind, mode):
+    """376 R5, as D1 decided (the person's R1 over it): where Bash rules match the agent's own
+    command, an `allow` rule, narrow or bare, leaves holds per command in either mode; a `deny`
+    or `ask` rule still falls back, whatever the finding, as does a file whose rules can't be
+    known."""
+    plan = _rules_plan(tmp_path, monkeypatch, "command", mode, RULE_KINDS[kind])
+    assert (plan is None) is (kind in ("deny", "ask", "unknown"))
+
+
+WRAPPER_FALLS_BACK = {"allow": {"auto"}, "bare allow": set(), "deny": {"auto", "bypassPermissions"},
+                      "ask": {"auto", "bypassPermissions"},
+                      "unknown": {"auto", "bypassPermissions"}}  # fmt: skip
+
+
+@pytest.mark.parametrize("mode", ["auto", "bypassPermissions"])
+@pytest.mark.parametrize("kind", list(RULE_KINDS))
+def test_rules_matching_the_wrapper_fall_back_only_where_they_could_change(
+    tmp_path, monkeypatch, slots_on, kind, mode
+) -> None:
+    """376 R6: where Bash rules match the wrapper, a `deny` or `ask` rule, or a file whose rules
+    can't be known, falls back in either mode; an `allow` rule falls back under `auto` unless it
+    is the bare `Bash`, and leaves holds per command under `bypassPermissions`."""
+    plan = _rules_plan(tmp_path, monkeypatch, "wrapper", mode, RULE_KINDS[kind])
+    assert (plan is None) is (mode in WRAPPER_FALLS_BACK[kind])
+
+
+@pytest.mark.parametrize("mode", ["auto", "bypassPermissions"])
+@pytest.mark.parametrize("finding", ["command", "wrapper", None])
+def test_this_repos_own_rules_hold_per_command(tmp_path, monkeypatch, slots_on, finding, mode):
+    """376 R8: this repo's own `.claude/settings.json`, as it is, keeps holds per command under
+    the `command` finding, under `wrapper` only in `bypassPermissions`, under none in neither."""
+    root = _pool(tmp_path, monkeypatch, mode=mode)
+    monkeypatch.setattr(factory, "RULES_MATCH", finding)
+    own = root / ".claude" / "settings.json"
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_bytes((ROOT / ".claude" / "settings.json").read_bytes())
+    assert factory.bash_rules(root), "the repo's settings hold Bash rules"
+    on = finding == "command" or (finding == "wrapper" and mode == "bypassPermissions")
+    assert (factory.command_slots(root, NAME, "normal", None) is not None) is on
 
 
 SOURCES = ["user", "user local", "project", "project local", "main", "main local", "managed",
@@ -2039,7 +2205,7 @@ def test_every_settings_source_is_read_for_bash_rules(
         monkeypatch.setattr(factory.Path, "home", classmethod(lambda cls: home))
     assert factory.bash_rules(linked) == []
     _settings(path, {"allow": ["Bash(npm test)"]})
-    assert factory.bash_rules(linked) == [path.as_posix()]
+    assert factory.bash_rules(linked) == [(path.as_posix(), NARROW)]
 
 
 @pytest.mark.parametrize("source", ["user", "project", "managed", "not an object"])
