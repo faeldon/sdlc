@@ -6909,7 +6909,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                    "weigh": "ids", "weigh-no-confirm": "ids why", "weigh-bare": "ids",
                    "versions": "versions"},
         "spec": {"draft": "", "upgraded": "round decision question answer before",
-                 "revise": "words", "recheck": "", "autopilot": "policy", "seed": ""},
+                 "revise": "words", "recheck": "", "autopilot": "policy", "seed": "",
+                 "nits": "nits"},
         "build": {"first": "", "restart": "before rel archive round", "restart-words": "words",
                   "upgraded": "decision answer round rel", "autopilot": "policy"},
         "fix": {"main": "round rel"},
@@ -7919,6 +7920,10 @@ def _task_prompt(
                 question=upgrade["question"], answer=upgrade["answer"],
                 before=upgrade["round"] - 1,
             )  # fmt: skip
+        # The open nits on the intent's paths, but those it already names (371 R10).
+        intent = (folder / "intent.md").read_text(encoding="utf-8")
+        named = TAKEN_ID_RE.findall(taken_lines(intent) + "\n" + _section(intent, "## Problem"))
+        prompt += offer_part(main_checkout(root), _base(root), [intent], named)
         return prompt, folder / SPEC_DRAFT, False
     restart = state.get("restart")
     if task == "build" and restart and rnd == restart["round"]:
@@ -8940,9 +8945,14 @@ LANDED = "Sdlc-Landed"
 FRESH_SKIPPED = "Fresh review: skipped, the factory's rounds stand in"
 # What the approver proposes for each undone notes.md item, and for each irreversible path the
 # diff touches: read by land-check, which shows them, and by land, which writes them. A
-# `pre-existing:` item may be proposed as a bug, `→ bug: <severity>: <path>[, <path>…]: <title>`.
-UNDONE_RE = re.compile(r"^\s*- UNDONE:\s*(.+?)\s+→\s+(seed|dropped|bug):\s*(.+?)\s*$")
+# `pre-existing:` item may be proposed as a bug, `→ bug: <severity>: <path>[, <path>…]: <title>`,
+# and any item as a nit, `→ nit: <path>[, <path>…]: <title> {<theme> <cost> <value>}` (371): the
+# bug's `paths: title` split, less the severity, and the reviewers' weights, any cost and value
+# read so the landing can say why one outside the rubric is carried as a seed instead.
+UNDONE_RE = re.compile(r"^\s*- UNDONE:\s*(.+?)\s+→\s+(seed|dropped|bug|nit):\s*(.+?)\s*$")
 BUG_PROPOSAL_RE = re.compile(r"^([^\s:]+):\s*(.*?):\s+(.+)$")
+NIT_PROPOSAL_RE = re.compile(r"^(.*?):\s+(.+)$")
+NIT_PROPOSAL_WEIGHT_RE = re.compile(r"^(.*?)\s*\{\s*([a-z][a-z0-9-]*)\s+(\S+)\s+(\S+)\s*\}$")
 PREEXISTING_ITEM = "pre-existing:"
 # An item's way back may be its indented lines alone (`- RECOVER: <path>:`, its steps below).
 RECOVER_RE = re.compile(r"^\s*- RECOVER:\s*(.+?):(?:\s+(.+?))?\s*$")
@@ -10023,6 +10033,61 @@ def _seed_nits(main: Path) -> tuple[list[str], str | None]:
     ], None  # fmt: skip
 
 
+def offered_nits(
+    main: Path, base: str | None, texts: list[str], exclude: list[str]
+) -> tuple[list[dict], str | None]:
+    """The register's open nits a change naming `texts` is offered (371 R9), as `/sdlc:intent` and
+    `/sdlc:spec` offer them by hand: those no open change claims (`sdlc.py nits`'s `building` and
+    `taken_by` both null), not in `exclude`, with a path that is a file `holding.named_paths()`
+    reads in `texts` on `base`, sits under a directory it reads, or is a directory holding one;
+    each with its id, title, theme, cost, value and paths, in the register's order. `sdlc.py nits`
+    is read once, and only when `texts` name a path. ([], why) when it can't be read: never a
+    stop."""
+    files, dirs = holding.named_paths(holding._tracked(main, base), texts) if base else ((), ())
+    named = set(files) | set(dirs)
+    if not named:
+        return [], None
+    code, data, said = _sdlc(["nits"], main)
+    if data is None:
+        why = said.strip()[-300:] or f"exit {code}"
+        return [], f"sdlc.py nits couldn't be read, so no nits are offered: {why}"
+
+    def touches(path: str) -> bool:
+        p = path.strip().strip("`").rstrip("/")
+        return bool(p) and (
+            p in named
+            or any(p.startswith(d + "/") for d in dirs)
+            or any(n.startswith(p + "/") for n in named)
+        )
+
+    return [
+        {k: n.get(k) for k in ("id", "title", "theme", "cost", "value", "paths")}
+        for n in data.get("nits") or []
+        if n.get("building") is None and n.get("taken_by") is None and n.get("id") not in exclude
+        and any(touches(p) for p in n.get("paths") or [])
+    ], None  # fmt: skip
+
+
+def offer_part(main: Path, base: str | None, texts: list[str], exclude: list[str]) -> str:
+    """The spec prompt's `nits` part for `offered_nits()`, a space before it, each nit as
+    `<id> "<title>" (<cost> <value>, <theme>; <paths>)`; empty when none is offered or under
+    autopilot, which takes no nit unasked (371 R10, R11). A register that can't be read is said
+    on stderr, and offers none."""
+    if autopilot_running(main):
+        return ""
+    nits, why = offered_nits(main, base, texts, exclude)
+    if why:
+        print(f"⚠  {why}", file=sys.stderr)
+    if not nits:
+        return ""
+    listed = "; ".join(
+        f'{n["id"]} "{n["title"]}" ({n["cost"]} {n["value"]}, {n["theme"]}; '
+        f"{', '.join(n['paths'] or [])})"
+        for n in nits
+    )
+    return " " + prompt_part("spec", "nits", nits=listed)
+
+
 ENTRY_TITLE_RE = re.compile(r"^##\s*\[[^\]]+\]\s*\[[^\]]+\]\s*(.*?)\s*$", re.M)
 
 
@@ -10073,7 +10138,8 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     an open, unclaimed nit, an `Issue:` line that isn't `#N`, an id another seed folder holds, a
     lead's folder holding another group, a checkout that isn't the main one on the base branch,
     and a repo whose `.sdlc/work/` is ignored. A `commands.worktree_setup` is named, never run.
-    The register is never edited."""
+    The register is never edited. Its `offered_nits` are the open nits on the paths the entries
+    name, the group's own left out (`offered_nits()`, 371 R12)."""
     main = main_checkout(root)
     ids = list(dict.fromkeys([ids] if isinstance(ids, str) else ids))
     ident = ids[0]
@@ -10158,12 +10224,16 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     text = "\n".join(texts[i] for i in ids)
     (folder / SEED_ENTRY).write_text(text, encoding="utf-8", newline="\n")
     group = _group_fields(entries)
+    # The open nits on the entries' paths, for a Tier 1's Approach to take in (371 R12).
+    offered, why_offered = offered_nits(main, _base(main), [text], ids)
     out.update(
         ids=ids, entries=entries, kind=entries[0]["kind"], title=entries[0]["title"],
         **group, intent_template=_intent_template(main), outcomes=_outcome_names(config, open_ids),
         ids_from=(config.get("archive") or {}).get("ids_from"), base=_base(main),
         worktree_setup=_base_setup(main), depends_on=group_depends(ids, seeds),
-        warnings=[w for i in ids for w in after_warnings(i, seeds)],
+        warnings=[w for i in ids for w in after_warnings(i, seeds)]
+        + ([why_offered] if why_offered else []),
+        offered_nits=offered,
     )  # fmt: skip
     return emit(out)
 
@@ -10204,14 +10274,18 @@ def seed_scaffold(main: Path, slug: str, title: str) -> str | None:
 def seed_spec_prompt(main: Path, folder: Path, words: str | None, recheck: bool) -> str:
     """The seed's spec-writer prompt: a revision's or a recheck's part to the session resumed,
     else `common.head` naming the seed folder and the main checkout, `spec.draft`, and
-    `spec.seed`, which says the change isn't opened and its scaffold's `NNN` stays."""
+    `spec.seed`, which says the change isn't opened and its scaffold's `NNN` stays, then the open
+    nits on the draft intent's paths, the group's own left out (`offer_part()`, 371 R11)."""
     if words is not None:
         return prompt_part("spec", "revise", words=words)
     if recheck:
         return prompt_part("spec", "recheck")
     rel = folder.relative_to(main).as_posix()
     head = prompt_part("common", "head", rel=rel, root=main)
-    return f"{head} {prompt_part('spec', 'draft')} {prompt_part('spec', 'seed')}"
+    intent = folder / "intent.md"
+    texts = [intent.read_text(encoding="utf-8")] if intent.is_file() else []
+    offer = offer_part(main, _base(main), texts, seed_ids(folder) or [])
+    return f"{head} {prompt_part('spec', 'draft')} {prompt_part('spec', 'seed')}{offer}"
 
 
 def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> int:
@@ -10311,7 +10385,8 @@ def seed_question(
 ) -> str:  # fmt: skip
     """The build gate's question for a seed group, worded here so the skill never words its own:
     open every id (`start`'s `ids`, else its `seed`) as a change of its tier (`NNN` until `new`
-    claims the number), what it serves and where it came from as `/sdlc:intent` asks them, the
+    claims the number), each nit its drafts take in beyond the group (`nits_beyond`, 371 R13),
+    what it serves and where it came from as `/sdlc:intent` asks them, the
     GitHub issue a yes opens, the worktree and the `setup` command that runs on it, as
     configured, a Tier 2's spec and its spend so far, then `build_question()`'s run clauses,
     unchanged. A Tier 2 offers `revise a requirement` and leaves `no` to a dismissed dialog; a
@@ -10320,6 +10395,10 @@ def seed_question(
     seeds = _listed(start.get("ids") or [start["seed"]])
     parts = [f"Open {seeds} as Tier {tier} change NNN-{start['slug']} (NNN if still free when "
              "created)"]  # fmt: skip
+    if beyond := start.get("nits_beyond"):
+        # Each nit taken in beyond the group, which the yes takes off the register (371 R13).
+        parts.append(f"taking in nit{'s' if len(beyond) > 1 else ''} {_listed(beyond)} from "
+                     "the register")  # fmt: skip
     if serving:
         parts.append(serving)
     parts.append("found in a host" if origin == "host" else "found here")
@@ -10356,7 +10435,8 @@ def seed_preview(
 ) -> str:  # fmt: skip
     """The seed gate's dialog preview: with a hold, a `Waits on:` line for each of `waits`; the
     draft intent's frontmatter, `## Problem` and `## Outcome`, a Tier 2's spec draft's
-    `## Requirements`, the worktree's `setup` command, then `build_preview()`'s run, cut to
+    `## Requirements`, a Tier 1's `Nits taken in:` line from its Approach (371 R13), the
+    worktree's `setup` command, then `build_preview()`'s run, cut to
     `PREVIEW_LINES`; the skill shows all of it above."""
     lines = [*holding.wait_lines(waits), *_frontmatter_lines(intent)]
     for text, heading in (
@@ -10366,6 +10446,10 @@ def seed_preview(
     ):
         if text is not None:
             lines += ["", heading, "", _section(text, heading).strip("\n")]
+    # A Tier 1's nits taken in are on its Approach, which the preview shows no more of (371 R13);
+    # a Tier 2's are on the Requirements above.
+    if start.get("tier") == 1 and (taken := taken_lines(_section(intent, "## Approach"))):
+        lines += ["", f"Nits taken in: {' '.join(taken.split())}"]
     if setup:
         lines += ["", f"Worktree setup: {setup}"]
     lines += ["", build_preview(start, check)]
@@ -10386,11 +10470,33 @@ def missing_nits(folder: Path, tier: int) -> list[str]:
     nits = [
         i for i, e in seed_entries(text) if (m := ENTRY_TAG_RE.match(e)) and m.group(1) == "nit"
     ]
+    named = drafts_taken(folder, tier)
+    return [i for i in nits if not re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", named)]
+
+
+def drafts_taken(folder: Path, tier: int) -> str:
+    """The seed's drafts' `Nits taken in:` text (`taken_lines()`): the draft intent's
+    `## Approach` for a Tier 1, the spec draft's `## Requirements` for a Tier 2."""
     path, heading = (folder / "intent.md", "## Approach") if tier == 1 else (
         folder / SPEC_DRAFT, "## Requirements")  # fmt: skip
     draft = path.read_text(encoding="utf-8") if path.is_file() else ""
-    named = taken_lines(_section(draft, heading))
-    return [i for i in nits if not re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", named)]
+    return taken_lines(_section(draft, heading))
+
+
+TAKEN_ID_RE = re.compile(r"(?<![\w-])\d{4}-\d{2}-\d{2}-\d+(?![\w-])")
+
+
+def nits_beyond(folder: Path, tier: int) -> list[str]:
+    """The ids the seed's drafts take in (`drafts_taken()`) that aren't the group's own, once
+    each, in order: nits from the register the drafts took in on their paths (371 R13). A Tier 2
+    reads its intent's Approach line after its spec draft's, since the landing retires both
+    (`NIT_SECTIONS`)."""
+    group = seed_ids(folder) or []
+    taken = drafts_taken(folder, tier)
+    if tier == 2:
+        taken += "\n" + drafts_taken(folder, 1)
+    found = TAKEN_ID_RE.findall(taken)
+    return [i for i in dict.fromkeys(found) if i not in group]
 
 
 def _group_has_nit(folder: Path) -> bool:
@@ -10454,6 +10560,16 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
             f"add it, then run start {seed} again"
         )
     out["ids"] = ids
+    out["nits_beyond"] = beyond = nits_beyond(folder, tier) if not refusals else []
+    if beyond:
+        # A nit the drafts take in beyond the group must be free (371 R14): `_seed_nits()` is read
+        # only then, so drafts taking in none cost no `sdlc.py` call.
+        free, why = _seed_nits(main)
+        refusals += [why] if why else [
+            f"the drafts take in {i}, which isn't an open nit: unknown, or an open change takes "
+            f"it: take it off the `Nits taken in:` line, then run start {seed} again"
+            for i in beyond if i not in free
+        ]  # fmt: skip
     if not refusals and out["base"] is None:
         refusals.append("no base branch: set [git] base in .sdlc/config.toml")
     config, why = _seed_config(main) if not refusals else ({}, None)

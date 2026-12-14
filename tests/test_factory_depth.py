@@ -787,7 +787,9 @@ def test_the_docs_round_rework_prompt_names_only_doc_paths(tmp_path, capsys) -> 
     assert not isinstance(planned, str), planned
     prompt = planned[0]
     assert "docs-only round" in prompt and "edit README.md alone" in prompt, prompt
-    assert "nits" not in prompt
+    # The script's own path is the checkout's, whose name may hold any word: never the prompt's.
+    words = prompt.replace(factory.FACTORY_SCRIPT.as_posix(), "<factory-script>")
+    assert "nits" not in words, words
 
 
 def test_the_build_question_omits_the_docs_round_when_light_rounds_equal_full(tmp_path, capsys):

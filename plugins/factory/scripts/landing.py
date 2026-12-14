@@ -337,8 +337,9 @@ def _preflight(folder: Path, worktree: Path) -> tuple[dict | None, str]:
 
 def read_proposals(folder: Path) -> tuple[dict[str, tuple], list[tuple[str, str]]]:
     """What the approver proposed in `decision.md`: each undone item's disposition by its exact
-    text, as (`seed`, title), (`dropped`, reason) or (`bug`, severity, paths, title), a bug line
-    that doesn't read as one with no severity and no paths, and each `- RECOVER:` item as (the
+    text, as (`seed`, title), (`dropped`, reason), (`bug`, severity, paths, title), a bug line
+    that doesn't read as one with no severity and no paths, or (`nit`, paths, title, theme, cost,
+    value), `read_nit_proposal()` (371), and each `- RECOVER:` item as (the
     path or group it covers, the way back with the lines under it, `read_recover()`). An item
     wrapped onto the lines indented under it (`item_lines()`) reads as written on one line, and a
     line in one pair of backticks as the bare one (`factory.unwrapped()`), as a `- RECOVER:` does
@@ -361,9 +362,49 @@ def read_proposals(folder: Path) -> tuple[dict[str, tuple], list[tuple[str, str]
             undone.setdefault(
                 m.group(1), ("bug", b.group(1), paths, b.group(3)) if b else ("bug", "", [], "")
             )
+        elif m and m.group(2) == "nit":
+            undone.setdefault(m.group(1), read_nit_proposal(m.group(3)))
         elif m:
             undone.setdefault(m.group(1), (m.group(2), m.group(3)))
     return undone, read_recover(folder)[0]
+
+
+def read_nit_proposal(tail: str) -> tuple:
+    """A `→ nit:` disposition's tail, `<path>[, <path>…]: <title> {<theme> <cost> <value>}`, as
+    (`nit`, paths, title, theme, cost, value), each path's backticks stripped (371 R1). What
+    doesn't read is left empty: no `{…}` gives a None theme, cost and value, a tail that
+    doesn't split into paths and a title gives no paths and an empty title, and a path holding
+    whitespace, a colon or a parenthesis (prose, `README.md:12`) gives no paths, the text before
+    the weights its title. `nit_unfiled()` says
+    why such a nit is carried as a seed."""
+    w = factory.NIT_PROPOSAL_WEIGHT_RE.match(tail)
+    head, theme, cost, value = w.groups() if w else (tail, None, None, None)
+    split = factory.NIT_PROPOSAL_RE.match(head.strip())
+    if not split:
+        return ("nit", [], "", theme, cost, value)
+    paths = [p.strip().strip("`") for p in split.group(1).split(",") if p.strip().strip("`")]
+    if any(re.search(r"[\s:()]", p) for p in paths):
+        # Prose, a `path:line` or a remark is no path (371 R2): what was read is the title, and
+        # the nit, naming no path, is carried as a seed.
+        return ("nit", [], head.strip(), theme, cost, value)
+    return ("nit", paths, split.group(2).strip(), theme, cost, value)
+
+
+def nit_unfiled(paths: list[str], title: str, theme, cost, value) -> str | None:
+    """Why a `→ nit:` the approver proposed can't be filed as a `[nit]` sdlc reads with no problem
+    (371 R2), or None when it can: no paths or title read, no weights, or a cost or value outside
+    the rubric's (`NIT_COSTS`, `NIT_VALUES`)."""
+    if not title and not paths:
+        return "its paths and title don't read"
+    if not paths:
+        return "it names no path"
+    if theme is None:
+        return "it has no {<theme> <cost> <value>}"
+    if cost not in factory.NIT_COSTS:
+        return f"its cost {cost} isn't {' or '.join(factory.NIT_COSTS)}"
+    if value not in factory.NIT_VALUES:
+        return f"its value {value} isn't {' or '.join(factory.NIT_VALUES)}"
+    return None
 
 
 RECOVER_START = re.compile(r"^\s*- RECOVER:")
@@ -559,13 +600,14 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     (`factory.person_steps()`, never a check), its skills' cases with the cap, its undone notes,
     each with its whole text (`note_items()`) and the disposition the approver proposed for its
     first line or its whole text (a seed titled by the note's first sentence when none was; a bug
-    with what the question shows of it), its assumed decisions (the open defaults, each with what
-    the build assumed, its first `- OPTION:`, and the approver's `- CONFIRM:` reason, each None
-    when it has none), the defaults the approver settled, each with its reason, never among those
-    to confirm, the `How to recover:` lines its commit will carry, and, read from its worktree
-    `root` with `cfg`, the agents' nits to file as `[nit]` entries (`nit_findings()`'s `file`,
-    with the line the question shows of each); and for an ESCALATE, how each of its reasons was
-    cleared (`escalation_lines()`)."""
+    with what the question shows of it; a nit with its weights and what the question shows of it,
+    or, when it can't be filed, a seed saying why, 371), its assumed decisions (the open
+    defaults, each with what the build assumed, its first `- OPTION:`, and the approver's
+    `- CONFIRM:` reason, each None when it has none), the defaults the approver settled, each
+    with its reason, never among those to confirm, the `How to recover:` lines its commit will
+    carry, and, read from its worktree `root` with `cfg`, the agents' nits to file as `[nit]`
+    entries (`nit_findings()`'s `file`, with the line the question shows of each); and for an
+    ESCALATE, how each of its reasons was cleared (`escalation_lines()`)."""
     proposed, recover = read_proposals(folder)
     notes = note_items(folder)
     undone = []
@@ -581,6 +623,17 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
             severity, paths, title = said
             part["bug"] = {"severity": severity, "paths": paths, "title": title}
             part["shown"] = f"filed as a bug, {severity}: {title} ({', '.join(paths)})"
+        elif kind == "nit" and (why := nit_unfiled(*said)):
+            # Carried as a seed, saying why it isn't a nit (371 R2): never a refusal.
+            part["seed"] = title = said[1] or factory.first_sentence(full)
+            part["shown"] = f"seed: {title} (proposed as a nit, but {why})"
+        elif kind == "nit":
+            paths, title, theme, cost, value = said
+            part["nit"] = {"theme": theme, "paths": paths, "cost": cost, "value": value,
+                           "title": title}  # fmt: skip
+            part["shown"] = (
+                f"filed as a nit, [nit] {title} ({theme}, {cost}, {value}; {', '.join(paths)})"
+            )
         else:
             part["seed" if kind == "seed" else "dropped"] = said[0]
         undone.append(part)
@@ -729,7 +782,7 @@ def land_shown(batch: list[dict]) -> str:
         if c.get("probe"):
             lines.append(f"  Host's probe: {c['probe']}")
         disposed = [
-            f"{u['text']} → {u['shown']}" if "bug" in u
+            f"{u['text']} → {u['shown']}" if "shown" in u
             else f"{u['text']} → seed: {u['seed']}" if "seed" in u
             else f"{u['text']} → dropped: {u['dropped']}"
             for u in c["undone"]
@@ -1211,9 +1264,13 @@ def land_question(
         parts.append("its host probe's refusals approved as shown")
     undone = any(c["undone"] for c in batch)
     assumed = any(c["assumed"] for c in batch)
-    bugs = any("bug" in u for c in batch for u in c["undone"])
-    notes = ("its undone notes carried, filed as bugs or dropped" if bugs
-             else "its undone notes carried or dropped")  # fmt: skip
+    filed = [kind for kind in ("bug", "nit")
+             if any(kind in u for c in batch for u in c["undone"])]  # fmt: skip
+    notes = (
+        "its undone notes carried, filed as bugs or nits, or dropped" if len(filed) == 2
+        else f"its undone notes carried, filed as {filed[0]}s or dropped" if filed
+        else "its undone notes carried or dropped"
+    )  # fmt: skip
     if undone and assumed:
         parts.append(f"{notes} and its assumed decisions confirmed as shown")
     elif undone:
@@ -1832,16 +1889,19 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
     assumed decisions, written in its worktree before `sdlc.py ship`, every edit by line: each
     carried item appended to the change's `entries.md` (never the register, which close files it
     into) as an `[idea]` seed, each approved bug as a `[bug]` with its `Severity:` and `Paths:`
-    and no `Introduced by:`, and each nit to file (`land_parts()`'s `nits`) as a `[nit]` with its
+    and no `Introduced by:`, each approved approver's nit as a `[nit]` with its `Theme:`, `Paths:`,
+    `Cost:`, `Value:` and a bare `Raised by: <change>` (371 R4), and each nit to file
+    (`land_parts()`'s `nits`) as a `[nit]` with its
     `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by:` (ids from one `next-entry` call; the
     file started with its title when missing), each item ticked
-    `→ seed: <id>` or `→ bug: <id>`, each dropped one ticked `→ dropped: <reason>`, and each
-    assumed decision ticked as confirmed. What a rerun finds ticked, or filed (`filed_nit()`), it
-    never writes again. The ids of the nits it filed, and None or why nothing was
-    written."""
+    `→ seed: <id>`, `→ bug: <id>` or `→ nit: <id>`, each dropped one ticked
+    `→ dropped: <reason>`, and each assumed decision ticked as confirmed. What a rerun finds
+    ticked, or filed (`filed_nit()`), it never writes again. The ids of the nits it filed, and
+    None or why nothing was written."""
     cfg, _ = factory.load_config(root)
     parts = land_parts(folder, pre, root, cfg)
-    seeds = [u for u in parts["undone"] if "seed" in u or "bug" in u]
+    # Every undone item that takes an id: a seed, a bug, or the approver's nit (371 R4).
+    seeds = [u for u in parts["undone"] if "seed" in u or "bug" in u or "nit" in u]
     notes, ids, filed = folder / "notes.md", [], []
     nits = parts["nits"]
     if seeds or nits:
@@ -1862,6 +1922,16 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
                     f"{folder.name}.\n{item['text']}\n\nSeverity: {bug['severity']}\n"
                     f"Paths: {', '.join(bug['paths'])}\n"
                 )
+                continue
+            if nit := item.get("nit"):
+                # The approver runs no review pass: its `Raised by:` names the change alone.
+                text = text.rstrip("\n") + (
+                    f"\n\n## [{entry_id}] [nit] {nit['title']}\n\nLeft undone by {folder.name}, "
+                    f"filed as a nit when it landed: {item['text']}\nSee {rel}/notes.md in its "
+                    f"commit.\n\nTheme: {nit['theme']}\nPaths: {', '.join(nit['paths'])}\n"
+                    f"Cost: {nit['cost']}\nValue: {nit['value']}\nRaised by: {folder.name}\n"
+                )
+                filed.append(entry_id)
                 continue
             text = text.rstrip("\n") + (
                 f"\n\n## [{entry_id}] [idea] {item['seed']}\n\nLeft undone by {folder.name}, "
@@ -1884,7 +1954,8 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
             if "dropped" in item:
                 said = f"dropped: {item['dropped']}"
             else:
-                said = f"{'bug' if 'bug' in item else 'seed'}: {next(given)}"
+                kind = next((k for k in ("bug", "nit") if k in item), "seed")
+                said = f"{kind}: {next(given)}"
             at = item["line"] - 1
             lines[at] = lines[at].replace("[ ]", "[x]", 1).rstrip() + f" → {said}"
         notes.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

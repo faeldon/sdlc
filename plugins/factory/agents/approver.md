@@ -134,7 +134,12 @@ even a sentence of your own. Then:
   words in the Bugs section of the repo's process doc (`docs.process` in `.sdlc/config.toml`, else
   the plugin's process guide), judged as `/sdlc:bug` would, and the paths the fault is in. Never
   guess a word: with none that fits, carry it as a seed. A word that isn't the doc's, no paths, or
-  a bug on any other item keeps the change out of the landing, for `/sdlc:ship`. A long line may
+  a bug on any other item keeps the change out of the landing, for `/sdlc:ship`. Use
+  `- UNDONE: <item text> → nit: <path>[, <path>…]: <title> {<theme> <cost> <value>}` rather
+  than `→ seed:` for a small, local fix on named paths that a later change on those paths can
+  take in, weighed as a reviewer weighs a nit, its cost `S` or `M` and its value `med` or `low`:
+  it is filed as a `[nit]`, offered to the next change on its paths. One with no path, no weights,
+  or weights outside those is carried as a seed, saying why. A long line may
   wrap onto lines indented under it, its `→` and disposition among them: they are read joined with
   single spaces, up to the first line that isn't indented deeper or starts `- UNDONE:` or
   `- RECOVER:`. `/sdlc-factory:land` shows them in its question and writes them on the person's yes; an item

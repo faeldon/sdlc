@@ -3315,6 +3315,103 @@ def test_a_wrapped_undone_item_reads_as_its_one_line_twin(tmp_path, item, wrappe
     assert factory.landing.read_proposals(folder) == one_line
 
 
+NIT_NOTE = "The drafts list's comment still names the old flag"
+NIT_LINE = f"- UNDONE: {NIT_NOTE} → nit: README.md, docs/a.md: Say what the flag is {{docs S med}}"
+NIT_READ = ("nit", ["README.md", "docs/a.md"], "Say what the flag is", "docs", "S", "med")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        NIT_LINE,
+        f"- UNDONE: {NIT_NOTE}\n  → nit: README.md,\n    docs/a.md: Say what the flag is\n"
+        "    {docs S med}",
+        f"`{NIT_LINE}`",
+        NIT_LINE.replace("README.md, docs/a.md", "`README.md`, `docs/a.md`"),
+        NIT_LINE.replace("{docs S med}", "{ docs   S  med }"),
+    ],
+    ids=["one-line", "wrapped", "backticked", "backticked-paths", "spaced-weights"],
+)
+def test_read_proposals_reads_a_nit_in_every_shape(tmp_path, line) -> None:
+    """371 R1: `→ nit: <path>[, …]: <title> {<theme> <cost> <value>}` reads as its paths, title
+    and weights, the same on one line, wrapped, backticked, with backticked paths, or with extra
+    spaces inside the braces."""
+    folder = tmp_path / "001-nitted"
+    folder.mkdir()
+    (folder / "decision.md").write_text(f"DECISION: READY\n\n{line}\n", encoding="utf-8")
+    undone, _ = factory.landing.read_proposals(folder)
+    assert undone == {NIT_NOTE: NIT_READ}, undone
+
+
+@pytest.mark.parametrize(
+    "tail, title, why",
+    [
+        (": Say what the flag is {docs S med}", "Say what the flag is", "it names no path"),
+        ("README.md: Say what the flag is", "Say what the flag is",
+         "it has no {<theme> <cost> <value>}"),
+        ("README.md: Say what the flag is {docs L med}", "Say what the flag is",
+         "its cost L isn't S or M"),
+        ("README.md: Say what the flag is {docs S high}", "Say what the flag is",
+         "its value high isn't med or low"),
+        ("Say what the flag is {docs S med}", factory.first_sentence(NIT_NOTE),
+         "its paths and title don't read"),
+        ("Tidy the log: say it once {docs S low}", "Tidy the log: say it once",
+         "it names no path"),
+        ("README.md:12: Say the flag {docs S med}", "README.md:12: Say the flag",
+         "it names no path"),
+        ("README.md and docs/a.md: Say the flag {docs S med}",
+         "README.md and docs/a.md: Say the flag", "it names no path"),
+        ("README.md (the intro): Say the flag {docs S med}",
+         "README.md (the intro): Say the flag", "it names no path"),
+    ],
+    ids=["no-path", "no-weights", "cost", "value", "unsplit", "colon-title", "path-line",
+         "prose-paths", "parenthesised-path"],
+)  # fmt: skip
+def test_a_nit_that_cant_be_filed_is_carried_as_a_seed(tmp_path, tail, title, why) -> None:
+    """371 R2: a `→ nit:` with no path, no weights, a cost or value outside the rubric, or a tail
+    that doesn't split is carried as a seed, titled by its title (else the note's first sentence),
+    its `shown` line saying why, never a nit and never a refusal."""
+    folder = tmp_path / "001-nitted"
+    folder.mkdir()
+    (folder / "notes.md").write_text(f"# Notes\n\n- [ ] {NIT_NOTE}\n", encoding="utf-8")
+    (folder / "decision.md").write_text(
+        f"DECISION: READY\n\n- UNDONE: {NIT_NOTE} → nit: {tail}\n", encoding="utf-8"
+    )
+    pre = {"undone": {"items": [{"line": 3, "text": NIT_NOTE}]}}
+    [part] = factory.landing.land_parts(folder, pre)["undone"]
+    assert "nit" not in part and part["seed"] == title, part
+    assert part["shown"] == f"seed: {title} (proposed as a nit, but {why})"
+    assert factory.landing.bad_bugs([part], ["med"]) == []
+    shown = factory.landing.land_shown([{**_entry("001-nitted"), "undone": [part]}])
+    assert f"- {NIT_NOTE} → seed: {title} (proposed as a nit, but {why})" in shown, shown
+
+
+@needs_uv
+def test_land_check_shows_an_undone_nit_and_the_question_names_it(tmp_path, capsys) -> None:
+    """371 R3: `land-check` gives a fileable `→ nit:` its `nit` and `shown` line, the batch's
+    shown lists it under Undone notes, and the question names nits among the dispositions."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "noted", "noted's one")
+    folder = _folder(tree)
+    (folder / "notes.md").write_text(f"# Notes\n\n- [ ] {NIT_NOTE}\n", encoding="utf-8")
+    decision = folder / "decision.md"
+    decision.write_text(decision.read_text(encoding="utf-8") + f"\n{NIT_LINE}\n", encoding="utf-8")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    [part] = entry["undone"]
+    assert part["nit"] == {"theme": "docs", "paths": ["README.md", "docs/a.md"], "cost": "S",
+                           "value": "med", "title": "Say what the flag is"}  # fmt: skip
+    shown = "filed as a nit, [nit] Say what the flag is (docs, S, med; README.md, docs/a.md)"
+    assert part["shown"] == shown
+    assert f"  Undone notes:\n  - {NIT_NOTE} → {shown}" in batch["shown"], batch["shown"]
+    assert "its undone notes carried, filed as nits or dropped as shown" in batch["question"]
+    both = factory.landing.land_question(
+        [_entry("001-a", undone=[part]),
+         _entry("002-b", undone=[{"line": 1, "text": PRE, "bug": {}, "shown": "x"}])], "main",
+    )  # fmt: skip
+    assert "its undone notes carried, filed as bugs or nits, or dropped as shown" in both
+
+
 def test_a_wrapped_undone_item_stops_at_the_next_item(tmp_path) -> None:
     """368: an item's continuation never takes the next `- UNDONE:` or `- RECOVER:` line, even one
     indented deeper, nor a line at the item's own indent; a `- RECOVER:` item stops at a wrapped
@@ -3560,6 +3657,89 @@ def test_a_landing_rerun_files_each_nit_once(tmp_path) -> None:
     assert factory.landing._dispose(tree, folder, pre) == ([], None)
     assert register.read_text(encoding="utf-8") == once
     assert len(sdlc.nit_entries(_held(tree))[0]) == 2
+
+
+def _undone_nit(folder: Path) -> None:
+    """An unticked note in `notes.md` and the approver's `→ nit:` for it in `decision.md`."""
+    (folder / "notes.md").write_text(f"# Notes\n\n- [ ] {NIT_NOTE}\n", encoding="utf-8")
+    decision = folder / "decision.md"
+    decision.write_text(decision.read_text(encoding="utf-8") + f"\n{NIT_LINE}\n", encoding="utf-8")
+
+
+@needs_uv
+def test_land_files_an_undone_nit_that_sdlc_nits_reads(tmp_path, capsys) -> None:
+    """371 R4: the yes holds the approver's nit in `entries.md` as a `[nit]` with its `Theme:`,
+    `Paths:`, `Cost:`, `Value:` and a bare `Raised by:`, ticks the note `→ nit: <id>`, and reports
+    the id in `filed_nits`; core reads the held file, and the register it is filed into, with no
+    problem."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "noted", "noted's one")
+    folder = _folder(tree)
+    _undone_nit(folder)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    [entry_id] = out["filed_nits"]
+    notes = (folder / "notes.md").read_text(encoding="utf-8")
+    assert f"- [x] {NIT_NOTE} → nit: {entry_id}\n" in notes, notes
+    text = (folder / factory.landing.ENTRIES).read_text(encoding="utf-8")
+    held = sdlc.held_entries(text)
+    assert held["problems"] == [] and entry_id in held["ids"], held
+    assert held["chunks"][entry_id] == (
+        f"## [{entry_id}] [nit] Say what the flag is\n\nLeft undone by {tree.name}, filed as a "
+        f"nit when it landed: {NIT_NOTE}\nSee .sdlc/work/{tree.name}/notes.md in its commit.\n\n"
+        f"Theme: docs\nPaths: README.md, docs/a.md\nCost: S\nValue: med\nRaised by: {tree.name}\n"
+    )
+    scratch = tmp_path / "scratch"
+    (scratch / ".sdlc" / "work").mkdir(parents=True)
+    (scratch / ".sdlc" / "work" / "inbox.md").write_text(
+        "# Inbox\n\n" + held["chunks"][entry_id], encoding="utf-8"
+    )
+    nits, problems = sdlc.nit_entries(scratch)
+    assert problems == [], problems
+    [nit] = nits
+    assert (nit["id"], nit["paths"], nit["cost"], nit["value"], nit["by"], nit["pass"]) == (
+        entry_id, ["README.md", "docs/a.md"], "S", "med", tree.name, None,
+    )  # fmt: skip
+
+
+@needs_uv
+def test_a_landing_rerun_files_an_undone_nit_once(tmp_path, monkeypatch) -> None:
+    """371 R5: a rerun of the yes's writes, the note already ticked, files no second entry and
+    asks `next-entry` for no id."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "noted", "noted's one")
+    folder = _folder(tree)
+    _undone_nit(folder)
+    pre, _ = factory.landing._preflight(folder, tree)
+    filed, refused = factory.landing._dispose(tree, folder, pre)
+    assert refused is None and len(filed) == 1
+    once = (folder / factory.landing.ENTRIES).read_text(encoding="utf-8")
+    asked = []
+    real = factory._sdlc
+    monkeypatch.setattr(factory, "_sdlc", lambda args, *a, **k: asked.append(args) or real(
+        args, *a, **k))  # fmt: skip
+    pre, _ = factory.landing._preflight(folder, tree)
+    assert factory.landing._dispose(tree, folder, pre) == ([], None)
+    assert (folder / factory.landing.ENTRIES).read_text(encoding="utf-8") == once
+    assert not [a for a in asked if a[0] == "next-entry"], asked
+
+
+@needs_uv
+def test_an_undone_nit_is_not_counted_against_the_cap(tmp_path, capsys) -> None:
+    """371 R6: with `NIT_CAP` agents' nits to file and one undone `→ nit:`, every one is filed;
+    the `nits` signal counts the agents' alone, and the undone nit is in the `undone` signal."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "noted", "noted's one")
+    folder = _folder(tree)
+    _undone_nit(folder)
+    cap = factory.NIT_CAP
+    _nit(folder, "code", *(f"README.md:{i}: wording {i} {{docs M med}}" for i in range(1, cap + 1)))
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    signals = batch["batch"][0]["signals"]
+    assert f"nits to file: {cap}" in signals and "undone notes to dispose of: 1" in signals, signals
+    pre, _ = factory.landing._preflight(folder, tree)
+    filed, refused = factory.landing._dispose(tree, folder, pre)
+    assert refused is None and len(filed) == cap + 1, filed
 
 
 @needs_uv

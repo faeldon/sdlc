@@ -2024,3 +2024,71 @@ def test_a_reraise_matches_only_its_own_raiser(tmp_path, capsys) -> None:
         factory.read_ledger(folder), "builder round 3", "default", "Other?", "Other?",
         [{"option": "a", "notes": "x"}, {"option": "b", "notes": "y"}], None,
     ) is None  # fmt: skip
+
+
+# ---------------------------------------------------------------- 371: nits offered to the spec
+
+NAMED_NIT = "2026-12-10-1"
+OFFERED_NIT = "2026-12-10-2"
+ELSEWHERE_NIT = "2026-12-10-3"
+
+
+def _nit_entry(ident: str, title: str, paths: str) -> str:
+    return (
+        f"## [{ident}] [nit] {title}\n\n{title}.\n\nTheme: docs\nPaths: {paths}\nCost: S\n"
+        "Value: low\nRaised by: 007-keep-drafts (correctness)\n"
+    )
+
+
+def _offering(tmp_path: Path) -> Path:
+    """A Tier 2 change at plan whose Problem names `README.md` and `NAMED_NIT`, with a register
+    of three nits: the one it names, one on `README.md`, and one elsewhere."""
+    root = _change(tmp_path, tier=2, stage="plan")
+    register = root / ".sdlc" / "work" / "inbox.md"
+    register.write_text(
+        "# Inbox\n\n> The register.\n\n"
+        + _nit_entry(NAMED_NIT, "The readme's first line is vague", "README.md") + "\n"
+        + _nit_entry(OFFERED_NIT, "The readme has no title", "README.md") + "\n"
+        + _nit_entry(ELSEWHERE_NIT, "The changelog is terse", "CHANGELOG.md"),
+        encoding="utf-8",
+    )  # fmt: skip
+    intent = root / ".sdlc" / "work" / NAME / "intent.md"
+    intent.write_text(
+        intent.read_text(encoding="utf-8").replace(
+            "Real prose, not a template.",
+            f"Real prose: `README.md` says too little, and {NAMED_NIT} says why.",
+        ),
+        encoding="utf-8",
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "register")
+    return root
+
+
+@needs_uv
+def test_the_spec_prompt_offers_the_nits_on_the_intents_paths(tmp_path, capsys, claude) -> None:
+    """371 R10: a first spec draft is told the open nits on the intent's paths, leaving out those
+    the intent names; a recheck is not."""
+    root = _offering(tmp_path)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
+    assert code == 0, out
+    prompt = claude()[-1]["argv"][1]
+    assert factory.prompt_part(
+        "spec", "nits", nits=f'{OFFERED_NIT} "The readme has no title" (S low, docs; README.md)'
+    ) in prompt, prompt  # fmt: skip
+    assert NAMED_NIT not in prompt.split("These open nits", 1)[1]
+    assert ELSEWHERE_NIT not in prompt
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None, None, True)
+    assert code == 0 and "These open nits" not in claude()[-1]["argv"][1], out
+
+
+@needs_uv
+def test_an_autopilot_spec_prompt_offers_no_nits(tmp_path, capsys, claude, monkeypatch) -> None:
+    """371 R10: under autopilot the spec-writer is offered no nit: autopilot takes none unasked."""
+    root = _offering(tmp_path)
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
+    assert code == 0, out
+    prompt = claude()[-1]["argv"][1]
+    assert "never break or relax one yourself" in prompt, "autopilot's own part is there"
+    assert "These open nits" not in prompt and OFFERED_NIT not in prompt

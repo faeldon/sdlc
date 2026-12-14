@@ -109,10 +109,16 @@ class Case:
         mp.setattr(factory.landing, "train_names", self._train_names)
         mp.setattr(factory, "deleted_sides", lambda root: [])
         mp.setattr(factory.landing, "land_verdict", lambda root, folder, cfg, n: self.verdict)
+        # 371: no register to offer nits from, unless a case gives some.
+        self.offered: list[dict] = []
+        mp.setattr(factory, "offered_nits", lambda *a: (self.offered, None), raising=False)
+        mp.setattr(factory, "autopilot_running", lambda root: False)
 
     def _git(self, root: Path, *args: str) -> str:
         if args[0] == "merge-base":
             return "f0f0f0f"
+        if args[0] == "worktree":
+            return ""  # 371: `main_checkout()` for the spec's offer, the root itself.
         if args[0] == "show":
             pre, _, path = args[1].partition(":")
             name = next(n for n, sha in SHAS.items() if sha == pre)
@@ -395,6 +401,17 @@ def _directed(c: Case, task: str, state: dict, role: str) -> str:
 BRIEF = ".sdlc/reports/autopilot/20261121T000000Z/briefs/"
 
 
+def _spec_nits(c: Case) -> str:
+    """371 R10: a first spec draft told the open nits on the intent's paths."""
+    c.offered = [
+        {"id": "2026-11-03-4", "title": "The list logs twice", "theme": "drafts", "cost": "S",
+         "value": "low", "paths": ["src/a.py"]},
+        {"id": "2026-11-03-5", "title": "Stale comment", "theme": "docs", "cost": "M",
+         "value": "med", "paths": ["src/", "docs/a.md"]},
+    ]  # fmt: skip
+    return c.task(_state(next="spec"), "spec", "spec-writer")
+
+
 def _autopilot(c: Case, task: str, state: dict, role: str) -> str:
     """`task`'s prompt as `agent` sends it under autopilot: its own, then the autopilot part."""
     return c.task(state, task, role) + "\n\n" + factory.autopilot_part(task, ".sdlc/SDLC.md")
@@ -404,6 +421,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "spec": lambda c: c.task(_state(next="spec"), "spec", "spec-writer"),
     "spec-upgraded": lambda c: c.task(_state(next="spec", upgraded=UPGRADE), "spec", "spec-writer"),
     "spec-revise": _spec_revise,
+    "spec-nits": _spec_nits,
     "spec-recheck": lambda c: c.task(_state(next="spec"), "spec", "spec-writer", recheck=True),
     "spec-seed": lambda c: factory.seed_spec_prompt(
         c.root, c.root / ".sdlc" / "reports" / "seeds" / "2026-12-04-34", None, False

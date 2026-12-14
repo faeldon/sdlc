@@ -17,6 +17,10 @@ It was upgraded from Tier 1 to Tier 2 before round ${round}, on the person's ans
 
 This change isn't opened yet: its folder is a private draft, and it gets its number and its worktree only when the person approves the intent and this spec together. Read the code in this checkout, the base branch the change will branch from. Keep the scaffold's frontmatter and its `# NNN` heading as they are; the number is filled in when the change is made.
 
+## nits
+
+These open nits sit on paths this change names: ${nits}. Take in only those of cost S, or of the change's own theme, whose path your design edits; each one taken becomes a requirement and goes on the Nits taken in: line; name in your questions each one you took and each you left.
+
 ## revise
 
 Revise your draft, as the person asks: ${words}

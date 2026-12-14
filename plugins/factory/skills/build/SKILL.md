@@ -333,7 +333,11 @@ through `/sdlc:intent <id>` and its `yes, for the factory`.
 `<folder>/entry.md` and the code it names, the process doc's tier table (`/sdlc:intent`'s Step 2:
 propose the tier, and say why in a sentence), and, with `outcomes`, the product doc, to propose
 `serves:` as its Step 1 does, `- **Moves O<n>:**` lines included. For a group, one Problem covers
-every entry, as `/sdlc:intent <id> <id>` drafts one. Take in no nit but the group's. `Write` it to
+every entry, as `/sdlc:intent <id> <id>` drafts one. Beyond the group's nits, take in only those
+`seed`'s `offered_nits` names, the open nits on the entries' paths: for a Tier 1, those of cost
+`S` or of the change's own theme whose path the change will edit, on the Approach's `Nits taken
+in:` line; for a Tier 2, none, since the spec-writer is offered them from the intent. `start`
+names each one taken beyond the group in its question. `Write` it to
 `<folder>/intent.md`, in the intent template's shape (`intent_template`): frontmatter with
 `id: NNN`, `slug:`, `tier:`, `stage: plan`, `depends_on:` (`seed`'s `depends_on`, as given,
 `[<n>, <m>]`, left empty for none: never work the numbers out yourself), `serves:` (only with a

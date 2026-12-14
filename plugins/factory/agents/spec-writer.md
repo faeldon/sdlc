@@ -47,8 +47,11 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
   suite: the process doc's *Acceptance*. A paid run, a deploy, a manual pass, or "review checks it" is never a
   requirement's check: it goes in **Verification**, as the person's. Read the process doc's
   *Checks only a person runs* for what that means in this repo.
-- **Nits taken in.** Take in only the nits the intent names (in its Problem, or on a `Nits taken
-  in:` line in its Approach) or the person asks for, never one unasked. Each one taken becomes a
+- **Nits taken in.** Take in the nits the intent names (in its Problem, or on a `Nits taken
+  in:` line in its Approach) or the person asks for, and of those the prompt offers (the open
+  nits on the paths the change names), the ones of cost `S` or of the change's own theme whose
+  path your design edits; never one unasked. Name in your questions each offered nit you took
+  and each you left. Each one taken becomes a
   requirement, and its id goes on the Requirements section's `Nits taken in: <id>, <id>` line; an
   id written anywhere else is never taken in, and the landing retires only the nits on that line.
 - **Resolve the open questions you can.** A question the code answers, answer from the code and

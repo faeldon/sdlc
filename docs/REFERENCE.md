@@ -677,7 +677,9 @@ the inbox, and every skill that writes an entry writes there, never a second fil
 tagged `[nit]`, each with `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by: NNN-slug (pass)`
 lines under the process doc's rubric, offered by `/sdlc:intent` and `/sdlc:spec` to a change on
 the same paths, retired by the ship whose diff fixes it, and counted by theme and age by
-`/sdlc:retro`.
+`/sdlc:retro`. A factory approver's undone note filed as a nit has a bare `Raised by: NNN-slug`,
+with no pass, since the approver runs none, and the factory offers open nits to its own drafts on
+the same paths too.
 `sdlc.py nits` lists them (`--change NNN` or `--touching <path>…` to narrow), and `check` reports
 an entry it can't read.
 

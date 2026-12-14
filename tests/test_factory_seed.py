@@ -1616,3 +1616,180 @@ def test_build_and_intent_write_the_after_wait() -> None:
         "an id the register has no entry for at all",
     ):  # fmt: skip
         assert words in intent, words
+
+
+# ---------------------------------------------------------------- 371: the nits offered on a path
+
+O_IDEA = "2026-12-10-1"
+N_FILE = "2026-12-10-2"
+N_UNDER = "2026-12-10-3"
+N_HOLDING = "2026-12-10-4"
+N_BUILDING = "2026-12-10-5"
+N_TAKEN = "2026-12-10-6"
+N_EXCLUDED = "2026-12-10-7"
+N_ELSEWHERE = "2026-12-10-8"
+
+
+def _offer_nit(ident: str, title: str, paths: str, cost: str = "S") -> str:
+    return (
+        f"## [{ident}] [nit] {title}\n\n{title}.\n\nTheme: drafts\nPaths: {paths}\nCost: {cost}\n"
+        "Value: low\nRaised by: 007-keep-drafts (correctness)\n"
+    )
+
+
+OFFER_REGISTER = "\n".join([
+    "# Inbox\n\n> The register.\n",
+    f"## [{O_IDEA}] [idea] Keep reopened drafts\n\nReopened drafts vanish in `src/drafts.py`.\n",
+    _offer_nit(N_FILE, "The drafts module logs twice", "src/drafts.py"),
+    _offer_nit(N_UNDER, "The guide's draft section is stale", "docs/guide.md", "M"),
+    _offer_nit(N_HOLDING, "The source folder has a stray file", "src/"),
+    _offer_nit(N_BUILDING, "A draft's id isn't checked", "src/drafts.py"),
+    _offer_nit(N_TAKEN, "A draft's title isn't trimmed", "src/drafts.py"),
+    _offer_nit(N_EXCLUDED, "A draft's date is local", "src/drafts.py"),
+    _offer_nit(N_ELSEWHERE, "The other module is untidy", "other.py"),
+])  # fmt: skip
+
+
+def _offer_host(tmp_path: Path, claimed: bool = False) -> Path:
+    """A host on `main` with tracked `src/drafts.py`, `src/list.py`, `docs/guide.md` and
+    `other.py`, and the register above; with `claimed`, an open change 009 building `N_BUILDING`
+    (its `idea:`) and taking in `N_TAKEN` (its Approach's `Nits taken in:` line)."""
+    root = tmp_path / "host"
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    for rel in ("src/drafts.py", "src/list.py", "docs/guide.md", "other.py"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("x = 1\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    (root / ".sdlc" / "work" / "inbox.md").write_text(OFFER_REGISTER, encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    if claimed:
+        _taken(root, N_BUILDING, f"\n## Approach\n\nKeep them.\n\nNits taken in: {N_TAKEN}.\n")
+    return root
+
+
+@needs_uv
+def test_offered_nits_are_the_open_unclaimed_ones_on_the_named_paths(tmp_path, monkeypatch) -> None:
+    """371 R9: a nit is offered when no open change claims it (by `building` or `taken_by`), it
+    isn't excluded, and its path is a named file, sits under a named directory, or is a directory
+    holding a named file; each with its fields, in the register's order. An unreadable register
+    offers none, with why, never a stop."""
+    root = _offer_host(tmp_path, claimed=True)
+    texts = ["Edits `src/drafts.py` and the guide under `docs/`."]
+    nits, why = factory.offered_nits(root, "main", texts, [N_EXCLUDED])
+    assert why is None
+    assert [n["id"] for n in nits] == [N_FILE, N_UNDER, N_HOLDING], nits
+    assert nits[0] == {"id": N_FILE, "title": "The drafts module logs twice", "theme": "drafts",
+                       "cost": "S", "value": "low", "paths": ["src/drafts.py"]}  # fmt: skip
+    assert factory.offered_nits(root, "main", ["Names nothing at all."], []) == ([], None)
+    monkeypatch.setattr(factory, "_sdlc", lambda args, cwd, **k: (1, None, "boom"))
+    nits, why = factory.offered_nits(root, "main", texts, [])
+    assert nits == [] and "sdlc.py nits couldn't be read" in why and "boom" in why
+
+
+def _offer_seeded(tmp_path: Path, capsys, tier: int, approach: str = "") -> tuple[Path, Path]:
+    """The group `O_IDEA`, `N_FILE` prepared on the offer host, its draft intent naming
+    `src/drafts.py` and taking in `N_FILE` (and `approach`'s ids) on the right line."""
+    root = _offer_host(tmp_path)
+    code, out = _run(capsys, factory.cmd_seed, root, [O_IDEA, N_FILE])
+    assert code == 0, out
+    folder = root / SEEDS / O_IDEA
+    draft = _draft(tier).replace(
+        "Reopened drafts vanish on reload.",
+        f"Reopened drafts vanish in `src/drafts.py`; {N_FILE} logs twice.",
+    )
+    if tier == 1:
+        draft = draft.replace("Keep them.", f"Keep them.\n\nNits taken in: {N_FILE}{approach}.")
+    (folder / "intent.md").write_text(draft, encoding="utf-8", newline="\n")
+    return root, folder
+
+
+@needs_uv
+def test_seed_offers_the_open_nits_on_the_entries_paths(tmp_path, capsys) -> None:
+    """371 R12: `seed`'s output names the open nits on the paths its entries name, the group's own
+    left out, and writes nothing but `entry.md`; none is `[]`."""
+    root = _offer_host(tmp_path)
+    code, out = _run(capsys, factory.cmd_seed, root, [O_IDEA, N_FILE])
+    assert code == 0, out
+    assert [n["id"] for n in out["offered_nits"]] == [
+        N_HOLDING, N_BUILDING, N_TAKEN, N_EXCLUDED
+    ], out["offered_nits"]  # fmt: skip
+    assert sorted(p.name for p in (root / SEEDS / O_IDEA).iterdir()) == ["entry.md"]
+    code, out = _run(capsys, factory.cmd_seed, root, N_ELSEWHERE)
+    assert code == 0 and out["offered_nits"] == [], out
+
+
+@needs_uv
+def test_seed_spec_prompt_offers_the_nits_on_the_drafts_paths(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """371 R11: the seed's first spec draft is told the open nits on the draft intent's paths,
+    the group's own left out; a revision is not."""
+    root, folder = _offer_seeded(tmp_path, capsys, 2)
+    session = Session()
+    monkeypatch.setattr(factory, "_claude", session)
+    code, out = _run(capsys, factory.cmd_seed_spec, root, O_IDEA, None, False)
+    assert code == 0, out
+    prompt = session.calls[-1]["argv"][2]
+    assert "These open nits sit on paths this change names: " in prompt, prompt
+    assert f'{N_HOLDING} "The source folder has a stray file" (S low, drafts; src/)' in prompt
+    assert N_FILE not in prompt.split("These open nits", 1)[1], "the group's own nit"
+    code, out = _run(capsys, factory.cmd_seed_spec, root, O_IDEA, None, True)
+    assert "These open nits" not in session.calls[-1]["argv"][2]
+
+
+@needs_uv
+@pytest.mark.parametrize("tier", [1, 2])
+def test_seed_question_names_the_nits_taken_in_beyond_the_group(tmp_path, capsys, tier) -> None:
+    """371 R13: the seed's question names each nit its drafts take in that isn't the group's, and
+    a Tier 1's preview shows the Approach's `Nits taken in:` line."""
+    root, folder = _offer_seeded(tmp_path, capsys, tier, f", {N_HOLDING}, {N_UNDER}")
+    if tier == 2:
+        (folder / "runs").mkdir()
+        taken = f"## Requirements\n\nNits taken in: {N_FILE}, {N_HOLDING}.\n\n"
+        (folder / "runs" / "spec-draft.md").write_text(
+            DRAFTED_SPEC.replace("## Requirements\n\n", taken), encoding="utf-8"
+        )
+    code, out = _run(capsys, factory.cmd_seed_start, root, O_IDEA, "build")
+    assert code == 0, out
+    extra = f"nits {N_HOLDING} and {N_UNDER}" if tier == 1 else f"nit {N_HOLDING}"
+    assert f", taking in {extra} from the register" in out["question"], out["question"]
+    taken = (
+        f"Nits taken in: {N_FILE}, {N_HOLDING}, {N_UNDER}." if tier == 1
+        else f"Nits taken in: {N_FILE}, {N_HOLDING}."
+    )  # fmt: skip
+    assert taken in out["preview"], out["preview"]
+
+
+@needs_uv
+def test_seed_start_refuses_taking_in_a_claimed_nit(tmp_path, capsys) -> None:
+    """371 R14: `start` refuses, writing nothing, drafts that take in a nit an open change claims,
+    naming it."""
+    root, folder = _offer_seeded(tmp_path, capsys, 1, f", {N_TAKEN}")
+    _taken(root, N_BUILDING, f"\n## Approach\n\nKeep them.\n\nNits taken in: {N_TAKEN}.\n")
+    code, out = _run(capsys, factory.cmd_seed_start, root, O_IDEA, "build")
+    assert code == 1 and not (folder / "shown").exists(), out
+    assert any(N_TAKEN in r for r in out["refusals"]), out["refusals"]
+
+
+@pytest.mark.portable
+def test_nits_beyond_reads_a_tier_2_intents_approach_too(tmp_path) -> None:
+    """371 R13, R14: a Tier 2's ids taken in on the intent's Approach line, which the landing
+    retires too (`NIT_SECTIONS`), are named and checked as the spec draft's are."""
+    folder = tmp_path / "seed"
+    (folder / "runs").mkdir(parents=True)
+    (folder / "entry.md").write_text(
+        f"## [{O_IDEA}] [idea] Keep drafts\n\nKeep them.\n", encoding="utf-8"
+    )
+    (folder / "intent.md").write_text(
+        _draft(2) + f"\n## Approach\n\nNits taken in: {N_UNDER}.\n", encoding="utf-8"
+    )
+    (folder / "runs" / "spec-draft.md").write_text(
+        DRAFTED_SPEC.replace(
+            "## Requirements\n\n", f"## Requirements\n\nNits taken in: {N_FILE}.\n\n"
+        ),
+        encoding="utf-8",
+    )
+    assert factory.nits_beyond(folder, 2) == [N_FILE, N_UNDER]
+    assert factory.nits_beyond(folder, 1) == [N_UNDER]

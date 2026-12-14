@@ -230,7 +230,10 @@ reviewing, and deciding whether to escalate.
   which your yes approves as shown, as ship's `wrong` does; each undone note carried to the
   register as a seed or dropped, as its approver proposed, and a `pre-existing:` one it proposed
   as a bug filed as a `[bug]` with its severity and paths (`filed as a bug, <severity>: <title>
-  (<paths>)`); each nit its agents weighed to file, as a `[nit]` entry with its theme, paths,
+  (<paths>)`), and one it proposed as a nit, a small, local fix on named paths, filed as a `[nit]`
+  that the next change on those paths is offered (`filed as a nit, [nit] <title> (<theme>, <cost>,
+  <value>; <paths>)`), never counted against the agents' cap; each nit its agents weighed to
+  file, as a `[nit]` entry with its theme, paths,
   cost and value (`[nit] <title> (<theme>, <cost>, <value>; <paths>)`); each assumed decision
   confirmed; and the `How to recover:` its commit carries for an irreversible path. A change
   touching an irreversible path its approver proposed no way back for, or with a bug proposed on a

@@ -94,7 +94,9 @@ which the person runs or confirms before answering (a step they couldn't do is `
 the skills' cases in scope and their cap (`at most $<cap_usd>`, a paid run, or `cap unknown`
 when a host's scope is `unread` and its `cap_usd` null); each undone item and its
 disposition (`→ seed: <title>`, `→ dropped: <reason>`, or a bug's `shown` line, `filed as a bug,
-<severity>: <title> (<paths>)`); each assumed decision by id, with what the build assumed; each
+<severity>: <title> (<paths>)`, or an approver's nit's, `filed as a nit, [nit] <title> (<theme>,
+<cost>, <value>; <paths>)`, or a nit carried as a seed, `seed: <title> (proposed as a nit, but
+<why>)`); each assumed decision by id, with what the build assumed; each
 nit to file, its `shown` line, `[nit] <title> (<theme>, <cost>, <value>; <paths>)`; the
 `How to recover:` lines; and, for a change with `kept` (its last landing review kept changes, which
 ejected it), each of its `lines` and its `offer`, the words `yes, with a change` sends to its
@@ -234,6 +236,8 @@ commands, and only one loop runs at a time (the run lock). The steps:
   a change whose checks haven't passed on it as it stands or whose cases haven't run. On `--by
   person` it writes each disposition (a carried item's seed held in the change's `entries.md`,
   ticked `→ seed: <id>`; a bug held there with its `Severity:` and `Paths:`, ticked `→ bug: <id>`;
+  an approver's nit held there as a `[nit]` with its `Theme:`, `Paths:`, `Cost:`, `Value:` and
+  `Raised by: <change>`, ticked `→ nit: <id>`, in its `filed_nits`;
   a dropped one ticked `→ dropped: <reason>`), files each nit to file as a `[nit]` entry with its
   `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by:` lines (its `filed_nits`, ids from the
   same `next-entry` call; one already filed for the change is never filed twice), and ticks each
