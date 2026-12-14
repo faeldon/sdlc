@@ -316,8 +316,10 @@ Those weights are a ceiling and a fallback. A step whose kind has history is adm
 `sdlc-factory-machine-history.jsonl` in the git common dir, and a step with 5 runs of its step and
 level there takes only the slots the 90th percentile of its last 20 needs (never more than its
 fixed weight), and starts once those cores fit under the usable cores beside the other live
-steps, reading the load average (and on Linux CPU pressure) with no subprocess. With no history,
-no reading or a reading that fails, it falls back to its fixed weight. `[machine] slots` stays
+steps, reading the load average (and on Linux CPU pressure) with no subprocess. A gate admitted
+by fit takes no turn, so two gates whose cores fit together run at once; a gate on its fixed
+weight still holds one of the first `gate_jobs` slots, its turn. With no history, no reading or a
+reading that fails, it falls back to its fixed weight. `[machine] slots` stays
 the bound, and no key is added. A step admitted by fit is still told its fixed weight's share in
 `SDLC_CPUS`, below: its share never shrinks with what it measured.
 

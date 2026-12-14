@@ -127,6 +127,12 @@ def test_urgent_after_is_inside_the_slot_wait() -> None:
         '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
         '"cause": "slots"}',
         '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, "cause": 3}',
+        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+        '"turn": false}',
+        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+        '"turn": true}',
+        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+        '"turn": "no"}',
         "[1, 2]",
         "not json",
         "",
@@ -143,6 +149,19 @@ def test_the_queue_copies_are_the_factorys(text: str) -> None:
     urgent = '{"changes": {"008-x": "2026-12-07T10:00:00Z", "9": "x"}}'
     assert records.read_urgent(urgent) == factory.read_urgent(urgent) == {"008-x", "9"}
     assert records.queue_order(TABLE, URGENT, NOW) == factory.queue_order(TABLE, URGENT, NOW)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, records], ids=["factory", "records"])
+@pytest.mark.parametrize(("extra", "turn"), [
+    (', "turn": false', False), (', "turn": true', True), (', "turn": "no"', True),
+    (', "turn": 0', True), ("", True),
+])  # fmt: skip
+def test_a_ticket_needs_a_turn_unless_it_says_false(mod, extra, turn) -> None:
+    """370 R1: a ticket needs a gate's turn unless it holds the JSON boolean `false`: a missing
+    field, an older writer's or the hand gate's, and any other value need one."""
+    text = f'{{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1{extra}}}'
+    assert mod.read_ticket(text)["turn"] is turn
 
 
 # ---------------------------------------------------------------- the factory's wait (R1, R4–R13)

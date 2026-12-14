@@ -1018,7 +1018,7 @@ def _gate_jobs_warning(root: Path, value: object) -> str:
     else:
         then = (
             f"{entry['now']} sets the machine's budget, and a gate's weight in it is the "
-            "plugin's; gate_jobs still bounds the gates at once"
+            "plugin's; gate_jobs still bounds the gates admitted by fixed weight at once"
         )
     return f"gate_jobs is deprecated ({where}): {then}, until {entry['until']} stops reading it"
 
@@ -4886,7 +4886,9 @@ def read_ticket(text: str) -> dict | None:
     `since` a number of seconds, `kind` one of `TICKET_KINDS` and `weight` a whole number of 1 or
     more; a ticket without the last two, an older writer's, is `kind: gate` with `weight: 1`.
     `cause`, why it waits (359 R1), is one of `TICKET_CAUSES` as written, else None: a cause
-    never takes a ticket out of the queue."""
+    never takes a ticket out of the queue. `turn`, whether it needs a gate's turn (370 R1), is
+    False only for the JSON boolean `false`, so an older writer's ticket and the hand gate's need
+    one."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -4908,7 +4910,11 @@ def read_ticket(text: str) -> dict | None:
         return None
     fields = ("change", "level", "dependents", "pid", "since", "kind", "weight")
     cause = data.get("cause")
-    return {**{k: data[k] for k in fields}, "cause": cause if cause in TICKET_CAUSES else None}
+    return {
+        **{k: data[k] for k in fields},
+        "cause": cause if cause in TICKET_CAUSES else None,
+        "turn": data.get("turn") is not False,
+    }
 
 
 def read_urgent(text: str) -> set[str]:
@@ -4944,8 +4950,9 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
 
 
 def gate_turns(slots: int, gate_jobs: int) -> range:
-    """The gates' turns (355 R2): the first `gate_jobs` slots, one of which every gate holds, so
-    one gate more than `gate_jobs` never starts. Pure; `factory_records.py` keeps a copy, pinned."""
+    """The gates' turns (355 R2): the first `gate_jobs` slots, one of which every gate on its fixed
+    weight holds, so one such gate more than `gate_jobs` never starts. A gate admitted by fit takes
+    no turn (370): its cores already bound it. Pure; `factory_records.py` keeps a copy, pinned."""
     return range(0, min(slots, max(1, gate_jobs)))
 
 
@@ -4959,16 +4966,19 @@ def slot_range(kind: str, slots: int, gate_jobs: int) -> range:
     return range(0, slots)
 
 
-def slot_pick(kind: str, weight: int, left: set[int], slots: int, gate_jobs: int) -> list[int]:
+def slot_pick(
+    kind: str, weight: int, left: set[int], slots: int, gate_jobs: int, *, turn: bool = True
+) -> list[int]:
     """The slots of `left` a ticket of `kind` would take, at most `weight`, best first: an agent
     the highest of its range; a gate the lowest free turn, none without one, and then the lowest
     slots that are no turn before another gate's turn; an accept the same order, with no turn of
-    its own. Pure; `factory_records.py` keeps a copy, pinned."""
+    its own, and so a gate with `turn` False, admitted by fit, which takes no turn (370 R2). Pure;
+    `factory_records.py` keeps a copy, pinned."""
     if kind == "agent":
         return [k for k in reversed(slot_range(kind, slots, gate_jobs)) if k in left][:weight]
     turns = gate_turns(slots, gate_jobs)
     first = []
-    if kind == "gate":
+    if kind == "gate" and turn:
         first = [k for k in turns if k in left][:1]
         if not first:
             return []
@@ -4981,21 +4991,27 @@ def take_plan(
     queue: list[dict], mine: str, free: set[int], slots: int, gate_jobs: int, strict: bool = False
 ) -> list[int] | None:
     """The slots ticket `mine` takes now, or None while it waits (355 R5): `queue` in
-    `queue_order()`'s order, each ticket with its `kind` and `weight`; `free`, the slots free now.
+    `queue_order()`'s order, each ticket with its `kind`, `weight` and `turn` (True when absent,
+    370 R2); `free`, the slots free now.
     Each ticket ahead claims, of the free slots, those `slot_pick()` gives it, up to its weight,
     so a light step behind never starves a heavy one; one that may take none of them (an agent
     with its room full, a gate with no turn free) claims nothing, so no step waits behind one
     that couldn't start. With `strict`, a check inside an agent's session, a ticket ahead claims
     only when its whole weight fits now: the agent waiting on the check holds slots a gate ahead
-    may wait for. Pure; `factory_records.py` keeps a copy, pinned."""
+    may wait for. A fit gate ahead waiting for cores (`turn` False, `cause` `cpu`) also keeps a
+    free turn from those behind it, as it did when it took one (370 D1). Pure;
+    `factory_records.py` keeps a copy, pinned."""
     left = set(free)
     for ticket in queue:
-        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, gate_jobs)
+        turn = ticket.get("turn", True)
+        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, gate_jobs, turn=turn)
         if ticket["token"] == mine:
             return avail if len(avail) >= ticket["weight"] else None
         if strict and len(avail) < ticket["weight"]:
             continue
         left -= set(avail)
+        if ticket["kind"] == "gate" and not turn and ticket.get("cause") == "cpu":
+            left -= set(slot_pick("gate", 1, left, slots, gate_jobs))
     return None
 
 
@@ -5035,17 +5051,19 @@ def _write_atomic(path: Path, text: str) -> None:
 
 
 def _take_ticket(
-    where: Path, change: str, level: str, dependents: int, kind: str = "gate", weight: int = 1
-) -> tuple[str, int]:
+    where: Path, change: str, level: str, dependents: int, kind: str = "gate", weight: int = 1,
+    turn: bool = True,
+) -> tuple[str, int]:  # fmt: skip
     """Put a ticket in line: its lock taken first, then its content written, so a ticket is never
-    readable without a live holder. Returns its token and the lock's descriptor."""
+    readable without a live holder. `turn` False for a gate that needs no turn (370 R1). Returns
+    its token and the lock's descriptor."""
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
     fd = os.open(where / TICKET_LOCK.format(token), os.O_RDWR | os.O_CREAT, 0o644)
     try:
         _try_lock(fd)
         ticket = {"change": change, "level": level, "dependents": dependents,
                   "pid": os.getpid(), "since": time.time(), "kind": kind,
-                  "weight": weight}  # fmt: skip
+                  "weight": weight, "turn": turn}  # fmt: skip
         _write_atomic(where / TICKET_NAME.format(token), json.dumps(ticket))
     except BaseException:
         os.close(fd)
@@ -5548,7 +5566,9 @@ def machine_slots(
     agent's session (`held`).
     With no measure or no reading as it enters it admits by the fixed weight exactly as before,
     and a reading that fails mid-wait falls back to it for good (R5, R8). Its hold and its use
-    row say `admitted`; its share stays the fixed weight's (R10)."""
+    row say `admitted`; its share stays the fixed weight's (R10). A gate the cores check governs
+    (admitted by fit, `held` 0) takes no turn, its ticket saying `turn: false`, until a fallback
+    to the fixed weight, which takes one again (370 R1, R5)."""
     where = _slot_dir(root)
     limit = SLOT_WAIT if wait is None else wait
     slots, jobs = machine["slots"], machine["gate_jobs"]
@@ -5580,6 +5600,8 @@ def machine_slots(
         return
     kind = "agent" if kind == "ui-agent" else kind
     what = _slots_text(kind, need)
+    # A gate whose start the cores check governs takes no turn (370 R1, R2): its cores bound it.
+    turn = not (kind == "gate" and cores is not None and held == 0)
     start, fds, taken, token, ticket_fd = time.monotonic(), [], None, None, None
     hold_token, hold_fd, since = None, None, _utc_now()
     # The seconds waited under each cause, each poll's time charged to the cause it decided.
@@ -5607,7 +5629,7 @@ def machine_slots(
         for k in range(slots):
             fds.append(os.open(where / SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
         dependents = gate_dependents(root, change)
-        token, ticket_fd = _take_ticket(where, change, level, dependents, kind, need)
+        token, ticket_fd = _take_ticket(where, change, level, dependents, kind, need, turn)
         said = short_said = cpu_said = False
         told = None
         while taken is None:
@@ -5620,7 +5642,7 @@ def machine_slots(
             # A step behind the head reads memory too while it could take a free slot (317, 355
             # R10): under pressure the head lets its slots go, and the true reason to wait is
             # memory. A gate with no turn free could take none, so it waits on the slot.
-            mine = slot_pick(kind, need, set(free), slots, jobs)
+            mine = slot_pick(kind, need, set(free), slots, jobs, turn=turn)
             if (taken is not None or mine) and _read_memory(where):
                 for k in taken or []:
                     _unlock(fds[k])
@@ -5646,10 +5668,10 @@ def machine_slots(
                     # No reading now: the fixed weight for the rest of the wait (R8).
                     for k in taken or []:
                         _unlock(fds[k])
-                    taken, cores, need = None, None, fixed_need
+                    taken, cores, need, turn = None, None, fixed_need, True
                     used.update(weight=need, admitted="weight")
                     what = _slots_text(kind, need)
-                    _note_ticket(where, token, weight=need)
+                    _note_ticket(where, token, weight=need, turn=True)
                     continue
                 busy = _cpu_busy(where, reading, slots)
                 # A step waiting for cores ahead in line is owed them first: its declared cores

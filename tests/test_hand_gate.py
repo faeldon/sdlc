@@ -1321,6 +1321,7 @@ def test_the_hand_gate_waits_its_turn(repo, tmp_path) -> None:
         (path,) = _common(repo).glob(sdlc.factory_records.TICKET_GLOB)
         ticket = sdlc.factory_records.read_ticket(path.read_text(encoding="utf-8"))
         assert (ticket["change"], ticket["level"], ticket["dependents"]) == (NAME, "normal", 1)
+        assert ticket["turn"] is True, "370 R9: the hand gate's ticket needs a turn"
         # Past its `SLOT_GRACE`, so it has said its place before the landing comes.
         time.sleep(1.0)
         waiters.append(subprocess.Popen(

@@ -303,15 +303,15 @@ spec.
 - **One machine budget.** Every heavy step the factory starts, from every worktree, takes a weight
   from one pool of machine slots, the base branch's `[machine] slots` (unset, the usable cores),
   before it starts: a gate (a build round's, a landing's, with or without `--build`) and a `check`
-  three quarters of the pool, divided by `gate_jobs` when the base branch still sets it (one gate at
-  a time by default); a `precheck` or `accept` the same; an agent session one slot, held for its
-  whole session (a UI reviewer two, its screenshots included). As a trial, which the person turns
+  three quarters of the pool, divided by `gate_jobs` when the base branch still sets it (one gate on
+  its fixed weight at a time by default); a `precheck` or `accept` the same; an agent session one
+  slot, held for its whole session (a UI reviewer two, its screenshots included). As a trial, which the person turns
   on by starting the factory with `SDLC_FACTORY_COMMAND_SLOTS=1` until a real run confirms it, an
   agent's slot is taken by each Bash call its session runs, not by the session (*Per-command
-  slots*, below). The weights are the plugin's; no key sets one. A gate holds one of the pool's
-  first `gate_jobs` slots, its turn, and takes the rest of its weight from any slot, so one gate
-  more than `gate_jobs` waits, and an agent left anywhere in the pool never holds a gate back from
-  the rest of it. Agents together never hold more than the pool less a gate's weight plus one, so a
+  slots*, below). The weights are the plugin's; no key sets one. A gate on its fixed weight holds
+  one of the pool's first `gate_jobs` slots, its turn, and takes the rest of its weight from any
+  slot, so one such gate more than `gate_jobs` waits, and an agent left anywhere in the pool never
+  holds a gate back from the rest of it. Agents together never hold more than the pool less a gate's weight plus one, so a
   `check` an agent runs, which counts the slot its session (or, per command, the command that runs
   it) holds, always finds room. A full pool never fails a step: it waits its turn, printing
   `NNN-slug: waiting for 7 gate slots (9 of 10 in use)` (an agent names its own room first:
@@ -344,7 +344,11 @@ spec.
   does. A step alone in the pool never waits on cores unless a step ahead of it in line is waiting
   for them, nor does a check inside an agent's session (its session holds slots for it), and the
   cores a step ahead in line waits for count as in use for every step behind it, so a light step
-  never overtakes a heavy one on CPU. With no history, too little, no reading
+  never overtakes a heavy one on CPU. A gate admitted by fit takes no turn: its cores already
+  bound it, so two gates whose cores fit together run at once under the default `gate_jobs`; it
+  takes the slots past the turns first, as an accept does, and a check inside an agent's session
+  keeps its turn. While it waits for cores it keeps a free turn from the steps behind it, so a gate
+  on its fixed weight never starts ahead of it. With no history, too little, no reading
   (Windows has none) or a reading that fails, even mid-wait, it falls back to its fixed weight
   exactly as before. Either way it is told its fixed weight's share in `SDLC_CPUS`, so a check
   given fewer slots never measures itself lighter and lighter. `[machine] slots` stays the bound,
@@ -849,8 +853,8 @@ rounds = 2                                 # each when the full depth has it; se
 mode = "auto"                              # the permission mode agent sessions run in, read from
                                            # the base branch; one of acceptEdits, auto,
                                            # bypassPermissions, manual, dontAsk, plan
-# gate_jobs = 1                            # deprecated: the most gates at once inside the pool,
-                                           # still read until 1.16.0, a top-level key, kept above
+# gate_jobs = 1                            # deprecated: the most gates on their fixed weight at
+                                           # once inside the pool, still read until 1.16.0, a top-level key, kept above
                                            # [machine]; its warning names the line, and
                                            # /sdlc:setup proposes removing it
 [machine]                                  # the machine's budget, read from the base branch

@@ -207,7 +207,7 @@ def test_a_ticket_without_a_weight_reads_as_one_gate_slot(mod) -> None:
     """R13: an older writer's ticket is one gate slot; a new one reads its kind and weight."""
     assert mod.read_ticket(OLD_TICKET) == {
         "change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12,
-        "kind": "gate", "weight": 1, "cause": None,
+        "kind": "gate", "weight": 1, "cause": None, "turn": True,
     }  # fmt: skip
     new = OLD_TICKET[:-1] + ', "kind": "agent", "weight": 2}'
     assert (mod.read_ticket(new)["kind"], mod.read_ticket(new)["weight"]) == ("agent", 2)
@@ -341,8 +341,60 @@ def test_the_weight_copies_are_the_factorys(slots, jobs) -> None:
         assert RECORDS.slot_range(kind, slots, jobs) == factory.slot_range(kind, slots, jobs)
         for left in (set(range(slots)), set(range(1, slots)), set(range(0, slots, 2))):
             for weight in (1, slots):
-                got = RECORDS.slot_pick(kind, weight, left, slots, jobs)
-                assert got == factory.slot_pick(kind, weight, left, slots, jobs), (kind, left)
+                for turn in (True, False):
+                    got = RECORDS.slot_pick(kind, weight, left, slots, jobs, turn=turn)
+                    want = factory.slot_pick(kind, weight, left, slots, jobs, turn=turn)
+                    assert got == want, (kind, left, turn)
+
+
+# ---------------------------------------------------------------- 370: a fit gate takes no turn
+
+
+def _tt(token: str, kind: str, weight: int, turn: bool) -> dict:
+    return {**_t(token, kind, weight), "turn": turn}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+@pytest.mark.parametrize(("slots", "jobs"), [(10, 1), (10, 2), (16, 3)])
+def test_a_gate_with_no_turn_takes_slots_past_the_turns(mod, slots, jobs) -> None:
+    """370 R2: with every turn held and room past them, a gate with no turn gets its whole plan,
+    none of it a turn, while a gate needing one gets nothing; with no room past the turns it takes
+    a free turn last, as an accept does."""
+    turns = set(mod.gate_turns(slots, jobs))
+    free = set(range(slots)) - turns
+    need = 3
+    plan = mod.take_plan([_tt("f", "gate", need, False)], "f", free, slots, jobs)
+    assert plan is not None and len(plan) == need and not set(plan) & turns, plan
+    assert mod.take_plan([_tt("g", "gate", need, True)], "g", free, slots, jobs) is None
+    assert mod.take_plan([_t("g", "gate", need)], "g", free, slots, jobs) is None, "no turn field"
+    for kind in ("gate", "accept"):
+        got = mod.slot_pick(kind, slots, set(range(slots)), slots, jobs, turn=False)
+        assert got == mod.slot_pick("accept", slots, set(range(slots)), slots, jobs), kind
+    # Only the turns free: it takes one of them rather than never start.
+    assert mod.slot_pick("gate", 1, turns, slots, jobs, turn=False) == [min(turns)]
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+def test_a_fit_gate_never_takes_what_a_ticket_ahead_claims(mod) -> None:
+    """370 R7: a fit gate behind a ticket that can take what it needs (a fixed gate with its turn
+    free, an accept, an agent) gets none of it; once a turn a fit gate held frees, a fixed gate
+    ahead claims it before a fit gate behind."""
+    fit = _tt("f", "gate", 2, False)
+    # A fixed gate of 7 with its turn free claims 0 to 3 though it can't start; the fit gate
+    # behind gets nothing, and with the gate gone it takes 1 and 2, never the turn.
+    for ahead in (_tt("g", "gate", 7, True), _t("c", "accept", 7)):
+        assert mod.take_plan([ahead, fit], "f", {0, 1, 2, 3}, 10, 1) is None, ahead
+    assert mod.take_plan([fit], "f", {0, 1, 2, 3}, 10, 1) == [1, 2]
+    # An agent ahead claims the top of its room; the fit gate takes from below it.
+    assert mod.take_plan([_t("a", "agent", 1), fit], "f", {8, 9}, 10, 1) is None
+    assert mod.take_plan([_t("a", "agent", 1), fit], "f", {7, 8, 9}, 10, 1) == [7, 8]
+    # The turn a fit gate held frees beside two slots past it: the fixed gate ahead claims all
+    # three, and a fit gate behind it gets none.
+    queue = [_tt("g", "gate", 3, True), fit]
+    assert mod.take_plan(queue, "g", {0, 8, 9}, 10, 1) == [0, 8, 9]
+    assert mod.take_plan(queue, "f", {0, 8, 9}, 10, 1) is None
 
 
 # ---------------------------------------------------------------- the pool, held (R2, R6, R10)
@@ -2470,7 +2522,8 @@ def test_a_step_starts_when_its_cores_fit(tmp_path, monkeypatch) -> None:
         factory.machine_slots(root, machine, "008-x", "gate") as (slot, waited),
     ):
         hold = _mine(root, "008-x")
-    assert waited == 0.0 and slot == 0
+    # 370 R2: a gate admitted by fit takes the slots past the turn first.
+    assert waited == 0.0 and slot == 1
     assert (hold["weight"], hold["admitted"], hold["cores"]) == (2, "fit", 2.0), hold
     assert len(hold["slots"]) == 2
 
@@ -2491,7 +2544,7 @@ def test_a_step_waits_while_its_cores_dont_fit(tmp_path, monkeypatch, capsys) ->
         factory.machine_slots(root, machine, "008-x", "gate") as (slot, waited),
     ):
         hold = _mine(root, "008-x")
-    assert waited > 0 and slot == 0 and hold["admitted"] == "fit", hold
+    assert waited > 0 and slot == 1 and hold["admitted"] == "fit", hold
     assert len(read) == 5 and noted == ["cpu"], (read, noted)
     err = capsys.readouterr().err
     assert err.count("008-x: waiting for cores (9.5 of 10 in use, this step needs 2.0)") == 1, err
@@ -2821,3 +2874,221 @@ def test_a_step_waiting_for_cores_puts_them_in_its_ticket(tmp_path, monkeypatch)
     ):
         raise AssertionError("it ran")
     assert [(t["cause"], t["cores"]) for t in seen] == [("cpu", 2.0)], seen
+
+
+# ---------------------------------------------------------------- 370: a fit gate in the pool
+
+
+def test_two_gates_admitted_by_fit_run_at_once(tmp_path, monkeypatch, capsys) -> None:
+    """370 R3: under `gate_jobs = 1`, two gates admitted by fit whose cores fit together both
+    start at once, neither waiting nor holding the turn, each held `fit`."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 0.0)
+    with (
+        factory.machine_slots(root, machine, "001-a", "gate") as (_, first),
+        factory.machine_slots(root, machine, "002-b", "gate") as (_, second),
+    ):
+        holds = _holds(root)
+    assert first == second == 0.0
+    assert [h["admitted"] for h in holds] == ["fit", "fit"], holds
+    assert not any(0 in h["slots"] for h in holds), holds
+    assert "waiting for" not in capsys.readouterr().err
+
+
+def test_a_gate_on_its_fixed_weight_still_waits_for_a_turn(tmp_path, monkeypatch, capsys) -> None:
+    """370 R4: in a pool of 10 under `gate_jobs = 3` (turns 0 to 2, a fixed gate 2 slots), a
+    fixed gate, a fit gate and two more fixed gates all start, the fit gate on no turn; a fourth
+    gate on its fixed weight (no history at its level) waits for a turn though three slots are
+    free."""
+    root, _ = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    machine = factory.machine_of(10, 3)
+    _seed(root, "gate", "normal", 0.5)
+    _readings(monkeypatch, 0.0)
+    with ExitStack() as stack:
+        for change, level in (("001-a", "land"), ("002-f", "normal"), ("003-b", "land"),
+                              ("004-c", "land")):  # fmt: skip
+            _, waited = stack.enter_context(
+                factory.machine_slots(root, machine, change, "gate", level)
+            )
+            assert waited == 0.0, change
+        assert _mine(root, "002-f")["slots"] == [4] and _mine(root, "002-f")["admitted"] == "fit"
+        assert len(_holds(root)) == 4
+        with (
+            pytest.raises(factory.SlotWaitExpired),
+            factory.machine_slots(root, machine, "009-d", "gate", "land"),
+        ):
+            raise AssertionError("a fourth gate on its fixed weight ran with no turn free")
+    assert "009-d: waiting for 2 gate slots (7 of 10 in use)" in capsys.readouterr().err
+
+
+def test_a_fit_gate_that_falls_back_needs_a_turn_again(tmp_path, monkeypatch, capsys) -> None:
+    """370 R5: a fit gate whose reading fails while it waits rewrites its ticket's `turn` to
+    true with its fixed weight, and from then on waits on the turn, held elsewhere."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 1.0, None)
+    turns, real = [], factory.gate_queue_at
+
+    def queue(where, mine=None):
+        got = real(where, mine)
+        turns.extend(t["turn"] for t in got if t["change"] == "008-x")
+        return got
+
+    monkeypatch.setattr(factory, "gate_queue_at", queue)
+    with ExitStack() as stack:
+        fd = os.open(_common(root) / factory.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT)
+        stack.callback(os.close, fd)
+        assert factory._try_lock(fd)
+        with (
+            pytest.raises(factory.SlotWaitExpired),
+            factory.machine_slots(root, machine, "008-x", "gate"),
+        ):
+            raise AssertionError("it ran without a turn on its fixed weight")
+    assert turns[0] is False and turns[-1] is True, turns
+    assert "008-x: waiting for 7 gate slots" in capsys.readouterr().err
+
+
+def test_a_check_inside_an_agent_keeps_its_turn(tmp_path, monkeypatch) -> None:
+    """370 R6: a check inside an agent's session admitted by fit writes `turn: true` and picks
+    with a turn: its first slot is the turn."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "check", "normal", 3.0)
+    _readings(monkeypatch, 0.0)
+    took, real = [], factory._take_ticket
+
+    def take(where, *args, **kwargs):
+        token, fd = real(where, *args, **kwargs)
+        took.append(json.loads((where / factory.TICKET_NAME.format(token)).read_text())["turn"])
+        return token, fd
+
+    monkeypatch.setattr(factory, "_take_ticket", take)
+    with factory.machine_slots(root, machine, "008-x", "gate", held=1, step="check") as (
+        slot,
+        waited,
+    ):
+        [hold] = [h for h in _holds(root) if h["step"] == "check"]
+    assert took == [True] and (slot, waited) == (0, 0.0), (took, slot)
+    assert hold["admitted"] == "fit", hold
+
+
+def test_a_fit_gate_with_no_room_gives_up_at_the_slot_wait(tmp_path, monkeypatch) -> None:
+    """370 R8: with the pool full, a fit gate waits on the same `SLOT_WAIT` clock and past it
+    raises `SlotWaitExpired`, holding nothing."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 0.0)
+    with ExitStack() as stack:
+        _hold_all(stack, root, 10)
+        with (
+            pytest.raises(factory.SlotWaitExpired) as e,
+            factory.machine_slots(root, machine, "008-x", "gate"),
+        ):
+            raise AssertionError("a fit gate ran on a full pool")
+    assert not isinstance(e.value, factory.MemoryWaitExpired)
+    assert _holds(root) == []
+
+
+def test_two_fit_gates_show_as_fit_on_the_machine_line(tmp_path, monkeypatch) -> None:
+    """370 R10: with two fit gates held, `machine_use()` counts both under `fit`."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 0.0)
+    with (
+        factory.machine_slots(root, machine, "001-a", "gate"),
+        factory.machine_slots(root, machine, "002-b", "gate"),
+    ):
+        used = SDLC.machine_use(root, "main")
+    assert used["by_admission"] == {"fit": 4, "weight": 0}, used
+
+
+@pytest.mark.parametrize("kind", ["accept", "agent"])
+def test_only_a_gate_admitted_by_fit_skips_its_turn(tmp_path, monkeypatch, kind) -> None:
+    """370 R1: an `accept` or an agent admitted by fit writes `turn: true`; only a gate the cores
+    check governs writes `false`."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, kind, "normal", 1.0)
+    _readings(monkeypatch, 0.0)
+    took, real = [], factory._take_ticket
+
+    def take(where, *args, **kwargs):
+        token, fd = real(where, *args, **kwargs)
+        took.append(json.loads((where / factory.TICKET_NAME.format(token)).read_text())["turn"])
+        return token, fd
+
+    monkeypatch.setattr(factory, "_take_ticket", take)
+    with factory.machine_slots(root, machine, "008-x", kind):
+        assert _mine(root, "008-x")["admitted"] == "fit"
+    assert took == [True], took
+
+
+def test_a_fit_gate_with_the_turn_held_still_reads_memory(tmp_path, monkeypatch) -> None:
+    """370 R2, 317: a fit gate, with the turn held and the slots past it free but claimed by a
+    ticket ahead, could take them, so it reads memory as a step behind the head does; it waits on
+    the slots and takes nothing."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 0.0)
+    reads = []
+    monkeypatch.setattr(factory, "_short_of_memory", lambda: reads.append(1) or False)
+    where = _common(root)
+    with ExitStack() as stack:
+        fd = os.open(where / factory.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT)
+        stack.callback(os.close, fd)
+        assert factory._try_lock(fd)
+        head = factory._take_ticket(where, "002-head", "land", 0, "accept", 9)
+        stack.callback(factory._drop_ticket, where, *head)
+        with (
+            pytest.raises(factory.SlotWaitExpired) as e,
+            factory.machine_slots(root, machine, "008-x", "gate"),
+        ):
+            raise AssertionError("it took the head's claim")
+    assert not isinstance(e.value, factory.MemoryWaitExpired)
+    assert reads and _holds(root) == [], reads
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+def test_a_fit_gate_waiting_on_cores_keeps_the_turn_from_those_behind(mod) -> None:
+    """370 D1: a fit gate ahead in line waiting for cores keeps a free turn from every ticket
+    behind it, as it did when it held a turn, so a fixed gate behind never starts first; waiting on
+    anything else, or with no free turn, it keeps nothing past its own slots."""
+    fixed = _tt("g", "gate", 7, True)
+    every = set(range(10))
+    for cause, starts in (("cpu", False), ("slots", True), (None, True)):
+        ahead = {**_tt("f", "gate", 2, False), "cause": cause}
+        plan = mod.take_plan([ahead, fixed], "g", every, 10, 1)
+        assert (plan is not None) is starts, (cause, plan)
+    ahead = {**_tt("f", "gate", 2, False), "cause": "cpu"}
+    # An accept behind can't take the turn either; it takes from the rest.
+    assert mod.take_plan([ahead, _t("c", "accept", 7)], "c", every, 10, 1) == list(range(3, 10))
+    assert mod.take_plan([ahead, _t("c", "accept", 8)], "c", every, 10, 1) is None
+    # A gate needing a turn ahead of it is untouched: it already holds the turn back.
+    held = {**_tt("h", "gate", 2, True), "cause": "cpu"}
+    assert mod.take_plan([held, _t("c", "accept", 8)], "c", every, 10, 1) == list(range(2, 10))
+
+
+def test_a_fixed_gate_never_starts_ahead_of_a_fit_gate_waiting_on_cores(
+    tmp_path, monkeypatch
+) -> None:
+    """370 D1: behind a landing's fit gate whose ticket says `cpu`, a gate with no history waits
+    rather than start on the free turn; it holds nothing."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    where = _common(root)
+    token, fd = factory._take_ticket(where, "002-head", "land", 0, "gate", 2, False)
+    try:
+        factory._note_ticket(where, token, cores=4.0)
+        factory._note_cause(where, token, "cpu")
+        with (
+            pytest.raises(factory.SlotWaitExpired),
+            factory.machine_slots(root, machine, "008-x", "gate"),
+        ):
+            raise AssertionError("it started ahead of the landing's gate waiting for cores")
+    finally:
+        factory._drop_ticket(where, token, fd)
+    assert _holds(root) == []
