@@ -656,3 +656,9 @@ Paths: docs/REFERENCE.md
 Cost: S
 Value: low
 Raised by: 392-guard-command-position
+
+## [2026-12-15-22] [idea] Narrow the round-test selector to the scripts, commands and helpers a test actually uses
+
+The round-test selector picks tests at script granularity, so small diffs run most of the suite. Re-running .sdlc/round-tests.py on 388's and 392's own diffs: 392 (guard.py, REFERENCE.md, test_guard.py) picked 56 of 77 test files, 55 from guard.py alone, 44 of which never mention guard; 388 picked all of tests/ because it touched tests/in_process.py. Three causes, fixed together: (1) starts_script() asks only whether a test starts *a* script as a process, never which one, so any change reaching guard.py's main() runs every test that starts sdlc.py or factory.py: match the script a test starts where its argv can be read, keeping "any script" only as the fallback when it can't; (2) a changed helper under tests/ that isn't a test_*.py widens to the whole suite: run the test files that import or read it, through the helper graph the selector already builds, widening only where it can't tell; (3) a test that runs `factory.py <command>` or `sdlc.py <command>` runs on any change reaching main(): match the commands a test's argv names (argv_strings() already reads them) against the commands the change reaches, falling back to the whole script when it can't read them. Every rule still widens on doubt, and the round corpus (.sdlc/round-corpus.py) must still catch every real gate failure it holds. Measure it: replay the selector over the last 20 closed changes' diffs, before and after, and record the test files picked and their summed time from a --durations run, in notes.md.
+Theme: tests
+Raised 2026-12-15.
