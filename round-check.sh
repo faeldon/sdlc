@@ -23,7 +23,7 @@ if (( ${#py[@]} )); then
 fi
 
 # The tests `.sdlc/round-tests.py` picks for the changed paths, the always-run set among them, or
-# `tests/` for all. No tolerance for pytest's exit 5, as in `check.sh`.
+# `tests/` for all, with `worksteal` as in `check.sh`. No tolerance for pytest's exit 5 either.
 picked=$(uv run --quiet --script .sdlc/round-tests.py)
 tests=()
 while IFS= read -r path; do
@@ -31,7 +31,7 @@ while IFS= read -r path; do
     tests+=("$path")
   fi
 done <<< "$picked"
-uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" "${tests[@]}"
+uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal "${tests[@]}"
 
 claude plugin validate --strict .
 claude plugin validate --strict plugins/factory

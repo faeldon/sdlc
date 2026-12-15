@@ -76,8 +76,8 @@ hand. Skill text has no handoff: `/reload-plugins` it.
 ## The gate
 
 ```bash
-./check.sh                                    # ruff, the formatter check, pytest -n "${SDLC_CPUS:-auto}", claude plugin validate --strict
-uv run --group dev pytest -q -n auto          # tests only, across the machine's cores
+./check.sh                                    # ruff, the formatter check, pytest -n "${SDLC_CPUS:-auto}" --dist worksteal, claude plugin validate --strict
+uv run --group dev pytest -q -n auto --dist worksteal   # tests only, across the machine's cores
 uv run --group dev pytest tests/test_sdlc.py::test_name -q   # one test
 uv run --group dev ruff format .              # fix formatting
 ```
@@ -88,7 +88,8 @@ It's offline: GitHub is driven through a fake `gh` on `PATH` (`tests/conftest.py
 from. A run that collects no tests is a failure. The tests run in parallel (`pytest-xdist`), so
 none may depend on running alone or in order. `check.sh` runs as many workers as `SDLC_CPUS` when
 a gate gives it one (the factory's gate, `factory.py check`, `sdlc.py gate`: a gate's share of
-the machine's pool, `[machine] slots`), else one per core. No test reads this machine's memory pressure:
+the machine's pool, `[machine] slots`), else one per core, scheduled by xdist's `worksteal`: a
+worker that runs out takes queued tests from a busy one, so none sits idle while the last finish. No test reads this machine's memory pressure:
 `conftest.py` stands in a reading of none for every copy of the scripts a test module loaded,
 and sets `SDLC_NO_MEMORY_READING=1`, which turns the reading off in any gate a test starts as a
 child process, unless the test is marked `real_memory`. It sets `SDLC_NO_CPU_READING=1` the

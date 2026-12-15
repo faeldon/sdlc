@@ -1592,7 +1592,8 @@ def test_round_check_runs_its_steps_in_order(tmp_path) -> None:
         "uv run --quiet --group dev ruff check --force-exclude kept.py sub dir/spaced.py",
         "uv run --quiet --group dev ruff format --check --force-exclude kept.py sub dir/spaced.py",
         "uv run --quiet --script .sdlc/round-tests.py",
-        "uv run --quiet --group dev pytest -q -n 3 tests/test_a.py tests/test_b.py",
+        "uv run --quiet --group dev pytest -q -n 3 --dist worksteal "
+        "tests/test_a.py tests/test_b.py",
         "claude plugin validate --strict .",
         "claude plugin validate --strict plugins/factory",
     ]
@@ -1620,7 +1621,8 @@ def test_round_check_with_no_changed_path_runs_the_always_set_and_validates(tmp_
     code, log = _run(here, {**env, "SDLC_CHANGED": "", "SDLC_FORK": "abc", "SDLC_CPUS": "2"})
     assert code == 0 and log == [
         "uv run --quiet --script .sdlc/round-tests.py",
-        "uv run --quiet --group dev pytest -q -n 2 tests/test_a.py tests/test_b.py",
+        "uv run --quiet --group dev pytest -q -n 2 --dist worksteal "
+        "tests/test_a.py tests/test_b.py",
         "claude plugin validate --strict .",
         "claude plugin validate --strict plugins/factory",
     ], log

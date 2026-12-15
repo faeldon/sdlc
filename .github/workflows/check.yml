@@ -27,7 +27,7 @@ jobs:
       - run: uv run --group dev ruff check .
       - run: uv run --group dev ruff format --check .
       - run: uv run --group dev playwright install --with-deps --only-shell chromium
-      - run: uv run --group dev pytest -q -n auto
+      - run: uv run --group dev pytest -q -n auto --dist worksteal
 
   windows:
     runs-on: windows-latest

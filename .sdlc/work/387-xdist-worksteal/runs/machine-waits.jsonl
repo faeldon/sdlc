@@ -1,0 +1,10 @@
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:14Z", "until": "2026-12-15T08:13:19Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:14Z", "until": "2026-12-15T08:13:19Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:15Z", "until": "2026-12-15T08:13:20Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:16Z", "until": "2026-12-15T08:13:21Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:17Z", "until": "2026-12-15T08:13:22Z", "pool": 5.3, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:21Z", "until": "2026-12-15T08:13:26Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:22Z", "until": "2026-12-15T08:13:27Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:22Z", "until": "2026-12-15T08:13:27Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:23Z", "until": "2026-12-15T08:13:28Z", "pool": 5.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-15T08:13:30Z", "until": "2026-12-15T08:15:20Z", "pool": 110.3, "memory": 0.0, "took": true}

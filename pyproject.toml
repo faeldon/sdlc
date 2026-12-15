@@ -9,11 +9,12 @@ dependencies = []
 
 [dependency-groups]
 # The same two libraries the script declares, so the tests import exactly what it runs with, and
-# pytest-xdist, which runs the suite across the cores (`-n auto`), and Playwright, which drives the
-# board in a browser (tests/test_board_browser.py): test dependencies only, never a script's.
+# pytest-xdist, which runs the suite across the cores (`-n auto --dist worksteal`, from 3.2), and
+# Playwright, which drives the board in a browser (tests/test_board_browser.py): test dependencies
+# only, never a script's.
 dev = [
   "pytest>=8",
-  "pytest-xdist>=3",
+  "pytest-xdist>=3.2",
   "playwright>=1.49",
   "ruff>=0.6",
   "python-frontmatter>=1.1",
