@@ -623,12 +623,6 @@ Cost: S
 Value: med
 Raised by: 387-xdist-worksteal
 
-## [2026-12-15-16] [idea] Extend the git-read memo to the paths tests reach directly, so _base() and _base_factory() stop re-asking git
-
-385 opened `git_memo()` for each whole command in `main()`, but most tests call a `cmd_*` function directly and never pass through `main()`, so the memo never opens for them. A re-profile after 385 landed (2026-12-15, 10 cores, `-n auto`) shows the two biggest repeat readers barely moved: `_base()`'s `rev-parse --verify <base>` went 14,906 → 14,498 and `_base_factory()`'s `show <base>:.sdlc/factory.toml` 9,087 → 8,898, about 23k git processes of the suite's 231,968. Opening the memo where a `cmd_*` starts (or wherever every caller passes, not just `main()`), with the same emptying on writes, children, locks and sleeps, would cut them in tests and in any in-process caller, such as the train driver's steps, which R11 of 385 found out of the memo's reach.
-Theme: tests
-Raised 2026-12-15.
-
 ## [2026-12-15-17] [bug] The user-only guard refuses commands that only mention a step, such as a heredoc body or a commit message
 
 `scripts/guard.py` finds steps with `STEP_RE` over the command's whole text (`subcommands()`), so it can't tell running `sdlc.py <step>` from mentioning it. A quoted heredoc written to a file, a `git commit -m "… sdlc.py retro …"`, an `echo` into notes or a `grep` for a step's name is refused with "Ask the person to start /sdlc:retro", which points to the wrong fix. It should match a step only in a command position (a heredoc fed to `cat`/`tee`/`gh` and a quoted argument are data; one fed to `bash`/`sh -c`/`eval`, and `$(…)`, are commands), keep refusing the plain run form when a line won't parse, and pin the heredoc false positive as an allowed case beside the refused ones.
