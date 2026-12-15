@@ -561,6 +561,12 @@ where `sdlc` is enabled:
   the skills themselves. The read-only subcommands, and those no skill runs as its step
   (`upgrade`, `accept`, `gate`, `run-cases`, `hosts`), are left to your rules and the session's
   mode, as before.
+- **Where a step is matched:** where the call would run it: as the command, in a chain, a
+  subshell, `$(…)` or backticks, or in a heredoc or string fed to a shell (`bash <<EOF`,
+  `sh -c "…"`, `eval "…"`). Text the call only writes is not a run: a quoted heredoc (an issue
+  body written with `cat > body.md <<'EOF'`), a quoted argument (`git commit -m "…"`), a
+  comment. A line the guard can't parse is refused only where it runs a step in the plain form.
+  A PowerShell call is matched on its text, so a mention there is refused too.
 - **Inside its skill**, it prints nothing: when the newest slash command you typed (or sent as
   text, ` /sdlc:intent`) is a skill that grants every guarded step in the call, the skill's own
   rules decide, with no prompt beyond its WAIT. Your plain replies after it keep it the skill's;

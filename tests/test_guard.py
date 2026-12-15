@@ -51,6 +51,7 @@ def _decide(capsys, payload: object) -> dict | None:
         return None
     found = json.loads(out.out)
     assert found["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+    assert found["hookSpecificOutput"]["permissionDecision"] != "allow"
     return found["hookSpecificOutput"]
 
 
@@ -324,8 +325,163 @@ def test_a_chain_is_denied_when_any_step_isnt_the_skills(tmp_path: Path, capsys)
 
 
 def test_powershell_is_guarded_too(tmp_path: Path, capsys) -> None:
-    got = _decide(capsys, _call(tmp_path, _run("new x"), [], tool_name="PowerShell"))
+    """R5: a PowerShell call is matched on its text, a here-string's mention included."""
+    entries = [cmd(0, "sdlc:status")]
+    got = _decide(capsys, _call(tmp_path, _run("new x"), entries, tool_name="PowerShell"))
     assert got["permissionDecision"] == "deny"
+    here = "$body = @'\nthen run sdlc.py new x\n'@\nSet-Content notes.md $body"
+    got = _decide(capsys, _call(tmp_path / "h", here, entries, tool_name="PowerShell"))
+    assert got["permissionDecision"] == "deny"
+    inside = "pwsh -Command \"Write-Output 'sdlc.py new x'\""
+    got = _decide(capsys, _call(tmp_path / "p", inside, entries))
+    assert got["permissionDecision"] == "deny"
+
+
+# ---------------------------------------------------------------- a run, not a mention (392)
+
+
+ISSUE_391 = """cat > issue.md <<'EOF'
+## The guard refuses a heredoc
+
+Writing this body with `sdlc.py retro` in it was refused, though nobody ran
+`uv run --script scripts/sdlc.py retro`. It doesn't run anything.
+EOF"""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(ISSUE_391, id="issue-391-heredoc"),
+        pytest.param("tee notes.md <<'EOF'\nthen sdlc.py new x, don't\nEOF", id="tee-heredoc"),
+        pytest.param(
+            'gh issue create --title t --body-file - <<"EOF"\nsdlc.py ship 012 it\'s\nEOF',
+            id="gh-heredoc",
+        ),  # fmt: skip
+        pytest.param("cat > b.md <<EOF\nrun sdlc.py new x later\nEOF", id="unquoted-heredoc"),
+        pytest.param('git commit -m "Say why sdlc.py close 012 refuses"', id="commit-message"),
+        pytest.param(
+            'gh issue create --title "sdlc.py ship" --body "when sdlc.py ship runs"',
+            id="gh-body",
+        ),  # fmt: skip
+        pytest.param("grep -rn 'sdlc.py inbox-commit' scripts/", id="grep"),
+        pytest.param('echo "then sdlc.py new x" >> notes.md', id="echo"),
+        pytest.param("printf $'then sdlc.py new x\\'s\\n' > notes.md", id="dollar-quote"),
+        pytest.param("ls # sdlc.py new x", id="comment"),
+        pytest.param(
+            "git commit -m \"$(cat <<'EOF'\nWhy sdlc.py retro isn't run\nEOF\n)\"",
+            id="commit-heredoc-substitution",
+        ),  # fmt: skip
+    ],
+)
+def test_a_mention_passes(tmp_path: Path, capsys, monkeypatch, command: str) -> None:
+    """R1: text a command only writes is no run: nothing printed, nothing read."""
+
+    def refuse(*_):
+        raise AssertionError("read")
+
+    monkeypatch.setattr(guard, "_metrics", refuse)
+    monkeypatch.setattr(guard, "guarded", refuse)
+    assert guard.run_steps(command) == []
+    assert _decide(capsys, _call(tmp_path, command, [cmd(0, "sdlc:status")])) is None
+
+
+RUN = _run("new x")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(RUN, id="plain"),
+        *(pytest.param(f"ls {sep} {RUN}", id=f"after-{name}")
+          for sep, name in (("&&", "and"), ("||", "or"), (";", "semi"), ("|", "pipe"),
+                            ("|&", "pipe-amp"), ("&", "background"), ("\n", "newline"))),
+        pytest.param(f"( cd /tmp && {RUN} )", id="subshell"),
+        pytest.param(f"{{ cd /tmp; {RUN}; }}", id="group"),
+        pytest.param(f"echo $({RUN})", id="substitution"),
+        pytest.param(f"echo `{RUN}`", id="backticks"),
+        pytest.param(f"diff <({RUN}) b", id="process-substitution"),
+        pytest.param(f'git commit -m "$({RUN})"', id="substitution-in-quotes"),
+        pytest.param(f"cat <<EOF\nsee $({RUN})\nEOF", id="heredoc-substitution"),
+        pytest.param(f"cat <<EOF\nsee `{RUN}`\nEOF", id="heredoc-backticks"),
+        pytest.param(f"bash <<'EOF'\n{RUN}\nEOF", id="bash-quoted-heredoc"),
+        pytest.param(f"sh <<EOF\n{RUN}\nEOF", id="sh-heredoc"),
+        pytest.param(f'bash <<< "{RUN}"', id="here-string"),
+        pytest.param(f'echo "{RUN}" | bash', id="piped-to-a-shell"),
+        pytest.param(f"printf '%s\\n' '{RUN}' |& sh -s", id="piped-to-sh-s"),
+        pytest.param(f'sh -c "{RUN}"', id="sh-c"),
+        pytest.param(f"bash -lc '{RUN}'", id="bash-lc"),
+        pytest.param(f"zsh -c '{RUN}'", id="zsh-c"),
+        pytest.param(f'eval "{RUN}"', id="eval"),
+        pytest.param(f"env FOO=1 {RUN}", id="env"),
+        pytest.param(f"X=1 {RUN}", id="assignment"),
+        pytest.param(f"sudo {RUN}", id="sudo"),
+        pytest.param(f"nohup {RUN}", id="nohup"),
+        pytest.param(f"time {RUN}", id="time"),
+        pytest.param(f"command {RUN}", id="command"),
+        pytest.param(f"sudo -u root bash -c '{RUN}'", id="sudo-shell"),
+        pytest.param(f"uv run --quiet --script {SCRIPT} \\\n  new x", id="backslash-newline"),
+        pytest.param(f'uv run --quiet --script {SCRIPT} "new" x', id="quoted-step"),
+    ],
+)  # fmt: skip
+def test_a_run_is_denied_wherever_it_runs(tmp_path: Path, capsys, command: str) -> None:
+    """R2: a step the call would run is refused outside its skill, wherever it runs."""
+    got = _decide(capsys, _call(tmp_path, command, [cmd(0, "sdlc:status")]))
+    assert got and got["permissionDecision"] == "deny", command
+    assert _decide(capsys, _call(tmp_path / "in", command, [cmd(0, "sdlc:intent")])) is None
+
+
+def test_every_skill_command_is_still_found() -> None:
+    """R3: every step the text match finds in a skill's own commands, the scanner finds too."""
+    sdlc = _load("sdlc_guard_sdlc_r3", SDLC_PY)
+    seen = 0
+    for skill in SKILLS:
+        if _plugin(skill) != "sdlc":
+            continue
+        for command in sdlc.bash_commands(skill.read_text(encoding="utf-8")):
+            wanted = set(guard.subcommands(command))
+            seen += bool(wanted)
+            missing = wanted - set(guard.run_steps(command))
+            assert not missing, f"{skill.parent.name}: {command!r} loses {missing}"
+    assert seen > 50
+
+
+def test_an_unparsed_line_refuses_only_the_run_form(tmp_path: Path, capsys) -> None:
+    """R4: a line that won't parse refuses the plain run form, and lets a mention through."""
+    entries = [cmd(0, "sdlc:status")]
+    got = _decide(capsys, _call(tmp_path, f'{RUN}; echo "oops', entries))
+    assert got["permissionDecision"] == "deny"
+    assert (
+        _decide(capsys, _call(tmp_path / "m", 'git commit -m "about sdlc.py new x', entries))
+        is None
+    )
+    assert guard.run_steps("python3 scripts/sdlc.py new x `") == ["new"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("echo $(ls", id="unbalanced-substitution"),
+        pytest.param("echo sdlc.py \\", id="trailing-backslash"),
+        pytest.param("cat <<", id="no-delimiter"),
+        pytest.param("cat <<EOF\nsdlc.py new x", id="unterminated-heredoc"),
+        pytest.param("echo " + "$(" * 50 + RUN + ")" * 50, id="deep-nesting"),
+        pytest.param("cat <<'EOF'\n" + "sdlc.py new x it's\n" * 12000 + "EOF", id="large"),
+        pytest.param("( ) ) ; ;; & | <( `", id="stray"),
+        pytest.param("sh -c", id="c-with-no-string"),
+    ],
+)
+def test_the_scanner_never_raises(tmp_path: Path, capsys, command: str) -> None:
+    """R8: the scanner returns a list on any input, and a run past `DEPTH` is still found."""
+    assert isinstance(guard.run_steps(command), list)
+    _decide(capsys, _call(tmp_path, command, [cmd(0, "sdlc:status")]))
+
+
+def test_a_run_past_depth_is_still_found() -> None:
+    """R8: past `DEPTH` the innermost text is matched as text; an unterminated heredoc's body runs
+    to the end, as bash reads it."""
+    assert "new" in guard.run_steps("echo " + "$(" * 50 + RUN + ")" * 50)
+    assert guard.run_steps("cat <<EOF\nsdlc.py new x") == []
+    assert guard.run_steps("sh <<EOF\n" + RUN) == ["new"]
 
 
 # ---------------------------------------------------------------- what costs nothing (R8)
@@ -353,7 +509,9 @@ def test_an_unguarded_call_reads_nothing(tmp_path: Path, capsys, monkeypatch, pa
 
 def test_a_call_with_no_sdlc_reads_no_skill(capsys, monkeypatch) -> None:
     monkeypatch.setattr(guard, "guarded", lambda: (_ for _ in ()).throw(AssertionError("read")))
-    assert _decide(capsys, {"tool_name": "Bash", "tool_input": {"command": "git status"}}) is None
+    monkeypatch.setattr(guard, "run_steps", lambda _: (_ for _ in ()).throw(AssertionError("scan")))
+    for command in ("git status", f"{_run('status')} && {_run('vet')}"):
+        assert _decide(capsys, {"tool_name": "Bash", "tool_input": {"command": command}}) is None
 
 
 # ---------------------------------------------------------------- when it can't tell (R9)
