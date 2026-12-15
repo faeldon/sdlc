@@ -623,16 +623,6 @@ Cost: S
 Value: med
 Raised by: 387-xdist-worksteal
 
-## [2026-12-15-17] [bug] The user-only guard refuses commands that only mention a step, such as a heredoc body or a commit message
-
-`scripts/guard.py` finds steps with `STEP_RE` over the command's whole text (`subcommands()`), so it can't tell running `sdlc.py <step>` from mentioning it. A quoted heredoc written to a file, a `git commit -m "… sdlc.py retro …"`, an `echo` into notes or a `grep` for a step's name is refused with "Ask the person to start /sdlc:retro", which points to the wrong fix. It should match a step only in a command position (a heredoc fed to `cat`/`tee`/`gh` and a quoted argument are data; one fed to `bash`/`sh -c`/`eval`, and `$(…)`, are commands), keep refusing the plain run form when a line won't parse, and pin the heredoc false positive as an allowed case beside the refused ones.
-
-Severity: med
-Paths: scripts/guard.py
-Introduced by: 377-user-only-writes-ask
-Issue: #391
-Theme: permissions
-
 ## [2026-12-15-18] [bug] A missing serves: line reads as "serving no outcome" in start's question but as a problem in status
 
 With a product doc, an intent with no `serves:` line is worded "serving no outcome" by `factory.py`'s `serving_clause()`, the same as `serves: none`, so the person approves that. Then `sdlc.py`'s `serves_errors()` reports "serves: missing" for the open change, under both Problems and Needs you, and the board moves a running change to Needs you. Read a missing line as `none` everywhere: `serves_errors()` stops reporting it, keeping the empty, mixed, unknown-outcome and no-product-doc checks; intent and the build skill keep proposing outcomes but stop requiring the line. If it recurs, Needs you should list decisions only, not format problems.
@@ -649,3 +639,20 @@ Nothing in the loop asks "what could we remove?". The intent has no prompt for w
 
 Issue: #390
 Theme: retro
+
+## [2026-12-15-20] [idea] Guard: scan a quoted heredoc body fed to a shell line by line
+
+Left undone by 392-guard-command-position, carried forward when it landed: `bash <<'EOF'` whose body holds an unmatched apostrophe (`don't`) can't be scanned as commands, so the whole call falls back to `RUN_RE`: a plain-form run in a command position is still refused, while a run `RUN_RE` doesn't cover (behind `sudo`, say) passes. Following a quoted body line by line, as bash's own reading of the script does, would close that.
+See .sdlc/work/392-guard-command-position/notes.md in its commit.
+Raised 2026-12-15.
+
+## [2026-12-15-21] [nit] Reword the guard's refusal advice so it doesn't send the model to ask for a skill when it only mentioned a step
+
+Left undone by 392-guard-command-position, filed as a nit when it landed: pre-existing: [context] docs/REFERENCE.md:~574: the refusal text tells the model to ask the person to start the owning skill. That is correct for a real run, but it is the wrong advice for a mention. The new matching makes this case rarer, so it is not this change's to fix.
+See .sdlc/work/392-guard-command-position/notes.md in its commit.
+
+Theme: docs
+Paths: docs/REFERENCE.md
+Cost: S
+Value: low
+Raised by: 392-guard-command-position
