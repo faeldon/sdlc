@@ -628,3 +628,30 @@ Raised by: 387-xdist-worksteal
 385 opened `git_memo()` for each whole command in `main()`, but most tests call a `cmd_*` function directly and never pass through `main()`, so the memo never opens for them. A re-profile after 385 landed (2026-12-15, 10 cores, `-n auto`) shows the two biggest repeat readers barely moved: `_base()`'s `rev-parse --verify <base>` went 14,906 → 14,498 and `_base_factory()`'s `show <base>:.sdlc/factory.toml` 9,087 → 8,898, about 23k git processes of the suite's 231,968. Opening the memo where a `cmd_*` starts (or wherever every caller passes, not just `main()`), with the same emptying on writes, children, locks and sleeps, would cut them in tests and in any in-process caller, such as the train driver's steps, which R11 of 385 found out of the memo's reach.
 Theme: tests
 Raised 2026-12-15.
+
+## [2026-12-15-17] [bug] The user-only guard refuses commands that only mention a step, such as a heredoc body or a commit message
+
+`scripts/guard.py` finds steps with `STEP_RE` over the command's whole text (`subcommands()`), so it can't tell running `sdlc.py <step>` from mentioning it. A quoted heredoc written to a file, a `git commit -m "… sdlc.py retro …"`, an `echo` into notes or a `grep` for a step's name is refused with "Ask the person to start /sdlc:retro", which points to the wrong fix. It should match a step only in a command position (a heredoc fed to `cat`/`tee`/`gh` and a quoted argument are data; one fed to `bash`/`sh -c`/`eval`, and `$(…)`, are commands), keep refusing the plain run form when a line won't parse, and pin the heredoc false positive as an allowed case beside the refused ones.
+
+Severity: med
+Paths: scripts/guard.py
+Introduced by: 377-user-only-writes-ask
+Issue: #391
+Theme: permissions
+
+## [2026-12-15-18] [bug] A missing serves: line reads as "serving no outcome" in start's question but as a problem in status
+
+With a product doc, an intent with no `serves:` line is worded "serving no outcome" by `factory.py`'s `serving_clause()`, the same as `serves: none`, so the person approves that. Then `sdlc.py`'s `serves_errors()` reports "serves: missing" for the open change, under both Problems and Needs you, and the board moves a running change to Needs you. Read a missing line as `none` everywhere: `serves_errors()` stops reporting it, keeping the empty, mixed, unknown-outcome and no-product-doc checks; intent and the build skill keep proposing outcomes but stop requiring the line. If it recurs, Needs you should list decisions only, not format problems.
+
+Severity: low
+Paths: scripts/sdlc.py, plugins/factory/scripts/factory.py
+Introduced by: 069-intent-proposes-serves
+Issue: #389
+Theme: setup
+
+## [2026-12-15-19] [idea] Ask what a change could remove, not only what it adds
+
+Nothing in the loop asks "what could we remove?". The intent has no prompt for whether removing or changing something underneath would do instead of adding a rule, field, check or special case; the spec's Alternatives rejected weighs a subtraction only by chance; and retro's passes all lean toward adding (review bullets, skill rules, tighter review). Proposed: one intent-template prompt (what this adds or patches, and whether a removal does it instead); the spec names the subtraction option when the intent names an addition; one retro Process question from countable figures — repeat patches (a run of changes editing the same rule, file or theme, disposition a "rethink <X>" seed) and added-against-removed (review bullets, required fields, start refusals and host rules at both ends of the window, naming each rule that caused stops); and the principle stated once in `guide/process.md`, which a host's SDLC.md may add hotspots to without restating.
+
+Issue: #390
+Theme: retro
