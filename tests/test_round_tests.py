@@ -1348,7 +1348,9 @@ FACTORY_SCRIPT = "plugins/factory/scripts/factory.py"
 # and since round 1 those reading the scripts through a folder listing (`reads_source()`). 373's
 # R8 made it 28: `test_resolve.py` reads a path whose strings pass `_joined()`'s guard, which now
 # reads as any script rather than none (a default in 373's decisions, the spec's cap being 27).
-PROSE_CAP = 28
+# 385 made it 29: `test_git_reads.py` reads every factory script's source, by a folder listing,
+# for its checks that each child process, lock and wait empties the memo.
+PROSE_CAP = 29
 
 
 def test_a_docstring_edit_on_this_repo_is_bounded() -> None:

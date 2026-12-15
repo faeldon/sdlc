@@ -981,6 +981,30 @@ def test_autopilot_end_to_end(tmp_path, capsys, monkeypatch) -> None:
     assert not steps.ran("cases") and not steps.ran("run-cases") and not steps.ran("upgrade")
 
 
+def test_the_autopilot_loop_runs_with_no_memo(tmp_path, capsys, monkeypatch) -> None:
+    """385 R4: `autopilot --run` entered under an open memo, as `main()` enters it, runs its body
+    with none: every `write_state` the loop makes finds `_GIT_MEMO` None, its steps on worker
+    threads sharing no memo; once it returns, the outer memo is back, emptied."""
+    root = _repo(tmp_path)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+    _begin(root, capsys)
+    real, seen = ap.write_state, []
+
+    def write_state(main: Path, state: dict) -> None:
+        seen.append(factory._GIT_MEMO is None)
+        real(main, state)
+
+    monkeypatch.setattr(ap, "write_state", write_state)
+    with factory.git_memo():
+        outer = factory._GIT_MEMO
+        assert factory._git(root, "rev-parse", "HEAD")
+        code, out = _loop(root, capsys)
+        assert factory._GIT_MEMO is outer and outer == {}, "the outer memo, back and emptied"
+    assert code == 0, out
+    assert seen and all(seen), f"the loop wrote its state with a memo open: {seen}"
+
+
 def test_a_change_waits_for_what_it_depends_on(tmp_path, capsys, monkeypatch) -> None:
     """R13: a change waits at `stage: plan` while what it depends on has no `Close` commit, and
     the summary says on what: here its dependency is held, so it never builds."""

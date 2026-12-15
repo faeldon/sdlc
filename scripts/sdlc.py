@@ -909,22 +909,31 @@ def python_found(env: dict[str, str]) -> str:
     return found or "none on PATH"
 
 
-_MAIN_ROOTS: dict[Path, Path] = {}
+# A checkout's git common dir, by the checkout resolved (385 R9): it never changes while a command
+# runs. A failed read is never kept, since `git init` can still make the folder a repo.
+_COMMON_DIRS: dict[Path, Path] = {}
+
+
+def git_common_dir(root: Path) -> Path | None:
+    """`root`'s git common dir, absolute, the one place this script asks git for it; None outside
+    git. Kept in `_COMMON_DIRS` once read."""
+    key = root.resolve()
+    if key in _COMMON_DIRS:
+        return _COMMON_DIRS[key]
+    out = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not out:
+        return None
+    _COMMON_DIRS[key] = Path(out)
+    return _COMMON_DIRS[key]
 
 
 def main_root(root: Path) -> Path:
     """The main checkout, whichever worktree `root` is. Its git dir is the common one, so the
-    parent of `--git-common-dir` is the same answer from the main checkout and from every
-    worktree. Falls back to `root` outside git, uncached, since `git init` can still make it one.
-    Cached per checkout: a checkout's main checkout never changes while a command runs."""
-    key = root.resolve()
-    if key in _MAIN_ROOTS:
-        return _MAIN_ROOTS[key]
-    out = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if not out:
-        return root
-    _MAIN_ROOTS[key] = Path(out).parent
-    return _MAIN_ROOTS[key]
+    parent of the common dir (`git_common_dir()`) is the same answer from the main checkout and
+    from every worktree. Falls back to `root` outside git, uncached, since `git init` can still
+    make it one."""
+    common = git_common_dir(root)
+    return common.parent if common else root
 
 
 def ignored_message(home: Path) -> str:
@@ -3841,7 +3850,7 @@ def gate_queue(home: Path) -> list[dict]:
     step and the `weight` it waits to take, and its `cause` (359 R6): `slots`, `memory`, or
     `unknown` for a ticket that names none. Read-only: each ticket lock is opened read-only and
     none is created or removed. Empty outside git."""
-    common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = git_common_dir(home)
     if not common:
         return []
     now = time.time()
@@ -3849,7 +3858,7 @@ def gate_queue(home: Path) -> list[dict]:
         {"change": t["change"], "level": t["effective"], "dependents": t["dependents"],
          "waited": max(0, int(now - t["since"])), "kind": t["kind"], "weight": t["weight"],
          "cause": t["cause"] or "unknown"}
-        for t in _queue_at(Path(common))
+        for t in _queue_at(common)
     ]  # fmt: skip
 
 
@@ -3867,10 +3876,9 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
         trunk = load_config(home)[0]["git"]["base"]
     out = {"slots": _machine_at(home, trunk)["slots"], "used": 0, "by_kind": {},
            "by_admission": {"fit": 0, "weight": 0}, "reading": None}  # fmt: skip
-    common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if not common:
+    where = git_common_dir(home)
+    if not where:
         return out
-    where = Path(common)
     head, tail = records.HOLD_NAME.split("{}")
     for path in sorted(where.glob(records.HOLD_GLOB)):
         token = path.name[len(head) : -len(tail)]
@@ -4010,11 +4018,10 @@ def _hand_slot(
     factory's shape (`_take_hold()`), removed before its slots are let go on every way out, so
     the board counts them in `used` (374 R14, R15). Outside a git repo there are no slots:
     `(None, 0.0)`."""
-    common = _git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if not common:
+    where = git_common_dir(home)
+    if not where:
         yield None, 0.0
         return
-    where = Path(common)
     slots, need = machine["slots"], machine["gate_weight"]
     what = "a gate slot" if need == 1 else f"{need} gate slots"
     start, fds, taken, token, ticket_fd = time.monotonic(), [], None, None, None
@@ -4101,8 +4108,7 @@ def _refused(why: str) -> int:
 
 def _ledger_dir(root: Path) -> Path | None:
     """The git common dir, where the factory's records ledger lives; None outside a repo."""
-    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common) if common else None
+    return git_common_dir(root)
 
 
 def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
@@ -6154,16 +6160,28 @@ def _rebase_branch(tree: Path) -> str | None:
     return None
 
 
-def _change_trees(root: Path) -> list[tuple[Path, str]]:
-    """(worktree, branch) for each change's checkout, one stopped mid-rebase included."""
-    found = [(t, b) for t, b in worktrees(root) if DIR_RE.match(b)]
-    listed = {t for t, _ in found}
+def _checkouts(root: Path) -> list[tuple[Path, str | None]]:
+    """(path, branch) for every checkout of this repo, from one `worktree list`: the branch it has
+    out, or None for one with no `branch` line (a detached HEAD, a rebase under way)."""
+    found: list[tuple[Path, str | None]] = []
     for line in (_git(root, "worktree", "list", "--porcelain") or "").splitlines():
         if line.startswith("worktree "):
-            tree = Path(line[len("worktree ") :])
-            branch = None if tree in listed else _rebase_branch(tree)
-            if branch and DIR_RE.match(branch):
-                found.append((tree, branch))
+            found.append((Path(line[len("worktree ") :]), None))
+        elif line.startswith("branch refs/heads/") and found:
+            found[-1] = (found[-1][0], line[len("branch refs/heads/") :])
+    return found
+
+
+def _change_trees(root: Path) -> list[tuple[Path, str]]:
+    """(worktree, branch) for each change's checkout, one stopped mid-rebase included: read from
+    one `worktree list` (385 R8), a rebase probed for only where no branch is out, since a
+    checkout with one is never mid-rebase. Those on a branch first, as git lists them."""
+    listed = _checkouts(root)
+    found = [(t, b) for t, b in listed if b and DIR_RE.match(b)]
+    for tree, branch in listed:
+        rebasing = _rebase_branch(tree) if branch is None else None
+        if rebasing and DIR_RE.match(rebasing):
+            found.append((tree, rebasing))
     return found
 
 

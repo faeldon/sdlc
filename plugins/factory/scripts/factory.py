@@ -551,12 +551,14 @@ _GIT_PASSED = frozenset({"status", "ls-files"})
 
 @contextmanager
 def git_memo():
-    """A memo of git's answers for one question's span (310): opened by `landing.cmd_train()`'s
+    """A memo of git's answers for one question's span (310): opened by `main()` for a whole
+    command (385 R1), and, for a call made without `main()` (a test's), by `landing.cmd_train()`'s
     plain reading, by one `load_config()` call, and by each landing step for its own call (326):
     `landing.cmd_land()`, `cmd_gate()` with `land`, `landing.cmd_land_verdicts()` and
     `landing.cmd_land_close()`. Emptied on its way out, an exception included, so nothing
-    outlives the call that opened it. Opened again inside one already open, it is the same
-    memo."""
+    outlives the call that opened it, and at every boundary it can't see across
+    (`_git_forget()`). Opened again inside one already open, it is the same memo; closed for a
+    span by `git_memo_off()`."""
     global _GIT_MEMO
     if _GIT_MEMO is not None:
         yield
@@ -566,6 +568,24 @@ def git_memo():
         yield
     finally:
         _GIT_MEMO = None
+
+
+@contextmanager
+def git_memo_off():
+    """No memo for the `with` block, whatever is open outside it (385 R4): the two long-running
+    loops, `landing._run_loop()` (`train --run`) and `autopilot.run_loop()`, run under it, since
+    each runs for minutes or hours beside other processes and autopilot's steps run on threads
+    that would share one dict. Each step, a process of its own, opens its own memo in `main()`.
+    Entered on the main thread alone. The outer memo is put back emptied on the way out, an
+    exception included."""
+    global _GIT_MEMO
+    outer, _GIT_MEMO = _GIT_MEMO, None
+    try:
+        yield
+    finally:
+        if outer is not None:
+            outer.clear()
+        _GIT_MEMO = outer
 
 
 def _git_class(args: tuple[str, ...] | list[str]) -> str:
@@ -596,7 +616,10 @@ def _git_class(args: tuple[str, ...] | list[str]) -> str:
 def _git_forget() -> None:
     """Empty the open memo, if one is: a command it can't see into may have moved a ref. Called
     by `_git_call()` before a write, `_sdlc()`, `_run_check()` before a host's command,
-    `cmd_gate()` once its slot is taken, and `landing._git_run()` before a write (326)."""
+    `cmd_gate()` once its slot is taken, and `landing._git_run()` before a write (326); and
+    (385) before every child process the scripts start, again once a `Popen` child has ended,
+    by `_try_lock()` on each lock it takes, and after every sleep, so another process's move
+    made meanwhile is read anew. `tests/test_git_reads.py` holds every call site to that."""
     if _GIT_MEMO is not None:
         _GIT_MEMO.clear()
 
@@ -4431,6 +4454,7 @@ def _append_ledger(root: Path, line: str) -> None:
             if time.monotonic() - start >= RECORDS_LOCK_WAIT:
                 raise OSError(f"{RECORDS_LOCK} stayed locked for {RECORDS_LOCK_WAIT:g}s")
             time.sleep(0.05)
+            _git_forget()
         try:
             with open(where / RECORDS_LEDGER, "a", encoding="utf-8", newline="\n") as f:
                 f.write(line)
@@ -4990,14 +5014,31 @@ SLOT_GRACE = 0.25
 SLOT_GRACE_POLL = 0.01
 
 
+# A checkout's git common dir, by the checkout resolved: it can't change while a process runs, so
+# it is asked once a process (385 R7). A failed read is never kept: `git init` can still make it a
+# repo.
+_COMMON_DIRS: dict[Path, Path] = {}
+
+
 def _slot_dir(root: Path) -> Path | None:
+    """`root`'s git common dir, where the slot locks, the queue and the ledgers live; None outside
+    git. Kept in `_COMMON_DIRS` once read."""
+    key = root.resolve()
+    if key in _COMMON_DIRS:
+        return _COMMON_DIRS[key]
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common) if common else None
+    if not common:
+        return None
+    _COMMON_DIRS[key] = Path(common)
+    return _COMMON_DIRS[key]
 
 
-def _try_lock(fd: int) -> bool:
+def _try_lock(fd: int, forget: bool = True) -> bool:
     """Take an exclusive lock on `fd` without waiting: True when taken, False when another holds
-    it. Each platform's module is imported here only, never at the top: neither exists on both."""
+    it. Each platform's module is imported here only, never at the top: neither exists on both.
+    A lock taken empties the memo (`_git_forget()`, 385 R3): another process may have moved a
+    ref while this one waited for it. Not with `forget` false, for a probe alone that lets the
+    lock go at once, reading nothing under it (`landing.train_running()`)."""
     if os.name == "nt":
         import errno
         import msvcrt
@@ -5009,13 +5050,15 @@ def _try_lock(fd: int) -> bool:
             if e.errno in (errno.EACCES, getattr(errno, "EDEADLOCK", 36)):
                 return False
             raise
-        return True
-    import fcntl
+    else:
+        import fcntl
 
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    if forget:
+        _git_forget()
     return True
 
 
@@ -5820,6 +5863,7 @@ def machine_slots(
             taken, free = _take_place(fds, queue, token, slots, jobs, held > 0)
             if taken is None and not said and time.monotonic() - start < SLOT_GRACE:
                 time.sleep(SLOT_GRACE_POLL)
+                _git_forget()
                 continue
             # A step behind the head reads memory too while it could take a free slot (317, 355
             # R10): under pressure the head lets its slots go, and the true reason to wait is
@@ -5839,6 +5883,7 @@ def machine_slots(
                     row(False)
                     raise MemoryWaitExpired(round(time.monotonic() - start, 1))
                 time.sleep(MEMORY_POLL)
+                _git_forget()
                 continue
             # Admitted by fit, its cores must fit too, read where memory is (366 R6, R9). Never a
             # check inside an agent's session (`held > 0`): the session waits on it, so a CPU wait
@@ -5886,6 +5931,7 @@ def machine_slots(
                         bare = what.split(" ", 1)[1] if need == 1 else what
                         raise SlotWaitExpired(round(time.monotonic() - start, 1), bare)
                     time.sleep(CPU_POLL)
+                    _git_forget()
                     continue
             if taken is None:
                 charge("slots")
@@ -5904,6 +5950,7 @@ def machine_slots(
                     bare = what.split(" ", 1)[1] if need == 1 else what
                     raise SlotWaitExpired(round(time.monotonic() - start, 1), bare)
                 time.sleep(SLOT_POLL)
+                _git_forget()
         _drop_ticket(where, token, ticket_fd)
         token = None
         charge(None)
@@ -7637,6 +7684,7 @@ def _claude(
         told = {MACHINE_HELD: str(weight)}
     told[AGENT_SESSION_ENV] = "1"
     done = None
+    _git_forget()  # the session may commit, rebase or move a branch (385 R2)
     try:
         done = subprocess.run(
             argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
@@ -8137,6 +8185,7 @@ def _run_unheld(command: str) -> int:
     server), run as it would run without the prefix, holding nothing: the session holds
     nothing either (R2)."""
     sys.stdout.flush()
+    _git_forget()
     done = subprocess.run(_agent_shell(command), env={**child_env(), **session_marker()})
     return 128 - done.returncode if done.returncode < 0 else done.returncode
 
@@ -8172,6 +8221,7 @@ def cmd_command_run(
                     sink.close()
             sys.stdout.flush()
             sys.stderr.flush()
+            _git_forget()
             try:
                 done = subprocess.run(
                     _agent_shell(command),
@@ -10360,10 +10410,22 @@ ENTRY_TAG_RE = re.compile(r"^##\s*\[[^\]]+\]\s*\[([^\]]+)\]")
 SEED_INTENT = "/sdlc:intent {seed} and its `yes, for the factory`"
 
 
+# A checkout's main checkout, by the checkout resolved, asked once a process (385 R7), as
+# `_COMMON_DIRS`: a failed read is never kept.
+_MAIN_CHECKOUTS: dict[Path, Path] = {}
+
+
 def main_checkout(root: Path) -> Path:
-    """The repo's main checkout, the first git lists, from any of its checkouts."""
+    """The repo's main checkout, the first git lists, from any of its checkouts. Kept in
+    `_MAIN_CHECKOUTS` once read; `root` itself, unkept, when git lists none."""
+    key = root.resolve()
+    if key in _MAIN_CHECKOUTS:
+        return _MAIN_CHECKOUTS[key]
     found = _all_checkouts(root)
-    return found[0] if found else root
+    if not found:
+        return root
+    _MAIN_CHECKOUTS[key] = found[0]
+    return found[0]
 
 
 def seed_folder(main: Path, seed: str) -> Path:
@@ -11224,6 +11286,7 @@ def _run_setup(main: Path, command: str, tree: Path) -> dict:
     timeout are the gate's. Its `command` as configured, `exit` (None when it timed out or
     couldn't start) and `output`'s tail; never raises."""
     filled = _fill(command, worktree=tree.as_posix(), main=main.as_posix())
+    _git_forget()
     try:
         done = subprocess.run(
             _sh(filled), cwd=main, capture_output=True, encoding="utf-8", errors="replace",
@@ -11547,6 +11610,7 @@ def _up(proc: subprocess.Popen, host: str, port: int, timeout: float) -> tuple[s
         if time.monotonic() > deadline:
             return f"the dev server didn't answer on {port} in {timeout}s", False
         time.sleep(0.2)
+        _git_forget()
     if answered:
         why = f"port {port} answered, but the dev server had exited {proc.returncode}"
     else:
@@ -11586,6 +11650,9 @@ def _serve(
             record["retries"].append({"port": port, "why": lost})
             record["problem"] = lost
             continue
+        # The server runs beside this process until `shots()` stops it, which empties the memo
+        # again once it has ended (385 R2).
+        _git_forget()
         try:
             proc = subprocess.Popen(
                 _sh(record["serve"]), cwd=root, stdin=subprocess.DEVNULL, stdout=sink,
@@ -11598,6 +11665,7 @@ def _serve(
         if why is None:
             return proc, port
         _stop(proc)
+        _git_forget()
         record["problem"] = why
         if not lost:
             return None, port
@@ -11639,6 +11707,7 @@ def shots(root: Path, folder: Path, label: str, ui: dict, role: str) -> tuple[li
                 # Relative to the checkout, where the command runs: the record names no machine.
                 out = path.relative_to(root).as_posix()
                 command = _fill(ui["shoot"], url=url, width=w, height=h, out=out)
+                _git_forget()
                 try:
                     done = subprocess.run(
                         _sh(command), cwd=root, capture_output=True, encoding="utf-8",
@@ -11659,6 +11728,7 @@ def shots(root: Path, folder: Path, label: str, ui: dict, role: str) -> tuple[li
         finally:
             if proc:
                 _stop(proc)
+                _git_forget()  # the server has ended (385 R2)
     if record["problem"]:
         served = log.read_text(encoding="utf-8", errors="replace").strip()[-500:]
         record["server_tail"] = served
@@ -12046,15 +12116,19 @@ def main() -> int:
     take_markers()
     ap = _parser("The sdlc-factory layer's mechanism.", True)
     args = ap.parse_args()
-    root = repo_root()
-    # A command about one change runs in its checkout; `seed`'s ids (a list) name register
-    # entries, never a change, so they leave `root` as it is.
-    if isinstance(ident := getattr(args, "id", None), str) and ident:
-        root = change_root(root, ident)
-    try:
-        return COMMANDS[args.cmd].run(root, args)
-    except UsageError as e:
-        ap.error(str(e))
+    # Git's read-only answers are kept for the whole command (385 R1), emptied at every write,
+    # child process, lock and wait (`_git_forget()`); `git_memo` is the module's global, read as
+    # the command starts, so a test's stand-in reaches it.
+    with git_memo():
+        root = repo_root()
+        # A command about one change runs in its checkout; `seed`'s ids (a list) name register
+        # entries, never a change, so they leave `root` as it is.
+        if isinstance(ident := getattr(args, "id", None), str) and ident:
+            root = change_root(root, ident)
+        try:
+            return COMMANDS[args.cmd].run(root, args)
+        except UsageError as e:
+            ap.error(str(e))
 
 
 if __name__ == "__main__":

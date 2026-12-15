@@ -264,8 +264,10 @@ def _gate_busy(root: Path, folder: Path, n: int, busy: dict, cfg: dict, land: bo
 
 
 def _pause(seconds: float) -> None:
-    """Sleep `seconds`: `park --wait`'s one pause, which the tests stand in for."""
+    """Sleep `seconds`: `park --wait`'s one pause, which the tests stand in for; the memo is
+    emptied after it (385 R3)."""
     time.sleep(max(0.0, seconds))
+    factory._git_forget()
 
 
 def cmd_park(root: Path, ident: str, wait: bool = False, clear: bool = False) -> int:

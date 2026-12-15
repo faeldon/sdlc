@@ -675,8 +675,10 @@ def hold_release(root: Path, ident: str) -> int:
 
 
 def _pause(seconds: float) -> None:
-    """Sleep `seconds`: `hold --wait`'s one pause, which the tests stand in for."""
+    """Sleep `seconds`: `hold --wait`'s one pause, which the tests stand in for; the memo is
+    emptied after it (385 R3)."""
     time.sleep(max(0.0, seconds))
+    factory._git_forget()
 
 
 def hold_wait(root: Path, ident: str) -> int:

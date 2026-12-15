@@ -32,6 +32,7 @@ REAL_PROCESS_TESTS = frozenset(
         "test_train.py::test_a_train_run_killed_at_its_gate_resumes",
         "test_train.py::test_a_killed_train_run_resumes_on_windows",
         "test_train.py::test_a_close_that_hands_off_runs_under_the_parents_hold",
+        "test_train.py::test_a_read_after_a_child_is_gits",
         "test_land.py::test_a_pinned_sdlc_call_stops_the_own_script_handoff",
         "test_land.py::test_a_change_whose_ship_wants_a_new_flag_lands_through_the_factory",
         "test_land.py::test_resolve_needs_onto_or_continue",
@@ -40,11 +41,14 @@ REAL_PROCESS_TESTS = frozenset(
 )
 
 # The module-level caches a fresh process starts empty, emptied before each call: `(module,
-# name)`, where the module is `sdlc` or one it binds by that attribute (`retro`, `board`).
+# name)`, where the module is `sdlc`, `factory`, or one `sdlc` binds by that attribute (`retro`,
+# `board`).
 RESET = (
     ("sdlc", "_TRUNKS"),
-    ("sdlc", "_MAIN_ROOTS"),
+    ("sdlc", "_COMMON_DIRS"),
     ("sdlc", "_TRACKERS"),
+    ("factory", "_COMMON_DIRS"),
+    ("factory", "_MAIN_CHECKOUTS"),
     ("board", "_HISTORY"),
     ("retro", "_READERS"),
 )
@@ -53,7 +57,7 @@ RESET = (
 EXEMPT = {
     "COMMANDS": "filled at import, by each `@command`",
     "LOOP_MARKERS": "put back after each call, as the call found it",
-    "_GIT_MEMO": "checked: a step is refused while it is open",
+    "_GIT_MEMO": "a step starts with none and leaves the parent's emptied, as a process does",
     "_LOCK_DEPTH": "checked: a call is refused while it shows `_main_lock()` held",
     "RETIRED_KEYS": "a constant table no code writes",
     "_READING": "cleared by `_read_memory()` before each memory reading it keeps",
@@ -99,7 +103,9 @@ class _Guarded(_REAL_POPEN):
         super().__init__(args, *rest, **kwargs)
 
 
-def _bound(sdlc, name: str):
+def _bound(factory, sdlc, name: str):
+    if name == "factory":
+        return factory
     return sdlc if name == "sdlc" else getattr(sdlc, name, None)
 
 
@@ -108,17 +114,17 @@ def _as_a_child(factory, sdlc, argv: list[str], cwd: Path, env: dict[str, str], 
     """The process state a child would start with, for the `with` block: `sys.argv`, the working
     directory, `os.environ` (cleared and refilled from `env`), an empty stdin, stdout and stderr
     captured into the two `io.StringIO`s it yields, `factory.LOOP_MARKERS` empty, the caches a
-    fresh process starts empty (`RESET`) emptied. Refused while `_main_lock()` is held, and, for
-    a `factory.py` step, while `factory._GIT_MEMO` is open: a child would share neither. All
-    put back in a `finally`, an exception included, which propagates."""
+    fresh process starts empty (`RESET`) emptied. Refused while `_main_lock()` is held: a child
+    would not share it. A `factory.py` step starts with no memo, so its own `main()` opens a
+    fresh one, and leaves the parent's memo, the same object, emptied, as the process boundary
+    leaves it (385 R6). All put back in a `finally`, an exception included, which propagates."""
     depth = sdlc.closing._lock_depth()
     if any(depth.values()):
         held = ", ".join(k for k, v in depth.items() if v)
         raise InProcessRefused(f"an in-process call under a held _main_lock() ({held})")
-    if step and factory._GIT_MEMO is not None:
-        raise InProcessRefused("an in-process step while factory._GIT_MEMO is open")
+    memo = factory._GIT_MEMO
     for module, name in RESET:
-        found = _bound(sdlc, module)
+        found = _bound(factory, sdlc, module)
         if found is not None and hasattr(found, name):
             getattr(found, name).clear()
     saved = (list(sys.argv), os.getcwd(), dict(os.environ), sys.stdin, sys.stdout, sys.stderr)
@@ -127,6 +133,8 @@ def _as_a_child(factory, sdlc, argv: list[str], cwd: Path, env: dict[str, str], 
     out, err = io.StringIO(), io.StringIO()
     _DEPTH[0] += 1
     try:
+        if step:
+            factory._GIT_MEMO = None
         sys.argv = list(argv)
         os.chdir(cwd)
         os.environ.clear()
@@ -145,6 +153,10 @@ def _as_a_child(factory, sdlc, argv: list[str], cwd: Path, env: dict[str, str], 
         factory.LOOP_MARKERS.update(markers)
         depth.clear()
         depth.update(held_before)
+        if step:
+            if memo is not None:
+                memo.clear()
+            factory._GIT_MEMO = memo
 
 
 def _exit(main) -> int:

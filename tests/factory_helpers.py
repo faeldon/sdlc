@@ -55,17 +55,18 @@ def _git(root: Path, *args: str) -> str:
     return out.stdout.strip()
 
 
-def git_calls(monkeypatch) -> list[tuple[str, ...]]:
+def git_calls(monkeypatch, children: bool = False) -> list[tuple[str, ...]]:
     """Every git subprocess started from now on, in this process, as its argv after `git` (the
     `-C` root first, as the factory passes it): `subprocess.run` wrapped where `factory.py` and
     `landing.py` reach it, each call still run. A test slices the list to count one stretch.
     A call made inside an in-process `sdlc.py` call or loop step (`in_process.inside()`) is left
-    out, as the child process it stands in for was never seen (349 R8)."""
+    out, as the child process it stands in for was never seen (349 R8); with `children`, it is
+    counted too, every git process the stretch starts (385 R11)."""
     calls: list[tuple[str, ...]] = []
     real = subprocess.run
 
     def run(argv, *args, **kwargs):
-        mine = not in_process.inside()
+        mine = children or not in_process.inside()
         if mine and isinstance(argv, (list, tuple)) and argv and argv[0] == "git":
             calls.append(tuple(str(a) for a in argv[1:]))
         return real(argv, *args, **kwargs)

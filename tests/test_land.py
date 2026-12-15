@@ -204,13 +204,12 @@ def test_in_process_sdlc_runs_only_the_factorys_own_version(tmp_path, monkeypatc
 
 
 def test_an_in_process_call_refuses_under_a_held_lock(tmp_path) -> None:
-    """349 R5: an in-process call while this thread holds `_main_lock()` is refused, naming it,
-    as is a step while the factory's git memo is open: a child would share neither."""
+    """349 R5: an in-process call while this thread holds `_main_lock()` is refused, naming it: a
+    child would not share it. (A step under an open memo is no refusal, 385 R6:
+    `test_an_in_process_step_gets_a_fresh_memo_and_empties_the_parents`.)"""
     root = _repo(tmp_path)
     with sdlc.closing._main_lock(root), pytest.raises(InProcessRefused, match="_main_lock"):
         factory._sdlc(["config"], root)
-    with factory.git_memo(), pytest.raises(InProcessRefused, match="_GIT_MEMO"):
-        factory.landing._run_one(root, ["train"], root)
     assert factory._sdlc(["config"], root)[0] == 0, "nothing held, it runs"
 
 
@@ -244,8 +243,14 @@ def test_every_module_cache_is_reset_or_named() -> None:
     assert reset <= {n for _, n in _module_empties()}, "a reset name no script binds any more"
     sdlc._TRUNKS[Path("/nowhere")] = "main"
     sdlc.retro._READERS[("x",)] = ({}, {})
+    # 385 R7, R9: each script's per-process constants.
+    seeded = [(sdlc, "_COMMON_DIRS"), (factory, "_COMMON_DIRS"), (factory, "_MAIN_CHECKOUTS")]
+    for module, name in seeded:
+        getattr(module, name)[Path("/nowhere")] = Path("/elsewhere")
     in_process.sdlc_stand_in(factory, sdlc)(["config"], ROOT)
     assert sdlc._TRUNKS.get(Path("/nowhere")) is None and ("x",) not in sdlc.retro._READERS
+    kept = [name for module, name in seeded if Path("/nowhere") in getattr(module, name)]
+    assert kept == [], f"an in-process call kept {kept}"
 
 
 def test_an_in_process_step_answers_in_the_loops_shapes(tmp_path, monkeypatch) -> None:

@@ -1024,6 +1024,9 @@ def run_probe(worktree: Path, command: str) -> tuple[str, str] | None:
     with _base_tree(home, commit) as tree:
         if tree is None:
             return "unread", f"couldn't check out the base branch at {commit[:12]}"
+        # The probe is a host's command, given the change's checkout: the memo is emptied as it
+        # starts and again once it has ended, however it ended (385 R2).
+        factory._git_forget()
         try:
             proc = subprocess.Popen(
                 factory._sh(argv), cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -1042,6 +1045,8 @@ def run_probe(worktree: Path, command: str) -> tuple[str, str] | None:
             # `_base_tree()` removes its working directory.
             _kill_group(proc)
             raise
+        finally:
+            factory._git_forget()
     return probe_answer(proc.returncode, stdout, stderr)
 
 
@@ -3694,16 +3699,17 @@ PUT_BACK = "train --stop to put every change not landed back"
 
 
 @contextmanager
-def run_lock(root: Path) -> Iterator[bool]:
+def run_lock(root: Path, probe: bool = False) -> Iterator[bool]:
     """Try the run lock for the `with` block without waiting: True when this process holds it,
-    False when another does. Outside a git repo there is none to take: True."""
+    False when another does. Outside a git repo there is none to take: True. Taken, it empties
+    the memo (385 R3), but for a `probe`, which reads nothing while it holds it."""
     where = factory._slot_dir(root)
     if where is None:
         yield True
         return
     fd = os.open(where / TRAIN_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        held = factory._try_lock(fd)
+        held = factory._try_lock(fd, forget=not probe)
         try:
             yield held
         finally:
@@ -3714,8 +3720,8 @@ def run_lock(root: Path) -> Iterator[bool]:
 
 
 def train_running(root: Path) -> bool:
-    """Whether a `train --run` holds the run lock now."""
-    with run_lock(root) as held:
+    """Whether a `train --run` holds the run lock now: a probe, lets it go at once."""
+    with run_lock(root, probe=True) as held:
         return not held
 
 
@@ -3747,7 +3753,9 @@ def _run_env(main: Path) -> dict[str, str]:
 
 
 def _run_one(main: Path, argv: list[str], cwd: Path) -> tuple[int, dict | None, str]:
-    """One command of this script, as a subprocess: its exit, its JSON, its stderr."""
+    """One command of this script, as a subprocess: its exit, its JSON, its stderr. The memo is
+    emptied before it starts (385 R2): the step may move any ref."""
+    factory._git_forget()
     done = subprocess.run(
         [sys.executable, str(factory.FACTORY_SCRIPT), *argv], cwd=cwd, env=_run_env(main),
         capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
@@ -3761,8 +3769,11 @@ def _run_one(main: Path, argv: list[str], cwd: Path) -> tuple[int, dict | None, 
 
 def _run_group(main: Path, group: list[tuple[list[str], Path]]) -> list[dict]:
     """Commands of this script started together and waited for, each a subprocess writing to a
-    file of its own (R10): each one's `argv`, exit (`code`), JSON (`out`) and stderr (`said`)."""
+    file of its own (R10): each one's `argv`, exit (`code`), JSON (`out`) and stderr (`said`).
+    The memo is emptied before they start and again once every one has ended (385 R2): they run
+    beside this process, and each may move any ref."""
     results = []
+    factory._git_forget()
     with ExitStack() as files:
         started = []
         for argv, cwd in group:
@@ -3785,6 +3796,7 @@ def _run_group(main: Path, group: list[tuple[list[str], Path]]) -> list[dict]:
                 data = None
             results.append({"argv": argv, "code": code, "said": texts[1],
                             "out": data if isinstance(data, dict) else None})  # fmt: skip
+    factory._git_forget()
     return results
 
 
@@ -3923,6 +3935,7 @@ def _run_retried(main: Path, group: list[tuple[list[str], Path]]) -> list[dict]:
             print(f"train: {' '.join(argv)} met git's lock: trying again", file=sys.stderr,
                   flush=True)  # fmt: skip
             time.sleep(LOCK_WAIT)
+            factory._git_forget()
             results[i] = _run_group(main, [(argv, cwd)])[0]
             tries += 1
     return results
@@ -3935,7 +3948,13 @@ def _run_retried(main: Path, group: list[tuple[list[str], Path]]) -> list[dict]:
 # twice with nothing changed stops it. The way out is to kill the group, as the kill tests do.
 def _run_loop(main: Path) -> int:
     """Read the train, take the step it names, read again: until `done`, or the first stop
-    (R4), a cancel between steps (R7), or the same step named twice with nothing changed."""
+    (R4), a cancel between steps (R7), or the same step named twice with nothing changed. With
+    no memo open (`factory.git_memo_off()`, 385 R4): each step opens its own."""
+    with factory.git_memo_off():
+        return _run_steps(main)
+
+
+def _run_steps(main: Path) -> int:
     where = factory._slot_dir(main)
     cancel = where / TRAIN_CANCEL if where else None
     if cancel is not None:

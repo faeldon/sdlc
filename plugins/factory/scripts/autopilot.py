@@ -293,8 +293,10 @@ PARK_SLICE = 30
 
 
 def _pause(seconds: float) -> None:
-    """The loop's one sleep, while it waits out a park: the tests stand in for it."""
+    """The loop's one sleep, while it waits out a park: the tests stand in for it. Another
+    process may move a ref meanwhile, so the memo is emptied after it (385 R3)."""
     time.sleep(max(0.0, seconds))
+    factory._git_forget()
 
 
 def _retry_in(mine: dict) -> float | None:
@@ -663,7 +665,9 @@ def _env(main: Path) -> dict[str, str]:
 
 def run_step(main: Path, argv: list[str], cwd: Path) -> dict:
     """One command of `factory.py`, as a subprocess under the run's env: its `argv`, exit
-    (`code`), JSON (`out`) and stderr (`said`). The one place the loop starts a process."""
+    (`code`), JSON (`out`) and stderr (`said`). The one place the loop starts a process; the memo
+    is emptied before it starts (385 R2), though the loop runs with none (`git_memo_off()`)."""
+    factory._git_forget()
     done = subprocess.run(
         [sys.executable, str(factory.FACTORY_SCRIPT), *argv], cwd=cwd, env=_env(main),
         capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
@@ -1346,11 +1350,9 @@ def pushed(main: Path, name: str) -> bool:
                 if ln.split(" ", 1)[-1] == f"{factory.CLOSE_PREFIX}{name}"), None)  # fmt: skip
     if not sha:
         return False
-    done = subprocess.run(
-        ["git", "-C", str(main), "merge-base", "--is-ancestor", sha, upstream],
-        capture_output=True, encoding="utf-8", env=factory.git_env(),
-    )  # fmt: skip
-    return done.returncode == 0
+    # Its exit alone answers, read through the factory's one git runner (385 R2).
+    code, _ = factory._git_call(main, ["merge-base", "--is-ancestor", sha, upstream], "text")
+    return code == 0
 
 
 # ---------------------------------------------------------------- the loop (R13–R17, R27)
@@ -1556,7 +1558,14 @@ def run_loop(main: Path) -> int:
     parked change (222 R15) is waited out, never an end: with nothing else running, the loop
     sleeps until its retry in slices of at most `PARK_SLICE` seconds, reading the cancel file
     and the budgets after each, and ends only once a cancel or a spent hour or dollar cap stops
-    every change step."""
+    every change step. With no memo open (`factory.git_memo_off()`, 385 R4), entered here on the
+    main thread before the pool starts: its steps run on threads, and each is a process that
+    opens its own."""
+    with factory.git_memo_off():
+        return _run_loop(main)
+
+
+def _run_loop(main: Path) -> int:
     state = read_state(main)
     where = factory._slot_dir(main)
     if where:
