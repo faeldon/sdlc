@@ -1087,7 +1087,8 @@ def test_a_stop_that_asks_spends_the_yes(tmp_path, capsys, monkeypatch) -> None:
 
 def _pauses(monkeypatch, then=None, most: int = 3) -> list[float]:
     """Stand in for `hold --wait`'s pause: each call recorded, `then(n)` run on the n-th, and a
-    failure past `most` calls, so a wait that never returns fails rather than loops."""
+    failure past `most` calls, so a wait that never returns fails rather than loops. Like the real
+    pause, it empties the memo after (385 R3), so what `then` moved is read anew."""
     pauses: list[float] = []
 
     def pause(seconds: float) -> None:
@@ -1095,6 +1096,7 @@ def _pauses(monkeypatch, then=None, most: int = 3) -> list[float]:
         assert len(pauses) <= most, "the wait didn't return"
         if then is not None:
             then(len(pauses))
+        factory._git_forget()
 
     monkeypatch.setattr(factory.holding, "_pause", pause)
     return pauses

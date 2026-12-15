@@ -1,0 +1,4 @@
+# Decisions
+
+- [x] D1 (builder round 1, finding): `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait` fails in a session that sets `BASH_MAX_TIMEOUT_MS`: it got `1200000` where it expected `900000`. My session sets it to 900000. With `BASH_MAX_TIMEOUT_MS` and `BASH_DEFAULT_TIMEOUT_MS` unset, all three cases pass, and none of their code is touched here. A gate run from a session with that variable set would go red regardless of the change, so the test should clear both variables itself. → decided: seen
+- [x] D2 (approver round 1, look): tests/test_machine.py: test_a_sessions_bash_timeouts_make_room_for_the_wait — it depends on the session's `BASH_MAX_TIMEOUT_MS` and `BASH_DEFAULT_TIMEOUT_MS`. The line is `D1`, so the person answers it in `/sdlc-factory:decide`. → decided: seen

@@ -106,6 +106,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import getpass
 import hashlib
 import importlib.util
@@ -121,6 +122,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import uuid
@@ -549,18 +551,23 @@ _GIT_KEPT = frozenset({"rev-parse", "show", "log", "merge-base", "rev-list", "ca
 _GIT_PASSED = frozenset({"status", "ls-files"})
 
 
+def _main_thread() -> bool:
+    """Whether this is the process's main thread, the only one the memo serves (388 R7)."""
+    return threading.current_thread() is threading.main_thread()
+
+
 @contextmanager
 def git_memo():
     """A memo of git's answers for one question's span (310): opened by `main()` for a whole
-    command (385 R1), and, for a call made without `main()` (a test's), by `landing.cmd_train()`'s
-    plain reading, by one `load_config()` call, and by each landing step for its own call (326):
-    `landing.cmd_land()`, `cmd_gate()` with `land`, `landing.cmd_land_verdicts()` and
-    `landing.cmd_land_close()`. Emptied on its way out, an exception included, so nothing
+    command (385 R1), and, for a call made without `main()` (a test's, the train driver's, a
+    host's in-process caller), by every command function for its own call (`memo_call`, 388 R1)
+    and by one `load_config()` call. Emptied on its way out, an exception included, so nothing
     outlives the call that opened it, and at every boundary it can't see across
     (`_git_forget()`). Opened again inside one already open, it is the same memo; closed for a
-    span by `git_memo_off()`."""
+    span by `git_memo_off()`. On any thread but the main one it opens nothing and leaves the
+    memo as it is (388 R7): autopilot's workers would otherwise share one dict."""
     global _GIT_MEMO
-    if _GIT_MEMO is not None:
+    if _GIT_MEMO is not None or not _main_thread():
         yield
         return
     _GIT_MEMO = {}
@@ -568,6 +575,35 @@ def git_memo():
         yield
     finally:
         _GIT_MEMO = None
+
+
+def memo_call(fn):
+    """`fn` run under `git_memo()` for each call (388 R1): every command function carries it,
+    `factory.py`'s as a decorator and each loaded module's by `_memo_commands()` as it is bound,
+    so a call made without `main()` asks each read once, and inside `main()`'s memo it is the
+    same one. `git_memo` is this module's global, read as the call starts, so a test's stand-in
+    reaches it. The wrapper is marked `_memo_call`, which `tests/test_git_reads.py` checks every
+    command function for."""
+
+    @functools.wraps(fn)
+    def call(*args, **kwargs):
+        with globals()["git_memo"]():
+            return fn(*args, **kwargs)
+
+    call._memo_call = True
+    return call
+
+
+def _memo_commands(mod) -> None:
+    """Every `cmd_*` of a module loaded by path wrapped with `memo_call` in place, as it is bound:
+    it can't name `factory` while it is defined. Its own calls by bare name reach the wrapped one,
+    and nest into the same memo."""
+    for name, fn in list(vars(mod).items()):
+        if name.startswith("cmd_") and callable(fn) and not getattr(fn, "_memo_call", False):
+            setattr(mod, name, memo_call(fn))
+
+
+_memo_commands(evidence)  # loaded before `memo_call` was defined
 
 
 @contextmanager
@@ -629,12 +665,15 @@ def _git_call(root: Path, args: tuple[str, ...] | list[str], kind: str) -> tuple
     no shell; -1 and nothing when git is absent. While `git_memo()` is open, a `keep` command's
     answer is kept under `(root, kind, args)` (`kind` is `text` for `_git()`, `z` for `_git_z()`,
     so neither's reading reaches the other's, 246), a failure kept as one; a `write` empties
-    the memo before it runs. With no memo open, git runs every time."""
+    the memo before it runs. With no memo open, git runs every time; and on any thread but the
+    main one a read is neither served from the memo nor kept in it, though a write still empties
+    it (388 R7)."""
     args = tuple(args)
+    memo = _GIT_MEMO if _main_thread() else None
     cls = _git_class(args) if _GIT_MEMO is not None else "pass"
     key = (str(root), kind, args)
-    if cls == "keep" and _GIT_MEMO is not None and key in _GIT_MEMO:
-        return _GIT_MEMO[key]
+    if cls == "keep" and memo is not None and key in memo:
+        return memo[key]
     if cls == "write":
         _git_forget()
     try:
@@ -645,8 +684,8 @@ def _git_call(root: Path, args: tuple[str, ...] | list[str], kind: str) -> tuple
         answer = (done.returncode, done.stdout)
     except FileNotFoundError:
         answer = (-1, "")
-    if cls == "keep" and _GIT_MEMO is not None:
-        _GIT_MEMO[key] = answer
+    if cls == "keep" and memo is not None:
+        memo[key] = answer
     return answer
 
 
@@ -912,14 +951,30 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     return cfg, warnings
 
 
+# The base branch's `factory.toml` as text, or None where its commit has none, by `(common dir,
+# commit id, path)` (388 R5): a commit id names fixed content, so this is never stale, and the
+# common dir keeps one repo's entry from answering another's read.
+_BASE_FILES: dict[tuple[Path, str, str], str | None] = {}
+
+
 def _base_factory(root: Path) -> dict:
     """The base branch's `factory.toml`, never this checkout's: what a change may do unasked is
-    set where the change can't edit it. Empty when there is none, or it won't parse."""
-    base = _base(root)
+    set where the change can't edit it. Empty when there is none, or it won't parse. Read at the
+    base's tip commit (`_base_tip()`), once a commit a process (`_BASE_FILES`), and parsed on
+    every call, so no caller shares a dict; a moved base is a new commit id, read anew."""
+    base, tip = _base_tip(root)
     if not base:
         return {}
+    common = _slot_dir(root)
+    key = (common, tip, CONFIG_FILE.as_posix()) if common and tip else None
+    if key is not None and key in _BASE_FILES:
+        text = _BASE_FILES[key]
+    else:
+        text = _git(root, "show", f"{tip or base}:{CONFIG_FILE.as_posix()}")
+        if key is not None:
+            _BASE_FILES[key] = text
     try:
-        return tomllib.loads(_git(root, "show", f"{base}:{CONFIG_FILE.as_posix()}") or "")
+        return tomllib.loads(text or "")
     except tomllib.TOMLDecodeError:
         return {}
 
@@ -1314,6 +1369,12 @@ def _base(root: Path) -> str | None:
     """The branch a change lands on: `[git] base` in the main checkout's `.sdlc/config.toml`
     (`main_checkout()`), never a change's worktree's, which would let a change pick whose policy
     governs it (367); else `main` when it exists. None when neither is a branch here."""
+    return _base_tip(root)[0]
+
+
+def _base_tip(root: Path) -> tuple[str | None, str | None]:
+    """`_base()`'s branch and its tip's commit id, which the same `rev-parse --verify` prints
+    (388 R5); `(None, None)` when there is no base branch."""
     try:
         data = tomllib.loads((main_checkout(root) / SDLC_CONFIG).read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
@@ -1321,9 +1382,9 @@ def _base(root: Path) -> str | None:
     git = data.get("git")
     named = git.get("base") if isinstance(git, dict) else None
     for ref in (named, "main"):
-        if isinstance(ref, str) and ref and _git(root, "rev-parse", "--verify", "-q", ref):
-            return ref
-    return None
+        if isinstance(ref, str) and ref and (tip := _git(root, "rev-parse", "--verify", "-q", ref)):
+            return ref, tip
+    return None, None
 
 
 def _review_list(root: Path, base: str, key: str) -> list[str]:
@@ -1807,6 +1868,7 @@ def emit(out: dict, code: int = 0) -> int:
     return code
 
 
+@memo_call
 def cmd_config(root: Path) -> int:
     cfg, warnings = load_config(root)
     return emit({"config_file": str(CONFIG_FILE), **cfg, "warnings": warnings})
@@ -2155,6 +2217,7 @@ DATA_SUFFIXES = (".toml", ".yaml", ".yml", ".json")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)
 
 
+@memo_call
 def cmd_start(root: Path, ident: str, purpose: str) -> int:
     """Whether a factory step may start on this change now, and what it will run with
     (`_start_out()`); with none refused, what the change closes, recorded in the ledger. An
@@ -3275,6 +3338,7 @@ def reraise_of(
     return None
 
 
+@memo_call
 def cmd_decisions(root: Path, ident: str) -> int:
     """Bring every decision the agents raised into `decisions.md`, once each, with a stable id,
     and say which blocking ones are still waiting for the person. The ledger is the one place a
@@ -3517,6 +3581,7 @@ def version_mismatches(folder: Path, rnd: int) -> list[dict]:
     return found
 
 
+@memo_call
 def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     """What the person has to decide on a change at `stage: test`, for `/sdlc-factory:decide`,
     writing nothing: the approver's `decision`; `items`, every open ledger line in id order, each
@@ -3640,6 +3705,7 @@ def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
     return answer, None
 
 
+@memo_call
 def cmd_answer(root: Path, ident: str, decision: str, by: str) -> int:
     """Answer open ledger line `decision` as autopilot (216 R5, R17): ticked, with
     `DECIDED_AUTOPILOT` and `autopilot_answer()`'s answer, never `DECIDED`, the person's word.
@@ -3933,6 +3999,7 @@ def _record_land(
 STOPPED = Path("runs") / "stopped.md"
 
 
+@memo_call
 def cmd_verdicts(
     root: Path, ident: str, head: str | None, record: bool = False, now: datetime | None = None
 ) -> int:
@@ -4040,6 +4107,7 @@ def cli_verdicts(root: Path, args) -> int:
     return cmd_verdicts(root, args.id, args.head, args.record)
 
 
+@memo_call
 def cmd_carry(root: Path, ident: str) -> int:
     """Each change the last complete round still asks for and the arbiter kept (every one, in a
     round from before there was an arbiter), every pre-existing problem a reviewer found, and each
@@ -4299,6 +4367,7 @@ def _tree_hashes(root: Path, base: str) -> dict[str, str]:
     return found
 
 
+@memo_call
 def cmd_snapshot(root: Path, ident: str, n: int) -> int:
     """Write `build/round-<N>.files`: a hash of every path the change touches as round `n`'s build
     left it, so the next round's reviewers read what the rework changed. A file in the change's
@@ -4959,6 +5028,7 @@ def forbidden_lines(folder: Path, root: Path | None = None) -> list[str]:
     return found
 
 
+@memo_call
 def cmd_defuse(root: Path, ident: str) -> int:
     """Rewrite each line in the change's folder that `forbidden_lines()` names, through
     `_own_folder()` and `_defused()`, as the factory would have filed it: a record filed before
@@ -6373,6 +6443,7 @@ def _stamp_of(when: datetime) -> str:
     return when.strftime(STAMP_FORMAT)
 
 
+@memo_call
 def cmd_check(root: Path, ident: str) -> int:
     """Run the base branch's `[commands] check` in the change's worktree, as `gate` does, holding
     a gate's weight in the machine's pool while it runs, less what the agent session that runs it
@@ -6443,7 +6514,7 @@ def cli_check(root: Path, args) -> int:
 
 
 def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
-    """`cmd_gate()`'s body, under the memo it opens for a landing's gate."""
+    """`cmd_gate()`'s body, under its command's memo (`memo_call`)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -6575,6 +6646,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
     return emit(out, 0 if verdict == "PASS" else 1)
 
 
+@memo_call
 def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) -> int:
     """Run the base branch's `[commands] check` in the change's worktree on its newest build, and
     add the attempt to `build/round-<N>.gate.md`; with `land`, on the change as a landing rebased
@@ -6585,10 +6657,9 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
     `Scope: round`, and the output names the `scope` (and `why`, when the round fell back to
     `check`). PASS only on exit 0, within `GATE_TIMEOUT`, with
     the tree as it found it. Writes only that file, its copy of the output holding no path of
-    this machine's (`_placeholders()`): the record is committed with the change. With `land`,
-    git's answers are kept for this call alone (`git_memo()`, 326)."""
-    with git_memo() if land else nullcontext():
-        return _gate_step(root, ident, land, build)
+    this machine's (`_placeholders()`): the record is committed with the change. git's answers
+    are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken."""
+    return _gate_step(root, ident, land, build)
 
 
 @command(
@@ -6640,6 +6711,7 @@ def set_stage(text: str, stage: str, today: str) -> tuple[str, list[str]]:
     return "".join(lines), [k for k in wanted if k not in seen]
 
 
+@memo_call
 def cmd_stage(root: Path, ident: str, stage: str) -> int:
     folder, refusal = find_change(root, ident)
     if refusal:
@@ -6686,6 +6758,7 @@ def cli_hold(root: Path, args) -> int:
     )
 
 
+@memo_call
 def cmd_urgent(root: Path, ident: str, clear: bool = False) -> int:
     """Mark change `ident` urgent in the gate queue (309 R7), or take the mark away with `clear`:
     `URGENT_FILE` in the git common dir, `{"changes": {"<NNN-slug>": "<UTC stamp>"}}`, written by
@@ -6737,6 +6810,7 @@ def _scaffold(text: str) -> bool:
     return len(PROMPT_RE.findall(text)) >= UNFILLED_THRESHOLD
 
 
+@memo_call
 def cmd_write_spec(root: Path, ident: str, by: str | None = None) -> int:
     """Copy `runs/spec-draft.md` into `spec.md`, byte for byte, once the person said yes, or, with
     `by` `autopilot`, once its run's yes did (216 R11), only in a live run's children (R2). Refused,
@@ -6779,6 +6853,7 @@ def cli_write_spec(root: Path, args) -> int:
     return cmd_write_spec(root, args.id, args.by)
 
 
+@memo_call
 def cmd_upgrade(root: Path, ident: str) -> int:
     """Upgrade a Tier 1 change to Tier 2 during its run, once the person's answer to a blocking
     decision said so: refused unless `verdicts` names `upgrade`. Writes
@@ -6822,6 +6897,7 @@ def cli_upgrade(root: Path, args) -> int:
     return cmd_upgrade(root, args.id)
 
 
+@memo_call
 def cmd_move(root: Path, ident: str) -> int:
     """Move a Tier 2 requirement to the spec's Verification, once the person's answer to a
     blocking decision said so (241 R11, R12): refused unless `verdicts` names `move`, and for a
@@ -6864,6 +6940,7 @@ def cli_move(root: Path, args) -> int:
     return cmd_move(root, args.id)
 
 
+@memo_call
 def cmd_amend(root: Path, ident: str) -> int:
     """Add a requirement to a Tier 2 spec, once the person's answer to a blocking decision said
     so (378 R11, R12): refused unless `verdicts` names `amend`, and for a line autopilot decided
@@ -6914,6 +6991,7 @@ TELL_FILE = Path("runs") / "tell.md"
 R_LINE_RE = re.compile(r"^- \[[ x]\] R(\d+) \(")
 
 
+@memo_call
 def cmd_tell(root: Path, ident: str, to: str) -> int:
     """Write the person's words from `runs/tell.md` into `decisions.md` (378 R1, R10): with `to`
     `direction`, `- [x] R<n> (person, direction): <words>` at the end, `<n>` one past the highest
@@ -6992,6 +7070,7 @@ def cli_tell(root: Path, args) -> int:
     return cmd_tell(root, args.id, args.to)
 
 
+@memo_call
 def cmd_restart(root: Path, ident: str, words: str | None) -> int:
     """Send an escalated change back to the factory, once the person said yes: the checks `start`
     made (`restart_state()`), then `build/round-<R>.restart.md`, then `decision.md` renamed to
@@ -8024,6 +8103,7 @@ def raised_input(text: str, cap: int) -> dict | None:
                                    "updatedInput": {**given, "timeout": raised}}}  # fmt: skip
 
 
+@memo_call
 def cmd_command_timeout(text: str, cap: int) -> int:
     """Print `raised_input()`'s answer for the hook's JSON, when there is one; exit 0 always, so
     a broken hook never blocks a call (374 R8)."""
@@ -8190,6 +8270,7 @@ def _run_unheld(command: str) -> int:
     return 128 - done.returncode if done.returncode < 0 else done.returncode
 
 
+@memo_call
 def cmd_command_run(
     root: Path, change: str, level: str, record: Path | None, command: str,
     log: Path | None = None,
@@ -9058,6 +9139,7 @@ def _requirements_preview(text: str, path: Path) -> str:
     return _preview_cut(f"## Requirements\n\n{body}", path.as_posix())
 
 
+@memo_call
 def cmd_agent(
     root: Path,
     ident: str,
@@ -9394,6 +9476,7 @@ def _intent_template(main: Path) -> str:
     return (path.parents[1] / "templates" / "intent.md").as_posix() if path else "intent.md"
 
 
+@memo_call
 def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
     """Run autopilot's planner (`wave`) or its intent-writer (`intent --seed`) as a fresh session
     in the main checkout, and file its reply in the run's report folder (216 R11): only in a live
@@ -9618,6 +9701,7 @@ def _sdlc(
     return done.returncode, data if isinstance(data, dict) else None, done.stdout + done.stderr
 
 
+@memo_call
 def cmd_fresh(root: Path, ident: str) -> int:
     """Bring change `ident`'s branch up to date with the base branch before a run starts, through
     `sdlc.py base` of this factory's own version, and `sdlc.py resolve` when `base` refuses on a
@@ -9706,6 +9790,7 @@ def cli_fresh(root: Path, args) -> int:
     return cmd_fresh(root, args.id)
 
 
+@memo_call
 def cmd_sdlc_path() -> int:
     path, why = sdlc_path()
     return emit(
@@ -9861,6 +9946,7 @@ def _accept_by() -> str | None:
     return None
 
 
+@memo_call
 def cmd_accept(root: Path, ident: str) -> int:
     """Run change `ident`'s acceptance checks through `sdlc.py accept`, in its worktree, and add
     the attempt to `build/land-accept.md`, in the gate file's shape: never reading or running
@@ -10008,6 +10094,7 @@ def _note_line(folder: Path, line_re: re.Pattern, line: str) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
+@memo_call
 def cmd_cases(root: Path, ident: str, skip: str | None = None) -> int:
     """Run the skills' cases change `ident`'s diff calls for through `sdlc.py run-cases`, under its
     own cost cap, and write what ship reads into `findings.md`'s note: run-cases' own `note`, as
@@ -10323,6 +10410,7 @@ def closes(root: Path, base: str) -> tuple[dict[str, dict], list[dict]]:
     return by_name, fixed
 
 
+@memo_call
 def cmd_escapes(root: Path, limit: int) -> int:
     """The bugs that escaped a review and the change each came in with, newest reported first: the
     fixed ones from `Sdlc-Fixes`, the open ones from the register. Each with the diff to replay:
@@ -10702,6 +10790,7 @@ def _other_folders(main: Path, lead: str, ids: list[str]) -> list[str]:
     return found
 
 
+@memo_call
 def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     """Prepare the private draft folder of the seed group `ids` (one or more register ids, a
     repeat once, the first its lead), `.sdlc/reports/seeds/<lead>/`, writing only its `entry.md`,
@@ -10861,6 +10950,7 @@ def seed_spec_prompt(main: Path, folder: Path, words: str | None, recheck: bool)
     return f"{head} {prompt_part('spec', 'draft')} {prompt_part('spec', 'seed')}{offer}"
 
 
+@memo_call
 def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> int:
     """Run the spec-writer on seed `seed`'s draft intent before any change exists, as a session in
     the main checkout, and file its reply in the seed folder's `runs/` as `agent` files a change's
@@ -11090,6 +11180,7 @@ def missing_waits(folder: Path, seeds: dict) -> list[str]:
     return [n for n in group_depends(ids, seeds) if int(n) not in values]
 
 
+@memo_call
 def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     """Whether a build may start on seed `seed`'s drafts, and what it will run with, as `start`
     says for a change: the run's fields for the draft's tier, the seed's, and the question and
@@ -11343,6 +11434,7 @@ def _listed_value(ids: list[str]) -> str:
     return f"[{', '.join(ids)}]"
 
 
+@memo_call
 def cmd_open_seed(root: Path, seed: str) -> int:
     """After the person's yes, open seed group `seed` (its lead) as the change its drafts
     describe: refused, running nothing, under a live autopilot run (`autopilot_running()`), and,
@@ -11736,6 +11828,7 @@ def shots(root: Path, folder: Path, label: str, ui: dict, role: str) -> tuple[li
     return paths, record
 
 
+@memo_call
 def cmd_shots(root: Path, ident: str, n: int, role: str) -> int:
     """Round `n`'s screenshots of the change's pages, for its `role` UI reviewer (`shots()`)."""
     folder, refusal = find_change(root, ident)
@@ -11760,6 +11853,7 @@ def cli_shots(root: Path, args) -> int:
     return cmd_shots(root, args.id, args.round, args.role)
 
 
+@memo_call
 def cmd_report_dir(root: Path, kind: str) -> int:
     """A fresh run folder under `.sdlc/reports/`, which ignores itself, for an eval or a review to
     write into: `<kind>-<date>-<n>/`."""
@@ -11787,6 +11881,7 @@ def _run_order(path: Path) -> tuple[str, int]:
     return day, int(n) if n.isdigit() else 0
 
 
+@memo_call
 def cmd_score(root: Path, run_rel: str) -> int:
     """Score an eval's run: a reviewer caught a bug when one of its `CHANGE:` lines sits on the
     bug's paths, missed it when none does, and is `unknown` when the paths weren't recorded, never
@@ -11862,6 +11957,7 @@ def _open_change_paths(root: Path, base: str) -> set[str]:
     return touched
 
 
+@memo_call
 def cmd_slice(root: Path, paths: list[str], limit: int) -> int:
     """The code a review looks at: the paths named; else the tracked files under the base
     branch's `[review] sensitive`; else the `limit` least recently changed tracked files. Paths an
@@ -11917,6 +12013,7 @@ def _load_landing():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.factory = _Names(globals())
+    _memo_commands(mod)
     return mod
 
 
@@ -11933,6 +12030,7 @@ def _load_run_state():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.factory = _Names(globals())
+    _memo_commands(mod)
     return mod
 
 
@@ -11950,6 +12048,7 @@ def _load_parking():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.factory = _Names(globals())
+    _memo_commands(mod)
     return mod
 
 
@@ -11967,6 +12066,7 @@ def _load_holding():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.factory = _Names(globals())
+    _memo_commands(mod)
     return mod
 
 
@@ -11983,6 +12083,7 @@ def _load_autopilot():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.factory = _Names(globals())
+    _memo_commands(mod)
     return mod
 
 

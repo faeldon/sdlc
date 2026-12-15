@@ -49,6 +49,7 @@ RESET = (
     ("sdlc", "_TRACKERS"),
     ("factory", "_COMMON_DIRS"),
     ("factory", "_MAIN_CHECKOUTS"),
+    ("factory", "_BASE_FILES"),
     ("board", "_HISTORY"),
     ("retro", "_READERS"),
 )

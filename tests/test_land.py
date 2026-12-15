@@ -247,9 +247,18 @@ def test_every_module_cache_is_reset_or_named() -> None:
     seeded = [(sdlc, "_COMMON_DIRS"), (factory, "_COMMON_DIRS"), (factory, "_MAIN_CHECKOUTS")]
     for module, name in seeded:
         getattr(module, name)[Path("/nowhere")] = Path("/elsewhere")
+    # 388 R6: the base branch's `factory.toml`, kept by commit.
+    factory._BASE_FILES[(Path("/nowhere"), "0" * 40, "f")] = "mode = 'auto'"
+    seeded.append((factory, "_BASE_FILES"))
     in_process.sdlc_stand_in(factory, sdlc)(["config"], ROOT)
     assert sdlc._TRUNKS.get(Path("/nowhere")) is None and ("x",) not in sdlc.retro._READERS
-    kept = [name for module, name in seeded if Path("/nowhere") in getattr(module, name)]
+    kept = [
+        name
+        for module, name in seeded
+        if any(
+            Path("/nowhere") in (k if isinstance(k, tuple) else (k,)) for k in getattr(module, name)
+        )
+    ]
     assert kept == [], f"an in-process call kept {kept}"
 
 

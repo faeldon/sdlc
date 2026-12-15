@@ -4485,7 +4485,8 @@ def _tag_steps(monkeypatch) -> tuple[list[tuple[str, bool]], list[bool]]:
 @needs_uv
 def test_each_landing_step_opens_one_memo_for_its_call(tmp_path, capsys, monkeypatch) -> None:
     """326 R3: `land`, `gate --land`, `land-verdicts` and `land --close` each emit with a memo
-    open; a build round's `gate`, called by itself, opens none. 385 R10: each step's memo is its
+    open; and (388 R8) so does a build round's `gate`, called by itself, under its command's memo
+    (`memo_call`), as every command now is. 385 R10: each step's memo is its
     command's, `main()`'s, so none outlives a `factory.main()` call. A train of one takes every
     one of those steps (339): driven to its close, `land-verdicts` run through `main()`, then
     `train --run`, its steps in process, each through `main()`."""
@@ -4505,7 +4506,7 @@ def test_each_landing_step_opens_one_memo_for_its_call(tmp_path, capsys, monkeyp
     assert (code, out.get("done")) == (0, True), out
     steps = {tag for tag, _ in emitted}
     assert steps == {"gate", "land", "gate --land", "land-verdicts", "land --close"}, emitted
-    wrong = [(tag, open_) for tag, open_ in emitted if open_ != (tag != "gate")]
+    wrong = [(tag, open_) for tag, open_ in emitted if not open_]
     assert not wrong, f"a step emitted with the memo the wrong way: {wrong}"
     assert returned and all(returned), f"a memo outlived its main(): {returned}"
 
@@ -4553,6 +4554,39 @@ def test_a_landing_gate_keeps_nothing_across_its_slot_wait(tmp_path, capsys, mon
     assert entered and entered[0], "the step's memo held answers as it entered its slot"
 
 
+def test_a_build_rounds_gate_reads_a_tip_moved_in_its_slot_wait(tmp_path, capsys, monkeypatch):
+    """388 R4: a build round's gate called directly, now under its command's memo, holds answers
+    as it enters its slot, and reads the base's tip moved while it waited anew: no answer kept as
+    it entered is still there when the host's check starts, and the tip it reads then is git's."""
+    root, trees = _three(tmp_path, check="true", n=1)
+    real_slot, real_check = factory.machine_slots, factory._run_check
+    entered: list[dict] = []
+    tips: list[tuple[str, str | None]] = []
+
+    @contextlib.contextmanager
+    def slot(*args, **kwargs):
+        entered.append(dict(factory._GIT_MEMO or {}))
+        factory._git(root, "rev-parse", "main")  # kept, as the wait begins
+        _git(root, "commit", "--allow-empty", "-q", "-m", "moved while the gate waited")
+        with real_slot(*args, **kwargs) as held:
+            yield held
+
+    def check(*args, **kwargs):
+        memo = factory._GIT_MEMO or {}
+        stale = [key for key, kept in entered[-1].items() if memo.get(key) is kept]
+        assert not stale, f"kept across the slot wait: {stale}"
+        tips.append((_git(root, "rev-parse", "main"), factory._git(root, "rev-parse", "main")))
+        return real_check(*args, **kwargs)
+
+    monkeypatch.setattr(factory, "machine_slots", slot)
+    monkeypatch.setattr(factory, "_run_check", check)
+    code, out = _run(capsys, factory.cmd_gate, trees[0], "001")
+    assert (code, out.get("verdict")) == (0, "PASS"), out
+    assert entered and entered[0], "the command's memo held answers as it entered its slot"
+    assert tips and tips[0][0] == tips[0][1], f"the memo's tip, not git's: {tips}"
+    assert factory._GIT_MEMO is None, "the memo outlived its command"
+
+
 # What R5 compares of every JSON a reading or a step prints.
 COMPARED = ("next", "change", "state", "verdict", "refusals")
 
@@ -4591,8 +4625,9 @@ def test_the_step_memos_change_no_step(tmp_path, capsys, monkeypatch) -> None:
 
 # The git calls the steps a driven train of three takes (`land`, `gate --land`, `land --close`)
 # start in this process, at most: measured at 149 with the step memos (326 R6, notes.md), and at
-# 395 with `git_memo` stood out.
-STEP_GIT_BOUND = 175
+# 395 with `git_memo` stood out; 146 on the base branch before 388, 142 with every command's memo
+# and the base's `factory.toml` read once a commit (388 R9, its notes.md), the bound that plus 10%.
+STEP_GIT_BOUND = 156
 
 
 @needs_uv
@@ -4625,12 +4660,11 @@ def test_a_driven_trains_steps_read_git_within_their_bound(tmp_path, capsys, mon
 
 
 # Every git process a driven train of two starts, `train --begin` and every in-process step's and
-# `sdlc.py` call's included (385 R11): 593 on the base branch before 385, 535 with it, the bound
-# that plus 10%. Not half the base's, as R11 asked: the driver calls each step's `cmd_*` by
-# itself, never through `main()`, and every step is a process of its own asking its own
-# questions (notes.md, `## Measurements`); the person accepted this bound as built (decisions.md,
-# D1).
-TRAIN_GIT_BOUND = 588
+# `sdlc.py` call's included (385 R11): 593 on the base branch before 385, 535 with it; 527 on the
+# base branch before 388, measured by this test with the bound set to 0, and 508 with every
+# command function under its own memo (`memo_call`) and the base's `factory.toml` read once a
+# commit (388 R9, its notes.md, `## Measurements`), the bound that plus 10%.
+TRAIN_GIT_BOUND = 559
 
 
 @needs_uv

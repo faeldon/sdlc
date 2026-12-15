@@ -9,6 +9,8 @@ import ast
 import importlib.util
 import os
 import subprocess
+import threading
+import types
 from pathlib import Path
 
 import in_process
@@ -462,3 +464,161 @@ def test_a_factory_command_asks_each_read_once(tmp_path, capsys, monkeypatch) ->
     twice = sorted({c for c in kept if kept.count(c) > 1})
     assert kept and twice == [], f"asked again: {twice}"
     assert factory._GIT_MEMO is None, "the memo outlived its command"
+
+
+# ---------------------------------------------------------------- a direct call's memo (388)
+
+
+def _command_functions() -> dict[str, object]:
+    """Every `cmd_*` reachable as `factory.cmd_*` or `factory.<module>.cmd_*`, a module being one
+    the factory loads by path and binds (`factory` set to its `_Names`), by that dotted name."""
+    found = {f"factory.{n}": f for n, f in vars(factory).items() if n.startswith("cmd_")}
+    for owner, mod in vars(factory).items():
+        if isinstance(mod, types.ModuleType) and isinstance(
+            getattr(mod, "factory", None), factory._Names
+        ):
+            found |= {
+                f"factory.{owner}.{n}": f for n, f in vars(mod).items() if n.startswith("cmd_")
+            }
+    return {name: fn for name, fn in found.items() if callable(fn)}
+
+
+@pytest.mark.portable
+def test_every_command_function_opens_the_memo() -> None:
+    """388 R1: every command function, `factory.py`'s and each loaded module's, carries the mark
+    `memo_call` sets, so a `cmd_*` added later without it fails here."""
+    found = _command_functions()
+    for module in ("landing", "autopilot", "holding", "parking"):
+        assert any(n.startswith(f"factory.{module}.cmd_") for n in found), module
+    assert len(found) >= 48, sorted(found)
+    bare = sorted(n for n, fn in found.items() if not getattr(fn, "_memo_call", False))
+    assert bare == [], f"a command function that opens no memo: {bare}"
+
+
+@pytest.mark.portable
+def test_a_command_called_directly_asks_each_read_once(tmp_path, capsys, monkeypatch) -> None:
+    """388 R2: `cmd_verdicts()` called directly, with no `main()`, from the main checkout on a
+    change in its worktree (the checkout `change_root()` finds for it, as `main()` passes),
+    asks git each `keep`-class question once for a root; and leaves no memo once it returns."""
+    root = _repo(tmp_path)
+    tree = _change(root, "001-aa")
+    (tree / ".sdlc" / "work" / "001-aa" / "intent.md").write_text(INTENT, "utf-8", newline="\n")
+    _git(tree, "commit", "-q", "-am", "intent")
+    monkeypatch.chdir(root)
+    where = factory.change_root(root, "001")
+    assert where.resolve() == tree.resolve()
+    calls = git_calls(monkeypatch, children=True)
+    assert factory.cmd_verdicts(where, "001", None) == 0, capsys.readouterr()
+    assert '"next"' in capsys.readouterr().out
+    kept = [c for c in calls if factory._git_class(c[2:]) == "keep"]
+    twice = sorted({c for c in kept if kept.count(c) > 1})
+    assert kept and twice == [], f"asked again: {twice}"
+    assert factory._GIT_MEMO is None, "the memo outlived its command"
+
+
+@pytest.mark.portable
+def test_a_command_memo_nests_and_ends_with_its_call(tmp_path) -> None:
+    """388 R3: a command called inside an open memo shares it and leaves it open; one that raises
+    leaves no memo it opened; one called inside `git_memo_off()` opens its own, which ends with
+    the call, so the loops keep nothing across steps."""
+    root = _repo(tmp_path)
+    seen: list[object] = []
+
+    @factory.memo_call
+    def command(fail: bool = False) -> int:
+        seen.append(factory._GIT_MEMO)
+        factory._git(root, "rev-parse", "HEAD")
+        if fail:
+            raise RuntimeError("the command failed")
+        return 0
+
+    with factory.git_memo():
+        outer = factory._GIT_MEMO
+        assert command() == 0
+        assert seen[-1] is outer and factory._GIT_MEMO is outer and outer, "the outer, shared"
+    assert factory._GIT_MEMO is None
+    with pytest.raises(RuntimeError, match="the command failed"):
+        command(fail=True)
+    assert seen[-1] is not None and factory._GIT_MEMO is None, "a raising call's memo outlived it"
+    with factory.git_memo():
+        outer = factory._GIT_MEMO
+        with factory.git_memo_off():
+            assert command() == 0
+            assert seen[-1] is not None and seen[-1] is not outer, "its own, inside the loop"
+            assert factory._GIT_MEMO is None, "the step's memo outlived it in the loop"
+        assert factory._GIT_MEMO is outer
+
+
+@pytest.mark.portable
+def test_a_write_inside_a_command_memo_is_seen(tmp_path) -> None:
+    """388 R4: a function wrapped as the commands are reads a branch tip, commits through
+    `factory._git`, and reads again: the second read is git's new tip, never the memo's."""
+    root = _repo(tmp_path)
+
+    @factory.memo_call
+    def command() -> tuple[str, str]:
+        old = factory._git(root, "rev-parse", "main")
+        assert factory._GIT_MEMO, "the read is kept"
+        factory._git(root, "commit", "-q", "--allow-empty", "-m", "a write inside")
+        return old, factory._git(root, "rev-parse", "main")
+
+    old, new = command()
+    assert new == _git(root, "rev-parse", "main") != old
+
+
+def _toml(root: Path, text: str) -> None:
+    (root / ".sdlc" / "factory.toml").write_text(text, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "factory.toml")
+
+
+@pytest.mark.portable
+def test_the_base_factory_is_read_once_a_commit(tmp_path, monkeypatch) -> None:
+    """388 R5: with no memo open, `_base_factory()` called three times starts one `show` for the
+    base's tip; each call gets a dict of its own; and after a commit to the base branch that
+    changes `factory.toml`, the next call returns the new table. A base with no file is kept as
+    none."""
+    root = _repo(tmp_path)
+    calls = git_calls(monkeypatch)
+    assert [factory._base_factory(root) for _ in range(3)] == [{}, {}, {}]
+    assert len(_counted(calls, "show")) == 1, calls
+    _toml(root, 'mode = "auto"\n')
+    del calls[:]
+    first = factory._base_factory(root)
+    assert first == {"mode": "auto"}
+    first["mode"] = "changed by a caller"
+    assert factory._base_factory(root) == factory._base_factory(root) == {"mode": "auto"}
+    assert len(_counted(calls, "show")) == 1, calls
+    _toml(root, 'mode = "default"\n')
+    assert factory._base_factory(root) == {"mode": "default"}, "the old table, after a move"
+
+
+@pytest.mark.portable
+def test_a_worker_thread_never_opens_or_reads_the_memo(tmp_path) -> None:
+    """388 R7: on a thread other than the main one, `load_config()` and a function wrapped as the
+    commands are open no memo, leave the main thread's in place, never get its kept answer and
+    add nothing to it."""
+    root = _repo(tmp_path)
+    key = (str(root), "text", ("rev-parse", "main"))
+    seen: dict[str, object] = {}
+
+    @factory.memo_call
+    def command() -> str | None:
+        seen["inside"] = factory._GIT_MEMO
+        return factory._git(root, "rev-parse", "main")
+
+    def work() -> None:
+        seen["config"] = factory.load_config(root)
+        seen["tip"] = command()
+
+    with factory.git_memo():
+        memo = factory._GIT_MEMO
+        memo[key] = (0, "the main thread's kept answer\n")
+        before = dict(memo)
+        worker = threading.Thread(target=work)
+        worker.start()
+        worker.join()
+        assert factory._GIT_MEMO is memo and seen["inside"] is memo, "the memo was replaced"
+        assert memo == before, f"the worker added to the memo: {set(memo) - set(before)}"
+    assert seen["tip"] == _git(root, "rev-parse", "main"), "the main thread's answer"
+    assert "config" in seen

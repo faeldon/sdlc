@@ -2046,9 +2046,8 @@ def cmd_land(root: Path, ident: str, by: str) -> int:
     bringing the change up to date is the train's (`cmd_train()`, `resolve --onto`), never a
     rebase here. A change landed before, its commit made, is `committed` again with nothing
     written. Or `refused`, with why. git's answers are kept for this call alone
-    (`factory.git_memo()`, 326)."""
-    with factory.git_memo():
-        return _land_step(root, ident, by)
+    (`factory.memo_call`, bound to every command here, 326, 388 R1)."""
+    return _land_step(root, ident, by)
 
 
 def _land_step(root: Path, ident: str, by: str) -> int:
@@ -2396,9 +2395,8 @@ def cmd_land_close(root: Path, ident: str) -> int:
     landed and the new tip it expects. Outside a train a base that moved is a stop: the train is
     what brings a change up to date. A change an earlier train committed, taken again by a train
     the person began, is recorded as theirs first (`_relanded_by_person()`, 311 D2). git's
-    answers are kept for this call alone (`factory.git_memo()`, 326)."""
-    with factory.git_memo():
-        return _land_close_step(root, ident)
+    answers are kept for this call alone (`factory.memo_call`, 326, 388 R1)."""
+    return _land_close_step(root, ident)
 
 
 def _land_close_step(root: Path, ident: str) -> int:
@@ -3039,13 +3037,10 @@ def cmd_train(
     train (R11). `--run` takes the steps itself until `done` or a stop (`_run_loop()`), holding
     the run lock; `--cancel` asks a running loop to stop after the step in flight. While a loop
     runs, `--run`, `--begin`, `--eject` and `--stop` refuse and the plain reading says `running`,
-    writing nothing, but in the loop's own children (`TRAIN_RUN_ENV`). A plain reading keeps
-    git's answers for itself alone (`factory.git_memo()`, 310): each fact asked once, nothing kept
-    past its return."""
-    if begin or eject or stop or run or cancel:
-        return _train_command(root, begin, by, eject, stop, run, cancel, fix, impacts)
-    with factory.git_memo():
-        return _train_command(root)
+    writing nothing, but in the loop's own children (`TRAIN_RUN_ENV`). Each call keeps git's
+    answers for itself alone (`factory.memo_call`, 310, 388 R1): each fact asked once, nothing
+    kept past its return, and `--run`'s loop none at all (`factory.git_memo_off()`)."""
+    return _train_command(root, begin, by, eject, stop, run, cancel, fix, impacts)
 
 
 def _train_command(
@@ -4452,9 +4447,8 @@ def cmd_land_verdicts(root: Path, ident: str, record: bool = False) -> int:
     reask, which names `/sdlc:ship`.
     It writes nothing but with `record`, which the land skill passes: then a `stop` is written to
     `runs/land-step.md` with its problems, for the board. git's answers are kept for this call
-    alone (`factory.git_memo()`, 326)."""
-    with factory.git_memo():
-        return _land_verdicts_step(root, ident, record)
+    alone (`factory.memo_call`, 326, 388 R1)."""
+    return _land_verdicts_step(root, ident, record)
 
 
 def _land_verdicts_step(root: Path, ident: str, record: bool) -> int:
