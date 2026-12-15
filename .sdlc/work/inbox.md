@@ -622,3 +622,9 @@ Paths: tests/test_machine.py
 Cost: S
 Value: med
 Raised by: 387-xdist-worksteal
+
+## [2026-12-15-16] [idea] Extend the git-read memo to the paths tests reach directly, so _base() and _base_factory() stop re-asking git
+
+385 opened `git_memo()` for each whole command in `main()`, but most tests call a `cmd_*` function directly and never pass through `main()`, so the memo never opens for them. A re-profile after 385 landed (2026-12-15, 10 cores, `-n auto`) shows the two biggest repeat readers barely moved: `_base()`'s `rev-parse --verify <base>` went 14,906 → 14,498 and `_base_factory()`'s `show <base>:.sdlc/factory.toml` 9,087 → 8,898, about 23k git processes of the suite's 231,968. Opening the memo where a `cmd_*` starts (or wherever every caller passes, not just `main()`), with the same emptying on writes, children, locks and sleeps, would cut them in tests and in any in-process caller, such as the train driver's steps, which R11 of 385 found out of the memo's reach.
+Theme: tests
+Raised 2026-12-15.
