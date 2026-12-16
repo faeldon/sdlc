@@ -398,26 +398,6 @@ Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matche
 See .sdlc/work/376-bash-rules-keep-holds/notes.md in its commit.
 Raised 2026-12-14.
 
-## [2026-12-14-29] [nit] no synthetic capture has `plain` running under `default` (the `echo` case the builder hit) or `plain` not running under `bypassPermissions`, so dropping either `plain` condition from `rules_finding()` fails no test; add one capture for each that expects None
-
-Raised by the test review of 376-bash-rules-keep-holds, round 1: tests/test_machine.py:1786: no synthetic capture has `plain` running under `default` (the `echo` case the builder hit) or `plain` not running under `bypassPermissions`, so dropping either `plain` condition from `rules_finding()` fails no test; add one capture for each that expects None
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 376-bash-rules-keep-holds (correctness)
-
-## [2026-12-14-30] [nit] every test that expects holds to stay on with a Bash rule runs at exactly `RULES_MATCH_FROM`, so `version == RULES_MATCH_FROM` in place of `>=` would pass the suite, though R5 and R6 say "at or above"; add one case with a newer `claude` and an `allow` rule
-
-Raised by the test review of 376-bash-rules-keep-holds, round 1: tests/test_machine.py:2136: every test that expects holds to stay on with a Bash rule runs at exactly `RULES_MATCH_FROM`, so `version == RULES_MATCH_FROM` in place of `>=` would pass the suite, though R5 and R6 say "at or above"; add one case with a newer `claude` and an `allow` rule
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 376-bash-rules-keep-holds (correctness)
-
 ## [2026-12-14-32] [nit] Let the arbiter count a checks.md check as a requirement's proof, as the code reviewer and approver do
 
 Left undone by 375-checks-count-and-quiet-history, filed as a nit when it landed: pre-existing: plugins/factory/agents/arbiter.md:56: the arbiter keeps a change when "a requirement it names really has no code or no test", with no exemption for one that only a revert could fail and that `checks.md` proves. It could still keep a "no test" finding for such a requirement. Add the same clause the code reviewer and approver now carry. The intent's title says "every factory role", but its Outcome names only those two, so I've filed this instead of sending it back.
@@ -440,33 +420,11 @@ Cost: S
 Value: med
 Raised by: 377-user-only-writes-ask
 
-## [2026-12-15-2] [nit] Clear inherited Bash timeout variables in the sessions timeout test
-
-Left undone by 377-user-only-writes-ask, filed as a nit when it landed: pre-existing: tests/test_machine.py:2402: `test_a_sessions_bash_timeouts_make_room_for_the_wait` doesn't clear inherited `BASH_DEFAULT_TIMEOUT_MS` or `BASH_MAX_TIMEOUT_MS`, so it fails in a builder session (from `notes.md`; I didn't rerun it).
-See .sdlc/work/377-user-only-writes-ask/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 377-user-only-writes-ask
-
 ## [2026-12-15-3] [idea] Stop when an agent removes a direction told during its session
 
 Left undone by 378-mid-run-findings, carried forward when it landed: `session_edits()` compares each watched file's text as the session started with its text as it ended. A builder that removed a direction `tell` wrote mid-session, putting back exactly the text its session started with, reads as no change at all, so the direction is lost without a stop. Closing it needs the records ledger's length (or the newest person's-write row for the change) noted when the session starts, and a stop when a row was added during the session but the ledger ends where it began. Out of R3's scope; follow-up.
 See .sdlc/work/378-mid-run-findings/notes.md in its commit.
 Raised 2026-12-15.
-
-## [2026-12-15-4] [nit] Clear BASH_DEFAULT_TIMEOUT_MS and BASH_MAX_TIMEOUT_MS in the bash-timeouts test before it runs
-
-Left undone by 378-mid-run-findings, filed as a nit when it landed: pre-existing: tests/test_machine.py:2414: `test_a_sessions_bash_timeouts_make_room_for_the_wait[host0-told0]` and `[host2-told2]` fail when `BASH_DEFAULT_TIMEOUT_MS` or `BASH_MAX_TIMEOUT_MS` is set in the shell running the tests, as in an agent session. The test doesn't clear them first.
-See .sdlc/work/378-mid-run-findings/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 378-mid-run-findings
 
 ## [2026-12-15-5] [idea] Bring a far-behind change up to date before the train stacks it
 
@@ -526,17 +484,6 @@ Left undone by 387-xdist-worksteal, carried forward when it landed: Rerun the co
 See .sdlc/work/387-xdist-worksteal/notes.md in its commit.
 Raised 2026-12-15.
 
-## [2026-12-15-15] [nit] Clear BASH_*_TIMEOUT_MS in the bash-timeouts test
-
-Left undone by 387-xdist-worksteal, filed as a nit when it landed: pre-existing: tests/test_machine.py: `test_a_sessions_bash_timeouts_make_room_for_the_wait` (`host0` and `host2` cases) fails when the caller's `BASH_DEFAULT_TIMEOUT_MS` or `BASH_MAX_TIMEOUT_MS` is set; it should `monkeypatch.delenv(..., raising=False)` both first.
-See .sdlc/work/387-xdist-worksteal/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 387-xdist-worksteal
-
 ## [2026-12-15-18] [bug] A missing serves: line reads as "serving no outcome" in start's question but as a problem in status
 
 With a product doc, an intent with no `serves:` line is worded "serving no outcome" by `factory.py`'s `serving_clause()`, the same as `serves: none`, so the person approves that. Then `sdlc.py`'s `serves_errors()` reports "serves: missing" for the open change, under both Problems and Needs you, and the board moves a running change to Needs you. Read a missing line as `none` everywhere: `serves_errors()` stops reporting it, keeping the empty, mixed, unknown-outcome and no-product-doc checks; intent and the build skill keep proposing outcomes but stop requiring the line. If it recurs, Needs you should list decisions only, not format problems.
@@ -589,49 +536,6 @@ Cut what the train's plain reading asks git. `factory.py train` with no flags (c
 Theme: landing
 Raised 2026-12-16.
 
-## [2026-12-16-6] [nit] Unset BASH_DEFAULT_TIMEOUT_MS and BASH_MAX_TIMEOUT_MS in the bash-timeouts test's `{}` and `x` cases
-
-Left undone by 396-spawn-git-in-tests, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait`'s `{}` and `x` cases read `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` from the environment the suite runs in, never unsetting them, so they fail when the gate is run from an agent session that exports them (as `factory.py check` from a builder does). They fail the same with the switch set, so they are not this change's; a `monkeypatch.delenv` of both would fix them.
-See .sdlc/work/396-spawn-git-in-tests/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 396-spawn-git-in-tests
-
-## [2026-12-16-9] [nit] Clear BASH_*_TIMEOUT_MS in the bash-timeouts test
-
-Left undone by 398-delete-round-selector, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the ambient `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`: its `host0` and `host2` cases fail when the suite runs inside a factory builder session, which sets both (420000, 900000). They pass with both unset. The test should `monkeypatch.delenv` both before setting its own.
-See .sdlc/work/398-delete-round-selector/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 398-delete-round-selector
-
-## [2026-12-16-10] [nit] `test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the ambient `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`, so its `host0` and `host2` cases fail inside a builder session.
-
-Raised by the test review of 398-delete-round-selector, round 1: tests/test_machine.py: `test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the ambient `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`, so its `host0` and `host2` cases fail inside a builder session. It should `monkeypatch.delenv` both first. `notes.md` already records this.
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 398-delete-round-selector (correctness)
-
-## [2026-12-16-11] [nit] delenv the session's bash timeout vars in test_a_sessions_bash_timeouts_make_room_for_the_wait
-
-Left undone by 399-delete-round-check-stub, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait`'s `host={}` and `BASH_DEFAULT_TIMEOUT_MS=x` cases don't `monkeypatch.delenv` `BASH_DEFAULT_TIMEOUT_MS` / `BASH_MAX_TIMEOUT_MS`, so run from inside a factory agent's session (which sets them to 420000/900000) they read the session's values and fail (720000/1200000). They pass with both unset. Out of this change's scope; a one-line `delenv` for each in the test fixes it.
-See .sdlc/work/399-delete-round-check-stub/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 399-delete-round-check-stub
-
 ## [2026-12-16-12] [idea] Refuse a round whose build edits the register
 
 A change's branch never edits `.sdlc/work/inbox.md`, but the rule is checked only at the landing's `commit`, after the build, every review round and the approver have read a diff that can never land. Seen in one host on one day: the base's check went red over a new register entry, and two of three changes built meanwhile "fixed" it by editing the register on their branch; each reached ready and was refused at `commit`, and one cost an escalation and a paid reask. Proposed: `gate` (or `verdicts`) refuses a round whose working tree touches the register, naming the file and the way out (entries go in the change's `entries.md`, which close files), so the builder restores it at its next fix in round 1; the builder's task can also say the rule beside "never commit", but the check is what holds. The issue's second half, a refused `commit` that stays `eject` after its cause is gone, is 2026-12-15-6.
@@ -649,17 +553,6 @@ Paths: plugins/factory/scripts/evidence.py
 Issue: #395
 Theme: evidence
 
-## [2026-12-16-14] [nit] test_a_sessions_bash_timeouts_make_room_for_the_wait should delenv the runner's BASH timeout vars
-
-Left undone by 400-landing-keeps-fix-and-retries-refusal, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the runner's own `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`: run from a Claude Code session that sets them, its `{}` and `x` cases fail. It should `monkeypatch.delenv` both before setting the host's. Not this change's.
-See .sdlc/work/400-landing-keeps-fix-and-retries-refusal/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_machine.py
-Cost: S
-Value: med
-Raised by: 400-landing-keeps-fix-and-retries-refusal
-
 ## [2026-12-16-15] [nit] R5 says `land-fix --commit` also removes the carried file on `FIX: ALREADY MADE`.
 
 Raised by the test review of 400-landing-keeps-fix-and-retries-refusal, round 1: tests/test_train.py:3027: R5 says `land-fix --commit` also removes the carried file on `FIX: ALREADY MADE`. The end-to-end test only covers the case where the fix is made, and the existing already-made test (`test_a_train_fix_already_made_goes_on_to_the_gate`) has no carried file. Add a carried-then-already-made case that asserts the file is gone after the next record amend.
@@ -669,3 +562,14 @@ Paths: tests/test_train.py
 Cost: S
 Value: med
 Raised by: 400-landing-keeps-fix-and-retries-refusal (correctness)
+
+## [2026-12-16-16] [nit] make the `_git` helper put git's stderr in its failure
+
+Left undone by 403-bash-timeouts-test-ignores-the-runner, filed as a nit when it landed: `tests/test_retro.py::test_the_architecture_block_stays_small_however_large_the_repo` failed once in round 1's gate (a `git commit` in its scratch repo exited 128, on the sixth `_close`), and passed run alone (36.7s). Its `_git` helper raises `CalledProcessError` with `capture_output=True`, so the gate's tail shows no git stderr and the cause can't be read. A later change could make `_git` put git's stderr in the failure, so the next flake names itself. Not this change's: it touches only `tests/test_machine.py`.
+See .sdlc/work/403-bash-timeouts-test-ignores-the-runner/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_retro.py
+Cost: S
+Value: med
+Raised by: 403-bash-timeouts-test-ignores-the-runner
