@@ -403,13 +403,6 @@ Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
 Issue: #369
 Theme: factory
 
-## [2026-12-15-12] [idea] Move the suite's costliest tests to the slow check, so most landings skip them
-
-Every landing's tip gate, `/sdlc:ship` and CI run `./check.sh`, the whole suite: 695 s on 10 cores in the 2026-12-15 profile. This repo sets no `[commands] build`/`build_when`, so the landing's slow check, which runs only when a change calls for it, goes unused. The costliest sets could move there: `real_processes` (the landing's real child processes), `browser` (Playwright), and `test_adoption.py`'s bare-repo run through `uv run --script`. `build_when` would then match the paths each set guards (`plugins/factory/scripts/landing.py`, `scripts/closing.py`, `scripts/board.py`, the PEP 723 header of `scripts/sdlc.py`), so most landings skip them, while CI's Linux job still runs everything. Config, `check.sh` and a new `build.sh` only; no plugin script changes. Open: whether `check.sh` drops those sets or `round-check.sh` alone does; what `build_when` must match so a change that breaks one of them can never land without running it; and whether CI then runs `check.sh` plus `build.sh`. To be decided once the re-profile after 385 shows what it leaves behind.
-After: 2026-12-12-3
-Theme: tests
-Raised 2026-12-15.
-
 ## [2026-12-15-13] [nit] Read the git common dir through sdlc.git_common_dir() in closing.py and board.py
 
 Left undone by 385-git-reads-memo, filed as a nit when it landed: `closing.py`'s `_lock_path()` and `board.py` read `--git-common-dir` themselves rather than through `sdlc.git_common_dir()`; R9 named `sdlc.py` alone. Cheap to route through it.
