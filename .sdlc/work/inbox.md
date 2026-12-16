@@ -431,12 +431,6 @@ Read each change's records once in retro(). scripts/retro.py's report_figures() 
 Theme: retro
 Raised 2026-12-16.
 
-## [2026-12-16-4] [idea] Cut what the train's plain reading asks git
-
-Cut what the train's plain reading asks git. `factory.py train` with no flags (cmd_train() into _train_reading(), plugins/factory/scripts/landing.py) is taken before every step, by the unattended loop and by tests/train_driver.py. 310's notes measured 352 git calls for the 12 readings of a green train of three, against 142 for all of its land, gate --land and land --close steps in 388's notes, and tests/test_train.py bounds a train of two at 559 git processes with 508 measured. 310, 385 and 388 removed repeats within one command; what is left is that every reading starts from nothing. Profile first: git processes per reading by caller, at each step of a train of three, in notes.md. Then cut where the count says. Two candidates to check, not findings: questions a reading asks about every change when only the next step's change needs them, and answers that cannot change while no step runs between two readings (a landed change's commits, the batch's order). No answer may outlive a write: the memo's rule holds (385 R1 to R4: a write, a child process, a lock or a wait empties it), and nothing is kept on disk between processes. Lower READING_GIT_BOUND, TRAIN_GIT_BOUND and STEP_GIT_BOUND in tests/test_train.py to the new figures, and record tests/test_train.py's summed durations before and after in notes.md. landing.py is on [review] sensitive.
-Theme: landing
-Raised 2026-12-16.
-
 ## [2026-12-16-12] [idea] Refuse a round whose build edits the register
 
 A change's branch never edits `.sdlc/work/inbox.md`, but the rule is checked only at the landing's `commit`, after the build, every review round and the approver have read a diff that can never land. Seen in one host on one day: the base's check went red over a new register entry, and two of three changes built meanwhile "fixed" it by editing the register on their branch; each reached ready and was refused at `commit`, and one cost an escalation and a paid reask. Proposed: `gate` (or `verdicts`) refuses a round whose working tree touches the register, naming the file and the way out (entries go in the change's `entries.md`, which close files), so the builder restores it at its next fix in round 1; the builder's task can also say the rule beside "never commit", but the check is what holds. The issue's second half, a refused `commit` that stays `eject` after its cause is gone, is 2026-12-15-6.
@@ -444,16 +438,6 @@ A change's branch never edits `.sdlc/work/inbox.md`, but the rule is checked onl
 Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md
 Issue: #394
 Theme: factory
-
-## [2026-12-16-15] [nit] R5 says `land-fix --commit` also removes the carried file on `FIX: ALREADY MADE`.
-
-Raised by the test review of 400-landing-keeps-fix-and-retries-refusal, round 1: tests/test_train.py:3027: R5 says `land-fix --commit` also removes the carried file on `FIX: ALREADY MADE`. The end-to-end test only covers the case where the fix is made, and the existing already-made test (`test_a_train_fix_already_made_goes_on_to_the_gate`) has no carried file. Add a carried-then-already-made case that asserts the file is gone after the next record amend.
-
-Theme: tests
-Paths: tests/test_train.py
-Cost: S
-Value: med
-Raised by: 400-landing-keeps-fix-and-retries-refusal (correctness)
 
 ## [2026-12-16-16] [nit] make the `_git` helper put git's stderr in its failure
 
@@ -471,3 +455,14 @@ Raised by: 403-bash-timeouts-test-ignores-the-runner
 Left undone by 405-landing-honours-the-base-ignore, carried forward when it landed: The review-staleness signal (`land_unreviewed()`, through `factory._tree_hashes()` and `_changed_with_fork()`) still counts an untracked file the base ignores as "changed since its last review", and the build-round snapshot records it. So a gate's output written before the commit takes an `auto` landing away (the gate is the person's), and a relanded change carrying such output asks the person. This change covers the untracked and dirty checks alone, as its intent scopes; the test lands as the person for that reason.
 See .sdlc/work/405-landing-honours-the-base-ignore/notes.md in its commit.
 Raised 2026-12-17.
+
+## [2026-12-17-3] [nit] make test_a_sessions_bash_timeouts_make_room_for_the_wait delenv both Bash timeout variables first
+
+Left undone by 407-train-reading-asks-git-less, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait` (`host0`, `host2`) fails inside a factory builder session. The session sets `BASH_DEFAULT_TIMEOUT_MS=420000` and `BASH_MAX_TIMEOUT_MS=900000`, and the test only sets the variables its case names, never `delenv`-ing the rest, so it reads the session's raised values. It passes with both unset. This change touches nothing in its path. The fix is for the test to `delenv` both before it sets its own.
+See .sdlc/work/407-train-reading-asks-git-less/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 407-train-reading-asks-git-less
