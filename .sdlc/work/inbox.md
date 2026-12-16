@@ -204,17 +204,6 @@ See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: autonomy
 
-## [2026-12-10-10] [nit] 327's notes.md rule (e) counts predate its F1 fix
-
-327's notes.md gives rule (e)'s count as 15 and names five files it newly picks, measured before
-its F1 fix, which also picks `test_autopilot` and `test_records_ledger` (17 on this repo).
-
-Theme: docs
-Paths: .sdlc/work/327-round-selector-runs-script/notes.md
-Cost: S
-Value: low
-Raised by: 327-round-selector-runs-script (context)
-
 ## [2026-12-10-12] [idea] Count PowerShell's file-writing cmdlets in shell_edits
 
 Left undone by 330-agents-shell-on-windows, carried forward when it landed: `metrics._shell()` misses PowerShell's own cmdlets that write a file (`Set-Content`, `Out-File`, `New-Item`, `Add-Content`): `shell_edits=` stays a lower bound on a Windows host. Worth teaching it once a retrospective shows `PowerShell:` calls on hosts (spec, Alternatives).
