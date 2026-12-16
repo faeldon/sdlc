@@ -1699,8 +1699,9 @@ def test_the_script_gates_each_build_before_any_reviewer() -> None:
 
 
 def _evidence_commands(prompt: str) -> list[str]:
-    """The `$` lines of the fenced `## Evidence` example an agent's prompt shows."""
-    example = prompt.split("```\n## Evidence\n", 1)[1].split("```", 1)[0]
+    """The `$` lines of the fenced `## Evidence` example an agent's prompt shows: its own `$`
+    lines fenced inside it (402), the example fenced in four backticks around them."""
+    example = prompt.split("````\n## Evidence\n", 1)[1].split("````", 1)[0]
     return [line[2:] for line in example.splitlines() if line.startswith("$ ")]
 
 

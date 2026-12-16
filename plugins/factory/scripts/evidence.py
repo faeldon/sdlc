@@ -80,6 +80,19 @@ problem (`CITED_REFUSED`), naming the latest refusal and saying to run it again 
 its own. A run that started and gave no exit (no result, a timeout) still counts. Which calls are
 left out is decided as the record is read; the record itself is never rewritten.
 
+A hook's refusal (402). A call a `PreToolUse` hook refused before it started is recorded as any
+call with no exit, the hook's own words its `why` (`HOOK_REFUSED_RE`, read from a captured
+stream, `_hook_refused()`), and, unlike the harness's refusals, it is a run: judged as a citation's
+latest run, it passes a citation led by `! `, whose claim is that it doesn't run, and is a problem
+for any other, for every role, in words saying a hook refused it (`CITED_HOOK_REFUSED`). Only a
+call refused whole counts: a citation that is one part of a refused call is still a problem.
+
+Doubled backslashes (402). A citation matching no run, started or refused, as written is read once
+more with each `\\\\` as `\\` (`_undoubled()`), as Markdown's escaping writes a command that held
+one, and judged against the run that reading matches, if any. One level, and one way: a citation
+that matches as written is judged as written, and a run of `\\\\` is never matched by a citation
+of `\\`.
+
 Parts of a call (249, 263). A citation no call ran whole counts as run when it is one stage of a
 `|` pipeline or one command of a `;`, `&&` or `||` chain in a call that ran (`command_parts()`,
 quotes respected; a substitution, subshell, here-string or background `&` never split, and a
@@ -421,6 +434,13 @@ def _command_key(command: str) -> str:
     (`ECHO_EXIT_RE`) dropped, so a citation with or without it names the same call (R3, R8), and
     any credential redacted as the record redacts it, so a citation still names its call."""
     return " ".join(ECHO_EXIT_RE.sub("", _redacted(command)).split())
+
+
+def _undoubled(key: str) -> str:
+    """Citation `key` with one level of doubled backslashes undone, each `\\\\` read as `\\`
+    (402): the text Markdown's escaping makes of a command that held a `\\`. Read only when `key`
+    as written matches no run, and never the other way."""
+    return key.replace("\\\\", "\\")
 
 
 # The main checkout's root as `factory._placeholders()` writes it, where no worktree's place under
@@ -864,6 +884,8 @@ CITED_NO_EXIT = "its last run has no exit"
 CITED_PART_RUN = "it ran only as part of"
 CITED_RED_RUN = "its last run exited"
 CITED_REFUSED = "the harness refused every run of it before it started"
+# A plain citation of a call a hook refused whole (402, `_hook_refused()`).
+CITED_HOOK_REFUSED = "a hook refused its last run before it started"
 # A never-ran citation of a copied reply (337 R7, `_copied()`), said in words of its own.
 CITED_COPIED = (
     "the session ran none of what it cites, and the reply repeats the one it replaced: run each "
@@ -885,6 +907,20 @@ def _refused(call: dict) -> bool:
     """Whether the harness refused `call` before its command started (322 R1): no exit, and a
     `why` in `REFUSED_BEFORE_RUN`'s words. Such a call is no run for judging."""
     return call["exit"] is None and (call["why"] or "").startswith(REFUSED_BEFORE_RUN)
+
+
+# Claude Code's words for a shell call a `PreToolUse` hook refused before it started (402): the
+# error result's first line, whether the hook denied by its JSON (`permissionDecision: deny`,
+# `tests/fixtures/stream-hook-refusal.jsonl`) or by exiting 2 (`[<hook>]: <stderr>` after it).
+# A record writes it as the call's `why`, so a record from before 402 reads the same.
+HOOK_REFUSED_RE = re.compile(r"^PreToolUse:(?:Bash|PowerShell) hook error: ")
+
+
+def _hook_refused(call: dict) -> bool:
+    """Whether a `PreToolUse` hook refused `call` before its command started (402): no exit, and
+    a `why` in the hook's words (`HOOK_REFUSED_RE`). Unlike `_refused()`'s, such a call is the
+    run a citation is judged by: a `! ` citation of it passes, a plain one is a problem."""
+    return call["exit"] is None and bool(HOOK_REFUSED_RE.match(call["why"] or ""))
 
 
 FILE_READERS = ("cat", "head", "tail")
@@ -994,8 +1030,11 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     own = _own_checkout(root)
     problems, citing, cited_home = [], 0, {own, BARE_CLONE}
     copied = _copied(record_text, calls, cited, own, folder.name)
-    for command in cited:
-        key = _command_key(command)
+
+    def lookup(key: str) -> tuple:
+        """Citation `key`'s run, `(key, rest, call, part, flip, why)`: as `_expected_run()` finds
+        it, else as the rest of a `cd` home, `why` the latest refusal's when only refused calls
+        ran it (322)."""
         call, part, flip = _expected_run(calls, key, folder.name)
         rest = _home_cd(key, cited_home) if call is None and part is None else None
         if rest is not None:
@@ -1004,6 +1043,17 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
                 key, (call, part, flip) = rest, found
         unrun = call is None and part is None
         why = _refused_why(refusals, key, rest, folder.name) if unrun else None
+        return key, rest, call, part, flip, why
+
+    for command in cited:
+        written = _command_key(command)
+        key, rest, call, part, flip, why = lookup(written)
+        # 402: matching nothing as written, a citation is read once with `\\` as `\`.
+        if call is None and part is None and why is None and _undoubled(written) != written:
+            undone = lookup(_undoubled(written))
+            if undone[2:4] != (None, None) or undone[5] is not None:
+                key, rest, call, part, flip, why = undone
+        unrun = call is None and part is None
         if unrun and why is None and _command_key(f"$ {command}") in printed:
             continue
         citing += 1
@@ -1015,7 +1065,11 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         if part is not None:
             call, known, piped = part
             whole = " ".join(call["command"].split())
-            if call["exit"] is None:
+            if _hook_refused(call):
+                # Only a call refused whole is a refusal of the citation (402).
+                problems.append(f"{where}: `{shown}`: {CITED_HOOK_REFUSED} ({call['why']}), "
+                                f"as part of `{whole}`: run it on its own")  # fmt: skip
+            elif call["exit"] is None:
                 problems.append(f"{where}: `{shown}`: {CITED_NO_EXIT} ({call['why']})")
             elif role in RUNS_THE_CHANGE:
                 continue
@@ -1040,6 +1094,12 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             ran = f"; it ran {', '.join(f'`{k}`' for k in alike[:3])}" if alike else ""
             read = f"; {READ_NOT_RUN}" if _reads_a_file(command) else ""
             problems.append(f"{where}: `{shown}`: {CITED_NEVER_RAN}{ran}{read}")
+        elif _hook_refused(call):
+            # A hook's refusal is the run of a `! ` citation, which claims it doesn't run (402).
+            if not key.startswith(NEGATED):
+                problems.append(f"{where}: `{shown}`: {CITED_HOOK_REFUSED} ({call['why']}): "
+                                "cite it led by `! ` if your claim is that it doesn't run, "
+                                "else cite a run that started")  # fmt: skip
         elif call["exit"] is None:
             problems.append(f"{where}: `{shown}`: {CITED_NO_EXIT} ({call['why']})")
         elif role not in RUNS_THE_CHANGE and (wrong := _flipped(call["exit"], flip)):

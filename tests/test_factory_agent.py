@@ -1869,6 +1869,11 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
         why = "The server-side auto mode classifier gave no verdict for Bash: another call"
         _cited(folder, report, "./check.sh", [{**_call("./check.sh", None), "why": why}])
         return "builder", judged(report, "builder")
+    if cause == "hook-refused":
+        # 402: a `PreToolUse` hook refused its one run, and it is cited plainly.
+        why = "PreToolUse:Bash hook error: the guard refuses it"
+        _cited(folder, report, "./check.sh", [{**_call("./check.sh", None), "why": why}])
+        return "builder", judged(report, "builder")
     if cause == "red-run":
         _cited(folder, report, "./check.sh", [_call("./check.sh", 1)])
         return "builder", judged(report, "builder")

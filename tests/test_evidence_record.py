@@ -824,6 +824,11 @@ def test_the_evidence_prompts_ask_for_citations() -> None:
                      "from your session itself", "unpiped",
                      "every line of it", "put the script in a file"):  # 263  # fmt: skip
             assert said in text, (name, said)
+        # 402: as typed, in a fenced block, where Markdown escapes no backslash; a hook's refusal
+        # cited under `! `.
+        for said in ("in a fenced block", "as you typed it", "a hook refused"):
+            assert said in text, (name, said)
+        assert "so it is no `$ ` line" not in text, name
         if name != "reviewer-behaviour.md":
             assert "whose success is a non-zero exit" in text, name  # 255
             assert '`! git grep -n "<old name>" -- docs`' in text, name
@@ -1461,7 +1466,7 @@ def test_the_mend_markers_are_the_evidence_wordings() -> None:
     object."""
     names = ("EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
              "READ_NOT_RUN", "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN",
-             "CITED_RED_RUN", "CITED_REFUSED")  # fmt: skip
+             "CITED_RED_RUN", "CITED_REFUSED", "CITED_HOOK_REFUSED")  # fmt: skip
     markers = [marker for marker, _ in factory.MEND_MARKERS]
     for name in names:
         wording = getattr(factory.evidence, name)
@@ -1581,6 +1586,99 @@ def test_judging_never_rewrites_a_record(tmp_path) -> None:
     root = folder.parents[2]
     found = factory.evidence.evidence_problems(root, folder, folder / "build/round-1.md", "builder")
     assert found == [] and record.read_bytes() == before, found
+
+
+# ---------------------------------------------------------------- 402: a hook's refusal, a `\\`
+
+# A captured `claude -p --output-format stream-json` session: `find … -exec ls {} \;`, which ran,
+# then `rm -rf scratch`, which a `PreToolUse` hook denied before it started.
+HOOK_STREAM = Path(__file__).resolve().parent / "fixtures" / "stream-hook-refusal.jsonl"
+FIND = 'find scratch -name "*.txt" -exec ls {} \\;'
+RM = "rm -rf scratch"
+
+
+def _hooked(tmp_path, *cited: str, role: str = "builder") -> list[str]:
+    """`evidence_problems()` on `role`'s reply citing `cited`, its record the captured stream's."""
+    reply = "Done.\n\n## Evidence\n\n```\n" + "".join(f"$ {c}\n" for c in cited) + "```\n"
+    stream = HOOK_STREAM.read_text(encoding="utf-8")
+    found, _ = _streamed(tmp_path, reply, stream, role=role)
+    return found
+
+
+@pytest.mark.portable
+def test_the_fixture_holds_a_real_hook_refusal() -> None:
+    """402: the captured stream's refused call reads with no exit and the hook's own words as its
+    why, which `_hook_refused()` knows and `_refused()`, the harness's own refusals, doesn't."""
+    calls = factory.evidence.session_calls(HOOK_STREAM.read_text(encoding="utf-8"))
+    assert [c["command"] for c in calls] == [FIND, RM], calls
+    found, refused = calls
+    assert found["exit"] == 0 and not factory.evidence._hook_refused(found), found
+    assert refused["exit"] is None, refused
+    assert refused["why"].startswith("PreToolUse:Bash hook error: "), refused
+    assert factory.evidence._hook_refused(refused) and not factory.evidence._refused(refused)
+    for why in ("PreToolUse:PowerShell hook error: [h.sh]: no", "PreToolUse:Bash hook error: x"):
+        assert factory.evidence._hook_refused(_call(RM, None, why=why)), why
+    for why in ("no result came", "Error: PreToolUse:Bash hook error: x", DENIED, None):
+        assert not factory.evidence._hook_refused(_call(RM, None, why=why)), why
+    assert not factory.evidence._hook_refused(_call(RM, 1, why="PreToolUse:Bash hook error: x"))
+
+
+def test_a_hook_refused_call_cited_negated_passes(tmp_path) -> None:
+    """402: `! <command>` whose latest run a hook refused passes, for every role: the claim is
+    that it doesn't run."""
+    for role in ("builder", "behaviour"):
+        assert _hooked(tmp_path, FIND, f"! {RM}", role=role) == [], role
+
+
+def test_a_hook_refused_call_cited_plainly_says_a_hook_refused_it(tmp_path) -> None:
+    """402: the same call cited plainly is one problem, for every role, saying a hook refused it
+    and quoting the hook, never that the session never ran it or that its run has no exit."""
+    for role in ("builder", "behaviour"):
+        found = _hooked(tmp_path, FIND, RM, role=role)
+        assert len(found) == 1, (role, found)
+        [problem] = found
+        assert f"`{RM}`" in problem and factory.evidence.CITED_HOOK_REFUSED in problem, problem
+        assert "the guard refuses rm -rf" in problem, problem
+        for other in (factory.evidence.CITED_NEVER_RAN, factory.evidence.CITED_NO_EXIT,
+                      factory.evidence.CITED_REFUSED):  # fmt: skip
+            assert other not in problem, problem
+
+
+def test_a_hook_refused_part_never_passes(tmp_path) -> None:
+    """402: only a call a hook refused whole is a refusal for `! `: a citation that is one part
+    of a refused call is still a problem."""
+    calls = [_call(f"{RM} && ls", None, why="PreToolUse:Bash hook error: no")]
+    reply = f"Done.\n\n## Evidence\n\n$ ! {RM}\n"
+    found = _judged(tmp_path, "build/round-1.md", reply, calls)
+    assert len(found) == 1 and factory.evidence.CITED_HOOK_REFUSED in found[0], found
+
+
+def test_a_doubled_backslash_citation_is_judged_against_its_run(tmp_path) -> None:
+    """402: a citation matching no run as written, but one once each `\\\\` is read as `\\`, is
+    judged against that run; a citation matching nothing either way never ran; the fallback goes
+    one way only."""
+    doubled = FIND.replace("\\", "\\\\")
+    assert doubled != FIND
+    assert _hooked(tmp_path, doubled) == []
+    assert _hooked(tmp_path, f"! {RM}", doubled, role="behaviour") == []
+    found = _hooked(tmp_path, doubled.replace("ls", "cat"))
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], found
+    # One level only: `\\\\` cited for a run of `\` doesn't match it.
+    found = _hooked(tmp_path, FIND.replace("\\", "\\\\\\\\"))
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], found
+    rel = "build/round-1.md"
+    # One way only: a run of `\\` is never matched by a citation of `\`.
+    ran = [_call("printf 'a\\\\b'", 0)]
+    found = _judged(tmp_path, rel, "Done.\n\n## Evidence\n\n$ printf 'a\\b'\n", ran)
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], found
+    # A citation that matches as written is judged as written, its red run red.
+    both = [_call("printf 'a\\\\b'", 1), _call("printf 'a\\b'", 0)]
+    found = _judged(tmp_path, rel, "Done.\n\n## Evidence\n\n$ printf 'a\\\\b'\n", both)
+    assert len(found) == 1 and "its last run exited 1" in found[0], found
+    # A doubled citation of a call the harness refused before it ran says so, as written would.
+    refused = [_call("printf 'a\\b'", None, why=DENIED)]
+    found = _judged(tmp_path, rel, "Done.\n\n## Evidence\n\n$ printf 'a\\\\b'\n", refused)
+    assert len(found) == 1 and factory.evidence.CITED_REFUSED in found[0], found
 
 
 # ---------------------------------------------------------------- 322: a `cd` home after a trip

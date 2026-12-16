@@ -72,16 +72,21 @@ exit and output from your session itself, so run a cited command unpiped: a pipe
 last stage's. Run each command you'll cite as its own call, or, under `Bash`, join them with
 `&&`, never `;` (a `;` chain's exit is its last command's alone), and cite each exactly as it
 ran. Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every line of
-it, or put the script in a file and cite that file's run.
+it, or put the script in a file and cite that file's run. Put the `$ ` lines in a fenced block,
+each command as you typed it: outside a fence, Markdown's escaping doubles a backslash, and `\\;`
+cites no run of `\;`.
 
-```
+````
 ## Evidence
 
+```
 $ uv run pytest -q tests/test_drafts.py
 ```
+````
 
 Claim no result this section doesn't cite. The script stops the run on a reply without this
 section, and on a cited command you never ran, or whose last run failed or has no exit. A check
 whose success is a non-zero exit, as a check that something is gone, you run and cite negated,
 `! git grep -n "<old name>" -- docs`: it passes when nothing matches and fails while a match
-remains.
+remains. A command a hook refused before it started is evidence only that a hook refused it: cite
+it negated, `! <command>`, when that is your claim; cited plainly it is a stop.

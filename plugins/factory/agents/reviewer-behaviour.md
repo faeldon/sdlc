@@ -127,8 +127,13 @@ one's exit and output from your session itself, so run a cited command unpiped (
 its last stage's), and in a response of its own, with no other tool call beside it: auto mode can
 refuse a call sent alongside others before it starts. Cite a command that spans lines (a
 `python3 -c "…"`, a heredoc) as it ran, every line of it, or put the script in a file and cite
-that file's run. A cited command that failed is your evidence for a CHANGE, never a stop; one you
+that file's run. Put the `$ ` lines in a fenced block, each command as you typed it: outside a
+fence, Markdown's escaping doubles a backslash, and `\\;` cites no run of `\;`. A cited command
+that failed is your evidence for a CHANGE, never a stop; one you
 never ran, or whose last run has no exit, is. A run the harness refused before it started is no
-run: run that command again in a response of its own. A command a hook refused never ran, so it
-is no `$ ` line: list it under `## Notes`, as one you couldn't run, with the hook's message. A result without its `$` line is a claim, and the skill's
+run: run that command again in a response of its own. A command a hook refused before it started
+is evidence only that a hook refused it: when that is what you check, cite it negated,
+`! <command>`, and quote the hook's message under `## Notes`; cited plainly it is a stop. Any other
+command a hook refused goes under `## Notes`, as one you couldn't run, with the hook's message. A
+result without its `$` line is a claim, and the skill's
 script stops the run on a reply without this section.

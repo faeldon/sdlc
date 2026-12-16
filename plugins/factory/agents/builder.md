@@ -273,14 +273,17 @@ last stage's. Run each command you'll cite as its own call, or, under `Bash`, jo
 ran. Send each command you'll cite in a response of its own, with no other tool call beside it:
 auto mode can refuse a call sent alongside others before it starts. Cite a command that spans
 lines (a `python3 -c "…"`, a heredoc) as it ran, every line of it, or put the script in a file
-and cite that file's run.
+and cite that file's run. Put the `$ ` lines in a fenced block, each command as you typed it:
+outside a fence, Markdown's escaping doubles a backslash, and `\\;` cites no run of `\;`.
 
-```
+````
 ## Evidence
 
+```
 $ uv run pytest -q tests/test_drafts.py
 $ uv run ruff check src/drafts.py
 ```
+````
 
 Claim no result this section doesn't cite: "the suite passes" with no `$` line for it is a claim,
 not a result. The script checks each cited command against your session's last run of it, and
@@ -291,5 +294,6 @@ until you run it again in a response of its own. So cite what your claims rest o
 failure you meant to see (a test red before its fix) in the report above. A check whose success
 is a non-zero exit, as a check that something is gone, you run and cite negated,
 `! git grep -n "<old name>" -- docs`: it passes when nothing matches and fails while a match
-remains. A command a hook refused never ran, so it is no `$ ` line: say so in the report above,
-with the hook's message. A report without this section stops the run too.
+remains. A command a hook refused before it started is evidence only that a hook refused it:
+cite it negated, `! <command>`, when that is your claim, and say so in the report above, with
+the hook's message; cited plainly it is a stop. A report without this section stops the run too.
