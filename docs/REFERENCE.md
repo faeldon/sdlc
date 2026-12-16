@@ -572,8 +572,9 @@ where `sdlc` is enabled:
   rules decide, with no prompt beyond its WAIT. Your plain replies after it keep it the skill's;
   any other slash command you type ends it.
 - **Outside it**, it denies the call, in every permission mode, `auto` included, naming the skill
-  that owns the step and telling the model to ask you to start it. A host's `allow` rule doesn't
-  override it.
+  that owns the step and telling the model to ask you to start it, or, when the call only mentions
+  the step (a message, a search pattern), to reword it so the step's name isn't in command
+  position. A host's `allow` rule doesn't override it.
 - **When it can't tell**, because the session's transcript can't be read, it asks you.
 - **`!`, the person's own way to run a step:** a command you type after `!` is never a tool call,
   so the guard never sees it.
@@ -718,7 +719,7 @@ the same paths, retired by the ship whose diff fixes it, and counted by theme an
 `/sdlc:retro`. A factory approver's undone note filed as a nit has a bare `Raised by: NNN-slug`,
 with no pass, since the approver runs none, and the factory offers open nits to its own drafts on
 the same paths too.
-`sdlc.py nits` lists them (`--change NNN` or `--touching <path>…` to narrow), and `check` reports
+`sdlc.py nits` lists them (`--change NNN` or `--touching <path>…` to narrow), and `vet` reports
 an entry it can't read.
 
 **Bugs** are entries there too: something shipped and broken, tagged `[bug]`, with `Severity:`,
@@ -740,7 +741,7 @@ never one an open change takes in (by id on its `Nits taken in:` line, or on a `
 `idea:` or `fixes:` line) is never retired this way.
 `sdlc.py bugs` lists them (`--touching <path>…` to narrow), and `--introduced <path>…` names the
 closed change that last touched each path, a candidate for `Introduced by:` and never written
-without a person's word. `check` reports a bug with no id, a severity outside the words, or an
+without a person's word. `vet` reports a bug with no id, a severity outside the words, or an
 `Introduced by:` that names no change, and `status` prints a `■ Bugs` line. A change that fixes one
 names it on a `fixes: [<id>]` line in its intent (`/sdlc:intent <id>` writes it); `status` leaves
 it out while the change is open, `sdlc.py ship` deletes it with the fix, and `/sdlc:close` writes
@@ -756,7 +757,7 @@ never retagged. A bare id still asks whether to edit (or retag) or retire it.
 from: `origin: host`, found using what the repo makes in another repo, or `origin: self`, found
 working on this one, a retrospective, a review finding or a nit included. The line names a class,
 never which repo. `/sdlc:intent` proposes it, from an entry's `Origin: host` line first, and names
-it in its question; `check` reports any other word, or more than one, and a missing line is
+it in its question; `vet` reports any other word, or more than one, and a missing line is
 unknown, never a problem and never read as `self`. `/sdlc:close` writes it as an `Sdlc-Origin:`
 trailer, and `sdlc.py retro` counts the window's changes by it (`origins`).
 
@@ -766,11 +767,11 @@ trailer, and `sdlc.py retro` counts the window's changes by it (`origins`).
 after one approval records each issue once, in one of three ways:
 
 - **An entry** carrying an `Issue: #12, #15` line: the issues it was filed from, the first the
-  parent of the rest, so a duplicate follows the original. `check` reports a value that isn't
+  parent of the rest, so a duplicate follows the original. `vet` reports a value that isn't
   `#N` and an issue on two entries.
 - **A change's `closes: [12]` line**, in its intent, for an issue an open change already covers,
   whatever its kind. `/sdlc:intent` copies an entry's `Issue:` numbers onto the new change's
-  `closes:`. `check` reports a value that isn't a bare number, the change's own number, and one
+  `closes:`. `vet` reports a value that isn't a bare number, the change's own number, and one
   issue on two open changes' lines. `sync` makes the change's issue the parent of each, and
   `/sdlc:ship` asks about each one before it lands: one the change didn't resolve comes off the line
   and becomes a new seed carrying its `Issue:` and a `Split from NNN-slug:` line. `/sdlc:close`
@@ -812,7 +813,7 @@ register and every change's `entries.md`, and every commit that ever held either
 handed out twice. A heading without its
 count, a bare date, is not an entry. An `idea:`, `After:` or `Groups:` line names an
 entry by its id, written bare, or by its title, quoted, and titles are read for good, since the
-intents in history name seeds by them; `check` reports an id used twice. Two optional forms in
+intents in history name seeds by them; `vet` reports an id used twice. Two optional forms in
 `.sdlc/work/inbox.md` feed it: `[bug]` in place of `[idea]` marks something already broken, and an
 `After: <id>, <id>` line in a seed's body makes it wait while any seed it names is still in the
 register and not being built (a change at `stage: dropped` builds nothing). Once every seed it
@@ -822,7 +823,7 @@ hold it until they land. `status --json` gives each idea's and bug's standing as
 by id: its `state` (`ready`, `waiting` or `building`), the `change` taking it, each `After:` seed
 with its `id`, `title`, whether it is still `open` and the `change` taking it, and `depends_on`,
 those changes' numbers. An idea or a bug may also carry a `Theme:` line, as every nit
-does, a `Priority: high|med|low` line (`check` reports any other word, and a `Priority:` on a
+does, a `Priority: high|med|low` line (`vet` reports any other word, and a `Priority:` on a
 nit, whose `Cost:` and `Value:` rank it), and an `Origin: host` line when it was found using the
 plugin in another repo, never naming which; `/sdlc:intent` proposes it as the change's `origin:`.
 Each line's command is the one that starts it: `/sdlc-factory:build <id>` when the factory is
@@ -876,7 +877,7 @@ proposes one for each behind a single approval, from the main checkout, and comm
 `Update <id>, …`.
 An open milestone whose grouped changes and seeds are all closed says so, for `/sdlc:retro` to
 settle, and an `After:` line that can never be met (it names nothing, or seeds that wait on each
-other) is a `⚠`, never a `check` problem.
+other) is a `⚠`, never a `vet` problem.
 
 Each open change's line ends with when it was last touched: its branch's own last commit, or the
 newest file its worktree has changed. One untouched for a day is `quiet`, and `/sdlc:status`
@@ -1371,7 +1372,7 @@ intent's Outcome saying what should change for users if it works:
 `- **Moves O1:** setups finished rises above half`.
 
 `retro.evidence` names commands, run from the repo root by `sdlc.py retro` only (never by
-`check`), that print what users did: counts and summaries, never anyone's personal data. Each gets
+`vet`), that print what users did: counts and summaries, never anyone's personal data. Each gets
 60 seconds and its first 20,000 characters are kept; one that fails is reported, never fatal. The
 retrospective's product pass reads them beside what each change served and should have moved, and
 which release first held it, scores every open outcome, and its one approval covers the product

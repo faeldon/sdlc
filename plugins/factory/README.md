@@ -221,7 +221,8 @@ reviewing, and deciding whether to escalate.
   decision, a finding no person has read, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
   has seen, a path no review read, a fix made while landing, changes the last landing review
   kept, acceptance checks not already
-  passed on the build as it stands, skills' cases in
+  passed on the build as it stands, a person's step, a change at least `[land] behind` commits
+  behind the base branch, skills' cases in
   scope (and any that failed, hit the sandbox, were inconclusive or skipped, or a host scope
   that didn't read), your `[land] probe` refusing it or not reading, undone notes, nits to file, a
   hold autopilot recorded in its `runs/autopilot.md`),
@@ -917,19 +918,19 @@ Optional. The defaults:
 ```toml
 reviewers = ["code", "security", "test", "behaviour"]   # the full depth: which reviewers run
 rounds = 3                                 # review rounds before the approver decides anyway (1-5)
+mode = "auto"                              # the permission mode agent sessions run in, read from
+                                           # the base branch; one of acceptEdits, auto,
+                                           # bypassPermissions, manual, dontAsk, plan
+# gate_jobs = 1                            # deprecated: the most gates on their fixed weight at
+                                           # once inside the pool, still read until 1.16.0, a
+                                           # top-level key, kept above [light]; its warning
+                                           # names the line, and /sdlc:setup proposes removing it
 
 [light]                                    # the depth a diff touching no sensitive path gets
 reviewers = ["code"]                       # unset, "behaviour" is added, and "test" for a Tier 2,
 rounds = 2                                 # each when the full depth has it; set, it is used as
                                            # written at either tier
 
-mode = "auto"                              # the permission mode agent sessions run in, read from
-                                           # the base branch; one of acceptEdits, auto,
-                                           # bypassPermissions, manual, dontAsk, plan
-# gate_jobs = 1                            # deprecated: the most gates on their fixed weight at
-                                           # once inside the pool, still read until 1.16.0, a top-level key, kept above
-                                           # [machine]; its warning names the line, and
-                                           # /sdlc:setup proposes removing it
 [machine]                                  # the machine's budget, read from the base branch
 # slots = 10                               # the pool every heavy step takes its weight from:
                                            # unset, the usable cores; each step gets

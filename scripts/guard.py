@@ -15,7 +15,9 @@ runs only while the newest skill the person started grants it:
   ungranted subcommands), before the transcript or `metrics.py` is opened, and for a guarded step
   the active skill grants: the skill's own rules decide, as before, with no second prompt.
 - **`deny`** for a guarded step the active skill doesn't grant, naming the skills that do, in any
-  permission mode. The person's own `!` command is never a tool call, so it never reaches here.
+  permission mode, and telling a call that only mentions the step to reword it so the step's name
+  isn't in command position. The person's own `!` command is never a tool call, so it never
+  reaches here.
 - **`ask`** when the transcript can't be read: the guard can't tell, so the person says.
 
 The active skill is the newest entry the person typed that is a slash command (`active_skill()`):
@@ -533,7 +535,9 @@ def decide(payload: object) -> dict | None:
     return _out(
         "deny",
         f"{parts}, a skill only the person starts. Ask the person to start {starts} themselves; "
-        "never run a skill's steps by hand.",
+        "never run a skill's steps by hand. If the call only mentions the step (a message, a "
+        "search pattern) rather than running it, reword it so the step's name isn't in command "
+        "position.",
     )
 
 

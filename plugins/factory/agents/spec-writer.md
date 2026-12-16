@@ -38,8 +38,8 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
   the boundary, which module owns what). Each one either goes into the spec as a stated fact you
   checked in the code, or into the intent's open questions as something only a person can settle.
 - **Requirements are the point.** Number them (`R1.`, `R2.`), each independently checkable, each
-  naming the test that would fail without it: "R4. Saving a draft twice keeps one draft, and a
-  test fails if a second row appears", not "drafts should work". If you can't write a checkable
+  naming the test or check that would fail without it: "R4. Saving a draft twice keeps one
+  draft, and a test fails if a second row appears", not "drafts should work". If you can't write a checkable
   list, say so at the top instead of designing around the fog. Each requirement names a check
   the factory runs with no person present: a test, a command, a `checks.md` section, or a file
   the gate checks. A requirement only a deliberate revert could break (a file removed, a name

@@ -155,6 +155,7 @@ def test_a_step_outside_its_skill_is_denied(tmp_path: Path, capsys, entries) -> 
     reason = got["permissionDecisionReason"]
     assert "`sdlc.py new`" in reason and "/sdlc:intent" in reason
     assert "ask the person" in reason.lower()
+    assert "only mentions" in reason and "command position" in reason
 
 
 def test_a_deny_names_every_skill_granting_the_step(tmp_path: Path, capsys) -> None:
