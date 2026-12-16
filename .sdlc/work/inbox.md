@@ -455,3 +455,9 @@ Raised by: 403-bash-timeouts-test-ignores-the-runner
 Left undone by 405-landing-honours-the-base-ignore, carried forward when it landed: The review-staleness signal (`land_unreviewed()`, through `factory._tree_hashes()` and `_changed_with_fork()`) still counts an untracked file the base ignores as "changed since its last review", and the build-round snapshot records it. So a gate's output written before the commit takes an `auto` landing away (the gate is the person's), and a relanded change carrying such output asks the person. This change covers the untracked and dirty checks alone, as its intent scopes; the test lands as the person for that reason.
 See .sdlc/work/405-landing-honours-the-base-ignore/notes.md in its commit.
 Raised 2026-12-17.
+
+## [2026-12-17-4] [idea] A plain explainer of how the factory shares the machine
+
+The rules for slots, weights, per-command holds, the gate queue, memory pressure and CPU admission by measured fit are all in plugins/factory/README.md (about lines 315-465) and docs/REFERENCE.md, but as dense contract prose; a newcomer can't tell from it why the board shows "1 of 10 slots in use" while six steps wait with "cores busy". Write plugins/factory/MACHINE.md: the model (slots are a booking ledger, not a CPU fence), the admission path (slots, then memory, then cores under the load average), the queue order and owed cores, how to read the board strip, status's Machine line and each waiting message, worked cases (a lagging load average or work outside the factory holding the queue), and the tuning knobs with where the evidence is (Sdlc-Use trailers, the retro). Link it from the factory README's machine bullets and REFERENCE.md's SDLC_CPUS section; explain and point back rather than restate rules, so the contract stays in one place.
+Theme: docs
+Raised 2026-12-17.
