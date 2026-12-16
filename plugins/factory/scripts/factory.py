@@ -838,9 +838,10 @@ def current_branch(root: Path) -> str:
 
 def _rebasing(root: Path) -> bool:
     """Whether a rebase is under way in `root`, stopped at a conflict: git keeps its state in
-    `rebase-merge/` (or `rebase-apply/`) until it ends. Never `REBASE_HEAD`, which outlives it."""
-    for name in ("rebase-merge", "rebase-apply"):
-        where = _git(root, "rev-parse", "--git-path", name)
+    `rebase-merge/` (or `rebase-apply/`) until it ends. Never `REBASE_HEAD`, which outlives it.
+    Both paths from one `rev-parse`, a line each (407)."""
+    out = _git(root, "rev-parse", "--git-path", "rebase-merge", "--git-path", "rebase-apply")
+    for where in (out or "").splitlines():
         path = Path(where) if where else None
         if path is not None and not path.is_absolute():
             path = root / path

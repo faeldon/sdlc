@@ -3081,15 +3081,19 @@ def _write_train_record(root: Path, folder: Path, state: dict, name: str) -> Non
 
 def _landing_commit(tree: Path, name: str) -> str | None:
     """The branch's tip when it is the landing's commit (`Sdlc-Landed:` on it, its intent
-    shipped), else None."""
+    shipped), else None. The tip's message and its intent come from one `git show` (407), split
+    at the `%x00` after the message; a tip with no intent fails it, which is None either way."""
     head = factory._git(tree, "rev-parse", f"refs/heads/{name}")
     if not head:
         return None
-    body = factory._git(tree, "log", "-1", "--format=%B", head) or ""
-    if f"\n{factory.LANDED}: " not in "\n" + body:
+    path = f"{head}:{factory.work_rel(tree)}/{name}/intent.md"
+    code, out = factory._git_call(tree, ("show", "-s", "--format=%B%x00", head, path), "text")
+    if code != 0:
         return None
-    intent = factory._git(tree, "show", f"{head}:{factory.work_rel(tree)}/{name}/intent.md") or ""
-    return head if factory.frontmatter(intent).get("stage") == "shipped" else None
+    body, _, intent = out.partition("\0")
+    if f"\n{factory.LANDED}: " not in "\n" + body.strip():
+        return None
+    return head if factory.frontmatter(intent.strip()).get("stage") == "shipped" else None
 
 
 def _put_back(tree: Path, folder: Path, mine: dict) -> tuple[str | None, str | None]:
@@ -3345,10 +3349,16 @@ def _persons_impacts(
 
 def _change_checkouts(main: Path) -> dict[str, Path]:
     """Each change's checkout by its branch, one mid-rebase included (its HEAD detached, its
-    branch read from the rebase's own state, `current_branch()`), which `worktrees()` leaves out."""
+    branch read from the rebase's own state, `current_branch()`), which `worktrees()` leaves out.
+    A checkout's branch is the one the same `worktree list` names (407, as `sdlc.py`'s
+    `_change_trees()`), `current_branch()` asked only where it names none; a checkout whose folder
+    is gone has none, as git run in it had."""
     found = {}
+    listed = dict(factory.worktrees(main))
     for path in factory._all_checkouts(main):
-        branch = factory.current_branch(path)
+        if not path.is_dir():
+            continue
+        branch = listed[path] if path in listed else factory.current_branch(path)
         if factory.DIR_RE.match(branch):
             found[branch] = path
     return found

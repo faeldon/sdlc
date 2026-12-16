@@ -4278,8 +4278,10 @@ def test_the_loop_reports_released_holds(tmp_path, capsys, monkeypatch) -> None:
 # ---------------------------------------------------------------- one reading asks git once (310)
 
 # The git calls the plain readings of a driven train of three start, at most: under half the 743
-# the same readings started before the memo (310 R2, notes.md's `## Gate time`).
-READING_GIT_BOUND = 370
+# the same readings started before the memo (310 R2, notes.md's `## Gate time`). 329 on the base
+# branch before 407, 242 with its cuts (407's notes.md, `## Reading profile (after)`), the bound
+# that plus 5%.
+READING_GIT_BOUND = 255
 
 
 def _counted_readings(monkeypatch, calls: list) -> list[tuple[int, int]]:
@@ -4767,6 +4769,7 @@ def test_the_step_memos_change_no_step(tmp_path, capsys, monkeypatch) -> None:
 # start in this process, at most: measured at 149 with the step memos (326 R6, notes.md), and at
 # 395 with `git_memo` stood out; 146 on the base branch before 388, 142 with every command's memo
 # and the base's `factory.toml` read once a commit (388 R9, its notes.md), the bound that plus 10%.
+# Still 142 with 407's cuts to the readings, so left as it was (407's notes.md, `## Bounds`).
 STEP_GIT_BOUND = 156
 
 
@@ -4803,8 +4806,10 @@ def test_a_driven_trains_steps_read_git_within_their_bound(tmp_path, capsys, mon
 # `sdlc.py` call's included (385 R11): 593 on the base branch before 385, 535 with it; 527 on the
 # base branch before 388, measured by this test with the bound set to 0, and 508 with every
 # command function under its own memo (`memo_call`) and the base's `factory.toml` read once a
-# commit (388 R9, its notes.md, `## Measurements`), the bound that plus 10%.
-TRAIN_GIT_BOUND = 559
+# commit (388 R9, its notes.md, `## Measurements`), the bound that plus 10% then. 512 on the base
+# branch before 407, 468 with its cuts to the readings (407's notes.md, `## Bounds`), the bound
+# that plus 10%.
+TRAIN_GIT_BOUND = 515
 
 
 @needs_uv
@@ -5100,3 +5105,29 @@ def test_an_ejected_fix_is_made_again_at_the_next_landing(tmp_path, capsys, monk
     assert "test -f fixed.txt" in _git(root, "show", f"{own}:{rel}/checks.md")
     landed = _git(root, "ls-tree", "-r", "--name-only", own).splitlines()
     assert f"{rel}/{factory.landing.LAND_FIX_CARRIED}" not in landed, "the carry is done with"
+
+
+@needs_uv
+def test_a_carried_fix_already_made_is_done_with(tmp_path, capsys, monkeypatch) -> None:
+    """407 R8 (nit 2026-12-16-15): a carried fix the builder reports `FIX: ALREADY MADE` is done
+    with: the person's train over the change carrying it lands it, and `runs/land-fix-carried` is
+    gone from its worktree, from its own commit and from its `Close` commit's tree."""
+    root = _repo(tmp_path, check="true")
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    folder = _folder(tree)
+    _carries(tree)
+    (folder / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    fake_claude(tmp_path, monkeypatch, {f"{tree.name}:builder": {"reply": ALREADY_MADE_REPLY}})
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1"], by="person")
+    assert code == 0 and out["fixes"] == [{"change": tree.name, "ask": "R1"}], out
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), (out, err)
+    assert out["landed"] == [tree.name] and not out["ejected"], out
+    carried = folder / factory.landing.LAND_FIX_CARRIED
+    assert not carried.exists(), "gone from the worktree"
+    rel = carried.relative_to(tree).as_posix()
+    own = _closes(root)[tree.name]
+    close = _git(root, "log", "--first-parent", "-1", "--format=%H", "main")
+    for commit in (own, close):
+        listed = _git(root, "ls-tree", "-r", "--name-only", commit).splitlines()
+        assert rel not in listed, f"{rel} in {commit[:12]}'s tree"
