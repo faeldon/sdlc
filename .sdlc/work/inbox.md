@@ -691,3 +691,9 @@ Paths: tests/test_machine.py
 Cost: S
 Value: med
 Raised by: 396-spawn-git-in-tests
+
+## [2026-12-16-7] [idea] Delete this repo's round-test selector and run the whole suite in a build round
+
+`.sdlc/round-tests.py` (1,414 lines), `.sdlc/round-corpus.py`, `.sdlc/round-corpus.json` and `tests/test_round_tests.py` (1,641 lines) pick which test files a round's gate runs. Its premise no longer holds: after 396 the whole suite takes 431 s and 424 s at 7 workers (measured 2026-12-16), under the 602 s and 647 s its own rounds took on 388 and 392, whose diffs selected nearly everything; 393 refined it and gained 0.1%. Remove the four files and `round-check.sh`, drop `[commands] round_check` from `.sdlc/config.toml` so a round's gate is `check.sh`, take `round-check.sh` and `.sdlc/round-tests.py` off `[review] sensitive`, and correct every doc and test that describes this repo's own round check. The plugin's `commands.round_check` key and everything a host sees of it stay as they are. This makes 2026-12-16-5 moot. Record a round gate's seconds before and after in notes.md.
+Theme: tests
+Raised 2026-12-16.
