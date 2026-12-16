@@ -675,12 +675,6 @@ Cost: S
 Value: med
 Raised by: 396-spawn-git-in-tests
 
-## [2026-12-16-8] [idea] Delete the round-check.sh stand-in
-
-Left undone by 398-delete-round-selector, carried forward when it landed: Delete `round-check.sh`, in a change built after this one lands, once no base branch names it in `[commands] round_check`.
-See .sdlc/work/398-delete-round-selector/notes.md in its commit.
-Raised 2026-12-16.
-
 ## [2026-12-16-9] [nit] Clear BASH_*_TIMEOUT_MS in the bash-timeouts test
 
 Left undone by 398-delete-round-selector, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the ambient `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`: its `host0` and `host2` cases fail when the suite runs inside a factory builder session, which sets both (420000, 900000). They pass with both unset. The test should `monkeypatch.delenv` both before setting its own.
@@ -701,3 +695,14 @@ Paths: tests/test_machine.py
 Cost: S
 Value: med
 Raised by: 398-delete-round-selector (correctness)
+
+## [2026-12-16-11] [nit] delenv the session's bash timeout vars in test_a_sessions_bash_timeouts_make_room_for_the_wait
+
+Left undone by 399-delete-round-check-stub, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait`'s `host={}` and `BASH_DEFAULT_TIMEOUT_MS=x` cases don't `monkeypatch.delenv` `BASH_DEFAULT_TIMEOUT_MS` / `BASH_MAX_TIMEOUT_MS`, so run from inside a factory agent's session (which sets them to 420000/900000) they read the session's values and fail (720000/1200000). They pass with both unset. Out of this change's scope; a one-line `delenv` for each in the test fixes it.
+See .sdlc/work/399-delete-round-check-stub/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 399-delete-round-check-stub
