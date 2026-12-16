@@ -396,12 +396,6 @@ Cost: S
 Value: low
 Raised by: 385-git-reads-memo
 
-## [2026-12-15-14] [idea] Re-measure xdist load vs worksteal on an idle machine, with repeat runs and at a gate's share
-
-Left undone by 387-xdist-worksteal, carried forward when it landed: Rerun the comparison on an idle machine, `uv run --group dev pytest -q -n auto --dist load` then `... --dist worksteal`, and record both wall times here (the intent's open question on noise across runs, and the one on a gate's share, would want two or three runs each).
-See .sdlc/work/387-xdist-worksteal/notes.md in its commit.
-Raised 2026-12-15.
-
 ## [2026-12-15-18] [bug] A missing serves: line reads as "serving no outcome" in start's question but as a problem in status
 
 With a product doc, an intent with no `serves:` line is worded "serving no outcome" by `factory.py`'s `serving_clause()`, the same as `serves: none`, so the person approves that. Then `sdlc.py`'s `serves_errors()` reports "serves: missing" for the open change, under both Problems and Needs you, and the board moves a running change to Needs you. Read a missing line as `none` everywhere: `serves_errors()` stops reporting it, keeping the empty, mixed, unknown-outcome and no-product-doc checks; intent and the build skill keep proposing outcomes but stop requiring the line. If it recurs, Needs you should list decisions only, not format problems.
