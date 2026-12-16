@@ -162,15 +162,6 @@ Cost: S
 Value: med
 Raised by: 321-fast-round-gate (correctness)
 
-## [2026-12-08-37] [bug] The checks.md note doesn't say when a factory landing reruns the checks
-
-Found by the review of 323-checks-rerun-docs.
-pre-existing: [correctness] templates/checks.md:4: "The landing reruns every one from the checkout root before it commits (… `factory.py accept` for a factory change)" also leaves out that a factory landing skips the pre-commit run for checks `precheck` already passed, and that it runs them again as stacked.
-
-Severity: low
-Paths: templates/checks.md
-Theme: docs
-
 ## [2026-12-10-1] [idea] Retro shows escapes by the window the introducing change closed in
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: report the escape rate by the window the introducing change closed in, beside the window the bug was reported in, and how many escapes came from changes older than the window. The 0.39 counted 13 escapes from changes closed before it, and read as a fourfold rise.
@@ -296,15 +287,6 @@ See .sdlc/work/355-machine-budget/notes.md in its commit.
 Raised 2026-12-13.
 Theme: tests
 
-## [2026-12-13-15] [bug] Factory README's config block puts `mode` (and the commented `gate_jobs`) under `[light]`, so a copied block's setting is ignored
-
-Found by the review of 355-machine-budget.
-pre-existing: [context] plugins/factory/README.md:759: `mode = "auto"` sits under the `[light]` header in the config block, so a host that copies the block gets `light.mode`, an unknown key, and the mode it set is ignored. Move `mode` above `[light]`.
-
-Severity: low
-Paths: plugins/factory/README.md
-Theme: docs
-
 ## [2026-12-13-16] [idea] A blank line keeps a call whole, so a command that ran reads as never run
 
 Left undone by 356-evidence-comment-ends-at-newline, carried forward when it landed: A blank line in a call (`cd wt\n\npython3 x`) still keeps the whole call as one part, so a citation of `python3 x` reads as never run. Agents often put a blank line between steps. A line holding only whitespace could add no part, as a comment-only line now does.
@@ -330,34 +312,6 @@ pre-existing: plugins/factory/scripts/factory.py:5086: `_record_write(..., appen
 Severity: low
 Paths: plugins/factory/scripts/factory.py
 Theme: robustness
-
-## [2026-12-14-3] [nit] the bullet still opens "each naming the test that would fail without it", which the new sentence a few lines down then contradicts for revert-only requirements.
-
-Raised by the code review of 362-revert-only-to-checks, round 1: plugins/factory/agents/spec-writer.md:41: the bullet still opens "each naming the test that would fail without it", which the new sentence a few lines down then contradicts for revert-only requirements. Say "the test or check that would fail without it".
-
-Theme: docs
-Paths: plugins/factory/agents/spec-writer.md
-Cost: S
-Value: med
-Raised by: 362-revert-only-to-checks (correctness)
-
-## [2026-12-14-4] [bug] REFERENCE.md still calls the `vet` audit `check`
-
-Found by the review of 364-ci-machine-free-tests.
-pre-existing: [context] docs/REFERENCE.md:658: lines 658-659, 680, 696, 706, 710, 752, 762, 816 and 1303 still call the change-folder and register audit `check` (`sdlc.py check`). Line 577 says it was renamed to `sdlc.py vet` with no alias, so each of these should say `vet`. The `[commands] check` mentions elsewhere are correct and stay.
-
-Severity: low
-Paths: docs/REFERENCE.md
-Theme: docs
-
-## [2026-12-14-6] [bug] The factory README's risk-signal list leaves out behind and a person's step
-
-Found by the review of 365-land-probe.
-pre-existing: [context] plugins/factory/README.md:209: the same risk-signal list already leaves out `behind` and a person's step, both of which are signals (the README says so at its `[land] behind` and person's-step passages).
-
-Severity: low
-Paths: plugins/factory/README.md
-Theme: docs
 
 ## [2026-12-14-15] [bug] `sdlc.py context` run from a worktree takes its default base from that worktree's config
 
@@ -506,17 +460,6 @@ Theme: retro
 Left undone by 392-guard-command-position, carried forward when it landed: `bash <<'EOF'` whose body holds an unmatched apostrophe (`don't`) can't be scanned as commands, so the whole call falls back to `RUN_RE`: a plain-form run in a command position is still refused, while a run `RUN_RE` doesn't cover (behind `sudo`, say) passes. Following a quoted body line by line, as bash's own reading of the script does, would close that.
 See .sdlc/work/392-guard-command-position/notes.md in its commit.
 Raised 2026-12-15.
-
-## [2026-12-15-21] [nit] Reword the guard's refusal advice so it doesn't send the model to ask for a skill when it only mentioned a step
-
-Left undone by 392-guard-command-position, filed as a nit when it landed: pre-existing: [context] docs/REFERENCE.md:~574: the refusal text tells the model to ask the person to start the owning skill. That is correct for a real run, but it is the wrong advice for a mention. The new matching makes this case rarer, so it is not this change's to fix.
-See .sdlc/work/392-guard-command-position/notes.md in its commit.
-
-Theme: docs
-Paths: docs/REFERENCE.md
-Cost: S
-Value: low
-Raised by: 392-guard-command-position
 
 ## [2026-12-16-2] [idea] Stop paying for the same setup twice in tests/test_train.py
 
