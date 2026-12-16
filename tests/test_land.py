@@ -2018,6 +2018,67 @@ def test_a_landings_record_never_takes_in_a_path_outside_its_folder(tmp_path, ca
     )
 
 
+@needs_uv
+def test_a_landing_leaves_out_what_the_base_ignores(tmp_path, capsys) -> None:
+    """405: the base ignores `gen/` by a line it added after the change branched. A file there,
+    untracked in the change's worktree, neither refuses nor is staged by `land`, nor refuses the
+    train's `stack`, and stays where it is; a file the base doesn't ignore refuses each as before,
+    and a tracked file under `gen/` is still a tracked edit."""
+    root = _repo(tmp_path)
+    (root / "gen").mkdir()
+    (root / "gen" / "kept.txt").write_text("tracked\n", encoding="utf-8")
+    _git(root, "add", "gen/kept.txt")
+    _git(root, "commit", "-q", "-m", "a tracked file under gen/")
+    tree = _ready(root, "ignored", "ignored's one")
+    folder = _folder(tree)
+    with (root / ".gitignore").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("gen/\n")
+    _git(root, "commit", "-q", "-am", "the base ignores gen/")
+    generated = tree / "gen" / "out" / "big.bin"
+    generated.parent.mkdir(parents=True)
+    generated.write_text("gate output\n", encoding="utf-8")
+    assert "gen/out/big.bin" in _git(tree, "status", "--porcelain", "--untracked-files=all")
+    (tree / "tool.lock").write_text("pid\n", encoding="utf-8")
+    # The person's landing: a file written since the review is a signal that takes an `auto` one
+    # from the script, whatever the base ignores.
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    assert "tool.lock" in out["refusals"][0] and "gen/" not in out["refusals"][0], out
+    (tree / "tool.lock").unlink()
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    committed = _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert not [p for p in committed if p.startswith("gen/")], committed
+    assert generated.is_file(), "the landing deletes nothing"
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "costs.jsonl").write_text("{}\n", encoding="utf-8")
+    (root / "moved.txt").write_text("moved on\n", encoding="utf-8")
+    _git(root, "add", "moved.txt")
+    _git(root, "commit", "-q", "-m", "main moves on")
+    _train(root, capsys, [tree])
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert reading["next"] == "stack", reading
+    head = _git(tree, "rev-parse", "HEAD")
+    for stray in ("keep.bin", "gen/kept.txt"):
+        (tree / stray).write_text("not the landing's\n", encoding="utf-8")
+        code, out = _run(
+            capsys, factory.landing.cmd_resolve, tree, "001", False, onto=reading["onto"]
+        )
+        assert code == 1 and out["refusals"][0] == (
+            f"uncommitted outside the change's folder: {stray}"
+        ), out
+        assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+        if stray == "keep.bin":
+            (tree / stray).unlink()
+        else:
+            _git(tree, "checkout", "--", stray)
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "001", False, onto=reading["onto"])
+    assert (code, out["state"]) == (0, "stacked"), out
+    assert generated.is_file(), "the landing deletes nothing"
+    committed = _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert not [p for p in committed if p.startswith("gen/")], committed
+
+
 def test_the_landings_resolutions_are_the_ones_sdlc_reads(tmp_path) -> None:
     """R14: `resolved_files()` reads `conflicts.md` with a copy of `sdlc.py`'s
     `conflicts_resolved()`: each `- ` line's path, once, in order."""

@@ -2165,14 +2165,19 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
     refuses, naming each, as a ship by hand does: left in the worktree it would stop the train at
     its next step and at close anyway, and a file a person added by hand is staged first, when it
     counts as a tracked edit the landing's yes was shown (`land_unreviewed()`). With such files and
-    no snapshot, why too. Each why comes with its plain line for the board. Read from `git
-    status`, so a rerun after a failed commit finds the build's files already staged."""
+    no snapshot, why too. Each why comes with its plain line for the board. A path the base
+    branch ignores (`_base_ignored()`) is neither: `--leave` keeps it out and in the worktree,
+    since it can never land (405). Read from `git status`, so a rerun after a failed commit finds
+    the build's files already staged."""
     entries = _status_entries(root)
     if entries is None:
         return [], "git status failed in the change's worktree", STATUS_FAILED
-    found = _untracked_outside(entries, folder, root)
+    every = _all_untracked_outside(entries, folder, root)
+    ignored = _base_ignored(root, every)
+    found = [p for p in every if p not in ignored]
+    leave = [f"--leave={p}" for p in every if p in ignored]
     if not found:
-        return [], None, None
+        return leave, None, None
     snap = factory.read_snapshot(folder, factory.build_round(folder))
     if snap is None:
         why = (
@@ -2187,7 +2192,7 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
         )
         return [], why, UNSNAPPED
     # Each path joined to its flag, so a name that starts with `-` is never read as an option.
-    return [f"--add={p}" for p in found], None, None
+    return [*leave, *(f"--add={p}" for p in found)], None, None
 
 
 def _git_run(
@@ -2263,13 +2268,6 @@ def _status_entries(root: Path) -> list[tuple[str, str]] | None:
     return found
 
 
-def _dirty(root: Path) -> list[str] | None:
-    """Every path `root` has uncommitted, untracked ones included (`_status_entries()`). None
-    when git fails."""
-    entries = _status_entries(root)
-    return None if entries is None else [path for _, path in entries]
-
-
 # `git status`'s codes for an unmerged path: the files a conflict left for its resolution.
 UNMERGED = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
 
@@ -2342,10 +2340,15 @@ def _amend_record(root: Path, folder: Path, also: list[str] = ()) -> str | None:
     costs), written after the change's commit, amended into that commit, so the change lands as
     one commit, and `sdlc.py base` and `close` find the worktree clean. Why not, or None: anything
     dirty outside the change's folder is not the landing's, and is refused, but the paths `also`
-    names: a fix the builder made at landing (`cmd_land_fix()`), staged with the record."""
-    dirty = _dirty(root)
-    if dirty is None:
+    names: a fix the builder made at landing (`cmd_land_fix()`), staged with the record. An
+    untracked path outside the folder that the base branch ignores is not counted at all
+    (`_base_ignored()`, 405): it can never land, and stays where it is. A tracked one always
+    counts."""
+    entries = _status_entries(root)
+    if entries is None:
         return "git status couldn't be read"
+    ignored = _base_ignored(root, _all_untracked_outside(entries, folder, root))
+    dirty = [p for xy, p in entries if not (xy == "??" and p in ignored)]
     rel = folder.relative_to(root).as_posix() + "/"
     stray = [p for p in dirty if not p.startswith(rel) and p not in also]
     if stray:
@@ -2747,12 +2750,66 @@ def _fix_untracked_path(folder: Path, n: int) -> Path:
 
 def _untracked_outside(entries: list[tuple[str, str]], folder: Path, root: Path) -> list[str]:
     """The untracked paths in `_status_entries()`'s `entries` for worktree `root` outside change
-    `folder` and `STATE_FILES`: the files a fix at landing must tell apart, the builder's own new
-    ones from strays (252), and what `_ship_args()` weighs at the landing (298 R7). The folder is
-    named by its resolved path, so a worktree reached through a symlink still leaves it out."""
+    `folder` and `STATE_FILES`, but those the base branch ignores (`_base_ignored()`, 405): the
+    files a fix at landing must tell apart, the builder's own new ones from strays (252), and what
+    `_ship_args()` weighs at the landing (298 R7)."""
+    found = _all_untracked_outside(entries, folder, root)
+    ignored = _base_ignored(root, found)
+    return [p for p in found if p not in ignored]
+
+
+def _all_untracked_outside(entries: list[tuple[str, str]], folder: Path, root: Path) -> list[str]:
+    """Every untracked path in `entries` for worktree `root` outside change `folder` and
+    `STATE_FILES`, those the base ignores included. The folder is named by its resolved path, so a
+    worktree reached through a symlink still leaves it out."""
     own = folder.resolve().relative_to(root.resolve()).as_posix() + "/"
     state = {f".sdlc/{name}" for name in STATE_FILES}
     return [p for xy, p in entries if xy == "??" and not p.startswith(own) and p not in state]
+
+
+def _base_ignored(root: Path, paths: list[str]) -> set[str]:
+    """Which of `paths` (root-relative, POSIX) the base branch's committed ignore rules ignore
+    (405): every `.gitignore` in the base's tree, nested ones included, as git applies them,
+    each written as the base holds it into a temporary directory that `git check-ignore
+    --no-index` takes as its working tree. Never the worktree's own files, so a change can't
+    widen its exemption; a file the branch's older rules list as untracked, yet the base ignores,
+    can never land, and is left where it is, neither counted nor staged. Empty with no paths, no
+    base, or any git step failing: the checks then refuse as before."""
+    base = factory._base(root) if paths else None
+    if base is None:
+        return set()
+    ref = f"refs/heads/{base}"
+    listed = factory._git_z(root, "ls-tree", "-r", "-z", "--name-only", ref)
+    rules = [p for p in listed or [] if p.rsplit("/", 1)[-1] == ".gitignore"]
+    if not rules:
+        return set()
+    gitdir = factory._git(root, "rev-parse", "--absolute-git-dir")
+    if not gitdir:
+        return set()
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            where = Path(scratch)
+            for rel in rules:
+                code, text = factory._git_call(root, ("show", f"{ref}:{rel}"), "text")
+                if code:
+                    return set()
+                (where / rel).parent.mkdir(parents=True, exist_ok=True)
+                (where / rel).write_text(text, encoding="utf-8", newline="\n")
+            # The repository's own git dir, read and never written, with the scratch directory as
+            # its working tree: its ignore files are the base's alone, and `--no-index` reads no
+            # index. Its `info/exclude` and `core.excludesFile` already hide what they match from
+            # `git status`, so nothing they add is ever asked about.
+            done = _git_run(
+                where, ["check-ignore", "--no-index", "-z", "--stdin"],
+                input="".join(f"{p}\0" for p in paths),
+                env={"GIT_DIR": gitdir, "GIT_WORK_TREE": str(where)},
+            )  # fmt: skip
+    except OSError:
+        return set()
+    # 0: some ignored; 1: none; anything else is git failing.
+    if done.returncode not in (0, 1):
+        return set()
+    return {p for p in done.stdout.split("\0") if p} & set(paths)
 
 
 def _not_already_made(root: Path, folder: Path, n: int) -> list[str]:

@@ -250,7 +250,9 @@ commands, and only one loop runs at a time (the run lock). The steps:
   assumed decision confirmed. Then it sets the impact the person gave, where they gave one, else
   the approver's, runs `sdlc.py ship` (stamped
   shipped, the change's files staged; an untracked file the newest build round's snapshot doesn't
-  name, or any with no snapshot, refuses, naming it, as a ship by hand does), adds a `Retire`
+  name, or any with no snapshot, refuses, naming it, as a ship by hand does; one the base
+  branch's ignore rules ignore is left in the worktree, neither staged nor counted, here or at
+  the record's amend), adds a `Retire`
   line to `entries.md` for each open nit on a `Nits taken in:` line in its intent's Approach or
   spec's Requirements (its `retired_nits`; an id anywhere else retires nothing), and commits with the change's composed message
   (`Retired nits:`, `Carried forward:`, `Dropped:` and `How to recover:` in it, as ship's). The

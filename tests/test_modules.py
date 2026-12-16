@@ -1169,6 +1169,8 @@ GIT_OVERRIDES = {
     ("landing.py", "_base_tree"): [
         "{'GIT_INDEX_FILE': str(tmp / 'index'), 'GIT_LFS_SKIP_SMUDGE': '1'}"
     ],
+    # 405: the base's ignore files, judged in a temporary working tree by the repo's own git dir.
+    ("landing.py", "_base_ignored"): ["{'GIT_DIR': gitdir, 'GIT_WORK_TREE': str(where)}"],
 }
 GIT_ENV_GIVEN = {
     ("sdlc.py", "_git_env"): ["git_env(env)"],
@@ -1248,6 +1250,9 @@ GIT_PASSED = {
     ("landing.py", "cmd_resolve"): [("_git_run", "env")] + [("_rebase_settling", "env")] * 2,
     ("landing.py", "_git_env"): [("git_env", "env"), ("run", "factory.git_env(env)")],
     ("landing.py", "_base_tree"): [("_git_env", "env")] * 2,
+    ("landing.py", "_base_ignored"): [
+        ("_git_run", "{'GIT_DIR': gitdir, 'GIT_WORK_TREE': str(where)}")
+    ],
 }
 # Each wrapper's overrides argument, by position (a keyword `env=` is read for any callee).
 GIT_PASSED_AT = {"_git_env": 1, "_go_on": 1, "_rebase_settling": 3}

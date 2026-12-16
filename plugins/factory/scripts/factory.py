@@ -547,8 +547,8 @@ CONFIG_FILE = Path(".sdlc") / "factory.toml"
 _GIT_MEMO: dict | None = None
 # The git verbs whose answer depends on refs and objects alone, which a reading keeps
 # (`_git_class()`); and those that read the working tree or the index, which it never keeps.
-_GIT_KEPT = frozenset({"rev-parse", "show", "log", "merge-base", "rev-list", "cat-file"})
-_GIT_PASSED = frozenset({"status", "ls-files"})
+_GIT_KEPT = frozenset({"rev-parse", "show", "log", "merge-base", "rev-list", "cat-file", "ls-tree"})
+_GIT_PASSED = frozenset({"status", "ls-files", "check-ignore"})
 
 
 def _main_thread() -> bool:
