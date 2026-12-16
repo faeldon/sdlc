@@ -300,16 +300,6 @@ See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
 Theme: docs
 
-## [2026-12-13-3] [nit] no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
-
-Raised by the test review of 350-landing-fix-in-own-folder, round 1: tests/test_land.py:5528: no case covers `spec.md`, so dropping it from `FIX_DOCS` fails no test, although the intent names it; add a `("spec.md", ...)` case, or drop it from the tuple if D2's `runs/edited.md` stop makes it unreachable
-
-Theme: tests
-Paths: tests/test_land.py
-Cost: S
-Value: med
-Raised by: 350-landing-fix-in-own-folder (correctness)
-
 ## [2026-12-13-9] [nit] git's default global ignore and attributes files (`$XDG_CONFIG_HOME/git/ignore` and `attributes`, else `~/.config/git/…`) are still read, because an empty `GIT_CONFIG_GLOBAL` doesn't turn them off.
 
 Raised by the code review of 353-tests-ignore-global-git-config, round 1: tests/conftest.py:28: git's default global ignore and attributes files (`$XDG_CONFIG_HOME/git/ignore` and `attributes`, else `~/.config/git/…`) are still read, because an empty `GIT_CONFIG_GLOBAL` doesn't turn them off. A person's global ignore could still change a test's `git status` or `git add`, and the intent's open question names "a global ignore". Fix by setting `core.excludesFile` and `core.attributesFile` to empty files in the config the fixture writes. This rests on git's documented defaults; I didn't run it.
@@ -456,16 +446,6 @@ Cost: S
 Value: med
 Raised by: 376-bash-rules-keep-holds (correctness)
 
-## [2026-12-14-31] [nit] "nothing is newly allowed or refused" rests on the 2.1.346 capture, but newer versions also hold per command.
-
-Raised by the docs review of 376-bash-rules-keep-holds, round 1: plugins/factory/README.md:372: "nothing is newly allowed or refused" rests on the 2.1.346 capture, but newer versions also hold per command. Say that they are taken to match the same way until the capture is rerun with the recipe in the fixture's `how`. The `factory.py` comment only calls the version a lower bound, and `notes.md` already records the drift risk for `allow` rules under `auto`.
-
-Theme: docs
-Paths: plugins/factory/README.md
-Cost: S
-Value: med
-Raised by: 376-bash-rules-keep-holds (context)
-
 ## [2026-12-14-32] [nit] Let the arbiter count a checks.md check as a requirement's proof, as the code reviewer and approver do
 
 Left undone by 375-checks-count-and-quiet-history, filed as a nit when it landed: pre-existing: plugins/factory/agents/arbiter.md:56: the arbiter keeps a change when "a requirement it names really has no code or no test", with no exemption for one that only a revert could fail and that `checks.md` proves. It could still keep a "no test" finding for such a requirement. Add the same clause the code reviewer and approver now carry. The intent's title says "every factory role", but its Outcome names only those two, so I've filed this instead of sending it back.
@@ -524,15 +504,6 @@ Paths: plugins/factory/scripts/landing.py, plugins/factory/agents/resolver.md
 Issue: #384
 Theme: landing
 
-## [2026-12-15-6] [bug] A refusal stays an eject after its cause is gone
-
-A train stopped on a refusal (untracked files outside the change's folder). With the cause removed by hand, rerunning `/sdlc-factory:land` still reads `next: eject`, cause `refusal`, so the only way on is to eject or stop and begin a new train, with a new question for the same batch. `_train_cleared()` forgets a refusal only when a `resolve --continue` or a commit finishes on a rerun. Expected: a rerun re-checks a `refusal` stop, and when the condition no longer holds resumes at the step it refused (`stack`), with no eject and no new question.
-
-Severity: med
-Paths: plugins/factory/scripts/landing.py
-Issue: #383
-Theme: landing
-
 ## [2026-12-15-7] [bug] The landing gate's own untracked output refuses the next stack
 
 A slow gate wrote generated output into the worktree (about 54 MB). The base branch's `.gitignore` ignores that folder, but the change's branch predates the line, so the next `stack` refused: "uncommitted outside the change's folder". The landing's own gate made the files that blocked it. Expected: the untracked check before `stack` and `commit` honours the base branch's ignore rules too, or the train cleans what its gate wrote; a file the base would ignore can never land anyway.
@@ -548,15 +519,6 @@ Every train runs `[commands] build` at the tip when `build_due()` says so, whate
 
 Paths: plugins/factory/scripts/landing.py
 Issue: #381
-Theme: landing
-
-## [2026-12-15-9] [bug] A landing fix is lost when the train ejects or stops the change
-
-A fix given at landing (`yes, with a change`, an `R<n> (person, fix)` line) is made by `land-fix` on the stacked commit. When that train then ejects or stops the change (a red slow gate, a kept landing review, a refusal), `train --eject`/`--stop` resets the branch to its pre-train commit and the fix is gone; only the change's own records (a new `checks.md` section) survive, so the next landing's acceptance check fails until the fix is resent. One landing needed four resends, each longer. Expected: an approved landing fix survives a failed landing, either committed on the change's branch so an eject keeps it, or stored and replayed on the next landing as a resolved conflict is.
-
-Severity: high
-Paths: plugins/factory/scripts/landing.py
-Issue: #380, #397
 Theme: landing
 
 ## [2026-12-15-10] [bug] A train the loop stopped stays under Landing, not Needs you
@@ -723,3 +685,24 @@ Severity: med
 Paths: plugins/factory/scripts/evidence.py
 Issue: #395
 Theme: evidence
+
+## [2026-12-16-14] [nit] test_a_sessions_bash_timeouts_make_room_for_the_wait should delenv the runner's BASH timeout vars
+
+Left undone by 400-landing-keeps-fix-and-retries-refusal, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the runner's own `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`: run from a Claude Code session that sets them, its `{}` and `x` cases fail. It should `monkeypatch.delenv` both before setting the host's. Not this change's.
+See .sdlc/work/400-landing-keeps-fix-and-retries-refusal/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 400-landing-keeps-fix-and-retries-refusal
+
+## [2026-12-16-15] [nit] R5 says `land-fix --commit` also removes the carried file on `FIX: ALREADY MADE`.
+
+Raised by the test review of 400-landing-keeps-fix-and-retries-refusal, round 1: tests/test_train.py:3027: R5 says `land-fix --commit` also removes the carried file on `FIX: ALREADY MADE`. The end-to-end test only covers the case where the fix is made, and the existing already-made test (`test_a_train_fix_already_made_goes_on_to_the_gate`) has no carried file. Add a carried-then-already-made case that asserts the file is gone after the next record amend.
+
+Theme: tests
+Paths: tests/test_train.py
+Cost: S
+Value: med
+Raised by: 400-landing-keeps-fix-and-retries-refusal (correctness)
