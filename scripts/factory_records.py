@@ -194,6 +194,9 @@ LAND_STEPS = (
     "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "fix", "gate", "recheck",
     "review", "mend", "arbitrate", "close", "eject",
 )  # fmt: skip
+# The lock a `train --run` holds in the git common dir for its whole life (`landing.py`'s, pinned
+# by a test): held by another process, a train in flight is being landed; free, no loop runs it.
+TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
 # A name a record from before the verifier became the arbiter holds, read as its name now: a role
 # (`costs.jsonl`'s `role`, `runs/<role>.sessions`), a build step or a landing step. `factory.py`'s.
 RENAMED = {"verifier": "arbiter", "verify": "arbitrate", "land-verify": "land-arbitrate"}
@@ -423,6 +426,19 @@ def landing(folder: Path, stage: str | None) -> tuple[bool, str | None]:
     return name in LAND_STEPS and name not in LAND_STOPS, None
 
 
+def in_train(folder: Path, stage: str | None) -> bool:
+    """Whether a factory landing in flight in `folder` (`landing()`) has a place in a train
+    (`TRAIN: k of n`), so a `train --run` takes its steps, and the train's run lock
+    (`TRAIN_RUN_LOCK`) says whether one runs (401). Never raises."""
+    if not landing(folder, stage)[0]:
+        return False
+    try:
+        rec = read_land_step((folder / LAND_STEP).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return False
+    return bool(rec and rec["train"])
+
+
 def first_build(folder: Path) -> bool:
     """Whether a factory run's first build is under way in `folder`, so its builder is writing
     `plan.md` now: a builder session started less than `AGENT_TIMEOUT` ago (no session outlives
@@ -444,6 +460,16 @@ def first_build(folder: Path) -> bool:
     first = STEP_RE.match(lines[0]) if lines else None
     rounds = [m.group(1) for m in map(ROUND_RE.match, lines) if m]
     return bool(first) and first.group(1) == "build" and (rounds or [""])[0] in ("", "1")
+
+
+def upgraded(folder: Path) -> bool:
+    """Whether a factory run in `folder` was upgraded to Tier 2 part way: any
+    `build/round-<P>.upgraded.md`, so its factory run, not a hand, drafts its spec (401). Never
+    raises: a folder that won't list is none."""
+    try:
+        return any(UPGRADED_FILE_RE.match(p.name) for p in (folder / "build").iterdir())
+    except OSError:
+        return False
 
 
 def upgraded_build(folder: Path) -> bool:
@@ -876,13 +902,14 @@ def read_land_times(text: str) -> list[dict]:
 def cost(folder: Path) -> dict | None:
     """What the run's agents cost, from `runs/costs.jsonl`, as `factory.py`'s `run_cost()` sums
     it (each session's last reported total; a test pins the two), plus their time: None without
-    the file."""
+    the file. Read as bytes, each line parsed by `json.loads()`, so a line holding a byte that
+    won't decode is a `ValueError`, counted unknown like a line that won't parse (401)."""
     path = folder / COSTS
     if not path.is_file():
         return None
     last: dict[str, dict] = {}
     duration = runs = unknown = 0
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_bytes().splitlines():
         try:
             row = json.loads(line)
         except ValueError:

@@ -1030,7 +1030,10 @@ again as stacked or a refused push, recording the stop and the way on in the cha
 (`sdlc-factory-train-run.lock`), and `train --cancel` stops it after the step in flight. While
 a loop holds that lock, each train card not stopped says `running unattended: train --run takes
 each step`; the board reads the lock only while a train card is under way, opening it read-only
-and never creating it, and `runs/land-step.md` alone never claims a live loop. While
+and never creating it, and `runs/land-step.md` alone never claims a live loop: a train card
+whose step is in flight while no loop holds the lock is under Needs you, in `/sdlc:status` too,
+saying the landing loop isn't running and that `/sdlc-factory:land` takes it from its last step.
+While
 `/sdlc-factory:autopilot` runs, the page has a red border and a band at the top: its time used and
 left, its cost against its cap, its review debt and change risk against their limits, the wave
 under way, the changes it opened, built, landed and parked, and its calls waiting for review,

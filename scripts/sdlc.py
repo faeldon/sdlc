@@ -3788,6 +3788,31 @@ def _ticket_alive(lock: Path) -> bool:
         os.close(fd)
 
 
+def train_run_held(home: Path) -> bool:
+    """Whether another process holds the train's run lock now (`factory_records.TRAIN_RUN_LOCK`
+    in the git common dir, a `train --run`'s for its whole life), tried as `_ticket_alive()`
+    tries a lock: opened read-only, never created, a free one let go at once. The board and
+    `status` both ask it, once a reading and only with a train landing in flight (401)."""
+    common = git_common_dir(home)
+    return common is not None and _ticket_alive(common / factory_records.TRAIN_RUN_LOCK)
+
+
+def _loop_reading(home: Path):
+    """`(folder, stage) -> bool` for one reading of `status`: whether the change in `folder` is
+    a train landing in flight (`factory_records.in_train()`) that no loop runs, the train's run
+    lock tried once, when the first such change is met, and never with none (401)."""
+    held: list[bool] = []
+
+    def idle(folder: Path, stage: str | None) -> bool:
+        if not factory_records.in_train(folder, stage):
+            return False
+        if not held:
+            held.append(train_run_held(home))
+        return not held[0]
+
+    return idle
+
+
 def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
     """`factory.py`'s `_drop_pair()`: a ticket's or a hold's `content` first, then its `lock` let
     go (`fd`, when this process holds it) and removed, each step on its own."""
@@ -6816,12 +6841,14 @@ def needs_of(rec: dict) -> list[str]:
     `id`, `tier`, `problems`, `stopped`, `mending` (`factory_records.mending()`), `parked` and
     `now` (a park and the caller's clock, as stamps), `land_stop`, `decision`, `reconsider`,
     `pending`, `assumed`, `ledger_lines`, `reasons`, `looks`, `gate` (the hand gate's record),
-    `spec_filled` and `shipping` (`shipping_of()`). The one place the rules live, so the board and
-    `status` can't disagree; it reads nothing itself, the clock included.
+    `spec_filled`, `shipping` (`shipping_of()`) and `loop_idle` (a train landing in flight while
+    no process holds the train's run lock, `train_run_held()`, 401). The one place the rules
+    live, so the board and `status` can't disagree; it reads nothing itself, the clock included.
     Every problem first, at any stage; then, while a ship by hand is under way (245), nothing
     more but at its question, `answer ship's question`; at `test` or `shipped`, the landing's
     stages, a stopped
-    landing (`land_stop`, `factory_records.read_land_stop()`), naming the step it stopped after;
+    landing (`land_stop`, `factory_records.read_land_stop()`), naming the step it stopped after,
+    or else a train landing whose loop isn't running (`loop_idle`), naming the landing to rerun;
     a closed change nothing more; at `build` a stop (nothing for a `mend` stop being mended within
     the agent's timeout, `mend_running()`, and past it the mend left unanswered), or with none a
     park past its deadline (its supervisor gone before it recorded the stop), then each blocking
@@ -6840,6 +6867,8 @@ def needs_of(rec: dict) -> list[str]:
         return needs + (["answer ship's question"] if ship.get("step") == "asking" else [])
     if stage in ("test", "shipped") and (stop := rec.get("land_stop")):
         needs.append(f"landing stopped at {stop.get('after') or 'a step'}")
+    elif stage in ("test", "shipped") and rec.get("loop_idle"):
+        needs.append(f"landing loop not running: rerun /sdlc-factory:land {rec.get('id')}")
     if stage in ("shipped", "dropped"):
         return needs
     pending = [f"decide {d['id']}" for d in rec.get("pending") or []]
@@ -12632,6 +12661,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     now = datetime.now(UTC).timestamp()
     # Read once, not per change: each read is a `git show` of the base branch.
     deadline = _park_deadline_at(home, a["trunk"])
+    loop_idle = _loop_reading(home)
     for rec in a["open"]:
         touched = last_touched(root, rec, a["trunk"])
         rec["touched_ago"] = None if touched is None else now - touched
@@ -12669,6 +12699,8 @@ def cli_status(root: Path, home: Path, args) -> int:
         # A landing in flight, and a record that won't read, as the board reads them.
         reading["in_flight"], problem = factory_records.landing(folder, rec["stage"])
         reading["problems"] += [problem] if problem else []
+        # A train landing whose loop isn't running (401), as the board reads it.
+        reading["loop_idle"] = loop_idle(folder, rec["stage"])
         # A ship by hand under way (245), read as the board reads it.
         rec["shipping"] = reading["shipping"] = shipping_of(
             home, reading["change"], rec["stage"], now
@@ -12681,13 +12713,15 @@ def cli_status(root: Path, home: Path, args) -> int:
         rec["column"] = column(reading)
     for rec in a["ready"]:
         # A shipped change whose landing stopped waits on the person, as on the board. At
-        # `shipped`, `needs_of()` reads only `problems` and `land_stop`: a field it comes to read
-        # there must be added to this `reading` too.
+        # `shipped`, `needs_of()` reads only `problems`, `land_stop` and `loop_idle` (with `id`): a
+        # field it comes to read there must be added to this `reading` too.
         folder = work_dir(Path(rec["worktree"])) / rec["branch"]
         reading = {
             "stage": rec["kind"],
+            "id": rec["id"],
             "problems": [],
             "land_stop": factory_records.read_land_stop(folder),
+            "loop_idle": loop_idle(folder, rec["kind"]),
         }
         rec["needs"] = needs_of(reading)
         rec["column"] = column(reading | {"needs": rec["needs"], "mode": None})

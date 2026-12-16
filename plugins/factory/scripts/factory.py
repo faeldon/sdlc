@@ -8416,12 +8416,13 @@ def run_cost(folder: Path) -> dict:
     """What the change's agent runs cost so far, from `runs/costs.jsonl`: `usd`, each session's
     last reported total summed (Claude Code's API-equivalent figure, not a bill), split `by_role`
     and `by_model`; `tokens`, every run's own usage summed; `runs`, the lines read; and `unknown`,
-    the sessions that reported no cost and the lines that don't parse, which are skipped."""
+    the sessions that reported no cost and the lines that don't parse, which are skipped. Read as
+    bytes, so a line holding a byte that won't decode is one that doesn't parse (401)."""
     path = folder / COSTS
     last: dict[str, dict] = {}
     tokens = dict.fromkeys(USAGE_FIELDS, 0)
     runs = unknown = 0
-    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+    for line in path.read_bytes().splitlines() if path.is_file() else []:
         try:
             row = json.loads(line)
         except ValueError:

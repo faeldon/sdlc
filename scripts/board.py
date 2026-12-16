@@ -21,9 +21,11 @@ running while its newest spec-writer session hasn't returned, else waiting on th
 draft is in (`_spec_progress()`, 319). A change landing (at
 `test` or `shipped` with a `runs/land-step.md`) shows the landing's track instead, from the step
 its last landing command recorded, a stop with its problems; a train card that isn't stopped says
-it runs unattended only while another process holds the train's run lock (`TRAIN_RUN_LOCK`, in
-the git common dir, `landing.py`'s name pinned by a test), opened read-only and never created,
-and tried only while such a card exists, so `land-step.md` alone never claims a live loop. Nothing
+it runs unattended only while another process holds the train's run lock
+(`factory_records.TRAIN_RUN_LOCK`, in the git common dir, `landing.py`'s name pinned by a test,
+tried by `sdlc.train_run_held()`), opened read-only and never created, and tried only while such
+a card exists, so `land-step.md` alone never claims a live loop; with the lock free, the card is
+under Needs you, its loop not running (401), as `status` reads it. Nothing
 here writes: four GET routes, every other method refused, `/file` serves only a file inside an
 open change's own folder, and `/autopilot` only the current autopilot run's `escalations.md` or
 `summary.md`, for a run id that is a stamp. A change `/sdlc:ship` works on carries `shipping`,
@@ -129,9 +131,6 @@ LAND_OPEN = ("resolve", "fix", "mend", "cases", "wait")
 # only from `MIN_CHANGES` of them or more. Read once per base-branch tip, kept in memory only.
 WINDOW = 20
 MIN_CHANGES = 3
-# The lock a `train --run` holds in the git common dir for its whole life (`landing.py`'s, pinned
-# by a test): held by another process, a train card is being landed unattended.
-TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
 # How long an ended autopilot run's band stays up after it ended, saying why and where its
 # summary is (245 R14).
 AUTOPILOT_ENDED_SHOWN = 24 * 3600
@@ -158,7 +157,7 @@ def state(root: Path) -> dict:
         _entry(root, home, f, trunk, issues, now, history, rebasing=f.name in rebasing)
         for f in _on_board(root, rebasing)
     ]
-    _mark_unattended(home, changes)
+    _mark_loops(home, changes)
     _mark_waits(changes)
     queue = sdlc.gate_queue(home)
     _mark_machine_waits(changes, queue)
@@ -211,22 +210,32 @@ def register(root: Path, home: Path, cfg: dict) -> dict:
     }
 
 
-def _mark_unattended(home: Path, changes: list[dict]) -> None:
-    """Set `unattended` on each train card that isn't stopped while a `train --run` holds the run
-    lock. The lock is tried only when such a card exists, once a read; `land-step.md` alone
-    never says a loop is live, since a loop that died mid-step leaves it as it was."""
-    train = [
-        p for c in changes if (p := c.get("progress")) and p.get("kind") == "land"
-        and p.get("train") and not p.get("stopped")
-    ]  # fmt: skip
-    if train and train_run_held(home):
-        for p in train:
-            p["unattended"] = True
+def _mark_loops(home: Path, changes: list[dict]) -> None:
+    """Whether a loop runs each train card in flight (`in_train`, `factory_records.in_train()`),
+    the lock tried only when such a card exists, once a read. Held by a `train --run`: its track
+    is `unattended`. Free (401): it is `loop_idle`, and its needs, next step and column are read
+    again, under Needs you, since `land-step.md` alone never says a loop is live: a loop that
+    died, or a stop it never recorded, leaves it at the step it took last."""
+    train = [c for c in changes if c.get("in_train")]
+    if not train:
+        return
+    if train_run_held(home):
+        for card in train:
+            if card.get("progress"):
+                card["progress"]["unattended"] = True
+        return
+    for card in train:
+        card["loop_idle"] = True
+        card["needs"] = sdlc.needs_of(card)
+        card["answered"] = sdlc.answered(card)
+        card["next"] = next_action(card)
+        card["column"] = sdlc.column(card)
 
 
 def train_run_held(home: Path) -> bool:
-    """Whether another process holds the train's run lock now (`_lock_held()`)."""
-    return _lock_held(home, TRAIN_RUN_LOCK)
+    """Whether another process holds the train's run lock now (`sdlc.train_run_held()`, which
+    `status` asks too)."""
+    return sdlc.train_run_held(home)
 
 
 def _common_dir(home: Path) -> Path | None:
@@ -498,6 +507,8 @@ def _entry(
     # A landing in flight, as `status` reads it (`factory_records.landing()`); its problem is the
     # track's own, already added where the track was read.
     entry["in_flight"] = sdlc.factory_records.landing(folder, rec["stage"])[0]
+    # And whether it has a place in a train, whose run lock `_mark_loops()` tries (401).
+    entry["in_train"] = entry["in_flight"] and sdlc.factory_records.in_train(folder, rec["stage"])
     entry["seen"] = read("its progress", lambda: sdlc.seen_stage(entry, folder, home, trunk), None)
     # A landing that stopped, as `factory_records.read_land_stop()` reads it for `status`: from
     # the track already read, so the card and its column come from one reading of the record.
@@ -514,6 +525,8 @@ def _entry(
         if rec["stage"] in ("plan", "design")
         else None
     )  # fmt: skip
+    # A run upgraded to Tier 2 (401): at `plan`, its factory run drafts the spec, never a hand.
+    entry["upgraded"] = rec["stage"] == "plan" and sdlc.factory_records.upgraded(folder)
     # What an approving hold approves (303), so its next step names the approved run.
     entry["held_approves"] = sdlc.factory_records.held_approves(folder) if entry["held"] else None
     entry["problems"] = problems
@@ -682,7 +695,10 @@ def _spec_progress(entry: dict, folder: Path, now: float) -> dict | None:
     a spec-writer session runs, a first draft or a revision (`factory_records.spec_running()`);
     `paused`,
     the page's `waiting on you:`, once its draft waits for the person's yes
-    (`runs/spec-draft.md`). None otherwise, so the card reads as it did, and always once
+    (`runs/spec-draft.md`). A recheck (`agent --task spec --recheck`) resumes the spec-writer
+    with no `(person, revise)` line and appends no session id, so `spec_running()` sees nothing
+    running and the card reads `waiting on you: spec draft` while it runs.
+    None otherwise, so the card reads as it did, and always once
     `runs/step.md` exists: only a first draft records no step, and an upgraded run's spec keeps
     its paused build track (112 R13)."""
     if entry["stage"] not in ("plan", "design") or (folder / sdlc.factory_records.STEP).exists():
@@ -904,10 +920,11 @@ def next_action(entry: dict) -> str:
     card holds names it, highest first: a factory landing's agent resolving a conflict, a
     stopped rebase, a missing stage, any other problem (with
     a decision that still waits named before it), a ship by hand under way (at its question, the
-    question), a stopped landing, a landing under way, shipped
-    or dropped, a factory stop, a decision
+    question), a stopped landing, a train landing no loop runs (`loop_idle`, 401), a landing
+    under way, shipped or dropped, a factory stop, a decision
     still to make or a look to acknowledge, a gate reason the hand gate clears, the approver's
-    decision, a factory build, a red gate, then the stage's own step
+    decision, a factory build, a red gate, a hold, an upgraded run's spec, drafted in its
+    factory run (`upgraded`, 401), then the stage's own step
     (`PRECEDENCE` and `BOTH` in `tests/test_board.py` pin every pair)."""
     stage, tier = entry.get("seen") or entry["stage"], entry["tier"]
     landing = entry.get("progress") or {}
@@ -967,6 +984,12 @@ def next_action(entry: dict) -> str:
             f"the landing stopped at {landing.get('after') or 'a step'}: fix what it names, then "
             f"/sdlc-factory:land {ident}, or {hand} by hand"
         )
+    if landing.get("kind") == "land" and entry.get("loop_idle"):
+        # A train landing no loop runs (401): the person reruns it, from the step it took last.
+        return (
+            f"the landing loop isn't running: /sdlc-factory:land {entry['id']} takes it from its "
+            "last step"
+        )
     if landing.get("kind") == "land" and landing.get("wait"):
         # A change in a train waiting its turn: what it waits on, never the step it last finished.
         return (
@@ -1024,6 +1047,12 @@ def next_action(entry: dict) -> str:
     if step := sdlc.held_step(entry):
         # A change held until what it waits on lands (291): the wait, then the factory's build.
         return step
+    if stage == "plan" and tier == 2 and entry.get("upgraded"):
+        # A run upgraded to Tier 2 (401): its spec-writer drafts the spec, asked in its build.
+        return (
+            "its factory run drafts the spec: follow it in the session running "
+            f"/sdlc-factory:build {entry['id']} (rerun it if that session ended)"
+        )
     if stage == "plan":
         return "/sdlc:spec" if tier == 2 else "plan mode, then build it"
     if stage == "design":

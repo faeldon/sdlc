@@ -205,7 +205,9 @@ change, so it enters neither `column()` nor `needs_of()`. Its `/state.json` name
 `repo_id`, a hash of the main checkout's path, so a second `board` calls a port's board its own only
 when the ids match (`cmd_board()`); a train card says it runs unattended only while another process
 holds the train's run lock, which the board opens read-only, never creating it, and tries only while
-a train is under way. Its docstring; REFERENCE.md, *`.sdlc/work/` and worktrees* (The board).
+a train is under way, and with it free the card is under Needs you, its loop not running, as
+`status` reads it (`train_run_held()`, which both ask). Its docstring; REFERENCE.md,
+*`.sdlc/work/` and worktrees* (The board).
 
 **The register: `inbox_entries()`.** `.sdlc/work/inbox.md` is the one register of change requests.
 Every entry is a seed, and its tag is its kind (`[idea]`, `[bug]` or `[nit]`), so say "seed" for any
@@ -331,8 +333,8 @@ steps holding slots and the last memory reading (`HOLD_NAME`, `MACHINE_READING`)
 strip and `status`'s `Machine` line (`machine_use()`, 359, 366), never removing one but the hand
 gate's own, and, at ship's yes alone, ticks a run's open
 defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
-the train's run lock, for the board (`train_run_held()`), the train log in the git common dir
-(`TRAIN_LOG`), for
+the train's run lock, for the board and `status` (`train_run_held()`), the train log in the git
+common dir (`TRAIN_LOG`), for
 close's split of `ready_wait` by cause (`_ready_split()`, 308), autopilot's state and run lock in
 the git common dir (`AUTOPILOT_STATE`, `AUTOPILOT_RUN_LOCK`) and its run's report folder,
 `.sdlc/reports/autopilot/<id>/` (its costs,

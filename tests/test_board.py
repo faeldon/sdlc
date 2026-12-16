@@ -347,6 +347,23 @@ def test_the_cost_is_summed_as_the_factory_sums_it(repo) -> None:
     assert mine["usd"] == 0.85 and mine["duration_ms"] == 91500
 
 
+@pytest.mark.portable
+def test_a_cost_file_with_a_byte_that_wont_decode_reads(repo) -> None:
+    """401 (2026-12-08-32): a line holding a byte that won't decode is an unknown line, in the
+    board's copy and the factory's alike, and the card still reads."""
+    folder = repo / ".sdlc" / "work" / "003-draft-export"
+    good = json.dumps({"session": "s-1", "role": "builder", "cost_usd": 0.5}).encode()
+    bad = b'{"session": "s-\xff2", "role": "code", "cost_usd": 9}'
+    path = folder / "runs" / "costs.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(good + b"\n" + bad + b"\n")
+    mine, theirs = sdlc.factory_records.cost(folder), factory.run_cost(folder)
+    for key in ("usd", "by_role", "by_model", "runs", "unknown"):
+        assert mine[key] == theirs[key], key
+    assert mine["usd"] == 0.5 and mine["runs"] == 1 and mine["unknown"] == 1, mine
+    assert _cards(repo)["003-draft-export"]["problems"] == []
+
+
 # 078's round 1, as its run left it on 2026-11-17 (each long line cut at `…`): the reviewer asked
 # for one change, and the arbiter dropped it in other words than the reviewer's, so `verdicts`
 # found the change answered no times and an answer to a change nobody asked for, and stopped.
@@ -1070,6 +1087,29 @@ def test_an_upgraded_runs_spec_keeps_its_paused_track(repo, drafted) -> None:
     assert _cards(repo)["029-spec-upgraded"]["progress"] == before
 
 
+UPGRADED_NEXT = (
+    "its factory run drafts the spec: follow it in the session running /sdlc-factory:build 029 "
+    "(rerun it if that session ended)"
+)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("step", [None, "spec"])
+def test_an_upgraded_run_at_plan_names_the_factory_build(repo, step) -> None:
+    """401 (2026-12-08-33): a factory run upgraded to Tier 2 (`build/round-<P>.upgraded.md`) at
+    `plan` never sends the person to `/sdlc:spec`: the factory run drafts its spec."""
+    folder = _change(repo, "029-spec-upgraded", 2, "plan", "Upgraded")
+    _write(folder / "spec.md", "# spec\n\n<Numbered requirements.>\n<Design.>\n")
+    _write(folder / "runs" / "builder.sessions", "s-0\n")
+    _write(folder / "build" / "round-1.md", "Built.\n")
+    if step:
+        out = {"next": step, "round": 2, "limit": 3, "reviewers": FULL}
+        _write(folder / factory.STEP, factory.step_text(out, "2026-11-17T10:00:00Z", "review"))
+    assert _cards(repo)["029-spec-upgraded"]["next"] == "/sdlc:spec", "not upgraded yet"
+    _write(folder / "build" / "round-2.upgraded.md", "Upgraded by D1.\n")
+    assert _cards(repo)["029-spec-upgraded"]["next"] == UPGRADED_NEXT
+
+
 @pytest.mark.portable
 def test_a_garbled_step_record_is_a_problem(repo) -> None:
     folder = _run_at(repo, "review")
@@ -1482,6 +1522,10 @@ PRECEDENCE = [
     ("landing stopped", {"progress": {"kind": "land", "stopped": True, "after": "gate"}},
      "the landing stopped at gate: fix what it names, then /sdlc-factory:land 016, or "
      "/sdlc:ship 016 by hand"),
+    # 401: a train landing in flight whose loop holds no run lock.
+    ("landing loop idle",
+     {"loop_idle": True, "progress": {"kind": "land", "stopped": False, "step": "gate"}},
+     "the landing loop isn't running: /sdlc-factory:land 016 takes it from its last step"),
     ("landing", {"progress": {"kind": "land", "stopped": False, "step": "review"}},
      "the factory is landing it, at review: wait for it, or /sdlc-factory:land 016 if its "
      "session ended"),
@@ -1523,6 +1567,10 @@ PRECEDENCE = [
     # 291 R13: a change held until what it waits on lands.
     ("held", {"held": ["288"], "waits_on": ["288"]},
      "waits on 288 to land, then /sdlc-factory:build 016"),
+    # 401: a run upgraded to Tier 2 drafts its spec in its factory run, never by hand.
+    ("upgraded", {"stage": "plan", "tier": 2, "mode": "factory", "upgraded": True},
+     "its factory run drafts the spec: follow it in the session running /sdlc-factory:build 016 "
+     "(rerun it if that session ended)"),
     ("its stage's step", {}, "plan mode, then build it"),
 ]  # fmt: skip
 
@@ -2676,8 +2724,9 @@ def _in_train(root: Path, step: str, k: int, name: str, after: str | None = None
 
 @pytest.mark.portable
 def test_the_run_lock_name_is_a_pinned_copy() -> None:
-    """167 R12: the board's copy of the run lock's name is `landing.py`'s."""
-    assert board.TRAIN_RUN_LOCK == factory.landing.TRAIN_RUN_LOCK
+    """167 R12: core's copy of the run lock's name, which the board and `status` try (401), is
+    `landing.py`'s."""
+    assert sdlc.factory_records.TRAIN_RUN_LOCK == factory.landing.TRAIN_RUN_LOCK
 
 
 @pytest.mark.portable
@@ -2743,6 +2792,40 @@ def test_no_train_no_lock_probe(repo, monkeypatch) -> None:
     _in_train(repo, "stack", 1, "030-draft-land")
     assert _cards(repo)["030-draft-land"]["progress"]["unattended"] is True
     assert len(calls) == 1, "tried once a read, however many cards"
+
+
+IDLE_NEXT = "the landing loop isn't running: /sdlc-factory:land 030 takes it from its last step"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("stage", ["test", "shipped"])
+def test_a_train_with_no_loop_running_needs_you(repo, monkeypatch, capsys, stage) -> None:
+    """401 (#379): a train card whose record names a step in flight while no process holds the
+    run lock is under Needs you, its next step naming the landing to rerun, on the board and in
+    `status`; with the lock held it stays under Landing, unattended. A stop reads as before."""
+    folder = _landing_at(repo, "gate", stage=stage, name="030-draft-land")
+    out = {"step": "gate", "round": 1, "moves": 0, "limit": 3, "train": {"k": 1, "n": 2}}
+    _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z"))
+    card = _cards(repo)["030-draft-land"]
+    assert card["column"] == "needs-you", card
+    assert card["needs"] == ["landing loop not running: rerun /sdlc-factory:land 030"]
+    assert card["next"] == IDLE_NEXT and card["progress"]["unattended"] is False
+    assert _placed(_status(repo, monkeypatch, capsys)[0])["030"] == LABEL["needs-you"]
+    fd = _hold_run_lock(repo)
+    try:
+        card = _cards(repo)["030-draft-land"]
+        placed = _placed(_status(repo, monkeypatch, capsys)[0])
+    finally:
+        _let_go(fd)
+    assert card["column"] == "landing" and card["progress"]["unattended"] is True, card
+    assert card["needs"] == [] and placed["030"] == LABEL["landing"]
+    # A stop the loop recorded reads as it does today, lock or none.
+    out["step"] = "eject"
+    _write(folder / factory.LAND_STEP,
+           factory.land_step_text(out, "2000-01-01T00:00:00Z", "gate", ["red"]))  # fmt: skip
+    card = _cards(repo)["030-draft-land"]
+    assert card["needs"] == ["landing stopped at gate"], card["needs"]
+    assert card["next"].startswith("the landing stopped at gate")
 
 
 @pytest.mark.portable
@@ -3217,7 +3300,12 @@ def test_a_train_of_three_shows_its_step_place_and_wait(repo) -> None:
         folder = _landing_at(repo, "ship", name=name)
         out = {"round": 1, "moves": 0, "limit": 3, **rec}
         _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z"))
-    cards = _cards(repo)
+    # A loop runs the train (401: with none, each card is under Needs you).
+    fd = _hold_run_lock(repo)
+    try:
+        cards = _cards(repo)
+    finally:
+        _let_go(fd)
     got = [
         (cards[n]["progress"]["steps"][1]["label"], cards[n]["progress"]["train"],
          cards[n]["progress"]["wait"])
