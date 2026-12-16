@@ -204,6 +204,14 @@ def loop_state(
     out["built"] = built
     # A build no review round has read yet is gated first; a reviewed one never is again.
     unreviewed = bool(built) and (last is None or last["round"] < built)
+    # A builder report after the approver's decision was never gated, reviewed or decided on, so
+    # the run stops rather than hand it back (406 R5); only a ship by hand reviews it afresh.
+    if unreviewed and (folder / "decision.md").is_file():
+        number = folder.name.split("-", 1)[0]
+        problems.append(
+            f"build/round-{built}.md was written after decision.md, with no gate or reviewer "
+            f"after it: ship it by hand with /sdlc:ship {number}, which reviews the change afresh"
+        )
     gate, out["gate_why"] = _gate_state(root, folder, built) if built else (None, None)
     out["gate"] = gate
     # The person's directions the builder's session hasn't been sent (273 R2, R3): a restart

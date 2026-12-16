@@ -636,6 +636,10 @@ in `/sdlc:status`.
 | `done` | `test` | nothing: the run has handed the change back | terminal |
 | `stop` | `build` | its way: `ship` after an agent's commit, read it and ship it by hand; `mend`, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies; `reask` once that mend is used, your rerun, whose yes asks that agent once more in a fresh session (a paid run); `hand` once the reask is used too, ship it by hand; `parked` past a park's deadline, free what it waits on and rerun; `rerun` otherwise, fix the cause and rerun, or ship it by hand | you; a mend or a reask, `AGENT_TIMEOUT`; one mend and one reask a role a round |
 
+A builder report written after the approver's decision is a `stop` too, at `stage: build` or
+`stage: test`: it names that `build/round-<N>.md`, which no gate or reviewer has read, and its way
+out is `/sdlc:ship <NNN>`, which reviews the change afresh. Never `handback` or `done` on it.
+
 ## Decisions that are yours
 
 An agent that reaches a call that is yours (a trade-off the spec leaves open, a policy, scope)
@@ -676,7 +680,11 @@ They're gathered into the change's ledger, `.sdlc/work/NNN-slug/decisions.md`, e
   one, so your approval there confirms it or sends the change back. A later default that replaces
   one names it, `- DECISION: [default] (supersedes D2) ...`, and the ledger ticks D2 `→ superseded
   by D4`: no longer assumed, shown beside the default that replaced it. A decided line can't be
-  superseded.
+  superseded. A default you answer after the approver's decision never resumes the builder: the
+  supervisor writes no answer then, and `/sdlc-factory:decide NNN` records and asks it after
+  handback, while an ESCALATE goes back to build instead, with `/sdlc-factory:build NNN`. An
+  answer already written stays in the ledger unbuilt, since `agent --task decided` refuses once
+  `decision.md` is in, so no build lands that no reviewer read.
 
 A question you already answered is never asked again: a raise from the same role, of the same
 kind, with the answered line's words or its options and why, is filed as nothing (`decisions`

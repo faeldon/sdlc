@@ -284,6 +284,80 @@ def test_a_decision_at_stage_build_is_handed_back_before_done(tmp_path, capsys) 
     assert _verdicts(root, capsys)["next"] == "done"
 
 
+DECIDED = {
+    "READY": "DECISION: READY\n\nAll pass.\n",
+    "ESCALATE": "DECISION: ESCALATE\n\nWhy.\n\n- ESCALATED: look: the drawer reads oddly\n",
+}
+
+
+def _late_build_stop(out: dict, n: int) -> None:
+    """The reading of a builder report written after `decision.md` (406 R5)."""
+    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    [late] = [p for p in out["problems"] if f"build/round-{n}.md" in p]
+    assert "after decision.md" in late and "no gate or reviewer" in late, late
+    assert "/sdlc:ship 008" in late, late
+
+
+@pytest.mark.parametrize("decision", ["READY", "ESCALATE"])
+@pytest.mark.parametrize("stage", ["build", "test"])
+def test_a_build_after_the_decision_stops_the_run(tmp_path, capsys, stage, decision) -> None:
+    """406 R5: a `decision.md` and a builder report newer than the last review round is a stop
+    naming the report and `/sdlc:ship`, never `handback`, `precheck` or `done`; so is a report no
+    review round has read at all."""
+    root = _change(tmp_path, stage=stage)
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    (folder / "decision.md").write_text(DECIDED[decision], encoding="utf-8")
+    assert _verdicts(root, capsys)["next"] in ("handback", "done")
+    _build_report(root, 2)
+    _late_build_stop(_verdicts(root, capsys), 2)
+    (folder / "checks.md").write_text("# Checks\n\n## It runs\n\n```sh\ntrue\n```\n", "utf-8")
+    _late_build_stop(_verdicts(root, capsys), 2)
+    root = _change(tmp_path / "unreviewed", stage=stage)
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    (folder / "decision.md").write_text(DECIDED[decision], encoding="utf-8")
+    _late_build_stop(_verdicts(root, capsys), 1)
+
+
+def test_369_a_default_answered_after_ready_never_hands_back_unreviewed(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """406 R6, #369: a READY carrying the builder's open default D2 with `- CONFIRM:`, D2 then
+    answered by the person: `decided` is refused, no round 2 is written, and the run hands back
+    round 1's reviewed build; a round 2 written anyway, as the old code did, is the R5 stop."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, "- DECISION: [default] Keep drafts 30 days? Going ahead with 30.\n",
+                  "- DECISION: [default] Log the draft id? Assuming no.\n")  # fmt: skip
+    _run(capsys, factory.cmd_decisions, root, "008")
+    _round(root, 1)
+    (folder / "decision.md").write_text(
+        "DECISION: READY\n\nAll pass.\n\n- SETTLED: D1: spec R4 keeps drafts 30 days\n"
+        "- CONFIRM: D2: assumed no logging; the landing's yes is enough\n"
+        "\n- IMPACT: minor — a test change\n",
+        encoding="utf-8",
+    )
+    _run(capsys, factory.cmd_decisions, root, "008")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["assumed"]) == ("handback", ["D2"]), out
+    ledger = folder / "decisions.md"
+    text = ledger.read_text(encoding="utf-8")
+    ledger.write_text(text.replace("- [ ] D2", "- [x] D2").replace(
+        "Assuming no.", "Assuming no. → decided: yes, log it"), encoding="utf-8")  # fmt: skip
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    calls: list = []
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: calls.append(argv))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D2")
+    assert code == 1 and "decision.md" in out["refusals"][0], out
+    assert calls == [] and not (folder / "build" / "round-2.md").exists()
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["decision"], out["built"]) == ("handback", "READY", 1), out
+    _build_report(root, 2, "Logged the draft id, as D2's answer says.\n")
+    _late_build_stop(_verdicts(root, capsys), 2)
+
+
 def test_verdicts_names_precheck_before_handback(tmp_path, capsys) -> None:
     """308 R8: the decision in at `stage: build`, a change with a `checks.md` and no vouched
     accept attempt on the build as it stands reads `precheck`; once one is recorded (a held one

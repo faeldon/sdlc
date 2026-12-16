@@ -8490,6 +8490,26 @@ def _builds(task: str, role: str | None) -> bool:
     return builder and task not in LAND_TASKS
 
 
+def decided_after_decision(folder: Path, decided: str) -> str:
+    """Why `decided` won't resume the builder once the run has a decision (406 R1, R2): a build
+    made after `decision.md` would reach `stage: test` with no gate, reviewer or decision on it.
+    Any `decision.md` counts, READY, ESCALATE or one that won't read; a restart's archive,
+    `decision-<n>.md`, doesn't. The answer already written stays in `decisions.md`, unbuilt, as
+    the README's *Decisions* and the build skill's `decide` step say."""
+    number = folder.name.split("-", 1)[0]
+    decision = read_decision(folder)[0]
+    then = [f"/sdlc-factory:decide {number} records and asks it after handback"]
+    if decision != "ESCALATE":
+        then.append(f"/sdlc:ship {number} reworks a READY by hand")
+    if decision != "READY":
+        then.append(f"an ESCALATE goes back to build instead, with /sdlc-factory:build {number}")
+    read = f" ({decision})" if decision else " (unreadable)"
+    return (
+        f"the change's decision is in, decision.md{read}, so no builder is resumed after it; "
+        f"{decided}'s answer, already written, stays in decisions.md unbuilt: " + "; ".join(then)
+    )
+
+
 def _task(
     root: Path,
     folder: Path,
@@ -8749,6 +8769,8 @@ def _task_prompt(
         entry = next((d for d in read_ledger(folder) if d["id"] == decided), None)
         if entry is None or not entry["decided"]:
             return f"{decided} isn't a decided line in decisions.md"
+        if (folder / "decision.md").is_file():
+            return decided_after_decision(folder, decided)
         prompt = prompt_part("decided", "main", decided=decided, answer=entry["answer"])
         if entry.get("version"):
             prompt += " " + prompt_part("decided", "version", decided=decided,

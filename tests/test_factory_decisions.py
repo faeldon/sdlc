@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from factory_helpers import (
+    EVIDENCE,
     FULL,
     LISTED,
     NAME,
@@ -41,6 +42,7 @@ from factory_helpers import (
     _verified,
     factory,
     needs_uv,
+    said_calls,
     sdlc,
 )
 
@@ -2287,3 +2289,112 @@ def test_ask_lists_open_findings(tmp_path, capsys) -> None:
     _answer(root, "D1", "seen, and it is right")
     code, out = _run(capsys, factory.cmd_ask, root, "008", "D1")
     assert code == 0 and out["items"] == [] and out["next"] == "ship", out
+
+
+# ---------------------------------------------------------------- no build after the decision (406)
+
+
+DECISIONS_IN = {
+    "READY": "DECISION: READY\n\nAll pass.\n",
+    "ESCALATE": "DECISION: ESCALATE\n\nWhy.\n\n- ESCALATED: look: the drawer reads oddly\n",
+    "unreadable": "Looks fine to me.\n",
+}
+DECIDED_D1 = "- [x] D1 (builder round 1, default): Page at 50? → decided: 100\n"
+
+
+def _decision_in(tmp_path: Path, monkeypatch, text: str | None) -> tuple[Path, list]:
+    """Round 1 built and passed, D1 (a builder's default) decided by the person, the builder's
+    session on record, `decision.md` holding `text` (none when None), and a stand-in `_claude`
+    that records each call."""
+    root = _change(tmp_path, stage="build")
+    _round(root, 1)
+    folder = _write_ledger(root, DECIDED_D1)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8", newline="\n")
+    if text is not None:
+        (folder / "decision.md").write_text(text, encoding="utf-8", newline="\n")
+    calls: list = []
+    reply = "Answered it.\n" + EVIDENCE
+
+    def session(argv, cwd):
+        calls.append(argv)
+        return 0, [reply], None, None, said_calls(reply)
+
+    monkeypatch.setattr(factory, "_claude", session)
+    return root, calls
+
+
+def _refused_after_the_decision(tmp_path, capsys, monkeypatch, case: str) -> str:
+    root, calls = _decision_in(tmp_path, monkeypatch, DECISIONS_IN[case])
+    before = _tree_bytes(root)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 1 and len(out["refusals"]) == 1, out
+    assert calls == [], "no claude session starts"
+    assert _tree_bytes(root) == before, "nothing in the change's folder is written"
+    return out["refusals"][0]
+
+
+@pytest.mark.parametrize("case", ["READY", "ESCALATE", "unreadable"])
+def test_decided_is_refused_once_a_decision_is_in(tmp_path, capsys, monkeypatch, case) -> None:
+    """406 R1, R2: `decided` is refused while `decision.md` exists, however it reads: no session,
+    no report, record, session id or cost row, and `decisions.md` byte for byte. The refusal names
+    the decision, keeps D1's answer in `decisions.md`, and names what comes next."""
+    said = _refused_after_the_decision(tmp_path, capsys, monkeypatch, case)
+    assert "decision.md" in said and "D1" in said and "decisions.md" in said, said
+    assert "/sdlc-factory:decide 008" in said, said
+    if case in ("READY", "unreadable"):
+        assert "/sdlc:ship 008" in said, said
+    if case in ("ESCALATE", "unreadable"):
+        assert "/sdlc-factory:build 008" in said, said
+
+
+def test_decided_is_refused_once_a_decision_is_in_under_autopilot(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """406 R8: autopilot gets the same refusal, word for word."""
+    plain = _refused_after_the_decision(tmp_path / "plain", capsys, monkeypatch, "READY")
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    said = _refused_after_the_decision(tmp_path / "autopilot", capsys, monkeypatch, "READY")
+    assert said == plain
+
+
+def test_decided_runs_again_after_a_restart_archives_the_decision(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """406 R4: once `restart` moves `decision.md` to `decision-<n>.md`, the archive is no decision:
+    `decided` gets past the guard and resumes the builder."""
+    root = _change(tmp_path, 2, "test")
+    folder = _escalated(root)
+    code, out = _restart(root, capsys)
+    assert code == 0 and (folder / "decision-1.md").is_file(), out
+    _write_ledger(root, DECIDED_D1)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8", newline="\n")
+    calls: list = []
+    reply = "Answered it.\n" + EVIDENCE
+
+    def session(argv, cwd):
+        calls.append(argv)
+        return 0, [reply], None, None, said_calls(reply)
+
+    monkeypatch.setattr(factory, "_claude", session)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0, out
+    assert len(calls) == 1
+
+
+def test_direct_is_refused_once_a_decision_is_in(tmp_path, capsys, monkeypatch) -> None:
+    """406 R7: with a READY decision and a direction the builder hasn't been sent, `direct` is
+    refused by its step (`TASK_STEP`), and no session starts."""
+    root, calls = _decision_in(tmp_path, monkeypatch, DECISIONS_IN["READY"])
+    folder = root / ".sdlc" / "work" / NAME
+    path = folder / "decisions.md"
+    path.write_text(
+        path.read_text(encoding="utf-8") + "- [x] R1 (person, direction): keep the screen\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert [d["id"] for d in factory.read_directions(folder)] == ["R1"]
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "direct", None, None)
+    assert code == 1 and "verdicts says 'handback', not 'direct'" in out["refusals"][0], out
+    assert calls == []

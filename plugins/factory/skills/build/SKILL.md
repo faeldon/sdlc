@@ -718,6 +718,14 @@ the next step for that change. A `problem` is a stop, reported for that change a
 
      Never answer a decision yourself, and never tick one the person didn't answer.
 
+     **An answer after the decision.** Once the reading holds a `decision` (at `precheck`,
+     `handback` or `done`), write no answer into `decisions.md` and run no `decided` for a line the
+     person answers then: a build made after the approver's decision would be handed back with no
+     gate or reviewer on it, so `decided` refuses once `decision.md` is in, and an answer already
+     written stays in `decisions.md` unbuilt. Tell the person that `/sdlc-factory:decide <NNN>`
+     records and asks that line after handback, and that an ESCALATE goes back to build instead,
+     with `/sdlc-factory:build <NNN>`.
+
      **An answer that upgrades the change.** When the person chooses, or types, that a Tier 1
      change should become Tier 2 (an agent offers it as `upgrade to Tier 2`), write their answer
      starting with exactly those words, `→ decided: upgrade to Tier 2: <their words, if any>`, and
