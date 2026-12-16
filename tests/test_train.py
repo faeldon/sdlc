@@ -1481,7 +1481,9 @@ def test_a_sed_backup_refusal_quotes_each_path(tmp_path, capsys, monkeypatch) ->
 @needs_uv
 def test_resolve_continue_reads_status_once(tmp_path, capsys, monkeypatch) -> None:
     """298 R12 (2026-11-20-44): `resolve --continue` reads `git status` once, before anything is
-    staged, on a refusal that reaches the sed backup check and on a resolution that goes on."""
+    staged, on a refusal that reaches the sed backup check and on a resolution that goes on. The
+    print a refusal leaves the train, after `--continue`'s own checks (400 R7), reads its own and
+    is stood in for here."""
     calls: list[Path] = []
     real = factory.landing._status_entries
 
@@ -1490,6 +1492,7 @@ def test_resolve_continue_reads_status_once(tmp_path, capsys, monkeypatch) -> No
         return real(root)
 
     monkeypatch.setattr(factory.landing, "_status_entries", counted)
+    monkeypatch.setattr(factory.landing, "_worktree_print", lambda tree, folder: "a print")
     root, trees = _conflicting(tmp_path)
     _begin(root, capsys)
     drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
@@ -2614,9 +2617,10 @@ def test_train_run_stops_at_a_kept_change_and_resumes(tmp_path, capsys, monkeypa
 
 
 @needs_uv
-def test_train_run_stops_at_a_refusal(tmp_path, capsys, monkeypatch) -> None:
-    """147 R4: a step command that refuses stops the loop with its words; the rerun's reading
-    names the change's ejection, cause `refusal`, which the loop leaves to the person."""
+def test_a_refusal_whose_cause_is_removed_resumes_at_its_step(tmp_path, capsys, monkeypatch):
+    """147 R4, 400 R8: a step command that refuses stops the loop with its words; with its cause
+    removed by hand, the rerun's reading names the step it refused again (`stack`), not an
+    ejection, and the train lands all three with no new question."""
     root, trees = _three(tmp_path, check="true")
     fake_claude(tmp_path, monkeypatch)
     _begin(root, capsys)
@@ -2627,11 +2631,147 @@ def test_train_run_stops_at_a_refusal(tmp_path, capsys, monkeypatch) -> None:
     assert code == 1 and out["stopped"]["next"] == "stack", out
     assert out["stopped"]["reason"].startswith("uncommitted outside"), out
     (tree / "stray.txt").unlink()
-    code, out, _ = _loop(root, capsys)
-    stopped = out["stopped"]
-    assert code == 1 and (stopped["next"], stopped["cause"]) == ("eject", "refusal"), out
-    assert stopped["change"] == tree.name and "/sdlc-factory:land" in stopped["way_on"]
-    assert not out["ejected"], "the loop ejected nothing itself"
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("stack", tree.name), reading
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), (out, err)
+    assert out["landed"] == [t.name for t in trees] and not out["ejected"], out
+
+
+@needs_uv
+def test_a_refused_commit_whose_stray_is_removed_commits(tmp_path, capsys) -> None:
+    """400 R8 (#394): a `commit` refused on an untracked file outside the change's folder
+    (`_ship_args()`) reads `eject` while the file is there; removed, the reading names `commit`
+    again, and the landing commits."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    _begin(root, capsys, "person")
+    (tree / "stray.txt").write_text("not the change's\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "stray.txt" in out["refusals"][0], out
+    assert _failed(root, tree.name), "the train is told"
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["cause"]) == ("eject", "refusal"), reading
+    (tree / "stray.txt").unlink()
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("commit", tree.name), reading
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert reading["next"] != "eject" and not reading["ejected"], reading
+
+
+@needs_uv
+def test_a_refusal_with_nothing_changed_stays_an_eject_naming_it(tmp_path, capsys) -> None:
+    """400 R8: a rerun after a refusal with nothing in the worktree changed reads `eject`, cause
+    `refusal`, its reason the refusal's words and that nothing changed since."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    _begin(root, capsys, "person")
+    (tree / "stray.txt").write_text("not the change's\n", encoding="utf-8")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[0] == 1
+    failed = _failed(root, tree.name)
+    for _ in range(2):
+        code, reading = _run(capsys, factory.landing.cmd_train, root)
+        assert (reading["next"], reading["cause"]) == ("eject", "refusal"), reading
+        said = f"{failed}: nothing in its worktree changed since it refused"
+        assert reading["reason"] == said, reading
+
+
+@needs_uv
+def test_a_refusal_records_its_worktree_print(tmp_path, capsys) -> None:
+    """400 R7: a refusal stores its worktree's print beside `failed`, whether a rebase was under
+    way, and no retry: the same worktree refused twice prints the same, a rewrite of
+    `runs/land-step.md` included, and a stray changes it."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    folder = _folder(tree)
+    _begin(root, capsys, "person")
+    factory.landing._train_fail(tree, folder, "the first refusal")
+    first = _train_entry(root, tree.name)
+    assert first["failed_print"] and first["failed_in_rebase"] is False, first
+    assert first["retried"] is None, first
+    factory._record_land(tree, folder, "stop", ["another line"])
+    factory.landing._train_fail(tree, folder, "the second refusal")
+    assert _train_entry(root, tree.name)["failed_print"] == first["failed_print"]
+    (tree / "stray.txt").write_text("not the change's\n", encoding="utf-8")
+    factory.landing._train_fail(tree, folder, "the third refusal")
+    assert _train_entry(root, tree.name)["failed_print"] != first["failed_print"]
+
+
+@needs_uv
+@pytest.mark.parametrize("how", ["no-print", "unreadable"])
+def test_a_refusal_with_no_print_stays_an_eject(tmp_path, capsys, monkeypatch, how) -> None:
+    """400 R11: a refusal with no `failed_print` (a state written before it was kept), or a print
+    git can't read now, reads `eject` as before, its reason the refusal's words alone."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    _begin(root, capsys, "person")
+    factory.landing._train_fail(tree, _folder(tree), "an old refusal")
+    if how == "no-print":
+        path = _state_file(root)
+        state = json.loads(path.read_text(encoding="utf-8"))
+        state["changes"][tree.name].pop("failed_print")
+        path.write_text(json.dumps(state), encoding="utf-8", newline="\n")
+    else:
+        monkeypatch.setattr(factory.landing, "_worktree_print", lambda tree, folder: None)
+    (tree / "other.txt").write_text("changed since\n", encoding="utf-8")
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["cause"]) == ("eject", "refusal"), reading
+    assert reading["reason"] == "an old refusal", reading
+
+
+@needs_uv
+@pytest.mark.parametrize("cause", ["gate", "review"])
+def test_a_gate_or_review_fault_is_never_retried(tmp_path, capsys, cause) -> None:
+    """400 R9: only a refusal is retried: a change at fault in a red tip, or one its landing
+    review stops, reads the same `eject` after its worktree is edited."""
+    if cause == "gate":
+        root, trees = _three(tmp_path, check="test ! -f bb.txt")
+        _begin(root, capsys)
+        review = arbitrate = None
+    else:
+        root, trees = _three(tmp_path, check="true")
+        _begin(root, capsys)
+        review, arbitrate = _keeping(trees[1].name)
+    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate,
+                           until=lambda r: r.get("next") == "eject")  # fmt: skip
+    first = readings[-1]
+    assert (first["next"], first["change"], first["cause"]) == ("eject", trees[1].name, cause)
+    (trees[1] / "note.txt").write_text("edited by hand\n", encoding="utf-8")
+    code, again = _run(capsys, factory.landing.cmd_train, root)
+    keys = ("next", "change", "cause", "reason")
+    assert {k: again[k] for k in keys} == {k: first[k] for k in keys}, again
+
+
+@needs_uv
+def test_a_retried_resolution_runs_only_resolve_continue(tmp_path, capsys) -> None:
+    """400 R10: a fresh stack's conflict goes to the resolver; a refused `resolve --continue`
+    whose cause is removed while that rebase is still under way reads `resolve` with `retried`,
+    for which the loop runs `resolve --continue` alone, and it goes on."""
+    root, trees = _conflicting(tmp_path)
+    _begin(root, capsys)
+    fresh = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")[-1]
+    assert not fresh.get("retried"), fresh
+    groups, _ = factory.landing._run_plan(root, fresh)
+    assert [g[0][0][0] for g in groups] == ["agent", "resolve"], "a fresh stack resolves afresh"
+    tree = trees[1]
+    _resolving(tree, ["README.md"])
+    backup = tree / "README.md.bak"
+    backup.write_text("second's one\ntwo\nthree\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert code == 1 and out["state"] == "refused", out
+    assert _train_entry(root, tree.name)["failed_in_rebase"] is True
+    backup.unlink()
+    code, reading = _run(capsys, factory.landing.cmd_train, root)
+    assert (reading["next"], reading["change"], reading["retried"]) == ("resolve", tree.name, True)
+    groups, stop = factory.landing._run_plan(root, reading)
+    assert stop is None and [[argv for argv, _ in g] for g in groups] == [
+        [["resolve", tree.name, "--continue"]]
+    ], groups
+    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "002", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    assert not _train_entry(root, tree.name).get("retried"), "cleared once it finished"
 
 
 @needs_uv
@@ -4794,3 +4934,169 @@ def test_a_relanded_close_never_commits_a_staged_stray(tmp_path, capsys) -> None
     assert code == 1, out
     assert "stray.txt" not in _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
     assert "stray.txt" not in _git(root, "ls-tree", "-r", "--name-only", "main").splitlines()
+
+
+# ------------------------------------------------- a fix kept through a put-back (400 R1–R5)
+
+# The section a landing fix adds to the change's `checks.md`, proving the code file it adds.
+FIX_CHECK = "# Checks\n\n## The fix's file is there\n\nWhy.\n\n```sh\ntest -f fixed.txt\n```\n"
+
+
+def _fixing(tree: Path) -> None:
+    """The builder's edit for the stored fix: a code file and a `checks.md` section for it."""
+    (tree / "fixed.txt").write_text("fixed\n", encoding="utf-8", newline="\n")
+    (_folder(tree) / "checks.md").write_text(FIX_CHECK, encoding="utf-8", newline="\n")
+
+
+def _fix_made_then_ejected(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """One change, aa, landed by the person with a stored fix `R1` that `_fixing()` makes, whose
+    landing review then keeps a change, so the train ejects it. Returns the host and its tree."""
+    root = _repo(tmp_path, check="true")
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    (_folder(tree) / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, fix): add the fixed file\n", encoding="utf-8"
+    )
+    (_folder(tree) / "runs").mkdir()
+    (_folder(tree) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1"], by="person",
+                     fix=["1=R1"])  # fmt: skip
+    assert code == 0, out
+    review, arbitrate = _keeping(tree.name)
+    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate, fix=_fixing)
+    assert [e["change"] for e in readings[-1]["ejected"]] == [tree.name], readings[-1]
+    assert ("fix", tree.name) in [(r.get("next"), r.get("change")) for r in readings]
+    return root, tree
+
+
+@needs_uv
+def test_a_put_back_takes_a_landing_fixs_documents_with_its_code(tmp_path, capsys) -> None:
+    """400 R1: after a `land-fix --commit` that added a code file and a `checks.md` section, the
+    ejection takes both: `checks.md` is as the pre-train commit had it (none), the code file is
+    gone, the landing's run records still came back, and the worktree is clean."""
+    root, tree = _fix_made_then_ejected(tmp_path, capsys)
+    folder = _folder(tree)
+    assert not (tree / "fixed.txt").exists(), "the fix's code went with the reset"
+    assert not (folder / "checks.md").exists(), "and its checks.md section with it"
+    assert (folder / "build" / "land-1.ask.md").is_file(), "the run records came back"
+    assert _git(tree, "status", "--porcelain") == ""
+
+
+def _fix_begun(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """One change, aa, its person's ticked fix `R1` and its builder's session, in a train the
+    person began with that fix stored. Returns the host and its tree."""
+    root = _repo(tmp_path, check="true")
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    (_folder(tree) / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, fix): add the fixed file\n", encoding="utf-8"
+    )
+    (_folder(tree) / "runs").mkdir()
+    (_folder(tree) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1"], by="person",
+                     fix=["1=R1"])  # fmt: skip
+    assert code == 0, out
+    return root, tree
+
+
+@needs_uv
+@pytest.mark.parametrize("made", [True, False], ids=["made", "unreached"])
+@pytest.mark.parametrize("how", ["eject", "stop"])
+def test_a_put_back_carries_its_fix(tmp_path, capsys, how, made) -> None:
+    """400 R2: a put-back of a change whose train stores a fix, made or not yet reached, writes
+    `runs/land-fix-carried` naming the fix's id, vouched by the ledger, amended into the change's
+    commit with the rest of its records."""
+    root, tree = _fix_begun(tmp_path, capsys)
+    folder = _folder(tree)
+    stop_at = "gate" if made else "fix"
+    drive_train(factory, root, capsys, fix=_fixing, until=lambda r: r.get("next") == stop_at)
+    if how == "eject":
+        factory.landing._train_fail(tree, folder, "a refusal for the test")
+        code, out = _run(capsys, factory.landing.cmd_train, root, eject="001")
+    else:
+        code, out = _run(capsys, factory.landing.cmd_train, root, stop=True)
+    assert code == 0, out
+    carried = folder / factory.landing.LAND_FIX_CARRIED
+    assert carried.read_text(encoding="utf-8") == "R1\n"
+    assert factory.vouched(tree, folder, carried), "the ledger vouches for it"
+    rel = carried.relative_to(tree).as_posix()
+    assert _git(tree, "show", f"HEAD:{rel}") == "R1", "amended in with the records"
+    assert _git(tree, "status", "--porcelain") == ""
+
+
+def _carries(tree: Path, ask: str = "R1") -> None:
+    """Change `tree`'s folder carries fix `ask` from an earlier landing, vouched, as a put-back
+    writes it, beside the person's ticked lines `R1` and `R2`."""
+    folder = _folder(tree)
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, fix): add the fixed file\n"
+        "- [x] R2 (person, fix): add it louder\n",
+        encoding="utf-8",
+    )
+    factory.landing._carry_fix(tree, folder, {"ask": ask})
+
+
+@needs_uv
+def test_train_begin_stores_a_carried_fix_and_a_given_fix_replaces_it(tmp_path, capsys) -> None:
+    """400 R4: `--begin --by person` stores a picked change's carried fix as its fix, not yet
+    asked; a `--fix` naming that change replaces it with the person's new line."""
+    root, trees = _three(tmp_path, n=2)
+    one = trees[0].name
+    _carries(trees[0])
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person")
+    assert code == 0 and out["fixes"] == [{"change": one, "ask": "R1"}], out
+    changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
+    assert changes[one]["fix"] == {"ask": "R1", "round": None, "done": False}
+    assert "fix" not in changes[trees[1].name]
+    assert _run(capsys, factory.landing.cmd_train, root, stop=True)[0] == 0
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person",
+                     fix=["1=R2"])  # fmt: skip
+    assert code == 0 and out["fixes"] == [{"change": one, "ask": "R2"}], out
+    changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
+    assert changes[one]["fix"]["ask"] == "R2", "the person's newest words take its place"
+
+
+@needs_uv
+@pytest.mark.parametrize("by", ["auto", "autopilot"])
+def test_train_begin_refuses_a_carried_fix_not_by_person(tmp_path, capsys, monkeypatch, by):
+    """400 R4: a carried fix is made only after the person's yes: `--begin --by auto` or
+    `autopilot` over a change carrying one is refused, naming the change and the id, and no
+    state is written."""
+    root, trees = _three(tmp_path, n=2)
+    _carries(trees[0])
+    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by=by)
+    assert code == 1 and len(out["refusals"]) == 1, out
+    assert trees[0].name in out["refusals"][0] and "R1" in out["refusals"][0], out
+    assert not _state_file(root).exists()
+
+
+@needs_uv
+def test_an_ejected_fix_is_made_again_at_the_next_landing(tmp_path, capsys, monkeypatch) -> None:
+    """400 R5: a fix made at landing, then lost to the train ejecting its change, is made again
+    at the next landing the person begins with no `--fix`: the builder is asked it again, and the
+    change closes with the fix's code and its `checks.md` section together, the carried file
+    gone from its commit."""
+    root, tree = _fix_made_then_ejected(tmp_path, capsys)
+    folder = _folder(tree)
+    assert (folder / factory.landing.LAND_FIX_CARRIED).is_file()
+    rel = folder.relative_to(tree).as_posix()
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{tree.name}:builder": {
+                "write": {"fixed.txt": "fixed\n", f"{rel}/checks.md": FIX_CHECK}
+            },
+            "approver": {"reply": "CHECKS: HARMLESS\n\nThe fix's check only tests a file.\n"},
+        },
+    )
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1"], by="person")
+    assert code == 0 and out["fixes"] == [{"change": tree.name, "ask": "R1"}], out
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), (out, err)
+    assert out["landed"] == [tree.name] and not out["ejected"], out
+    assert [c["change"] for c in calls() if c["agent"] == "builder"] == [tree.name], "asked again"
+    own = _closes(root)[tree.name]
+    assert _git(root, "show", f"{own}:fixed.txt") == "fixed"
+    assert "test -f fixed.txt" in _git(root, "show", f"{own}:{rel}/checks.md")
+    landed = _git(root, "ls-tree", "-r", "--name-only", own).splitlines()
+    assert f"{rel}/{factory.landing.LAND_FIX_CARRIED}" not in landed, "the carry is done with"

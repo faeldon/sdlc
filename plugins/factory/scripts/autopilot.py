@@ -1270,8 +1270,9 @@ def landing_due(state: dict, batch: int) -> list[str]:
 def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     """Land `names` as a train by autopilot: each one's read-only checks run first (`accept`),
     unless its accept record is already a current `PASS` (`precheck`'s, 308), then
-    `land-check` (a change it excludes, or one with skills' cases in scope, a person's step or
-    a signal from the host's probe, 365 R10, held), then `train --begin --by autopilot` and
+    `land-check` (a change it excludes, or one with skills' cases in scope, a person's step,
+    a signal from the host's probe, 365 R10, or a fix carried from an earlier landing, 400 R6,
+    held), then `train --begin --by autopilot` and
     `train --run`; a train stop the loop can't take is ended with `train --stop`, which puts
     every change not landed back, and those are held."""
     held, results, kinds = {}, [], {}
@@ -1302,7 +1303,12 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     for entry in out.get("batch") or []:
         pairs = list(zip(entry.get("signal_kinds") or [], entry.get("signals") or [], strict=False))
         kinds[entry["change"]] = pairs
-        if any(k == "cases" for k, _ in pairs):
+        if entry.get("carried"):
+            # Autopilot passes no `--fix`: landing it unattended would ship it without the fix the
+            # person asked for at an earlier landing (400 R6).
+            held[entry["change"]] = ("a fix asked at an earlier landing is carried: only the "
+                                     "person's yes makes it")  # fmt: skip
+        elif any(k == "cases" for k, _ in pairs):
             held[entry["change"]] = "skills' cases are in its scope: they never run unattended"
         elif any(k == "person" for k, _ in pairs):
             held[entry["change"]] = "a person's step is in it: only the person runs or confirms it"

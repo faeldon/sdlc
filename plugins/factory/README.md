@@ -199,7 +199,18 @@ reviewing, and deciding whether to escalate.
   as written or as you edit them, to its builder. Its commit, made by the landing that ejected
   it, is recorded as yours (`Sdlc-Landed: by=person`) when it closes, even if that first landing
   passed itself, since your yes passed the fix. A change kept again after that fix is shipped by
-  hand. Answer
+  hand. A train that ejects or stops a change puts it back at its commit as it was before the
+  train: its landing records come back into its folder, but not a fix's edit to its own
+  documents (`checks.md`, `plan.md`, `intent.md`), which goes with the fix's code, so the two
+  never disagree. The fix is carried instead (`runs/land-fix-carried`): its next landing shows it
+  under the change (`Carried fix:`), is never clear, and a plain yes makes it again with no
+  words retyped; `yes, with a change` naming that change replaces it with your new words, the
+  carried ones offered to edit, then any kept lines. Only your yes makes a carried fix:
+  `train --begin` refuses any other `--by` over it, and autopilot holds the change for you. A
+  landing command's refusal (a stray file, a refused commit) stops the train at that change; a
+  rerun after you fix the cause in its worktree goes on at the step that refused, with no
+  ejection and no new question, and a rerun with nothing in its worktree changed reads it as an
+  ejection, saying so, and leaves the change out. Answer
   `yes, with a change` and name a change and one of `major`, `minor`, `patch` or `none`, and it
   ships with that impact in place of its approver's (`train --begin --impact <NNN>=<part>`), its
   commit saying whose it is (`Sdlc-Landed: by=person impact=<yours> proposed=<theirs>`); an
@@ -371,7 +382,10 @@ spec.
   session thinking. Bash permission rules match the agent's own command, not the wrapper, as seen on
   Claude Code 2.1.346: a recorded capture (`tests/fixtures/shell-prefix/permissions.json`) shows
   an `allow`, `deny` and `ask` rule each binding as it would with no prefix, so a host's Bash
-  `allow` rules leave holds per command, and nothing is newly allowed or refused. A host's `deny`
+  `allow` rules leave holds per command, and nothing is newly allowed or refused in what that
+  capture shows. A newer `claude` holds per command on the same reading, and the session audit
+  (`sdlc-factory-command-slots-off.json`, below) is the guard should a later version bind
+  otherwise. A host's `deny`
   and `ask` Bash rules still hold the session whole, whatever the finding, so a later `claude`
   that matched the wrapper could never unbind one. A Bash call with a heredoc or a `<` of its own
   is held as any other. A command whose slot doesn't come free in 5 minutes never runs: it
@@ -838,6 +852,10 @@ round.
                                 retrospective counts that landing's runs as waste, and its
                                 ejections and stops as overrides; a row that can't be written
                                 is a problem in the eject's or stop's output, never a refusal
+  runs/land-fix-carried         R<n>: the person's landing fix a train's eject or stop took off
+                                the branch, its words read from decisions.md, written vouched;
+                                the next landing shows it and makes it again, and land-fix
+                                --commit removes it; read only while the ledger vouches for it
   runs/stopped.md               while the run is stopped: STOPPED: ship, mend, reask, hand,
                                 parked or rerun, the NEXT: step in a few words, a longer
                                 sentence saying why, each

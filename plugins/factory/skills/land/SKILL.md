@@ -130,7 +130,8 @@ decision still open or assumed, an issue someone filed (`closes:`), a branch at 
 behind` commits behind the base branch (`behind`, with the paths both changed: `leave one out`
 rebuilds it on today's base), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), a fix
-made while landing, changes its last landing review kept (`kept`), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
+made while landing, a fix carried from an earlier landing (`carried`, shown as `Carried fix:`,
+which autopilot never lands), changes its last landing review kept (`kept`), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
 skills' cases in scope (and any that failed, hit the
 environment, were inconclusive or skipped, or a host scope that didn't read), the host's probe
 refusing it or not reading (`probe`: the base branch's `[land] probe`, run by `land-check` for
@@ -149,7 +150,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its carried fixes made again as shown, with how to recover shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 
@@ -170,7 +171,11 @@ impact for one or more changes than its approver's, or both. For each fix, take 
 person's words for it from what they typed in Other, or else ask for both as plain text. A change
 with `kept` is one to name here: when the person names it without words of their own, show its
 `offer` as plain text, for them to accept as written or edit, and take what they settle on as the
-fix's words. For an impact, take each
+fix's words. A change with `carried` (a fix the person asked for at an earlier landing, which a
+put-back took off its branch) is made again on a plain yes, as `Carried fix:` shows; when the
+person names it in `yes, with a change`, their words replace the carried fix: show the carried
+`words` as plain text first, for them to accept as written or edit, then its `kept` offer if it
+has one, and take what they settle on as the fix's words. For an impact, take each
 change and its impact from what they typed, each impact one of `major`, `minor`, `patch` or
 `none`; when a change or its impact is unclear, or what they typed isn't one of the four, ask for
 it as plain text. That is not a second approval, and nothing is written until Step 3. Then Step 3,
@@ -203,7 +208,8 @@ their words at the end of that change's `decisions.md`, in its folder in its wor
 with a `# Decisions` heading first when it doesn't exist), as one ticked line for the change,
 `- [x] R<n> (person, fix): <their words, as they gave them>`, `<n>` one past the highest `R`
 there, and pass one `--fix <NNN>=R<n>` to `--begin` for each change. The words never go on the
-command line, only their id.
+command line, only their id. A carried fix needs no `--fix`: `--begin --by person` stores it
+itself, a `--fix` for that change replaces it, and any other `--by` over it is refused.
 
 **An impact the person gave** (`yes, with a change`), for each change they named: pass
 `--impact <NNN>=<part>` to `--begin`, `<part>` the one of `major`, `minor`, `patch` or `none` you
@@ -279,7 +285,9 @@ commands, and only one loop runs at a time (the run lock). The steps:
 - **`eject`** with `cause` `gate`: the change at fault leaves the train, as the yes approved
   (`train --eject <NNN>`): its branch goes back to its pre-train commit (`git reset --keep`; the
   `undo` is kept in the loop's output), with the reason and the gate file amended into its
-  commit; the rest re-stack and the new tip is gated again. When the first change is at fault
+  commit; the rest re-stack and the new tip is gated again. A put-back keeps the landing's
+  records, but not a fix's edit to the change's own documents, which goes with the fix's code; the
+  fix is carried (`runs/land-fix-carried`) for its next landing to show and make again. When the first change is at fault
   twice in a row, the base branch's own check is the likelier fault: the train stops.
 - **`review`**, **`arbitrate`**, **`mend`**: the change's landing round, as `land-verdicts` reads it:
   each missing reviewer, started together (`agent <NNN> --task land-review --role <role>`), the
@@ -340,7 +348,11 @@ for, and this skill runs that one command, then the loop again in the background
   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --eject <NNN>
   ```
 
-  Its branch goes back to its pre-train commit with the reason amended in. A change ejected for
+  Its branch goes back to its pre-train commit with the reason amended in, and a fix the train
+  stored is carried, as for a gate's ejection. A `cause` `refusal` reads `eject` only while nothing
+  in the change's worktree changed since it refused, its reason saying so: once the person fixed
+  the cause there, the rerun's reading goes on at the step that refused, with no ejection and no
+  new question, and the loop takes it. A change ejected for
   changes its landing review kept lands through `/sdlc-factory:land <NNN>`, answered `yes, with a
   change`, which offers them as the fix for its builder; otherwise the person lands it later with
   `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship` from its worktree only where the reason

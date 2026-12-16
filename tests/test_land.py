@@ -5943,6 +5943,75 @@ def _checked_alone(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     return root, folder
 
 
+# The words of the person's fix a change carries from an earlier landing (400 R3).
+CARRIED_WORDS = "add the fixed file"
+
+
+def _carrying(folder: Path, monkeypatch, vouch: bool = True, ticked: bool = True) -> None:
+    """Change `folder` carries fix `R1` (`runs/land-fix-carried`), the ledger vouching for it
+    as `vouch` says, its ticked `(person, fix)` line in `decisions.md`, or unticked."""
+    L = factory.landing
+    path = folder / L.LAND_FIX_CARRIED
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("R1\n", encoding="utf-8", newline="\n")
+    box = "x" if ticked else " "
+    (folder / "decisions.md").write_text(
+        f"# Decisions\n\n- [{box}] R1 (person, fix): {CARRIED_WORDS}\n", encoding="utf-8"
+    )
+    real = factory.vouched
+    monkeypatch.setattr(
+        factory, "vouched", lambda root, f, p: vouch if p == path else real(root, f, p)
+    )
+
+
+def test_land_check_shows_a_carried_fix_and_is_never_clear(tmp_path, capsys, monkeypatch) -> None:
+    """400 R3: a change carrying a fix from an earlier landing gets `carried` on its entry, a
+    `fixed` signal naming the id, a `Carried fix:` line in `shown` and the question's clause, so
+    the batch is never clear."""
+    L = factory.landing
+    root, folder = _checked_alone(tmp_path, monkeypatch)
+    _carrying(folder, monkeypatch)
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    entry = out["batch"][0]
+    assert entry["carried"] == {"ask": "R1", "words": CARRIED_WORDS}, entry
+    said = "a fix asked at an earlier landing is carried, to be made again: R1"
+    assert said in entry["signals"], entry
+    assert entry["signal_kinds"][entry["signals"].index(said)] == "fixed", entry
+    assert f"  Carried fix: R1: {CARRIED_WORDS}" in out["shown"].splitlines(), out["shown"]
+    assert "its carried fixes made again as shown" in out["question"], out["question"]
+    assert out["clear"] is False
+
+
+@pytest.mark.parametrize("vouch, ticked", [(False, True), (True, False)],
+                         ids=["unvouched", "unticked"])  # fmt: skip
+def test_a_carried_fix_it_cant_vouch_for_is_none(tmp_path, capsys, monkeypatch, vouch, ticked):
+    """400 R3: a carried file the ledger doesn't vouch for, or one naming no ticked `(person,
+    fix)` line, is no carry: no `carried`, no signal, and the batch clear."""
+    L = factory.landing
+    root, folder = _checked_alone(tmp_path, monkeypatch)
+    _carrying(folder, monkeypatch, vouch=vouch, ticked=ticked)
+    if not ticked:
+        # An unticked line is an open decision, a signal of its own: read the carry alone.
+        assert L.carried_fix(root, folder) is None
+        return
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    entry = out["batch"][0]
+    assert entry["carried"] is None and entry["signals"] == [], entry
+    assert "Carried fix" not in out["shown"] and out["clear"] is True, out
+
+
+@pytest.mark.portable
+def test_the_question_names_a_carried_fix_only_with_one() -> None:
+    """400 R3: the question's clause for a carried fix is there only when some change in the
+    batch carries one."""
+    base = {"checks": [], "cases": {}, "undone": [], "assumed": [], "recover": []}
+    plain = [{**base, "change": "001-a"}, {**base, "change": "002-b", "carried": None}]
+    carrying = [plain[0], {**plain[1], "carried": {"ask": "R1", "words": "w"}}]
+    clause = "its carried fixes made again as shown"
+    assert clause not in factory.landing.land_question(plain, "main")
+    assert clause in factory.landing.land_question(carrying, "main")
+
+
 def test_land_check_signals_or_excludes_a_kept_change(tmp_path, capsys, monkeypatch) -> None:
     """311 R3: a change whose landing review kept changes, no fix tried, is a `kept` signal, so
     the batch is never clear; one kept again after a fix is excluded, for a ship by hand."""
@@ -6075,11 +6144,12 @@ def test_a_landing_fix_is_said_in_the_commit(tmp_path, capsys) -> None:
     assert "Fixed while landing" not in _git(made, "log", "-1", "--format=%B"), "nothing amended"
 
 
-@pytest.mark.parametrize("doc, new", [("intent.md", False), ("plan.md", True)])
+@pytest.mark.parametrize("doc, new", [("intent.md", False), ("plan.md", True), ("spec.md", True)])
 def test_a_fix_to_the_changes_own_documents_is_a_fix(tmp_path, capsys, doc, new) -> None:
     """350: a fix whose whole edit is one of the change's own documents (its `intent.md`, tracked,
     or a `plan.md` it adds) is amended into the change's commit and said there; one that changed
-    only the landing's run records (`runs/`, `build/`, `decisions.md`) still changed nothing."""
+    only the landing's run records (`runs/`, `build/`, `decisions.md`) still changed nothing.
+    400 R12: nor does an edit to `spec.md` alone, which no builder may make (`session_edits()`)."""
     L = factory.landing
     root = _repo(tmp_path)
     tree = _ready(root, "docs", "docs' one")
@@ -6100,6 +6170,10 @@ def test_a_fix_to_the_changes_own_documents_is_a_fix(tmp_path, capsys, doc, new)
     path.write_text((path.read_text(encoding="utf-8") if not new else "# plan\n") + "\nFixed.\n",
                     encoding="utf-8", newline="\n")  # fmt: skip
     code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
+    if doc == "spec.md":
+        assert code == 1 and "changed nothing but" in out["refusals"][0], out
+        assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+        return
     rel = path.relative_to(tree).as_posix()
     assert (code, out["fixed"], out["already_made"]) == (0, [rel], False), out
     assert f"Fixed while landing (land-1): {FIX_WORDS}" in _git(tree, "log", "-1", "--format=%B")

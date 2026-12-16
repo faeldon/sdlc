@@ -389,6 +389,34 @@ def test_autopilot_holds_a_change_the_probe_flags(tmp_path, monkeypatch) -> None
     assert "probe" in factory.landing.SIGNAL_KINDS
 
 
+def test_autopilot_holds_a_change_carrying_a_fix(tmp_path, monkeypatch) -> None:
+    """400 R6: a change whose `land-check` entry carries a fix from an earlier landing is held
+    before any `train --begin`, since only the person's yes makes it; the rest lands."""
+    carrying, plain = "008-carrying", "009-plain"
+    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (carrying, plain)}}
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    said = "a fix asked at an earlier landing is carried, to be made again: R1"
+    batch = [
+        {"change": carrying, "signal_kinds": ["fixed"], "signals": [said],
+         "carried": {"ask": "R1", "words": "add the fixed file"}},
+        {"change": plain, "signal_kinds": [], "signals": [], "carried": None},
+    ]  # fmt: skip
+    outs = {"land-check": {"batch": batch}, "train": {"landed": [plain]}}
+    calls: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        calls.append(list(argv))
+        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, [carrying, plain])
+    why = "a fix asked at an earlier landing is carried: only the person's yes makes it"
+    assert got["held"] == {carrying: why}, got["held"]
+    begun = next(c for c in calls if c[:2] == ["train", "--begin"])
+    assert "008" not in begun and "009" in begun, begun
+    assert got["landed"] == [plain]
+
+
 def test_land_batch_skips_a_current_pass(tmp_path, monkeypatch) -> None:
     """308 R10: a change whose accept record is a current `PASS` (`precheck`'s, during its build)
     lands with no `accept` run first; one without runs it, as before."""
