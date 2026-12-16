@@ -98,7 +98,13 @@ unless the test stands a reading in or is marked `real_cpu`. That variable is th
 not a host's: a real gate never has it set. Agents hold per command by default (363, 374), so
 `conftest.py` also stands in `_claude_version()` giving no version for every loaded copy of
 `factory.py`: no test runs `claude --version`, and every session a test starts falls back to its
-whole-session hold; a test of per-command slots stands in a version of its own (`slots_on`). `pyproject.toml` only gives the tests an
+whole-session hold; a test of per-command slots stands in a version of its own (`slots_on`).
+On macOS, `conftest.py` also starts the git a test process runs by `posix_spawn`, not fork and
+exec, which is most of the gate's time there (396): it wraps `subprocess.Popen.__init__` so a
+bare `git` call with none of the arguments that rule the spawn path out gets the `git` its own
+`PATH` finds and `close_fds=False`, and every other call goes through as given
+(`tests/test_spawn_git.py` pins both). `SDLC_TESTS_FORK_GIT=1`, the suite's own switch, turns it
+off; a script run as a process still forks its own git, as a host's does. `pyproject.toml` only gives the tests an
 environment; the script declares its own dependencies inline, and the two lists are kept in step.
 
 `tests/test_train.py` and `tests/test_land.py` run the landing in-process (`tests/in_process.py`):

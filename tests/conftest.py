@@ -4,11 +4,86 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+
+# Git started by `posix_spawn` on macOS (396). The suite starts git about 200,000 times, nearly
+# all from inside a worker, and on macOS fork and exec is where a gate's time goes. CPython takes
+# its `posix_spawn` path only for a call whose `executable` has a directory part and whose
+# `close_fds` is false, with none of the arguments in `_FORKS` that rule it out; the scripts call a
+# bare `git` with the default `close_fds=True`, so every start forks. `_spawn_git()` gives an
+# eligible call the `git` its own `PATH` finds and `close_fds=False` (every descriptor Python opens
+# is non-inheritable, PEP 446, so git is handed none it didn't get before), and passes every other
+# call through as given. It replaces `Popen.__init__` on the class, so it reaches every subclass and
+# every reference taken earlier (`in_process._Guarded`). `SDLC_TESTS_FORK_GIT=1` turns it off.
+# The shipped scripts are untouched: a script run as a process forks its own git, as a host's does.
+_INIT = subprocess.Popen.__init__
+_REAL_INIT = getattr(_INIT, "__wrapped__", _INIT)
+_FORKS = frozenset(
+    {
+        "preexec_fn",
+        "pass_fds",
+        "cwd",
+        "start_new_session",
+        "process_group",
+        "user",
+        "group",
+        "extra_groups",
+        "umask",
+        "shell",
+        "executable",
+        "close_fds",
+    }
+)
+
+
+def _find_git(path: str) -> str | None:
+    """The first `git` on `path` that is an executable file, by POSIX's rules whatever a test
+    stands in for `sys.platform` or `shutil.which`; None for none, or one with no folder. Looked
+    up on every call: a test may add a fake `git` to a folder already on `PATH`."""
+    for folder in path.split(os.pathsep):
+        git = os.path.join(folder, "git")
+        if folder and os.path.isfile(git) and os.access(git, os.X_OK):
+            return git
+    return None
+
+
+def _spawn_git(self, args, *rest, **kwargs) -> None:
+    """`Popen.__init__`, giving a bare `git` call with nothing that rules out `posix_spawn` the
+    `git` on the call's `PATH` and `close_fds=False`; any other call goes through as given."""
+    if (
+        not rest
+        and isinstance(args, (list, tuple))
+        and args
+        and args[0] == "git"
+        and type(args[0]) is str
+        and _FORKS.isdisjoint(kwargs)
+    ):
+        env = kwargs.get("env")
+        path = (os.environ if env is None else env).get("PATH")
+        git = _find_git(path) if isinstance(path, str) else None
+        if git:
+            kwargs = {**kwargs, "executable": git, "close_fds": False}
+    _REAL_INIT(self, args, *rest, **kwargs)
+
+
+_spawn_git.__wrapped__ = _REAL_INIT
+
+
+def _install(platform: str, environ) -> None:
+    """Wrap `Popen.__init__` on macOS unless `SDLC_TESTS_FORK_GIT=1`, once however often the
+    module is imported; anywhere else it stays the interpreter's own."""
+    if platform != "darwin" or environ.get("SDLC_TESTS_FORK_GIT") == "1":
+        return
+    if getattr(subprocess.Popen.__init__, "__wrapped__", None) is None:
+        subprocess.Popen.__init__ = _spawn_git
+
+
+_install(sys.platform, os.environ)
 
 
 @pytest.fixture(scope="session", autouse=True)

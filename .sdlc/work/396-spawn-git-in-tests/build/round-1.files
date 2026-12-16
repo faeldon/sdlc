@@ -1,0 +1,3 @@
+793e579142e382aa8d26b489dde7cf9ed26628b8c9acd91f2a94a7c416fab998  docs/CONTRIBUTING.md
+edef595661e19c088d64900e3ac728e6a1c21c43c3f06ac423b203be532bcc35  tests/conftest.py
+eb460d1b7cf0ffe1dde368db341e67441c35a3791872f5262fb5bac3d9af9210  tests/test_spawn_git.py
