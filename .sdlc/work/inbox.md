@@ -430,17 +430,6 @@ Left undone by 371-undone-notes-as-nits, carried forward when it landed: `open-s
 See .sdlc/work/371-undone-notes-as-nits/notes.md in its commit.
 Raised 2026-12-14.
 
-## [2026-12-14-26] [nit] Read only a gate tail's failing-test lines into the round corpus
-
-Left undone by 373-round-gate-narrows, filed as a nit when it landed: `FAILING_RE` in `.sdlc/round-corpus.py` takes every `tests/test_*.py` a failed tail names, so a path in an assertion's message (349's `test_land.py`, a parameter of `test_windows.py`) is a case too; reading only `FAILED tests/...` and `tests/...:<line>:` lines would be exact.
-See .sdlc/work/373-round-gate-narrows/notes.md in its commit.
-
-Theme: robustness
-Paths: .sdlc/round-corpus.py, .sdlc/round-corpus.json
-Cost: S
-Value: low
-Raised by: 373-round-gate-narrows
-
 ## [2026-12-14-27] [idea] Catch Bash rule matcher drift when `claude` updates
 
 Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matcher drift on a later `claude`: since D1, `deny` and `ask` rules always fall back, so drift can no longer unbind one; a later release that matched the wrapper could still make a host's narrow `allow` rule stop matching under `auto`, sending a call to the classifier. A follow-up could rerun the capture's recipe as a person's step on each `claude` update. Not in this change's scope.
@@ -675,12 +664,6 @@ Cut what the train's plain reading asks git. `factory.py train` with no flags (c
 Theme: landing
 Raised 2026-12-16.
 
-## [2026-12-16-5] [idea] Make round-tests.py's `_passed_arguments()` tolerate a non-function module attribute call
-
-Left undone by 396-spawn-git-in-tests, carried forward when it landed: `.sdlc/round-tests.py`'s `_passed_arguments()` raises `KeyError` when a test file calls a helper module's name that isn't a function through the module (`in_process._Guarded(...)`, `conftest._WHICH(...)`): `_foreign_callee()` maps any `module.attr` call, and `foreign` holds only the module's functions. It broke every `test_round_tests.py` corpus case; this change calls `_Guarded` by a `from` import instead.
-See .sdlc/work/396-spawn-git-in-tests/notes.md in its commit.
-Raised 2026-12-16.
-
 ## [2026-12-16-6] [nit] Unset BASH_DEFAULT_TIMEOUT_MS and BASH_MAX_TIMEOUT_MS in the bash-timeouts test's `{}` and `x` cases
 
 Left undone by 396-spawn-git-in-tests, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait`'s `{}` and `x` cases read `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` from the environment the suite runs in, never unsetting them, so they fail when the gate is run from an agent session that exports them (as `factory.py check` from a builder does). They fail the same with the switch set, so they are not this change's; a `monkeypatch.delenv` of both would fix them.
@@ -692,8 +675,29 @@ Cost: S
 Value: med
 Raised by: 396-spawn-git-in-tests
 
-## [2026-12-16-7] [idea] Delete this repo's round-test selector and run the whole suite in a build round
+## [2026-12-16-8] [idea] Delete the round-check.sh stand-in
 
-`.sdlc/round-tests.py` (1,414 lines), `.sdlc/round-corpus.py`, `.sdlc/round-corpus.json` and `tests/test_round_tests.py` (1,641 lines) pick which test files a round's gate runs. Its premise no longer holds: after 396 the whole suite takes 431 s and 424 s at 7 workers (measured 2026-12-16), under the 602 s and 647 s its own rounds took on 388 and 392, whose diffs selected nearly everything; 393 refined it and gained 0.1%. Remove the four files and `round-check.sh`, drop `[commands] round_check` from `.sdlc/config.toml` so a round's gate is `check.sh`, take `round-check.sh` and `.sdlc/round-tests.py` off `[review] sensitive`, and correct every doc and test that describes this repo's own round check. The plugin's `commands.round_check` key and everything a host sees of it stay as they are. This makes 2026-12-16-5 moot. Record a round gate's seconds before and after in notes.md.
-Theme: tests
+Left undone by 398-delete-round-selector, carried forward when it landed: Delete `round-check.sh`, in a change built after this one lands, once no base branch names it in `[commands] round_check`.
+See .sdlc/work/398-delete-round-selector/notes.md in its commit.
 Raised 2026-12-16.
+
+## [2026-12-16-9] [nit] Clear BASH_*_TIMEOUT_MS in the bash-timeouts test
+
+Left undone by 398-delete-round-selector, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the ambient `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`: its `host0` and `host2` cases fail when the suite runs inside a factory builder session, which sets both (420000, 900000). They pass with both unset. The test should `monkeypatch.delenv` both before setting its own.
+See .sdlc/work/398-delete-round-selector/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 398-delete-round-selector
+
+## [2026-12-16-10] [nit] `test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the ambient `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`, so its `host0` and `host2` cases fail inside a builder session.
+
+Raised by the test review of 398-delete-round-selector, round 1: tests/test_machine.py: `test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the ambient `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`, so its `host0` and `host2` cases fail inside a builder session. It should `monkeypatch.delenv` both first. `notes.md` already records this.
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 398-delete-round-selector (correctness)
