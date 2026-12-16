@@ -385,15 +385,6 @@ Paths: plugins/factory/scripts/landing.py
 Issue: #381
 Theme: landing
 
-## [2026-12-15-11] [bug] A default decided after the approver's decision skips review
-
-The approver wrote `DECISION: READY` while a builder default was open; the person then answered it, and `agent --task decided` resumed the builder, whose report went to `build/round-2.md` and changed the build. `verdicts` then named `handback` with no gate and no reviewer for that round, since `decision.md` reads as decided. Expected: a builder report after the decision either voids it (kept as `decision-<n>.md`, as `restart` does) and goes through gate, review and approve again, or `--task decided` refuses once a decision is in and points to `/sdlc-factory:decide`.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
-Issue: #369
-Theme: factory
-
 ## [2026-12-15-13] [nit] Read the git common dir through sdlc.git_common_dir() in closing.py and board.py
 
 Left undone by 385-git-reads-memo, filed as a nit when it landed: `closing.py`'s `_lock_path()` and `board.py` read `--git-common-dir` themselves rather than through `sdlc.git_common_dir()`; R9 named `sdlc.py` alone. Cheap to route through it.
