@@ -377,15 +377,6 @@ Paths: plugins/factory/scripts/landing.py, plugins/factory/agents/resolver.md
 Issue: #384
 Theme: landing
 
-## [2026-12-15-7] [bug] The landing gate's own untracked output refuses the next stack
-
-A slow gate wrote generated output into the worktree (about 54 MB). The base branch's `.gitignore` ignores that folder, but the change's branch predates the line, so the next `stack` refused: "uncommitted outside the change's folder". The landing's own gate made the files that blocked it. Expected: the untracked check before `stack` and `commit` honours the base branch's ignore rules too, or the train cleans what its gate wrote; a file the base would ignore can never land anyway.
-
-Severity: med
-Paths: plugins/factory/scripts/landing.py
-Issue: #382
-Theme: landing
-
 ## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
 
 Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
@@ -500,3 +491,9 @@ Paths: tests/test_machine.py
 Cost: S
 Value: med
 Raised by: 402-evidence-reads-escapes-and-hook-refusals
+
+## [2026-12-17-2] [idea] The review-staleness signal honours the base branch's ignore rules
+
+Left undone by 405-landing-honours-the-base-ignore, carried forward when it landed: The review-staleness signal (`land_unreviewed()`, through `factory._tree_hashes()` and `_changed_with_fork()`) still counts an untracked file the base ignores as "changed since its last review", and the build-round snapshot records it. So a gate's output written before the commit takes an `auto` landing away (the gate is the person's), and a relanded change carrying such output asks the person. This change covers the untracked and dirty checks alone, as its intent scopes; the test lands as the person for that reason.
+See .sdlc/work/405-landing-honours-the-base-ignore/notes.md in its commit.
+Raised 2026-12-17.
