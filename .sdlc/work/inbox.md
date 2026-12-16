@@ -469,15 +469,6 @@ Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md
 Issue: #394
 Theme: factory
 
-## [2026-12-16-13] [bug] The evidence check rejects a backslash-escaped citation and a hook-refused run
-
-`evidence_problems()` matches a cited command to the session's run of "that exact command, runs of whitespace aside". A reviewer that ran `… {} \;` and cited it in inline code as `… {} \;` is told "the session never ran it", and its mend and reask double the backslashes again, so the change goes to `way: hand` though every reviewer passed. A Bash call a PreToolUse hook blocked is also never a run, so a reviewer proving "the hook refuses this" can't cite the refusal it saw. Expected: a citation is compared after undoing Markdown escaping (or a fenced citation, which keeps backslashes as typed, is accepted and the agents are told to cite in fences), and a hook-blocked call counts as run with the hook's refusal as its result, or the problem says "refused by the hook" and a claim that it is refused accepts it. Seen once: one paid reask, and a change that passed gate, code, security, test and behaviour shipped by hand.
-
-Severity: med
-Paths: plugins/factory/scripts/evidence.py
-Issue: #395
-Theme: evidence
-
 ## [2026-12-16-15] [nit] R5 says `land-fix --commit` also removes the carried file on `FIX: ALREADY MADE`.
 
 Raised by the test review of 400-landing-keeps-fix-and-retries-refusal, round 1: tests/test_train.py:3027: R5 says `land-fix --commit` also removes the carried file on `FIX: ALREADY MADE`. The end-to-end test only covers the case where the fix is made, and the existing already-made test (`test_a_train_fix_already_made_goes_on_to_the_gate`) has no carried file. Add a carried-then-already-made case that asserts the file is gone after the next record amend.
@@ -498,3 +489,14 @@ Paths: tests/test_retro.py
 Cost: S
 Value: med
 Raised by: 403-bash-timeouts-test-ignores-the-runner
+
+## [2026-12-17-1] [nit] test_a_sessions_bash_timeouts_make_room_for_the_wait should delenv both timeout vars before setting host's
+
+Left undone by 402-evidence-reads-escapes-and-hook-refusals, filed as a nit when it landed: `tests/test_machine.py::test_a_sessions_bash_timeouts_make_room_for_the_wait` reads the running session's `BASH_DEFAULT_TIMEOUT_MS`/`BASH_MAX_TIMEOUT_MS` (a factory agent's session sets both), so its `{}` and `x` cases fail when the suite runs inside such a session; it should `monkeypatch.delenv` both before setting `host`'s. Passes with them unset.
+See .sdlc/work/402-evidence-reads-escapes-and-hook-refusals/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_machine.py
+Cost: S
+Value: med
+Raised by: 402-evidence-reads-escapes-and-hook-refusals
