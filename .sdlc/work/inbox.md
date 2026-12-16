@@ -152,25 +152,6 @@ See .sdlc/work/311-kept-change-back-to-factory/notes.md in its commit.
 Raised 2026-12-08.
 Theme: landing
 
-## [2026-12-08-33] [bug] An upgraded factory run's card says next: /sdlc:spec while the factory drafts the spec
-
-Found by the review of 319-designing-card-spec-step.
-pre-existing: scripts/board.py:1009: an upgraded factory run at `stage: plan` (`STEP: spec`, paused build track) still says `next: /sdlc:spec`, which points the person to draft the spec by hand although the factory run is the one drafting it
-
-Severity: low
-Paths: scripts/board.py
-Theme: factory
-
-## [2026-12-08-34] [nit] D1's default assumes the `--recheck` gap is "stated in `_spec_progress()`'s docstring", and it isn't.
-
-Raised by the docs review of 319-designing-card-spec-step, round 2: scripts/board.py:659: D1's default assumes the `--recheck` gap is "stated in `_spec_progress()`'s docstring", and it isn't. The docstring names a first draft and a revision as running, but doesn't say that a recheck reads `waiting on you: spec draft` while it runs. One sentence there would make D1's assumption true.
-
-Theme: docs
-Paths: scripts/board.py
-Cost: S
-Value: med
-Raised by: 319-designing-card-spec-step (context)
-
 ## [2026-12-08-36] [nit] only `run_digest()` itself is tested with a `round_check`; no test sets one on the base branch and runs `start`, `hold` and the release, so dropping the argument at one of its four call sites would pass, and a held build would then read as a changed run
 
 Raised by the test review of 321-fast-round-gate, round 2: tests/test_factory.py:357: only `run_digest()` itself is tested with a `round_check`; no test sets one on the base branch and runs `start`, `hold` and the release, so dropping the argument at one of its four call sites would pass, and a held build would then read as a changed run
@@ -180,15 +161,6 @@ Paths: tests/test_factory.py
 Cost: S
 Value: med
 Raised by: 321-fast-round-gate (correctness)
-
-## [2026-12-08-32] [bug] A byte that won't decode in runs/costs.jsonl raises out of card_reading()
-
-Found by the review of 315-encoding-on-windows.
-pre-existing: [correctness] scripts/factory_records.py:824: `cost()` reads `runs/costs.jsonl` strictly with no `try`, so a byte that won't decode raises `UnicodeDecodeError` out of `card_reading()`. The build's `notes.md` records it too.
-
-Severity: low
-Paths: scripts/factory_records.py
-Theme: robustness
 
 ## [2026-12-08-37] [bug] The checks.md note doesn't say when a factory landing reruns the checks
 
@@ -519,15 +491,6 @@ Every train runs `[commands] build` at the tip when `build_due()` says so, whate
 
 Paths: plugins/factory/scripts/landing.py
 Issue: #381
-Theme: landing
-
-## [2026-12-15-10] [bug] A train the loop stopped stays under Landing, not Needs you
-
-When `train --run` stops on its own (a red build at the tip, a refusal, `accept` not cleared, `reask`), its card stays under Landing showing the last `runs/land-step.md` step, the same as a train in flight. The stop lives in the train's state in the git common dir, which the board never reads; `_mark_unattended()` only adds `unattended` while the run lock is held. Expected: a train card with no run lock whose `train` reading names a person's step goes under Needs you with the reading's `reason` and `way_on`, as a factory build does with `runs/stopped.md`. Test: one live change, no lock, a `next: stop` reading after a red build is under Needs you; the same with the lock held stays under Landing, unattended.
-
-Severity: med
-Paths: scripts/board.py, scripts/sdlc.py
-Issue: #379
 Theme: landing
 
 ## [2026-12-15-11] [bug] A default decided after the approver's decision skips review
