@@ -1,0 +1,9 @@
+a337d24d65b5468ba2b34deeb37a88b50a0a336ffb9b6e946d8c82c4db458483  .sdlc/SDLC.md
+d511eb2ea6e2d852069c008b00383b9d9d3df2ebe654bd5b13f0c17b3e5f9274  .sdlc/config.toml
+deleted  .sdlc/round-corpus.json
+deleted  .sdlc/round-corpus.py
+deleted  .sdlc/round-tests.py
+d097ab74ed00aba8ac1fe489750c1fd207f33448b4c32dfdb2e11a7b6033bf90  round-check.sh
+3c3c55eaba6ef4d14da32814b7960253dbec8000c40dbb1bc595dcbe42e97f5f  tests/test_factory_depth.py
+deleted  tests/test_round_tests.py
+82f28b98ad410cb7ee87465895270e0fed4781850ad2e888a29815ae54f7c23f  tests/test_windows.py

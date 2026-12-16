@@ -122,6 +122,17 @@ def test_the_landing_code_is_reviewed_in_depth(tmp_path, capsys) -> None:
     assert risky == modules, risky
 
 
+def test_the_gate_itself_is_reviewed_in_depth() -> None:
+    """398: this repo's own `[review] sensitive` names `check.sh`, the gate every build round and
+    landing runs, so a diff that loosens it is reviewed at full depth."""
+    import tomllib
+
+    listed = tomllib.loads((ROOT / ".sdlc" / "config.toml").read_text(encoding="utf-8"))
+    sensitive = listed["review"]["sensitive"]
+    assert (ROOT / "check.sh").exists()
+    assert sdlc.risk_paths(["check.sh"], sensitive) == ["check.sh"], sensitive
+
+
 def _light_round(tmp_path: Path, tier: object, factory_toml: str | None = None) -> Path:
     """A change at `tier` whose first build touches no sensitive path, with no review yet."""
     root = _change(tmp_path, tier, "build", config=LISTED)
