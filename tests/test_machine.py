@@ -1802,6 +1802,12 @@ FINDINGS = {
         _capture({k: v for k, v in AS_COMMAND[0].items() if k != "plain"}, AS_COMMAND[1]),
         None,
     ),
+    # Each of the `command` finding's two `plain` conditions alone failing (403).
+    "plain runs under default": (_capture({**AS_COMMAND[0], "plain": RAN}, AS_COMMAND[1]), None),
+    "plain refused under bypass": (
+        _capture(AS_COMMAND[0], {**AS_COMMAND[1], "plain": REFUSED}),
+        None,
+    ),
 }
 
 
@@ -2154,6 +2160,16 @@ def test_rules_matching_the_command_keep_holds(tmp_path, monkeypatch, slots_on, 
     assert (plan is None) is (kind in ("deny", "ask", "unknown"))
 
 
+@pytest.mark.parametrize("mode", ["auto", "bypassPermissions"])
+def test_a_claude_newer_than_the_finding_keeps_it(tmp_path, monkeypatch, slots_on, mode) -> None:
+    """376 R7, 403: `RULES_MATCH_FROM` is a lower bound, so a `claude` past it, with an `allow`
+    Bash rule under the `command` finding, keeps holds per command in either mode."""
+    newer = (*factory.RULES_MATCH_FROM[:-1], factory.RULES_MATCH_FROM[-1] + 1)
+    assert newer > NEW
+    monkeypatch.setattr(factory, "_claude_version", lambda: newer)
+    assert _rules_plan(tmp_path, monkeypatch, "command", mode, RULE_KINDS["allow"]) is not None
+
+
 WRAPPER_FALLS_BACK = {"allow": {"auto"}, "bare allow": set(), "deny": {"auto", "bypassPermissions"},
                       "ask": {"auto", "bypassPermissions"},
                       "unknown": {"auto", "bypassPermissions"}}  # fmt: skip
@@ -2410,12 +2426,21 @@ def test_a_fallback_session_has_no_prefix(tmp_path, monkeypatch) -> None:
       ("360000", "3900000")),
      ({"BASH_DEFAULT_TIMEOUT_MS": "x"}, ("420000", "900000"))],
 )  # fmt: skip
+@pytest.mark.parametrize(
+    "runner", [{}, {"BASH_DEFAULT_TIMEOUT_MS": "7", "BASH_MAX_TIMEOUT_MS": "8"}]
+)
 def test_a_sessions_bash_timeouts_make_room_for_the_wait(
-    tmp_path, monkeypatch, slots_on, host, told
+    tmp_path, monkeypatch, slots_on, host, told, runner
 ) -> None:
     """R7: a per-command session's Bash timeouts are the host's own (or the tool's defaults) plus
-    `COMMAND_WAIT`, so a command that waits for its slot never has less time to run than it had."""
+    `COMMAND_WAIT`, so a command that waits for its slot never has less time to run than it had.
+    The same answers with either variable already set in the runner's own environment, as a
+    Claude Code session sets them (403)."""
+    for name, value in runner.items():
+        monkeypatch.setenv(name, value)
     root = _pool(tmp_path, monkeypatch)
+    for name in factory.BASH_TIMEOUTS:
+        monkeypatch.delenv(name, raising=False)
     for name, value in host.items():
         monkeypatch.setenv(name, value)
     calls = _real_session(monkeypatch)
