@@ -556,7 +556,7 @@ A fix given at landing (`yes, with a change`, an `R<n> (person, fix)` line) is m
 
 Severity: high
 Paths: plugins/factory/scripts/landing.py
-Issue: #380
+Issue: #380, #397
 Theme: landing
 
 ## [2026-12-15-10] [bug] A train the loop stopped stays under Landing, not Needs you
@@ -706,3 +706,20 @@ Paths: tests/test_machine.py
 Cost: S
 Value: med
 Raised by: 399-delete-round-check-stub
+
+## [2026-12-16-12] [idea] Refuse a round whose build edits the register
+
+A change's branch never edits `.sdlc/work/inbox.md`, but the rule is checked only at the landing's `commit`, after the build, every review round and the approver have read a diff that can never land. Seen in one host on one day: the base's check went red over a new register entry, and two of three changes built meanwhile "fixed" it by editing the register on their branch; each reached ready and was refused at `commit`, and one cost an escalation and a paid reask. Proposed: `gate` (or `verdicts`) refuses a round whose working tree touches the register, naming the file and the way out (entries go in the change's `entries.md`, which close files), so the builder restores it at its next fix in round 1; the builder's task can also say the rule beside "never commit", but the check is what holds. The issue's second half, a refused `commit` that stays `eject` after its cause is gone, is 2026-12-15-6.
+
+Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md
+Issue: #394
+Theme: factory
+
+## [2026-12-16-13] [bug] The evidence check rejects a backslash-escaped citation and a hook-refused run
+
+`evidence_problems()` matches a cited command to the session's run of "that exact command, runs of whitespace aside". A reviewer that ran `… {} \;` and cited it in inline code as `… {} \;` is told "the session never ran it", and its mend and reask double the backslashes again, so the change goes to `way: hand` though every reviewer passed. A Bash call a PreToolUse hook blocked is also never a run, so a reviewer proving "the hook refuses this" can't cite the refusal it saw. Expected: a citation is compared after undoing Markdown escaping (or a fenced citation, which keeps backslashes as typed, is accepted and the agents are told to cite in fences), and a hook-blocked call counts as run with the hook's refusal as its result, or the problem says "refused by the hook" and a claim that it is refused accepts it. Seen once: one paid reask, and a change that passed gate, code, security, test and behaviour shipped by hand.
+
+Severity: med
+Paths: plugins/factory/scripts/evidence.py
+Issue: #395
+Theme: evidence
