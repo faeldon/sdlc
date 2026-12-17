@@ -60,6 +60,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import unicodedata
@@ -812,16 +813,102 @@ def repo_root() -> Path:
         return Path.cwd()
 
 
+# What git has been asked while `git_memo()` holds it open, keyed by root and argv (429 R11), else
+# None. Opened only by the retrospective's `retro()`, `retro_report()` and `retro_insights()`.
+_GIT_MEMO: dict | None = None
+# The git verbs whose answer depends on refs and objects alone, which the memo keeps; and those
+# that read the working tree or the index, which it never keeps. Copies of `factory.py`'s.
+_GIT_KEPT = frozenset({"rev-parse", "show", "log", "merge-base", "rev-list", "cat-file", "ls-tree"})
+_GIT_PASSED = frozenset({"status", "ls-files", "check-ignore"})
+
+
+def _main_thread() -> bool:
+    """Whether this is the process's main thread, the only one the memo serves: the board's
+    server runs on threads that would otherwise share one dict."""
+    return threading.current_thread() is threading.main_thread()
+
+
+@contextmanager
+def git_memo():
+    """A memo of git's answers for one call's span (429 R11), as `factory.py`'s `git_memo()` is:
+    opened on the main thread when none is open, the same memo when opened again inside itself,
+    and emptied on the way out, an exception included, so nothing outlives the call. Nothing is
+    written to disk."""
+    global _GIT_MEMO
+    if _GIT_MEMO is not None or not _main_thread():
+        yield
+        return
+    _GIT_MEMO = {}
+    try:
+        yield
+    finally:
+        _GIT_MEMO = None
+
+
+@contextmanager
+def git_memo_off():
+    """No memo for the `with` block, whatever is open outside it (429 R12): a host's command runs
+    under it, since it may move a ref the memo can't see. The outer memo is put back emptied on
+    the way out, an exception included. `factory.py`'s `git_memo_off()`."""
+    global _GIT_MEMO
+    outer, _GIT_MEMO = _GIT_MEMO, None
+    try:
+        yield
+    finally:
+        if outer is not None:
+            outer.clear()
+        _GIT_MEMO = outer
+
+
+def _git_class(args: tuple[str, ...] | list[str]) -> str:
+    """How the memo treats a git command's `args`: `keep`, a read of refs and objects
+    (`_GIT_KEPT`, `diff` naming two revisions, `branch --show-current`, `worktree list
+    --porcelain`); `pass`, a read of the working tree or the index (an index path, `:<path>`,
+    included), run every time; `write`, anything else, an argv not recognised included, which
+    empties the memo before it runs. A copy of `factory.py`'s `_git_class()`, pinned by
+    `tests/test_factory_eval.py`."""
+    if not args:
+        return "write"
+    verb, rest = args[0], list(args[1:])
+    if verb in ("show", "rev-parse", "cat-file") and any(a.startswith(":") for a in rest):
+        return "pass"  # `:<path>` and `:<n>:<path>` name the index's entry
+    if verb in _GIT_KEPT:
+        return "keep"
+    if verb in _GIT_PASSED:
+        return "pass"
+    if verb == "diff":
+        named = rest[: rest.index("--")] if "--" in rest else rest
+        revisions = [a for a in named if not a.startswith("-")]
+        two = len(revisions) == 2 and not any(".." in r for r in revisions)
+        return "keep" if two and "--cached" not in named else "pass"
+    if (verb, *rest) in (("branch", "--show-current"), ("worktree", "list", "--porcelain")):
+        return "keep"
+    return "write"
+
+
 def _git(root: Path, *args: str) -> str | None:
-    """stdout of a git command run in `root`, or None if git is absent or the command fails."""
+    """stdout of a git command run in `root`, or None if git is absent or the command fails. While
+    `git_memo()` is open, a `keep` command's answer is kept under `(root, args)`, a failure kept
+    as one, and any `write` empties the memo before it runs; with none open, git runs every
+    time, and on any thread but the main one nothing is served from it or kept in it."""
+    memo = _GIT_MEMO if _main_thread() else None
+    cls = _git_class(args) if _GIT_MEMO is not None else "pass"
+    key = (str(root), args)
+    if cls == "keep" and memo is not None and key in memo:
+        return memo[key]
+    if cls == "write" and _GIT_MEMO is not None:
+        _GIT_MEMO.clear()
     try:
         out = subprocess.run(
             ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True,
             env=git_env(),
         )  # fmt: skip
+        answer = out.stdout.strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
-        return None
-    return out.stdout.strip()
+        answer = None
+    if cls == "keep" and memo is not None:
+        memo[key] = answer
+    return answer
 
 
 def _utf8_streams() -> None:

@@ -7266,3 +7266,182 @@ def test_the_quality_section_shows_stages_run_by_hand(tmp_path) -> None:
     assert "| hand | 1 | 1 | 1 |" in report
     assert "| unrecorded | 0 | 1 | 0 |" in report
     assert "| ship | 1 |" in report
+
+
+# ---------------------------------------------------------------- each record read once (429)
+
+MEMO_FINDINGS = """\
+# Findings
+
+> What ship's review found.
+
+## F1. [important] [correctness] A draft saved twice keeps two
+
+Evidence: src/drafts.py:3
+Class: a write with no check for the row it replaces
+Disposition: fixed
+"""
+
+
+def _memo_window(root: Path, n: int) -> None:
+    """`n` factory changes, each with the records a run leaves and one bug against it (the first
+    citing its F1), and one change built by hand."""
+    bugs = []
+    for i in range(n):
+        name = f"{i + 1:03d}-draft-part{i}"
+        _factory(root, name, {
+            "decision.md": READY, "findings.md": MEMO_FINDINGS,
+            "build/round-1.md": "# Round 1\n\nBuilt.\n",
+            "runs/costs.jsonl": _row("b", 1.0, task="build", round=1) + "\n",
+            "runs/ejections.jsonl": json.dumps(
+                {"at": "2026-10-01T10:00:00Z", "land": 1, "cause": "gate"}) + "\n",
+        }, trailers=(*FACTORY, "Sdlc-Runtime: plugin=1.9.0"))  # fmt: skip
+        cites = f"F1 of {name[:3]} saw it.\n" if i == 0 else ""
+        bugs.append(
+            f"## [2026-10-1{i % 9}-{i + 1}] [bug] Bug {i}\n\nWhat happens.\n{cites}\n"
+            f"Severity: high\nPaths: src/drafts.py\nIntroduced by: {name}\n\n"
+        )
+    _close(root, f"{n + 1:03d}-by-hand", trailers=("Sdlc-Mode: manual",))
+    (root / ".sdlc" / "work").mkdir(parents=True, exist_ok=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text("# Inbox\n\n" + "".join(bugs), "utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "File the bugs")
+
+
+def _git_runs(monkeypatch) -> list[tuple[str, ...]]:
+    """Every git process started from here on, its argv, as `subprocess.run` is asked for it."""
+    ran: list[tuple[str, ...]] = []
+    real = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if argv and argv[0] == "git":
+            ran.append(tuple(argv))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return ran
+
+
+def test_a_read_outside_retro_is_never_kept(tmp_path: Path, monkeypatch) -> None:
+    """429 R11: with no memo open every read runs; inside one a read of objects runs once, and a
+    command that isn't a read empties it first."""
+    root = _repo(tmp_path)
+    ran = _git_runs(monkeypatch)
+    sdlc._git(root, "rev-parse", "HEAD")
+    sdlc._git(root, "rev-parse", "HEAD")
+    assert len(ran) == 2 and sdlc._GIT_MEMO is None
+    with sdlc.git_memo():
+        sdlc._git(root, "rev-parse", "HEAD")
+        sdlc._git(root, "rev-parse", "HEAD")
+        assert len(ran) == 3
+        sdlc._git(root, "tag", "kept-nothing")
+        sdlc._git(root, "rev-parse", "HEAD")
+        assert len(ran) == 5, "a write empties the memo"
+        with sdlc.git_memo():
+            sdlc._git(root, "rev-parse", "HEAD")
+        assert len(ran) == 5, "opened again inside itself, it is the same memo"
+    assert sdlc._GIT_MEMO is None
+    sdlc._git(root, "rev-parse", "HEAD")
+    assert len(ran) == 6
+
+
+@pytest.mark.parametrize("entry", ["retro", "retro_report", "retro_insights"])
+def test_the_memo_is_closed_after_retro_returns_or_raises(
+    tmp_path: Path, monkeypatch, entry: str
+) -> None:
+    """429 R11: each of retro's entries reads under the memo and leaves none open, whether it
+    returns or raises."""
+    root = _repo(tmp_path)
+    _close(root, "001-keep-one-draft")
+    seen: list[bool] = []
+    real = sdlc.retro.bugs_retro
+
+    def spy(*args, **kwargs):
+        seen.append(sdlc._GIT_MEMO is not None)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sdlc.retro, "bugs_retro", spy)
+    call = getattr(sdlc.retro, entry)
+    call(root, sdlc.load_config(root)[0], date(2026, 10, 24))
+    assert seen == [True] and sdlc._GIT_MEMO is None
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(sdlc.retro, "bugs_retro", boom)
+    with pytest.raises(RuntimeError):
+        call(root, sdlc.load_config(root)[0], date(2026, 10, 24))
+    assert sdlc._GIT_MEMO is None
+
+
+def test_evidence_runs_with_no_memo_open(tmp_path: Path, monkeypatch) -> None:
+    """429 R12: a host command runs with the memo suspended, and finds it open again after."""
+    root = _repo(tmp_path)
+    _close(root, "001-keep-one-draft")
+    cfg = sdlc.load_config(root)[0]
+    cfg["retro"]["indicators"] = ["echo one", "echo two"]
+    states: list[object] = []
+    real = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if argv and argv[-1] in cfg["retro"]["indicators"]:
+            states.append(sdlc._GIT_MEMO)
+        elif argv and argv[0] == "git" and states:
+            states.append("git" if sdlc._GIT_MEMO is not None else "git without")
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    sdlc.retro.retro(root, cfg, date(2026, 10, 24))
+    commands = [s for s in states if not isinstance(s, str)]
+    assert len(commands) >= 2, "each evidence command ran"
+    assert all(s is None for s in commands), "no memo while a host command runs"
+    assert "git without" not in states, "and none lost by the git reads after one"
+    with sdlc.git_memo():
+        sdlc._git(root, "rev-parse", "HEAD")
+        outer = sdlc._GIT_MEMO
+        with sdlc.git_memo_off():
+            assert sdlc._GIT_MEMO is None
+        assert sdlc._GIT_MEMO is outer and outer == {}, "put back, emptied"
+
+
+def test_retro_commit_never_opens_the_memo() -> None:
+    """429 R12: retro-commit writes, so nothing it reads is kept."""
+    import inspect
+
+    assert "git_memo" not in inspect.getsource(sdlc.retro.cmd_retro_commit)
+
+
+def test_the_memo_changes_no_figure(tmp_path: Path, monkeypatch) -> None:
+    """429 R13: the same window read with the memo and with a memo that opens nothing gives an
+    equal dict and the same report, byte for byte."""
+    import contextlib
+
+    root = _repo(tmp_path)
+    _memo_window(root, 3)
+    cfg = sdlc.load_config(root)[0]
+    with_memo = (_retro(root), sdlc.retro.retro_report(root, cfg, date(2026, 10, 24)))
+    monkeypatch.setattr(sdlc, "git_memo", contextlib.nullcontext)
+    without = (_retro(root), sdlc.retro.retro_report(root, cfg, date(2026, 10, 24)))
+    assert with_memo[0]["bugs"]["escapes"][0]["named"] == 1, "the fixture reaches the escapes"
+    assert with_memo[0] == without[0]
+    assert with_memo[1] == without[1]
+
+
+# The git processes each further factory change may add to one `retro()`: the after-profile's
+# per-change count in the change's notes (429 R10, R14), below the before-profile's 53.
+GIT_PER_CHANGE = 42
+
+
+def test_git_reads_grow_by_at_most_the_bound_per_change(tmp_path: Path, monkeypatch) -> None:
+    """429 R14: each factory change adds no more than `GIT_PER_CHANGE` git processes to one
+    `retro()`, counted on windows of two and five."""
+    counts = []
+    for n in (2, 5):
+        (tmp_path / str(n)).mkdir()
+        root = _repo(tmp_path / str(n))
+        _memo_window(root, n)
+        with monkeypatch.context() as m:
+            ran = _git_runs(m)
+            _retro(root)
+        counts.append(len(ran))
+    assert (counts[1] - counts[0]) / 3 <= GIT_PER_CHANGE, counts

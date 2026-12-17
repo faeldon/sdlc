@@ -740,6 +740,7 @@ def test_retro_counts_bugs_reported_fixed_retired_open_and_escaped(
             # Fixed: its title left with the entry, and a trailer from before `paths=`.
             "escaped": [{"id": "2026-10-01-1", "title": None, "severity": "high", "paths": None}],
             "review": {"state": "unknown", "counts": None, "findings": [], "problems": []},
+            "named": 0,  # 429 R7: no findings, so none names it
         }
     ]
     assert out["unattributed"] == 1, "the open bug no one has attributed"
@@ -770,9 +771,13 @@ def test_retro_counts_no_bugs_as_nothing(tmp_path: Path) -> None:
                     w: {"escapes": 0, "changes": 0, "rate": None}
                     for w in ("hand", "skill", "unrecorded")
                 },
+                "older": 0,
+                "unplaced": 0,
             },  # fmt: skip
             "previous": None,
             "trend": "unknown",
+            "by_close": {"window": {"escapes": 0, "changes": 0, "rate": None}, "previous": None},
+            "by_version": {"horizon_days": 28, "shown": [], "not_yet": []},
         },
         "important": [],
         "important_unknown": 0,
@@ -899,6 +904,96 @@ def test_a_finding_is_on_a_bugs_paths_when_one_holds_the_other(
     assert sdlc.retro._on_paths(evidence, paths) is on
 
 
+F1 = {
+    "id": "F1", "title": "A draft saved twice keeps two",
+    "class": "a write with no check for the row it replaces", "evidence": "src/drafts.py:3",
+    "reason": None,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("finding", "text", "names"),
+    [
+        (F1, "Saved twice. F1 of 001 flagged it.", True),
+        (F1, "Saved twice; the start change's F1 saw it.", True),
+        (F1, "Saved twice, as F1 said.", False),
+        (F1, "F12 of 001 saw something else.", False),
+        (F1, "It is A write with\n  no check for the row it replaces, again.", True),
+        (F1, "src/drafts.py breaks on a second save.", False),
+        (F1, None, None),
+        ({**F1, "evidence": "src/drafts.py:3 (later 2026-10-10-1)"}, "Anything.", True),
+        ({**F1, "reason": "deferred to 2026-10-10-1"}, None, True),
+        ({**F1, "reason": "see 2026-10-10-12"}, "Anything.", False),
+    ],
+)
+def test_a_finding_names_a_bug_when_either_cites_the_other(
+    finding: dict, text: str | None, names: bool | None
+) -> None:
+    """429 R7: the bug cites the finding (its id beside the change's number or slug, or its class
+    whole), or the finding holds the bug's id; else false, or null with no text to read."""
+    assert sdlc.retro._names(finding, text, "2026-10-10-1", "001-start") is names
+
+
+def _cited(root: Path, prose: str) -> dict:
+    """001-start reviewed with `FINDINGS`, and one open bug on src/drafts.py whose text is
+    `prose`; the escape row retro gives."""
+    _reviewed(root, "001-start", "src/drafts.py", FINDINGS, TRAILER)
+    _inbox(root, _bug("2026-10-10-1", "Two drafts", extra=f"{prose}\nPaths: src/drafts.py\n"
+                      "Introduced by: 001-start\n"))  # fmt: skip
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "File 2026-10-10-1")
+    (escape,) = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"][
+        "escapes"
+    ]
+    return escape
+
+
+@pytest.mark.parametrize(
+    ("prose", "named"),
+    [("Nothing about the review.", []), ("F1 of 001 flagged it.", ["F1"])],
+)
+def test_a_finding_names_an_escape_only_when_the_bug_cites_it(
+    tmp_path: Path, prose: str, named: list[str]
+) -> None:
+    """429 R7: F1 shares the bug's file, so it is `on_paths` either way, and `names` it only when
+    the bug cites it; F2 never does. The row counts the findings that name it."""
+    escape = _cited(_repo(tmp_path), prose)
+    found = {f["id"]: (f["on_paths"], f["names"]) for f in escape["review"]["findings"]}
+    assert found == {"F1": (True, "F1" in named), "F2": (False, False)}
+    assert escape["named"] == len(named)
+
+
+@pytest.mark.parametrize(("filed", "names"), [(False, None), (True, True)])
+def test_a_fixed_bug_s_text_is_read_at_its_fix(tmp_path: Path, filed: bool, names) -> None:
+    """429 R8: a fixed bug's text is the register's at the fixing change's own commit, before
+    close retired it; an entry missing there leaves `names` null, never false."""
+    root = _repo(tmp_path)
+    _reviewed(root, "001-start", "src/drafts.py", FINDINGS, TRAILER)
+    if filed:
+        _inbox(root, _bug("2026-10-10-1", "Two drafts", extra="F1 of 001 flagged it.\n"))
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "File 2026-10-10-1")
+    folder = root / ".sdlc" / "work" / "002-fix-drafts"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(INTENT.format(id="002", slug="fix-drafts"), encoding="utf-8")
+    (root / "src" / "drafts.py").write_text("fixed\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "Fix drafts")
+    _git(root, "rm", "-rq", ".sdlc/work/002-fix-drafts")
+    _inbox(root)
+    _git(root, "add", "-A")
+    fixes = (
+        "Sdlc-Fixes: 2026-10-10-1 severity=high reported=2026-10-10 introduced_by=001-start "
+        "paths=src/drafts.py"
+    )
+    _git(root, "commit", "-q", "-m", "Close 002-fix-drafts", "-m", fixes)
+    out = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]
+    (escape,) = out["escapes"]
+    assert {f["id"]: f["names"] for f in escape["review"]["findings"]} == {
+        "F1": names, "F2": None if names is None else False,
+    }  # fmt: skip
+
+
 def _windows(root: Path, before: int, now: int, prev_bugs: int, now_bugs: int) -> None:
     """Changes and bugs in two windows: before the first retrospective, then between it and the
     second (the previous window), then after (this one). Bugs are tied to 001-start."""
@@ -934,7 +1029,8 @@ def test_the_escape_rate_moves_against_the_window_before(
     root = _repo(tmp_path)
     _windows(root, before, now, prev_bugs, now_bugs)
     rate = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]["rate"]
-    assert {k: v for k, v in rate["window"].items() if k not in ("by_way", "by_hand")} == {
+    new = ("by_way", "by_hand", "older", "unplaced")  # the readings beside it, pinned on their own
+    assert {k: v for k, v in rate["window"].items() if k not in new} == {
         "escapes": now_bugs, "changes": now, "rate": round(now_bugs / now, 2)}  # fmt: skip
     assert rate["previous"] == {"escapes": prev_bugs, "changes": before,
                                 "rate": round(prev_bugs / before, 2)}  # fmt: skip
@@ -954,6 +1050,130 @@ def test_a_bug_fixed_anywhere_in_history_counts_in_the_window_it_was_reported(
     out = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]
     assert out["rate"]["previous"]["escapes"] == 1
     assert out["rate"]["window"]["escapes"] == 0, "a retired or unattributed bug never counts"
+
+
+def _older_escapes(root: Path) -> dict:
+    """`_windows`' two windows of five changes each, then four bugs reported in this one: one from
+    a change closed in the window before (002), one from a change closed before that (001), one
+    from a change closed in this window (100), and one naming no change at all."""
+    _windows(root, 5, 5, 0, 0)
+    _inbox(
+        root,
+        _bug("2026-10-12-1", "From the window before", extra="Introduced by: 002-before\n"),
+        _bug("2026-10-12-2", "From long ago", extra="Introduced by: 001-start\n"),
+        _bug("2026-10-13-1", "From this window", extra="Introduced by: 100-now\n"),
+        _bug("2026-10-13-2", "From nowhere", extra="Introduced by: 099-gone\n"),
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "File four bugs")
+    return sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]["rate"]
+
+
+def test_the_escape_rate_by_close_counts_bugs_by_their_change_s_window(tmp_path: Path) -> None:
+    """429 R1: a window's by-close reading counts the bugs whose introducing change closed in it,
+    whenever they were reported: 002's bug, reported after its window, counts in the window
+    before; 001's, from a change closed before both, counts in neither."""
+    rate = _older_escapes(_repo(tmp_path))
+    assert rate["by_close"] == {
+        "window": {"escapes": 1, "changes": 5, "rate": 0.2},
+        "previous": {"escapes": 1, "changes": 5, "rate": 0.2},
+    }
+
+
+def test_an_escape_from_an_older_change_is_counted_older(tmp_path: Path) -> None:
+    """429 R2, R4: of the window's escapes, those from changes closed before it are `older`, one
+    whose introducer is no closed change `unplaced`, and the reported-window rate still counts
+    every one of them, as it did."""
+    window = _older_escapes(_repo(tmp_path))["window"]
+    assert (window["older"], window["unplaced"]) == (2, 1)
+    assert (window["escapes"], window["changes"], window["rate"]) == (4, 5, 0.8)
+
+
+def test_the_report_names_each_escape_reading(tmp_path: Path) -> None:
+    """429 R3: the escapes table says its rate is by report date, and a line beneath it gives the
+    by-close rate for this window and the one before, and how many came from older changes."""
+    root = _repo(tmp_path)
+    _older_escapes(root)
+    text = sdlc.retro.retro_report(root, sdlc.load_config(root)[0], date(2026, 10, 25))
+    assert "| Rate by report date | Previous rate by report date |" in text
+    assert (
+        "By the window the introducing change closed in: 0.2 this window (1 escape over 5 "
+        "changes), 0.2 the window before (1 over 5)."
+    ) in text
+    assert (
+        "Of this window's 4 escapes by report date, 2 came from changes closed before it and 1 "
+        "from no closed change."
+    ) in text
+
+
+def _closed_on(root: Path, name: str, day: str, monkeypatch, version: str | None) -> None:
+    """`_close` on `day`, its `Close` carrying the plugin `version` it closed with, if any."""
+    monkeypatch.setenv("GIT_COMMITTER_DATE", f"{day}T12:00:00")
+    _close(root, name, f"src/{name}.py")
+    if version:
+        _git(root, "commit", "-q", "--amend", "-m", f"Close {name}", "-m",
+             f"Sdlc-Runtime: plugin={version}")  # fmt: skip
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+
+
+def _versions(tmp_path: Path, monkeypatch) -> Path:
+    """1.9.0's one change closed 2026-09-01, with bugs on day 28 and day 29 after; 1.10.0's
+    closed 2026-10-15, ten days before the retrospective, with a bug the next day; and a change
+    that recorded no version."""
+    root = _repo(tmp_path)
+    _closed_on(root, "001-keep-drafts", "2026-09-01", monkeypatch, "1.9.0")
+    _closed_on(root, "002-share-drafts", "2026-10-15", monkeypatch, "1.10.0")
+    _closed_on(root, "003-list-drafts", "2026-10-15", monkeypatch, None)
+    _inbox(
+        root,
+        _bug("2026-09-29-1", "Day 28", extra="Introduced by: 001-keep-drafts\n"),
+        _bug("2026-09-30-1", "Day 29", extra="Introduced by: 001-keep-drafts\n"),
+        _bug("2026-10-16-1", "Day 1", extra="Introduced by: 002-share-drafts\n"),
+        _bug("2026-10-16-2", "Unrecorded", extra="Introduced by: 003-list-drafts\n"),
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "File the bugs")
+    return root
+
+
+def test_the_rate_by_version_counts_a_bug_within_the_horizon(tmp_path: Path, monkeypatch) -> None:
+    """429 R5: a version's escapes are the bugs reported within `ESCAPE_HORIZON_DAYS` of their
+    change's close: day 28 counts, day 29 doesn't; a change with no version is in no row."""
+    assert sdlc.retro.ESCAPE_HORIZON_DAYS == 28
+    root = _versions(tmp_path, monkeypatch)
+    rate = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]["rate"]
+    assert rate["by_version"]["horizon_days"] == 28
+    assert rate["by_version"]["shown"] == [
+        {"version": "1.9.0", "changes": 1, "escapes": 1, "rate": 1.0}
+    ]
+
+
+def test_a_version_short_of_the_horizon_is_not_yet(tmp_path: Path, monkeypatch) -> None:
+    """429 R6: a version whose newest change closed ten days ago has no rate, only the date it
+    reaches the horizon, and the report names it in one line under the shown rows."""
+    root = _versions(tmp_path, monkeypatch)
+    cfg = sdlc.load_config(root)[0]
+    rate = sdlc.retro.retro(root, cfg, date(2026, 10, 25))["bugs"]["rate"]
+    assert rate["by_version"]["not_yet"] == [
+        {"version": "1.10.0", "changes": 1, "from": "2026-11-12"}
+    ]
+    assert all(r["version"] != "1.10.0" for r in rate["by_version"]["shown"])
+    text = sdlc.retro.retro_report(root, cfg, date(2026, 10, 25))
+    assert "| 1.9.0 | 1 | 1 | 1 |" in text
+    assert "Not yet 28 days past their newest change: 1.10.0 (on 2026-11-12)." in text
+
+
+def test_without_two_retrospectives_the_window_before_has_no_by_close_reading(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    _close(root, "001-start", "src/a.py")
+    rate = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]["rate"]
+    assert rate["by_close"] == {
+        "window": {"escapes": 0, "changes": 1, "rate": 0.0},
+        "previous": None,
+    }
+    assert (rate["window"]["older"], rate["window"]["unplaced"]) == (0, 0)
 
 
 def test_without_two_retrospectives_there_is_no_window_before(tmp_path: Path) -> None:

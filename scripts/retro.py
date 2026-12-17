@@ -23,6 +23,7 @@ stays in `sdlc.py`.
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
 import json
 import math
@@ -39,6 +40,10 @@ sdlc = None  # sdlc.py's own names, bound by sdlc.py right after it loads this f
 
 # Fewer closed changes than this in either window, and the escape rate's trend is `unknown`.
 RATE_MIN_CHANGES = 5
+# The days past a change's close over which the escape rate by plugin version counts its bugs, the
+# same for every version, so a version whose changes closed days ago is never set against one
+# that has had weeks (429 R5). A constant, not a key, as `RETIRE_AFTER` is.
+ESCAPE_HORIZON_DAYS = 28
 
 # This many closed changes serving no outcome under one seed theme in the window, and the theme
 # recurs: an aim the outcomes don't name, for the product pass to propose an outcome for.
@@ -205,10 +210,12 @@ def _evidence(
         row["error"] = None
         try:
             # Output that isn't UTF-8 (a binary export, a stray byte) is replaced, not raised.
-            ran = subprocess.run(
-                sdlc._sh(command), cwd=home, capture_output=True, encoding="utf-8",
-                errors="replace", timeout=timeout, env=sdlc.host_env(),
-            )  # fmt: skip
+            # The host's command may move a ref, so no read kept before it is served after (429).
+            with sdlc.git_memo_off():
+                ran = subprocess.run(
+                    sdlc._sh(command), cwd=home, capture_output=True, encoding="utf-8",
+                    errors="replace", timeout=timeout, env=sdlc.host_env(),
+                )  # fmt: skip
         except subprocess.TimeoutExpired:
             row["error"] = f"timed out after {timeout}s"
             rows.append(row)
@@ -2457,6 +2464,52 @@ def _no_factory_text(window: dict) -> str:
     return f"\n\nNo factory changes in this window.{unknown}"
 
 
+def _readings_text(rate: dict) -> str:
+    """The escape rate's other readings, under the table's by-report-date one (429 R3): by the
+    window the introducing change closed in, this window's and the one before's, and how many of
+    this window's escapes came from changes closed before it or from none closed."""
+    by_close, window = rate.get("by_close"), rate.get("window") or {}
+    if not by_close:
+        return ""
+
+    def said(r: dict | None, first: bool) -> str:
+        if r is None:
+            return "none the window before (no two retrospectives bound one)"
+        shown = "—" if r["rate"] is None else r["rate"]
+        n, closed = r["escapes"], r["changes"]
+        if not first:
+            return f"{shown} the window before ({n} over {closed})"
+        escapes = f"{n} escape{'' if n == 1 else 's'}"
+        return f"{shown} this window ({escapes} over {closed} change{'' if closed == 1 else 's'})"
+
+    n = window.get("escapes") or 0
+    text = (
+        "\n\nBy the window the introducing change closed in: "
+        f"{said(by_close['window'], True)}, {said(by_close['previous'], False)}."
+        f"\n\nOf this window's {n} escape{'' if n == 1 else 's'} by report date, "
+        f"{window.get('older') or 0} came from changes closed before it and "
+        f"{window.get('unplaced') or 0} from no closed change."
+    )
+    versions = rate.get("by_version") or {}
+    days = versions.get("horizon_days")
+    if versions.get("shown"):
+        text += (
+            f"\n\nBy plugin version at close, the bugs reported within {days} days of their "
+            "change's close:\n\n"
+            + _table(
+                ["Version", "Changes", "Escapes", "Rate"],
+                [
+                    [r[k] for k in ("version", "changes", "escapes", "rate")]
+                    for r in versions["shown"]
+                ],
+            )  # fmt: skip
+        )
+    if versions.get("not_yet"):
+        named = ", ".join(f"{r['version']} (on {r['from']})" for r in versions["not_yet"])
+        text += f"\n\nNot yet {days} days past their newest change: {named}."
+    return text
+
+
 def _sources_text(
     sources: dict[str, dict], catches: dict | None = None, window: dict | None = None
 ) -> str:
@@ -3206,12 +3259,15 @@ def render_report(
             [[process["rework"][k] for k in ("links", "reworked", "per_change", "questions")]],
         ),
         "escapes": _table(
-            ["Reported", "Fixed", "Median days to fix", "Rate", "Previous rate", "Trend"],
+            ["Reported", "Fixed", "Median days to fix", "Rate by report date",
+             "Previous rate by report date", "Trend"],
             [[process["escapes"][k]
               for k in ("reported", "fixed", "days_to_fix", "rate", "previous", "trend")]],
-        ) + _sources_text(process.get("review_sources") or {},
+        ) + _readings_text((figures.get("bugs") or {}).get("rate") or {})
+        + _sources_text(process.get("review_sources") or {},
                           process.get("landing_catches"), w)
         + _by_hand_text(process.get("by_hand"), figures.get("bugs")),  # fmt: skip
+
         "cycle": unmeasured, "time": unmeasured, "capacity": unmeasured,
         "spend": _spend_text(spend, w["closed"]),
         "indicators": _indicators_text(indicators),
@@ -3501,6 +3557,19 @@ def scorecard(
     return {"rows": rows, "since": w["since"]}
 
 
+def _memoised(fn):
+    """`fn` run under `sdlc.git_memo()` (429 R11), so one call reads each record once: worn by
+    `retro()`, `retro_report()` and `retro_insights()` alone. `sdlc.git_memo` is read as the
+    call starts, so a test's stand-in reaches it."""
+
+    @functools.wraps(fn)
+    def call(*args, **kwargs):
+        with sdlc.git_memo():
+            return fn(*args, **kwargs)
+
+    return call
+
+
 def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict:
     """The figures the report shows, and `retro()` gives, worked out once for the window since the
     last retrospective, so the two never disagree: each closed change's start (`bases`), its rows
@@ -3524,7 +3593,6 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         bases[rec["name"]], rows[rec["name"]] = _change_rows(home, rec)
         paths[rec["name"]] = [path for path, _, _ in rows[rec["name"]]]
         rec["days_open"] = sdlc._days_between(rec["created"], rec["close_date"])
-        rec["release"] = _release_of(home, cfg, rec["sha"])
     dropped = sdlc.dropped_changes(home, since["sha"] if since else None, trunk)
     autonomy, unread = _autonomy(home, changes)
     spec = spec_view(home, changes)
@@ -3532,12 +3600,17 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     diffs = _diffs(home, changes, bases)
     rework, questions, unnamed = _rework(home, trunk, changes, bases, diffs)
     bugs = bugs_retro(home, cfg, since, changes, today)
+    cost = _cost(home, changes, dropped)
+    pipeline = _pipeline(home, changes, previous)
+    # The passes above read each change's records, once under `retro()`'s memo (429); what
+    # follows reads tags and the working tree, which `sdlc._git()` can't keep and which empties
+    # the memo, so it comes after them, a change's `release` first.
+    for rec in changes:
+        rec["release"] = _release_of(home, cfg, rec["sha"])
     value = value_band(home, cfg, since, changes, bases, paths)
     workarounds, unknown = _workarounds(home, cfg, since, changes, dropped, bases)
     process = process_views(changes, dropped, rework, questions, bugs, since, today, previous)
-    cost = _cost(home, changes, dropped)
     ways = by_way(changes, process["lead"], cost.pop("_landed"), bugs, since, today)
-    pipeline = _pipeline(home, changes, previous)
     shown = _surface(home, cfg, changes, since) if surface else None
     last = _last_rows(home, since)
     card = scorecard(
@@ -3558,6 +3631,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     }  # fmt: skip
 
 
+@_memoised
 def retro_report(
     home: Path, cfg: dict, today: date, insights: list[dict] | None = None,
     experience: str | None = None,
@@ -4560,6 +4634,7 @@ def _closing_subject(subject: str) -> bool:
     )
 
 
+@_memoised
 def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
     """What the retrospective counts: everything since the last one, from history. Read-only."""
     today = today or date.today()
@@ -4943,7 +5018,7 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     for rec in changes:
         for bug_id, f in ((rec.get("metrics") or {}).get("fixes") or {}).items():
             fixed.append({"id": bug_id, "change": rec["name"], "date": rec["close_date"],
-                          **{k: str(v) for k, v in f.items()}})  # fmt: skip
+                          "at": rec.get("sha"), **{k: str(v) for k, v in f.items()}})  # fmt: skip
     retired = []
     triaged: Counter = Counter()
     span = f"{since['sha']}..{trunk}" if since else trunk
@@ -4996,9 +5071,24 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     opened = [
         {"id": b["id"], "title": b["title"], "severity": b["severity"] or None,
          "paths": b["paths"] or None, "introduced_by": b["introduced_by"],
-         "reported": b["reported"]}
+         "reported": b["reported"], "text": "\n".join(filter(None, [b["title"], b["text"]]))}
         for b in open_bugs
     ]  # fmt: skip
+    # Each escaped bug's own text, for `_names()`: an open one's from the register now, a fixed
+    # one's from the register as its fixing change's own commit held it (R8), each read once.
+    registers: dict[str, dict[str, str]] = {}
+    texts: dict[str, list[tuple[str | None, str | None]]] = {}
+
+    def text_of(source: dict) -> str | None:
+        if "text" in source:
+            return source["text"]
+        at = source.get("at")
+        if not at:
+            return None
+        if at not in registers:
+            registers[at] = _bug_texts_at(home, at)
+        return registers[at].get(source.get("id") or "")
+
     for source in [*fixed, *opened]:
         if not in_window(source.get("reported")):
             continue
@@ -5017,12 +5107,19 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
             {"id": source.get("id"), "title": source.get("title"),
              "severity": source.get("severity"), "paths": _bug_paths(source.get("paths"))}
         )  # fmt: skip
+        texts.setdefault(name, []).append((source.get("id"), text_of(source)))
     for name, row in escapes.items():
         known = [p for b in row["escaped"] for p in b["paths"] or []]
         paths = known if any(b["paths"] is not None for b in row["escaped"]) else None
         seen = review(name)
-        marked = [{**f, "on_paths": _on_paths(f["evidence"], paths)} for f in seen["findings"]]
+        marked = []
+        for f in seen["findings"]:
+            # Named by any of the change's escaped bugs; unknown while one couldn't be read.
+            said = [_names(f, text, bug_id, name) for bug_id, text in texts[name]]
+            names = True if True in said else None if None in said else False
+            marked.append({**f, "on_paths": _on_paths(f["evidence"], paths), "names": names})
         row["review"] = {**seen, "findings": marked}
+        row["named"] = sum(f["names"] is True for f in marked)
 
     # The escape rate, this window's against the one before: bugs reported in a window and tied
     # to a change, over the changes closed in it, whenever they're fixed. Retired ones never.
@@ -5069,14 +5166,35 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     }
     bounds = sdlc.retrospectives(home, trunk)
     before = None
+    before_names: set[str] | None = None
     if len(bounds) >= 2:
         newer, older = bounds[0], bounds[1]
-        closed = len(sdlc.closed_changes(home, older["sha"], newer["sha"], read=False))
-        before = window_rate(older["date"], newer["date"], closed)
+        closed = sdlc.closed_changes(home, older["sha"], newer["sha"], read=False)
+        before_names = {c["name"] for c in closed}
+        before = window_rate(older["date"], newer["date"], len(closed))
     trend = "unknown"
     if before and min(now["changes"], before["changes"]) >= RATE_MIN_CHANGES:
         a, b = now["rate"], before["rate"]
         trend = "up" if a > b else "down" if a < b else "flat"
+
+    # The same bugs by the window their introducing change closed in (429 R1), whenever they
+    # were reported: a window's changes are the ones it closed, so its bugs are theirs alone.
+    # Beside it, the reported-window rate's escapes from changes closed before its window
+    # (`older`), and those whose introducer is no closed change (`unplaced`, R2).
+    now_names = {c["name"] for c in changes}
+
+    def close_rate(names: set[str]) -> dict:
+        n = sum(introducer(by) in names for _, by in attributed)
+        return {"escapes": n, "changes": len(names), "rate": _share(n, len(names))}
+
+    in_now = [by for r, by in attributed if start is None or r >= start]
+    now["older"] = sum(introducer(by) not in (None, *now_names) for by in in_now)
+    now["unplaced"] = sum(introducer(by) is None for by in in_now)
+    by_close = {
+        "window": close_rate(now_names),
+        "previous": close_rate(before_names) if before_names is not None else None,
+    }
+    by_version = _version_rates(history, attributed, introducer, today)
 
     # The window's Important findings, for a class that recurs across changes, each with who
     # raised it, and the findings by who raised them (`_review_sources()`).
@@ -5125,13 +5243,63 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
         ),
         "escapes": [{"change": n, **row} for n, row in sorted(escapes.items())],
         "unattributed": unattributed,
-        "rate": {"window": now, "previous": before, "trend": trend},
+        "rate": {
+            "window": now,
+            "previous": before,
+            "trend": trend,
+            "by_close": by_close,
+            "by_version": by_version,
+        },  # fmt: skip
         "important": important,
         "important_unknown": important_unknown,
         "review_sources": sources,
         "review_unknown": review_unknown,
         "landing_catches": catches,
     }
+
+
+def _version_rates(
+    history: dict[str, dict], attributed: list[tuple[str, str]], introducer, today: date
+) -> dict:
+    """The escape rate by plugin version at close (`_plugin_version()`, `mixed` and `unrecorded`
+    left out) over an equal horizon (429 R5, R6): each version's closed changes, and the
+    attributed bugs reported within `ESCAPE_HORIZON_DAYS` of their introducing change's close.
+    A version is `shown` once its newest change closed that long before `today`, so every shown
+    row has had the whole horizon on every change; a younger one is `not_yet`, with the day it
+    gets there, and never a rate. Over all history, since a version spans windows."""
+    horizon = ESCAPE_HORIZON_DAYS
+    of: dict[str, str] = {}
+    rows: dict[str, dict] = {}
+    for name, rec in history.items():
+        version = _plugin_version(rec)
+        if version in ("mixed", "unrecorded") or not rec.get("close_date"):
+            continue
+        of[name] = version
+        row = rows.setdefault(version, {"changes": 0, "escapes": 0, "newest": rec["close_date"]})
+        row["changes"] += 1
+        row["newest"] = max(row["newest"], rec["close_date"])
+    for reported, by in attributed:
+        name = introducer(by)
+        if name not in of:
+            continue
+        days = sdlc._days_between(history[name]["close_date"], reported)
+        if days is not None and days <= horizon:
+            rows[of[name]]["escapes"] += 1
+    shown, not_yet = [], []
+    for version in sorted(rows, key=_version_order):
+        row = rows[version]
+        age = sdlc._days_between(row["newest"], today.isoformat())
+        if age is not None and age >= horizon:
+            shown.append(
+                {"version": version, "changes": row["changes"], "escapes": row["escapes"],
+                 "rate": _share(row["escapes"], row["changes"])}
+            )  # fmt: skip
+        else:
+            reached = date.fromisoformat(row["newest"]) + timedelta(days=horizon)
+            not_yet.append(
+                {"version": version, "changes": row["changes"], "from": reached.isoformat()}
+            )
+    return {"horizon_days": horizon, "shown": shown, "not_yet": not_yet}
 
 
 # Who a finding's `By:` says raised it, as retro counts them: ship's own passes (no `By:`), its
@@ -5216,12 +5384,50 @@ def _on_paths(evidence: str, paths: list[str] | None) -> bool | None:
     return False
 
 
+def _fold(text: str) -> str:
+    """`text` lower-cased with its whitespace runs made one space, as `_names()` compares."""
+    return " ".join(text.lower().split())
+
+
+def _names(finding: dict, bug_text: str | None, bug_id: str | None, change: str) -> bool | None:
+    """Whether a review finding names an escaped bug (429 R7): the bug's text cites it, by its id
+    (`F<n>`) beside the introducing `change`'s number or slug, or by its `Class:` whole, case and
+    whitespace folded; or the finding's title, class, evidence or reason holds the bug's id. False
+    when the bug's text was read and neither holds, and None when it couldn't be read: a file
+    shared is `_on_paths()`'s question, never this one's."""
+    held = " ".join(str(finding.get(k) or "") for k in ("title", "class", "evidence", "reason"))
+    if bug_id and re.search(rf"(?<![\w-]){re.escape(bug_id)}(?![\w-])", held):
+        return True
+    if bug_text is None:
+        return None
+    text = _fold(bug_text)
+    number, _, slug = change.partition("-")
+    cites_change = bool(
+        re.search(rf"(?<![\w.-]){re.escape(number)}(?!\d)", text)
+        or (slug and re.search(rf"(?<![\w-]){re.escape(slug.lower())}(?![\w-])", text))
+    )
+    own = str(finding.get("id") or "")
+    if own and cites_change and re.search(rf"(?<!\w){re.escape(own.lower())}(?!\d)", text):
+        return True
+    kind = _fold(str(finding.get("class") or ""))
+    return bool(kind) and kind in text
+
+
+def _bug_texts_at(home: Path, sha: str) -> dict[str, str]:
+    """Each register entry's title and prose, by id, as the commit `sha` held the register: a
+    fixed bug's text at its fixing change's own commit, before close retired it (429 R8)."""
+    raw = sdlc._git(home, "show", f"{sha}:{sdlc.work_rel(home)}/{sdlc.INBOX}")
+    return {
+        e["id"]: "\n".join([e["title"], *e["text"]]) for e in sdlc.parse_entries(raw or "")
+    }  # fmt: skip
+
+
 def _review_at(home: Path, name: str, sha: str, counts: dict | None) -> dict:
     """What a closed change's ship review left, from its own commit: its findings.md (`file`), only
     the `Sdlc-Findings` counts (`trailer`), or neither (`unknown`, never a clean review)."""
     text = sdlc._git(home, "show", f"{sha}:{sdlc.work_rel(home)}/{name}/{sdlc.FINDINGS}")
     entries, problems = sdlc._findings_from_text(text) if text else ([], [])
-    keys = ("id", "rank", "pass", "title", "class", "disposition", "by", "evidence")
+    keys = ("id", "rank", "pass", "title", "class", "disposition", "by", "evidence", "reason")
     return {
         "state": "file" if text else "trailer" if counts else "unknown",
         "counts": counts,
@@ -5908,6 +6114,7 @@ def _lean_out(out: dict, metrics: bool) -> dict:
     return out
 
 
+@_memoised
 def retro_insights(home: Path, cfg: dict, today: date | None = None) -> dict:
     """`retro --insights` (189 R3, R4): each question `insight_questions()` gives, with its
     figures (`insight_bundles()`), and `problems`, the question doc's. The figures are `retro()`'s

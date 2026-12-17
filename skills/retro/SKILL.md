@@ -112,10 +112,19 @@ What `retro` gives:
   verdict), `days_to_fix` (median and max), `open` (oldest first), and `escapes`: each change a
   bug was `Introduced by`, with its tier and `way`, the bugs (`escaped`, each with its paths, null when
   nobody recorded them) and `review`, what that change's ship review left: `state` `file` (its
-  `findings.md`, each finding marked `on_paths` when it sits on a bug's paths), `trailer` (only
-  the counts) or `unknown`, which is never a clean review. Then `unattributed`, the bugs no one
-  tied to a change; `rate`, the escapes per closed change in this window (split by the
-  introducing change's way in `window.by_way`) and the one before, and its `trend` (`up`, `down`, `flat`, or `unknown` when either window is too small to say); and
+  `findings.md`, each finding marked `names` when the bug's text cites it, by its id beside the
+  change's number or slug or by its class whole, or it holds the bug's id, null when the bug's
+  text couldn't be read; and `on_paths` when it only shares a file with a bug, which is never
+  evidence the review saw it), `trailer` (only the counts) or `unknown`, which is never a clean
+  review; each escape's `named` counts its findings that name it. Then `unattributed`, the bugs
+  no one tied to a change; `rate`, the escapes per closed change in this window by report date
+  (split by the introducing change's way in `window.by_way`, with `older`, those from changes
+  closed before the window, and `unplaced`, those from no closed change) and the one before, and
+  its `trend` (`up`, `down`, `flat`, or `unknown` when either window is too small to say);
+  `rate.by_close`, the same bugs by the window their introducing change closed in, this one's and
+  the one before; and `rate.by_version`, by plugin version at close over `horizon_days` past each
+  change's close, `shown` only once a version's newest change is that old, else `not_yet` with
+  the day it will be; and
   `important`, the window's Important findings with their class, beside `important_unknown`,
   the changes with no `findings.md` to read, or one that no longer parses: its review's
   `problems` say which sections.
@@ -302,10 +311,13 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    Then `bugs`: what got through. Weigh each escape against the introducing change's tier: a
    Tier 1 that let a high-severity bug through says the tier rule let something risky skip its
    spec. Then say which layer should have caught it, from its `review`:
-   - **no finding `on_paths`**: the passes missed it, a class the review doesn't look for;
-   - **a finding `on_paths` answered `wrong`, `minor`, `intentional` or `recorded`**: the review
-     saw it and let it through, a finding about how that answer was reached;
-   - **`unknown`**: say so; it is never evidence the review was clean.
+   - **no finding that `names` it**: the passes missed it, a class the review doesn't look for;
+   - **a finding that `names` it answered `wrong`, `minor`, `intentional` or `recorded`**: the
+     review saw it and let it through, a finding about how that answer was reached;
+   - **`unknown`**, or `names` null: say so; it is never evidence the review was clean.
+
+   A finding `on_paths` alone only shares a file with the bug: never read it as the review
+   having seen the bug.
 
    A missed class, or a class two or more changes' `important` findings share, is a finding whose
    disposition is a seed holding the exact `- **lead**` bullet for the review doc's "The ways this

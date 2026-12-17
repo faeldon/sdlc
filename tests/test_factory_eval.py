@@ -158,6 +158,45 @@ def test_on_paths_is_sdlc_s_own(evidence: str, paths: list[str] | None) -> None:
     assert factory.on_paths(evidence, paths) is sdlc.retro._on_paths(evidence, paths)
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        ("show", "abc:docs/a.md"),
+        ("show", ":docs/a.md"),
+        ("show", ":1:docs/a.md"),
+        ("rev-parse", "HEAD"),
+        ("rev-parse", ":docs/a.md"),
+        ("cat-file", "-p", ":a"),
+        ("log", "--first-parent", "main"),
+        ("ls-tree", "-r", "--name-only", "abc"),
+        ("merge-base", "a", "b"),
+        ("rev-list", "a..b"),
+        ("cat-file", "-t", "abc"),
+        ("status", "--porcelain"),
+        ("ls-files",),
+        ("check-ignore", "x"),
+        ("diff", "a", "b"),
+        ("diff", "--numstat", "a", "b", "--", "x"),
+        ("diff", "a..b"),
+        ("diff", "a"),
+        ("diff", "--cached", "a", "b"),
+        ("diff",),
+        ("branch", "--show-current"),
+        ("branch", "-D", "x"),
+        ("worktree", "list", "--porcelain"),
+        ("worktree", "add", "x"),
+        ("tag", "--contains", "abc"),
+        ("commit", "-m", "x"),
+        ("for-each-ref",),
+        ("config", "--get", "x"),
+    ],
+)
+def test_core_s_git_class_is_the_factory_s(args: tuple[str, ...]) -> None:
+    """429 R11: `sdlc.py`'s memo keeps and forgets by a copy of the factory's classifier."""
+    assert sdlc._git_class(args) == factory._git_class(args)
+
+
 # ---------------------------------------------------------------- reports and scores
 
 

@@ -1502,14 +1502,25 @@ reason, the issues triage closed without a change by verdict (`triaged`), the da
 to fix, the open ones by age, and the escapes: each introducing change with its tier, its `way`
 of building (`unknown` when history doesn't hold it), its bugs
 and their paths (`escaped`), and the review it got (`review`): `state` is `file` when its
-`findings.md` is in history, each finding marked `on_paths` when its `Evidence:` sits on a bug's
-paths (null when they weren't recorded), `trailer` when only the `Sdlc-Findings` counts are, and
-`unknown`, never a clean review, when neither is. Then how many no one tied to a change
-(`unattributed`); `rate`, the escapes per closed change in this window (with `window.by_way`,
-the same rate for each way: the bugs whose introducing change was built that way, over that way's
-changes closed in the window, null with none) and the one between the
-two retrospectives before it, by the bugs' reported dates, with a `trend` of `up`, `down`, `flat`,
-or `unknown` when either window has fewer than five closed changes; and `important`, the window's
+`findings.md` is in history, each finding marked `names` when the bug's text cites it (its id
+beside the introducing change's number or slug, or its `Class:` whole) or it holds the bug's id,
+null when the bug's text couldn't be read (a fixed bug's is read as its fixing change's own
+commit held the register), and `on_paths` when its `Evidence:` shares a file with a bug's paths
+(null when they weren't recorded), which says only that it shares a file, never that the review
+saw the bug; each escape's `named` counts the findings that name it. `state` is `trailer` when
+only the `Sdlc-Findings` counts are, and `unknown`, never a clean review, when neither is. Then
+how many no one tied to a change (`unattributed`); `rate`, the escapes per closed change in this
+window (with `window.by_way`, the same rate for each way: the bugs whose introducing change was
+built that way, over that way's changes closed in the window, null with none) and the one
+between the two retrospectives before it, by the bugs' reported dates, with a `trend` of `up`,
+`down`, `flat`, or `unknown` when either window has fewer than five closed changes, and
+`window.older` and `window.unplaced`, how many of this window's came from changes closed before
+it or from no closed change; `rate.by_close`, the same bugs counted by the window their
+introducing change closed in, whenever reported, for this window and the one before; and
+`rate.by_version`, by the plugin version each change closed with, the bugs reported within
+`horizon_days` (28) of their change's close, a version `shown` only once its newest change closed
+that long ago, else `not_yet` with the day it will be, never a rate. The report labels the table's
+rate as by report date and gives the other two beneath it. And `important`, the window's
 Important findings with their class, beside `important_unknown`, the changes with no
 `findings.md`, or one that no longer parses, whose review's `problems` say which sections, each
 with its `by`. `review_sources` compares the two ways of building from the one record: for each
