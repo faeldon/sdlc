@@ -94,14 +94,17 @@ def git_identity(tmp_path_factory):
     a setting sets it itself. Set once a session on a `MonkeyPatch` of its own, so a test's own
     `monkeypatch.undo()` never takes any of it away; a test's own patch still lasts that test.
     Nor does git's default global ignore or attributes file, which it reads whatever config it
-    is given (413): the config names empty ones."""
+    is given (413): the config names empty ones. Nor does a scratch repo run git's automatic gc or
+    maintenance (420), which detaches after a commit and repacks while the test's next git call
+    reads `HEAD`."""
     folder = tmp_path_factory.mktemp("git")
     for name in ("ignore", "attributes"):
         (folder / name).write_text("", encoding="utf-8", newline="\n")
     path = folder / "gitconfig"
     path.write_text(
         f"[core]\n\texcludesFile = {(folder / 'ignore').as_posix()}\n"
-        f"\tattributesFile = {(folder / 'attributes').as_posix()}\n",
+        f"\tattributesFile = {(folder / 'attributes').as_posix()}\n"
+        "[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -112,6 +115,29 @@ def git_identity(tmp_path_factory):
             patched.setenv(f"GIT_{role}_NAME", "t")
             patched.setenv(f"GIT_{role}_EMAIL", "t@t")
         yield
+
+
+def _said(output) -> str:
+    """A process's captured output as text: bytes decoded, None as empty."""
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output or ""
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A test failing on a `CalledProcessError` shows what the command said (420): its captured
+    stderr, else its stdout, as a section of the report, which pytest otherwise leaves at the
+    command and its exit. It only adds a section; the outcome is pytest's."""
+    report = yield
+    error = call.excinfo.value if call.excinfo else None
+    if isinstance(error, subprocess.CalledProcessError):
+        said = _said(error.stderr).strip() or _said(error.stdout).strip()
+        cmd = error.cmd
+        shown = " ".join(map(str, cmd)) if isinstance(cmd, (list, tuple)) else str(cmd)
+        if said:
+            report.sections.append((f"output of `{shown}`", said))
+    return report
 
 
 @pytest.fixture(autouse=True)
