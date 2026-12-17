@@ -166,13 +166,6 @@ See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: retro
 
-## [2026-12-10-4] [idea] A nit that predicts a stopped run is never answered minor
-
-Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Approver or arbiter rule: a nit that says the run would stop on it (a mend that can't fix the reply) is not `minor`. Carry it as a seed at least. 2026-12-04-40 was named twice that way.
-See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
-Raised 2026-12-10.
-Theme: factory
-
 ## [2026-12-10-5] [idea] Code and test reviewers ask for real-reply tests of agent-text readers
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Reviewer prompt (code, test): a change that adds or narrows a reader of agent-written text (evidence, a decision's lines, a draft's split) needs tests built from real replies, several shapes each, and every refusal it adds says how to fix the reply in one mend.
@@ -186,13 +179,6 @@ Left undone by 328-escapes-read-against-reviews, carried forward when it landed:
 See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: autonomy
-
-## [2026-12-10-12] [idea] Count PowerShell's file-writing cmdlets in shell_edits
-
-Left undone by 330-agents-shell-on-windows, carried forward when it landed: `metrics._shell()` misses PowerShell's own cmdlets that write a file (`Set-Content`, `Out-File`, `New-Item`, `Add-Content`): `shell_edits=` stays a lower bound on a Windows host. Worth teaching it once a retrospective shows `PowerShell:` calls on hosts (spec, Alternatives).
-See .sdlc/work/330-agents-shell-on-windows/notes.md in its commit.
-Raised 2026-12-10.
-Theme: factory
 
 ## [2026-12-10-13] [idea] Replace the assumed PowerShell stream fixture with a real Windows capture, and read a harness refusal by its marker
 
@@ -278,17 +264,6 @@ Paths: plugins/factory/MACHINE.md
 Cost: S
 Value: med
 Raised by: 417-machine-sharing-explained (context)
-
-## [2026-12-17-9] [nit] read `sdlc.py nits` once in `open-seed`
-
-Left undone by 412-three-guards-the-factory-lacks, filed as a nit when it landed: `open-seed` reads `sdlc.py nits` twice when the group holds a nit and the drafts also take one in beyond the group: once in `_group_closed()` and once in `beyond_refusals()`. One reading could serve both.
-See .sdlc/work/412-three-guards-the-factory-lacks/notes.md in its commit.
-
-Theme: factory
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: low
-Raised by: 412-three-guards-the-factory-lacks
 
 ## [2026-12-17-10] [idea] Redact autopilot's own replies and the seed path's spec draft with the host's evidence patterns
 
