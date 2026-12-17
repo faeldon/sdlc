@@ -2262,6 +2262,13 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
     out: dict = {"change": None, "folder": None, "for": purpose, "tier": None, "stage": None}
     out.update(head=_git(root, "rev-parse", "--short", "HEAD"), **cfg, max_runs=max_runs(cfg))
     out.update(behind_base(root), warnings=warnings, refusals=[], question=None, preview=None)
+    # A `claude` newer than the one whose rule matching was rechecked, as the last per-command
+    # session found it (425): said once, never a refusal.
+    where = _slot_dir(root)
+    with suppress(OSError, UnicodeDecodeError):
+        seen = (where / CLAUDE_SEEN).read_text(encoding="utf-8") if where is not None else ""
+        if rules := seen_note(seen):
+            out["warnings"].append(rules)
     folder, refusal = find_change(root, ident)
     if refusal:
         out["refusals"].append(refusal)
@@ -8042,7 +8049,9 @@ def _claude(
         return 127, [], f"claude couldn't be run: {e}", None, None
     finally:
         if log is not None and prefix is not None:
-            AGENT_HOLD["note"] = command_audit(plan, log, done)
+            # A newer `claude`'s rule matching (425), then the audit's finding: one line.
+            notes = (rules_note(plan["version"]), command_audit(plan, log, done))
+            AGENT_HOLD["note"] = "; ".join(n for n in notes if n) or None
             with suppress(OSError):
                 prefix.unlink(missing_ok=True)
             with suppress(OSError):
@@ -8083,6 +8092,43 @@ COMMAND_SLOTS_FROM = (2, 1, 346)
 # finding, and any Bash rule falls back.
 RULES_MATCH = "command"
 RULES_MATCH_FROM = (2, 1, 346)
+# The newest Claude Code release a person confirmed Bash rule matching on, by rerunning the
+# capture (425): a later `claude` is trusted on the same reading, and `rules_note()` says so.
+# Raised only with a new capture of that release, pinned by `tests/test_machine.py`. `sdlc`'s
+# `factory_records.py` keeps copies of it, `CLAUDE_SEEN`, `rules_note()` and `seen_note()`,
+# pinned by `tests/test_modules.py`, for `status`.
+RULES_MATCH_CONFIRMED = (2, 1, 346)
+# The `claude` version the newest per-command session ran under, in the git common dir: written by
+# `command_slots()` from the version it already read, read by `start` and `status`.
+CLAUDE_SEEN = "sdlc-factory-claude-seen.json"
+
+
+def rules_note(version: object) -> str | None:
+    """The one line saying a `claude` version, as dotted text, is newer than
+    `RULES_MATCH_CONFIRMED`, with the person's recheck; None for one no newer, or that won't read.
+    `factory.py` and `factory_records.py` hold the same source. Pure."""
+    if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+)+", version):
+        return None
+    if tuple(int(n) for n in version.split(".")) <= RULES_MATCH_CONFIRMED:
+        return None
+    confirmed = ".".join(map(str, RULES_MATCH_CONFIRMED))
+    return (
+        f"claude {version} is newer than {confirmed}, the newest whose Bash rule matching was "
+        "rechecked: per-command holds still read Bash rules as matching the agent's own command; "
+        "a person rechecks it by the recipe in the factory README's Per-command slots"
+    )
+
+
+def seen_note(text: str) -> str | None:
+    """`rules_note()` for `CLAUDE_SEEN`'s JSON text, or None for one that won't read. `factory.py`
+    and `factory_records.py` hold the same source. Pure."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return rules_note(data.get("version")) if isinstance(data, dict) else None
+
+
 # Written only by the audit (`command_audit()`, R11) when a session's command ran unheld: the
 # `claude` version it ran under, so a newer one tries again; a person may delete it.
 COMMAND_SLOTS_OFF = "sdlc-factory-command-slots-off.json"
@@ -8328,6 +8374,9 @@ def command_slots(root: Path, change: str, level: str, record: Path | None) -> d
         off = json.loads((where / COMMAND_SLOTS_OFF).read_text(encoding="utf-8"))
         if off.get("version") == _version_text(version):
             return None
+    with suppress(OSError):
+        seen = {"version": _version_text(version), "at": _utc_now()}
+        _record_write(where / CLAUDE_SEEN, json.dumps(seen) + "\n")
     return {"root": root, "change": change, "level": level, "record": record, "where": where,
             "version": _version_text(version)}  # fmt: skip
 

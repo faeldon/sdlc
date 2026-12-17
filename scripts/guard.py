@@ -33,9 +33,11 @@ A step is matched where the call would run it (`run_steps()`): a Bash command is
 POSIX shell reads it, and an `sdlc.py <step>` pair counts only inside one simple command, there or
 in what the command runs: a chain, a subshell, `$(…)`, backticks, a heredoc or string fed to a
 shell (`bash <<EOF`, `sh -c "…"`, a literal `eval "…"`). Text the call only writes is not a run: a
-quoted heredoc, a quoted argument (`-m "…"`, `grep '…'`), a comment. A line the scanner can't
-parse refuses the plain run form in a command position (`RUN_RE`). A PowerShell call is matched on
-its text (`subcommands()`), a mention included.
+quoted heredoc, a quoted argument (`-m "…"`, `grep '…'`), a comment. A quoted heredoc fed to a
+shell whose body won't parse whole (an apostrophe in prose) is read line by line, as the shell
+reads its script, an unterminated tail matched on its text (`_shell_heredoc()`). Any
+other line the scanner can't parse refuses the plain run form in a command position (`RUN_RE`).
+A PowerShell call is matched on its text (`subcommands()`), a mention included.
 
 It guards against a helpful model, not an adversarial one: a command built to dodge the match (an
 alias, an `eval` or `sh -c` of a built string, a shell outside `SHELLS`) or a rewritten transcript
@@ -86,6 +88,9 @@ OPTION_ARGS = {"sudo": "ugCDhpRrTtU", "nice": "n", "env": "uSC", "timeout": "sk"
 RESERVED = ("{", "}", "!", "if", "then", "else", "elif", "do", "while", "until")
 # How many nested texts the scanner follows; past it the innermost text is matched as text.
 DEPTH = 8
+# How many lines of a quoted shell heredoc's body are gathered into one chunk before the rest is
+# matched as text (`_shell_heredoc()`), so a long body with an unmatched quote stays cheap.
+CHUNK_LINES = 200
 STEP_NAME_RE = re.compile(r"[a-z][a-z-]*")
 SCRIPT_RE = re.compile(r"sdlc\.py\Z")
 # The cheap first filter for a Bash call: `STEP_RE`, with a backslash-newline or a quote before
@@ -113,11 +118,11 @@ class _ShellReadsPipe(Exception):
 
 class _Command:
     """One simple command: its words, and the heredoc and here-string bodies fed to it, each with
-    whether bash expands it (an unquoted heredoc's)."""
+    whether bash expands it (an unquoted heredoc's) and whether it is a heredoc."""
 
     def __init__(self) -> None:
         self.words: list[str] = []
-        self.bodies: list[tuple[str, bool]] = []
+        self.bodies: list[tuple[str, bool, bool]] = []
         self.piped = False  # a `|` or `|&` feeds its stdin
 
 
@@ -160,7 +165,7 @@ def _scan(text: str, i: int, depth: int, found: list[str], stop: bool = False) -
         if redirect in ("here", "here-"):
             pending.append((value, redirect == "here-", quoted, cur))
         elif redirect == "string":
-            cur.bodies.append((value, False))
+            cur.bodies.append((value, False, False))
         elif redirect != "drop":
             cur.words.append(value)
         word, quoted, redirect = None, False, ""
@@ -296,7 +301,7 @@ def _bodies(text: str, i: int, pending: list) -> int:
             if (line.lstrip("\t") if tabs else line) == delimiter:
                 break
             lines.append(line)
-        command.bodies.append(("\n".join(lines), not quoted))
+        command.bodies.append(("\n".join(lines), not quoted, True))
     pending.clear()
     return min(i, n)
 
@@ -399,6 +404,50 @@ def _dash_c(words: list[str]) -> str | None:
     return None
 
 
+def _shell_heredoc(body: str, depth: int, found: list[str]) -> None:
+    """A quoted heredoc's body fed to a shell (425): scanned whole, as any text a shell runs. One
+    that won't parse whole (an apostrophe in prose) is read as the shell reads its script: lines
+    gathered until what is gathered parses (a quote, a `$(` or a backslash-newline spanning
+    lines, a comment ending in a backslash ending at its line, all `_scan()`'s reading), each
+    such chunk scanned as commands, and an unterminated tail, or one past `CHUNK_LINES`, matched
+    on its text (`NAMED_RE`, a backslash-newline included). So a run in it is found whatever
+    wraps it (`sudo`, `env`, a path), and the rest of the call is still scanned. `RUN_RE`'s
+    matches in the body are added too, so the fallback never loses a run the whole call's
+    `RUN_RE` reading found."""
+    got: list[str] = []
+    try:
+        _scan(body, 0, depth + 1, got)
+    except _Unparsed:
+        got = []
+        lines = body.split("\n")
+        chunk: list[str] = []
+        for k, line in enumerate(lines):
+            chunk.append(line)
+            if len(chunk) > CHUNK_LINES:
+                got.extend(NAMED_RE.findall("\n".join([*chunk, *lines[k + 1 :]])))
+                chunk = []
+                break
+            if _continued(line) and k + 1 < len(lines):
+                continue
+            steps: list[str] = []
+            try:
+                _scan("\n".join(chunk), 0, depth + 1, steps)
+            except _Unparsed:
+                continue
+            got.extend(steps)
+            chunk = []
+        if chunk:
+            got.extend(NAMED_RE.findall("\n".join(chunk)))
+        got.extend(RUN_RE.findall(body))
+    found.extend(got)
+
+
+def _continued(line: str) -> bool:
+    """Whether `line` ends in a backslash that escapes its newline: an odd run of them. One that
+    ends a comment doesn't, which `_scan()` reads once the next line is gathered."""
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+
+
 def _judge(command: _Command, depth: int, found: list[str]) -> None:
     """Add the steps one simple command runs: its own `sdlc.py <step>` pair, and what it hands a
     shell, `eval` or PowerShell to run."""
@@ -416,14 +465,17 @@ def _judge(command: _Command, depth: int, found: list[str]) -> None:
             raise _ShellReadsPipe
         if string is not None:
             _scan(string, 0, depth + 1, found)
-        for body, _ in command.bodies:
-            _scan(body, 0, depth + 1, found)
+        for body, expands, heredoc in command.bodies:
+            if heredoc and not expands:
+                _shell_heredoc(body, depth, found)
+            else:
+                _scan(body, 0, depth + 1, found)
     elif name == "eval":
         _scan(" ".join(rest), 0, depth + 1, found)
     elif name in POWERSHELLS:
-        found.extend(subcommands(" ".join([*rest, *(b for b, _ in command.bodies)])))
+        found.extend(subcommands(" ".join([*rest, *(b for b, *_ in command.bodies)])))
     else:
-        for body, expands in command.bodies:
+        for body, expands, _ in command.bodies:
             if expands:
                 _expansions(body, depth, found)
 

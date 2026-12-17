@@ -431,6 +431,75 @@ def test_a_run_is_denied_wherever_it_runs(tmp_path: Path, capsys, command: str) 
     assert _decide(capsys, _call(tmp_path / "in", command, [cmd(0, "sdlc:intent")])) is None
 
 
+# A quoted heredoc fed to a shell whose body won't parse whole, for an apostrophe in prose (425).
+PROSE = "echo we don't wait"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(f"bash <<'EOF'\n{PROSE}\nsudo {RUN}\nEOF", id="sudo"),
+        pytest.param(f"bash <<'EOF'\nsudo {RUN}\n{PROSE}\nEOF", id="sudo-before-the-prose"),
+        pytest.param(f"sh <<'EOF'\n{PROSE}\nenv A=1 {RUN}\nEOF", id="env"),
+        pytest.param(f'zsh <<"EOF"\n{PROSE}\nsudo -u root {RUN}\nEOF', id="double-quoted"),
+        pytest.param(f"bash <<-'EOF'\n\t{PROSE}\n\tsudo {RUN}\n\tEOF", id="tab-stripped"),
+        pytest.param(f"bash <<'EOF'\n{PROSE}\nsudo python3 /opt/x/sdlc.py new x\nEOF", id="a-path"),
+        pytest.param(
+            f"bash <<'EOF'\n{PROSE}\nsudo uv run --script {SCRIPT} \\\n  new x\nEOF",
+            id="backslash-newline",
+        ),  # fmt: skip
+        pytest.param(f"bash <<'EOF'\nsudo {RUN} --why it's\nEOF", id="on-the-unparsed-line"),
+        # A backslash ending a comment continues nothing: the next line is a command (round 1).
+        pytest.param(f"bash <<'EOF'\n{PROSE}\n# clean up \\\n{RUN}\nEOF", id="comment-backslash"),
+        pytest.param(
+            f"bash <<'EOF'\n{PROSE}\ncd /tmp  # then \\\n{RUN}\nEOF",
+            id="trailing-comment-backslash",
+        ),  # fmt: skip
+        # A quoted string spanning lines, with a run between two of them, as bash reads it.
+        pytest.param(
+            f"bash <<'EOF'\necho 'a\nb'; {RUN}; echo 'c\nd'\n{PROSE}\nEOF",
+            id="quotes-spanning-lines",
+        ),  # fmt: skip
+    ],
+)
+def test_a_quoted_shell_heredoc_is_read_line_by_line(tmp_path: Path, capsys, command) -> None:
+    """425: a quoted heredoc fed to a shell whose body won't parse whole is read as bash reads it,
+    lines gathered until they parse, so a run in it is refused whatever wraps it, an unterminated
+    tail matched on its text, a comment's backslash continuing nothing, a quote spanning lines
+    read as one string."""
+    assert set(guard.run_steps(command)) == {"new"}, command
+    got = _decide(capsys, _call(tmp_path, command, [cmd(0, "sdlc:status")]))
+    assert got and got["permissionDecision"] == "deny", command
+
+
+def test_an_apostrophe_in_a_shell_heredoc_no_longer_reads_the_call_coarsely() -> None:
+    """425: prose with an apostrophe in a quoted shell heredoc is no run, and the rest of the call
+    is still scanned as commands, not by `RUN_RE`: a run outside the heredoc is found behind
+    `sudo`, and a mention outside it is no run."""
+    heredoc = f"bash <<'EOF'\n{PROSE}\nEOF"
+    assert guard.run_steps(heredoc) == []
+    assert guard.run_steps(f"{heredoc}\nsudo {RUN}") == ["new"]
+    assert guard.run_steps(f'{heredoc}\ngit commit -m "a; sdlc.py new x"') == []
+
+
+@pytest.mark.parametrize(
+    ("command", "steps"),
+    [
+        # An unquoted heredoc to a shell is scanned whole, as before: unparsed, `RUN_RE` reads it.
+        pytest.param(f"bash <<EOF\n{PROSE}\nsudo {RUN}\nEOF", [], id="unquoted"),
+        pytest.param(f"bash <<EOF\n{PROSE}\n{RUN}\nEOF", ["new"], id="unquoted-plain"),
+        # A heredoc fed to no shell is text.
+        pytest.param(f"cat <<'EOF'\n{PROSE}\nsudo {RUN}\nEOF", [], id="not-a-shell"),
+        # A body that parses whole is read whole: a quote spanning lines is a string.
+        pytest.param(f"bash <<'EOF'\necho 'a\nsudo {RUN}\nb'\nEOF", [], id="parses-whole"),
+    ],
+)
+def test_other_heredocs_are_read_as_before(command: str, steps: list[str]) -> None:
+    """425: only a quoted heredoc fed to a shell, whose body won't parse whole, is read line by
+    line."""
+    assert guard.run_steps(command) == steps
+
+
 def test_every_skill_command_is_still_found() -> None:
     """R3: every step the text match finds in a skill's own commands, the scanner finds too."""
     sdlc = _load("sdlc_guard_sdlc_r3", SDLC_PY)
@@ -467,6 +536,7 @@ def test_an_unparsed_line_refuses_only_the_run_form(tmp_path: Path, capsys) -> N
         pytest.param("cat <<EOF\nsdlc.py new x", id="unterminated-heredoc"),
         pytest.param("echo " + "$(" * 50 + RUN + ")" * 50, id="deep-nesting"),
         pytest.param("cat <<'EOF'\n" + "sdlc.py new x it's\n" * 12000 + "EOF", id="large"),
+        pytest.param("bash <<'EOF'\n" + "sdlc.py new x it's\n" * 12000 + "EOF", id="large-shell"),
         pytest.param("( ) ) ; ;; & | <( `", id="stray"),
         pytest.param("sh -c", id="c-with-no-string"),
     ],

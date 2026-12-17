@@ -566,7 +566,11 @@ where `sdlc` is enabled:
   subshell, `$(…)` or backticks, or in a heredoc or string fed to a shell (`bash <<EOF`,
   `sh -c "…"`, `eval "…"`). Text the call only writes is not a run: a quoted heredoc (an issue
   body written with `cat > body.md <<'EOF'`), a quoted argument (`git commit -m "…"`), a
-  comment. A line the guard can't parse is refused only where it runs a step in the plain form.
+  comment. A quoted heredoc fed to a shell whose body won't parse whole (an apostrophe in prose)
+  is read as the shell reads its script, lines gathered until they parse; from a quote that never
+  closes to the end of the body (or past 200 gathered lines) it is matched on its text, a mention
+  included. Any other line the guard can't parse is refused only where it runs a step in the
+  plain form.
   A PowerShell call is matched on its text, so a mention there is refused too.
 - **Inside its skill**, it prints nothing: when the newest slash command you typed (or sent as
   text, ` /sdlc:intent`) is a skill that grants every guarded step in the call, the skill's own

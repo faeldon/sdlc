@@ -2134,6 +2134,38 @@ def read_reading(text: str) -> dict | None:
     return {"pressure": pressure if isinstance(pressure, bool) else None, "at": data["at"]}
 
 
+# The newest Claude Code release whose Bash rule matching was rechecked, and the record of the
+# `claude` the newest per-command session ran under, in the git common dir (425), for `status`.
+RULES_MATCH_CONFIRMED = (2, 1, 346)
+CLAUDE_SEEN = "sdlc-factory-claude-seen.json"
+
+
+def rules_note(version: object) -> str | None:
+    """The one line saying a `claude` version, as dotted text, is newer than
+    `RULES_MATCH_CONFIRMED`, with the person's recheck; None for one no newer, or that won't read.
+    `factory.py` and `factory_records.py` hold the same source. Pure."""
+    if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+)+", version):
+        return None
+    if tuple(int(n) for n in version.split(".")) <= RULES_MATCH_CONFIRMED:
+        return None
+    confirmed = ".".join(map(str, RULES_MATCH_CONFIRMED))
+    return (
+        f"claude {version} is newer than {confirmed}, the newest whose Bash rule matching was "
+        "rechecked: per-command holds still read Bash rules as matching the agent's own command; "
+        "a person rechecks it by the recipe in the factory README's Per-command slots"
+    )
+
+
+def seen_note(text: str) -> str | None:
+    """`rules_note()` for `CLAUDE_SEEN`'s JSON text, or None for one that won't read. `factory.py`
+    and `factory_records.py` hold the same source. Pure."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return rules_note(data.get("version")) if isinstance(data, dict) else None
+
+
 def _seconds_of(value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
         return 0.0

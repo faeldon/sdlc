@@ -2170,6 +2170,81 @@ def test_a_claude_newer_than_the_finding_keeps_it(tmp_path, monkeypatch, slots_o
     assert _rules_plan(tmp_path, monkeypatch, "command", mode, RULE_KINDS["allow"]) is not None
 
 
+CONFIRMED = factory.RULES_MATCH_CONFIRMED
+NEWER = (*CONFIRMED[:-1], CONFIRMED[-1] + 1)
+
+
+@pytest.mark.portable
+def test_the_confirmed_version_is_the_captures() -> None:
+    """425: the newest `claude` whose Bash rule matching was confirmed is the one the recorded
+    capture ran on, so raising it means recording a new capture."""
+    captured = json.loads(PERMISSIONS.read_text(encoding="utf-8"))
+    assert tuple(int(n) for n in captured["claude"].split(".")) == CONFIRMED
+    assert CONFIRMED >= factory.RULES_MATCH_FROM
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("version", "said"),
+    [
+        pytest.param((*CONFIRMED[:-1], CONFIRMED[-1] - 1), False, id="older"),
+        pytest.param(CONFIRMED, False, id="equal"),
+        pytest.param(NEWER, True, id="newer"),
+        pytest.param((CONFIRMED[0] + 1, 0), True, id="newer-major"),
+    ],
+)
+def test_a_claude_newer_than_the_confirmed_one_is_said(version, said) -> None:
+    """425: `rules_note()` says, in one line, that a `claude` newer than `RULES_MATCH_CONFIRMED`
+    has rule matching nobody rechecked, naming both versions and the recheck; nothing for one no
+    newer, or a version that won't read."""
+    note = factory.rules_note(factory._version_text(version))
+    assert (note is not None) is said
+    if said:
+        assert "\n" not in note and factory._version_text(version) in note
+        assert factory._version_text(CONFIRMED) in note and "Per-command slots" in note
+    for odd in (None, "", "x.y", "2", 7):
+        assert factory.rules_note(odd) is None
+
+
+def test_per_command_holds_record_the_claude_they_ran_under(
+    tmp_path, monkeypatch, slots_on
+) -> None:
+    """425: a plan for per-command holds records the `claude` version it read in `CLAUDE_SEEN`,
+    which `seen_note()` reads back; a fallback records nothing. No other `claude` call is made."""
+    root = _pool(tmp_path, monkeypatch, mode="auto")
+    seen = _common(root) / factory.CLAUDE_SEEN
+    monkeypatch.setattr(factory, "_claude_version", lambda: (*NEW[:-1], NEW[-1] - 1))
+    assert factory.command_slots(root, NAME, "normal", None) is None
+    assert not seen.exists()
+    monkeypatch.setattr(factory, "_claude_version", lambda: NEWER)
+    assert factory.command_slots(root, NAME, "normal", None) is not None
+    text = seen.read_text(encoding="utf-8")
+    assert json.loads(text)["version"] == factory._version_text(NEWER)
+    assert factory.seen_note(text) == factory.rules_note(factory._version_text(NEWER))
+    monkeypatch.setattr(factory, "_claude_version", lambda: CONFIRMED)
+    factory.command_slots(root, NAME, "normal", None)
+    assert factory.seen_note(seen.read_text(encoding="utf-8")) is None
+    for odd in ("", "{not json", "[]", '{"version": 7}'):
+        assert factory.seen_note(odd) is None
+
+
+def test_start_says_a_newer_claude_once(tmp_path, monkeypatch) -> None:
+    """425: `start` names a newer `claude` the last per-command session ran under, once, in its
+    `warnings`; nothing for the confirmed one or none recorded."""
+    root = _pool(tmp_path, monkeypatch)
+    assert not any(
+        "Per-command slots" in w for w in factory._start_out(root, "008", "build")[0]["warnings"]
+    )
+    seen = _common(root) / factory.CLAUDE_SEEN
+    seen.write_text(json.dumps({"version": factory._version_text(NEWER)}), encoding="utf-8")
+    warnings = factory._start_out(root, "008", "build")[0]["warnings"]
+    assert warnings.count(factory.rules_note(factory._version_text(NEWER))) == 1, warnings
+    seen.write_text(json.dumps({"version": factory._version_text(CONFIRMED)}), encoding="utf-8")
+    assert not any(
+        "Per-command slots" in w for w in factory._start_out(root, "008", "build")[0]["warnings"]
+    )
+
+
 WRAPPER_FALLS_BACK = {"allow": {"auto"}, "bare allow": set(), "deny": {"auto", "bypassPermissions"},
                       "ask": {"auto", "bypassPermissions"},
                       "unknown": {"auto", "bypassPermissions"}}  # fmt: skip
@@ -2747,6 +2822,23 @@ def test_a_session_whose_commands_were_all_held_leaves_no_marker(
     out = _audited(root, capsys, monkeypatch, 0)
     assert "note" not in out
     assert not (_common(root) / factory.COMMAND_SLOTS_OFF).exists()
+
+
+@pytest.mark.parametrize("short", [0, 1])
+def test_agent_says_a_newer_claude_in_its_note(
+    tmp_path, capsys, monkeypatch, slots_on, short
+) -> None:
+    """425: a per-command session under a `claude` newer than `RULES_MATCH_CONFIRMED` says so in
+    `agent`'s `note`, one line, beside the audit's; the reply is filed, nothing refused."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "_claude_version", lambda: NEWER)
+    said = factory.rules_note(factory._version_text(NEWER))
+    out = _audited(root, capsys, monkeypatch, short)
+    assert out["to"] and "\n" not in out["note"], out
+    if short:
+        assert out["note"].startswith(said + "; ") and "per-command holds are off" in out["note"]
+    else:
+        assert out["note"] == said, out
 
 
 def test_a_failed_session_still_removes_its_log_and_wrapper(

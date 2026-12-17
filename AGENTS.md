@@ -331,7 +331,9 @@ there while it holds its slots (`_take_hold()`, `_hand_slot()`, 309, 374), the t
 writes for the factory to read, its copies pinned, and reads the queue's tickets and the person's
 urgent marks, for the hand gate, `status` and the board (`gate_queue()`), and the holds of the
 steps holding slots and the last memory reading (`HOLD_NAME`, `MACHINE_READING`), for the board's
-strip and `status`'s `Machine` line (`machine_use()`, 359, 366), never removing one but the hand
+strip and `status`'s `Machine` line (`machine_use()`, 359, 366), and the `claude` version the
+newest per-command session ran under (`CLAUDE_SEEN`), for `status`'s newer-`claude` note (425),
+never removing one but the hand
 gate's own, and, at ship's yes alone, ticks a run's open
 defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
 the train's run lock, for the board and `status` (`train_run_held()`), the train log in the git

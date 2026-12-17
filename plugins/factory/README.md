@@ -393,7 +393,25 @@ spec.
   `allow` rules leave holds per command, and nothing is newly allowed or refused in what that
   capture shows. A newer `claude` holds per command on the same reading, and the session audit
   (`sdlc-factory-command-slots-off.json`, below) is the guard should a later version bind
-  otherwise. A host's `deny`
+  otherwise. Nothing checks the reading on a newer `claude` by itself, so the factory says so:
+  each per-command session records the `claude` it ran under in
+  `sdlc-factory-claude-seen.json` in the git common dir, from the version it already read, and
+  while that is newer than the newest one rechecked (`RULES_MATCH_CONFIRMED`, 2.1.346), `agent`'s
+  `note`, `start`'s `warnings` and `status`, under `■ Machine`, each say so in one line. The holds
+  behave as before and nothing is refused. Rechecking is a person's step: in an empty scratch
+  folder, run a nested `claude -p --output-format stream-json --verbose --setting-sources ''
+  --strict-mcp-config --permission-prompts none --permission-mode <mode>` session, once under
+  `default` and once under `bypassPermissions`, its `--settings` holding allow
+  `Bash(touch sdlc-allowed:*)`, deny `Bash(touch sdlc-denied:*)` and ask
+  `Bash(touch sdlc-asked:*)`, and `CLAUDE_CODE_SHELL_PREFIX` naming a script that appends its
+  argument to a log and then runs it; ask it to run `touch sdlc-allowed`, `touch sdlc-denied`,
+  `touch sdlc-asked` and `touch sdlc-plain`, one Bash call each. Record, for each mode and
+  command, whether its script reached the log (`ran`) and whether the result event's
+  `permission_denials` listed it (`refused`), in `tests/fixtures/shell-prefix/permissions.json`
+  with the `claude` version and the date. Where the plugin's tests still read it as matching the
+  agent's own command, raise `RULES_MATCH_CONFIRMED` to that version in `factory.py` and
+  `factory_records.py`; where they don't, the reading has changed and per-command holds need a
+  change of their own. A host's `deny`
   and `ask` Bash rules still hold the session whole, whatever the finding, so a later `claude`
   that matched the wrapper could never unbind one. A Bash call with a heredoc or a `<` of its own
   is held as any other. A command whose slot doesn't come free in 5 minutes never runs: it

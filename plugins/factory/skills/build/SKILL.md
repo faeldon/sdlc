@@ -156,7 +156,8 @@ from there), `reconsider`, whether the decision has a `## Reconsider the approac
 as is a test change with no decision or one that won't read. **A run upgraded to Tier 2 part way**
 (see `upgrade` in Step 3) is named by `start`'s `upgraded`, its `round` (P, the upgraded run's
 first), the `decision` that upgraded it and the person's `answer`; null otherwise. **If there are
-refusals, show them and stop.** `start` also gives `base`, the branch the change lands on, and
+refusals, show them and stop.** Show each of `start`'s `warnings`, one line each. `start` also
+gives `base`, the branch the change lands on, and
 `behind`, how many of its commits the change lacks, and `question`, Step 2's question, and
 `preview`, the run it approves (the gate, each depth's rounds, every role's model, a `restart`'s
 archive or an `upgraded` run's spec), each worded by the script in the form
@@ -615,7 +616,8 @@ in its last reply, and its reply is written over the old one. It refuses, runnin
 `verdicts` no longer names; a refusal or a `problem` is reported, and step 2 reads the run as it
 stands. Never run a reask `start` didn't show. Every `factory.py agent` call below runs with
 `run_in_background`; when it exits, read its JSON (`to`, the file it wrote, or `problem`) and take
-the next step for that change. A `problem` is a stop, reported for that change alone.
+the next step for that change. A `note` in it is said to the person once, in its one line, and
+stops nothing. A `problem` is a stop, reported for that change alone.
 
 1. **Build.**
 

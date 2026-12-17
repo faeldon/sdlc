@@ -3892,14 +3892,16 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     `by_kind`, those slots by kind of step, and `by_admission`, by how each was admitted (`fit`
     or `weight`, 366 R13; a hold with no `admitted` is an older writer's, by weight); and
     `reading`, the last memory reading
-    (`factory_records.read_reading()`), or None. Read-only: each hold's lock is opened read-only
+    (`factory_records.read_reading()`), or None; and `rules`, the note for a `claude` newer than
+    the one whose Bash rule matching was rechecked, as the newest per-command session recorded it
+    (`factory_records.seen_note()`, 425), or None. Read-only: each hold's lock is opened read-only
     and never created, as `gate_queue()` tries a ticket's; no slot lock is opened, and no file is
     removed or written. A dead hold is left for the factory to clear, and not counted."""
     records = factory_records
     if trunk is None:
         trunk = load_config(home)[0]["git"]["base"]
     out = {"slots": _machine_at(home, trunk)["slots"], "used": 0, "by_kind": {},
-           "by_admission": {"fit": 0, "weight": 0}, "reading": None}  # fmt: skip
+           "by_admission": {"fit": 0, "weight": 0}, "reading": None, "rules": None}  # fmt: skip
     where = git_common_dir(home)
     if not where:
         return out
@@ -3920,6 +3922,8 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
         out["reading"] = records.read_reading(
             (where / records.MACHINE_READING).read_text(encoding="utf-8")
         )
+    with suppress(OSError, UnicodeDecodeError):
+        out["rules"] = records.seen_note((where / records.CLAUDE_SEEN).read_text(encoding="utf-8"))
     return out
 
 
@@ -12467,15 +12471,20 @@ def print_status(a: dict) -> None:
                   f"{q['dependents']} open changes wait on it  waited {q['waited']}s  "
                   f"{CAUSE_WORDS.get(q.get('cause'), CAUSE_WORDS['unknown'])}")  # fmt: skip
 
-    # The slots live holds take, by kind, and how they were admitted (366 R13): left out while
-    # nothing holds any, which is most of the time.
-    if (m := a.get("machine")) and m["used"]:
+    # The slots live holds take, by kind, and how they were admitted (366 R13), and a newer
+    # `claude`'s rule matching (425): left out while nothing holds any and the note is unset,
+    # which is most of the time.
+    if (m := a.get("machine")) and (m["used"] or m.get("rules")):
         kinds = ", ".join(f"{k} {n}" for k, n in m["by_kind"].items())
         by = m["by_admission"]
         print(
             f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
             f"slots by measured fit {by['fit']}, by fixed weight {by['weight']}"
+            if m["used"]
+            else "\n■ Machine"
         )
+        if m.get("rules"):
+            print(f"    ⚠  {m['rules']}")
 
     # Left out where releasing isn't set up and nothing has landed: most repos, most of the time.
     rel = a.get("release")

@@ -979,6 +979,34 @@ def test_status_prints_no_machine_line_with_nothing_held(tmp_path, capsys, monke
     assert not [ln for ln in _status(root, capsys, monkeypatch) if "Machine" in ln]
 
 
+def test_status_names_a_newer_claude_beside_the_machine(tmp_path, capsys, monkeypatch) -> None:
+    """425: a `claude` newer than the one whose rule matching was rechecked, as the last
+    per-command session recorded it, is `machine_use()`'s `rules` and a line of `status`'s
+    machine section, with nothing held or with holds; the confirmed one says nothing."""
+    root = _change(tmp_path)
+    seen = _common(root) / factory.CLAUDE_SEEN
+    assert sdlc.machine_use(root)["rules"] is None
+    confirmed = ".".join(map(str, factory.RULES_MATCH_CONFIRMED))
+    seen.write_text(json.dumps({"version": confirmed}), encoding="utf-8")
+    assert sdlc.machine_use(root)["rules"] is None
+    assert not [ln for ln in _status(root, capsys, monkeypatch) if "Machine" in ln]
+    newer = f"{confirmed}1"
+    seen.write_text(json.dumps({"version": newer}), encoding="utf-8")
+    said = factory.rules_note(newer)
+    assert sdlc.machine_use(root)["rules"] == said and said
+    lines = _status(root, capsys, monkeypatch)
+    at = lines.index("■ Machine")
+    assert lines[at + 1] == f"    ⚠  {said}", lines[at : at + 2]
+    fds = _live_holds(root, HELD)
+    try:
+        lines = _status(root, capsys, monkeypatch)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    [at] = [i for i, ln in enumerate(lines) if ln.startswith("■ Machine:")]
+    assert lines[at + 1] == f"    ⚠  {said}", lines[at : at + 2]
+
+
 def test_status_names_a_cpu_wait(tmp_path, capsys, monkeypatch) -> None:
     """366 R13: a ticket waiting on the cores reads `cpu` in both copies, and `status` says
     `cores busy`."""

@@ -1813,6 +1813,10 @@ def test_the_machine_records_names_stay_pinned(tmp_path) -> None:
     # 366 R12: `read_hold()` is the factory's own source, so a hold reads the same in both.
     for name in ("read_hold", "_whole"):
         assert _source_of(RECORDS_PY, name) == _source_of(FACTORY_PY, name), name
+    # 425: the newer `claude`'s note reads the same in `status` as in `start` and `agent`.
+    machine |= {"RULES_MATCH_CONFIRMED", "CLAUDE_SEEN"}
+    for name in ("rules_note", "seen_note"):
+        assert _source_of(RECORDS_PY, name) == _source_of(FACTORY_PY, name), name
     assert machine <= shared, f"no longer pinned: {sorted(machine - shared)}"
     for name in ("SLOT_BUSY", "MEMORY_BUSY"):
         assert getattr(records, name) == getattr(factory, name), name
