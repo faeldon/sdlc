@@ -50,6 +50,16 @@ ESCAPE_HORIZON_DAYS = 28
 NONE_THEME_RECURS = 3
 
 
+# A path this many of the window's closed changes touched, their close dates this many days apart
+# at most, is a repeat patch (430): something patched again and again, which a rethink may remove.
+REPEAT_LEAST = 3
+REPEAT_DAYS = 7
+# From this many closed changes in the window, a path more than this share of them touched is a
+# hotspot, `architecture.hotspots`' to read, never a repeat.
+REPEAT_CROWD_FROM = 6
+REPEAT_CROWD = 1 / 3
+
+
 # The closed changes hotspots and co-change read, back past the retrospective's boundary: where
 # changes land is structure, and one window is too few changes to show it.
 ARCH_LOOKBACK = 30
@@ -117,6 +127,17 @@ UNMEASURED = [
         "signal": "a change's own records edited by hand before it landed",
         "needs": "a mark each command leaves on the records it writes, so an edit without one "
         "shows",
+    },
+    {
+        # `simplicity.subtraction.rules` counts the rules at each end (430 R9); stops are counted
+        # apart, and nothing joins the two.
+        "signal": "the rule behind each stop",
+        "needs": "a record naming the rule each refusal, ask or required field applied",
+    },
+    {
+        # `start` words each refusal inline, and its run records none of them by name.
+        "signal": "`start`'s refusals",
+        "needs": "a name for each refusal `start` can give, recorded when it fires",
     },
 ]
 
@@ -3147,10 +3168,42 @@ WORKAROUND_NAMES = {
 }
 
 
-def _simplicity_text(workarounds: dict | None, shown: dict | None) -> str:
+RULE_NAMES = {
+    "review_bullets": "Review bullets",
+    "host_rules": "Host rules",
+    "required_fields": "Required fields",
+}
+
+
+def _subtraction_text(block: dict) -> list[str]:
+    """What could go (430 R10): the repeat patches and the rework chains, each count beside its
+    `n` with its rows, and the rules at each end of the window as a table."""
+    r, c = block["repeats"], block["chains"]
+    repeats = "".join(
+        f"\n- {_code(x['path'])}: {', '.join(x['changes'])}, over {x['days']} days"
+        for x in r["rows"]
+    )
+    chains = "".join(f"\n- {' → '.join(run)}" for run in c["rows"])
+    named = lambda items: indicators.cell(", ".join(items)) or "none"  # noqa: E731
+    return [
+        f"Repeat patches, a path {REPEAT_LEAST} or more changes touched within {REPEAT_DAYS} "
+        f"days: {_num(r['count'])} of {r['n']}.{repeats}",
+        f"Rework chains of two links or more: {_num(c['count'])} of {c['n']}.{chains}",
+        "The rules at each end of the window:\n\n" + _table(
+            ["Rules", "At start", "At end", "Added", "Removed"],
+            [[RULE_NAMES.get(x["kind"], x["kind"]), x["at_start"], x["at_end"],
+              named(x["added"]), named(x["removed"])] for x in block["rules"]],
+        ),
+    ]  # fmt: skip
+
+
+def _simplicity_text(
+    workarounds: dict | None, shown: dict | None, subtraction: dict | None = None
+) -> str:
     """`## Simplicity`: the workarounds, each count with its `n` and its rows, and the factory's
-    overrides; then, in the plugin's own repo alone (`shown`), its share used, retire candidates,
-    footprint and growth. A host's is never the plugin's."""
+    overrides; then what could go (`subtraction`, `_subtraction_text()`); then, in the plugin's
+    own repo alone (`shown`), its share used, retire candidates, footprint and growth. A host's is
+    never the plugin's."""
     if workarounds is None:
         return NOT_GIVEN
     parts = []
@@ -3168,6 +3221,8 @@ def _simplicity_text(workarounds: dict | None, shown: dict | None) -> str:
         f"{_num(o['ejections']['count'])}{f' ({causes})' if causes else ''}, stops "
         f"{_num(o['stops']['count'])}, fixes asked at landing {_num(o['fixes']['count'])}."
     )
+    if subtraction:
+        parts += _subtraction_text(subtraction)
     if shown:
         share = shown["share"]
         keys = [i for i in shown["items"] if i["kind"] == "key"]
@@ -3332,7 +3387,7 @@ def render_report(
             quality="\n\n".join(p for p in quality if p),
             autonomy=_autonomy_text(autonomy, metrics),
             cost=_cost_text(cost),
-            simplicity=_simplicity_text(workarounds, surface),
+            simplicity=_simplicity_text(workarounds, surface, figures.get("subtraction")),
         )
     for key, value in values.items():
         template = template.replace("{{" + key + "}}", value)
@@ -3609,6 +3664,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         rec["release"] = _release_of(home, cfg, rec["sha"])
     value = value_band(home, cfg, since, changes, bases, paths)
     workarounds, unknown = _workarounds(home, cfg, since, changes, dropped, bases)
+    subtraction = _subtraction(home, cfg, since, changes, rows, rework)
     process = process_views(changes, dropped, rework, questions, bugs, since, today, previous)
     ways = by_way(changes, process["lead"], cost.pop("_landed"), bugs, since, today)
     shown = _surface(home, cfg, changes, since) if surface else None
@@ -3623,7 +3679,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         "previous": previous, "value": value, "process": process,
         "metrics": metrics_summary(changes, cfg["metrics"]["stop_allowance"]),
         "cost": cost, "by_way": ways, "autonomy": autonomy, "spec": spec,
-        "pipeline": pipeline, "workarounds": workarounds,
+        "pipeline": pipeline, "workarounds": workarounds, "subtraction": subtraction,
         "spend": _spend(home, cfg, changes, diffs), "surface": shown, "scorecard": card,
         "experience_last": last["experience"],
         "hosts": hosts_figures(home, since),
@@ -4634,6 +4690,119 @@ def _closing_subject(subject: str) -> bool:
     )
 
 
+# ---------------------------------------------------------------- what a change could remove (430)
+
+# The change templates whose `<…>` prompts are a change's required fields.
+CHANGE_TEMPLATES = ("intent.md", "spec.md", "plan.md")
+# Why `at_start` is null: the window has no start to read the rules at.
+NO_START = {"no retrospective or adoption commit to start from": 0}
+
+
+def _rule_paths(home: Path, cfg: dict) -> dict[str, list[str]]:
+    """The files each kind of rule is counted in: the repo's own review, policy and process docs
+    and its change templates' overrides; and in the plugin's own repo alone, its guides and
+    `templates/`, which a host's history doesn't hold."""
+    docs, own = cfg["docs"], sdlc._own_repo(home)
+    guide = lambda key: [f"guide/{sdlc.GUIDES[key]}"] if own else []  # noqa: E731
+    paths = {
+        "review_bullets": [docs["review"], *guide("review")],
+        "host_rules": [docs["policy"], docs["process"], *guide("process")],
+        "required_fields": [
+            *(f"{sdlc.HOST_DIR}/templates/{n}" for n in CHANGE_TEMPLATES),
+            *((f"templates/{n}" for n in CHANGE_TEMPLATES) if own else ()),
+        ],
+    }
+    return {kind: list(dict.fromkeys(p for p in where if p)) for kind, where in paths.items()}
+
+
+def _rule_items(home: Path, ref: str, kind: str, paths: list[str]) -> tuple[list[str], list[str]]:
+    """Each rule of `kind` in `paths` at `ref`, by `git show` alone, and the paths not there: a
+    bullet by its lead, a prompt by its file and the block it sits in."""
+    items: list[str] = []
+    missing: list[str] = []
+    for path in paths:
+        text = sdlc._git(home, "show", f"{ref}:{path}")
+        if text is None:
+            missing.append(path)
+            continue
+        units = sdlc.doc_units(text)
+        if kind == "required_fields":
+            items += [f"{path}: {k}" for k in indicators.prompt_keys(units, sdlc.PROMPT_RE)]
+        else:
+            items += indicators.bullet_leads(units)
+    return items, missing
+
+
+def _rules(home: Path, cfg: dict, start: str | None) -> list[dict]:
+    """`simplicity.subtraction.rules` (430 R8): per kind, its count at the window's `start` and at
+    the base branch's tip, and what was added and removed by name. A file missing at one end counts
+    0 there and is named in `missing_at`; with no `start`, `at_start` is null with its reason."""
+    trunk = cfg["git"]["base"]
+    rows = []
+    for kind, paths in _rule_paths(home, cfg).items():
+        end, gone = _rule_items(home, trunk, kind, paths) if trunk else ([], paths)
+        row = {
+            "kind": kind, "at_start": None, "at_end": len(end) if trunk else None, "added": [],
+            "removed": [], "missing_at": {"start": [], "end": gone}, "missing_because": {},
+        }  # fmt: skip
+        if not trunk:
+            row["missing_because"] = {"no base branch": 0}
+        elif not start:
+            row["missing_because"] = dict(NO_START)
+        else:
+            then, row["missing_at"]["start"] = _rule_items(home, start, kind, paths)
+            row["at_start"] = len(then)
+            row["added"] = list((Counter(end) - Counter(then)).elements())
+            row["removed"] = list((Counter(then) - Counter(end)).elements())
+        rows.append(row)
+    return rows
+
+
+def _subtraction(
+    home: Path,
+    cfg: dict,
+    since: dict | None,
+    changes: list[dict],
+    rows: dict[str, list],
+    rework: list[dict],
+) -> dict:
+    """The Simplicity pillar's question of what could go (430), from history alone: `repeats`,
+    each path `REPEAT_LEAST` or more closed changes touched within `REPEAT_DAYS` (records, the
+    register, tests and, from `REPEAT_CROWD_FROM` changes, a hotspot left out; R6); `chains`, each
+    run of two or more declared rework links, never blame's questions (R7); and `rules`, the rules
+    at each end of the window (`_rules()`, R8). `rows` and `rework` are `report_figures()`'s; the
+    start is `_workarounds()`'s. Each count carries its `n`, null over too few. Read-only."""
+    n = len(changes)
+    kind, register = _kind(cfg), _skip(home)
+    touched = [
+        (rec["name"], rec["close_date"], [path for path, _, _ in rows[rec["name"]]])
+        for rec in changes
+    ]
+    many = Counter(path for _, _, paths in touched for path in set(paths))
+    crowded = {p for p, k in many.items() if n >= REPEAT_CROWD_FROM and k > n * REPEAT_CROWD}
+
+    def skip(path: str) -> bool:
+        return _is_record(path) or register(path) or kind(path) == "tests" or path in crowded
+
+    enough = n >= REPEAT_LEAST
+    found = indicators.repeat_runs(touched, REPEAT_LEAST, REPEAT_DAYS, skip) if enough else []
+    chains = indicators.rework_chains([(r["change"], r["reworks"]) for r in rework])
+    start = since["sha"] if since else sdlc._adoption_commit(home)
+    return {
+        "repeats": {
+            "count": len(found) if enough else None, "n": n, "rows": found,
+            "missing_because": {} if enough else {
+                f"fewer than {REPEAT_LEAST} closed changes in the window": n,
+            },
+        },
+        "chains": {
+            "count": len(chains) if n else None, "n": n, "rows": chains,
+            "missing_because": {} if n else {"no closed change in the window": 0},
+        },
+        "rules": _rules(home, cfg, start),
+    }  # fmt: skip
+
+
 @_memoised
 def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
     """What the retrospective counts: everything since the last one, from history. Read-only."""
@@ -4732,7 +4901,7 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
         "cost": f["cost"],
         "tests": _tests(home, cfg, lookback),
         "surface": f["surface"],
-        "simplicity": {"workarounds": f["workarounds"]},
+        "simplicity": {"workarounds": f["workarounds"], "subtraction": f["subtraction"]},
         "scorecard": f["scorecard"],
         "experience": {"last": f["experience_last"]},
         "hosts": f["hosts"],
@@ -5925,7 +6094,9 @@ INSIGHT_DATA: dict[str, tuple[str, ...]] = {
         "cost", "spend", "metrics.groups", "metrics.captured", "metrics.uncaptured",
         "metrics.coverage", "metrics.missing_because", "hosts.window.metrics",
     ),
-    "Simplicity": ("simplicity.workarounds", "surface", "prose", "hosts.surface"),
+    "Simplicity": (
+        "simplicity.workarounds", "simplicity.subtraction", "surface", "prose", "hosts.surface",
+    ),
     "Tradeoffs": ("work_mix", "time_to_users", "follow_through", "hosts.all"),
 }  # fmt: skip
 # The paths every bundle carries, whatever its pillar.

@@ -495,6 +495,12 @@ own can add the sections its domain needs and prompts in its own words; keep the
 start with `<`: two or more left in a file is how `sdlc.py status` tells a scaffold nobody has
 written from a real artifact.
 
+The intent's `## Adds or removes` asks what a change adds or patches, and whether removing or
+changing something underneath would do it instead (`guide/process.md`, *What a change could remove
+instead*). It is optional: nothing reads it, so an intent written before it, or an override
+without it, reads as before. The spec's *Alternatives rejected* prompt weighs the same subtraction
+whenever the intent names an addition.
+
 `inbox.md` here replaces what `.sdlc/work/inbox.md` starts as, when `/sdlc:retro` or `/sdlc:ship`
 first adds a seed to a repo with none, and `notes.md` what a change's `notes.md` starts as, when a
 skill or the factory first writes one. None has prompts: its note carries the rules. `checks.md`
@@ -1924,6 +1930,21 @@ train counts once per change), and `fixes`, the fixes the person asked for at la
 null, never 0, when its `n` is 0. It is a reading, not a guard: a hand commit worded as a
 command's counts as the command's, and an edit to a change's own records on its branch is the
 change's, which `unmeasured` names.
+
+Its `simplicity.subtraction` asks what could go, from history alone. `repeats` lists each path
+that 3 or more of the window's closed changes touched with close dates at most 7 days apart, as
+`{path, changes, days}`, leaving out records, the register, `.sdlc/setup.json`, tests and, once
+the window has 6 or more changes, any path more than a third of them touched (a hotspot's); its
+count is over `n`, the window's closed changes, and null under 3. `chains` lists each run of two
+or more declared rework links (C `reworks` B, which `reworks` A), oldest first; blame's questions
+are never one. `rules` gives `{kind, at_start, at_end, added, removed, missing_at}` for
+`review_bullets` (the review doc's `- **lead**` bullets), `host_rules` (the policy and process
+docs') and `required_fields` (the `<…>` prompts in `.sdlc/templates/`' `intent.md`, `spec.md` and
+`plan.md`), counted at the window's start (the last retrospective, else the commit that first
+added `.sdlc/config.toml`) and at the base branch's tip by `git show`, each item added or removed
+named. A file missing at one end counts 0 there, and with no start `at_start` is null with its
+reason. In the plugin's own repo, the guides and `templates/` are counted too. Which rule caused a
+stop, and which of `start`'s refusals fired, no record says: both are in `unmeasured`.
 
 `/sdlc:retro` makes five passes over that (cost, architecture, process, product, direction),
 turns every finding into a seed, an intent title or a reason for dropping it, and after one

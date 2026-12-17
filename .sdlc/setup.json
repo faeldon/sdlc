@@ -56,7 +56,7 @@
     "process": {
       "path": ".sdlc/SDLC.md",
       "layout": "answers",
-      "guide": "sha256:5c0da9ae91a51fdd"
+      "guide": "sha256:1fe5f16790eb0ebb"
     },
     "review": {
       "path": ".sdlc/REVIEW.md",
@@ -81,12 +81,12 @@
     "direction.md": "sha256:d20b7597c9e2f776",
     "findings.md": "sha256:3184b40a834fcc2f",
     "inbox.md": "sha256:77c328fccf86dfd3",
-    "intent.md": "sha256:bfb0464c4b5e5f71",
+    "intent.md": "sha256:1bd32d8e78bddd67",
     "issue.md": "sha256:8244f74828b145b1",
     "notes.md": "sha256:b7a4be5bca95078c",
     "plan.md": "sha256:c8f2e95ebf1071df",
     "retro.md": "sha256:8e93d7de4549d43a",
-    "spec.md": "sha256:4ae0e1f6407984eb"
+    "spec.md": "sha256:1b16139c0ef46b77"
   },
   "created": [],
   "gitignore_line": false,

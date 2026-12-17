@@ -61,6 +61,8 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
   and how the design stays inside it. If the design needs one to change, say so loudly; that is
   a decision for a person, not a side effect.
 - **Alternatives rejected.** What you didn't do and why, so nobody proposes it again in six months.
+  When the intent names an addition, weigh the subtraction (removing or changing what's
+  underneath) and say why it wasn't chosen.
 - **Verification.** The commands to run and what healthy output looks like.
 - **Boundaries.** Say what the change will always do, what it asks first about, and what it never
   does. Keep scope to the intent: no features the intent didn't ask for.

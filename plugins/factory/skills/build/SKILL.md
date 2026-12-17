@@ -353,8 +353,9 @@ names each one taken beyond the group in its question. `Write` it to
 `[<n>, <m>]`, left empty for none: never work the numbers out yourself), `serves:` (only with a
 product doc), `origin:` (`seed`'s), `idea:` (`seed`'s `idea`, bare for one, `[<a>, <b>]` for
 several, left empty for none), and `closes:` and `fixes:` from `seed`'s fields when they have any;
-then `# NNN — <title>`, `## Problem`, `## Outcome`, and for a Tier 1 `## Approach`, every section
-filled. With `nits`, a Tier 1's Approach holds a `Nits taken in: <id>, <id>.` line naming every
+then `# NNN — <title>`, `## Problem`, `## Outcome`, `## Adds or removes` (what it adds, and
+whether removing something underneath would do instead), and for a Tier 1 `## Approach`, every
+section filled. With `nits`, a Tier 1's Approach holds a `Nits taken in: <id>, <id>.` line naming every
 one, and a Tier 2's Problem names each nit id, so the spec-writer puts them on its Requirements'
 `Nits taken in:` line: `start` refuses drafts that drop one. Keep `NNN` as it is: the number
 exists only once `new` claims it.

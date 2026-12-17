@@ -31,6 +31,8 @@ The draft alone, from its opening `---`:
   or `none`). The run's goal's outcomes take its place when the goal has them, and the script
   keeps only ids the doc holds open, so a pick it can't use becomes `none`;
 - `## Problem` and `## Outcome`, in plain words from the seed and the code;
+- `## Adds or removes`: what the change adds or patches, and whether removing or changing
+  something underneath would do it instead, and if not, why not; one line when it adds nothing;
 - for a Tier 1, `## Approach`, which is its spec.
 
 Keep to the seed: no scope it didn't ask for. If the seed can only be done by breaking a contract

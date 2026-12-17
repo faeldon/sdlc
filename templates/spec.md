@@ -37,7 +37,8 @@ decision, not a side effect.>
 ## Alternatives rejected
 
 <Say what you didn't do and why. This is the section that pays for itself six months later, when
-someone proposes the thing you already thought through.>
+someone proposes the thing you already thought through. When the intent names an addition, weigh
+the subtraction (removing or changing what's underneath) and say why it wasn't chosen.>
 
 ## Verification
 

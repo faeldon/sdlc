@@ -7445,3 +7445,188 @@ def test_git_reads_grow_by_at_most_the_bound_per_change(tmp_path: Path, monkeypa
             _retro(root)
         counts.append(len(ran))
     assert (counts[1] - counts[0]) / 3 <= GIT_PER_CHANGE, counts
+
+
+# ---------------------------------------------------------------- what a change could remove (430)
+
+
+def _subtraction(root: Path) -> dict:
+    return _retro(root)["simplicity"]["subtraction"]
+
+
+def _patches(root: Path, days: tuple[str, ...], files: tuple[str, ...]) -> list[str]:
+    """One closed change a day in `days`, each touching `files`; their names."""
+    names = [f"{i:03d}-patch-{i}" for i in range(1, len(days) + 1)]
+    for name, day in zip(names, days, strict=True):
+        _close(root, name, closed=day, files=files)
+    return names
+
+
+def test_a_file_three_changes_patch_within_a_week_is_a_repeat(tmp_path: Path) -> None:
+    """430 R6: one path three closed changes touched within 7 days is a repeat, with the run's
+    changes and its span."""
+    root = _repo(tmp_path)
+    names = _patches(root, ("2026-10-02", "2026-10-04", "2026-10-06"), ("src/drafts.py",))
+    before = _state(root)
+    repeats = _subtraction(root)["repeats"]
+    assert _state(root) == before, "read-only"
+    assert repeats["rows"] == [{"path": "src/drafts.py", "changes": names, "days": 4}]
+    assert (repeats["count"], repeats["n"]) == (1, 3)
+
+
+def test_under_three_changes_the_repeats_are_not_counted(tmp_path: Path) -> None:
+    """430 R6: under `REPEAT_LEAST` changes, `count` is null with its reason, never 0."""
+    root = _repo(tmp_path)
+    _patches(root, ("2026-10-02", "2026-10-04"), ("src/drafts.py",))
+    repeats = _subtraction(root)["repeats"]
+    assert (repeats["count"], repeats["n"], repeats["rows"]) == (None, 2, [])
+    assert repeats["missing_because"]
+
+
+def test_three_patches_a_month_apart_are_no_repeat(tmp_path: Path) -> None:
+    """430 R6: the same three patches spread over two months are no run."""
+    root = _repo(tmp_path)
+    _patches(root, ("2026-08-02", "2026-09-02", "2026-10-02"), ("src/drafts.py",))
+    repeats = _subtraction(root)["repeats"]
+    assert (repeats["count"], repeats["rows"]) == (0, [])
+
+
+def test_a_file_most_changes_touch_is_never_a_repeat(tmp_path: Path) -> None:
+    """430 R6: with 6 or more changes, a path more than a third of them touch is a hotspot's,
+    never a repeat; a path a third or fewer touch still is."""
+    root = _repo(tmp_path)
+    names = [f"{i:03d}-patch-{i}" for i in range(1, 10)]
+    for i, name in enumerate(names):
+        drafts = ("src/drafts.py",) if i < 3 else ()
+        _close(root, name, closed=f"2026-10-0{i + 1}", files=("src/core.py", *drafts))
+    rows = _subtraction(root)["repeats"]["rows"]
+    assert [r["path"] for r in rows] == ["src/drafts.py"], rows
+    assert rows[0]["changes"] == names[:3]
+
+
+def test_a_test_or_a_record_is_never_a_repeat(tmp_path: Path) -> None:
+    """430 R6: tests, the register, setup's record and the change folders are left out."""
+    root = _repo(tmp_path)
+    files = ("tests/test_drafts.py", ".sdlc/setup.json", INBOX_PATH, "src/drafts.py")
+    _patches(root, ("2026-10-02", "2026-10-03", "2026-10-04"), files)
+    rows = _subtraction(root)["repeats"]["rows"]
+    assert [r["path"] for r in rows] == ["src/drafts.py"], rows
+
+
+def test_a_reworks_chain_of_two_links_is_a_repeat(tmp_path: Path) -> None:
+    """430 R7: C reworks B, which reworks A, is one chain, oldest first; a single link isn't."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", closed="2026-10-02", files=("a.txt",))
+    _close(root, "002-keep-one-draft", closed="2026-10-09", files=("b.txt",), reworks="[001]")
+    _close(root, "003-draft-titles", closed="2026-10-12", files=("c.txt",), reworks="[002]")
+    _close(root, "004-draft-sync", closed="2026-10-13", files=("d.txt",))
+    _close(root, "005-draft-names", closed="2026-10-14", files=("e.txt",), reworks="[004]")
+    chains = _subtraction(root)["chains"]
+    assert chains["rows"] == [["001-reopen-drafts", "002-keep-one-draft", "003-draft-titles"]]
+    assert (chains["count"], chains["n"]) == (1, 5)
+
+
+def test_a_rework_question_is_never_a_chain(tmp_path: Path) -> None:
+    """430 R7: blame's questions, lines a later change replaced, are never a link of a chain."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", files=("src/drafts.py",))
+    _close(root, "002-keep-one-draft", closed="2026-10-04", rewrite=("src/drafts.py",))
+    _close(root, "003-draft-titles", closed="2026-10-05", rewrite=("src/drafts.py",))
+    out = _retro(root)
+    assert out["rework_questions"], "the fixture raises questions"
+    assert out["simplicity"]["subtraction"]["chains"]["rows"] == []
+
+
+REVIEW_AT_START = "# Review\n\n## Passes\n\n- **Names**: read them.\n\n- **Old**: gone soon.\n"
+REVIEW_AT_END = "# Review\n\n## Passes\n\n- **Names**: read them.\n\n- **Errors**: say why.\n"
+
+
+def _rules(out: dict) -> dict[str, dict]:
+    return {r["kind"]: r for r in out["simplicity"]["subtraction"]["rules"]}
+
+
+def test_rules_at_each_end_name_what_was_added_and_removed(tmp_path: Path) -> None:
+    """430 R8: the review doc's bullets at the last retrospective and at the tip, and the lead of
+    each bullet added and removed; the template override's prompts the same way."""
+    root = _repo(tmp_path)
+    _hand(root, "review", {".sdlc/REVIEW.md": REVIEW_AT_START})
+    _record(root)
+    _hand(root, "tidy the review", {
+        ".sdlc/REVIEW.md": REVIEW_AT_END,
+        ".sdlc/templates/intent.md": "# NNN — TITLE\n\n## Problem\n\n<What's wrong.>\n",
+    })  # fmt: skip
+    before = _state(root)
+    rules = _rules(_retro(root))
+    assert _state(root) == before, "read-only: git reads alone"
+    review = rules["review_bullets"]
+    assert (review["at_start"], review["at_end"]) == (2, 2)
+    assert (review["added"], review["removed"]) == (["Errors"], ["Old"])
+    fields = rules["required_fields"]
+    assert (fields["at_start"], fields["at_end"], fields["removed"]) == (0, 1, [])
+    assert fields["added"] == [".sdlc/templates/intent.md: ## Problem"]
+    assert ".sdlc/templates/intent.md" in fields["missing_at"]["start"]
+    assert set(rules) == {"review_bullets", "host_rules", "required_fields"}
+
+
+def test_a_host_counts_its_own_rules_never_the_plugins(tmp_path: Path, monkeypatch) -> None:
+    """430 R8: the guides and `templates/` are counted only in the plugin's own repo."""
+    root = _repo(tmp_path)
+    _record(root)
+    _hand(root, "the plugin's own files", {
+        "guide/review.md": "# Review\n\n## Passes\n\n- **Guide**: one.\n",
+        "guide/process.md": "# Process\n\n## Stages\n\n- **Plan**: one.\n",
+        "templates/spec.md": "# NNN — TITLE\n\n## Requirements\n\n<Number them.>\n",
+    })  # fmt: skip
+    rules = _rules(_retro(root))
+    assert [rules[k]["at_end"] for k in rules] == [0, 0, 0], rules
+    monkeypatch.setattr(sdlc, "_own_repo", lambda home: True)
+    rules = _rules(_retro(root))
+    assert {k: rules[k]["at_end"] for k in rules} == {
+        "review_bullets": 1, "host_rules": 1, "required_fields": 1,
+    }  # fmt: skip
+    assert rules["review_bullets"]["added"] == ["Guide"]
+
+
+def test_with_no_start_the_rules_are_counted_at_the_tip_alone(tmp_path: Path) -> None:
+    """430 R8: with no retrospective and no adoption commit, `at_start` is null with its reason,
+    and nothing is called added."""
+    root = _repo(tmp_path)
+    _hand(root, "review", {".sdlc/REVIEW.md": REVIEW_AT_END})
+    review = _rules(_retro(root))["review_bullets"]
+    assert (review["at_start"], review["at_end"]) == (None, 2)
+    assert review["missing_because"]
+    assert (review["added"], review["removed"]) == ([], [])
+
+
+def test_the_rules_behind_stops_are_unmeasured(tmp_path: Path) -> None:
+    """430 R9: no record says which rule caused a stop, or which `start` refusal fired."""
+    signals = {u["signal"] for u in _retro(_repo(tmp_path))["unmeasured"]}
+    assert "the rule behind each stop" in signals
+    assert "`start`'s refusals" in signals
+
+
+def _repeat_window(root: Path) -> None:
+    _patches(root, ("2026-10-02", "2026-10-04", "2026-10-06"), ("src/drafts.py",))
+
+
+def test_the_simplicity_question_is_given_the_subtraction_figures(tmp_path: Path) -> None:
+    """430 R10: the Simplicity pillar's insight bundle carries `simplicity.subtraction`."""
+    root = _repo(tmp_path)
+    _repeat_window(root)
+    out = sdlc.retro._lean_out(_retro(root), metrics=False)
+    question = {"pillar": "Simplicity", "title": "What could go?"}
+    data = sdlc.retro.insight_bundles(out, [question], own=False)[0]["data"]
+    assert data["simplicity"]["subtraction"] == out["simplicity"]["subtraction"]
+    assert data["simplicity"]["subtraction"]["repeats"]["count"] == 1
+
+
+def test_the_report_shows_the_subtraction_figures(tmp_path: Path) -> None:
+    """430 R10: the report's Simplicity shows the repeats, the chains and the rules table, each
+    count beside its `n`."""
+    root = _repo(tmp_path)
+    _repeat_window(root)
+    simplicity = _part(_report(root), "Simplicity")
+    assert "Repeat patches, a path 3 or more changes touched within 7 days: 1 of 3." in simplicity
+    assert "- `src/drafts.py`: 001-patch-1, 002-patch-2, 003-patch-3, over 4 days" in simplicity
+    assert "Rework chains of two links or more: 0 of 3." in simplicity
+    assert "| Rules | At start | At end | Added | Removed |" in simplicity

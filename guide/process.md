@@ -241,6 +241,16 @@ tags the entry.
 One: a problem that is a solution in disguise ("add a cache" rather than "the report page takes
 forty seconds") is asked once for the problem behind it. A repo adds its own here.
 
+#### What a change could remove instead
+
+Every rule, field, check, refusal or special case a change adds is one more stop for each change
+after it, and nothing counts that stop against what it buys. So the intent's *Adds or removes*
+asks what a change adds or patches, and whether removing or changing something underneath would
+do it instead; the spec's *Alternatives rejected* weighs that subtraction whenever the intent
+names an addition; and the retrospective counts the result, the paths patched again and again and
+the rules at each end of its window. A repo names its own hotspots here: the rules, files or
+themes it keeps patching.
+
 ### Stage 2 — Design → `/sdlc:spec`
 
 Tier 2 only. Reads `intent.md` and the invariants in the policy doc, resolves the intent's open

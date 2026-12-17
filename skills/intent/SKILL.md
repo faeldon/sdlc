@@ -116,6 +116,9 @@ The sections are the intent template's (`templates["intent.md"]` in `config`). W
   trusted. If this came from an incident or a surprise, get the specifics: what, when, how much.
 - **Outcome** — what's true when it's done, stated so it could be checked: a test that passes, a
   command whose output changes, a figure that matches.
+- **Adds or removes** — what this adds or patches (a rule, a field, a check, a refusal, a special
+  case); would removing or changing something underneath do it instead, and if not, why not. If
+  nothing is added, say so in a line.
 - **Affected** — which part of the repo, and **what reads it**. Something with users is a different
   change from something with none; ask who or what is downstream, because that is what decides the
   tier as often as the size of the diff does. Ask too whether it waits on another open change

@@ -343,12 +343,13 @@ def test_new_falls_back_to_the_plugin_template(tmp_path: Path, capsys, monkeypat
 
 def test_the_plugin_intent_keeps_the_sections_hosts_mirror():
     """A host may copy the intent's section list into tools of its own, so the default template
-    keeps the five sections plus Approach, in order."""
+    keeps the six sections plus Approach, in order: Adds or removes (430) after Outcome."""
     text = (sdlc.TEMPLATE_DIR / "intent.md").read_text(encoding="utf-8")
     headings = [ln[3:] for ln in text.splitlines() if ln.startswith("## ")]
     assert headings == [
         "Problem",
         "Outcome",
+        "Adds or removes",
         "Affected",
         "Constraints",
         "Open questions",

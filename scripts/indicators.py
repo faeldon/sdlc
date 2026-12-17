@@ -24,6 +24,10 @@ runs git and hands the text here.
     host_rows(output)                         -> (rows, None) | (None, reason)  `retro.indicators`
     report_rows(text, head, keys, value)      -> {key: value | None}   a report's tables
     cell(text), number(value), signed(change) -> str                            a table's cells
+    repeat_runs(touched, least, days, skip)   -> [{path, changes, days}]   a path patched again
+    rework_chains(links, least)               -> [[change]]                declared rework runs
+    bullet_leads(units)                       -> [lead]                    `doc_units()` output
+    prompt_keys(units, prompt)                -> [key]                     the same, per prompt
 
 A kind is told by path alone, so no language is assumed: a host whose layout the conventions
 misread names its own (`retro.test_paths`, `retro.doc_paths`).
@@ -44,6 +48,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Callable
+from datetime import date
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 from statistics import median
@@ -689,3 +694,87 @@ def report_rows(
             key = tuple("" if cells[k] == "—" else cells[k] for k in keys)
             found[key] = None if key in found else _parsed(cells[value])
     return found
+
+
+# ---------------------------------------------------------------- what a change could remove (430)
+
+
+def _day(value: object) -> date | None:
+    """An ISO date's day, or None when it doesn't read as one."""
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def repeat_runs(
+    touched: list[tuple[str, str, list[str]]],
+    least: int,
+    days: int,
+    skip: Callable[[str], bool],
+) -> list[dict]:
+    """Each path some `least` or more changes touched with close dates `days` or fewer apart:
+    `{path, changes, days}`, the path's longest such run, its changes in close order and its span
+    in days. `touched` is `[(change, close_date, paths)]` in close order; a path `skip` names, or
+    a change whose date doesn't read, is left out. The most changes first, then by path."""
+    hits: dict[str, list[tuple[date, str]]] = {}
+    for change, day, paths in touched:
+        when = _day(day)
+        if when is None:
+            continue
+        for path in sorted(set(paths)):
+            if not skip(path):
+                hits.setdefault(path, []).append((when, change))
+    rows = []
+    for path, seen in hits.items():
+        seen.sort(key=lambda hit: hit[0])
+        best: list[tuple[date, str]] = []
+        lo = 0
+        for hi in range(len(seen)):
+            while (seen[hi][0] - seen[lo][0]).days > days:
+                lo += 1
+            if hi + 1 - lo > len(best):
+                best = seen[lo : hi + 1]
+        if len(best) >= least:
+            span = (best[-1][0] - best[0][0]).days
+            rows.append({"path": path, "changes": [c for _, c in best], "days": span})
+    rows.sort(key=lambda r: (-len(r["changes"]), r["path"]))
+    return rows
+
+
+def rework_chains(links: list[tuple[str, str]], least: int = 2) -> list[list[str]]:
+    """Each run of `least` or more declared rework links, `(later, earlier)` pairs (C reworks B,
+    which reworks A), as its changes oldest first, from each change nothing reworks back to one
+    that reworks nothing. A shorter run, and any loop, is no chain."""
+    back: dict[str, list[str]] = {}
+    reworked: set[str] = set()
+    for later, earlier in links:
+        back.setdefault(later, []).append(earlier)
+        reworked.add(earlier)
+    chains: list[list[str]] = []
+
+    def walk(path: list[str]) -> None:
+        onward = [e for e in back.get(path[-1], []) if e not in path]
+        if not onward and len(path) > least:
+            chains.append(path[::-1])
+        for earlier in onward:
+            walk([*path, earlier])
+
+    for later in back:
+        if later not in reworked:
+            walk([later])
+    return chains
+
+
+BULLET_KEY_RE = re.compile(r"- \*\*(.+?)\*\*(?: \(\d+\))?$")
+
+
+def bullet_leads(units: list[tuple[str, str]]) -> list[str]:
+    """The lead of each `- **lead**` block in a doc's `doc_units()` output, in order."""
+    return [m.group(1) for key, _ in units if (m := BULLET_KEY_RE.search(key))]
+
+
+def prompt_keys(units: list[tuple[str, str]], prompt: re.Pattern) -> list[str]:
+    """Each `<…>` prompt line (`prompt`, the script's `PROMPT_RE`) in a doc's `doc_units()`
+    output, named by the key of the block it sits in, once per prompt."""
+    return [key for key, text in units for _ in prompt.findall(text)]

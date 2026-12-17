@@ -26,6 +26,12 @@ surprise, say which one and when.>
 <What's true once this is done. Observable, not aspirational: a command someone can run, a test
 that passes, a figure that matches.>
 
+## Adds or removes
+
+<What this change adds or patches: a rule, a field, a check, a refusal, a special case. Would
+removing or changing something underneath do the job instead? When it wouldn't, say why not. A
+change that adds nothing says so in one line.>
+
 ## Affected
 
 - **Area:** <which part of the repo: the layer, package or component>

@@ -134,6 +134,11 @@ What `retro` gives:
   `restored` the register entries filed again after they left, `unknown` the commits before a
   change whose start couldn't be found, and `overrides` the factory's ejections by cause, its
   stopped trains and the fixes asked at landing. Each count carries its `n`, null over none.
+- `simplicity.subtraction`: what could go. `repeats` lists each path 3 or more closed changes
+  touched within 7 days (tests, records and hotspots left out), `chains` each run of two or more
+  declared `reworks:` links, and `rules` the review bullets, host rules and required fields at
+  each end of the window, with each one added and removed by name. Which rule caused a stop is in
+  `unmeasured`, never counted.
 - Trust: `process.lead`, `process.escapes`, `metrics` and `spend` each carry `coverage`
   (`measured` of `of` changes) and `missing_because`. Read a `greyed` one, under half its
   changes, as a hint, never a finding. Before reading any trend, rule out
@@ -293,6 +298,13 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    round, or the register step that lost the entry), citing the commits. A `hand_record` row is a
    question first: which record needed fixing by hand, and why no command fixed it. Read each
    count beside its `n`, and `unknown` as not counted, never outside.
+
+   Then `simplicity.subtraction`: what could go instead of what keeps being added. Each `repeats`
+   row or `chains` run is a finding whose disposition is a seed titled `Rethink <path or chain>`,
+   citing the changes. Each `rules` kind whose `added` outnumbers its `removed` is a finding that
+   names each added item and asks whether it earns its stops, read beside `metrics`' stops and
+   `extra`, never as proof that it caused them. An item the figures show nobody needed is proposed
+   for removal as a seed.
 
    Then the debt in `nits`: each theme's count and oldest age against the threshold the process
    doc's section on nits sets. A theme past it is a finding whose disposition is one seed to pay
