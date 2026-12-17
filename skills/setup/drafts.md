@@ -182,8 +182,8 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
   - **Bets:** no question of their own. Draft one or two from what the outcomes assume, for the
     human to correct.
 
-  Say that from then on every open change needs a `serves:` line, and add the `retro.evidence`
-  commands to `.sdlc/config.toml`.
+  Say that from then on each new intent proposes a `serves:` line, and a change with none reads as
+  serving no outcome, and add the `retro.evidence` commands to `.sdlc/config.toml`.
 - **Lightweight**: no product or project doc. Everything else above and below is drafted as it
   would be for a product, and every gate stays.
 - **`AGENTS.md` and `CLAUDE.md`**: when the repo has neither, write the guide as `AGENTS.md`, which

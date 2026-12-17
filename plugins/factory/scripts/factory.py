@@ -11148,7 +11148,8 @@ OUTCOME_ID_RE = re.compile(r"\bO\d+\b")
 
 def serving_clause(serves: str, outcomes: list[dict] | None) -> str | None:
     """`/sdlc:intent`'s serving clause for a draft's `serves:` value: each outcome with its name,
-    `serving no outcome` for none, and None, no clause, without a product doc (`outcomes`)."""
+    `serving no outcome` for `none` or no line (as `sdlc.py`'s `serves_errors()` reads it, 410),
+    and None, no clause, without a product doc (`outcomes`)."""
     if outcomes is None:
         return None
     names = {o.get("id"): o.get("name") for o in outcomes}

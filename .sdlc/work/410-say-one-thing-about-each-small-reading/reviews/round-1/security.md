@@ -1,0 +1,14 @@
+VERDICT: PASS
+
+## Notes
+
+**What I checked.** I found no security problems. None of the changes creates a new way for untrusted data to get in or a new place for it to reach. I looked at:
+
+- **`scripts/metrics.py:294` (`COMMAND_RE`).** This reads transcript text, which is untrusted. The new optional `(?:<command-message>[^<]*</command-message>\s*)?` uses a negated character class with a fixed closing tag, so it runs in linear time and can't be made to backtrack badly. The worst misuse is a person typing a message that starts with a forged `<command-message>…</command-message><command-name>/` prefix. That only moves their own entry from a stop to a `command` in their own metrics. It gives them no new access and leaks nothing. Before this change, a message starting with `<command-name>/` could already do the same.
+- **The user-only guard.** The guard loads `metrics.py` by path. Per the spec, the guard strips the message block itself before its anchored `SKILL_RE` and `TEXT_COMMAND_RE` matches. On text that has already been stripped, the wider regex matches exactly what the old one did. So the guard's deny and ask decisions don't depend on this change, and I saw no weakening there. The builder reports that `tests/test_guard.py` passes unchanged.
+- **`scripts/trackers/github.py:279-280`** (on `[review] sensitive`). Only the wording of the refusal changed, and it is fixed text. The `if n in used:` check, the `drop()` call, the `what` clause and the `(None, url, msg)` return are all unchanged. The tracker still reads nothing from `.sdlc/`. Nothing new from outside goes into the message: `n` and `left` were interpolated before too.
+- **`scripts/sdlc.py:1286-1301` (`serves_errors()`).** With a product doc, a missing line is no longer an error. This is a check on how an intent's frontmatter is filled in, not a security control. The no-doc, empty, mixed and unknown-id branches are unchanged. Values are still read as text through `frontmatter_list()`, never parsed as YAML.
+- **`checks.md`.** Its `sh` block only runs `tr` and `grep -qF` over files in the repo. It writes nothing and has no network or destructive steps.
+- **Destructive operations and secrets.** The change adds no deletes, pushes or commits, and no secrets appear in the code, tests or the change's own files.
+
+**What I ran.** The gate record `build/round-1.gate.md` shows `GATE: PASS`, with `./check.sh` exiting 0. The builder reports 6382 tests passed and 76 skipped. I couldn't run any shell commands: each attempt at `git diff` waited 300s for a machine slot and then stopped without running. So I didn't see the diff itself. I reviewed the code as it now stands with the Read tool, at the places the spec and build report name: `metrics.py:280-304`, `github.py:265-289` and `sdlc.py:1235-1301`. I read none of the docs, skill or test files, so their edits aren't covered by this review.

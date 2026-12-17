@@ -289,7 +289,9 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Why an extra stop happened, read from its shape alone (`summarize()`).
 EXTRA_KINDS = ("after_gate", "revise", "asked", "unprompted", "interrupt", "fix")
-COMMAND_RE = re.compile(r"^\s*<command-name>/")
+# A typed slash command, its `<command-message>` block first or not (410 R9): the block's pattern is
+# `guard.py`'s `MESSAGE_RE`, so both readers take the same shape.
+COMMAND_RE = re.compile(r"^\s*(?:<command-message>[^<]*</command-message>\s*)?<command-name>/")
 INTERRUPT_RE = re.compile(r"^\s*\[Request interrupted by user")
 
 STAGES = ("intent", "spike", "design", "build", "test", "ship", "close")

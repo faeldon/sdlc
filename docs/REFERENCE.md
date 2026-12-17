@@ -1363,11 +1363,12 @@ direction doc's goals and milestones: an outcome ends struck as `Done`, `Dropped
 a person remembers: the skills show it beside the id, `O1 (Unaided setup)`, and `sdlc.py config`
 reports an open outcome without one. The rest of the doc is prose for people.
 
-With a product doc, every open change's intent says what it serves: `serves: [O1]`, or
+With a product doc, an open change's intent says what it serves: `serves: [O1]`, or
 `serves: none` for a change that serves no outcome on purpose (a refactor, process work).
-`sdlc.py vet` reports a missing line and an id the doc doesn't have. Each change is held to the
-product doc on its own branch, so changes opened before the doc landed owe the line only once they
-rebase onto it. `/sdlc:intent` proposes the line in its draft, from the open outcomes only, and
+`sdlc.py vet` reports an id the doc doesn't have; a change with no line reads as serving no
+outcome, as the factory's build question words it, and `retro` counts it apart from `none`, in
+`unlinked`. Each change is held to the product doc on its own branch, so a line on a change opened
+before the doc landed is checked against it only once the change rebases onto it. `/sdlc:intent` proposes the line in its draft, from the open outcomes only, and
 names them in its question, so the yes is the person's choice. Each one served gets a line in the
 intent's Outcome saying what should change for users if it works:
 `- **Moves O1:** setups finished rises above half`.

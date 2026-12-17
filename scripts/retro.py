@@ -313,10 +313,10 @@ def _product(
 ) -> dict:
     """What the product pass counts: for each open outcome, the changes closed since the last
     retrospective that serve it and the open ones that do; the closed changes that name no outcome
-    (`unlinked`, from before the doc) or say `none`, and those by their seeds' themes; the open
-    outcomes nothing serves; the open changes still naming one a retrospective has struck
-    (`stale`); and the direction doc's open goals and milestones that reach no open outcome
-    (`uncited`). Then the evidence."""
+    (`unlinked`, no `serves:` line, kept apart from a deliberate `none`) or say `none`, and those
+    by their seeds' themes; the open outcomes nothing serves; the open changes still naming one a
+    retrospective has struck (`stale`); and the direction doc's open goals and milestones that
+    reach no open outcome (`uncited`). Then the evidence."""
     open_ids = [i["id"] for i in doc["items"] if i["status"] == "open"]
     struck = {i["id"] for i in doc["items"] if i["status"] != "open"}
     outcomes: dict[str, dict] = {o: {"closed": [], "open": []} for o in open_ids}

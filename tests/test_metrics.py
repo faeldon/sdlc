@@ -361,6 +361,22 @@ def test_another_slash_command_is_not_a_stop(tmp_path: Path) -> None:
     assert s["coverage"] == plain["coverage"], "only the plugins' skills open stages"
 
 
+def test_a_slash_command_written_message_first_is_a_command(tmp_path: Path) -> None:
+    """410 R9: Claude Code can record a typed command with its `<command-message>` first, the shape
+    `tests/test_guard.py`'s `typed()` pins: still a command, its words never read from its tags."""
+    text = (
+        "<command-message>reload-plugins</command-message>\n"
+        "<command-name>/reload-plugins</command-name>\n<command-args></command-args>"
+    )
+    plain = _summary(_events(tmp_path / "a", _spec_session()))
+    events = _events(tmp_path / "b", _spec_session(turn(3, 1), user(4, text)))
+    [typed] = [e for e in events if e["kind"] == "human" and e["ts"] == T0 + timedelta(minutes=4)]
+    assert (typed["command"], typed["plugin"], typed["words"]) == (True, False, 1)
+    s = _summary(events)
+    assert (s["stages"]["design"]["command"], s["totals"]["command"]) == (1, 1)
+    assert s["totals"]["stops"] == plain["totals"]["stops"]
+
+
 def test_each_extra_stop_has_its_kind(tmp_path: Path) -> None:
     """R3: by shape alone: answering a prose question, revising before the WAIT, moving on after
     it, an interrupt, and the rest."""

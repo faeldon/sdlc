@@ -112,10 +112,8 @@ Start with the three profile answers and what each decided: which optional docs 
 left out, and how changes are numbered and archived. Then the attribution answer, when Step 2
 asked it, and what it wrote. Then report each item and what became of
 it, what was left at its default and why, and anything the
-human still has to do (a `<` line left in a doc, `gh auth login`). After a product doc, name
-each open change `check` reported for a missing `serves:` line: its intent is in its own worktree,
-so the human adds the line there (an outcome, or `none`). End with the commit, for the human to
-run, naming exactly the paths written, `.sdlc/setup.json` among them:
+human still has to do (a `<` line left in a doc, `gh auth login`). End with the commit, for the
+human to run, naming exactly the paths written, `.sdlc/setup.json` among them:
 
 ```
 git add <the paths> && git commit -m "Set the repo up for the sdlc plugin"

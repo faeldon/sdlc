@@ -1243,7 +1243,7 @@ def load_change(
         checkout = checkout_of(path)
         product = product_doc(checkout, load_config(checkout)[0])
     rec["serves"] = frontmatter_list(text, "serves")
-    rec["errors"] += serves_errors(rec["serves"], product, rec["stage"])
+    rec["errors"] += serves_errors(rec["serves"], product)
     # Where its finding came from: one of `ORIGINS`, or unknown with no line.
     origin = frontmatter_list(text, "origin") or []
     if len(origin) > 1:
@@ -1283,17 +1283,16 @@ def load_change(
     return rec
 
 
-def serves_errors(serves: list[str] | None, product: dict | None, stage: str | None) -> list[str]:
-    """What's wrong with an intent's `serves:` line. With a product doc, every change still being
-    worked names the outcomes it serves, or `none`, so "serves nothing" is always a decision. An
+def serves_errors(serves: list[str] | None, product: dict | None) -> list[str]:
+    """What's wrong with an intent's `serves:` line. With a product doc, a line names the outcomes
+    the change serves, or `none`; a change with no line reads as serving no outcome, as the
+    factory's build question words it (410), and `retro` keeps it apart, in `unlinked`. An
     outcome the doc has struck isn't one: a retrospective on main can strike what an open change
     still serves, and `retro` lists those instead."""
     if product is None:
         return ["serves: set, but there is no product doc"] if serves is not None else []
     if serves is None:
-        if stage in ("shipped", "dropped"):
-            return []
-        return ["serves: missing; name the outcomes this serves from the product doc, or none"]
+        return []
     if not serves:
         return ["serves: empty; name the outcomes this serves from the product doc, or none"]
     if "none" in serves:
@@ -2065,7 +2064,7 @@ def analyze(root: Path, today: date | None = None) -> dict:
     cfg = load_config(root)[0]
     project = project_doc(root, cfg)[0]
     # Each change against the product doc on its own branch: one opened before the doc landed
-    # owes no `serves:` line until it rebases onto a main that has it.
+    # has its `serves:` line checked only once it rebases onto a main that has it.
     products: dict[Path, dict | None] = {}
     changes = []
     for p in change_dirs(root):

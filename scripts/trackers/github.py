@@ -277,7 +277,7 @@ class Tracker:
                 url,
                 (
                     f"issue #{n} has a number a locally numbered open change already holds, so "
-                    f'{what}. Keep `ids = "local"` until those are archived'
+                    f'{what}. Keep `[archive] target` off "github" until those changes are closed'
                 ),
             )
         return n, url, None

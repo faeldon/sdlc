@@ -2380,7 +2380,7 @@ def test_test_times_must_be_a_list_of_commands(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("serves", "stage", "error"),
     [
-        (None, "plan", "serves: missing"),
+        (None, "plan", None),  # 410 R1: no line reads as serving no outcome
         (None, "dropped", None),
         ("[]", "plan", "serves: empty"),
         ("[O9]", "plan", "serves: 'O9' isn't an outcome in the product doc"),
@@ -2409,12 +2409,25 @@ def test_a_change_owes_serves_only_once_its_own_branch_has_the_product_doc(tmp_p
     tree = tmp_path / "002-other"
     subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "-b", "002-other", str(tree)],
                    check=True, capture_output=True)  # fmt: skip
-    _change(tree, "002-other", _fm(id="002", slug="other"))
+    _change(tree, "002-other", _fm(id="002", slug="other", serves="[O9]"))
     _product(root)
-    _change(root, "001-x", _fm())
+    _change(root, "001-x", _fm(serves="[O9]"))
     details = _details(root)
-    assert any(d.startswith("serves: missing") for d in details), details
-    assert len([d for d in details if d.startswith("serves:")]) == 1, "002 is on its own branch"
+    unknown = [d for d in details if d.startswith("serves: 'O9' isn't an outcome")]
+    assert len(unknown) == 1, ("002 is on its own branch", details)
+    assert "serves: set, but there is no product doc" in details, "002's branch has no doc"
+
+
+def test_a_missing_serves_line_is_no_need_at_build(tmp_path: Path) -> None:
+    """410 R3: a running change with no `serves:` line, under a product doc, isn't moved to Needs
+    you for it: the build question's yes already said `serving no outcome`."""
+    _product(tmp_path)
+    folder = _change(tmp_path, "001-x", _fm(stage="build"))
+    rec = sdlc.load_change(folder, tmp_path)
+    needs = sdlc.needs_of(_rec(problems=rec["errors"]))
+    assert not [n for n in needs if "serves" in n], needs
+    entry = {"stage": "build", "problems": rec["errors"], "needs": needs, "mode": "hand"}
+    assert sdlc.column(entry) != "needs-you", rec["errors"]
 
 
 def test_serves_with_no_product_doc_is_an_error(tmp_path: Path) -> None:

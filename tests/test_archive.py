@@ -219,7 +219,10 @@ def test_an_issue_number_a_local_folder_holds_is_refused(tmp_path, gh, capsys) -
     _config(root, '[archive]\ntarget = "github"\n')
     (root / ".sdlc" / "work" / "001-old").mkdir(parents=True)
     assert sdlc.cmd_new(root, "fresh", 1, None) == 1
-    assert "already holds, so closed it" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "already holds, so closed it" in err
+    # 410 R8: the advice names the setting numbering follows today, never the retired key.
+    assert "`[archive] target`" in err and "ids =" not in err, err
     assert gh()["issues"][0]["reason"] == "not planned"
     assert not (root / ".sdlc" / "work" / "001-fresh").exists()
 
