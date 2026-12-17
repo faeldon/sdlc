@@ -265,14 +265,6 @@ Read each change's records once in retro(). scripts/retro.py's report_figures() 
 Theme: retro
 Raised 2026-12-16.
 
-## [2026-12-17-5] [bug] A reviewer that couldn't run any command stops the factory run with no way on
-
-A factory reviewer whose every Bash call exits 75 (no machine slot within the 5-minute wait) can't run anything, so it writes VERDICT: CHANGES with no CHANGE: line. `verdicts` then stops the run with way "rerun", which no rerun can clear: no mend covers a CHANGES verdict without CHANGE lines, and nothing re-asks the reviewer, leaving /sdlc:ship as the only way on. It should instead give that reviewer a mend or a reask, or have its round wait for slots, never a dead stop. Seen on 410's round-1 docs review on 2026-12-17 with the load at about 55 on 10 cores; 411's five reviewers also all exited 75 and passed without running anything. To see it: run a review round while the machine's slots stay short past the command wait, then `verdicts`.
-
-Severity: high
-Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/reviewer-docs.md
-Theme: factory
-
 ## [2026-12-17-6] [nit] set `gc.auto=0` in `_repo()` to stop the architecture-block test flaking on `could not parse HEAD`
 
 Left undone by 408-four-test-gaps, filed as a nit when it landed: `tests/test_retro.py::test_the_architecture_block_stays_small_however_large_the_repo` still flakes. With 408's `_git` it now says why: `git commit -q -m ship 006-change-5 exited 128: fatal: could not parse HEAD` (seen once on 2026-12-17, while the machine was loaded; the test passes alone). A guess, not checked: git's detached background `gc --auto` repacks the scratch repo's refs while the next commit reads `HEAD`. If so, setting `gc.auto=0` in the helper `_repo()` would fix it. Out of this change's scope.
@@ -343,3 +335,25 @@ Raised by: 415-landing-follow-ups-ignore-retry-and-behind (contract)
 Left undone by 416-train-tests-build-each-setup-once, carried forward when it landed: `tests/test_surface.py::test_growth_reads_each_release_tag` failed once in round 1's gate: its first `git add -A` in its own scratch repo exited 128 (stderr not in the gate's tail). It passes by name, and the next full gate passed with nothing changed, so it reads as a flake under load, outside this change's file. Worth a look if it recurs.
 See .sdlc/work/416-train-tests-build-each-setup-once/notes.md in its commit.
 Raised 2026-12-17.
+
+## [2026-12-17-15] [idea] Watch runs/unrun for deletion like runs/unrecorded
+
+Left undone by 419-a-reviewer-that-could-not-run-is-asked-again, carried forward when it landed: `runs/unrun` isn't in `WATCHED`: a builder or resolver session that deletes it would let an unrun reply's verdict read, where `runs/unrecorded` is guarded against that edit. A builder only runs after the unrun stop is mended, so the window is narrow; adding it is one entry in `WATCHED` and the landing's own-records list, left out as beyond the spec.
+See .sdlc/work/419-a-reviewer-that-could-not-run-is-asked-again/notes.md in its commit.
+Raised 2026-12-17.
+
+## [2026-12-17-16] [idea] Show an unrun reviewer reply as unrun in the board and status round counts
+
+Left undone by 419-a-reviewer-that-could-not-run-is-asked-again, carried forward when it landed: The board's and `status`'s round counts (`factory_records.card_reading()`) still show an unrun PASS as PASS until it is mended (the spec's out-of-scope line).
+See .sdlc/work/419-a-reviewer-that-could-not-run-is-asked-again/notes.md in its commit.
+Raised 2026-12-17.
+
+## [2026-12-17-17] [nit] a `runs/unrun` deleted after the ledger vouched for it reads as no note; read it as `UNRUN_FORGED` as an edit is
+
+Raised by the security review of 419-a-reviewer-that-could-not-run-is-asked-again, round 1: plugins/factory/scripts/factory.py:2482: a `runs/unrun` deleted after the ledger vouched for it reads as no note; read it as `UNRUN_FORGED` as an edit is
+
+Theme: robustness
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: med
+Raised by: 419-a-reviewer-that-could-not-run-is-asked-again (contract)
