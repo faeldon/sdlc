@@ -20,9 +20,10 @@ it would be in history for good. So is each match of a regular expression the ba
 `.sdlc/factory.toml` lists in `[evidence] redact` (354): text a host's own content check refuses,
 which the record, vouched and never edited, would otherwise carry into that check. The writer and
 the judge are each given the list by `factory.evidence_redact()`, its one reader, so the two never
-disagree; this module reads no config itself. Each version of the record is vouched for in the
-records ledger before it is written (`factory._vouch()`), and a record the script didn't write is
-never added to.
+disagree; this module reads no config itself. The reply the record sits beside is filed with each
+such match written the same way (`factory._host_redacted()`, 414). Each version of the record is
+vouched for in the records ledger before it is written (`factory._vouch()`), and a record the
+script didn't write is never added to.
 
 The judgement (`evidence_problems()`, the one judge). Each citation is checked against the
 record's latest run that started of that exact command (refused runs below), runs of whitespace
@@ -98,7 +99,8 @@ Parts of a call (249, 263). A citation no call ran whole counts as run when it i
 quotes respected; a substitution, subshell, here-string or background `&` never split, and a
 heredoc split around, its body kept with the command that opens it and the commands before and
 after it, on its line or others, parts of their own, 352; a `#` comment ending at its newline,
-its text no part, 356), but for the
+its text no part, 356; a line holding only whitespace, outside a heredoc's body or an open
+quote, ending a part as a comment-only line does and adding none, 414), but for the
 builder and the resolver only where that call's exit is the part's own: the last stage of the last
 command, or of any command in a trailing `&&` run when the call exited 0, so `pytest … | tail`
 never passes a failed pytest, and its refusal says to run it unpiped or after `set -o pipefail`,
@@ -650,12 +652,25 @@ def _heredoc_end(command: str, at: int, ends: list[tuple[str, bool, bool]]) -> i
     return at - 1
 
 
+# The lines holding only whitespace at a call's start (414): no part, as a comment line is none.
+BLANK_LEAD_RE = re.compile(r"\A(?:[ \t\r\f\v]*\n)+")
+
+
+def _blank_lines_dropped(command: str, newline: int) -> str:
+    """`command` with each line holding only whitespace right after its unquoted newline at
+    `newline`, outside a heredoc's body, taken out (414): a blank line ends a part as that
+    newline does, and adds none, as a comment-only line adds none (356)."""
+    rest = command[newline + 1 :]
+    return command[: newline + 1] + BLANK_LEAD_RE.sub("", rest)
+
+
 def command_parts(command: str) -> list[tuple[str, str]]:
     """A call's parts (249), each as `(separator before it, text)`, the first's separator `""`:
     its pipeline stages and chained commands, split at an unquoted `|`, `&&`, `||`, `;` or
     newline, an escaped or quoted one no split. A comment, from an unquoted `#` at a part's start
     or after whitespace, ends at its newline (356): its text is no part, a line holding only a
-    comment adds none, and the lines after it split as they would without it. A heredoc
+    comment adds none, and the lines after it split as they would without it. A line holding only
+    whitespace (414) is no part either: it ends one as the newline before it does. A heredoc
     (`<<WORD`, `<<-WORD`, its word quoted or not, `HEREDOC_RE`) is split around (352): its
     body, through its closing line (`_heredoc_end()`), joins the part that opens it, the parts
     after it on the line that opens it keep their own separators, and the next part starts after
@@ -666,6 +681,7 @@ def command_parts(command: str) -> list[tuple[str, str]]:
     `HEREDOC_RE` reads, or heredocs in two parts of one line), a `&` that runs in the background,
     a `|&`, or an empty part but a last one after `;` or a newline."""
     whole = [("", command.strip())]
+    command = BLANK_LEAD_RE.sub("", command)
     parts: list[tuple[str, str]] = []
     sep, start, i, quote, n = "", 0, 0, "", len(command)
     pending: list[tuple[str, bool, bool]] = []
@@ -706,6 +722,8 @@ def command_parts(command: str) -> list[tuple[str, str]]:
             if end is None:
                 return whole
             pending.clear()
+            command = _blank_lines_dropped(command, end)
+            n = len(command)
             if opener == len(parts):
                 i = end
                 continue
@@ -719,7 +737,7 @@ def command_parts(command: str) -> list[tuple[str, str]]:
             if command[start:i].strip() or (start and command[start - 1] != "\n"):
                 command = command[:i] + command[end:]
             else:
-                command, i = command[:start] + command[end + 1 :], start
+                command, i = command[:start] + BLANK_LEAD_RE.sub("", command[end + 1 :]), start
             n = len(command)
             continue
         elif ch == "|":
@@ -734,6 +752,9 @@ def command_parts(command: str) -> list[tuple[str, str]]:
             elif not (ahead == ">" or (i and command[i - 1] in "<>")):
                 return whole
         elif ch in ";\n":
+            if ch == "\n":
+                command = _blank_lines_dropped(command, i)
+                n = len(command)
             cut(i, ";", 1)
         i += 1
     if quote or pending:

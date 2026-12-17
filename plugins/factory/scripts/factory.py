@@ -5055,29 +5055,47 @@ def _defused(text: str, root: Path | None = None) -> str:
     return text
 
 
+def _host_redacted(text: str, root: Path) -> str:
+    """`text` with each match of the base branch's `[evidence] redact` (`evidence_redact()`)
+    written as `evidence.REDACTED`, as the evidence record writes it (414): a filed reply and its
+    record never disagree. `text` as it is when none matches or none is set."""
+    for shape in evidence_redact(root):
+        text = shape.sub(evidence.REDACTED, text)
+    return text
+
+
 def forbidden_lines(folder: Path, root: Path | None = None) -> list[str]:
     """Each line of a file in the change's folder that a shape in `DEFUSE` matches, or, given
-    `root`, one of its terms (`_terms()`), as `<path>:<line>`, the text never quoted: what the
-    repo's scan would refuse once it is committed."""
+    `root`, one of its terms (`_terms()`), or, in a reply that has an evidence record
+    (`evidence.evidence_record()`), a match of the base branch's `[evidence] redact` (414), as
+    `<path>:<line>`, the text never quoted: what the repo's scan, or the host's own content check,
+    would refuse once it is committed."""
     shapes = [shape for shape, _ in DEFUSE] + _terms(root)
     pattern = re.compile("|".join(shapes), re.IGNORECASE)
+    hosted = evidence_redact(root) if root is not None else ()
     found = []
     for path in sorted(p for p in folder.rglob("*") if p.is_file()):
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError):
             continue
+        reply = hosted and evidence.evidence_record(folder, path) is not None
         rel = path.relative_to(folder).as_posix()
-        found += [f"{rel}:{n}" for n, line in enumerate(lines, 1) if pattern.search(line)]
+        found += [
+            f"{rel}:{n}"
+            for n, line in enumerate(lines, 1)
+            if pattern.search(line) or (reply and any(s.search(line) for s in hosted))
+        ]
     return found
 
 
 @memo_call
 def cmd_defuse(root: Path, ident: str) -> int:
     """Rewrite each line in the change's folder that `forbidden_lines()` names, through
-    `_own_folder()` and `_defused()`, as the factory would have filed it: a record filed before
-    the rule, or by hand. Writes only those files, and only those shapes; prints what it changed
-    and what is still refused (none, unless a file isn't text)."""
+    `_own_folder()` and `_defused()`, and a reply with an evidence record through
+    `_host_redacted()` too (414), as the factory would have filed it: a record filed before the
+    rule, or by hand. Writes only those files, and only those shapes; prints what it changed and
+    what is still refused (none, unless a file isn't text)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -5086,6 +5104,8 @@ def cmd_defuse(root: Path, ident: str) -> int:
         path = folder / rel
         text = path.read_text(encoding="utf-8")
         new = _defused(_own_folder(text, folder.name), root)
+        if evidence.evidence_record(folder, path) is not None:
+            new = _host_redacted(new, root)
         if new != text:
             path.write_text(new, encoding="utf-8", newline="\n")
             changed.append(rel)
@@ -9454,8 +9474,9 @@ def cmd_agent(
     reply = next((r for r in reversed(replies) if holds(role, r, task)), replies[-1])
     # The reply is committed with the change: an agent quoting a command's output never files
     # this machine's paths, only the marks (`_placeholders()`), cites its own change's folder by
-    # its full name (`_own_folder()`), and holds no shape the repo's scan refuses (`_defused()`).
-    reply = _placeholders(_own_folder(reply, folder.name), root)
+    # its full name (`_own_folder()`), and holds no shape the repo's scan refuses (`_defused()`),
+    # nor one the host's `[evidence] redact` names, as its record writes it (`_host_redacted()`).
+    reply = _host_redacted(_placeholders(_own_folder(reply, folder.name), root), root)
     if task == "spec":
         return emit({**out, **_file_draft(root, folder, reply)})
     text = reply if reply.endswith("\n") else reply + "\n"

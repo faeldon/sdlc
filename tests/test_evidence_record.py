@@ -907,6 +907,35 @@ def test_a_command_after_a_comment_line_counts_as_run(tmp_path) -> None:
 
 
 @pytest.mark.portable
+def test_a_blank_line_ends_a_part() -> None:
+    """414: a line holding only whitespace ends a part, as a comment-only line does, and adds
+    none; a blank line inside a heredoc's body or an open quote is kept, and what kept a call
+    whole still does."""
+    parts = factory.evidence.command_parts
+    assert parts("cd wt\n\npython3 x") == [("", "cd wt"), (";", "python3 x")]
+    assert parts("\n\ncd wt\n  \t\n\npython3 x | tail -3\n\n") == [
+        ("", "cd wt"), (";", "python3 x"), ("|", "tail -3")
+    ]  # fmt: skip
+    assert parts("cat > x <<EOF\na\n\nb\nEOF\n\npython3 x") == [
+        ("", "cat > x <<EOF\na\n\nb\nEOF"), (";", "python3 x")
+    ]  # fmt: skip
+    assert parts("echo 'a\n\nb'\n\nls") == [("", "echo 'a\n\nb'"), (";", "ls")]
+    assert parts("cd wt\n# then\n\npython3 x") == [("", "cd wt"), (";", "python3 x")]
+    for whole in ("a;\n\nb", "a &&\n\nb", "a | \n\nb", "a $(b)\n\nc"):
+        assert parts(whole) == [("", whole)], whole
+
+
+def test_a_command_after_a_blank_line_counts_as_run(tmp_path) -> None:
+    """414: a call holding a blank line between its steps, cited by the command after it, reads
+    as run, its exit read as for any part; the command before it too, where its exit is told."""
+    call = _call("cd wt\n\npython3 x.py", 0)
+    assert _parted(tmp_path, "python3 x.py", [call]) == []
+    assert _parted(tmp_path, "cd wt", [call], "behaviour") == []
+    red = _parted(tmp_path, "python3 x.py", [{**call, "exit": 1}])
+    assert red == ["build/round-1.md: `python3 x.py`: its last run exited 1"], red
+
+
+@pytest.mark.portable
 def test_a_call_splits_around_a_heredoc() -> None:
     """352: a heredoc's body, up to its closing delimiter's line (tab-stripped for `<<-`), stays
     with the command that opens it, and the commands before and after it, on its own line or
@@ -1997,6 +2026,36 @@ def test_a_host_pattern_is_redacted_from_the_record(tmp_path, capsys, monkeypatc
     assert kept["why"] == "Blocked: grep -rn '<redacted>' tests/fixtures", kept
 
 
+def test_a_reply_is_filed_redacted_as_its_record(tmp_path, capsys, monkeypatch) -> None:
+    """414: with the base branch's `[evidence] redact` set, the filed reply holds no match of it,
+    each written as the record writes it, and its citation, redacted, still matches its run; a
+    match left in a reply (one filed before the pattern) is named by `forbidden_lines()` before
+    approve, and `defuse` redacts it, while the same text elsewhere in the folder is left."""
+    root = _change(tmp_path)
+    base_redacts(root, HOST_PATTERN)
+    folder = root / ".sdlc" / "work" / NAME
+    reply = f"Built: Widget-7 shows.\n\n## Evidence\n\n$ {HOSTED}\n"
+    _session(monkeypatch, reply, _stream((HOSTED, "a.txt:3: Widget-42", False)))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["evidence"]["problem"] is None, out
+    target = folder / "build" / "round-1.md"
+    filed = target.read_text(encoding="utf-8")
+    assert not re.search(HOST_PATTERN, filed), filed
+    assert "Built: <redacted> shows." in filed
+    assert "$ grep -rn '<redacted>' tests/fixtures" in filed, filed
+    assert factory.evidence.evidence_problems(root, folder, target, "builder") == []
+    assert factory.forbidden_lines(folder, root) == []
+    target.write_text(filed + "Widget-9\n", encoding="utf-8", newline="\n")
+    (folder / "notes.md").write_text("Widget-9\n", encoding="utf-8", newline="\n")
+    line = len(filed.splitlines()) + 1
+    assert factory.forbidden_lines(folder, root) == [f"build/round-1.md:{line}"]
+    assert factory.forbidden_lines(folder) == [], "the host's patterns only given root"
+    code, out = _run(capsys, factory.cmd_defuse, root, "008")
+    assert code == 0 and out["changed"] == ["build/round-1.md"] and out["left"] == [], out
+    assert target.read_text(encoding="utf-8").endswith("<redacted>\n")
+    assert (folder / "notes.md").read_text(encoding="utf-8") == "Widget-9\n"
+
+
 def test_no_host_pattern_leaves_the_record_as_it_was(tmp_path, capsys, monkeypatch) -> None:
     """354: with no `[evidence] redact` on the base branch, the record is what it was before."""
     root = _change(tmp_path)
@@ -2008,6 +2067,8 @@ def test_no_host_pattern_leaves_the_record_as_it_was(tmp_path, capsys, monkeypat
     text = (folder / "build" / "round-1.evidence.md").read_text(encoding="utf-8")
     assert HOSTED in text and "a.txt:3: Widget-42" in text
     assert factory.evidence._redacted(HOSTED) == HOSTED
+    filed = (folder / "build" / "round-1.md").read_text(encoding="utf-8")
+    assert filed == reply, "414: a reply with no pattern is filed as it was"
 
 
 def test_a_record_from_before_the_pattern_still_matches(tmp_path, capsys, monkeypatch) -> None:

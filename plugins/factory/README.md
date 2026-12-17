@@ -961,7 +961,8 @@ retry = 5                                  # minutes to the next try when the ho
 [evidence]                                 # what an evidence record never holds, beyond a
                                            # credential, read from the base branch
 # redact = ['(?i)\bwidget-\d+\b']          # each match written as <redacted> in a record's
-                                           # commands, output and whys: text your own check
+                                           # commands, output and whys, and in the filed
+                                           # reply: text your own check
                                            # refuses in any committed file
 
 [models]                                   # override a role's model (else the rule above),
@@ -1029,7 +1030,8 @@ builder that greps for that pattern would otherwise leave it in its evidence rec
 change commits and no one may edit, and the landing's gate would go red on it. A citation of the
 command as it ran still matches its redacted run. A pattern that isn't a regular expression, or
 that matches the empty string, is a warning naming it in `config` and `start`, and is left out.
-The reply itself is the agent's text, not a record: a pattern in it can be edited out by hand.
+The reply the record sits beside is filed with each match written the same way, and `defuse`
+rewrites one filed before the rule.
 
 `serve`, `shoot` and `paths` must all be set for a UI review; the screenshot command is yours, so
 any tool that writes a PNG to `{out}` will do, and Playwright's CLI is one (`npx playwright
