@@ -249,12 +249,6 @@ See .sdlc/work/356-evidence-comment-ends-at-newline/notes.md in its commit.
 Raised 2026-12-13.
 Theme: evidence
 
-## [2026-12-14-23] [idea] Have open-seed recheck that nits taken in beyond the group are still free
-
-Left undone by 371-undone-notes-as-nits, carried forward when it landed: `open-seed` doesn't check again that a nit the drafts take in beyond the group is still free at the yes: `start` refuses one claimed when it asks (R14), but a change opened between the question and the yes could claim it, and both would then retire it.
-See .sdlc/work/371-undone-notes-as-nits/notes.md in its commit.
-Raised 2026-12-14.
-
 ## [2026-12-14-27] [idea] Catch Bash rule matcher drift when `claude` updates
 
 Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matcher drift on a later `claude`: since D1, `deny` and `ask` rules always fall back, so drift can no longer unbind one; a later release that matched the wrapper could still make a host's narrow `allow` rule stop matching under `auto`, sending a call to the classifier. A follow-up could rerun the capture's recipe as a person's step on each `claude` update. Not in this change's scope.
@@ -282,12 +276,6 @@ Paths: scripts/metrics.py
 Cost: S
 Value: med
 Raised by: 377-user-only-writes-ask
-
-## [2026-12-15-3] [idea] Stop when an agent removes a direction told during its session
-
-Left undone by 378-mid-run-findings, carried forward when it landed: `session_edits()` compares each watched file's text as the session started with its text as it ended. A builder that removed a direction `tell` wrote mid-session, putting back exactly the text its session started with, reads as no change at all, so the direction is lost without a stop. Closing it needs the records ledger's length (or the newest person's-write row for the change) noted when the session starts, and a stop when a row was added during the session but the ledger ends where it began. Out of R3's scope; follow-up.
-See .sdlc/work/378-mid-run-findings/notes.md in its commit.
-Raised 2026-12-15.
 
 ## [2026-12-15-5] [idea] Bring a far-behind change up to date before the train stacks it
 
@@ -340,14 +328,6 @@ Read each change's records once in retro(). scripts/retro.py's report_figures() 
 Theme: retro
 Raised 2026-12-16.
 
-## [2026-12-16-12] [idea] Refuse a round whose build edits the register
-
-A change's branch never edits `.sdlc/work/inbox.md`, but the rule is checked only at the landing's `commit`, after the build, every review round and the approver have read a diff that can never land. Seen in one host on one day: the base's check went red over a new register entry, and two of three changes built meanwhile "fixed" it by editing the register on their branch; each reached ready and was refused at `commit`, and one cost an escalation and a paid reask. Proposed: `gate` (or `verdicts`) refuses a round whose working tree touches the register, naming the file and the way out (entries go in the change's `entries.md`, which close files), so the builder restores it at its next fix in round 1; the builder's task can also say the rule beside "never commit", but the check is what holds. The issue's second half, a refused `commit` that stays `eject` after its cause is gone, is 2026-12-15-6.
-
-Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md
-Issue: #394
-Theme: factory
-
 ## [2026-12-17-2] [idea] The review-staleness signal honours the base branch's ignore rules
 
 Left undone by 405-landing-honours-the-base-ignore, carried forward when it landed: The review-staleness signal (`land_unreviewed()`, through `factory._tree_hashes()` and `_changed_with_fork()`) still counts an untracked file the base ignores as "changed since its last review", and the build-round snapshot records it. So a gate's output written before the commit takes an `auto` landing away (the gate is the person's), and a relanded change carrying such output asks the person. This change covers the untracked and dirty checks alone, as its intent scopes; the test lands as the person for that reason.
@@ -392,3 +372,14 @@ Paths: plugins/factory/MACHINE.md
 Cost: S
 Value: med
 Raised by: 417-machine-sharing-explained (context)
+
+## [2026-12-17-9] [nit] read `sdlc.py nits` once in `open-seed`
+
+Left undone by 412-three-guards-the-factory-lacks, filed as a nit when it landed: `open-seed` reads `sdlc.py nits` twice when the group holds a nit and the drafts also take one in beyond the group: once in `_group_closed()` and once in `beyond_refusals()`. One reading could serve both.
+See .sdlc/work/412-three-guards-the-factory-lacks/notes.md in its commit.
+
+Theme: factory
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: low
+Raised by: 412-three-guards-the-factory-lacks
