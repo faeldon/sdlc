@@ -66,16 +66,6 @@ set up by an early version.
 Theme: setup
 Priority: low
 
-## [2026-10-26-13] [idea] Support moving the change folder, once a host needs it
-
-027 fixed the folder at .sdlc/work/ and supports one move only, from the old work/. Moving it
-again, or choosing a path, was left out on purpose: no host needs it. It would need a `Move work`
-commit with an `Sdlc-Work: from= to=` trailer, a resolver giving the folder at any commit, and a
-rule every reader of history follows. History from .sdlc/work/ on sits at one path, so nothing
-from before has to be carried back. See work/027-work-path/spec.md (Alternatives rejected).
-Theme: setup
-Priority: low
-
 ## [2026-11-10-2] [idea] Cover the tool prompts a default-mode host's skills meet
 
 What 2026-10-26-5 first set out to do, left once 047 found no prompt recorded here
