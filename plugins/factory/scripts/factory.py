@@ -2157,8 +2157,7 @@ HELD = Path("runs") / "held.md"
 HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
 # An approving hold (303): what its yes approves, the digest of the run it approved
 # (`run_digest()`), and when `hold --release` spent it. `factory_records.py` copies the first and
-# the last, pinned.
-SINCE_RE = re.compile(r"^SINCE: (\S+)\s*$")
+# the last, pinned. Its `SINCE:` line reads with the step record's `SINCE_RE`, bound below.
 APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
 RUN_RE = re.compile(r"^RUN: ([0-9a-f]{64})\s*$")
 RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
@@ -2207,7 +2206,6 @@ ITALIC_RE = re.compile(r"(?<![*\w])\*(?![\s*])((?:[^*\n]|\n(?![ \t]*\n))+?)(?<!\
 # Stands for a `*` inside a code span while the italics are read, so it opens or closes none.
 CODE_STAR = "\0"
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
-FENCE_RE = re.compile(r"^\s*(```|~~~)")
 DEF_RE = re.compile(
     r"^(\s*)(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:def|class|function)\s+([A-Za-z_$][\w$]*)"
 )
@@ -5447,12 +5445,19 @@ def read_hold(text: str) -> dict | None:
 
 def _record_write(path: Path, text: str, append: bool = False) -> None:
     """Write one of the machine's records: replaced atomically, or with `append` added to the end
-    of `path`, its folder made first. Raises what the write raises; every caller drops `OSError`."""
+    of `path`, its folder made first. Raises what the write raises; every caller drops `OSError`.
+    An append never follows a symlink (409): a record in a change's tree is the builder's to
+    replace, so a link there raises `OSError` rather than writing where it points, and where `os`
+    has `O_NOFOLLOW` (not on Windows) the open refuses one swapped in after the check too."""
     if not append:
         _write_atomic(path, text)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as f:
+    if path.is_symlink():
+        raise OSError(f"{path} is a symlink")
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    with open(os.open(path, flags, 0o666), "a", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 

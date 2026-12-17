@@ -3016,6 +3016,28 @@ def test_a_history_that_cannot_be_written_never_stops_a_step(tmp_path, monkeypat
     assert row["cpu"] == 2.0 and row["step"] == "gate", row
 
 
+def test_a_record_append_never_follows_a_symlink(tmp_path) -> None:
+    """409: an append to a record path that is a symlink raises `OSError`, which every caller
+    drops: the file the link names is never written and the link is left alone. A plain file and
+    a missing one are appended to as before."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("theirs\n", encoding="utf-8", newline="\n")
+    record = tmp_path / "change" / "runs" / "use.jsonl"
+    record.parent.mkdir(parents=True)
+    try:
+        record.symlink_to(outside)
+    except OSError:
+        pytest.skip("this platform can't make a symlink")
+    with pytest.raises(OSError):
+        factory._record_write(record, '{"a": 1}\n', append=True)
+    assert outside.read_text(encoding="utf-8") == "theirs\n"
+    assert record.is_symlink() and record.resolve() == outside.resolve()
+    plain = tmp_path / "change" / "runs" / "new" / "plain.jsonl"
+    factory._record_write(plain, '{"a": 1}\n', append=True)
+    factory._record_write(plain, '{"b": 2}\n', append=True)
+    assert plain.read_text(encoding="utf-8") == '{"a": 1}\n{"b": 2}\n'
+
+
 def _seed(root: Path, step: str, level: str, cores: float, n: int = 6) -> None:
     """Give `(step, level)` `n` runs of `cores` each in the machine's history."""
     path = _common(root) / factory.MACHINE_HISTORY
