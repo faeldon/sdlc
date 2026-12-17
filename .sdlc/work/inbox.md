@@ -197,17 +197,6 @@ Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matche
 See .sdlc/work/376-bash-rules-keep-holds/notes.md in its commit.
 Raised 2026-12-14.
 
-## [2026-12-14-32] [nit] Let the arbiter count a checks.md check as a requirement's proof, as the code reviewer and approver do
-
-Left undone by 375-checks-count-and-quiet-history, filed as a nit when it landed: pre-existing: plugins/factory/agents/arbiter.md:56: the arbiter keeps a change when "a requirement it names really has no code or no test", with no exemption for one that only a revert could fail and that `checks.md` proves. It could still keep a "no test" finding for such a requirement. Add the same clause the code reviewer and approver now carry. The intent's title says "every factory role", but its Outcome names only those two, so I've filed this instead of sending it back.
-See .sdlc/work/375-checks-count-and-quiet-history/notes.md in its commit.
-
-Theme: robustness
-Paths: plugins/factory/agents/arbiter.md
-Cost: S
-Value: med
-Raised by: 375-checks-count-and-quiet-history
-
 ## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
 
 Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
@@ -251,27 +240,6 @@ Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forw
 See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
 Raised 2026-12-17.
 
-## [2026-12-17-12] [nit] filter the gate compare and the acceptance digest through `_unlanded()`
-
-Left undone by 415-landing-follow-ups-ignore-retry-and-behind, filed as a nit when it landed: `factory._tree_hashes()` still counts a path the base ignores in its two other readers: the gate's before/after compare (whether the gate changed the tree) and the build's identity digest for acceptance (`accept_build()`). Neither is the review staleness this change was for, but a gate's ignored output written between the build gate and the landing could still move the digest; filter them through `landing._unlanded()` if a landing is ever seen held on it.
-See .sdlc/work/415-landing-follow-ups-ignore-retry-and-behind/notes.md in its commit.
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
-Cost: S
-Value: low
-Raised by: 415-landing-follow-ups-ignore-retry-and-behind
-
-## [2026-12-17-13] [nit] begin moves branches before writing train state, so a crash between the two leaves moved branches and no record of them; record the undo first (see Medium)
-
-Raised by the security review of 415-landing-follow-ups-ignore-retry-and-behind, round 1: plugins/factory/scripts/landing.py:3310: begin moves branches before writing train state, so a crash between the two leaves moved branches and no record of them; record the undo first (see Medium)
-
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 415-landing-follow-ups-ignore-retry-and-behind (contract)
-
 ## [2026-12-17-18] [nit] Unset SDLC_FACTORY_AGENT_SESSION in a fixture so the tell tests pass inside an agent session
 
 Left undone by 421-unrun-guarded-and-shown-and-a-hold-kept-while-it-waits, filed as a nit when it landed: The `tell` tests in `tests/test_factory_edits.py` (378, 412) fail when the suite runs inside a factory agent's session, which has `SDLC_FACTORY_AGENT_SESSION` set, so `tell` refuses. They pass with it unset. A conftest fixture that unsets it for the tests would let a builder run them as they are.
@@ -282,3 +250,13 @@ Paths: tests/conftest.py, tests/test_factory_edits.py
 Cost: S
 Value: med
 Raised by: 421-unrun-guarded-and-shown-and-a-hold-kept-while-it-waits
+
+## [2026-12-17-19] [nit] the test runs `cmd_train(root)` between `land` and `--stop`, which sets `mine["pre"]`, so deleting the `or _landing_commit(tree, name) is not None` half of `committed` in `_train_stop()` would still pass it; add a stop straight after `land`, before any `cmd_train(root)`, asserting no `moved_undo`
+
+Raised by the test review of 422-landing-robustness-undo-first-ignored-digest-checks-proof, round 2: tests/test_land.py:4652: the test runs `cmd_train(root)` between `land` and `--stop`, which sets `mine["pre"]`, so deleting the `or _landing_commit(tree, name) is not None` half of `committed` in `_train_stop()` would still pass it; add a stop straight after `land`, before any `cmd_train(root)`, asserting no `moved_undo`
+
+Theme: tests
+Paths: tests/test_land.py
+Cost: S
+Value: med
+Raised by: 422-landing-robustness-undo-first-ignored-digest-checks-proof (correctness)
