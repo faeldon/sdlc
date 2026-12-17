@@ -237,3 +237,9 @@ Paths: tests/test_land.py
 Cost: S
 Value: med
 Raised by: 422-landing-robustness-undo-first-ignored-digest-checks-proof (correctness)
+
+## [2026-12-17-20] [idea] Replace the user-only guard with output checks and a plain-request consent
+
+Replace the user-only guard with output checks and a plain-request consent. (1) Every script step that publishes or commits (sync, ship, close, inbox-commit) checks the artifact it handles against the fields its skill requires (an intent's serves: when a product doc exists, origin:, filled sections, no scaffold left), and refuses with what is missing and the skill step that supplies it, so a model that wrote it by hand is steered to fix it or hand back to the skill. (2) A plain request is consent: guide/process.md's "a user-only skill's steps are never run by hand" becomes "the script checks what is written", as the factory and autopilot already treat one yes as covering many writes. (3) Close's measure records which stages ran outside their skill (a trailer such as Sdlc-By-Hand: intent, read from the transcript as approvals already are), and the retro counts hand runs and their defects against skill runs. (4) Retire scripts/guard.py and its PreToolUse hook, and their docs and tests. (5) Optionally, setup writes one Claude Code ask rule on sdlc.py new, so a public issue never opens unasked; a test on Claude Code 2.1.351 showed an ask rule holds even inside a skill whose allowed-tools grants the command, so it adds one prompt after intent's yes. Why: the guard enforces process by parsing shell, a race it can't finish (a flock … bash -c wrapper already slips past), costs four changes in three days, and has fired almost only on mentions; the incident it was built for (issue #236, serves: skipped) is a missing-field defect that output checks catch on any path. Tier 2: it changes the process contract and the hooks.
+Theme: permissions
+Raised 2026-12-17.
