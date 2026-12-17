@@ -315,7 +315,9 @@ spec.
   carrying a default or the landing's `issue` signal. The ledger protects against an agent's Edit
   and Write tools, which work in the change's worktree; it does not protect against a shell
   command that can reach the git common dir, which could append to the ledger itself.
-- **One machine budget.** Every heavy step the factory starts, from every worktree, takes a weight
+- **One machine budget.** New to how parallel changes share the machine? [MACHINE.md](MACHINE.md)
+  explains the model, how to read the board's strip and the waits, and the tuning; the bullets
+  here state the rules. Every heavy step the factory starts, from every worktree, takes a weight
   from one pool of machine slots, the base branch's `[machine] slots` (unset, the usable cores),
   before it starts: a gate (a build round's, a landing's, with or without `--build`) and a `check`
   three quarters of the pool, divided by `gate_jobs` when the base branch still sets it (one gate on

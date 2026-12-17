@@ -1,0 +1,201 @@
+# How the factory shares the machine
+
+This page explains how parallel changes share one machine, for someone new to the plugin. It
+doesn't define any rule. Each rule is stated exactly once, in the factory's [README](README.md)
+(the *One machine budget*, *Per-command slots* and *The gate queue* bullets) and in
+[REFERENCE.md](../../docs/REFERENCE.md)'s *The machine's share: `SDLC_CPUS`*. Each part below
+explains in plain words first, then points to where the rule is stated. Where this page and those
+two disagree, they are right, and this page needs fixing.
+
+## The model
+
+**Slots are a booking ledger, not a CPU fence.** The machine has one pool of slots: the base
+branch's `[machine] slots` in `.sdlc/factory.toml`, which defaults to the number of usable
+cores. Before a heavy step starts, it books some of those slots, and it gives them back when it
+ends. Nothing stops a step from using more CPU than it booked, and nothing stops work outside
+the factory (another app, a container's VM, the operating system's own indexing) from using
+cores that nobody booked. The ledger only decides *who may start*. The CPU belongs to whoever is
+running.
+
+**Each kind of step has a weight**, the number of slots it books. A gate (the repo's check), a
+`factory.py check`, a `precheck` and an `accept` weigh a large share of the pool. An agent weighs
+one slot, and a UI reviewer two. These weights belong to the plugin, and no key sets them. The
+exact shares are in `step_weight()` and the README's *One machine budget*.
+
+**A hold lasts while the step runs.** A gate holds its slots from the moment its check starts
+until it exits. An agent is different: by default it holds its slot **per command**. Each Bash
+call the session runs books the slot for as long as that call runs, and lets it go when the
+call returns. While the session is thinking (waiting on the model), it holds nothing. So a long
+agent session doesn't sit on a slot, and a gate waits only behind commands that are actually
+running. Where per-command holds can't be relied on, the session holds its slot for its whole
+run. The README's *Per-command slots* lists those cases.
+
+**Each step is told its share.** A step runs with `SDLC_CPUS` set to its share of the machine:
+the usable cores times its fixed weight over the pool. A check can read it
+(`pytest -n "${SDLC_CPUS:-auto}"`) or ignore it. REFERENCE.md's *The machine's share* has the
+arithmetic and examples.
+
+## The admission path
+
+A step that wants to start goes through these checks in order, and starts at the first point
+where all of them pass. If any check fails, it waits and tries again on the next poll.
+
+1. **Its slots are free.** Its place in the queue (below) must give it enough free slots for its
+   weight. A gate on its fixed weight also needs one of the pool's first `gate_jobs` slots,
+   called its *turn*, so gates on their fixed weight don't pile up.
+2. **No memory pressure.** If its slots are free but the machine reports memory pressure, it
+   lets the slots go again and waits. A machine that gives no memory reading never waits here.
+   What counts as pressure on each platform: REFERENCE.md, *The machine's share*.
+3. **Its cores fit. This check applies only to a step admitted by measured fit.** Each step that
+   held its slots long enough to measure records the cores it actually used in
+   `sdlc-factory-machine-history.jsonl` in the git common dir, by step and level. A round's gate
+   and a landing's gate are kept apart. Once a step's step and level have enough runs there, and
+   the machine gives a CPU reading (`cpu_reading()`: the load average, and on Linux CPU pressure
+   too), the step is **admitted by measured fit**:
+   - it books only the slots its measured cores need (`measured_cores()`, then `fit_weight()`),
+     never more than its fixed weight;
+   - it starts only once those cores fit under the usable cores (`usable_cores()`) beside what
+     is already busy. *Busy* is the larger of two numbers: the load average, and the cores the
+     other live holds declare (`_cpu_busy()`). Cores owed to a step ahead of it in the queue are
+     added on top (`_waiting_cores()`).
+
+   A step with no history, too little history, or no CPU reading (Windows has none) is admitted
+   on its **fixed weight**, with no cores check, as the fallback. A reading that fails partway
+   through a wait switches the step to its fixed weight for good. A step that is alone in the
+   pool never waits on cores, unless a step ahead of it in line is waiting for them. Neither does
+   a check run from inside an agent's session, since the agent's slot already covers it.
+
+All three checks share one clock, `SLOT_WAIT`, shown as an hour in the README. An agent's single
+command has its own shorter clock, `COMMAND_WAIT`. What happens when a wait runs out depends on
+the step: README, *One machine budget*. The code is `machine_slots()` in
+`plugins/factory/scripts/factory.py`.
+
+## The queue
+
+Steps don't race for freed slots. Each waiting step leaves a ticket in the git common dir, and
+freed slots go to tickets in queue order (`queue_order()`):
+
+1. **level first:** `land` (a landing's steps), then `urgent` (a change you marked with
+   `factory.py urgent`, or a `normal` step that has waited long enough), then `normal`;
+2. **then dependents:** the change that more open changes wait on (by `depends_on:` or a hold)
+   goes first;
+3. **then the longest wait.**
+
+Each step ahead in line claims the free slots it may take, up to its weight (`take_plan()`). This
+is what stops a stream of light steps from starving a heavy one: a 1-slot agent command can't
+grab a slot that a 7-slot gate ahead of it is collecting. The same idea applies to cores. While a
+step ahead in line waits for cores, the cores it needs count as **in use** for every step behind
+it. Without that, a light step would always fit under the load where the heavy one doesn't, would
+start, and would push the load up again, and the heavy step would never run. Owed cores make a
+light step wait its turn on CPU just as it does on slots.
+
+Nothing pre-empts a step that is already running. The README's *The gate queue* states the order
+exactly.
+
+## Reading what you see
+
+**The board's strip** (from `machine_use()` and `gate_queue()` in `scripts/sdlc.py`, drawn by
+`scripts/board.html`) shows a line like:
+
+```text
+1 of 10 slots in use (agent 1); by measured fit 1, by fixed weight 0 · memory: no pressure at …
+```
+
+- `1 of 10 slots in use` counts **booked** slots: the weights of the live holds. It is not the
+  CPU in use. A machine can be fully busy with one slot booked (see the worked cases).
+- `(agent 1)` gives the booked slots by kind of step.
+- `by measured fit … by fixed weight …` gives the same slots by how each step was admitted.
+- `memory: …` is the last memory reading a waiting step took, and when it was taken. Before the
+  first reading it says `no memory reading yet`.
+
+Under that line comes `gate queue: N` and one entry per waiting step, in the order freed slots
+go to them: its kind and weight, its level, the open changes waiting on it, how long it has
+waited, and why it waits. A waiting change's card shows the same as `waiting for the machine:
+place … · … · … · <cause>`.
+
+**`sdlc.py status`** prints the same two things: a `Gate queue` section while anything waits,
+and a `Machine` line while any step holds slots:
+
+```text
+■ Machine: 1 of 10 slots in use (agent 1); by measured fit 1, by fixed weight 0
+```
+
+**The causes** on a ticket (`CAUSE_WORDS`):
+
+- `slots full`: the slots it needs aren't free, because other steps have booked them or a step
+  ahead in line is owed them.
+- `memory pressure`: its slots are free, but the machine reports memory pressure.
+- `cores busy`: its slots are free, but it was admitted by measured fit and its cores don't fit
+  beside the load (or beside the other holds' declared cores, or cores owed to steps ahead).
+- `cause unknown`: a ticket from a writer that didn't say.
+
+**The `waiting for …` messages** a step prints, once each, on stderr:
+
+- `NNN-slug: waiting for 7 gate slots (9 of 10 in use)`: slots.
+- `NNN-slug: waiting for an agent slot (4 of the 4 slots agents may hold in use; 4 of 10 in the
+  pool)`: an agent names its own room first, because agents may never hold the whole pool.
+- `NNN-slug: waiting for memory (the machine reports memory pressure)`: memory.
+- `NNN-slug: waiting for cores (9.5 of 10 in use, this step needs 2.0)`: cores. Here
+  `in use` means busy as the admission path computes it, including owed cores, not booked slots.
+- `NNN-slug: place 2 in line for an agent slot (normal; 1 open changes wait on it; waited 40s)`:
+  its place, printed again whenever the place or the level changes.
+
+An agent's single command prints none of these. If its slot doesn't come free within
+`COMMAND_WAIT`, it exits 75 with one line naming the machine's slots, like `NNN-slug: the
+machine's slots stayed short for 301.4s, so the command didn't run`.
+
+## Worked cases
+
+**Free slots, and nothing starts.** The strip says `1 of 10 slots in use`, and six agent commands
+wait with `cores busy`. This is correct. The commands were admitted by measured fit, so each needs
+its cores to fit under the 10 usable cores beside the load average. The 1-minute load average
+was 12 to 15, for two reasons:
+
+- it decays over minutes, so it still carried a burst of builds that had already ended;
+- work outside the factory (a container's VM, file-system indexing, a malware scan) was using
+  about three cores that no slot booked.
+
+So *busy* was above 10, and no command fit. Nothing is stuck: as the load average decays, the
+head of the line fits first and starts, and the others follow in order. Compare the stall with
+`uptime` or a process monitor, not with the slot count.
+
+**A gate admitted by fit beside agents.** A round's gate whose history says it uses about 4 cores
+books the slots 4 cores need, not its full fixed weight. It takes no gate turn, because its cores
+already bound it. Agent commands can keep running beside it. The gate waits only until its 4
+cores fit beside the load and the agents' declared cores, and two such gates whose cores fit
+together run at once.
+
+**A memory veto.** A gate's slots are free, but the machine reports memory pressure. It lets
+them go, prints `waiting for memory (the machine reports memory pressure)` once, and its ticket
+says `memory pressure`. Steps behind it that find a slot of their own read memory too, and wait
+on memory rather than on a slot. All of them start once the reading clears. The time is counted
+in the gate record's `Waited:`, not in its `Seconds:`.
+
+**A wait past `SLOT_WAIT`.** A build round's gate that can't start within `SLOT_WAIT` records no
+attempt and parks the change on `gate slot` (or on `memory`), to be retried. A landing's gate
+stops the train instead. A `check` exits 1. An agent session reports a problem naming the
+machine's slots. README, *One machine budget*, has the full list. A wait that long usually means
+the pool is sized too small for what you run at once, or work outside the factory is holding
+the CPU.
+
+## Tuning
+
+- **`[machine] slots`** on the base branch is the pool's size, and the one bound. Raising it lets
+  more start at once, and each step's `SDLC_CPUS` shrinks to match. Lowering it does the
+  opposite. Size it from the evidence below, not by feel.
+- **`[commands] round_check`** gives a build round's gate a narrower check (the round's changed
+  paths) than the landing's full `check`. A round's gate is measured apart from a landing's, so
+  a lighter round check soon books fewer slots by measured fit and starts sooner.
+- **How many changes you run at once** is the biggest lever. Each running build's agent commands
+  and gates draw from the same pool. More changes than the pool can feed only lengthen every
+  queue.
+- **The evidence:**
+  - each change's `runs/machine-use.jsonl`: per step, the cores it used against the share it was
+    given, and the slots it held;
+  - `runs/machine-waits.jsonl`: per wait, its seconds on slots or cores and on memory;
+  - the `Sdlc-Use` (and `Sdlc-Lead`'s wait) trailers close writes from those files onto each
+    `Close` commit;
+  - the retrospective's cores-used and wait figures, by step and by cause.
+
+  A step that uses well under its share most of the time points to a pool that could be larger.
+  Long `cores busy` waits with low slot use point to load the factory doesn't book.

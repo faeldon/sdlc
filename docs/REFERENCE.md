@@ -299,7 +299,8 @@ finds first, or `none on PATH`: an interpreter that isn't the host's shows there
 With `sdlc-factory`, one budget covers the machine: the base branch's `[machine] slots` in
 `.sdlc/factory.toml`, a pool of slots that every heavy step the factory starts takes a weight from
 before it starts, waiting its turn when the pool is full (`plugins/factory/README.md`, *One
-machine budget*). Unset, the pool is the usable cores. A gate and an acceptance run weigh three
+machine budget*; [`plugins/factory/MACHINE.md`](../plugins/factory/MACHINE.md) explains the
+model, the waits and the board's strip for a newcomer). Unset, the pool is the usable cores. A gate and an acceptance run weigh three
 quarters of the pool (divided by `gate_jobs` when the base branch still sets it, a key now
 deprecated), an agent one slot, a UI reviewer two. Agents hold per command by default: an
 agent's slot is taken by each Bash call its session runs, for as long as that call runs, never by
