@@ -92,9 +92,19 @@ def git_identity(tmp_path_factory):
     git, in every test and in every child it starts, reads no global or system config (353): a
     person's `commit.gpgsign` or `init.defaultBranch` never reaches a test, and a test that needs
     a setting sets it itself. Set once a session on a `MonkeyPatch` of its own, so a test's own
-    `monkeypatch.undo()` never takes any of it away; a test's own patch still lasts that test."""
-    path = tmp_path_factory.mktemp("git") / "gitconfig"
-    path.write_text("", encoding="utf-8", newline="\n")
+    `monkeypatch.undo()` never takes any of it away; a test's own patch still lasts that test.
+    Nor does git's default global ignore or attributes file, which it reads whatever config it
+    is given (413): the config names empty ones."""
+    folder = tmp_path_factory.mktemp("git")
+    for name in ("ignore", "attributes"):
+        (folder / name).write_text("", encoding="utf-8", newline="\n")
+    path = folder / "gitconfig"
+    path.write_text(
+        f"[core]\n\texcludesFile = {(folder / 'ignore').as_posix()}\n"
+        f"\tattributesFile = {(folder / 'attributes').as_posix()}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     with pytest.MonkeyPatch.context() as patched:
         patched.setenv("GIT_CONFIG_GLOBAL", str(path))
         patched.setenv("GIT_CONFIG_NOSYSTEM", "1")

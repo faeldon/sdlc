@@ -239,8 +239,8 @@ def train_run_held(home: Path) -> bool:
 
 
 def _common_dir(home: Path) -> Path | None:
-    common = sdlc._git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common) if common else None
+    """`home`'s git common dir, None outside git: `sdlc.git_common_dir()`, the one reader (413)."""
+    return sdlc.git_common_dir(home)
 
 
 def _lock_held(home: Path, name: str) -> bool:

@@ -99,6 +99,40 @@ def test_no_test_reads_the_persons_global_or_system_git_config(tmp_path: Path, m
     assert signed.returncode != 0, "the stand-in system config never asked to sign"
 
 
+def _git_out(root: Path, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=root, capture_output=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+@pytest.mark.portable
+def test_a_global_ignore_never_reaches_a_test(tmp_path: Path, monkeypatch) -> None:
+    """413: git's default global ignore and attributes files (`$XDG_CONFIG_HOME/git/ignore` and
+    `attributes`), which it reads whatever `GIT_CONFIG_GLOBAL` names, never reach a test:
+    `conftest.py`'s config points `core.excludesFile` and `core.attributesFile` at empty files.
+    The stand-ins do bite once that config is taken away."""
+    home = tmp_path / "home"
+    (home / ".config" / "git").mkdir(parents=True)
+    (home / ".config" / "git" / "ignore").write_text("*.hidden\n", encoding="utf-8", newline="\n")
+    (home / ".config" / "git" / "attributes").write_text(
+        "*.txt marked\n", encoding="utf-8", newline="\n"
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git_out(root, "init", "-q")
+    (root / "x.hidden").write_text("x\n", encoding="utf-8", newline="\n")
+    (root / "y.txt").write_text("y\n", encoding="utf-8", newline="\n")
+
+    assert "x.hidden" in _git_out(root, "status", "--porcelain")
+    assert "unspecified" in _git_out(root, "check-attr", "marked", "y.txt")
+
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-such-config"))
+    assert "x.hidden" not in _git_out(root, "status", "--porcelain"), "the stand-in never bit"
+    assert "set" in _git_out(root, "check-attr", "marked", "y.txt"), "the stand-in never bit"
+
+
 @pytest.mark.portable
 def test_a_tests_own_undo_keeps_git_from_the_persons_config(monkeypatch) -> None:
     """A test that calls `monkeypatch.undo()` part way (to run on with its stand-ins gone) still

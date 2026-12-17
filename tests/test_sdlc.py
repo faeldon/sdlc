@@ -1632,6 +1632,21 @@ def test_status_context_and_nits_read_a_trunk_that_isnt_main(
     assert sdlc.cmd_nits(tree, None, "001") == 0, capsys.readouterr().err
 
 
+def test_context_takes_its_base_from_the_main_checkout(tmp_path: Path, capsys) -> None:
+    """413: run from a change's worktree, `context` diffs against the main checkout's `[git]
+    base`, never the one the change's own config names, so a change can't steer its review."""
+    root = _repo(tmp_path)
+    _git(root, "branch", "other")
+    tree = _opened(root)
+    (tree / ".sdlc").mkdir(exist_ok=True)
+    (tree / ".sdlc" / "config.toml").write_text(
+        '[git]\nbase = "other"\n', encoding="utf-8", newline="\n"
+    )
+    capsys.readouterr()
+    assert sdlc.cmd_context(tree) == 0
+    assert json.loads(capsys.readouterr().out)["base"] == "main"
+
+
 def test_base_refuses_without_a_base_branch(tmp_path: Path, capsys) -> None:
     root = _repo(tmp_path)
     tree = _opened(root)

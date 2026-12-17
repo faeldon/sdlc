@@ -142,6 +142,32 @@ def test_the_common_dir_is_read_in_one_place(tmp_path, monkeypatch) -> None:
     assert sdlc.git_common_dir(later).resolve() == (later / ".git").resolve()
 
 
+@pytest.mark.portable
+def test_closing_and_the_board_read_the_common_dir_through_sdlc(tmp_path, monkeypatch) -> None:
+    """413: `closing.py`'s lock path and `board.py` ask `sdlc.git_common_dir()`, never git
+    themselves, with the same answers: `sdlc.lock` in the common dir from any worktree, and
+    `.sdlc/lock` outside git."""
+    for name in ("closing.py", "board.py"):
+        text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        assert "--git-common-dir" not in text, f"{name} reads the common dir itself"
+    board = sdlc._load_board()
+    root = _repo(tmp_path)
+    tree = tmp_path / "tree"
+    _git(root, "worktree", "add", "-q", "-b", "001-thing", str(tree))
+    common = sdlc.git_common_dir(root)
+    calls = git_calls(monkeypatch)
+    assert sdlc.closing._lock_path(tree) == sdlc.git_common_dir(tree) / "sdlc.lock"
+    assert sdlc.git_common_dir(tree).resolve() == common.resolve()
+    assert board._common_dir(tree) == sdlc.git_common_dir(tree)
+    assert board._common_dir(root) == common
+    assert sdlc.closing._lock_path(root) == common / "sdlc.lock"
+    assert len(calls) == 1, calls
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    assert sdlc.closing._lock_path(bare) == bare / ".sdlc" / "lock"
+    assert board._common_dir(bare) is None
+
+
 # ---------------------------------------------------------------- sdlc.py's change folders (R8)
 
 

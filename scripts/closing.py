@@ -102,9 +102,10 @@ _lock, _unlock = (_msvcrt_lock, _msvcrt_unlock) if os.name == "nt" else (_flock_
 def _lock_path(home: Path) -> Path:
     """The file `_main_lock()` locks: `sdlc.lock` in the git common dir, which every worktree
     shares and no tree or `git status` shows, or `.sdlc/lock` outside git. A file, since Windows
-    won't open a directory to lock it."""
-    common = sdlc._git(home, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common) / "sdlc.lock" if common else sdlc.main_root(home) / ".sdlc" / "lock"
+    won't open a directory to lock it. The common dir is `sdlc.git_common_dir()`'s, the one
+    reader (413)."""
+    common = sdlc.git_common_dir(home)
+    return common / "sdlc.lock" if common else sdlc.main_root(home) / ".sdlc" / "lock"
 
 
 # How deep each thread holds each lock file: only the outermost hold takes the OS lock, so a

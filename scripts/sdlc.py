@@ -12260,8 +12260,9 @@ def cmd_context(root: Path, base: str | None = None) -> int:
     their lines naming a
     path the diff deletes or renames, the way context goes wrong most often and most quietly.
     Whether anything else in them needs to change is judgment, and the skill's. The diff is taken
-    against `base`, the base branch (`git.base`) unless given."""
-    base = base or load_config(root)[0]["git"]["base"]
+    against `base`, the base branch (`git.base`, from the main checkout's config, so a change
+    can't steer it, 413) unless given."""
+    base = base or load_config(main_root(root))[0]["git"]["base"]
     out = _context_report(root, base)
     if out is None:
         print(
