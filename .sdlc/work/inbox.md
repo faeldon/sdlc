@@ -228,13 +228,6 @@ Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
 Introduced by: 303-held-build-continues
 Theme: factory
 
-## [2026-12-12-2] [idea] Remove the duplicate SINCE_RE and FENCE_RE bindings in factory.py
-
-Left undone by 338-holding-module, carried forward when it landed: `factory.py` binds `SINCE_RE` and `FENCE_RE` twice each; the later binding is the one in force, which `held_record()` and `_md_spans()` read as `factory.<name>`. Unchanged here (spec, *Never*); worth a seed of its own.
-See .sdlc/work/338-holding-module/notes.md in its commit.
-Raised 2026-12-12.
-Theme: robustness
-
 ## [2026-12-12-5] [idea] Fix the github tracker's refusal text that names a retired `ids` key
 
 Left undone by 339-tests-pruned-1-14, carried forward when it landed: `scripts/trackers/github.py`'s refusal of an issue number a local folder holds says "Keep `ids = "local"`", a key `[archive]` no longer has.
@@ -265,15 +258,6 @@ Left undone by 356-evidence-comment-ends-at-newline, carried forward when it lan
 See .sdlc/work/356-evidence-comment-ends-at-newline/notes.md in its commit.
 Raised 2026-12-13.
 Theme: evidence
-
-## [2026-12-13-23] [bug] A record append follows a symlink in the change's tree and can write outside it
-
-Found by the review of 360-measure-step-cores.
-pre-existing: plugins/factory/scripts/factory.py:5086: `_record_write(..., append=True)` follows a symlink at a record path in the change's tree. The builder controls that tree, so a factory-written JSON line could be appended to a file outside it (Low). The fix is to open with `O_NOFOLLOW`, or to refuse a record path that is a symlink.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py
-Theme: robustness
 
 ## [2026-12-14-15] [bug] `sdlc.py context` run from a worktree takes its default base from that worktree's config
 
