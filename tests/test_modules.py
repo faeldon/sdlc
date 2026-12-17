@@ -1406,6 +1406,8 @@ RECORD_NAMES = {
     "TRAIN_BY", "AUTOPILOT_BY",
     # 343: what a factory change's idle time waited on, for close's split of `idle`.
     "ANSWER_TASKS", "idle_waits",
+    # 421: the replies whose sessions couldn't run, shown as unrun on the board.
+    "UNRUN", "UNRUN_FORGED", "UNRUN_CHANGED", "read_unrun", "ever_vouched_in",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -1676,6 +1678,50 @@ def test_the_seed_reader_is_a_pinned_copy(tmp_path) -> None:
         if draft is not None and factory.DRAFT_TITLE_RE.search(draft):
             assert card["title"] == title, lead
     assert card["title"] == "Headless", "with no heading, the lead entry's title"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("text", [
+    "",
+    "reviews/round-1/code.md: 2 of 2 commands refused for room\n",
+    "reviews/round-1/code.md: 1 of 2\nreviews/land-2/test.md: 3 of 3: and more\n\nno separator\n",
+    "reviews/round-1/code.md: old\nreviews/round-1/code.md: new\r\n",
+])  # fmt: skip
+def test_read_unrun_is_the_factorys(text) -> None:
+    """421: the module's reader of `runs/unrun`, which the board's rounds read, is `factory.py`'s,
+    and both name the note by the same path and its forged words alike."""
+    records = _load("factory_records_unrun_pin", RECORDS_PY)
+    factory = _load("factory_unrun_pin_theirs", FACTORY_PY)
+    assert records.read_unrun(text) == factory.read_unrun(text)
+    shared = {"UNRUN", "UNRUN_FORGED", "UNRUN_CHANGED"}
+    assert shared <= set(vars(records)) & set(vars(factory))
+
+
+@pytest.mark.portable
+def test_ever_vouched_in_is_the_factorys(tmp_path, monkeypatch) -> None:
+    """421: the module's reading of whether the records ledger ever vouched for a record agrees
+    with `factory.py`'s `ever_vouched()`: a script's row counts, a person's-write row (`from`), a
+    row of another change or record, or a garbled line doesn't."""
+    records = _load("factory_records_ever_pin", RECORDS_PY)
+    factory = _load("factory_ever_pin_theirs", FACTORY_PY)
+    ledger = tmp_path / factory.RECORDS_LEDGER
+    monkeypatch.setattr(factory, "_slot_dir", lambda root: tmp_path)
+    folder = tmp_path / "008-reopen-drafts"
+    rows = [
+        "not json",
+        json.dumps({"change": "009-other", "record": "runs/unrun", "sha256": "a"}),
+        json.dumps({"change": folder.name, "record": "runs/unrecorded", "sha256": "a"}),
+        json.dumps({"change": folder.name, "record": "runs/unrun", "from": "x", "sha256": "a"}),
+        json.dumps({"change": folder.name, "record": "runs/unrun", "sha256": "a"}),
+    ]
+    for n in range(len(rows) + 1):
+        ledger.write_text("".join(f"{r}\n" for r in rows[:n]), encoding="utf-8", newline="\n")
+        theirs = factory.ever_vouched(tmp_path, folder, "runs/unrun")
+        assert records.ever_vouched_in(ledger, folder.name, "runs/unrun") == theirs, n
+        assert theirs is (n == len(rows)), n
+    ledger.unlink()
+    assert not records.ever_vouched_in(ledger, folder.name, "runs/unrun")
+    assert not factory.ever_vouched(tmp_path, folder, "runs/unrun")
 
 
 def _comparable(value) -> bool:

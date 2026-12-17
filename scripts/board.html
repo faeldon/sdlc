@@ -120,6 +120,7 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .chip.PASS { background: var(--pass-bg); color: var(--pass); }
 .chip.CHANGES { background: var(--changes-bg); color: var(--changes); }
 .chip.missing { color: var(--muted); }
+.chip.UNRUN { color: var(--muted); text-decoration: line-through; }
 .progress { margin-top: 6px; display: grid; gap: 4px; }
 .track { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
 .track .r { color: var(--muted); font-size: 11px; margin-right: 2px; }
@@ -461,7 +462,10 @@ function roundRow(r) {
   chips.push(h("span", { class: "chip", title: "builder report" }, r.built ? "build" : "build …"));
   for (const [role, v] of Object.entries(r.reviews)) {
     const text = v.verdict === "CHANGES" ? `${role} ${v.changes}` : role;
-    chips.push(h("span", { class: `chip ${v.verdict}`, title: `${role}: ${v.verdict}` }, text));
+    // A reply whose session couldn't run its commands (421): never counted, so never its PASS.
+    const title = v.verdict === "UNRUN"
+      ? `${role}: unrun, its commands were refused for the machine's room` : `${role}: ${v.verdict}`;
+    chips.push(h("span", { class: `chip ${v.verdict}`, title }, text));
   }
   if (r.verified) {
     chips.push(h("span", { class: "chip", title: "the arbiter kept / dropped" },

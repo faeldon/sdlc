@@ -23,7 +23,9 @@ every id it waits on closed, no wait the yes didn't weigh, the run as it stands 
 and the change still where a hold stands, with no restart, upgrade or reask. `hold --wait` writes
 nothing: it reads what the hold waits on every `HOLD_POLL` seconds, for at most `HOLD_WAIT`
 seconds, then prints `start`'s reading of the release. `start` spends the yes of an approving hold
-that doesn't start before the question a stop asks, so the answer to that question wins.
+that doesn't start before the question a stop asks, so the answer to that question wins, but never
+for a hold whose only reason is that it still waits on its changes, the hold's own condition,
+whose yes still stands (`factory.only_waiting()`, 421).
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of the hold's named entries or only code here calls it; anything `factory.py`
@@ -587,7 +589,7 @@ def release_state(root: Path, folder: Path, start: dict) -> dict | None:
         elif state == "self":
             why.append(f"{each} names {folder.name} itself")
     if waiting:
-        why.append(f"still waits on {factory._listed(waiting)}")
+        why.append(f"{factory.STILL_WAITS}{factory._listed(waiting)}")
     weighed = [*record["on"], *record["seen"]]
     new = [w for w in start.get("waits_on") or []
            if not any(factory.names_change(w["change"], i) for i in weighed)]  # fmt: skip

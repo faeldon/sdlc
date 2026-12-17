@@ -215,7 +215,8 @@ def test_an_unrun_pass_is_never_counted(tmp_path, capsys, monkeypatch) -> None:
 
 def test_an_unvouched_unrun_note_is_a_stop(tmp_path, capsys, monkeypatch) -> None:
     """419 R9: a `runs/unrun` the records ledger doesn't vouch for (a line deleted by hand) is a
-    stop naming the file, never read as nothing."""
+    stop naming the file, never read as nothing; once the ledger vouched for a version, its words
+    say to restore it (`UNRUN_CHANGED`, 421)."""
     root = _change(tmp_path)
     _build_report(root, 1)
     _review_all(root, capsys, monkeypatch, PASS, REFUSED)
@@ -224,7 +225,7 @@ def test_an_unvouched_unrun_note_is_a_stop(tmp_path, capsys, monkeypatch) -> Non
     note.write_text("", encoding="utf-8")
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"]) == ("stop", "rerun"), out
-    assert factory.UNRUN_FORGED in out["problems"], out
+    assert factory.UNRUN_CHANGED in out["problems"], out
 
 
 def test_a_reviewer_that_ran_one_command_reads_as_today(tmp_path, capsys, monkeypatch) -> None:
@@ -258,3 +259,168 @@ def test_an_unrun_line_without_a_refusal_is_no_verdict(tmp_path, capsys, monkeyp
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "code", None)
     assert code == 0, out
     assert seen[0][seen[0].index("-p") + 1] == factory.prompt_part("mend", "no-verdict")
+
+
+# ---------------------------------------------------------------- 421: guarded and shown
+
+
+def _noted(root):
+    """Change 008 with a vouched `runs/unrun` listing its code reviewer's round-1 reply."""
+    folder = root / FOLDER
+    target = folder / "reviews" / "round-1" / "code.md"
+    factory._note_unrun(root, folder, target, "1 of 1 commands refused for room")
+    note = _unrun_note(root)
+    assert factory.vouched(root, folder, note)
+    return folder, note
+
+
+@pytest.mark.parametrize("how", ["delete", "edit"])
+def test_a_builder_that_deletes_or_edits_the_unrun_note_is_stopped(
+    tmp_path, capsys, monkeypatch, how
+) -> None:
+    """421 (2026-12-17-15): `runs/unrun` is watched as `runs/unrecorded` is: a builder session
+    that deletes or edits it is a `runs/edited.md` stop, and the landing lists it as a record."""
+    root = _change(tmp_path)
+    folder, note = _noted(root)
+
+    def edit():
+        if how == "delete":
+            note.unlink()
+        else:
+            note.write_text("", encoding="utf-8")
+
+    def run(argv, cwd):
+        edit()
+        return 0, ["Built it.\n\n## Evidence\n"], None, None
+
+    monkeypatch.setattr(factory, "_claude", run)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 1 and factory.UNRUN.as_posix() in out["problem"], out
+    assert factory.UNRUN.as_posix() in factory.WATCHED
+    assert factory.UNRUN.as_posix() in factory.RECORD_GLOBS
+    record = (folder / factory.EDITED).read_text(encoding="utf-8")
+    assert f"EDITED: {factory.UNRUN.as_posix()}" in record, record
+    assert _verdicts(root, capsys)["next"] == "stop"
+
+
+def test_an_unvouched_unrun_note_is_a_forged_record_at_landing(tmp_path) -> None:
+    """421: the landing's own-records list holds `runs/unrun`, so one the script didn't write is
+    refused there as `runs/unrecorded` is."""
+    root = _change(tmp_path)
+    folder, note = _noted(root)
+    assert factory.landing.forged_records(root, folder) == []
+    note.write_text("reviews/round-1/test.md: 1 of 1 commands refused for room\n", "utf-8")
+    assert factory.landing.forged_records(root, folder) == [factory.UNRUN.as_posix()]
+
+
+def test_a_vouched_unrun_note_gone_is_forged(tmp_path, capsys, monkeypatch) -> None:
+    """421 (nit 2026-12-17-17): a `runs/unrun` the ledger vouched for, deleted later, is a stop
+    (`UNRUN_CHANGED`), as an edited one is, never read as no note; another reply's note can't
+    clear it. A change that never had a note reads none."""
+    root = _change(tmp_path)
+    _build_report(root, 1)
+    assert factory.unrun_replies(root, root / FOLDER) == ({}, None)
+    _review_all(root, capsys, monkeypatch, PASS, REFUSED)
+    note = _unrun_note(root)
+    note.unlink()
+    assert factory.unrun_replies(root, root / FOLDER) == ({}, factory.UNRUN_CHANGED)
+    out = _verdicts(root, capsys)
+    assert out["next"] == "stop" and factory.UNRUN_CHANGED in out["problems"], out
+    # The test reviewer's line alone: a note no earlier version was, so only its vouch could pass.
+    target = root / FOLDER / "reviews" / "round-1" / "test.md"
+    factory._note_unrun(root, root / FOLDER, target, None)
+    assert not note.exists(), "nothing to note, nothing written"
+    factory._note_unrun(root, root / FOLDER, target, "1 of 1 commands refused for room")
+    assert factory.unrun_replies(root, root / FOLDER)[1] == factory.UNRUN_CHANGED
+
+
+@pytest.mark.parametrize("how", ["delete", "edit"])
+def test_the_changed_note_stop_clears_by_its_own_remedy(tmp_path, capsys, monkeypatch, how) -> None:
+    """421 (round 1, C1, C2): a vouched note a builder session deleted or edited is a stop whose
+    words say to restore the version the script wrote from the copy `runs/edited.md` names;
+    removing it doesn't clear the stop, and restoring that copy does."""
+    root = _change(tmp_path)
+    folder, note = _noted(root)
+    was = note.read_text(encoding="utf-8")
+
+    def run(argv, cwd):
+        note.unlink() if how == "delete" else note.write_text("", encoding="utf-8")
+        return 0, ["Built it.\n\n## Evidence\n"], None, None
+
+    monkeypatch.setattr(factory, "_claude", run)
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 1
+    assert factory.unrun_replies(root, folder)[1] == factory.UNRUN_CHANGED
+    assert "restore the version the script wrote" in factory.UNRUN_CHANGED
+    record = (folder / factory.EDITED).read_text(encoding="utf-8")
+    copy_line = next(ln for ln in record.splitlines() if ln.startswith("COPY: "))
+    copy = folder / copy_line.removeprefix("COPY: ").strip()
+    assert copy.name.startswith(f"{factory.UNRUN.name}.") and copy.name.endswith(".before"), copy
+    note.unlink(missing_ok=True)
+    assert factory.unrun_replies(root, folder)[1] == factory.UNRUN_CHANGED, "removing won't do"
+    note.write_text(copy.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    assert note.read_text(encoding="utf-8") == was
+    assert factory.unrun_replies(root, folder) == (
+        {"reviews/round-1/code.md": "1 of 1 commands refused for room"},
+        None,
+    ), "the restored version is the script's"
+
+
+def test_a_never_vouched_note_clears_by_removing_it(tmp_path) -> None:
+    """421 (round 1, C2): a note the ledger never vouched for keeps `UNRUN_FORGED`, whose way out,
+    removing it, clears the stop."""
+    root = _change(tmp_path)
+    folder = root / FOLDER
+    note = _unrun_note(root)
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("reviews/round-1/code.md: 1 of 1 commands refused for room\n", "utf-8")
+    assert factory.unrun_replies(root, folder)[1] == factory.UNRUN_FORGED
+    assert "remove it" in factory.UNRUN_FORGED
+    note.unlink()
+    assert factory.unrun_replies(root, folder) == ({}, None)
+
+
+def _records():
+    from factory_helpers import ROOT, _load
+
+    return _load("factory_records_unrun", ROOT / "scripts" / "factory_records.py")
+
+
+def test_the_board_shows_an_unrun_reply_as_unrun(tmp_path, capsys, monkeypatch) -> None:
+    """421 (2026-12-17-16): `card_reading()` reads the vouched `runs/unrun`, so each reply it
+    lists shows as `UNRUN` in the board's rounds, never its PASS; a note edited after the ledger
+    vouched for it shows the same and adds `UNRUN_CHANGED` to the card's problems, as one deleted
+    does (round 1's nit), and one never vouched adds `UNRUN_FORGED`, as `verdicts` says each."""
+    records = _records()
+    root = _change(tmp_path)
+    folder = root / FOLDER
+    _build_report(root, 1)
+    _review_all(root, capsys, monkeypatch, PASS, REFUSED, roles=FULL[:1])
+    _review_all(root, capsys, monkeypatch, PASS, RAN, roles=FULL[1:])
+    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    problems: list[str] = []
+    card = records.card_reading(folder, problems, ledger)
+    reviews = card["rounds"][0]["reviews"]
+    assert reviews["code"]["verdict"] == "UNRUN", reviews
+    assert {reviews[r]["verdict"] for r in FULL[1:]} == {"PASS"}, reviews
+    assert problems == [], problems
+    note = _unrun_note(root)
+    note.write_text(note.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    problems = []
+    card = records.card_reading(folder, problems, ledger)
+    assert card["rounds"][0]["reviews"]["code"]["verdict"] == "UNRUN"
+    assert problems == [records.UNRUN_CHANGED], problems
+    assert factory.unrun_replies(root, folder)[1] == records.UNRUN_CHANGED
+    note.unlink()
+    problems = []
+    records.card_reading(folder, problems, ledger)
+    assert problems == [records.UNRUN_CHANGED], "a deleted note warns as verdicts stops"
+    assert factory.unrun_replies(root, folder)[1] == records.UNRUN_CHANGED
+
+    other = _change(tmp_path / "never")
+    note = _unrun_note(other)
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("reviews/round-1/code.md: 1 of 1 commands refused for room\n", "utf-8")
+    ledger = factory._slot_dir(other) / factory.RECORDS_LEDGER
+    problems = []
+    records.card_reading(other / FOLDER, problems, ledger)
+    assert problems == [records.UNRUN_FORGED], problems

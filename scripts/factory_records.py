@@ -179,6 +179,16 @@ HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
 # An approving hold (303): what its yes approves, until `hold --release` spends it.
 APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
 RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
+# The note of each reviewer reply whose session couldn't run its commands for the machine's room
+# (419), vouched in the records ledger, and what a note it doesn't vouch for is (421): copies of
+# `factory.py`'s, pinned (`tests/test_modules.py`), read by `card_reading()`.
+UNRUN = Path("runs") / "unrun"
+UNRUN_FORGED = f"{UNRUN.as_posix()} isn't a record the script wrote: remove it, then rerun"
+UNRUN_CHANGED = (
+    f"{UNRUN.as_posix()} was changed or removed after the script wrote it: restore the version "
+    f"the script wrote (the {UNRUN.as_posix()}.<session>.before copy runs/edited.md names), then "
+    "rerun; with no copy, ship it by hand"
+)
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at.
 PAUSES = ("decide", "move", "amend", "upgrade", "spec")
 # A run upgraded to Tier 2 part way: `build/round-<P>.upgraded.md`, round P the upgraded run's
@@ -739,10 +749,67 @@ def confirmed_defaults(folder: Path) -> set[str]:
     }  # fmt: skip
 
 
-def card_reading(folder: Path, problems: list[str]) -> dict:
+def read_unrun(text: str) -> dict[str, str]:
+    """`UNRUN`'s text as `{reply path from the folder: why}`: a copy of `factory.py`'s
+    `read_unrun()`, pinned to it by a test."""
+    found = {}
+    for line in text.splitlines():
+        rel, sep, why = line.partition(": ")
+        if sep:
+            found[rel] = why
+    return found
+
+
+def ever_vouched_in(ledger: Path, change: str, record: str) -> bool:
+    """Whether `ledger` ever vouched for a version of `record` in change folder `change`: a
+    script's line naming both, never a person's-write row (`from`), as `factory.py`'s
+    `ever_vouched()` reads it. A missing or unreadable ledger vouches nothing."""
+    try:
+        lines = ledger.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(row, dict) and row.get("change") == change
+            and row.get("record") == record and "from" not in row
+        ):  # fmt: skip
+            return True
+    return False
+
+
+def _unrun(folder: Path, ledger: Path | None, problems: list[str]) -> dict[str, str]:
+    """The replies change `folder`'s `UNRUN` note lists (`read_unrun()`), with the problem
+    `verdicts` gives added to `problems` (421): `UNRUN_CHANGED` for a note the records ledger at
+    `ledger` once vouched for that is now edited or gone, `UNRUN_FORGED` for one it never did.
+    With no ledger to ask, the note is read as it stands: its replies are never shown as a
+    verdict."""
+    path = folder / UNRUN
+    rel = UNRUN.as_posix()
+    if not path.is_file():
+        if ledger is not None and ever_vouched_in(ledger, folder.name, rel):
+            problems.append(UNRUN_CHANGED)
+        return {}
+    try:
+        text = _text_or_empty(path)
+    except OSError:
+        text = ""
+    if ledger is not None and not vouched_in(ledger, folder.name, rel, text):
+        ever = ever_vouched_in(ledger, folder.name, rel)
+        problems.append(UNRUN_CHANGED if ever else UNRUN_FORGED)
+    return read_unrun(text)
+
+
+def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) -> dict:
     """What a factory run left, as a board card shows it: its rounds, the approver's decision, the
     ledger, the cost, the last acceptance run's verdict and whether its spec is under way
-    (`specifying()`), each file that won't parse a line added to `problems`."""
+    (`specifying()`), each file that won't parse a line added to `problems`. A reply the
+    `UNRUN` note lists shows its verdict as `UNRUN`, never the one it wrote, since `verdicts`
+    never counts it (421); `ledger`, the records ledger's path, vouches for the note."""
+    unrun = _unrun(folder, ledger, problems)
     rounds = []
     base = folder / "reviews"
     dirs = [p for p in base.glob("round-*") if p.is_dir() and p.name[6:].isdigit()]
@@ -751,6 +818,9 @@ def card_reading(folder: Path, problems: list[str]) -> dict:
         reviews = {}
         for file in sorted(path.glob("*.md")):
             if file.name == VERIFIED:
+                continue
+            if f"reviews/{path.name}/{file.name}" in unrun:
+                reviews[file.stem] = {"verdict": "UNRUN", "changes": 0}
                 continue
             lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
             answer = opening(lines, VERDICT_RE)

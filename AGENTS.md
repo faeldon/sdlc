@@ -131,7 +131,8 @@ spec-writer's run) and the hashes of what its question shows in `.sdlc/reports/s
 which ignores itself, and makes no branch, worktree, issue, commit or number and runs no host
 command until `open-seed` runs after the yes, refusing a draft, group or setup command that
 changed since it was shown (`cmd_seed()`, `cmd_open_seed()`). And the factory's `start --for build`
-on an approving hold that doesn't start, which adds `RELEASED:` to the change's `runs/held.md`,
+on an approving hold that doesn't start for a reason other than still waiting on its changes
+(`only_waiting()`), which adds `RELEASED:` to the change's `runs/held.md`,
 vouched, before the build question: it only takes the earlier yes away, and never under autopilot
 (`cmd_start()`, `spend_hold()`). Never a stash (the stack is shared
 across worktrees), and never a merge of `main` into the branch, which close would put on `main`'s
@@ -426,7 +427,8 @@ and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `
 `new`, `status --json` and `config` beside `fresh`, `upgrade` and the landing.
 `verdicts` decides from the rounds alone and reads no state file but `runs/mended`, the vouched
 `runs/parked.md`, the vouched `runs/edited.md`, which `agent` writes when a builder or resolver
-session changed `decisions.md`, `spec.md` or `runs/unrecorded`, a stop (`session_edits()`), the
+session changed `decisions.md`, `spec.md`, `runs/unrecorded` or `runs/unrun`, a stop
+(`session_edits()`), the
 vouched `runs/unrecorded`, a reply whose evidence record couldn't be written
 (`evidence_problems()`), the vouched `runs/unrun`, a reviewer reply whose session's commands were
 refused for the machine's room, never counted and mended under a whole-session hold

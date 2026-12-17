@@ -2216,18 +2216,32 @@ DATA_SUFFIXES = (".toml", ".yaml", ".yml", ".json")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)
 
 
+# The words `holding.release_state()` opens a `why` with when an approving hold's changes are still
+# open: its own condition, never a reason to spend its yes (421).
+STILL_WAITS = "still waits on "
+
+
+def only_waiting(why: list[str]) -> bool:
+    """Whether an approving hold's `why` (`holding.release_state()`) says only that it still
+    waits on its changes (`STILL_WAITS`): no other reason, so its yes still stands (421)."""
+    return bool(why) and all(w.startswith(STILL_WAITS) for w in why)
+
+
 @memo_call
 def cmd_start(root: Path, ident: str, purpose: str) -> int:
     """Whether a factory step may start on this change now, and what it will run with
     (`_start_out()`); with none refused, what the change closes, recorded in the ledger. An
     approving hold that doesn't start (`released.starts` false) leads to the question, so its yes
     is spent first (`spend_hold()`, 303 D5), its stamp `released.voided`: whatever the person
-    answers now is the answer, and a cause that clears later starts nothing. Never under
-    autopilot, which asks nothing."""
+    answers now is the answer, and a cause that clears later starts nothing. A hold whose only
+    reason is that it still waits on its changes (`only_waiting()`) is left unspent, so
+    it still starts by itself once they land (421). Never under autopilot, which asks nothing."""
     out, folder = _start_out(root, ident, purpose)
     released = out.get("released")
-    if released and not released["starts"] and not out["refusals"] and not autopilot_running(root):
-        # A stop that asks spends the yes (303 D5): the answer to the question it asks wins.
+    asks = released and not released["starts"] and not only_waiting(released["why"])
+    if asks and not out["refusals"] and not autopilot_running(root):
+        # A stop that asks spends the yes (303 D5): the answer to the question it asks wins. A
+        # hold only still waiting on its changes isn't one: its yes still stands (421).
         try:
             released["voided"] = holding.spend_hold(root, folder)
         except OSError as e:
@@ -2459,6 +2473,14 @@ def unread_problem(n: int, role: str, kind: str, path: Path) -> str:
 UNRUN = Path("runs") / "unrun"
 # Why every reply stops when `UNRUN` is there and the records ledger doesn't vouch for it (R9).
 UNRUN_FORGED = f"{UNRUN.as_posix()} isn't a record the script wrote: remove it, then rerun"
+# Why every reply stops when the ledger once vouched for `UNRUN` and it is now edited or gone
+# (421): removing it can't clear that, so the way out is the version the script wrote, kept as the
+# copy `runs/edited.md` names when a session changed it, or the landing by hand.
+UNRUN_CHANGED = (
+    f"{UNRUN.as_posix()} was changed or removed after the script wrote it: restore the version "
+    f"the script wrote (the {UNRUN.as_posix()}.<session>.before copy runs/edited.md names), then "
+    "rerun; with no copy, ship it by hand"
+)
 # The words an unrun reply's problem holds, its mend's cause marker (`MEND_MARKERS`) and the sign
 # a mend or reask reads to tell it the `unrun` part (`unrun_told()`).
 UNRUN_MARK = "its commands were refused for the machine's room, so its verdict isn't read"
@@ -2474,23 +2496,35 @@ def unrun_told(problems: list[str], where: str) -> bool:
     return any(p.startswith(f"{where}: ") and UNRUN_MARK in p for p in problems)
 
 
-def unrun_replies(root: Path, folder: Path) -> tuple[dict[str, str], str | None]:
-    """The replies `UNRUN` lists, `{reply path from the folder: why}`, and `UNRUN_FORGED` when the
-    note is there and the records ledger doesn't vouch for it (419 R9), so a line deleted by hand
-    never lets a reply's verdict count; else None. No note, no reply, no problem."""
-    path = folder / UNRUN
-    if not path.exists():
-        return {}, None
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        lines = []
+def read_unrun(text: str) -> dict[str, str]:
+    """`UNRUN`'s text as `{reply path from the folder: why}`, a later line for a reply over an
+    earlier one, a line with no `: ` skipped. Pure; `factory_records.py`'s copy is pinned to it."""
     found = {}
-    for line in lines:
+    for line in text.splitlines():
         rel, sep, why = line.partition(": ")
         if sep:
             found[rel] = why
-    return found, None if vouched(root, folder, path) else UNRUN_FORGED
+    return found
+
+
+def unrun_replies(root: Path, folder: Path) -> tuple[dict[str, str], str | None]:
+    """The replies `UNRUN` lists, `{reply path from the folder: why}`, and a problem when the note
+    is there and the records ledger doesn't vouch for it (419 R9), so a line deleted by hand never
+    lets a reply's verdict count, or when it is gone after the ledger vouched for it (421), since
+    the script never removes it; else None. The problem is `UNRUN_CHANGED` once the ledger ever
+    vouched for a version, whose way out is restoring it, else `UNRUN_FORGED`, whose way out is
+    removing it. No note ever written, no reply, no problem."""
+    path = folder / UNRUN
+    ever = ever_vouched(root, folder, UNRUN.as_posix())
+    if not path.exists():
+        return {}, UNRUN_CHANGED if ever else None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    if vouched(root, folder, path):
+        return read_unrun(text), None
+    return read_unrun(text), UNRUN_CHANGED if ever else UNRUN_FORGED
 
 
 def _note_unrun(root: Path, folder: Path, target: Path, why: str | None) -> None:
@@ -2498,13 +2532,15 @@ def _note_unrun(root: Path, folder: Path, target: Path, why: str | None) -> None
     session was unrun, `unrun_reply()`), its line added (419 R7), as `evidence._note_unrecorded()`
     keeps `runs/unrecorded`: each version vouched in the records ledger before it is written, a
     note the ledger doesn't vouch for kept unvouched, so the stop it is survives another reply's
-    run, and a note that can't be written left."""
+    run, as is one written where a vouched note was removed (421), and a note that can't be
+    written left."""
     path = folder / UNRUN
     rel = target.relative_to(folder).as_posix()
     try:
         old = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
         lines = [line for line in old if not line.startswith(f"{rel}: ")]
-        trusted = not path.exists() or vouched(root, folder, path) or (bool(old) and not lines)
+        fresh = not path.exists() and not ever_vouched(root, folder, UNRUN.as_posix())
+        trusted = fresh or vouched(root, folder, path) or (bool(old) and not lines)
         if why is not None:
             lines.append(f"{rel}: {why}")
         if lines or path.is_file():
@@ -2669,7 +2705,8 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
     (`restart`, or None) and the upgrade (`upgrade`, or None), whose round starts the run, the
     newer of the two; and the docs round's reading (`docs_round`, or None, 271), a round complete
     once its docs reviewer replied and never beyond `[light]`; and the replies `runs/unrun` lists
-    (`unrun`, 419), each left out of its round, an unvouched note a problem (`UNRUN_FORGED`)."""
+    (`unrun`, 419), each left out of its round, an unvouched note a problem (`UNRUN_FORGED`,
+    `UNRUN_CHANGED`)."""
     unrun, forged = unrun_replies(root, folder)
     rounds, problems = read_rounds(folder, cfg["reviewers"], unrun=unrun)
     problems += [forged] if forged else []
@@ -4583,14 +4620,14 @@ def read_gate_file(path: Path) -> dict | None:
 
 
 # The records ledger: one JSON line for each version of a gate, build or accept record the script
-# wrote, and of the lists a landing reads as one, `build/land-<k>.untracked` and
-# `runs/unrecorded` (`_vouch()`, 298 R3, R4), in the git common dir beside the train's state and
-# the gate slots, outside every worktree, so an agent editing the change's folder can't vouch for
-# a record it wrote itself. A record is read as a verdict only while `vouched()`. Lines are never
-# rewritten: a `train --eject`'s `reset --keep` back to an older version still reads. `sdlc.py
-# gate` appends the hand gate's line through core's copies (`factory_records.ledger_line()`),
-# pinned to these by `tests/test_records_ledger.py`. It guards against a write in a worktree,
-# never one into the git common dir itself.
+# wrote, and of the lists a landing reads as one, `build/land-<k>.untracked`, `runs/unrecorded`
+# and `runs/unrun` (`_vouch()`, 298 R3, R4, 421), in the git common dir beside the train's state
+# and the gate slots, outside every worktree, so an agent editing the change's folder can't vouch
+# for a record it wrote itself. A record is read as a verdict only while `vouched()`. Lines are
+# never rewritten: a `train --eject`'s `reset --keep` back to an older version still reads.
+# `sdlc.py gate` appends the hand gate's line through core's copies
+# (`factory_records.ledger_line()`), pinned to these by `tests/test_records_ledger.py`. It guards
+# against a write in a worktree, never one into the git common dir itself.
 RECORDS_LEDGER = "sdlc-factory-records.jsonl"
 RECORDS_LOCK = "sdlc-factory-records.lock"
 RECORDS_LOCK_WAIT = 30.0
@@ -4608,6 +4645,7 @@ RECORD_GLOBS = (
     "runs/edited.md",
     "build/land-*.untracked",
     "runs/unrecorded",
+    "runs/unrun",
 )
 
 
@@ -4684,6 +4722,29 @@ def vouched_text(root: Path, folder: Path, record: str, text: str) -> bool:
     return False
 
 
+def ever_vouched(root: Path, folder: Path, record: str) -> bool:
+    """Whether the records ledger ever vouched for a version of `record` (its POSIX path from
+    change `folder`): a script's line naming both, never a person's-write row (`from`), so a
+    record the script never removes that is now gone was removed by someone else (421). False
+    without a ledger; a line that won't parse is skipped."""
+    where = _slot_dir(root)
+    try:
+        lines = (where / RECORDS_LEDGER).read_text(encoding="utf-8").splitlines() if where else []
+    except (OSError, UnicodeDecodeError):
+        return False
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(row, dict) and row.get("change") == folder.name
+            and row.get("record") == record and "from" not in row
+        ):  # fmt: skip
+            return True
+    return False
+
+
 # The roles whose agents can edit the change's worktree, its folder included: those `agent` watches.
 EDITS_ROLES = ("builder", "resolver")
 # The record of an agent's edit to a file that is the person's or the script's alone (276).
@@ -4691,8 +4752,9 @@ EDITED = Path("runs") / "edited.md"
 # The files no agent may change in its own session: the person's answers, the approved spec, the
 # record of an edit to either, so a later session can't clear a stop by removing it, and the note
 # of a reply whose evidence record couldn't be written, so a session can't put back a version the
-# ledger vouched before its latest line (`evidence.UNRECORDED`, 298 R6).
-WATCHED = ("decisions.md", "spec.md", EDITED.as_posix(), "runs/unrecorded")
+# ledger vouched before its latest line (`evidence.UNRECORDED`, 298 R6), and the note of a reply
+# whose session couldn't run its commands, for the same reason (`UNRUN`, 421).
+WATCHED = ("decisions.md", "spec.md", EDITED.as_posix(), "runs/unrecorded", UNRUN.as_posix())
 
 
 # The marker of an agent's own session (378 R4): `_claude()` gives it to every session, an agent's

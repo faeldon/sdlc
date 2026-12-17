@@ -142,7 +142,10 @@ and `deadline`, the deadline cut to the base branch's `[park] deadline`), with `
 the deadline has passed; null with none. On a run stopped at `stage: build` whose reading names a
 stop with `way` `reask`, it also gives `reask`: its `round` and the `roles` to ask afresh, each one
 fresh session, a paid run, which its `question` and `preview` name; no `reask` field otherwise. It
-writes nothing.
+writes only two things: with no refusal, what the change closes, in the records ledger; and on a
+change held by an approving hold that no longer starts for a reason other than still waiting, the
+hold's `RELEASED:` line, spending its yes (below). Reading a change whose hold only still waits
+on its changes writes nothing and spends nothing.
 
 **An escalated change can go back to the factory.** At `stage: test` with a `decision.md` that
 opens `DECISION: ESCALATE`, `start` gives a `restart` object instead of a refusal: `archive`, the
@@ -200,9 +203,13 @@ refusal, naming the change, and stop: the next `/sdlc-factory:build NNN` asks. O
 as always: nothing builds on a spec the person hasn't read. With `build`, say `NNN-slug: <the
 changes> landed; starting the run the hold approved`, show the change and the run as Step 1 does,
 and go to Step 3 as after a yes without a spec draft: `stage <NNN> build`, then the run. **With
-`released.starts` false,** show each of `released.why`, naming the change, then go on as below,
-and ask `start`'s question. `start` has spent the earlier yes (`released.voided`, its stamp), so
-say so: this answer is the one that counts, and a no leaves nothing approved.
+`released.starts` false and `released.why` saying only `still waits on`,** the hold is only still
+waiting: `start` wrote nothing and its yes still stands (no `released.voided`). Ask no question;
+report `NNN-slug: still held until <numbers> land, then its run starts`, and wait for them as
+after `hold.answer` in Step 3 (`hold <NNN> --wait`). **With `released.starts` false for any other
+reason,** show each of `released.why`, naming the change, then go on as below, and ask `start`'s
+question. `start` has spent the earlier yes (`released.voided`, its stamp), so say so: this answer
+is the one that counts, and a no leaves nothing approved.
 
 With no refusals, bring the change up to date before any agent reads it:
 

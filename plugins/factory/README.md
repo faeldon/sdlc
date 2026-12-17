@@ -66,7 +66,8 @@ shown and asked. A released hold stops and asks instead, naming why, when `fresh
 the base branch's factory config or gate changed since the yes (the digest differs), when a change
 it waited on was dropped, or when a new wait has appeared; `start` spends the yes before that
 question (`released.voided`), so its answer is the one that counts, and a cause that clears later
-starts nothing. `hold until <numbers> land, then ask
+starts nothing. A hold that only still waits on its changes is no such stop: `start` reads it
+without spending its yes, and the run still starts by itself once they land. `hold until <numbers> land, then ask
 me`, typed, holds without approving, as a hold made before 303 reads. A landing that closes the
 last change a hold waits on reports it (`land --close`'s and `train --run`'s `released`), and
 `/sdlc:status` and the board show what the change waits on, and name `/sdlc-factory:build NNN`
@@ -825,7 +826,8 @@ round.
                                 whose yes approved the run, APPROVES: build or spec, RUN: its
                                 digest and SEEN: the overlaps the yes was told the train absorbs,
                                 vouched, and RELEASED: once hold --release spent it,
-                                or start did before a stop's question;
+                                or start did before a stop's question (never for a hold
+                                that only still waits);
                                 written by hold, read by start, the landing, status and the board
                                 at plan or design
   build/land-<n>.untracked      the untracked paths outside the folder as a fix at landing
@@ -839,8 +841,12 @@ round.
                                 reply whose session couldn't run its commands for the machine's
                                 room (419), its stop: written by agent from the session's
                                 stream; read only while the records ledger vouches for it, and
-                                one it doesn't is a stop for every reply
-  runs/edited.md                EDITED: decisions.md, spec.md or runs/unrecorded, then BY: the
+                                one it doesn't, or one gone after it vouched, is a stop for
+                                every reply: one it never vouched for is removed, and one it did
+                                is restored from the copy runs/edited.md names, or else shipped
+                                by hand; the board shows each reply it lists as unrun
+  runs/edited.md                EDITED: decisions.md, spec.md, runs/unrecorded or runs/unrun,
+                                then BY: the
                                 role, task and session, WAS: its hash before and COPY: the copy
                                 of it as it was, runs/<name>.<session>.before, offered only while
                                 it still holds; or TOLD: the ids of your words `tell` wrote into

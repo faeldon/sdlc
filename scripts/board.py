@@ -467,7 +467,10 @@ def _entry(
         )
         problems += (entry["gate"] or {}).get("problems", [])
     if entry["mode"] == "factory":
-        entry.update(sdlc.factory_records.card_reading(folder, problems))
+        # The records ledger vouches for the note of replies that couldn't run (421).
+        where = sdlc._ledger_dir(home)
+        ledger = where / sdlc.factory_records.RECORDS_LEDGER if where else None
+        entry.update(sdlc.factory_records.card_reading(folder, problems, ledger))
         # A stopped run sits at `build`; past it the record is history, and read past.
         entry["stopped"] = (
             read(sdlc.factory_records.STOPPED.as_posix(), lambda: _stopped(folder), None)

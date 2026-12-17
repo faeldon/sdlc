@@ -1085,6 +1085,35 @@ def test_a_stop_that_asks_spends_the_yes(tmp_path, capsys, monkeypatch) -> None:
     assert _waits(capsys, tree)["released"] is None, "the cause cleared, and nothing starts"
 
 
+def test_a_hold_still_waiting_keeps_its_yes(tmp_path, capsys) -> None:
+    """421 (bug 2026-12-11-17): `start` on an approving hold whose only reason not to start is
+    `still waits on <n>`, the hold's own condition, writes nothing and spends nothing, so the run
+    still starts by itself once those land; beside any other reason it spends the yes, as 303 D5
+    does."""
+    root, tree, folder, _ = _approved(tmp_path, capsys)
+    record = folder / "runs" / "held.md"
+    text = record.read_text(encoding="utf-8")
+    state = _waits(capsys, tree)["released"]
+    assert state["starts"] is False and state["why"] == ["still waits on 288"], state
+    assert "voided" not in state, state
+    assert record.read_text(encoding="utf-8") == text, "a hold only still waiting is unspent"
+    assert factory.holding.held_approves(folder) == "build"
+    _close(root, "288-open-one")
+    assert _waits(capsys, tree)["released"]["starts"] is True, "and it starts once they land"
+
+    root, tree, folder, _ = _approved(tmp_path / "changed", capsys, "288,290")
+    _close(root, "288-open-one")
+    _write(root / ".sdlc" / "factory.toml", "rounds = 2\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "fewer rounds")
+    record = folder / "runs" / "held.md"
+    text = record.read_text(encoding="utf-8")
+    state = _waits(capsys, tree)["released"]
+    assert any(w.startswith("still waits on") for w in state["why"]), state
+    assert len(state["why"]) == 2 and state["voided"], state
+    assert record.read_text(encoding="utf-8") == text + f"RELEASED: {state['voided']}\n"
+
+
 def _pauses(monkeypatch, then=None, most: int = 3) -> list[float]:
     """Stand in for `hold --wait`'s pause: each call recorded, `then(n)` run on the n-th, and a
     failure past `most` calls, so a wait that never returns fails rather than loops. Like the real
