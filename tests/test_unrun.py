@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from factory_helpers import (
@@ -103,6 +104,18 @@ def test_unrun_reply_says_how_many_were_refused_and_needs_a_stream() -> None:
         "1 of 2 commands refused for room"
     )
     assert factory.unrun_reply(None, "UNRUN: all\n") is None
+
+
+POWERSHELL = Path(__file__).resolve().parent / "fixtures" / "stream-powershell-calls.jsonl"
+
+
+@pytest.mark.portable
+def test_unrun_reply_reads_a_captured_powershell_stream() -> None:
+    """424: over the captured Windows stream, the exit 75 with the room line is the one refused
+    for room, and the call Claude Code never ran is left out of the started calls: 1 of 5."""
+    calls = factory.evidence.session_calls(POWERSHELL.read_text(encoding="utf-8"))
+    assert factory.unrun_reply(calls, "UNRUN: tests\n") == "1 of 5 commands refused for room"
+    assert factory.unrun_reply(calls, "VERDICT: PASS\n") is None
 
 
 # ---------------------------------------------------------------- R6: one line, one reader

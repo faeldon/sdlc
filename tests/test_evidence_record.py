@@ -124,34 +124,49 @@ POWERSHELL = Path(__file__).resolve().parent / "fixtures" / "stream-powershell-c
 
 @pytest.mark.portable
 def test_session_calls_read_powershell_as_bash() -> None:
-    """330 R3: a `PowerShell` call is read as a `Bash` one, by the same rules, in stream order
-    with the `Bash` call after it; the sub-agent's call and the Agent call are left out. The
-    fixture's `PowerShell` shape is assumed from the `Bash` one, not captured from a Windows
-    session (spec, Verification)."""
+    """330 R3, 424: a `PowerShell` call is read as a `Bash` one, by the same rules, in stream
+    order with the `Bash` call after it; the sub-agent's call and the Agent call are left out.
+    The fixture is a real headless Windows capture (PowerShell 7, `claude` 2.1.317), redacted: a
+    bare `Exit code 1`, a 75 with stderr, the background trailer with a Windows path, an init
+    listing both shells, a second init and result turn, and a call refused before it ran, read
+    as refused by its marker, its own words kept."""
     calls = factory.evidence.session_calls(POWERSHELL.read_text(encoding="utf-8"))
     assert [c["command"] for c in calls] == [
-        "uv run --group dev pytest -q tests/test_drafts.py",
-        "uv run --group dev pytest -q tests/test_reopen.py",
-        "Start-Sleep 5; Write-Output done",
+        "python -c \"print('ok')\"",
+        'python -c "import sys; sys.exit(1)"',
+        "python -c \"import sys; sys.stderr.write('the machine slots stayed short, so the command "
+        "did not run\\n'); sys.exit(75)\"",
+        "Start-Sleep 3; Write-Output done",
+        REFUSED_PS,
         "git status --short",
     ]
-    assert [c["exit"] for c in calls] == [0, 1, None, 0]
-    green, red, background, _ = calls
-    assert green["output"].endswith("4 passed in 0.31s")
-    assert red["output"].startswith("F.\nFAILED") and "Exit code" not in red["output"]
+    assert [c["exit"] for c in calls] == [0, 1, 75, None, None, 0]
+    green, red, busy, background, refused, _ = calls
+    assert green["output"] == "ok"
+    assert red["output"] == ""
+    assert busy["output"].endswith("so the command didn't run") and "Exit" not in busy["output"]
     assert background["why"] == "it ran in the background"
+    assert "AppData\\Local\\Temp" in background["output"]
+    assert factory.evidence._refused(refused), refused
+    assert refused["why"].startswith(factory.evidence.NOT_EXECUTED)
+    assert refused["why"].endswith("The command line is too long."), refused["why"]
+
+
+REFUSED_PS = "uv run --group dev pytest -q tests/test_drafts.py tests/test_store.py"
 
 
 def test_a_powershell_run_is_judged_as_a_bash_run(tmp_path) -> None:
-    """330 R4: a record written from a `PowerShell` session is judged by the same rules: its
+    """330 R4, 424: a record written from a `PowerShell` session is judged by the same rules: its
     green call passes, and a command never run, its red call and its background call are each
-    refused as a `Bash` one would be."""
+    refused as a `Bash` one would be; the call Claude Code never ran is refused as no run, never
+    as one with no exit."""
     calls = factory.evidence.session_calls(POWERSHELL.read_text(encoding="utf-8"))
     cases = {
-        "uv run --group dev pytest -q tests/test_drafts.py": None,
+        "python -c \"print('ok')\"": None,
         "uv run --group dev pytest -q tests/test_other.py": factory.evidence.CITED_NEVER_RAN,
-        "uv run --group dev pytest -q tests/test_reopen.py": factory.evidence.CITED_RED_RUN,
-        "Start-Sleep 5; Write-Output done": factory.evidence.CITED_NO_EXIT,
+        'python -c "import sys; sys.exit(1)"': factory.evidence.CITED_RED_RUN,
+        "Start-Sleep 3; Write-Output done": factory.evidence.CITED_NO_EXIT,
+        REFUSED_PS: factory.evidence.CITED_REFUSED,
     }
     for cited, want in cases.items():
         reply = f"Built.\n\n## Evidence\n\n$ {cited}\n"
@@ -1526,6 +1541,80 @@ def test_a_refusal_is_only_the_harness_s_words() -> None:
         assert not refused(_call(PYTEST, None, why=why)), why
     for exit in (0, 1):
         assert not refused(_call(PYTEST, exit, output=f"{NO_VERDICT}\n{DENIED}", why=NO_VERDICT))
+
+
+def _marked(
+    denied_event: bool,
+    meta: bool,
+    words: str = "pwsh exited with code 1",
+    hook: bool = False,
+    tool: str = "PowerShell",
+) -> str:
+    """A one-call `tool` stream (`PowerShell` unless named) in the captured shape
+    (`stream-powershell-calls.jsonl`), its error result marked as never executed by a
+    `permission_denied` event, a `non_execution_kind` on its `tool_result_meta`, both or neither;
+    `hook`, the meta says a hook refused it, as `stream-hook-refusal.jsonl`'s does."""
+    use = {"type": "tool_use", "id": "toolu_x", "name": tool,
+           "input": {"command": PYTEST, "description": "x"}}  # fmt: skip
+    lines: list[dict] = [
+        {"type": "system", "subtype": "init", "session_id": "s"},
+        {"type": "assistant", "message": {"content": [use]}, "parent_tool_use_id": None},
+    ]
+    if denied_event:
+        lines.append({"type": "system", "subtype": "permission_denied", "tool_name": tool,
+                      "tool_use_id": "toolu_x", "message": words})  # fmt: skip
+    result = {"type": "tool_result", "tool_use_id": "toolu_x", "content": words, "is_error": True}
+    entry = {"id": "toolu_x", "permission_decision": {"decision": "reject", "source": "config"}}
+    if meta:
+        entry["non_execution_kind"] = "permission-rule" if hook else "user-rejected"
+    if hook:
+        entry["refused_by"] = "hook"
+    lines.append({"type": "user", "message": {"content": [result]}, "parent_tool_use_id": None,
+                  "tool_use_result": f"Error: {words}", "tool_result_meta": [entry]})  # fmt: skip
+    return "\n".join(json.dumps(line) for line in lines) + "\n"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("tool", ["PowerShell", "Bash"])
+@pytest.mark.parametrize("denied_event, meta", [(True, False), (False, True), (True, True)])
+def test_a_call_the_stream_marks_as_never_run_is_refused(denied_event, meta, tool) -> None:
+    """424: a call the stream marks as not executed, by a `permission_denied` event for its id or
+    a `non_execution_kind` on its result's meta, is refused before it ran whatever its words,
+    which stay in its `why`; the same error with no marker is a run with no exit, as before. A
+    marked `Bash` call reads the same as a marked `PowerShell` one (D1, both tools)."""
+    [call] = factory.evidence.session_calls(_marked(denied_event, meta, tool=tool))
+    assert call["exit"] is None and factory.evidence._refused(call), call
+    assert call["why"] == f"{factory.evidence.NOT_EXECUTED}pwsh exited with code 1"
+    [plain] = factory.evidence.session_calls(_marked(False, False, tool=tool))
+    assert plain["why"] == "pwsh exited with code 1" and not factory.evidence._refused(plain)
+    marked = factory.evidence.session_calls(_marked(denied_event, meta, words=DENIED, tool=tool))
+    assert factory.evidence._refused(marked[0]) and DENIED in marked[0]["why"]
+
+
+@pytest.mark.portable
+def test_a_hook_s_marked_refusal_reads_as_before() -> None:
+    """424: a `non_execution_kind` a hook's refusal carries (`refused_by: "hook"`) leaves the call
+    as 402 reads it, the hook's words its `why`, never `NOT_EXECUTED`."""
+    words = "PreToolUse:PowerShell hook error: the guard refuses it"
+    [call] = factory.evidence.session_calls(_marked(False, True, words=words, hook=True))
+    assert call["why"] == words and factory.evidence._hook_refused(call), call
+    assert not factory.evidence._refused(call)
+    [call] = factory.evidence.session_calls(_marked(False, True, hook=True))
+    assert call["why"] == "pwsh exited with code 1" and not factory.evidence._refused(call)
+
+
+@pytest.mark.parametrize("tool", ["PowerShell", "Bash"])
+def test_a_marked_refusal_is_cited_as_refused_through_the_record(tmp_path, tool) -> None:
+    """424: written to the record and read back, the marked call is still no run: cited alone it
+    is `CITED_REFUSED` naming its words, and an earlier green run decides, for a `Bash` call as
+    for a `PowerShell` one (D1)."""
+    reply = f"Built.\n\n## Evidence\n\n$ {PYTEST}\n"
+    found, _ = _streamed(tmp_path, reply, _marked(True, True, tool=tool))
+    assert len(found) == 1 and factory.evidence.CITED_REFUSED in found[0], found
+    assert "pwsh exited with code 1" in found[0] and "no exit" not in found[0], found
+    green = _stream((PYTEST, "58 passed", False))
+    found, _ = _streamed(tmp_path, reply, green, _marked(False, True, tool=tool))
+    assert found == [], found
 
 
 def _streamed(tmp_path, reply: str, *streams: str, role: str = "builder") -> tuple[list, Path]:

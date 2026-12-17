@@ -74,10 +74,14 @@ problem reads as before. A record with no `Replaced:` line, a session that ran a
 (a resumed builder's mend included) and citations that differ are judged as ever.
 
 Refused runs (322). A call the harness refused before its command started, an auto mode
-classifier's denial or its no-verdict for a call sent beside others, known only by those words
-starting its `why` (`REFUSED_BEFORE_RUN`, `_refused()`), is no run: every judgement reads the
-calls that started, so an earlier run decides. A citation whose every run was refused is still a
-problem (`CITED_REFUSED`), naming the latest refusal and saying to run it again in a response of
+classifier's denial or its no-verdict for a call sent beside others, known by those words
+starting its `why` (`REFUSED_BEFORE_RUN`, `_refused()`), or a call the stream itself marks as
+never executed (424: a `permission_denied` event for its id, or a `non_execution_kind` on its
+result's `tool_result_meta`, as a `PowerShell` command pwsh couldn't parse is; never a hook's
+refusal, below, which the stream marks too), whose `why` `session_calls()` starts with
+`NOT_EXECUTED` before the result's own words, is no run: every judgement reads the calls that
+started, so an earlier run decides. A citation whose every run was refused is still a problem
+(`CITED_REFUSED`), naming the latest refusal and saying to run it again in a response of
 its own. A run that started and gave no exit (no result, a timeout) still counts. Which calls are
 left out is decided as the record is read; the record itself is never rewritten.
 
@@ -922,12 +926,19 @@ REFUSED_BEFORE_RUN = (
     "Permission for this action was denied by the Claude Code auto mode classifier",
     "The server-side auto mode classifier gave no verdict",
 )
+# The start `session_calls()` gives the `why` of a call its stream marks as never executed (424):
+# a `permission_denied` event for its id, or a `non_execution_kind` on its result's
+# `tool_result_meta`, whatever the result's own words, which follow it
+# (`tests/fixtures/stream-powershell-calls.jsonl`'s call pwsh couldn't parse).
+NOT_EXECUTED = "Claude Code never ran it: "
 
 
 def _refused(call: dict) -> bool:
-    """Whether the harness refused `call` before its command started (322 R1): no exit, and a
-    `why` in `REFUSED_BEFORE_RUN`'s words. Such a call is no run for judging."""
-    return call["exit"] is None and (call["why"] or "").startswith(REFUSED_BEFORE_RUN)
+    """Whether the harness refused `call` before its command started (322 R1, 424): no exit, and
+    a `why` in `REFUSED_BEFORE_RUN`'s words or starting `NOT_EXECUTED`, the stream's own mark.
+    Such a call is no run for judging."""
+    why = call["why"] or ""
+    return call["exit"] is None and why.startswith((*REFUSED_BEFORE_RUN, NOT_EXECUTED))
 
 
 # Claude Code's words for a shell call a `PreToolUse` hook refused before it started (402): the
@@ -1196,7 +1207,9 @@ def session_calls(stdout: str) -> list[dict] | None:
     "output"}`: exit 0 only for a result with `is_error: false`,
     `<n>` for an error whose first line is `Exit code <n>` (dropped from `output`), else None
     with `why` saying why (an error's first line, a background run, no result). A call ending in
-    `ECHO_EXIT_RE` takes the last `exit:` line of its output (R3). A sub-agent's calls (a
+    `ECHO_EXIT_RE` takes the last `exit:` line of its output (R3). A call the stream marks as
+    never executed (`_not_executed()`, 424) has no exit and a `why` of `NOT_EXECUTED` and its
+    result's first line, which `_refused()` reads. A sub-agent's calls (a
     `parent_tool_use_id`) and every other tool are left out. None when no line is an event."""
     events = []
     for line in stdout.splitlines():
@@ -1208,6 +1221,7 @@ def session_calls(stdout: str) -> list[dict] | None:
             events.append(event)
     if not events:
         return None
+    unrun = _not_executed(events)
     calls: list[dict] = []
     by_id: dict[str, dict] = {}
     for event in events:
@@ -1229,10 +1243,34 @@ def session_calls(stdout: str) -> list[dict] | None:
                 calls.append(call)
                 by_id[str(block.get("id"))] = call
             elif event["type"] == "user" and block.get("type") == "tool_result":
-                call = by_id.pop(str(block.get("tool_use_id")), None)
+                use_id = str(block.get("tool_use_id"))
+                call = by_id.pop(use_id, None)
                 if call is not None:
                     _read_result(call, block)
+                    if use_id in unrun and not _hook_refused(call):
+                        first = _result_text(block.get("content")).strip().partition("\n")[0]
+                        why = f"{NOT_EXECUTED}{first.strip() or 'the stream marks it not run'}"
+                        call.update(exit=None, why=why)
     return calls
+
+
+def _not_executed(events: list[dict]) -> set[str]:
+    """The ids of the tool calls `events` mark as never executed (424): each a `system` event
+    with `subtype: "permission_denied"` names by its `tool_use_id`, and each `tool_result_meta`
+    entry with a `non_execution_kind` names by its `id`, as Claude Code 2.1.317 writes both. A
+    hook's refusal (`refused_by: "hook"`) is left out: it is a run (402, `_hook_refused()`)."""
+    ids: set[str] = set()
+    for event in events:
+        denied = event.get("type") == "system" and event.get("subtype") == "permission_denied"
+        if denied and isinstance(event.get("tool_use_id"), str):
+            ids.add(event["tool_use_id"])
+        meta = event.get("tool_result_meta") if event.get("type") == "user" else None
+        for entry in meta if isinstance(meta, list) else []:
+            if not isinstance(entry, dict) or entry.get("refused_by") == "hook":
+                continue
+            if entry.get("non_execution_kind") and isinstance(entry.get("id"), str):
+                ids.add(entry["id"])
+    return ids
 
 
 def _read_result(call: dict, block: dict) -> None:

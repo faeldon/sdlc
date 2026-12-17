@@ -1,0 +1,7 @@
+# Decisions
+
+- [x] D1 (code round 1, default): The intent's Outcome reads any call the stream marks as not executed as refused, but its Constraints say "No change to how a `Bash` call … is read". As built, a `Bash` call with a `permission_denied` event or a non-hook `non_execution_kind` changes too: it used to be a run with no exit, and is now no run, so an earlier green run of the same command decides. I'm assuming that is intended and that the constraint means unmarked `Bash` calls. → decided: the assumed default, confirmed
+  - OPTION: both tools, as built — one rule for one stream marker, matching the Outcome's "a call the stream marks"; a permission-denied `Bash` call after a green run no longer stops a citation
+  - OPTION: `PowerShell` only — keeps the constraint literally; the same harness refusal would be judged differently by shell
+  - WHY: the Outcome and the Approach are tool-agnostic, and a call that never executed is no run whichever tool asked for it
+- [x] D2 (behaviour round 1, finding): The kept capture has 10 lines and no `init` or `result` event, so the fixture's init listing both shells and its second init and result turn were written by hand, though the intent lists them among the capture's shapes and the test docstring calls the fixture a real capture. The exit 75 stderr is also rewritten (captured: `the machine slots stayed short, so the command did not run`; fixture: the factory's room line with a change name and `300s`), so the `unrun_reply()` test doesn't run over captured words. → decided: seen
