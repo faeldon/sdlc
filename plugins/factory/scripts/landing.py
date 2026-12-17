@@ -3022,12 +3022,20 @@ def _is_ancestor(root: Path, older: str, newer: str) -> bool:
     )
 
 
-def _tree_changed(root: Path, a: str, b: str) -> bool:
+def _tree_changed(root: Path, a: str, b: str, name: str | None = None) -> bool:
     """Whether commits `a` and `b` differ outside `.sdlc/work/`: a fix amended into a stacked
     change, which what is above it must re-stack on; never the records, nor the `Close` commits'
-    removals, which a rebase past them brings."""
-    args = ("diff", "--quiet", a, b, "--", ".", f":(exclude){factory.work_rel(root)}")
-    return factory._git_call(root, args, "text")[0] == 1
+    removals, which a rebase past them brings. With change `name`, a difference in its own
+    `checks.md`, `plan.md` or `intent.md` is one too, the landing's fix to them (418); asked in a
+    call of its own, since an exclude pathspec wins over a path named beside it."""
+    work = factory.work_rel(root)
+    args = ("diff", "--quiet", a, b, "--", ".", f":(exclude){work}")
+    if factory._git_call(root, args, "text")[0] == 1:
+        return True
+    if name is None:
+        return False
+    own = [f"{work}/{name}/{f}" for f in ("checks.md", "plan.md", "intent.md")]
+    return factory._git_call(root, ("diff", "--quiet", a, b, "--", *own), "text")[0] == 1
 
 
 def register_only(root: Path, old: str, new: str, live: list[dict]) -> bool:
@@ -3456,7 +3464,7 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
                 mine["stacked"] = head  # already there: it never moved
             else:
                 return done("stack", name, onto=onto)
-        elif head != mine["stacked"] and _tree_changed(tree, mine["stacked"], head):
+        elif head != mine["stacked"] and _tree_changed(tree, mine["stacked"], head, name):
             mine["stacked"] = head  # a fix amended in: what is above re-stacks on it
         fix = _fix_of(state, name)
         if fix and not fix.get("done"):

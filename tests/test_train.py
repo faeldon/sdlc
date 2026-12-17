@@ -3971,6 +3971,49 @@ def test_a_train_fix_that_removes_a_check_reaches_the_gate(tmp_path, capsys, mon
 
 
 @needs_uv
+def test_a_train_of_one_whose_fix_edits_only_its_checks_reaches_the_gate(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """418 (bug 2026-12-17-8): a train of one whose stored fix edits only the change's own
+    `checks.md`: the amended commit is taken as stacked, so the checks are judged, the tip's gate
+    runs once after the fix and is found, nothing stops, and the `Close` commit carries the
+    shorter `checks.md`."""
+    root = _repo(tmp_path, check="true")
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    one = tree.name
+    _checks(tree, ("Its file", "test -f aa.txt"), ("Says it", "grep -q aa aa.txt"))
+    (_folder(tree) / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, fix): remove the Says it check\n", encoding="utf-8"
+    )
+    (_folder(tree) / "runs").mkdir()
+    (_folder(tree) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    code, out = _run(
+        capsys, factory.landing.cmd_train, root, begin=["1"], by="person", fix=["1=R1"]
+    )
+    assert code == 0, out
+    drive_train(factory, root, capsys, until=lambda o: o.get("next") in ("stack", "fix"))
+    shorter = CHECKS_HEAD + "\n## Its file\n\n```sh\ntest -f aa.txt\n```\n"
+    calls = fake_claude(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{one}:builder": {"write": {f".sdlc/work/{one}/checks.md": shorter}},
+            "approver": {"reply": "CHECKS: HARMLESS\n\nA check removed; the rest only tests.\n"},
+        },
+    )
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), (out, err)
+    assert out["landed"] == [one] and out["ejected"] == [], out
+    steps = [ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")]
+    rest = [step.split()[0] for step in steps[steps.index(f"fix {one}") + 1 :]]
+    assert "stopped" not in rest and rest.count("gate") == 1, steps
+    assert rest.index("gate") < rest.index("checks"), steps
+    assert [c["change"] for c in calls() if c["agent"] == "approver"] == [one], calls()
+    own = _closes(root)[one]
+    assert _git(root, "show", f"{own}:.sdlc/work/{one}/checks.md") == shorter.strip()
+
+
+@needs_uv
 def test_land_checks_refuses_outside_a_changed_train_change(tmp_path, capsys, monkeypatch):
     """185 R6: `agent --task land-checks` refuses a change no live train names, and one whose
     `checks.md` still hashes to what the yes covered; no session starts."""
