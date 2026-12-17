@@ -1124,10 +1124,10 @@ for 7 gate slots (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:s
 whole line under `Gate queue`, each step's kind and weight with it, and why it waits (`slots
 full`, `memory pressure`, `cores busy`, or `cause unknown` for a step that doesn't say), while
 any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
-slots, `status` also prints `Machine: <used> of <slots> slots in use (…); by measured fit <n>, by
-fixed weight <n>`. The board shows the same line as a
+slots, `status` also prints `Machine: <used> of <slots> slots in use (…); slots by measured fit <n>,
+by fixed weight <n>`. The board shows the same line as a
 strip above its columns, headed by the pool in use: `8 of 10 slots in use (gate 7, agent 1);
-by measured fit 0, by fixed weight 8 · memory: no pressure at <time>`, from the holds the running steps keep, a hand gate's among them, and the memory
+slots by measured fit 0, by fixed weight 8 · memory: no pressure at <time>`, from the holds the running steps keep, a hand gate's among them, and the memory
 reading the last wait decided on. A card whose change has a step in the line says `waiting for
 the machine: place 2 · agent · 3m · slots full`. The board and `status` only read the queue, the
 holds and the reading: they make, take or remove none.

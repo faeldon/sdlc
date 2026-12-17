@@ -750,7 +750,7 @@ function machineLine(m) {
   const memory = !r ? "no memory reading yet"
     : `memory: ${r.pressure === true ? "under pressure" : r.pressure === false ? "no pressure" : "no reading"} at ${r.at}`;
   const by = m.by_admission;
-  const admitted = by && m.used ? `; by measured fit ${by.fit}, by fixed weight ${by.weight}` : "";
+  const admitted = by && m.used ? `; slots by measured fit ${by.fit}, by fixed weight ${by.weight}` : "";
   return h("span", {}, `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""}${admitted} · ${memory}`);
 }
 

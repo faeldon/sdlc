@@ -5975,6 +5975,9 @@ def machine_slots(
                     used.update(weight=need, admitted="weight")
                     what = _slots_text(kind, need)
                     _note_ticket(where, token, weight=need, turn=True)
+                    # Said once (411): `cores` is None now, so this branch never runs again.
+                    print(f"{change}: no CPU reading now, so this step waits on its fixed "
+                          f"weight: {what}", file=sys.stderr, flush=True)  # fmt: skip
                     continue
                 busy = _cpu_busy(where, reading, slots)
                 # A step waiting for cores ahead in line is owed them first: its declared cores

@@ -12474,7 +12474,7 @@ def print_status(a: dict) -> None:
         by = m["by_admission"]
         print(
             f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
-            f"by measured fit {by['fit']}, by fixed weight {by['weight']}"
+            f"slots by measured fit {by['fit']}, by fixed weight {by['weight']}"
         )
 
     # Left out where releasing isn't set up and nothing has landed: most repos, most of the time.

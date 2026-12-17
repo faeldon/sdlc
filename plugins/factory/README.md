@@ -366,10 +366,11 @@ spec.
   never overtakes a heavy one on CPU. A gate admitted by fit takes no turn: its cores already
   bound it, so two gates whose cores fit together run at once under the default `gate_jobs`; it
   takes the slots past the turns first, as an accept does, and a check inside an agent's session
-  keeps its turn. While it waits for cores it keeps a free turn from the steps behind it, so a gate
-  on its fixed weight never starts ahead of it. With no history, too little, no reading
-  (Windows has none) or a reading that fails, even mid-wait, it falls back to its fixed weight
-  exactly as before. Either way it is told its fixed weight's share in `SDLC_CPUS`, so a check
+  keeps its turn. While it waits for cores it keeps a free turn from the steps behind it, so under
+  the default `gate_jobs` a gate on its fixed weight never starts ahead of it. With no history, too
+  little, no reading (Windows has none) or a reading that fails, even mid-wait, it falls back to
+  its fixed weight exactly as before; one that falls back mid-wait says so once, with its new slot
+  count, where it said it was waiting. Either way it is told its fixed weight's share in `SDLC_CPUS`, so a check
   given fewer slots never measures itself lighter and lighter. `[machine] slots` stays the bound,
   and the hand gate always takes a gate's fixed weight.
 - **Per-command slots.** Agents hold per command by default: `factory.py agent` starts each

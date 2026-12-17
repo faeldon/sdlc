@@ -3177,6 +3177,23 @@ def test_a_reading_that_fails_mid_wait_falls_back_to_the_fixed_weight(
     assert read == [1.0, 9.5, None], read
 
 
+def test_a_fallback_mid_wait_is_announced_once(tmp_path, monkeypatch, capsys) -> None:
+    """411: a step that falls back to its fixed weight while it waits says so once, with its new
+    slot count, on the channel its first wait line went to."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 1.0, 9.5, None, 1.0)
+    with (
+        factory.machine_slots(root, machine, "001-other", "agent"),
+        factory.machine_slots(root, machine, "008-x", "gate"),
+    ):
+        pass
+    err = capsys.readouterr().err
+    said = [ln for ln in err.splitlines() if "fixed weight" in ln]
+    assert said == ["008-x: no CPU reading now, so this step waits on its fixed weight: "
+                    "7 gate slots"], err  # fmt: skip
+
+
 def test_a_cpu_wait_keeps_the_queue_order(tmp_path, monkeypatch) -> None:
     """366 R9: a step behind the head reads CPU while it could take a free slot, as it reads
     memory, and is never given the head's claim: it waits on the slots while its cores fit and on

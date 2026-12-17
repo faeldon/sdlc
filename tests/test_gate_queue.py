@@ -951,12 +951,12 @@ def test_the_board_counts_holds_by_admission(tmp_path) -> None:
     assert used["by_admission"] == {"fit": 2, "weight": 1}, used
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     line = re.search(r"function machineLine\(m\) \{(.*?)\n\}", page, re.S).group(1)
-    assert "by_admission" in line and "by measured fit" in line and "by fixed weight" in line
+    assert "by_admission" in line and "slots by measured fit" in line and "by fixed weight" in line
 
 
 def test_status_says_how_each_held_step_was_admitted(tmp_path, capsys, monkeypatch) -> None:
     """366 R13: while a hold is live, `status` prints the slots in use, by kind, and how many
-    were admitted by measured fit and by fixed weight."""
+    were admitted by measured fit and by fixed weight, named as slots (411), never steps."""
     root = _change(tmp_path)
     fds = _live_holds(root, HELD)
     try:
@@ -967,7 +967,7 @@ def test_status_says_how_each_held_step_was_admitted(tmp_path, capsys, monkeypat
     [line] = [ln for ln in lines if ln.startswith("■ Machine:")]
     slots = sdlc.machine_use(root)["slots"]
     assert line == (f"■ Machine: 3 of {slots} slots in use (gate 2, agent 1); "
-                    "by measured fit 2, by fixed weight 1"), line  # fmt: skip
+                    "slots by measured fit 2, by fixed weight 1"), line  # fmt: skip
 
 
 def test_status_prints_no_machine_line_with_nothing_held(tmp_path, capsys, monkeypatch) -> None:
