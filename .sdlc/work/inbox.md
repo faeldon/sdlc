@@ -235,16 +235,6 @@ See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
 Theme: docs
 
-## [2026-12-13-9] [nit] git's default global ignore and attributes files (`$XDG_CONFIG_HOME/git/ignore` and `attributes`, else `~/.config/git/…`) are still read, because an empty `GIT_CONFIG_GLOBAL` doesn't turn them off.
-
-Raised by the code review of 353-tests-ignore-global-git-config, round 1: tests/conftest.py:28: git's default global ignore and attributes files (`$XDG_CONFIG_HOME/git/ignore` and `attributes`, else `~/.config/git/…`) are still read, because an empty `GIT_CONFIG_GLOBAL` doesn't turn them off. A person's global ignore could still change a test's `git status` or `git add`, and the intent's open question names "a global ignore". Fix by setting `core.excludesFile` and `core.attributesFile` to empty files in the config the fixture writes. This rests on git's documented defaults; I didn't run it.
-
-Theme: robustness
-Paths: tests/conftest.py
-Cost: S
-Value: med
-Raised by: 353-tests-ignore-global-git-config (correctness)
-
 ## [2026-12-13-11] [idea] Redact a host's [evidence] redact patterns in filed replies too
 
 Left undone by 354-evidence-redact-host-patterns, carried forward when it landed: A reply (`build/round-N.md`, a behaviour check) is filed through `_placeholders()` but not `[evidence] redact`, so a citation holding a host's pattern stays in the committed reply; it can be edited by hand, unlike the record. Redacting filed replies too (in `_defused()`'s path, with `forbidden_lines()` naming the host's matches before approve) would close it; see the build's `[default]` decision.
@@ -258,15 +248,6 @@ Left undone by 356-evidence-comment-ends-at-newline, carried forward when it lan
 See .sdlc/work/356-evidence-comment-ends-at-newline/notes.md in its commit.
 Raised 2026-12-13.
 Theme: evidence
-
-## [2026-12-14-15] [bug] `sdlc.py context` run from a worktree takes its default base from that worktree's config
-
-Found by the review of 367-base-from-main-checkout.
-pre-existing: scripts/sdlc.py:12135: `cmd_context()` takes its default base from `load_config(root)`, which reads the config of whatever checkout it is given. From a change's worktree, the change's own `[git] base` picks what the context-doc list is diffed against. I read this in the code and did not run it.
-
-Severity: low
-Paths: scripts/sdlc.py
-Theme: robustness
 
 ## [2026-12-14-23] [idea] Have open-seed recheck that nits taken in beyond the group are still free
 
@@ -323,17 +304,6 @@ Every train runs `[commands] build` at the tip when `build_due()` says so, whate
 Paths: plugins/factory/scripts/landing.py
 Issue: #381
 Theme: landing
-
-## [2026-12-15-13] [nit] Read the git common dir through sdlc.git_common_dir() in closing.py and board.py
-
-Left undone by 385-git-reads-memo, filed as a nit when it landed: `closing.py`'s `_lock_path()` and `board.py` read `--git-common-dir` themselves rather than through `sdlc.git_common_dir()`; R9 named `sdlc.py` alone. Cheap to route through it.
-See .sdlc/work/385-git-reads-memo/notes.md in its commit.
-
-Theme: robustness
-Paths: scripts/closing.py, scripts/board.py
-Cost: S
-Value: low
-Raised by: 385-git-reads-memo
 
 ## [2026-12-15-18] [bug] A missing serves: line reads as "serving no outcome" in start's question but as a problem in status
 
