@@ -153,13 +153,6 @@ See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: tests
 
-## [2026-12-10-6] [idea] Ask before building on a default that leaves agents untold of a refusal
-
-Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Question rule: a builder default that declines to tell agents of a new refusal they must satisfy (249's D2) is asked before the build goes on, not left to the landing's yes.
-See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
-Raised 2026-12-10.
-Theme: autonomy
-
 ## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
 
 Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
