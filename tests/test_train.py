@@ -4187,6 +4187,197 @@ def test_a_build_rounds_gate_never_runs_the_build(tmp_path, capsys) -> None:
     assert out["to"].endswith("build/round-1.gate.md"), out
 
 
+# ------------------------------------------------- a green build reused past a landing fix (427)
+
+
+def _kept_then_fixed(
+    tmp_path: Path,
+    capsys,
+    fixed: str,
+    sensitive: list[str] | None = None,
+    how: str = "same",
+    when: str | None = "^src/",
+    before=None,
+) -> tuple[Path, list[dict]]:
+    """Change bb (002), editing `src/`, which `build_when` (`^src/` unless given) calls the build
+    for, lands alone on a base that moved, so its landing round is reviewed: the build passes at
+    the tip, the review keeps a change and the train ejects it. The person's rerun gives the kept
+    line as the fix, which edits `fixed`. `how`: `same` reruns bb alone on the same base, `moved`
+    after the base moves, `batch` with aa (001) stacked under it. `before(tree)` runs on bb's
+    worktree before the rerun begins. Returns bb's worktree and the second train's readings."""
+    root = _build_repo(tmp_path, build="true", when=when, sensitive=sensitive)
+    aa = _ready(root, "aa", {"aa.txt": "aa\n"})
+    bb = _ready(root, "bb", {"src/bb.py": "bb = 1\n"})
+    _move(root, 1)
+    _begin(root, capsys, "auto", "2")
+    review, arbitrate = _keeping(bb.name)
+    first = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)
+    assert ("build", bb.name) in [(r["next"], r.get("change")) for r in first], "built once"
+    assert [e["change"] for e in first[-1]["ejected"]] == [bb.name], first[-1]
+    code, checked = _run(capsys, factory.landing.cmd_land_check, root, ["002"])
+    offer = checked["batch"][0]["kept"]["offer"]
+    decisions = _folder(bb) / "decisions.md"
+    decisions.write_text(f"# Decisions\n\n- [x] R1 (person, fix): {offer}\n", encoding="utf-8")
+    if how == "moved":
+        _move(root, 2)
+    if before is not None:
+        before(bb)
+    names = ["1", "2"] if how == "batch" else ["2"]
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=names, by="person",
+                     fix=["2=R1"])  # fmt: skip
+    assert code == 0 and out["order"][-1] == bb.name, out
+
+    def fix(tree: Path) -> None:
+        (tree / fixed).parent.mkdir(parents=True, exist_ok=True)
+        (tree / fixed).write_text("said more\n", encoding="utf-8", newline="\n")
+
+    del aa
+    return bb, drive_train(factory, root, capsys, fix=fix)
+
+
+def _newest_build_record(tree: Path) -> tuple[str, str]:
+    """The newest `build/land-<n>.build.md` in change `tree`'s landed commit: its path from the
+    change's folder, and its text."""
+    root = tree.parents[2]
+    own, rel = _closes(root)[tree.name], f".sdlc/work/{tree.name}"
+    listed = _git(root, "ls-tree", "--name-only", f"{own}:{rel}/build").splitlines()
+    newest = max((n for n in listed if re.fullmatch(r"land-\d+\.build\.md", n)),
+                 key=lambda n: int(n[5:].split(".")[0]))  # fmt: skip
+    return f"build/{newest}", _git(root, "show", f"{own}:{rel}/build/{newest}")
+
+
+@needs_uv
+def test_a_docs_only_fix_reuses_the_green_build(tmp_path, capsys) -> None:
+    """427: a landing fix touching no `build_when` or sensitive path, on the same base, the same
+    changes in the same order: the train names no `build`, appends a reused PASS to the tip's
+    build record naming the attempt it came from, vouched, and its reading says so."""
+    bb, readings = _kept_then_fixed(tmp_path, capsys, "docs/bb.md")
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == [bb.name], last
+    steps = [(r["next"], r.get("change")) for r in readings]
+    assert ("build", bb.name) not in steps, steps
+    [said] = [r["reused"] for r in readings if r.get("reused")][:1]
+    assert said["change"] == bb.name and said["from"] == "land-1", said
+    record, text = _newest_build_record(bb)
+    assert record != "build/land-1.build.md", "the fix's round has a record of its own"
+    root = bb.parents[2]
+    assert factory.vouched_text(root, _folder(bb), record, text + "\n"), "vouched like any record"
+    assert text.startswith("BUILD: PASS\n") and "Reused: land-1 attempt 1, build " in text, text
+    assert "build: reused from land-1" in text and "Seconds:" not in text, text
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "fixed, sensitive, how",
+    [
+        ("src/more.py", None, "same"),
+        ("docs/bb.md", ["docs/"], "same"),
+        ("docs/bb.md", None, "moved"),
+        ("docs/bb.md", None, "batch"),
+    ],
+    ids=["build-when", "sensitive", "moved-base", "changed-batch"],
+)
+def test_a_fix_the_green_build_cant_cover_runs_it_in_full(
+    tmp_path, capsys, fixed, sensitive, how
+) -> None:
+    """427: the build runs in full when the fix touches a `build_when` or sensitive path, the
+    base moved, or the batch changed; nothing is reused."""
+    bb, readings = _kept_then_fixed(tmp_path, capsys, fixed, sensitive, how)
+    assert readings[-1]["next"] == "done", readings[-1]
+    steps = [(r["next"], r.get("change")) for r in readings]
+    assert ("build", bb.name) in steps, steps
+    assert not [r for r in readings if r.get("reused")], "nothing reused"
+    record, text = _newest_build_record(bb)
+    assert record != "build/land-1.build.md" and "Reused:" not in text, text
+
+
+def _ran_in_full(bb: Path, readings: list[dict]) -> None:
+    """The second train named `build` for bb and reused nothing."""
+    steps = [(r["next"], r.get("change")) for r in readings]
+    assert ("build", bb.name) in steps, steps
+    assert not [r for r in readings if r.get("reused")], "nothing reused"
+
+
+@needs_uv
+@pytest.mark.parametrize("when", [None, "("], ids=["when-unset", "bad-regex"])
+def test_no_reuse_without_a_valid_build_when(tmp_path, capsys, when) -> None:
+    """427: with `build_when` unset or no valid regex, every change calls for the build
+    (`build_due()`), and a docs-only fix still runs it in full: nothing says what it misses."""
+    bb, readings = _kept_then_fixed(tmp_path, capsys, "docs/bb.md", when=when)
+    _ran_in_full(bb, readings)
+
+
+def _rewrite_build(tree: Path, old: str, new: str, vouch: bool = True) -> None:
+    """bb's `build/land-1.build.md` with `old` (once) as `new`, vouched unless told not to."""
+    folder = _folder(tree)
+    path = factory.land_build_path(folder, 1)
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, text
+    text = text.replace(old, new)
+    if vouch:
+        factory._vouch(tree, folder, path, text)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _build_failed(tree: Path) -> None:
+    _rewrite_build(tree, "BUILD: PASS", "BUILD: FAIL", vouch=False)
+    _rewrite_build(tree, "Verdict: PASS", "Verdict: FAIL")
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "before",
+    [
+        lambda t: _rewrite_build(t, "Exit: 0", "Exit: 0 ", vouch=False),
+        _build_failed,
+        lambda t: _rewrite_build(t, "Command: true", "Command: make slow"),
+        lambda t: _rewrite_build(t, "Exit: 0\n", "Exit: 0\nReused: land-0 attempt 1, build 0\n"),
+    ],
+    ids=["unvouched", "failed", "other-command", "itself-reused"],
+)
+def test_an_earlier_build_the_reuse_cant_take_runs_it_in_full(tmp_path, capsys, before) -> None:
+    """427: the earlier green build is reused only from a record the script wrote (vouched), an
+    attempt that passed, by the base branch's `[commands] build` as it stands, and that itself
+    ran rather than reused another's; any other, and a docs-only fix runs the build in full."""
+    bb, readings = _kept_then_fixed(tmp_path, capsys, "docs/bb.md", before=before)
+    _ran_in_full(bb, readings)
+
+
+def test_a_stack_matches_only_the_same_changes_in_the_same_order(tmp_path) -> None:
+    """427: `_stack_matches()` holds for a commit exactly as many commits above the base as the
+    train's changes, each bringing in the change at its place; the same count in another order,
+    another change in one's place, or another base, never."""
+    root = _plain_repo(tmp_path)
+    base = _git(root, "rev-parse", "HEAD")
+    for name in ("001-aa", "002-bb"):
+        folder = root / ".sdlc" / "work" / name
+        folder.mkdir(parents=True)
+        (folder / "intent.md").write_text("---\nid: x\n---\n", encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", name)
+    tip = _git(root, "rev-parse", "HEAD")
+    matches = factory.landing._stack_matches
+    assert matches(root, tip, base, ["001-aa", "002-bb"])
+    assert not matches(root, tip, base, ["002-bb", "001-aa"]), "reordered"
+    assert not matches(root, tip, base, ["003-cc", "002-bb"]), "another change below the tip"
+    assert not matches(root, tip, base, ["002-bb"]), "a change left out"
+    assert not matches(root, tip, _git(root, "rev-parse", "HEAD^"), ["001-aa", "002-bb"])
+
+
+@pytest.mark.portable
+def test_train_run_says_a_build_was_reused(tmp_path, capsys, monkeypatch) -> None:
+    """427: a reading that reused a green build has the loop say so on its output, naming the
+    landing round it came from and the change."""
+    _answers(monkeypatch, [{}])
+    reused = {"change": "002-bb", "from": "land-1", "attempt": 1, "build": "0" * 16}
+    readings = iter([_step("close", reused=reused), {"next": "done"}])
+    monkeypatch.setattr(factory.landing, "_run_one", lambda m, argv, cwd: (0, next(readings), ""))
+    capsys.readouterr()
+    code = factory.landing._run_loop(tmp_path)
+    err = capsys.readouterr().err
+    assert code == 0 and "train: build reused from land-1 on 002-bb" in err, err
+
+
 # ---------------------------------------------------------------- a train of one is gated (217)
 
 

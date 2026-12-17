@@ -183,7 +183,10 @@ reviewing, and deciding whether to escalate.
   yes approved, runs each change's acceptance checks again as stacked while its `checks.md` is the
   one your yes covered, runs the base branch's `[commands] build` once at the tip when a change
   calls for it (a path its `build_when` matches, or a `[review] sensitive` one, as `/sdlc:ship`
-  does by hand), and stops only where you're needed (any other ejection, a train stop, a red
+  does by hand), reusing an earlier landing's green build instead when the tip differs from it
+  only by a landing fix whose paths `build_when` and `[review] sensitive` both miss, on the same
+  base commit with the same changes in the same order (its build record says `build: reused from
+  land-<n>`, and the loop's output says so), and stops only where you're needed (any other ejection, a train stop, a red
   build, checks changed since your yes that the script's read-only list and the approver haven't
   both cleared, a refused push, a command or agent that fails), naming why and the way on. A
   step that fails on git's lock (another git process holding `index.lock`) is tried again after a

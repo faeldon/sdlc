@@ -3604,6 +3604,8 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
     # 3. The gate, once at the tip; a red tip bisected. Then the build, once at the tip, when a
     # change calls for it (185 R13).
     gate = _train_gate(main, cfg, state, trees) or _train_build(main, state, trees)
+    if reused := state.pop("reused", None):
+        out["reused"] = reused  # said once, in the reading that reused it (427)
     write_train(main, state)  # the gates read, for `_land_gate_state()` under `land_verdict()`
     if gate is not None:
         if gate["next"] == "stop":
@@ -3739,9 +3741,10 @@ def _train_build(main: Path, state: dict, trees: dict[str, Path]) -> dict | None
     """The build's step, after the tip's gate is green or none is due (185 R13, R14): None when
     the base branch names no `[commands] build`, no live change calls for it (`build_due()`), or a
     PASS sits on a commit that has the tip's stacked commit as an ancestor, which covers every
-    change stacked under it, as a gate's PASS does; `build` at the tip when no attempt sits on its
-    stacked commit; `stop` when the last one there is red. Never bisected: a slow build that
-    needs what no change caused is the person's to read."""
+    change stacked under it, as a gate's PASS does, or an earlier landing's green build is reused
+    for it (`_reusable_build()`, 427), noted in the state's `reused` for the reading; `build` at
+    the tip when no attempt sits on its stacked commit; `stop` when the last one there is red.
+    Never bisected: a slow build that needs what no change caused is the person's to read."""
     base = state["base"]
     live = train_live(state)
     if factory._base_command(main, base, "build") is None:
@@ -3757,12 +3760,137 @@ def _train_build(main: Path, state: dict, trees: dict[str, Path]) -> dict | None
         return None
     mine = [b for b in builds if b["commit"] == stacked]
     if not mine:
-        return {"next": "build", "change": tip}
+        found = _reusable_build(main, state, trees)
+        if found is None:
+            return {"next": "build", "change": tip}
+        if why := _reuse_build(trees[tip], tip, stacked, found):
+            return {"next": "stop", "reason": why}
+        _read_builds(main, state, trees)
+        state["reused"] = {"change": tip, "from": f"land-{found['round']}",
+                           "attempt": found["attempt"], "build": found["commit"][:16]}  # fmt: skip
+        return None
     last = mine[-1]
     return {"next": "stop", "reason": (
         f"the build failed on the train's tip, {tip} (exit {last['exit']}), in {last['file']}: "
         "it isn't bisected; read it, then rerun /sdlc-factory:land"
     )}  # fmt: skip
+
+
+# A reused build's attempt says where it came from on this line (427).
+REUSED_RE = re.compile(r"^Reused: ")
+
+
+def _stack_matches(tree: Path, commit: str, base_tip: str, live: list[str]) -> bool:
+    """Whether `commit` is the train's stack as it stands (427): exactly `len(live)` commits above
+    `base_tip`, the same base commit, the one `k` from the top bringing change `live[-1 - k]`'s
+    folder in (its `intent.md` there and not in the commit below): the same changes in the same
+    order. False whenever git can't say, which runs the build."""
+    m, work = len(live), factory.work_rel(tree)
+    if factory._git(tree, "rev-list", "--count", f"{base_tip}..{commit}") != str(m):
+        return False
+    if factory._git(tree, "rev-parse", "--verify", "--quiet", f"{commit}~{m}") != base_tip:
+        return False
+
+    def has(at: str, name: str) -> bool:
+        spec = f"{at}:{work}/{name}/intent.md"
+        return factory._git_call(tree, ("cat-file", "-e", spec), "text")[0] == 0
+
+    return all(
+        has(f"{commit}~{k}", name) and not has(f"{commit}~{k + 1}", name)
+        for k, name in enumerate(reversed(live))
+    )
+
+
+def _reusable_build(main: Path, state: dict, trees: dict[str, Path]) -> dict | None:
+    """An earlier landing's green build the train's tip may reuse (427), or None, which runs it:
+    a PASS that ran (never itself a reuse) in the tip change's vouched `build/land-<k>.build.md`,
+    newest first, by the base branch's `[commands] build` as it stands, on a commit git still
+    holds whose stack matches the tip's (`_stack_matches()`: the same base commit, the same
+    changes in the same order), every path it differs from the tip's stacked commit in outside
+    the change folders (as `build_due()` reads a change) missed by the base branch's `build_when`
+    and `[review] sensitive`. None when `build_when` is unset or no valid regex, as `build_due()`
+    errs. `{round, attempt, commit, command}`."""
+    base, live = state["base"], train_live(state)
+    tip = live[-1]
+    tree, stacked, base_tip = trees[tip], state["changes"][tip].get("stacked"), state["base_tip"]
+    when = factory._base_command(main, base, "build_when")
+    command = factory._base_command(main, base, "build")
+    if not (when and command and stacked and base_tip):
+        return None
+    try:
+        pattern = re.compile(when)
+    except re.error:
+        return None
+    if not _stack_matches(tree, stacked, base_tip, live):
+        return None
+    sensitive = factory._sensitive(main, base)
+    work = factory.work_rel(tree) + "/"
+    folder = tree / factory.work_rel(tree) / tip
+    for k in range(factory.land_round(folder) or 1, 0, -1):
+        path = factory.land_build_path(folder, k)
+        if not path.is_file() or not factory.vouched(tree, folder, path):
+            continue
+        reused = _reused_attempts(path)
+        attempts = (factory.read_gate_file(path) or {"attempts": []})["attempts"]
+        for i in range(len(attempts), 0, -1):
+            attempt = attempts[i - 1]
+            if attempt["verdict"] != "PASS" or i in reused or attempt["command"] != command:
+                continue
+            if not attempt["build"]:
+                continue
+            spec = f"{attempt['build']}^{{commit}}"
+            commit = factory._git(tree, "rev-parse", "--verify", "--quiet", spec)
+            if not commit or not _stack_matches(tree, commit, base_tip, live):
+                continue
+            paths = factory._git_z(tree, "diff", "--name-only", "-z", "--no-renames", commit,
+                                   stacked)  # fmt: skip
+            if paths is None:
+                continue
+            paths = [p for p in paths if p and not p.startswith(work)]
+            if any(pattern.search(p) for p in paths) or factory.risk_paths(paths, sensitive):
+                return None  # the newest green build is what the fix is judged against
+            return {"round": k, "attempt": i, "commit": commit, "command": command}
+    return None
+
+
+def _reused_attempts(path: Path) -> set[int]:
+    """The attempts of build record `path`, by number from 1, that reused another's (427)."""
+    found, n = set(), 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## Attempt "):
+            n += 1
+        elif n and REUSED_RE.match(line):
+            found.add(n)
+    return found
+
+
+def _reuse_build(tree: Path, name: str, stacked: str, found: dict) -> str | None:
+    """Append a reused PASS to the tip change's build record for the landing round under way, on
+    its stacked commit, naming the attempt it came from (427), vouched before it is written, as
+    `gate --land --build` writes one; no `Seconds:`, since nothing ran. Why it couldn't, or None."""
+    folder = tree / factory.work_rel(tree) / name
+    path = factory.land_build_path(folder, factory.land_round(folder) or 1)
+    attempt = len((factory.read_gate_file(path) or {"attempts": []})["attempts"]) + 1
+    origin = f"land-{found['round']}"
+    section = (
+        f"## Attempt {attempt}\n\nVerdict: PASS\nCommand: {found['command']}\n"
+        f"Build: {stacked[:16]}\n"
+        f"Exit: reused\nReused: {origin} attempt {found['attempt']}, build {found['commit'][:16]}\n"
+        f"Tree: unchanged\n\nLast {factory.GATE_TAIL} lines of its output:\n\n"
+        f"    build: reused from {origin}: since that green build, nothing changed that "
+        "build_when or [review] sensitive names\n"
+    )
+    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
+    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
+    text = f"BUILD: PASS\n{earlier}\n{section}"
+    try:
+        factory._vouch(tree, folder, path, text)
+    except OSError as e:
+        return (f"couldn't vouch for {path.relative_to(folder).as_posix()}, so reused no build: "
+                f"{e}")  # fmt: skip
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return None
 
 
 def _forged_reason(forged: list[str]) -> str:
@@ -4342,6 +4470,9 @@ def _run_steps(main: Path) -> int:
                 "way_on": f"run train to see where it stands, then {RERUN} by hand",
             })  # fmt: skip
         last = key
+        if reused := reading.get("reused"):
+            print(f"train: build reused from {reused['from']} on {reused['change']}",
+                  file=sys.stderr, flush=True)  # fmt: skip
         print(f"train: {nxt} {name or ''}".rstrip(), file=sys.stderr, flush=True)
         groups, stopped = _run_plan(main, reading)
         if stopped is not None:

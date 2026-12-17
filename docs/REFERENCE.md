@@ -448,7 +448,9 @@ round's changed paths in `SDLC_CHANGED` (one a line) and the merge base in `SDLC
 back to `check` when a path holds a newline, the list passes 16 KB, or there is no merge base. It
 is read from the base branch alone, and the landing's gate, ship, the hand gate and
 `factory.py check` still run `check`, so nothing lands less checked. `commands.build` is the slow
-gate, run when a changed path matches `build_when`. `commands.scan` looks for drift across the
+gate, run when a changed path matches `build_when`. A factory landing reuses its own earlier green
+build when a landing fix is all that changed since and touches no `build_when` or `[review]
+sensitive` path, on the same base with the same changes; `check` always runs. `commands.scan` looks for drift across the
 whole repo: `/sdlc:health` runs it,
 and it produces findings rather than a pass or fail. A task of your own named `doctor` or `health`
 is usually your scan; setup proposes it for `commands.scan`. It is unrelated to the plugin's
