@@ -153,13 +153,6 @@ See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: retro
 
-## [2026-12-10-5] [idea] Code and test reviewers ask for real-reply tests of agent-text readers
-
-Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Reviewer prompt (code, test): a change that adds or narrows a reader of agent-written text (evidence, a decision's lines, a draft's split) needs tests built from real replies, several shapes each, and every refusal it adds says how to fix the reply in one mend.
-See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
-Raised 2026-12-10.
-Theme: tests
-
 ## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
 
 Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
@@ -197,29 +190,19 @@ Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forw
 See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
 Raised 2026-12-17.
 
-## [2026-12-17-18] [nit] Unset SDLC_FACTORY_AGENT_SESSION in a fixture so the tell tests pass inside an agent session
-
-Left undone by 421-unrun-guarded-and-shown-and-a-hold-kept-while-it-waits, filed as a nit when it landed: The `tell` tests in `tests/test_factory_edits.py` (378, 412) fail when the suite runs inside a factory agent's session, which has `SDLC_FACTORY_AGENT_SESSION` set, so `tell` refuses. They pass with it unset. A conftest fixture that unsets it for the tests would let a builder run them as they are.
-See .sdlc/work/421-unrun-guarded-and-shown-and-a-hold-kept-while-it-waits/notes.md in its commit.
-
-Theme: tests
-Paths: tests/conftest.py, tests/test_factory_edits.py
-Cost: S
-Value: med
-Raised by: 421-unrun-guarded-and-shown-and-a-hold-kept-while-it-waits
-
-## [2026-12-17-19] [nit] the test runs `cmd_train(root)` between `land` and `--stop`, which sets `mine["pre"]`, so deleting the `or _landing_commit(tree, name) is not None` half of `committed` in `_train_stop()` would still pass it; add a stop straight after `land`, before any `cmd_train(root)`, asserting no `moved_undo`
-
-Raised by the test review of 422-landing-robustness-undo-first-ignored-digest-checks-proof, round 2: tests/test_land.py:4652: the test runs `cmd_train(root)` between `land` and `--stop`, which sets `mine["pre"]`, so deleting the `or _landing_commit(tree, name) is not None` half of `committed` in `_train_stop()` would still pass it; add a stop straight after `land`, before any `cmd_train(root)`, asserting no `moved_undo`
-
-Theme: tests
-Paths: tests/test_land.py
-Cost: S
-Value: med
-Raised by: 422-landing-robustness-undo-first-ignored-digest-checks-proof (correctness)
-
 ## [2026-12-17-20] [idea] Replace the user-only guard with output checks and a plain-request consent
 
 Replace the user-only guard with output checks and a plain-request consent. (1) Every script step that publishes or commits (sync, ship, close, inbox-commit) checks the artifact it handles against the fields its skill requires (an intent's serves: when a product doc exists, origin:, filled sections, no scaffold left), and refuses with what is missing and the skill step that supplies it, so a model that wrote it by hand is steered to fix it or hand back to the skill. (2) A plain request is consent: guide/process.md's "a user-only skill's steps are never run by hand" becomes "the script checks what is written", as the factory and autopilot already treat one yes as covering many writes. (3) Close's measure records which stages ran outside their skill (a trailer such as Sdlc-By-Hand: intent, read from the transcript as approvals already are), and the retro counts hand runs and their defects against skill runs. (4) Retire scripts/guard.py and its PreToolUse hook, and their docs and tests. (5) Optionally, setup writes one Claude Code ask rule on sdlc.py new, so a public issue never opens unasked; a test on Claude Code 2.1.351 showed an ask rule holds even inside a skill whose allowed-tools grants the command, so it adds one prompt after intent's yes. Why: the guard enforces process by parsing shell, a race it can't finish (a flock … bash -c wrapper already slips past), costs four changes in three days, and has fired almost only on mentions; the incident it was built for (issue #236, serves: skipped) is a missing-field defect that output checks catch on any path. Tier 2: it changes the process contract and the hooks.
 Theme: permissions
 Raised 2026-12-17.
+
+## [2026-12-17-21] [nit] Drop the redundant `pre` half of `_train_stop()`'s `committed`
+
+Left undone by 426-tell-tests-run-in-a-session-stop-test-pinned-real-reply-reviews, filed as a nit when it landed: `_train_stop()`'s `committed = mine.get("pre") or _landing_commit(tree, name) is not None` (`plugins/factory/scripts/landing.py`): the `pre` half is redundant. A change with `pre` set is put back to `pre` (`_back_to()`), which is its landing commit, so `_landing_commit()` is already true there; no test can fail on deleting it. Drop it to `_landing_commit(...) is not None` alone, in a change that may touch production code (426 touched none).
+See .sdlc/work/426-tell-tests-run-in-a-session-stop-test-pinned-real-reply-reviews/notes.md in its commit.
+
+Theme: simplify
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: low
+Raised by: 426-tell-tests-run-in-a-session-stop-test-pinned-real-reply-reviews
