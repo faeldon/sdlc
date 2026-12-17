@@ -7204,3 +7204,65 @@ def test_the_speed_text_names_classes_and_the_mix(tmp_path: Path) -> None:
     assert "  - machine unknown: median 70s" in text, text
     assert "core-seconds median 800" in text, text
     assert "- Round gates: 100% slower than the last window, from the machine mix" in text, text
+
+
+# ---------------------------------------------------------------- stages run by hand (428 R14)
+
+
+def _by_hand_window(root: Path) -> None:
+    """001 ran ship by hand, 002 ran every stage in its skill, 003 has no record; a bug from
+    each of 001 and 002 was fixed by 003."""
+    _close(root, "001-reopen-drafts", trailers=("Sdlc-ByHand: stages=intent,ship",))
+    _close(root, "002-draft-titles", trailers=("Sdlc-ByHand: stages=none",))
+    fixes = (
+        "Sdlc-Fixes: 2026-10-05-1 severity=high reported=2026-10-05 introduced_by=001",
+        "Sdlc-Fixes: 2026-10-06-1 severity=low reported=2026-10-06 introduced_by=002-draft-titles",
+    )
+    _close(root, "003-keep-one-draft", closed="2026-10-08", trailers=fixes)
+
+
+def test_escape_rate_is_split_by_whether_the_introducer_ran_a_stage_by_hand(tmp_path) -> None:
+    root = _repo(tmp_path)
+    _by_hand_window(root)
+    window = _retro(root)["bugs"]["rate"]["window"]
+    assert window["by_hand"] == {
+        "hand": {"escapes": 1, "changes": 1, "rate": 1.0},
+        "skill": {"escapes": 1, "changes": 1, "rate": 1.0},
+        "unrecorded": {"escapes": 0, "changes": 1, "rate": 0.0},
+    }
+    assert sum(w["escapes"] for w in window["by_hand"].values()) == window["escapes"]
+
+
+def test_process_counts_each_stage_run_by_hand(tmp_path) -> None:
+    root = _repo(tmp_path)
+    _by_hand_window(root)
+    assert _retro(root)["process"]["by_hand"] == {
+        "stages": {"intent": 1, "design": 0, "ship": 1, "close": 0},
+        "recorded": 2,
+        "unrecorded": 1,
+    }
+
+
+def test_a_window_with_no_by_hand_record_is_all_unrecorded(tmp_path) -> None:
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    fixes = ("Sdlc-Fixes: 2026-10-05-1 severity=high reported=2026-10-05 introduced_by=001",)
+    _close(root, "002-keep-one-draft", closed="2026-10-08", trailers=fixes)
+    out = _retro(root)
+    assert out["bugs"]["rate"]["window"]["by_hand"] == {
+        "hand": {"escapes": 0, "changes": 0, "rate": None},
+        "skill": {"escapes": 0, "changes": 0, "rate": None},
+        "unrecorded": {"escapes": 1, "changes": 2, "rate": 0.5},
+    }
+    assert out["process"]["by_hand"]["unrecorded"] == 2
+    assert out["process"]["by_hand"]["recorded"] == 0
+
+
+def test_the_quality_section_shows_stages_run_by_hand(tmp_path) -> None:
+    root = _repo(tmp_path)
+    _by_hand_window(root)
+    report = _report(root)
+    assert "Stages run outside their skill" in report
+    assert "| hand | 1 | 1 | 1 |" in report
+    assert "| unrecorded | 0 | 1 | 0 |" in report
+    assert "| ship | 1 |" in report

@@ -81,6 +81,11 @@ so a later setup reads what was written, not what was said.
 this repo's commits and pull requests? (on / off)". Propose no answer: it is the host's to make,
 and the answer is written down, so it is asked once.
 
+**Then the `ask` rule, when this run drafts `.claude/settings.json` and `readiness`'s
+`ask.present` is false**: ask "Should Claude Code ask before every `sdlc.py new`, which opens a
+change and, with a tracker, its public issue, even inside `/sdlc:intent`? (no / yes)". Propose
+no: a yes adds one prompt to every change. A no writes nothing.
+
 Then one short round, only for what Step 1 couldn't settle:
 
 - **The gate** (`commands.check`): which candidate it is, or the command if none fits. It's the
@@ -197,9 +202,10 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
   `docs.policy` to a separate file instead.
 - **`.claude/settings.json`**: the rules `readiness` lists under `permissions.missing`, merged into
   `permissions.allow`, keeping everything already there. They cover only the script's read-only
-  subcommands; everything that writes keeps asking. A skill's own steps need no rule of setup's
-  to stay the person's: the hook ships with the plugin and refuses them outside the skill the
-  person started, so setup writes nothing for it. With attribution off, also the object
+  subcommands; everything that writes keeps asking. On a yes to the `ask` question, also
+  `readiness`'s `ask.rules`, merged into `permissions.ask`. A skill's steps need no other rule:
+  the script checks what each step publishes or commits, wherever it was written. With
+  attribution off, also the object
   `readiness` gives as `attribution.merge`, as the file's `attribution` key, exactly as given:
   never `"attribution": false`, which older Claude Code rejects along with the whole file. Say
   that the file is shared: it is committed and applies to everyone who works in the repo. A

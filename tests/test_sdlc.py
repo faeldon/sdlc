@@ -24,6 +24,7 @@ import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import intents
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -212,10 +213,15 @@ def _fm(**kw) -> str:
         "stage": "plan",
         "created": "2026-10-01",
         "updated": "2026-10-01",
+        "origin": "self",
     }
     base.update(kw)
-    lines = "\n".join(f"{k}: {v}" for k, v in base.items())
-    return f"---\n{lines}\n---\n\n# 001 — Written prose here, at length.\n\nBody text.\n"
+    lines = "\n".join(f"{k}: {v}" for k, v in base.items() if v is not None)
+    # A body the output checks (428) pass: written sections, a Tier 1's Approach included.
+    return (
+        f"---\n{lines}\n---\n\n# 001 — Written prose here, at length.\n\n## Problem\n\n"
+        "Body text.\n\n## Outcome\n\nIt holds.\n\n## Approach\n\nPlainly.\n"
+    )
 
 
 def test_tier2_at_design_without_spec_is_a_problem(tmp_path: Path) -> None:
@@ -1027,7 +1033,7 @@ def _shipped_change(root: Path, slug: str = "thing") -> tuple[Path, str]:
     assert sdlc.cmd_new(root, slug, 1, None, worktree=True) == 0
     branch = next(b for _, b in sdlc.worktrees(root) if b.endswith(f"-{slug}"))
     tree = root / ".claude" / "worktrees" / branch
-    intent = tree / ".sdlc" / "work" / branch / "intent.md"
+    intent = intents.write(tree / ".sdlc" / "work" / branch / "intent.md")
     # /sdlc:ship sets the impact the human approved before it runs `ship`.
     intent.write_text(intent.read_text().replace("impact:\n", "impact: none\n", 1))
     assert sdlc.cmd_ship(root, branch[:3]) == 0
@@ -2068,8 +2074,9 @@ def test_target_none_runs_a_change_without_loading_a_tracker(
     assert sdlc._TRACKERS == {}, "no tracker module was loaded"
 
 
-INTENT_FULL = _fm(tier=2, stage="design", depends_on='["003"]').replace(
-    "Body text.\n", "## Problem\n\nIt broke.\n\n## Outcome\n\nIt works.\n"
+INTENT_FULL = (
+    _fm(tier=2, stage="design", depends_on='["003"]').split("## Problem")[0]
+    + "## Problem\n\nIt broke.\n\n## Outcome\n\nIt works.\n"
 )
 SPEC = (
     "---\nid: 001\nkind: spec\n---\n\n# 001 — x · spec\n\n## Requirements\n\n1. R1.\n\n"
@@ -3173,6 +3180,7 @@ stage: {stage}
 created: 2026-10-01
 updated: 2026-10-02
 idea:
+origin: self
 depends_on: [003]
 ---
 
@@ -3181,6 +3189,10 @@ depends_on: [003]
 ## Problem
 
 Real prose, not a template.
+
+## Outcome
+
+A reopened draft is there.
 """
 
 
@@ -3515,17 +3527,19 @@ def test_origin_values_are_host_and_self() -> None:
     assert sdlc.ORIGINS == ("host", "self")
 
 
-def test_vet_strict_passes_a_change_with_no_origin(tmp_path: Path, capsys, monkeypatch) -> None:
-    """Older changes and hosts that never set the line keep working: a missing `origin:` is
-    unknown, never a problem."""
+def test_vet_strict_fails_an_open_change_with_no_origin(tmp_path: Path, capsys, monkeypatch):
+    """A change's record reads a missing `origin:` as unknown, as history's readers do; since 428
+    `vet --strict` reports it as a gap, naming the step that writes it, as `sync`, `ship` and
+    `close` refuse it."""
     root = _repo(tmp_path)
     monkeypatch.chdir(root)
-    d = _change(root, "001-x", _fm())
+    d = _change(root, "001-x", _fm(origin=None))
     rec = sdlc.load_change(d, root)
     assert rec["origin"] is None and rec["errors"] == []
     monkeypatch.setattr(sys, "argv", ["sdlc.py", "vet", "--strict"])
     capsys.readouterr()
-    assert sdlc.main() == 0, capsys.readouterr().out
+    assert sdlc.main() == 1
+    assert "origin: missing" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("line", ["elsewhere", "[host, self]"])

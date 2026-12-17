@@ -16,6 +16,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import intents
 import pytest
 from uv_run import uv_script as _uv
 
@@ -72,7 +73,9 @@ def _land(root: Path, number: str, slug: str, rel: str) -> None:
     intent = tree / rel / f"{number}-{slug}" / "intent.md"
     assert intent.is_file(), made.stdout
     intent.write_text(
-        intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
+        intents.written(intent.read_text(encoding="utf-8")).replace(
+            "impact:\n", "impact: none\n", 1
+        ),
         encoding="utf-8",
         newline="\n",
     )
@@ -120,7 +123,9 @@ def test_a_change_closing_an_issue_lands_with_its_closes_line(tmp_path: Path, gh
     assert made.returncode == 0, made.stdout + made.stderr
     tree = root / ".claude" / "worktrees" / "008-reopen"
     intent = tree / ".sdlc" / "work" / "008-reopen" / "intent.md"
-    text = intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1)
+    text = intents.written(intent.read_text(encoding="utf-8")).replace(
+        "impact:\n", "impact: none\n", 1
+    )
     intent.write_text(text.replace("depends_on:\n", "depends_on:\ncloses: [7]\n", 1),
                       encoding="utf-8")  # fmt: skip
     assert _run(tree, "ship", "008").returncode == 0
@@ -204,7 +209,9 @@ def test_a_bare_repo_runs_a_change_from_new_to_close(tmp_path: Path, trunk: str)
 
     # What /sdlc:intent and /sdlc:ship would have written: the prose, and the approved impact.
     intent.write_text(
-        intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
+        intents.written(intent.read_text(encoding="utf-8")).replace(
+            "impact:\n", "impact: none\n", 1
+        ),
         encoding="utf-8",
     )
     (tree / "feature.txt").write_text("the change itself\n", encoding="utf-8")
@@ -315,7 +322,9 @@ def test_a_bare_repo_files_a_bug_and_closes_the_change_that_fixes_it(tmp_path: P
     assert _run(root, "new", "fix-report", "--tier", "1", "--worktree").returncode == 0
     tree = root / ".claude" / "worktrees" / "001-fix-report"
     intent = tree / ".sdlc" / "work" / "001-fix-report" / "intent.md"
-    text = intent.read_text(encoding="utf-8").replace("impact:\n", "impact: patch\n", 1)
+    text = intents.written(intent.read_text(encoding="utf-8")).replace(
+        "impact:\n", "impact: patch\n", 1
+    )
     intent.write_text(
         text.replace("depends_on:\n", f"depends_on:\nfixes: [{bug_id}]\n", 1), encoding="utf-8"
     )
@@ -365,7 +374,9 @@ def test_a_bare_repo_releases_and_publishes_what_it_closed(tmp_path: Path, trunk
     tree = root / ".claude" / "worktrees" / "001-first-change"
     intent = tree / ".sdlc" / "work" / "001-first-change" / "intent.md"
     intent.write_text(
-        intent.read_text(encoding="utf-8").replace("impact:\n", "impact: minor\n", 1),
+        intents.written(intent.read_text(encoding="utf-8")).replace(
+            "impact:\n", "impact: minor\n", 1
+        ),
         encoding="utf-8",
     )
     assert _run(tree, "ship", "001").returncode == 0
@@ -443,7 +454,9 @@ def test_with_no_tracker_a_change_runs_where_gh_doesnt_exist(tmp_path: Path) -> 
     tree = root / ".claude" / "worktrees" / "001-plain"
     intent = tree / ".sdlc" / "work" / "001-plain" / "intent.md"
     intent.write_text(
-        intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
+        intents.written(intent.read_text(encoding="utf-8")).replace(
+            "impact:\n", "impact: none\n", 1
+        ),
         encoding="utf-8",
     )
     synced = _run(tree, "sync", path=path)
@@ -522,7 +535,9 @@ def test_a_git_hook_finds_the_persons_python(tmp_path: Path) -> None:
     tree = root / ".claude" / "worktrees" / "001-hooked"
     intent = tree / ".sdlc" / "work" / "001-hooked" / "intent.md"
     intent.write_text(
-        intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
+        intents.written(intent.read_text(encoding="utf-8")).replace(
+            "impact:\n", "impact: none\n", 1
+        ),
         encoding="utf-8",
         newline="\n",
     )
@@ -690,7 +705,9 @@ def test_the_plugins_own_close_runs_mains_code_then_the_merged_code(tmp_path: Pa
         tree = next((root / ".claude" / "worktrees").glob(f"*-{slug}"))
         intent = tree / ".sdlc" / "work" / tree.name / "intent.md"
         intent.write_text(
-            intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
+            intents.written(intent.read_text(encoding="utf-8")).replace(
+                "impact:\n", "impact: none\n", 1
+            ),
             encoding="utf-8",
         )
         edit(tree)

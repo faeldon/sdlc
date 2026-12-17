@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import in_process
+import intents
 import pytest
 from factory_helpers import _recorded, git_calls, said_calls
 from train_driver import DRIVER_STEPS, asked, drive_train, fake_claude, verdict, verified
@@ -114,7 +115,7 @@ def _shipped(root: Path, slug: str, counter: bool = True) -> tuple[Path, Path]:
     branch = next(b for _, b in sdlc.worktrees(root) if b.endswith(f"-{slug}"))
     tree = root / ".claude" / "worktrees" / branch
     folder = tree / ".sdlc" / "work" / branch
-    intent = folder / "intent.md"
+    intent = intents.write(folder / "intent.md")
     intent.write_text(
         intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1),
         "utf-8",
@@ -250,7 +251,8 @@ def test_a_close_that_hands_off_runs_under_the_parents_hold(tmp_path) -> None:
     assert made.returncode == 0, made.stderr
     tree = next((root / ".claude" / "worktrees").glob("*-lock-probe"))
     intent = tree / ".sdlc" / "work" / tree.name / "intent.md"
-    intent.write_text(intent.read_text("utf-8").replace("impact:\n", "impact: none\n", 1), "utf-8")
+    text = intents.written(intent.read_text("utf-8"))
+    intent.write_text(text.replace("impact:\n", "impact: none\n", 1), "utf-8")
     with (tree / "scripts" / "sdlc.py").open("a", encoding="utf-8") as f:
         f.write("\n# a change to the script, so close hands itself to the merged code\n")
     shipped = by(tree, "ship", "001")
@@ -369,7 +371,7 @@ def _ready(
     assert sdlc.cmd_new(root, slug, tier, None, worktree=True) == 0
     tree = next(p for p in (root / ".claude" / "worktrees").iterdir() if p.name.endswith(slug))
     folder = tree / ".sdlc" / "work" / tree.name
-    intent = folder / "intent.md"
+    intent = intents.write(folder / "intent.md")
     text = intent.read_text(encoding="utf-8").replace("stage: plan", "stage: test")
     intent.write_text(text.replace("stage: design", "stage: test"), encoding="utf-8", newline="\n")
     if tier == 2:

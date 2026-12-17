@@ -132,6 +132,26 @@ def test_permissions_are_read_from_the_shared_settings(tmp_path: Path, capsys) -
     assert _items(_readiness(root, capsys))["permissions"] == "warn"
 
 
+def test_the_ask_rule_on_new_is_reported_and_never_changes_complete(tmp_path, capsys) -> None:
+    """428 R15: setup offers one Claude Code `ask` rule on `sdlc.py new`; readiness says whether
+    it is there, and its item reads `ok` either way, so a host that said no is still complete."""
+    root = _repo(tmp_path)
+    assert sdlc.ASK_RULES == ["Bash(uv run --quiet --script */scripts/sdlc.py new *)"]
+    assert all(sdlc.PLUGIN_RULE_RE.match(r) for r in sdlc.ASK_RULES)
+    settings = root / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"permissions": {"allow": sdlc.ALLOW_RULES}}))
+    out = _readiness(root, capsys)
+    assert out["ask"] == {"file": ".claude/settings.json", "rules": sdlc.ASK_RULES,
+                          "present": False}  # fmt: skip
+    assert _items(out)["ask"] == "ok"
+    data = {"permissions": {"allow": sdlc.ALLOW_RULES, "ask": sdlc.ASK_RULES}}
+    settings.write_text(json.dumps(data))
+    again = _readiness(root, capsys)
+    assert again["ask"]["present"] is True and _items(again)["ask"] == "ok"
+    assert again["complete"] == out["complete"]
+
+
 def test_a_host_with_only_the_check_rule_is_missing_the_vet_rule(tmp_path: Path, capsys) -> None:
     """A host whose settings hold every rule as it was before `check` became `vet` is told the
     `vet` rule is missing, so setup proposes it on its next run."""

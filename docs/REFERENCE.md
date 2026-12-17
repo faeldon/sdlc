@@ -533,8 +533,8 @@ changed under them, and drafts the changes you haven't made yourself, behind its
    `git add <uncommitted> && git commit -m "Refresh the sdlc setup for <plugin version>"`, from
    `readiness`'s `uncommitted` (the paths setup owns with uncommitted changes).
 
-**How a release is noticed.** The plugin ships two hooks, in `hooks/hooks.json`; the first, the
-update check, is this one, and the second is the user-only guard, below. At a session's
+**How a release is noticed.** The plugin ships one hook, in `hooks/hooks.json`: the update
+check, this one. No hook runs before a shell call; *Output checks*, below, say why. At a session's
 `startup` it runs `sdlc.py update --hook`, which prints one line when a newer release is out,
 `sdlc 1.11.0 is out (this session runs 1.10.0): /sdlc:update`, or, when this session is current
 but an install here isn't, `sdlc 1.11.0 is out (sdlc-factory 1.10.0 at project scope):
@@ -553,41 +553,35 @@ update and never checked. Other repos' project and local installs are listed in 
 `elsewhere`, never updated from here. `update` is not in the read-only allowlist: it writes the
 cache and reaches the network.
 
-**The user-only guard.** Every skill is the person's to start (`disable-model-invocation: true`),
-but that flag stops only the Skill tool: a model could read a `SKILL.md` and run its steps itself,
-skipping the skill's later steps and its WAIT. So the plugin's second hook, a `PreToolUse` hook on
-the `Bash` and `PowerShell` tools, runs `scripts/guard.py` before every shell call in a session
-where `sdlc` is enabled:
+**Output checks.** A plain request is your consent to the step it names: a model that runs
+`sdlc.py new` because you asked it to open a change, rather than through `/sdlc:intent`, does what
+you asked. What it can skip is what the skill would have written, so the script checks what each
+step publishes or commits, wherever it was written, and refuses before writing anything, each gap
+on a line of its own naming the skill step that supplies it:
 
-- **What is guarded:** each `sdlc.py` subcommand some skill's `allowed-tools` grants that isn't
-  read-only (`new`, `sync`, `ship`, `close`, `drop`, `base`, `release` and the rest), read from
-  the skills themselves. The read-only subcommands, and those no skill runs as its step
-  (`upgrade`, `accept`, `gate`, `run-cases`, `hosts`), are left to your rules and the session's
-  mode, as before.
-- **Where a step is matched:** where the call would run it: as the command, in a chain, a
-  subshell, `$(…)` or backticks, or in a heredoc or string fed to a shell (`bash <<EOF`,
-  `sh -c "…"`, `eval "…"`). Text the call only writes is not a run: a quoted heredoc (an issue
-  body written with `cat > body.md <<'EOF'`), a quoted argument (`git commit -m "…"`), a
-  comment. A quoted heredoc fed to a shell whose body won't parse whole (an apostrophe in prose)
-  is read as the shell reads its script, lines gathered until they parse; from a quote that never
-  closes to the end of the body (or past 200 gathered lines) it is matched on its text, a mention
-  included. Any other line the guard can't parse is refused only where it runs a step in the
-  plain form.
-  A PowerShell call is matched on its text, so a mention there is refused too.
-- **Inside its skill**, it prints nothing: when the newest slash command you typed (or sent as
-  text, ` /sdlc:intent`) is a skill that grants every guarded step in the call, the skill's own
-  rules decide, with no prompt beyond its WAIT. Your plain replies after it keep it the skill's;
-  any other slash command you type ends it.
-- **Outside it**, it denies the call, in every permission mode, `auto` included, naming the skill
-  that owns the step and telling the model to ask you to start it, or, when the call only mentions
-  the step (a message, a search pattern), to reword it so the step's name isn't in command
-  position. A host's `allow` rule doesn't override it.
-- **When it can't tell**, because the session's transcript can't be read, it asks you.
-- **`!`, the person's own way to run a step:** a command you type after `!` is never a tool call,
-  so the guard never sees it.
+- **`sync`**, before any tracker is reached, with a tracker or without one, and **`ship`**, before
+  it stamps or stages anything: the intent's `origin:` (`host` or `self`), its `serves:` when the
+  repo has a product doc, a filled `## Problem` and `## Outcome`, a Tier 1's `## Approach`, and no
+  line of the intent template's `<…>` prompts left in it. A Tier 2's `spec.md` once its stage owes
+  one (from `design`), and always at ship: written, no template prompt line, and at least one
+  numbered requirement under `## Requirements`; its `plan.md` once its stage owes one (from
+  `build`), and always at ship, written, but while the factory is still writing it.
+- **`close`**, the same at ship's bar, and each entry the change's `entries.md` holds, only before
+  its merge: a rerun past the merge finishes, and a dropped change is never checked.
+- **`inbox-commit`**, each entry it files or changes: a `[bug]`'s `Severity:` (one of the process
+  doc's words), a `[nit]`'s `Theme:`, `Raised by:`, `Paths:`, `Cost:` and `Value:`, a valid
+  `Priority:` and `Issue:`, an id used once, and a line of description. An older entry it doesn't
+  touch never refuses.
 
-It writes nothing and runs nothing; setup writes nothing for it. It keeps a helpful model to the
-skills, and is no boundary against a command built to dodge it.
+For example: `⚠  042-keep-drafts/intent.md: serves: missing, and the repo has a product doc.
+/sdlc:intent Step 1 — Interview (What it serves) supplies it.` A model that wrote the change
+itself either fixes the field or asks you to start the skill named. `vet` reports the same gaps,
+so `vet --strict` fails on them. Close's `measure` step records the stages a change ran outside
+their skill (`new` outside `/sdlc:intent`, `mark-spec` outside a spec skill, `ship` and `close`
+outside theirs or the factory's landing) as an `Sdlc-ByHand` trailer, and the retrospective
+counts them and their escapes against skill-run ones. Setup can also write one Claude Code `ask`
+rule on `sdlc.py new`, offered as its own question, default no: with it, Claude Code asks before
+every change it opens, even inside `/sdlc:intent`.
 
 **Setup refuses a stale session.** Its Step 0 runs `sdlc.py update --installed`, which compares
 the running copy with the sdlc install that applies here at the most specific scope (`local`,

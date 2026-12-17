@@ -28,6 +28,7 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,7 +85,9 @@ def _state_dir(root: Path) -> Path:
 def _open(root: Path, slug: str = "thing") -> Path:
     """A change opened in its own worktree; its folder there."""
     assert sdlc.cmd_new(root, slug, 1, f"The {slug}", worktree=True) == 0
-    return next((root / ".claude" / "worktrees").glob(f"*-{slug}/.sdlc/work/*-{slug}"))
+    folder = next((root / ".claude" / "worktrees").glob(f"*-{slug}/.sdlc/work/*-{slug}"))
+    intents.write(folder / "intent.md")
+    return folder
 
 
 def _ship_all(root: Path, ident: str) -> int:
@@ -1078,7 +1081,7 @@ def test_a_dropped_change_records_no_fixes(tmp_path, gh, capsys) -> None:
 def _with_origin(root: Path, slug: str, origin: str) -> None:
     """The change's intent, in its worktree, given an `origin:` line before it ships."""
     intent = next((root / ".claude" / "worktrees").glob(f"*-{slug}/.sdlc/work/*-{slug}/intent.md"))
-    text = intent.read_text()
+    text = intent.read_text().replace("origin: self\n", "")
     intent.write_text(text.replace("depends_on:", f"origin: {origin}\ndepends_on:", 1))
 
 
@@ -1096,12 +1099,24 @@ def test_close_writes_an_origin_trailer(tmp_path, gh, capsys) -> None:
     assert sdlc.metrics.parse_trailers(message)["origin"] == "host"
 
 
-def test_a_change_without_origin_closes_without_the_trailer(tmp_path, gh, capsys) -> None:
+def test_a_change_without_origin_has_no_trailer_and_close_refuses_it(tmp_path, gh, capsys):
+    """No `origin:` line is never written as one guessed; and since 428 close refuses such a
+    change before its merge, naming the step that writes it."""
     root = _repo(tmp_path)
-    _shipped(root)
-    assert _close(root, capsys, "001")[0] == 0
-    body = _git(root, "log", "-1", "--format=%B", "main")
-    assert body.startswith("Close ") and "Sdlc-Origin" not in body
+    folder = _open(root, "thing")
+    intent = folder / "intent.md"
+    intent.write_text(
+        intent.read_text()
+        .replace("origin: self\n", "")
+        .replace("impact:\n", "impact: none\n", 1)
+        .replace("stage: plan", "stage: shipped")
+    )
+    tree = sdlc.checkout_of(folder)
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "wip")
+    assert sdlc.closing.origin_trailer(root, folder.name) == []
+    code, out = _close(root, capsys, "001")
+    assert code == 1 and any("origin: missing" in r for r in out["refusals"]), out
 
 
 def test_an_invalid_origin_closes_without_the_trailer(tmp_path, gh) -> None:
@@ -1128,6 +1143,83 @@ def test_a_dropped_change_carries_no_origin_trailer(tmp_path, gh, capsys) -> Non
     assert code == 0, out
     body = _git(root, "log", "-1", "--format=%B", "main")
     assert body.startswith("Drop ") and "Sdlc-Origin" not in body
+
+
+# ---------------------------------------------------------------- close's output checks (428 R5)
+
+
+def _shipped_by_hand(root: Path, text_edit=lambda t: t) -> Path:
+    """A change stamped `stage: shipped` and committed in its worktree without `sdlc.py ship`, its
+    intent passed through `text_edit` first: what a model writing the steps by hand leaves."""
+    folder = _open(root, "thing")
+    intent = folder / "intent.md"
+    text = intent.read_text().replace("impact:\n", "impact: none\n", 1)
+    intent.write_text(text_edit(text.replace("stage: plan", "stage: shipped")))
+    tree = sdlc.checkout_of(folder)
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "ship by hand")
+    return folder
+
+
+def test_close_refuses_an_incomplete_change_before_merging(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path)
+    folder = _shipped_by_hand(root, lambda t: t.replace("origin: self\n", ""))
+    main_before = _git(root, "rev-parse", "main")
+    code, out = _close(root, capsys, "001")
+    assert code == 1, out
+    assert out["refusals"] == [
+        f"{folder.name}/intent.md: origin: missing. /sdlc:intent Step 1 — Interview (Where it "
+        "came from) supplies it"
+    ]
+    assert out["done"] == [] and _git(root, "rev-parse", "main") == main_before
+    assert (folder / "intent.md").is_file()
+
+
+def test_close_refuses_a_held_entry_with_a_gap(tmp_path, gh, capsys) -> None:
+    """Close files what `entries.md` holds into the register: a bug there with no `Severity:` is
+    refused before the merge, as `inbox-commit` refuses it."""
+    root = _repo(tmp_path)
+    folder = _open(root, "thing")
+    (folder / sdlc.ENTRIES).write_text("## [2026-10-02-1] [bug] It breaks\n\nIt broke.\n")
+    intent = folder / "intent.md"
+    text = intent.read_text().replace("impact:\n", "impact: none\n", 1)
+    intent.write_text(text.replace("stage: plan", "stage: shipped"))
+    tree = sdlc.checkout_of(folder)
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "ship by hand")
+    code, out = _close(root, capsys, "001")
+    assert code == 1, out
+    assert out["refusals"] == [
+        "entries.md: 2026-10-02-1 has no `Severity:` line: /sdlc:bug Step 3 — Draft and show it "
+        "(Severity:) writes it"
+    ]
+
+
+def test_a_close_resumed_after_its_merge_is_never_refused_on_its_artifacts(
+    tmp_path, gh, capsys
+) -> None:
+    """What is merged is on the base branch already: a rerun after the merge finishes, whatever
+    the intent lacks, rather than stranding a half-done close."""
+    root = _repo(tmp_path)
+    folder = _shipped_by_hand(root, lambda t: t.replace("origin: self\n", ""))
+    _git(root, "merge", "-q", "--ff-only", folder.name)
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+    assert "merge" in out["done"] and not _on_main(root, folder.name)
+
+
+def test_a_dropped_change_closes_whatever_its_intent_lacks(tmp_path, gh, capsys) -> None:
+    """A dropped change lands nothing, so its scaffold intent is never checked."""
+    root = _repo(tmp_path)
+    assert sdlc.cmd_new(root, "thing", 1, "The thing", worktree=True) == 0
+    folder = next((root / ".claude" / "worktrees").glob("*-thing/.sdlc/work/*-thing"))
+    intent = folder / "intent.md"
+    assert "<What's wrong" in intent.read_text(), "still the scaffold"
+    intent.write_text(intent.read_text() + "\n## Dropped\n\nNot needed.\n")
+    assert sdlc.cmd_drop(sdlc.checkout_of(folder), None) == 0
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+    assert _git(root, "log", "-1", "--format=%s", "main").startswith("Drop ")
 
 
 def _parents(root: Path, ref: str) -> list[str]:

@@ -49,7 +49,16 @@ An event is a dict with `ts` (an aware datetime) and `kind`:
     edit{artifact, added, removed, role?}  stage{to}  plan{action}  question  answer{reply, waited}
     check{ok}  permission{name, rejected}  mode{modes}  tool{name, error, role?}
     subagent{role, ms, in, cache_create, cache_read, out, behaviour, calls, model?}
-    runtime{claude?, model?}
+    runtime{claude?, model?}  step{name, stage, skill}
+
+A `step` is a shell call in the person's session (never a factory role's) that runs `sdlc.py new`,
+`mark-spec`, `ship` or `close` (`STEP_RUN_RE`), with the stage it belongs to and `skill` the plugin
+skill the person last started (`_started_skill()`: a typed or text slash command, or one the Skill
+tool started; any other slash command ends it), None with none. `summarize()` ignores it.
+`by_hand(events)` names, in `STAGES` order, each stage a step ran under no skill that runs it
+(`BY_HAND_OPENERS`), written as `Sdlc-ByHand: stages=<s>,<s>` (`stages=none` with none) whenever
+the transcripts were read, and read back as `by_hand`, a list; a `Close` commit without it was
+closed before it was counted, or measured from history alone: unrecorded, never none (428).
 
 A `human` event's `words` is how many whitespace-separated words the person typed (`_words()`): a
 slash command's name and arguments, a reply's text, never what the harness wraps around it. It is
@@ -289,9 +298,26 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Why an extra stop happened, read from its shape alone (`summarize()`).
 EXTRA_KINDS = ("after_gate", "revise", "asked", "unprompted", "interrupt", "fix")
+# What Claude Code records before a typed command's `<command-name>`; only at the text's start.
+MESSAGE_RE = re.compile(r"^\s*<command-message>[^<]*</command-message>\s*")
 # A typed slash command, its `<command-message>` block first or not (410 R9): the block's pattern is
-# `guard.py`'s `MESSAGE_RE`, so both readers take the same shape.
+# `MESSAGE_RE`'s, so both readers take the same shape.
 COMMAND_RE = re.compile(r"^\s*(?:<command-message>[^<]*</command-message>\s*)?<command-name>/")
+# A slash command the person sent as text, which the session then starts itself: a plugin's
+# `/<plugin>:<skill>` alone, so a reply opening with a path (`/tmp is ...`) is a reply.
+TEXT_COMMAND_RE = re.compile(r"^\s*/([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)(?:\s|$)")
+# A run of a step that opens a change, approves a spec, lands it or closes it (428), wherever the
+# plugin is installed, as `HAND_GATE_RE` allows: a `step` event, and the stage it belongs to.
+STEP_RUN_RE = re.compile(r"scripts/sdlc\.py['\"]?\s+(new|mark-spec|ship|close)(?=\s|$)")
+STEP_STAGES = {"new": "intent", "mark-spec": "design", "ship": "ship", "close": "close"}
+# The skills that run each stage's step as their own: a `step` under any other skill, or none, is
+# that stage run by hand (`by_hand()`). `/sdlc:drop` runs `close` to record a drop.
+BY_HAND_OPENERS = {
+    "intent": ("sdlc:intent",),
+    "design": ("sdlc:spec", "sdlc-factory:spec"),
+    "ship": ("sdlc:ship", "sdlc-factory:land"),
+    "close": ("sdlc:close", "sdlc:drop", "sdlc-factory:land"),
+}
 INTERRUPT_RE = re.compile(r"^\s*\[Request interrupted by user")
 
 STAGES = ("intent", "spike", "design", "build", "test", "ship", "close")
@@ -981,6 +1007,29 @@ def _answered(content: object, calls: dict[str, dict]) -> None:
                 call["error"] = bool(block.get("is_error"))
 
 
+def _started_skill(text: str, active: str | None) -> str | None:
+    """The skill the person has started once they sent `text`: the plugin skill a typed slash
+    command names (`<command-message>` first or not), or one sent as text, `/sdlc:ship`; None for
+    any other typed command; else `active`, unchanged by a plain reply."""
+    text = MESSAGE_RE.sub("", text, count=1)
+    if COMMAND_RE.match(text):
+        skill = SKILL_RE.match(text.lstrip())
+        return skill[1] if skill else None
+    typed = TEXT_COMMAND_RE.match(text)
+    return typed[1] if typed else active
+
+
+def by_hand(events: list[dict]) -> list[str]:
+    """Each stage, in `STAGES` order, that a `step` event ran under a skill that doesn't run it
+    (`BY_HAND_OPENERS`), or under none: the stages of a change run outside their skill (428)."""
+    found = {
+        e["stage"]
+        for e in events
+        if e.get("kind") == "step" and e.get("skill") not in BY_HAND_OPENERS.get(e["stage"], ())
+    }
+    return [s for s in STAGES if s in found]
+
+
 def read_events(
     dirs: list[Path],
     branch: str,
@@ -1030,6 +1079,8 @@ def read_events(
             skill_since = False
             # Plugin skills the Skill tool was asked to start, by call: counted once one ran.
             pending: dict[str, tuple[str, datetime]] = {}
+            # The skill the person last started (`_started_skill()`), for each `step`'s `skill`.
+            active: str | None = None
 
             for entry, mine in zip(entries, keep, strict=True):
                 ts = _ts(entry)
@@ -1062,6 +1113,7 @@ def read_events(
                                 if not block.get("is_error"):  # a refused call ran nothing
                                     _started(events, called, skill, last_human, skill_since)
                                     skill_since = True
+                                    active = skill
                             elif use in dialogs:
                                 asked_at = dialogs.pop(use)
                                 chosen = [] if block.get("is_error") else _answers(entry)
@@ -1076,6 +1128,7 @@ def read_events(
                         events.append({"ts": ts, "kind": "harness"})
                         continue
                     text = _entry_text(content)
+                    active = _started_skill(text, active)
                     m = SKILL_RE.search(text)
                     if m:
                         events.append({"ts": ts, "kind": "skill", "name": m.group(1)})
@@ -1136,6 +1189,12 @@ def read_events(
                             # through `sdlc.py gate` or `factory.py check`, which run the base
                             # branch's.
                             line = str(inp.get("command", "")).strip()
+                            for step in STEP_RUN_RE.findall(line):
+                                stage = STEP_STAGES[step]
+                                events.append(
+                                    {"ts": ts, "kind": "step", "name": step, "stage": stage,
+                                     "skill": active}
+                                )  # fmt: skip
                             ran = HAND_GATE_RE.search(line) or FACTORY_CHECK_RE.search(line)
                             if (check and line.startswith(check)) or ran:
                                 checks[str(block.get("id"))] = ts
@@ -1848,6 +1907,9 @@ def trailers(summary: dict) -> list[str]:
         lines.append(f"Sdlc-AfterGate: {_word(skill)} stops={n}")
     for dep, seconds in sorted(summary["blocked"].items()):
         lines.append(f"Sdlc-Blocked: {_word(dep)} minutes={_minutes(seconds)}")
+    # The stages run outside their skill, whenever the transcripts were read (428).
+    if "by_hand" in summary and not str(summary.get("coverage", "")).startswith("none"):
+        lines.append(f"Sdlc-ByHand: stages={','.join(summary['by_hand']) or 'none'}")
     return lines
 
 
@@ -2230,6 +2292,9 @@ def parse_trailers(body: str | None) -> dict | None:
             out.setdefault("after_gate", {})[name] = fields
         elif key == "blocked" and name:
             out["blocked"][name] = fields.get("minutes", 0)
+        elif key == "byhand":
+            stages = str(fields.get("stages") or "none")
+            out["by_hand"] = [] if stages == "none" else stages.split(",")
         elif key == "review" and name:
             out.setdefault("reviews", {})[name] = fields
         elif key in ("fixes", "retired", "triaged") and name:

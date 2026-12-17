@@ -29,7 +29,6 @@ SCRIPTS = [
     REPO / "scripts" / "ci_reading.py",
     REPO / "scripts" / "upstream.py",
     REPO / "scripts" / "metrics.py",
-    REPO / "scripts" / "guard.py",
     REPO / "scripts" / "indicators.py",
     REPO / "scripts" / "board.py",
     REPO / "scripts" / "factory_records.py",

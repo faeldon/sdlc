@@ -9,6 +9,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,7 +65,9 @@ def _open(root: Path, slug: str, idea: str = "", extra: str = "") -> tuple[Path,
     tree = root / ".claude" / "worktrees" / branch
     folder = tree / ".sdlc" / "work" / branch
     intent = folder / "intent.md"
-    text = intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1)
+    text = intents.written(intent.read_text(encoding="utf-8")).replace(
+        "impact:\n", "impact: none\n", 1
+    )
     text = text.replace("idea:\n", f"idea: {idea}\n", 1) if idea else text
     intent.write_text(
         text.replace("depends_on:\n", f"depends_on:\n{extra}", 1), "utf-8", newline="\n"

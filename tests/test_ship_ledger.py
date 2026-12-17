@@ -8,6 +8,7 @@ import importlib.util
 import subprocess
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,9 @@ def _load(name: str, path: Path):
 sdlc = _load("sdlc_ship_ledger", ROOT / "scripts" / "sdlc.py")
 factory = _load("factory_ship_ledger", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
 
-INTENT = """\
+# What /sdlc:intent writes, so the output checks (428) pass: `intents.written()`.
+INTENT = intents.written(
+    """\
 ---
 id: 001
 slug: reopen-drafts
@@ -38,6 +41,7 @@ depends_on:
 
 # 001 — Reopen drafts
 """
+)
 
 # Two open defaults, an open look that is history, a superseded line and one already confirmed.
 LEDGER = (

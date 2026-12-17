@@ -8,6 +8,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +57,9 @@ Disposition: wrong
 Reason: the loop breaks early, which a comprehension can't
 """
 
-INTENT = """\
+# What /sdlc:intent writes, so the output checks (428) pass: `intents.written()`.
+INTENT = intents.written(
+    """\
 ---
 id: 001
 slug: reopen-drafts
@@ -71,6 +74,7 @@ depends_on:
 
 # 001 — Reopen drafts
 """
+)
 
 
 def _write(folder: Path, text: str) -> Path:

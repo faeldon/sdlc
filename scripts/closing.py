@@ -623,11 +623,10 @@ def _last_lines(main: Path, branch: str, folder: str, way: str, summary: dict) -
 
 def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]:
     """What a change cost, as a summary and its `Sdlc-*` trailer lines: from this repo's
-    transcripts when `metrics.transcripts` allows and they hold the change, else what history
-    gives (elapsed since `created`, the way of running), saying why. Never raises: measuring
-    must never stop a change landing. The summary's `errors`, when there are any, hold raw
-    exception text for the person running close (`_lead_line()`), shown in close's report and
-    never turned into a trailer line."""
+    transcripts when `metrics.transcripts` allows and they hold the change, else what history gives
+    (elapsed since `created`, the way of running), saying why. Never raises: measuring must never
+    stop a change landing. The summary's `errors` hold raw exception text for the person running
+    close (`_lead_line()`), shown in its report and never turned into a trailer line."""
     settings = cfg["metrics"]
     folder = f"{sdlc.work_rel(main)}/{branch}"
     text = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
@@ -718,6 +717,7 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
             dep_closes[name] = closes.get(name)
         summary = sdlc.metrics.summarize(events, dep_closes, settings, way, tier, landed)
         summary["coverage"] = f"transcripts={files} {summary['coverage']}"
+        summary["by_hand"] = sdlc.metrics.by_hand(events)  # Stages run by hand, `Sdlc-ByHand`.
         return finish(summary, events)
     except Exception as e:
         return from_history(f"capture failed: {type(e).__name__}")
@@ -1216,6 +1216,10 @@ def _close_refusals(c: _Close) -> bool:
             f"left it stacked. Put it back with git reset --keep <its commit before the train> "
             "in its worktree, or finish the train with /sdlc-factory:land"
         )
+    # What the change lacks that its skills write (428), and what its held entries lack, only
+    # before its merge: once merged, it is on the base branch already, and a rerun finishes.
+    if kind == "shipped" and not landed:
+        report["refusals"] += _output_refusals(c)
     # What the `Close` commit does to the register, checked before anything is written: against
     # the base's register now, and again under the lock when it is written.
     if kind == "shipped" and not (
@@ -1228,6 +1232,24 @@ def _close_refusals(c: _Close) -> bool:
         report["register"] = {k: planned[k] for k in ("file", "retire", "gone")}
         report["refusals"] += [f"register: {r}" for r in planned["refusals"]]
     return bool(report["refusals"])
+
+
+def _output_refusals(c: _Close) -> list[str]:
+    """The output checks' refusals for a shipped change not yet merged: the gaps
+    `artifact_gaps()` finds at ship's bar, and each problem `entry_problems()` finds in the
+    entries its `entries.md` holds."""
+    folder = c.folder
+    found = [
+        f"{folder.name}/{g['file']}: {g['detail']}. {g['step']} supplies it"
+        for g in sdlc.artifact_gaps(folder, c.main, "ship")
+    ]
+    held = folder / sdlc.ENTRIES
+    text = held.read_text(encoding="utf-8") if held.is_file() else ""
+    entries = sdlc.parse_entries(text)
+    words = sdlc.severities(c.main, c.cfg) if any(sdlc.is_bug(e) for e in entries) else []
+    for problems in sdlc.entry_problems(entries, words, entries).values():
+        found += [f"{sdlc.ENTRIES}: {p}" for p in problems]
+    return found
 
 
 def _close_preview(c: _Close) -> None:

@@ -14,6 +14,7 @@ import threading
 from datetime import date
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +29,9 @@ def _load():
 
 sdlc = _load()
 
-INTENT = """\
+# What /sdlc:intent writes, so the output checks (428) pass: `intents.written()`.
+INTENT = intents.written(
+    """\
 ---
 id: {id}
 slug: {slug}
@@ -43,6 +46,7 @@ depends_on:
 
 # {id} — {slug}
 """
+)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -590,7 +594,8 @@ def test_inbox_commit_waits_for_the_lock_claim_takes(tmp_path: Path) -> None:
 
 # The fix cycle: `fixes:` in the intent, ship removing the entry, close's trailer.
 
-FIXING = """\
+FIXING = intents.written(
+    """\
 ---
 id: 001
 slug: keep-drafts
@@ -606,6 +611,7 @@ fixes: [{fixes}]
 
 # 001 — keep drafts
 """
+)
 
 
 def _fixing(root: Path, fixes: str) -> Path:
@@ -759,6 +765,10 @@ def test_retro_counts_no_bugs_as_nothing(tmp_path: Path) -> None:
                 "by_way": {
                     w: {"escapes": 0, "changes": 0, "rate": None}
                     for w in ("factory", "manual", "unknown")
+                },
+                "by_hand": {
+                    w: {"escapes": 0, "changes": 0, "rate": None}
+                    for w in ("hand", "skill", "unrecorded")
                 },
             },  # fmt: skip
             "previous": None,
@@ -924,7 +934,7 @@ def test_the_escape_rate_moves_against_the_window_before(
     root = _repo(tmp_path)
     _windows(root, before, now, prev_bugs, now_bugs)
     rate = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]["rate"]
-    assert {k: v for k, v in rate["window"].items() if k != "by_way"} == {
+    assert {k: v for k, v in rate["window"].items() if k not in ("by_way", "by_hand")} == {
         "escapes": now_bugs, "changes": now, "rate": round(now_bugs / now, 2)}  # fmt: skip
     assert rate["previous"] == {"escapes": prev_bugs, "changes": before,
                                 "rate": round(prev_bugs / before, 2)}  # fmt: skip

@@ -8,6 +8,7 @@ created: 2026-11-01
 updated: 2026-11-01
 idea:
 depends_on:
+origin: self
 ---
 
 # 002 — Rename a saved draft

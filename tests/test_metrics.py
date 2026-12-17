@@ -363,7 +363,8 @@ def test_another_slash_command_is_not_a_stop(tmp_path: Path) -> None:
 
 def test_a_slash_command_written_message_first_is_a_command(tmp_path: Path) -> None:
     """410 R9: Claude Code can record a typed command with its `<command-message>` first, the shape
-    `tests/test_guard.py`'s `typed()` pins: still a command, its words never read from its tags."""
+    `test_a_step_typed_message_first_names_the_skill` reads too: still a command, its words never
+    read from its tags."""
     text = (
         "<command-message>reload-plugins</command-message>\n"
         "<command-name>/reload-plugins</command-name>\n<command-args></command-args>"
@@ -2837,3 +2838,97 @@ def test_the_machine_line_matches_its_fixed_shape() -> None:
     assert metrics.arch_word("aarch64") == "arm64"
     assert metrics.arch_word("ARM64") == "arm64"
     assert metrics.arch_word("") is None and metrics.arch_word(None) is None
+
+
+# ---------------------------------------------------------------- a stage run by hand (428)
+
+
+def _run_step(t: float, step: str, ident: str = "b1") -> list[dict]:
+    """A Bash call running `sdlc.py <step>` as a skill runs it, and its result."""
+    line = f'uv run --quiet --script "${{CLAUDE_PLUGIN_ROOT}}"/scripts/sdlc.py {step} 012'
+    return [asst(t, f"m{t}", [tool("Bash", ident, command=line)]), result(t + 0.5, ident)]
+
+
+def _steps(events: list) -> list[tuple]:
+    return [(e["name"], e["stage"], e["skill"]) for e in events if e["kind"] == "step"]
+
+
+def test_a_step_run_inside_its_skill_names_the_skill(tmp_path: Path) -> None:
+    events = _events(tmp_path, [cmd(0, "sdlc:intent"), user(1, "yes"), *_run_step(2, "new")])
+    assert _steps(events) == [("new", "intent", "sdlc:intent")]
+
+
+def test_a_step_typed_message_first_names_the_skill(tmp_path: Path) -> None:
+    """The shape Claude Code records a typed command in, `<command-message>` first."""
+    text = (
+        "<command-message>sdlc:ship</command-message>\n"
+        "<command-name>/sdlc:ship</command-name>\n<command-args>012</command-args>"
+    )
+    events = _events(tmp_path, [user(0, text), *_run_step(1, "ship")])
+    assert _steps(events) == [("ship", "ship", "sdlc:ship")]
+
+
+def test_a_step_run_with_no_skill_started_has_none(tmp_path: Path) -> None:
+    events = _events(tmp_path, [user(0, "please open a change"), *_run_step(1, "new")])
+    assert _steps(events) == [("new", "intent", None)]
+
+
+def test_another_slash_command_ends_the_skill(tmp_path: Path) -> None:
+    session = [cmd(0, "sdlc:spec"), cmd(1, "reload-plugins"), *_run_step(2, "mark-spec")]
+    assert _steps(_events(tmp_path, session)) == [("mark-spec", "design", None)]
+
+
+def test_a_plain_reply_keeps_the_skill_and_the_skill_tool_starts_one(tmp_path: Path) -> None:
+    session = [
+        user(0, " /sdlc:close 012"), *_skill_call(1, "sdlc:close"), user(2, "yes"),
+        *_run_step(3, "close"),
+    ]  # fmt: skip
+    assert _steps(_events(tmp_path, session)) == [("close", "close", "sdlc:close")]
+
+
+def test_a_mention_is_no_step(tmp_path: Path) -> None:
+    """A command naming the script in a message or a search runs no step."""
+    line = "git commit -m 'teach ship the check'  # scripts/sdlc.pyx ship"
+    session = [asst(0, "m0", [tool("Bash", "b1", command=line)]), result(0.5, "b1")]
+    assert _steps(_events(tmp_path, session)) == []
+
+
+def test_a_factory_role_session_gives_no_step(tmp_path: Path) -> None:
+    session = [user(0, "build it"), *_run_step(1, "ship")]
+    events = _role_events(tmp_path, {"b1": session}, {"b1": "builder"})
+    assert _steps(events) == []
+
+
+def test_by_hand_names_each_stage_a_step_ran_outside_its_skill() -> None:
+    def step(name: str, stage: str, skill: str | None) -> dict:
+        return {"ts": T0, "kind": "step", "name": name, "stage": stage, "skill": skill}
+
+    assert metrics.by_hand([]) == []
+    events = [
+        step("new", "intent", "sdlc:intent"),
+        step("mark-spec", "design", "sdlc-factory:spec"),
+        step("ship", "ship", None),
+        step("close", "close", "sdlc:ship"),
+        step("close", "close", "sdlc:close"),
+    ]
+    assert metrics.by_hand(events) == ["ship", "close"]
+    landed = [
+        step("ship", "ship", "sdlc-factory:land"),
+        step("close", "close", "sdlc-factory:land"),
+    ]
+    assert metrics.by_hand(landed) == []
+    assert metrics.by_hand([step("close", "close", "sdlc:drop")]) == []
+
+
+def test_the_by_hand_trailer_round_trips() -> None:
+    summary = _summary([])
+    assert not any(line.startswith("Sdlc-ByHand") for line in metrics.trailers(summary))
+    for stages, line in ((["intent", "ship"], "stages=intent,ship"), ([], "stages=none")):
+        summary["coverage"] = "transcripts=1 complete"
+        summary["by_hand"] = stages
+        lines = metrics.trailers(summary)
+        assert f"Sdlc-ByHand: {line}" in lines
+        assert metrics.parse_trailers("\n".join(lines))["by_hand"] == stages
+    summary["coverage"] = "none: no transcripts for this repo"
+    assert not any(line.startswith("Sdlc-ByHand") for line in metrics.trailers(summary))
+    assert "by_hand" not in metrics.parse_trailers("Sdlc-Mode: manual")

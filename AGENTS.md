@@ -77,8 +77,7 @@ are pure: no subprocess and no import of `sdlc.py`; the board, close and retro r
 `factory_records.py` through their binding, as `sdlc.factory_records`. `closing.py` and `landing.py`
 are apart so `[review] sensitive` can name them: a function lives there when it is close's, the
 push's, the lock's or the landing's, or only code there calls it (`tests/test_modules.py`). Each
-module's docstring is its contract. `guard.py`, the user-only guard, is a script of its own with
-no dependencies, and loads `metrics.py` by path as its transcript reader, never `sdlc.py`.
+module's docstring is its contract.
 
 **The base branch: `git.base`.** `main` in this file means the base branch a host names in
 `[git] base`, or that `_resolve_trunk()` detects (`main`, else `origin/HEAD`'s branch). The code
@@ -251,12 +250,12 @@ true skips a host's setup without a word. The `setup` case's fixture must stay c
 (`test_the_set_up_fixture_is_complete`). A nudge in `status` is never a problem: `vet --strict`
 refuses. REFERENCE.md, *After an update*; `cmd_record()`, `cmd_readiness()`.
 
-**Updates: `cmd_update()` and the update hook.** The plugin's two hooks are in
-`hooks/hooks.json` (`test_sdlc_loads_nothing_from_plugins` pins both, and no third): the user-only
-guard's (`scripts/guard.py`, below) and the update check's, which runs `sdlc.py update --hook` at
-a session's `startup`. It only advises: one line or nothing, exit 0 always, never an update; the
-line is the release's, else setup's (`setup_nudge()`). The check (`scripts/updates.py`) is one
-`git ls-remote` on the running manifest's `repository` and one `claude plugin list --json`
+**Updates: `cmd_update()` and the update hook.** The plugin's one hook is in `hooks/hooks.json`
+(`test_sdlc_loads_nothing_from_plugins` pins it, and no second): the update check's, which runs
+`sdlc.py update --hook` at a session's `startup`. It only advises: one line or nothing, exit 0
+always, never an update; the line is the release's, else setup's (`setup_nudge()`). The check
+(`scripts/updates.py`) is one `git ls-remote` on the running manifest's `repository` and one
+`claude plugin list --json`
 (`plugin_installs()`, its one reader), at most once a day: the answer is cached in
 `sdlc-update.json` in the git common dir (`UPDATE_CACHE`). That cache and the base branch's CI
 reading, `sdlc-ci.json` (`CI_CACHE`, `base_ci()`, which `status` and `preflight` write), and
@@ -274,13 +273,17 @@ network, so it is not in `READ_ONLY`. `/sdlc:update` runs the `claude plugin` st
 lists behind its WAIT, and setup stops on `update --installed`'s `restart_first`.
 REFERENCE.md, *After an update*.
 
-**The user-only guard: `scripts/guard.py`.** The plugin's `PreToolUse` hook on `Bash` and
-`PowerShell` denies an `sdlc.py` step a skill grants (its rules less `READ_ONLY`, `guarded()`,
-read from the skills, never a list kept by hand) unless the newest skill the person started grants
-it, asks when the transcript can't be read, and prints nothing otherwise, never `allow`. Its
-`READ_ONLY` is a pinned copy. The factory never meets it: `factory.py` runs `sdlc.py` as a
-subprocess, which no hook sees, and no factory skill or agent runs `sdlc.py` by hand
-(`tests/test_guard.py`). Its docstring; REFERENCE.md, *After an update* (The user-only guard).
+**Output checks: `artifact_gaps()`.** A plain request is the person's consent to the step it
+names, so no hook stands between a model and a skill's step; the script checks what a step
+publishes or commits instead, wherever it was written. `sync`, `ship` and `close` (before its
+merge, never on a dropped change or a rerun past it) refuse a change whose intent lacks what its
+skill writes (`origin:`, `serves:` with a product doc, a filled Problem, Outcome and a Tier 1's
+Approach, no template prompt line) or whose Tier 2 spec or plan is unwritten, and `inbox-commit`
+and close refuse a filed or changed register entry that lacks its kind's lines
+(`entry_problems()`), each before its first write and each gap naming the skill step that
+supplies it (`GAP_STEPS`, pinned to the skills by `tests/test_output_checks.py`); `vet` reports
+the same gaps. Close's `measure` records the stages run outside their skill as `Sdlc-ByHand`
+(`metrics.by_hand()`). REFERENCE.md, *Output checks*.
 
 **Ship.** Context docs are checked at ship, not close: `sdlc.py context` lists them, and ship
 shows an edit with its findings and commits it with the change; close has no `Edit`. Ship reads a

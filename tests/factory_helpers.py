@@ -38,6 +38,7 @@ stage: {stage}
 created: 2026-10-01
 updated: 2026-10-02
 idea:
+origin: self
 ---
 
 # 008 — Reopen saved drafts
@@ -45,6 +46,14 @@ idea:
 ## Problem
 
 Real prose, not a template.
+
+## Outcome
+
+A reopened draft is there.
+
+## Approach
+
+Keep it.
 """
 
 
@@ -95,8 +104,11 @@ def _change(
     folder = root / ".sdlc" / "work" / NAME
     folder.mkdir(parents=True)
     (folder / "intent.md").write_text(INTENT.format(tier=tier, stage=stage), encoding="utf-8")
-    for artifact in ("spec.md", "plan.md"):
-        (folder / artifact).write_text(f"# 008 — {artifact}\n\nWritten.\n", encoding="utf-8")
+    # Each as its writer leaves it, so the output checks (428) pass: a spec holds a requirement.
+    (folder / "spec.md").write_text(
+        "# 008 — spec.md\n\nWritten.\n\n## Requirements\n\nR1. It holds.\n", encoding="utf-8"
+    )
+    (folder / "plan.md").write_text("# 008 — plan.md\n\nWritten.\n", encoding="utf-8")
     return root
 
 

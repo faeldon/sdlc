@@ -1881,6 +1881,27 @@ CLOCKS = ("agent", "response", "away", "blocked")
 # The ways a change was built, as its `Close` commit's `Sdlc-Mode` records them, in the order
 # every by-way figure gives them; `unknown` when it records none (`_way()`).
 WAYS = ("factory", "manual", "unknown")
+# Whether a change ran a stage outside its skill, from its `Sdlc-ByHand` line (428): one stage or
+# more, none, or no line, which is never folded into either.
+HANDS = ("hand", "skill", "unrecorded")
+
+
+def _hand(rec: dict | None) -> str:
+    """A closed change's `HANDS` class, from its trailers' `by_hand`."""
+    marked = ((rec or {}).get("metrics") or {}).get("by_hand")
+    return "unrecorded" if marked is None else "hand" if marked else "skill"
+
+
+def _by_hand_view(changes: list[dict]) -> dict:
+    """For each stage a step belongs to, how many of `changes` ran it outside its skill, and how
+    many carry a record at all."""
+    marks = [(c.get("metrics") or {}).get("by_hand") for c in changes]
+    stages = tuple(sdlc.metrics.BY_HAND_OPENERS)
+    return {
+        "stages": {s: sum(1 for m in marks if m and s in m) for s in stages},
+        "recorded": sum(m is not None for m in marks),
+        "unrecorded": sum(m is None for m in marks),
+    }
 
 
 def _way(c: dict) -> str:
@@ -2161,6 +2182,7 @@ def process_views(
                      for tier, rows in by_tier(changes).items()},
         "lead": lead_view(changes),
         "underneath": underneath(changes, previous),
+        "by_hand": _by_hand_view(changes),
     }  # fmt: skip
     if not measured:
         return out
@@ -2315,6 +2337,21 @@ def _hm(minutes: float | None) -> str:
         return "—"
     hours, mins = divmod(round(minutes), 60)
     return f"{hours}h {mins}m" if hours else f"{mins}m"
+
+
+def _by_hand_text(view: dict | None, bugs: dict | None) -> str:
+    """The stages run outside their skill (428): per stage, the closed changes that did, and the
+    escape rate by whether the introducing change did, `unrecorded` a column of its own."""
+    if not view:
+        return ""
+    rate = ((bugs or {}).get("rate") or {}).get("window", {}).get("by_hand") or {}
+    stages = _table(["Stage", "Changes run by hand"], [[s, n] for s, n in view["stages"].items()])
+    rows = [[h, *(rate.get(h, {}).get(k) for k in ("escapes", "changes", "rate"))] for h in HANDS]
+    return (
+        f"\n\nStages run outside their skill, over the {view['recorded']} changes recorded "
+        f"({view['unrecorded']} unrecorded):\n\n{stages}\n\n"
+        + _table(["Introduced by a change run", "Escapes", "Changes", "Rate"], rows)
+    )
 
 
 def _table(head: list[str], rows: list[list]) -> str:
@@ -3173,7 +3210,8 @@ def render_report(
             [[process["escapes"][k]
               for k in ("reported", "fixed", "days_to_fix", "rate", "previous", "trend")]],
         ) + _sources_text(process.get("review_sources") or {},
-                          process.get("landing_catches"), w),  # fmt: skip
+                          process.get("landing_catches"), w)
+        + _by_hand_text(process.get("by_hand"), figures.get("bugs")),  # fmt: skip
         "cycle": unmeasured, "time": unmeasured, "capacity": unmeasured,
         "spend": _spend_text(spend, w["closed"]),
         "indicators": _indicators_text(indicators),
@@ -5003,11 +5041,19 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     # Each attributed bug's introducer's way, from the names worked out above, before any rate.
     way_of = {by: _way(history[n]) if (n := introducer(by)) else "unknown" for _, by in attributed}
 
-    def window_rate(first: str | None, last: str | None, closed: int, way: str | None = None):
+    # And whether it ran a stage by hand (428), `unrecorded` for one history doesn't hold.
+    hand_of = {by: _hand(history[n]) if (n := introducer(by)) else "unrecorded"
+               for _, by in attributed}  # fmt: skip
+
+    def window_rate(
+        first: str | None, last: str | None, closed: int, way: str | None = None,
+        hand: str | None = None,
+    ):  # fmt: skip
         n = sum(
             (first is None or r >= first)
             and (last is None or r < last)
             and (way is None or way_of[by] == way)
+            and (hand is None or hand_of[by] == hand)
             for r, by in attributed
         )
         return {"escapes": n, "changes": closed, "rate": round(n / closed, 2) if closed else None}
@@ -5016,6 +5062,10 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     # The same rate split by the introducing change's way, over that way's changes in the window.
     now["by_way"] = {
         way: window_rate(start, None, sum(_way(c) == way for c in changes), way) for way in WAYS
+    }
+    # And by whether the introducing change ran a stage by hand, over that class's changes.
+    now["by_hand"] = {
+        h: window_rate(start, None, sum(_hand(c) == h for c in changes), hand=h) for h in HANDS
     }
     bounds = sdlc.retrospectives(home, trunk)
     before = None

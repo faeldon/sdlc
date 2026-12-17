@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import in_process
+import intents
 import pytest
 from factory_helpers import _recorded, git_calls, said_calls
 from in_process import REAL_PROCESS_TESTS, InProcessRefused
@@ -459,7 +460,7 @@ def _ready(
     assert code == 0, said
     tree = next(p for p in (root / ".claude" / "worktrees").iterdir() if p.name.endswith(slug))
     folder = tree / ".sdlc" / "work" / tree.name
-    intent = folder / "intent.md"
+    intent = intents.write(folder / "intent.md")
     intent.write_text(
         intent.read_text(encoding="utf-8").replace("stage: plan", "stage: test"), encoding="utf-8"
     )

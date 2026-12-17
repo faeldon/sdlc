@@ -69,7 +69,8 @@
         "Sdlc-Lead: lead=N ready_wait=N source=git",
         "Sdlc-Runtime: plugin=<version>",
         "Sdlc-Machine: <machine>",
-        "Sdlc-Base: <sha>"
+        "Sdlc-Base: <sha>",
+        "Sdlc-Origin: self"
       ],
       "tree": [
         ".gitignore",
@@ -326,7 +327,8 @@
         "Sdlc-Lead: lead=N ready_wait=N source=git",
         "Sdlc-Runtime: plugin=<version>",
         "Sdlc-Machine: <machine>",
-        "Sdlc-Base: <sha>"
+        "Sdlc-Base: <sha>",
+        "Sdlc-Origin: self"
       ],
       "tree": [
         ".gitignore",
@@ -414,7 +416,8 @@
         "Sdlc-Lead: lead=N ready_wait=N source=git",
         "Sdlc-Runtime: plugin=<version>",
         "Sdlc-Machine: <machine>",
-        "Sdlc-Base: <sha>"
+        "Sdlc-Base: <sha>",
+        "Sdlc-Origin: self"
       ],
       "tree": [
         ".gitignore",

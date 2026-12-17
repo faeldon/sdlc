@@ -701,6 +701,21 @@ def test_uninstall_removes_a_settings_file_setup_created_once_empty(repo, plugin
     assert not (repo / ".claude" / "settings.json").exists()
 
 
+def test_uninstall_removes_the_ask_rule_setup_wrote(repo, plugin) -> None:
+    """428 R15: the `ask` rule setup offered goes with its allow rules; the host's own stay."""
+    (repo / ".claude").mkdir(exist_ok=True)
+    own = "Bash(rm *)"
+    settings = {"permissions": {"allow": list(sdlc.ALLOW_RULES), "ask": [own, *sdlc.ASK_RULES]}}
+    (repo / ".claude" / "settings.json").write_text(json.dumps(settings) + "\n", encoding="utf-8")
+    assert sdlc.cmd_record(repo, [".claude/settings.json"], False) == 0
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "setup")
+    assert sdlc.cmd_uninstall(repo) == 0
+    left = json.loads((repo / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert left["permissions"]["ask"] == [own]
+    assert left["permissions"]["allow"] == []
+
+
 def test_uninstall_keeps_a_preexisting_ignore_line(repo: Path, plugin: Path) -> None:
     _setup(repo, line=False)
     assert sdlc.cmd_uninstall(repo) == 0

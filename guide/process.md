@@ -526,10 +526,11 @@ has exactly one step headed **WAIT**: one rather than zero because approval is n
 rather than several because a skill with two gates has an unclear boundary and the second gets
 skipped.
 
-A user-only skill's steps are never run by hand. Only the person starts a skill, and the script
-writes its rules grant are steps of that run: a model that reads a `SKILL.md` and runs one itself
-skips the skill's later steps and its WAIT. The plugin's hook refuses them outside the skill the
-person started, in any permission mode, and asks when it can't tell.
+A plain request is the person's consent to the step it names: asked in plain words to open a
+change or land one, a model may run that step without the skill. What it can skip is what the
+skill would have written, so the script checks what each step publishes or commits, wherever it
+was written, and refuses before writing anything, naming the field missing and the skill step
+that supplies it. The retrospective counts the stages run outside their skill.
 
 ## Signals worth watching
 

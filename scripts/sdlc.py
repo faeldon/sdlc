@@ -1301,6 +1301,153 @@ def serves_errors(serves: list[str] | None, product: dict | None) -> list[str]:
     return [f"serves: {s!r} isn't an outcome in the product doc" for s in serves if s not in known]
 
 
+# The output checks (428): what a step that publishes or commits a change (`sync`, `ship`,
+# `close`) or the register (`inbox-commit`) refuses, whoever wrote it. Each gap names the skill
+# step that supplies it, as (skill, its step's heading, words of that step), which
+# `tests/test_output_checks.py` finds in the skill's SKILL.md, so a renamed step fails the gate.
+GAP_STEPS = {
+    "origin": ("intent", "Step 1 — Interview", "Where it came from"),
+    "serves": ("intent", "Step 1 — Interview", "What it serves"),
+    "problem": ("intent", "Step 1 — Interview", "**Problem**"),
+    "outcome": ("intent", "Step 1 — Interview", "**Outcome**"),
+    "approach": ("intent", "Step 3 — Draft and show it", "**Approach**"),
+    "intent scaffold": ("intent", "Step 5 — Create it", "replace the template body"),
+    "spec": ("spec", "Step 5 — Write it", "with the approved content"),
+    "requirements": ("spec", "Step 3 — Draft and show it", "**Requirements**"),
+    "plan": ("spec", "Step 6 — Report and hand over to plan mode", "plan mode"),
+    "idea": ("idea", "Step 3 — Draft and show it", "[idea]"),
+    "bug": ("bug", "Step 3 — Draft and show it", "Severity:"),
+    "nit": ("ship", "Step 4 — Present findings and the draft commit", "Raised by:"),
+}
+GAP_AT = ("sync", "ship", "vet")
+
+
+def gap_step(field: str) -> str:
+    """The skill step that supplies `field`, as a refusal names it."""
+    skill, step, words = GAP_STEPS[field]
+    return f"/sdlc:{skill} {step} ({words.strip('*')})"
+
+
+def _has_heading(text: str, heading: str) -> bool:
+    return any(line.rstrip() == heading for line in text.splitlines())
+
+
+def _body(text: str) -> str:
+    """`text` past its frontmatter, when it has one."""
+    if text.startswith("---\n") and (end := text.find("\n---", 4)) != -1:
+        return text[end + 4 :]
+    return text
+
+
+def prompt_lines(template: str) -> set[str]:
+    """Each line of a template's body, stripped, that holds part of a `<…>` prompt: what a draft
+    that kept scaffold text still has, line for line."""
+    body = _body(template)
+    lines = body.split("\n")
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
+    found: set[str] = set()
+    for m in re.finditer(r"<[^<>]+>", body):
+        for i, line in enumerate(lines):
+            if starts[i] < m.end() and starts[i + 1] > m.start() and line.strip():
+                found.add(line.strip())
+    return found
+
+
+def _scaffold_left(text: str, root: Path, name: str) -> list[str]:
+    """The lines of `text` that are a line of `name`'s resolved template prompt, word for word."""
+    try:
+        template = template_path(root, name)[0].read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    prompts = prompt_lines(template)
+    return [ln.strip() for ln in _body(text).splitlines() if ln.strip() in prompts]
+
+
+def _gap_line(line: str, n: int = 60) -> str:
+    return line if len(line) <= n else line[:n] + "…"
+
+
+def _gap(file: str, field: str, detail: str) -> dict:
+    return {"file": file, "field": field, "detail": detail, "step": gap_step(field)}
+
+
+def artifact_gaps(path: Path, home: Path, at: str) -> list[dict]:
+    """What change folder `path` lacks that its skills write, each a gap naming the skill step
+    that supplies it (`GAP_STEPS`): the intent's `origin:` and `serves:` (with a product doc in
+    the change's checkout), its Problem, Outcome and a Tier 1's Approach, and no template prompt
+    line left; a Tier 2's spec, owed from `SPEC_REQUIRED_FROM` or at `ship` (filled, no prompt
+    line, a numbered requirement), and its plan, owed from `PLAN_REQUIRED_FROM` or at `ship`
+    (filled, but while the factory is writing it). `at` is `sync`, `ship` or `vet`: it decides
+    only whether the spec and plan are owed whatever the stage. Writes nothing."""
+    gaps: list[dict] = []
+    intent = path / "intent.md"
+    try:
+        text = intent.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return [_gap("intent.md", "intent scaffold", "intent.md can't be read")]
+    checkout = checkout_of(path)
+    origin = frontmatter_list(text, "origin")
+    if not origin:
+        gaps.append(_gap("intent.md", "origin", "origin: missing"))
+    elif len(origin) > 1 or origin[0] not in ORIGINS:
+        detail = f"origin: must be one of {'|'.join(ORIGINS)}, got {', '.join(origin)!r}"
+        gaps.append(_gap("intent.md", "origin", detail))
+    product = product_doc(checkout, load_config(checkout)[0])
+    serves = frontmatter_list(text, "serves")
+    if product is not None and serves is None:
+        gaps.append(_gap("intent.md", "serves", "serves: missing, and the repo has a product doc"))
+    for err in serves_errors(serves, product):
+        gaps.append(_gap("intent.md", "serves", err))
+    tier = (frontmatter_list(text, "tier") or [""])[0]
+    stage = (frontmatter_list(text, "stage") or [""])[0]
+    sections = [("problem", "## Problem"), ("outcome", "## Outcome")]
+    sections += [("approach", "## Approach")] if tier == "1" else []
+    for field, heading in sections:
+        if not _has_heading(text, heading):
+            gaps.append(_gap("intent.md", field, f"no `{heading}` section"))
+        elif not _section(_body(text), heading[3:]):
+            gaps.append(_gap("intent.md", field, f"`{heading}` is empty"))
+    for line in _scaffold_left(text, checkout, "intent.md"):
+        gaps.append(
+            _gap("intent.md", "intent scaffold", f"template text left: `{_gap_line(line)}`")
+        )
+    if tier != "2":
+        return gaps
+    if at == "ship" or stage in SPEC_REQUIRED_FROM:
+        spec = path / "spec.md"
+        spec_text = spec.read_text(encoding="utf-8") if spec.is_file() else None
+        if spec_text is None:
+            gaps.append(_gap("spec.md", "spec", "no spec.md"))
+        elif is_unfilled(spec):
+            gaps.append(_gap("spec.md", "spec", "spec.md is still the template"))
+        else:
+            for line in _scaffold_left(spec_text, checkout, "spec.md"):
+                gaps.append(_gap("spec.md", "spec", f"template text left: `{_gap_line(line)}`"))
+            if not metrics.requirements(spec_text):
+                detail = "`## Requirements` holds no numbered requirement"
+                gaps.append(_gap("spec.md", "requirements", detail))
+    if at == "ship" or stage in PLAN_REQUIRED_FROM:
+        plan = path / "plan.md"
+        writing = factory_records.first_build(path) or factory_records.upgraded_build(path)
+        if not plan.is_file():
+            gaps.append(_gap("plan.md", "plan", "no plan.md"))
+        elif is_unfilled(plan) and not (stage == "build" and writing):
+            gaps.append(_gap("plan.md", "plan", "plan.md is still the template"))
+    return gaps
+
+
+def gap_lines(path: Path, gaps: list[dict]) -> str:
+    """The refusal for `gaps`: one `⚠` line each, then what a model that wrote it should do."""
+    lines = [f"⚠  {path.name}/{g['file']}: {g['detail']}. {g['step']} supplies it." for g in gaps]
+    lines.append(
+        "   Fix each and re-run; if you wrote it yourself rather than through the skill, ask the "
+        "person to start the skill named."
+    )
+    return "\n".join(lines)
+
+
 def _outside_quotes(text: str, stop: str) -> list[int]:
     """Where `stop` occurs in `text` outside single or double quotes."""
     found, quote = [], ""
@@ -1845,7 +1992,6 @@ def nit_entries(root: Path) -> tuple[list[dict], list[str]]:
         if not is_nit(e):
             continue
         fields = e["fields"]
-        name = e["id"]
         raised = NIT_RAISED_RE.match(fields.get("Raised by", ""))
         paths = fields.get("Paths", "")
         nit = {
@@ -1860,26 +2006,31 @@ def nit_entries(root: Path) -> tuple[list[dict], list[str]]:
             "value": fields.get("Value"),
             "text": " ".join(e["text"]),
         }
-        try:
-            date.fromisoformat(e["date"])
-        except ValueError:
-            problems.append(f"{name}: {e['date']!r} isn't a date")
-        if not nit["theme"]:
-            problems.append(f"{name} has no `Theme:` line")
-        if not raised:
-            problems.append(f"{name} has no `Raised by: NNN-slug (pass)` line")
-        if not nit["paths"]:
-            problems.append(f"{name} has no `Paths:` line")
-        if nit["cost"] not in NIT_COSTS:
-            problems.append(
-                f"{name}: Cost must be one of {'|'.join(NIT_COSTS)}, got {nit['cost']!r}"
-            )
-        if nit["value"] not in NIT_VALUES:
-            problems.append(
-                f"{name}: Value must be one of {'|'.join(NIT_VALUES)}, got {nit['value']!r}"
-            )
+        problems += _nit_problems(e)
         nits.append(nit)
     return nits, problems
+
+
+def _nit_problems(e: dict) -> list[str]:
+    """What's wrong with one `[nit]` entry, as `nit_entries()` reports it."""
+    fields, name, problems = e["fields"], e["id"], []
+    try:
+        date.fromisoformat(e["date"])
+    except ValueError:
+        problems.append(f"{name}: {e['date']!r} isn't a date")
+    if not (fields.get("Theme") or "").strip():
+        problems.append(f"{name} has no `Theme:` line")
+    if not NIT_RAISED_RE.match(fields.get("Raised by", "")):
+        problems.append(f"{name} has no `Raised by: NNN-slug (pass)` line")
+    if not [p for p in fields.get("Paths", "").split(",") if p.strip()]:
+        problems.append(f"{name} has no `Paths:` line")
+    if fields.get("Cost") not in NIT_COSTS:
+        got = fields.get("Cost")
+        problems.append(f"{name}: Cost must be one of {'|'.join(NIT_COSTS)}, got {got!r}")
+    if fields.get("Value") not in NIT_VALUES:
+        got = fields.get("Value")
+        problems.append(f"{name}: Value must be one of {'|'.join(NIT_VALUES)}, got {got!r}")
+    return problems
 
 
 def nit_touches(nit: dict, paths: list[str]) -> bool:
@@ -2001,7 +2152,6 @@ def bug_entries(root: Path, words: list[str] | None = None) -> tuple[list[dict],
         if not is_bug(e):
             continue
         fields = e["fields"]
-        name = e["id"]
         severity = (fields.get("Severity") or "").strip()
         paths = fields.get("Paths", "")
         bugs.append(
@@ -2015,11 +2165,43 @@ def bug_entries(root: Path, words: list[str] | None = None) -> tuple[list[dict],
                 "text": " ".join(e["text"]),
             }
         )
-        if not severity:
-            problems.append(f"{name} has no `Severity:` line")
-        elif words and severity not in words:
-            problems.append(f"{name}: Severity must be one of {'|'.join(words)}, got {severity!r}")
+        problems += _bug_problems(e, words)
     return bugs, problems
+
+
+def _bug_problems(e: dict, words: list[str]) -> list[str]:
+    """What's wrong with one `[bug]` entry, as `bug_entries()` reports it."""
+    name, severity = e["id"], (e["fields"].get("Severity") or "").strip()
+    if not severity:
+        return [f"{name} has no `Severity:` line"]
+    if words and severity not in words:
+        return [f"{name}: Severity must be one of {'|'.join(words)}, got {severity!r}"]
+    return []
+
+
+def entry_problems(entries: list[dict], words: list[str], everyone: list[dict]) -> dict:
+    """What's wrong with each of `entries`, by id, read by the readers `vet`, `nits` and `bugs`
+    use (`_nit_problems()`, `_bug_problems()`, `priority_problems()`, `entry_issues()`), an id
+    `everyone` (the register as it will be) holds twice, and an entry with no line of
+    description; each problem ends naming the skill step that writes that kind (`GAP_STEPS`).
+    Only the entries given are read: one long in the register is never `inbox-commit`'s to
+    refuse (428)."""
+    counts = Counter(e["id"] for e in everyone)
+    out: dict[str, list[str]] = {}
+    for e in entries:
+        kind = entry_kind(e)
+        found = _nit_problems(e) if kind == "nit" else []
+        found += _bug_problems(e, words) if kind == "bug" else []
+        found += priority_problems([e])
+        if entry_issues(e) is None:
+            found.append(f"{e['id']}: Issue: names each issue as #N, got {e['fields']['Issue']!r}")
+        if counts[e["id"]] > 1:
+            found.append(f"{e['id']} is used {counts[e['id']]} times")
+        if not e["text"]:
+            found.append(f"{e['id']} has no line of description")
+        if found:
+            out[e["id"]] = [f"{f}: {gap_step(kind)} writes it" for f in found]
+    return out
 
 
 def severity_rank(severity: str | None, words: list[str]) -> int:
@@ -2151,6 +2333,14 @@ def analyze(root: Path, today: date | None = None) -> dict:
                     "detail": f"intent.md is still the template at stage: {stage}",
                 }
             )
+        # What `sync`, `ship` and `close` would refuse (428), once the intent is being written.
+        if not is_unfilled(folder / "intent.md"):
+            for g in artifact_gaps(folder, root, "vet"):
+                # A spec or plan missing or left as the template is reported above already.
+                if g["detail"] in (f"no {g['file']}", f"{g['file']} is still the template"):
+                    continue
+                detail = f"{g['file']}: {g['detail']}. {g['step']} supplies it."
+                problems.append({"dir": where, "kind": "gap", "detail": detail})
 
     entries = inbox_entries(root)
     ideas = [i for i in entries if is_building(i)]
@@ -2864,6 +3054,11 @@ def cmd_sync(root: Path, ident: str | None) -> int:
     if path is None:
         return 1
     home = main_root(root)
+    # What the change lacks that its skills write, refused before any tracker is reached, with a
+    # tracker or without one (428).
+    if gaps := artifact_gaps(path, home, "sync"):
+        print(gap_lines(path, gaps) + " Not syncing.", file=sys.stderr)
+        return 1
     cfg, _, _ = load_config(home)
     why = archive_unavailable(home, cfg)
     report = {"nothing": why} if why else tracker(home, cfg).sync(_tracker_change(home, path))
@@ -5360,6 +5555,11 @@ def cmd_ship(
     intent = path / "intent.md"
     if not intent.is_file():
         print(f"⚠  {path.name} has no intent.md — nothing to stamp", file=sys.stderr)
+        return 1
+    # What the change lacks that its skills write, whoever wrote it (428): before every other
+    # refusal, so it is the first thing a model that wrote the change by hand hears.
+    if gaps := artifact_gaps(path, main_root(root), "ship"):
+        print(gap_lines(path, gaps) + " Not stamping.", file=sys.stderr)
         return 1
 
     # Every finding the review raised gets an answer before the change lands: fixed, recorded as
@@ -9762,6 +9962,12 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
             actions["File"].append(k)
         elif _as_written(after[k]) != _as_written(before[k]):
             actions["Update"].append(k)
+    # Each entry filed or changed holds what its skill writes (428); an older one is left alone.
+    touched = [after[k] for k in (*actions["File"], *actions["Update"])]
+    words = severities(home, cfg) if any(is_bug(e) for e in touched) else []
+    everyone = parse_entries(new_text)
+    for found in entry_problems(touched, words, everyone).values():
+        refusals.extend(found)
     claims: list[tuple[str, str]] | None = None
     gone_nits = [k for k, e in before.items() if k not in after and entry_kind(e) == "nit"]
     nit_claims = _nit_claims(home, gone_nits) if gone_nits else {}
@@ -10970,6 +11176,10 @@ READ_ONLY = (
     "drift", "next-entry", "bugs", "intake", "closes", "preflight", "nits", "findings", "groups",
 )  # fmt: skip
 ALLOW_RULES = [f"Bash(uv run --quiet --script */scripts/sdlc.py {c} *)" for c in READ_ONLY]
+# The one Claude Code `ask` rule setup offers (428): `new` opens a change, and a public issue with
+# it on a tracker, so a host that says yes is asked before each, even inside `/sdlc:intent`, whose
+# grant an `ask` rule outlasts. Only on the host's yes, into `permissions.ask`; never an allow rule.
+ASK_RULES = ["Bash(uv run --quiet --script */scripts/sdlc.py new *)"]
 SETTINGS = ".claude/settings.json"  # as git prints it, on every platform
 # Each person's own settings, which override the shared ones: read, never written.
 LOCAL_SETTINGS = ".claude/settings.local.json"
@@ -10979,9 +11189,10 @@ LOCAL_SETTINGS = ".claude/settings.local.json"
 ATTRIBUTION_OFF = {"commit": "", "pr": "", "sessionUrl": False}
 
 
-def _allowed(root: Path) -> list[str]:
+def _allowed(root: Path, key: str = "allow") -> list[str]:
+    """The rules the shared settings' `permissions.<key>` holds: `allow`, or `ask`."""
     try:
-        allow = json.loads((root / SETTINGS).read_text(encoding="utf-8"))["permissions"]["allow"]
+        allow = json.loads((root / SETTINGS).read_text(encoding="utf-8"))["permissions"][key]
         return [a for a in allow if isinstance(a, str)]
     except (OSError, ValueError, KeyError, TypeError):
         return []
@@ -11177,6 +11388,9 @@ def cmd_readiness(root: Path) -> int:
         for name, status, detail in tracker(home, cfg).readiness():
             item(name, status, detail)
     item(*permissions_status(root))
+    # An offer, never a gap: a host that said no is as set up as one that said yes.
+    asked = all(r in _allowed(root, "ask") for r in ASK_RULES)
+    item("ask", "ok", f"{SETTINGS} asks before `sdlc.py new`" if asked else "not asked: offered")
     name, status, detail, merge = attribution_status(root, cfg)
     item(name, status, detail)
     found = drift(root) if cfg_file.is_file() else None
@@ -11213,6 +11427,8 @@ def cmd_readiness(root: Path) -> int:
             "rules": ALLOW_RULES,
             "missing": [r for r in ALLOW_RULES if r not in _allowed(root)],
         },
+        # The `ask` rule setup offers as its own question, default no (428), and whether it's there.
+        "ask": {"file": SETTINGS, "rules": ASK_RULES, "present": asked},
         # The host's answer, and the object setup merges into the shared settings for it.
         "attribution": {"value": cfg["git"]["attribution"], "merge": merge},
         # What setup copies from, when the repo has none of its own.
@@ -12098,7 +12314,6 @@ def uninstall_plan(root: Path) -> dict:
     for tree, branch in worktrees(home):
         if DIR_RE.match(branch) and tree.resolve() != home.resolve() and branch not in named:
             refused.append(f"worktree {branch} still stands at {tree}")
-    settings = home / SETTINGS
     touched = (f"{HOST_DIR}/", SETTINGS, ".gitignore")
     # The change folder sits under `.sdlc/`, but it is the repo's record, never setup's to remove.
     own = f"{work_rel(home)}/"
@@ -12121,23 +12336,21 @@ def uninstall_plan(root: Path) -> dict:
         else []
     )
     plan["left"] += [{"path": p, "why": "not in git, so not setup's to remove"} for p in left]
-    try:
-        allow = json.loads(settings.read_text(encoding="utf-8"))["permissions"]["allow"]
-        rules = [r for r in allow if isinstance(r, str) and PLUGIN_RULE_RE.match(r)]
-    except (OSError, ValueError, KeyError, TypeError):
-        rules = []
+    rules = [r for r in _allowed(home) if PLUGIN_RULE_RE.match(r)]
+    asks = [r for r in _allowed(home, "ask") if PLUGIN_RULE_RE.match(r)]
     attribution = _settings_attribution(home, SETTINGS)
     # Setup's object goes only when its record says setup wrote it and nobody changed it since.
     ours = bool(manifest.get("attribution")) and attribution == ATTRIBUTION_OFF
     if attribution is not None and not ours:
         why = "its attribution isn't setup's, or changed since setup wrote it"
         plan["left"].append({"path": f"{SETTINGS} attribution", "why": why})
-    if rules or ours:
+    if rules or asks or ours:
         created = SETTINGS in manifest.get("created", [])
         plan["edit"].append(
             {
                 "path": SETTINGS,
                 "remove_rules": rules,
+                "remove_ask_rules": asks,
                 "remove_attribution": ours,
                 "remove_if_empty": created,
             }  # fmt: skip
@@ -12204,6 +12417,11 @@ def cmd_uninstall(root: Path, check_only: bool = False) -> int:
             if edit["remove_rules"]:
                 allow = data["permissions"]["allow"]
                 data["permissions"]["allow"] = [r for r in allow if r not in edit["remove_rules"]]
+            if edit.get("remove_ask_rules"):
+                ask = data["permissions"]["ask"]
+                data["permissions"]["ask"] = [r for r in ask if r not in edit["remove_ask_rules"]]
+                if not data["permissions"]["ask"]:
+                    del data["permissions"]["ask"]
             if edit.get("remove_attribution"):
                 data.pop("attribution", None)
             # Setup's own file goes too, once its rules and its attribution were all it held.

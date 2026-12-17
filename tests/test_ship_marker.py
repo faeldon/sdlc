@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +26,9 @@ def _load():
 
 sdlc = _load()
 
-INTENT = """\
+# What /sdlc:intent writes, so the output checks (428) pass: `intents.written()`.
+INTENT = intents.written(
+    """\
 ---
 id: 001
 slug: reopen-drafts
@@ -44,6 +47,7 @@ depends_on:
 
 Written.
 """
+)
 
 CHECKS = "# Checks\n\n> The note.\n\n## The list reopens a draft\n\n```sh\ntrue\n```\n"
 FINDINGS = "# Findings\n\n> The note.\n"

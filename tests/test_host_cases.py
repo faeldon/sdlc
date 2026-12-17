@@ -18,6 +18,7 @@ import tomllib
 import types
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +64,9 @@ SCOPE = {
               {"name": "keep-one-draft", "suite": "drafts", "allowance": 2}],
     "cap_usd": 2,
 }  # fmt: skip
-INTENT = """\
+# What /sdlc:intent writes, so the output checks (428) pass: `intents.written()`.
+INTENT = intents.written(
+    """\
 ---
 id: 001
 slug: reopen-drafts
@@ -78,6 +81,7 @@ depends_on:
 
 # 001 — Reopen drafts
 """
+)
 
 
 def _git(root: Path, *args: str) -> str:

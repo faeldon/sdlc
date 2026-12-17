@@ -9,6 +9,7 @@ updated: 2026-11-02
 shipped: 2026-11-02
 idea:
 depends_on:
+origin: self
 ---
 
 # 001 — Reopen a saved draft

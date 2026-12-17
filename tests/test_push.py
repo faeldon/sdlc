@@ -10,6 +10,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +60,7 @@ def _shipped(root: Path, slug: str = "thing") -> tuple[Path, str]:
     """A change opened in its worktree, shipped and committed there, as /sdlc:ship leaves it."""
     tree, branch = _opened(root, slug)
     intent = tree / ".sdlc" / "work" / branch / "intent.md"
-    intent.write_text(intent.read_text().replace("impact:\n", "impact: none\n", 1))
+    intent.write_text(intents.written(intent.read_text()).replace("impact:\n", "impact: none\n", 1))
     assert sdlc.cmd_ship(root, branch[:3]) == 0
     (tree / f"{slug}.txt").write_text("the change\n", encoding="utf-8")
     _git(tree, "add", f"{slug}.txt", ".sdlc")

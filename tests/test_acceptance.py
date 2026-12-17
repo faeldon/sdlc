@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import intents
 import pytest
 
 # Accept runs each check through `_sh()`, so these prove it on Windows too.
@@ -29,7 +30,9 @@ def _load():
 
 sdlc = _load()
 
-INTENT = """\
+# What /sdlc:intent writes, so the output checks (428) pass: `intents.written()`.
+INTENT = intents.written(
+    """\
 ---
 id: 001
 slug: reopen-drafts
@@ -52,6 +55,7 @@ Real prose.
 
 Real prose.
 """
+)
 NAME = "001-reopen-drafts"
 
 

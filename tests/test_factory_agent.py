@@ -992,7 +992,8 @@ def test_the_spec_draft_is_written_whole_to_runs(tmp_path, capsys, claude, monke
     assert (folder / "runs" / "spec-draft.md").read_bytes() == FENCED_DRAFT.encode()
     questions = (folder / "runs" / "spec-questions.md").read_text(encoding="utf-8")
     assert questions == "\n- Resolved: none.\n- Left: none.\n"
-    assert (folder / "spec.md").read_text() == "# 008 — spec.md\n\nWritten.\n", "untouched"
+    spec = "# 008 — spec.md\n\nWritten.\n\n## Requirements\n\nR1. It holds.\n"
+    assert (folder / "spec.md").read_text() == spec, "untouched"
 
     # A recheck writes over both; one with no separator leaves no stale questions behind.
     monkeypatch.setenv("FAKE_CLAUDE_REPLY", "---\nid: 008\n---\n\nSecond draft.\n")

@@ -10,6 +10,7 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
+import intents
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +60,11 @@ def _opened(root: Path, slug: str = "thing") -> tuple[Path, Path]:
     tree = next((root / ".claude" / "worktrees").iterdir())
     folder = tree / ".sdlc" / "work" / tree.name
     intent = folder / "intent.md"
-    intent.write_text(intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n", 1))
+    intent.write_text(
+        intents.written(intent.read_text(encoding="utf-8")).replace(
+            "impact:\n", "impact: none\n", 1
+        )
+    )
     return tree, folder
 
 

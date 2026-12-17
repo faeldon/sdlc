@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import intents
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sdlc.py"
@@ -88,8 +89,8 @@ def test_a_conflict_with_the_base_is_resolved_shipped_and_closed(tmp_path: Path)
     tree = root / ".claude" / "worktrees" / "001-thing"
     folder = tree / ".sdlc" / "work" / "001-thing"
     intent = folder / "intent.md"
-    intent.write_text(intent.read_text(encoding="utf-8").replace("impact:\n", "impact: none\n"),
-                      encoding="utf-8")  # fmt: skip
+    text = intents.written(intent.read_text(encoding="utf-8"))
+    intent.write_text(text.replace("impact:\n", "impact: none\n"), encoding="utf-8")
     _write(tree / "README.md", "one, as the change says\ntwo\nthree\n")
     _write(tree / ".sdlc" / "work" / "inbox.md",
            INBOX + "\n## [2026-11-02-1] [idea] The change's idea\n\nOurs.\n")  # fmt: skip
