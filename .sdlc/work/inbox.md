@@ -269,17 +269,6 @@ Read each change's records once in retro(). scripts/retro.py's report_figures() 
 Theme: retro
 Raised 2026-12-16.
 
-## [2026-12-17-6] [nit] set `gc.auto=0` in `_repo()` to stop the architecture-block test flaking on `could not parse HEAD`
-
-Left undone by 408-four-test-gaps, filed as a nit when it landed: `tests/test_retro.py::test_the_architecture_block_stays_small_however_large_the_repo` still flakes. With 408's `_git` it now says why: `git commit -q -m ship 006-change-5 exited 128: fatal: could not parse HEAD` (seen once on 2026-12-17, while the machine was loaded; the test passes alone). A guess, not checked: git's detached background `gc --auto` repacks the scratch repo's refs while the next commit reads `HEAD`. If so, setting `gc.auto=0` in the helper `_repo()` would fix it. Out of this change's scope.
-See .sdlc/work/408-four-test-gaps/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_retro.py
-Cost: S
-Value: med
-Raised by: 408-four-test-gaps
-
 ## [2026-12-17-7] [nit] the page quotes the strip and `waiting for …` messages as the code prints them today.
 
 Raised by the docs review of 417-machine-sharing-explained, round 1: plugins/factory/MACHINE.md: the page quotes the strip and `waiting for …` messages as the code prints them today. Change 411 is rewording the strip, so those quotes need checking when 411 lands.
@@ -307,12 +296,6 @@ Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forw
 See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
 Raised 2026-12-17.
 
-## [2026-12-17-11] [idea] Show git's stderr when a test's `_git` helper fails
-
-Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forward when it landed: 414's gate went red twice on a scratch repo's `git add -A` exiting 128, each time in a different test unrelated to the change (`test_factory_seed.py`, then `test_retro.py`), and each passing alone. The tests' `_git` helpers raise `CalledProcessError` without git's stderr, so the gate's tail never says why; showing stderr on failure would let the next one be diagnosed.
-See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
-Raised 2026-12-17.
-
 ## [2026-12-17-12] [nit] filter the gate compare and the acceptance digest through `_unlanded()`
 
 Left undone by 415-landing-follow-ups-ignore-retry-and-behind, filed as a nit when it landed: `factory._tree_hashes()` still counts a path the base ignores in its two other readers: the gate's before/after compare (whether the gate changed the tree) and the build's identity digest for acceptance (`accept_build()`). Neither is the review staleness this change was for, but a gate's ignored output written between the build gate and the landing could still move the digest; filter them through `landing._unlanded()` if a landing is ever seen held on it.
@@ -333,12 +316,6 @@ Paths: plugins/factory/scripts/landing.py
 Cost: S
 Value: med
 Raised by: 415-landing-follow-ups-ignore-retry-and-behind (contract)
-
-## [2026-12-17-14] [idea] Look into the intermittent `git add -A` exit 128 in `test_growth_reads_each_release_tag`
-
-Left undone by 416-train-tests-build-each-setup-once, carried forward when it landed: `tests/test_surface.py::test_growth_reads_each_release_tag` failed once in round 1's gate: its first `git add -A` in its own scratch repo exited 128 (stderr not in the gate's tail). It passes by name, and the next full gate passed with nothing changed, so it reads as a flake under load, outside this change's file. Worth a look if it recurs.
-See .sdlc/work/416-train-tests-build-each-setup-once/notes.md in its commit.
-Raised 2026-12-17.
 
 ## [2026-12-17-15] [idea] Watch runs/unrun for deletion like runs/unrecorded
 
