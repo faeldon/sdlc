@@ -183,7 +183,10 @@ checked against the code by `tests/test_feature_map.py`. In the plugin's own rep
 gitignored `.sdlc/hosts.local`, it also reads the listed host repos' history, by git reads alone,
 into `hosts` (`hosts_figures()`): counts and fixed words only, never a host's name or path, and
 never pooled with this repo's figures; `sdlc.py hosts` alone prints paths, to the terminal, and is
-in neither `READ_ONLY` nor `ALLOW_RULES`. `scripts/retro.py`'s docstring; REFERENCE.md,
+in neither `READ_ONLY` nor `ALLOW_RULES`; nor is `sdlc.py harness` (`cmd_harness()`), run by the
+person alone, which writes only its ignored snapshot of what this Claude Code install offers under
+`.sdlc/reports/` and makes a paid call only with `--probe`, the snapshots `retro`'s `harness`
+reads as files (`harness_figures()`). `scripts/retro.py`'s docstring; REFERENCE.md,
 *Retrospectives* and *The product doc*.
 
 **The board: `scripts/board.py`.** It writes nothing, `stage:` included, serves `127.0.0.1`

@@ -10,6 +10,12 @@ script command and config key is listed with its use by `sdlc.py retro`'s `surfa
 
 Each entry reads `term`: definition. Specified: the file that says it. Depends on: other entries.
 
+An entry a Claude Code built-in overlaps carries an overlap marker just before `Specified:`:
+``Overlaps: `<kind>:<name>` (<state>)``, comma-separated, the kind `cli`, `flag`, `tool`,
+`command` or `agent`, the state `unevaluated`, `keep` or `wrap`. `sdlc.py retro`'s `harness`
+reads each marker against this install's snapshot and proposes an evaluate seed for an
+`unevaluated` one the snapshot shows (`docs/REFERENCE.md`, *Retrospectives*).
+
 ```mermaid
 graph LR
   vocab["Vocabulary"]
@@ -68,8 +74,8 @@ graph LR
 - **`direction`**: the doc of goals, milestones and the next major release that the retro keeps. Specified: `templates/direction.md`. Depends on: `outcome`.
 - **`outcome`**: a line of the product doc saying what users get, which goals and changes cite and the retro scores. Specified: `defaults/PRODUCT.md`. Depends on: nothing.
 - **`drift`**: what a newer plugin changed in a doc setup copied, told apart from what the host changed, so setup can propose a refresh. Specified: `docs/REFERENCE.md`. Depends on: `/sdlc:setup`.
-- **`worktree`**: the checkout a change is worked in, at `.claude/worktrees/NNN-slug`, so the main checkout stays clean. Specified: `guide/process.md`. Depends on: `change`.
-- **`factory`**: the optional `sdlc-factory` plugin, which builds and reviews a change with agents in rounds and lands a batch as a train. Specified: `plugins/factory/README.md`. Depends on: `change`, `gate`.
+- **`worktree`**: the checkout a change is worked in, at `.claude/worktrees/NNN-slug`, so the main checkout stays clean. Overlaps: `flag:--worktree` (unevaluated). Specified: `guide/process.md`. Depends on: `change`.
+- **`factory`**: the optional `sdlc-factory` plugin, which builds and reviews a change with agents in rounds and lands a batch as a train. Overlaps: `tool:Workflow` (unevaluated). Specified: `plugins/factory/README.md`. Depends on: `change`, `gate`.
 - **`parked`**: a factory change waiting on a host resource its check said is held (the base branch's `[park] exit`), with what is held, by whom, its next retry and a deadline the host can't move; past the deadline it stops for the person. Never a red gate, and never a decision to answer. Specified: `plugins/factory/README.md`. Depends on: `factory`, `gate`.
 - **`tell`**: the person's words written into a running factory change's `decisions.md` while it builds, by `factory.py tell`: a direction (`- [x] R<n> (person, direction): …`), or their answer to a finding an agent raised (`- FINDING:`). The write is recorded as the person's, so an agent session running meanwhile is never stopped for it; never an agent's, which it refuses. Specified: `plugins/factory/README.md`. Depends on: `factory`.
 - **`amend`**: the second fixed edit of an approved Tier 2 spec, beside moving a requirement to Verification: one numbered requirement added, marked `(added by D<n>)`, by `factory.py amend`, only on the person's blocking answer starting `add a requirement:`. Never an agent's or autopilot's. Specified: `plugins/factory/README.md`. Depends on: `factory`, `Tier 2`.
@@ -80,8 +86,8 @@ graph LR
 
 - **`/sdlc:intent`**: opens a change: interviews the person, drafts `intent.md`, and creates the change's number, branch and worktree after its WAIT. Specified: `skills/intent/SKILL.md`. Depends on: `intent.md`, `seed`.
 - **`/sdlc:spec`**: turns a Tier 2 intent into `spec.md`'s numbered requirements and design. Specified: `skills/spec/SKILL.md`. Depends on: `intent.md`, `spec.md`.
-- **`/sdlc:ship`**: runs the gate, reviews the diff in its passes, writes `findings.md`, and commits the change with its folder. Specified: `skills/ship/SKILL.md`. Depends on: `gate`, `findings.md`, `correctness`.
-- **`/sdlc:close`**: lands a shipped change on the base branch, mirrors it to the tracker, removes its folder in a `Close` commit with its measured trailers, and cleans up. Specified: `skills/close/SKILL.md`. Depends on: `stage: shipped`, `Sdlc-Totals`.
+- **`/sdlc:ship`**: runs the gate, reviews the diff in its passes, writes `findings.md`, and commits the change with its folder. Overlaps: `command:code-review` (unevaluated), `command:ship` (unevaluated), `command:steward` (unevaluated). Specified: `skills/ship/SKILL.md`. Depends on: `gate`, `findings.md`, `correctness`.
+- **`/sdlc:close`**: lands a shipped change on the base branch, mirrors it to the tracker, removes its folder in a `Close` commit with its measured trailers, and cleans up. Overlaps: `command:ship` (unevaluated), `command:steward` (unevaluated). Specified: `skills/close/SKILL.md`. Depends on: `stage: shipped`, `Sdlc-Totals`.
 - **`/sdlc:drop`**: records why a change won't ship and closes it as a `Drop` commit that keeps the base branch's files. Specified: `skills/drop/SKILL.md`. Depends on: `stage: dropped`.
 - **`/sdlc:status`**: reports the open changes, what each needs, and the one next action. Read-only. Specified: `skills/status/SKILL.md`. Depends on: `change`.
 - **`/sdlc:idea`**: files, edits or retires an idea in the register (`--retire <id> <reason>` retires one straight away), committed alone on the base branch. Specified: `skills/idea/SKILL.md`. Depends on: `seed`, `inbox.md`.
@@ -99,10 +105,10 @@ graph LR
 - **`output checks`**: what `sync`, `ship`, `close` and `inbox-commit` refuse before writing, wherever the change or entry was written: an intent without its `origin:`, its `serves:` (with a product doc), a filled Problem, Outcome or a Tier 1's Approach, or with a template prompt line left; a Tier 2's spec or plan unwritten; a register entry without its kind's lines. Each gap names the skill step that supplies it, and `vet` reports them. Specified: `scripts/sdlc.py`. Depends on: `intent.md`, `inbox.md`.
 - **`/sdlc:dashboard`**: opens the board in a browser. Specified: `skills/dashboard/SKILL.md`. Depends on: `Planned`.
 - **`/sdlc-factory:spec`**: has the factory's spec-writer draft a Tier 2 spec, shown and written after one approval. Specified: `plugins/factory/skills/spec/SKILL.md`. Depends on: `spec.md`, `factory`.
-- **`/sdlc-factory:build`**: adds a change to the supervisor, or, given a seed's register id, drafts its intent (and a Tier 2's spec) privately and opens the change only after the one yes: the builder plans and builds it, reviewers check it in rounds, and an approver decides. Specified: `plugins/factory/skills/build/SKILL.md`. Depends on: `plan.md`, `decisions.md`, `factory`.
+- **`/sdlc-factory:build`**: adds a change to the supervisor, or, given a seed's register id, drafts its intent (and a Tier 2's spec) privately and opens the change only after the one yes: the builder plans and builds it, reviewers check it in rounds, and an approver decides. Overlaps: `command:code-review` (unevaluated). Specified: `plugins/factory/skills/build/SKILL.md`. Depends on: `plan.md`, `decisions.md`, `factory`.
 - **`/sdlc-factory:decide`**: walks the person through a change's open decisions and records their answers. Specified: `plugins/factory/skills/decide/SKILL.md`. Depends on: `decisions.md`.
-- **`/sdlc-factory:land`**: lands a batch of ready changes as one train: each shipped and closed in order, the gate run at the tip. Specified: `plugins/factory/skills/land/SKILL.md`. Depends on: `/sdlc:ship`, `/sdlc:close`, `Sdlc-Landed`.
-- **`/sdlc-factory:autopilot`**: runs the factory from seed to landing while the person is away, behind one approval of the run's goal (from the direction doc, a register theme, or the person's own) and bounds: it plans the register's seeds toward that goal, leaving one already fixed or wrong for the person, opens those it takes, builds each once what it depends on has landed, answers escalated calls on their defaults as its own, holds what touches a guard or a contract, and lands the rest in batches, until a budget, the dollar cap or the hours run out, then writes a summary to review. Specified: `plugins/factory/skills/autopilot/SKILL.md`. Depends on: `/sdlc-factory:build`, `/sdlc-factory:land`, `Sdlc-Landed`, `decisions.md`.
+- **`/sdlc-factory:land`**: lands a batch of ready changes as one train: each shipped and closed in order, the gate run at the tip. Overlaps: `command:ship` (unevaluated), `command:steward` (unevaluated). Specified: `plugins/factory/skills/land/SKILL.md`. Depends on: `/sdlc:ship`, `/sdlc:close`, `Sdlc-Landed`.
+- **`/sdlc-factory:autopilot`**: runs the factory from seed to landing while the person is away, behind one approval of the run's goal (from the direction doc, a register theme, or the person's own) and bounds: it plans the register's seeds toward that goal, leaving one already fixed or wrong for the person, opens those it takes, builds each once what it depends on has landed, answers escalated calls on their defaults as its own, holds what touches a guard or a contract, and lands the rest in batches, until a budget, the dollar cap or the hours run out, then writes a summary to review. Overlaps: `command:schedule` (unevaluated). Specified: `plugins/factory/skills/autopilot/SKILL.md`. Depends on: `/sdlc-factory:build`, `/sdlc-factory:land`, `Sdlc-Landed`, `decisions.md`.
 - **`/sdlc-factory:eval`**: replays the factory's reviewers on the diffs that let real bugs through, and scores which would have caught each. Specified: `plugins/factory/skills/eval/SKILL.md`. Depends on: `seed`, `factory`.
 - **`/sdlc-factory:review`**: reviews code no change touches and proposes what it finds as bugs. Specified: `plugins/factory/skills/review/SKILL.md`. Depends on: `seed`, `factory`.
 
@@ -141,9 +147,9 @@ graph LR
 
 - **`correctness`**: does the change do what its intent or spec's requirements said. Specified: `guide/review.md`. Depends on: `finding`.
 - **`contract`**: does it stay inside the invariants the policy doc names. Specified: `guide/review.md`. Depends on: `finding`.
-- **`cost`**: could it be simpler, reuse more, or cost less to run. Specified: `guide/review.md`. Depends on: `finding`.
+- **`cost`**: could it be simpler, reuse more, or cost less to run. Overlaps: `command:simplify` (unevaluated). Specified: `guide/review.md`. Depends on: `finding`.
 - **`context`**: do the docs that give a session its context, and the others the repo has reviewed, still say what the code does. Specified: `docs/REFERENCE.md`. Depends on: `finding`.
-- **`ship-security`**: ship's security agent, on a diff that reaches a risky path. Specified: `agents/security.md`. Depends on: `finding`.
+- **`ship-security`**: ship's security agent, on a diff that reaches a risky path. Overlaps: `command:security-review` (unevaluated). Specified: `agents/security.md`. Depends on: `finding`.
 - **`ship-behaviour`**: ship's own run of the change's behaviour, each command behind the person's prompt. Specified: `skills/ship/SKILL.md`. Depends on: `finding`.
 - **`ship-ui`**: ship's UI agent, on a diff with screens. Specified: `agents/ui.md`. Depends on: `finding`.
 - **`ship-ux`**: ship's UX agent, on the same diffs. Specified: `agents/ux.md`. Depends on: `finding`.
@@ -219,6 +225,8 @@ graph LR
 - **`rework`**: what a later change declares it reworks of an earlier one. Specified: `docs/REFERENCE.md`. Depends on: `change`.
 - **`subtraction`**: what could go, `simplicity.subtraction`: the paths patched again and again, the declared rework chains, and the rules at each end of the window, each added and removed by name. Specified: `docs/REFERENCE.md`. Depends on: `rework`, `retro`.
 - **`hosts`**: the counts from the host repos listed in the plugin's own repo's gitignored `.sdlc/hosts.local` (changes closed and dropped, by way and tier, stops and time, escapes, version lag, the plugin's names they use), never a host's name or path and never pooled with this repo's; `unmeasured` with no list and in every other repo; `sdlc.py hosts` shows the paths, to the terminal alone. Specified: `scripts/retro.py`. Depends on: `retro`, `Sdlc-Mode`, `Sdlc-Totals`.
+- **`harness snapshot`**: what this Claude Code install offers, recorded by `sdlc.py harness` in the main checkout's `.sdlc/reports/harness-<date>.json`, never committed: its version, commands, flags and plugins, and, with `--probe` (one paid `claude -p`), the built-in tools, commands and agents a session gets; `sdlc.py retro`'s `harness` lists what appeared or went between the two newest, `unmeasured` with none. Specified: `docs/REFERENCE.md`. Depends on: `retro`.
+- **`overlap marker`**: an entry's clause here in the grammar this map's introduction gives, naming a Claude Code built-in that overlaps it and whether it was evaluated (`unevaluated`, `keep`, `wrap`); in the plugin's own repo the retrospective proposes one evaluate seed for each `unevaluated` one the newest snapshot shows, never a swap. Specified: `docs/REFERENCE.md`. Depends on: `harness snapshot`, `seed`.
 - **`origins`**: the window's closed changes by their `origin:`, `host`, `self` or `unknown`, the host-found ones read as evidence from another repo. Specified: `scripts/retro.py`. Depends on: `origin:`.
 - **`lead time`**: how long changes took from opened to close, by part. Specified: `docs/REFERENCE.md`. Depends on: `Sdlc-Lead`.
 - **`stops`**: the window's stops against the gates its changes owed. Specified: `docs/REFERENCE.md`. Depends on: `Sdlc-Totals`.

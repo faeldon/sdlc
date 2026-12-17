@@ -7630,3 +7630,247 @@ def test_the_report_shows_the_subtraction_figures(tmp_path: Path) -> None:
     assert "- `src/drafts.py`: 001-patch-1, 002-patch-2, 003-patch-3, over 4 days" in simplicity
     assert "Rework chains of two links or more: 0 of 3." in simplicity
     assert "| Rules | At start | At end | Added | Removed |" in simplicity
+
+
+# ---------------------------------------------------------------- what Claude Code offers (431)
+
+
+def _snap(root: Path, day: str, *, claude: str = "2.1.300", cli=("mcp", "plugin"),
+          flags=("--print",), session: dict | None = None, plugins=None, raw: str | None = None,
+          ) -> None:  # fmt: skip
+    """A harness snapshot for `day` under `.sdlc/reports/`, as `sdlc.py harness` writes one."""
+    reports = root / ".sdlc" / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")
+    record = {
+        "schema": 1, "taken": day, "claude": claude,
+        "cli": None if cli is None else list(cli), "flags": None if flags is None else list(flags),
+        "plugins": plugins or [], "session": session, "why": {},
+    }  # fmt: skip
+    text = raw if raw is not None else json.dumps(record)
+    (reports / f"harness-{day}.json").write_text(text, encoding="utf-8", newline="\n")
+
+
+def _session(tools=("Bash",), commands=("code-review",), agents=("Explore",), day="x") -> dict:
+    return {"probed": day, "tools": None if tools is None else list(tools),
+            "commands": None if commands is None else list(commands),
+            "agents": None if agents is None else list(agents)}  # fmt: skip
+
+
+FEATURES_DOC = """\
+# Features
+
+- **`/sdlc:ship`**: ships. Overlaps: `command:code-review` (unevaluated), `command:ship` (unevaluated). Specified: `skills/ship/SKILL.md`. Depends on: nothing.
+- **`worktree`**: a checkout. Overlaps: `flag:--worktree` (wrap). Specified: `guide/process.md`. Depends on: nothing.
+- **`factory`**: builds. Overlaps: `tool:Workflow` (keep). Specified: `README.md`. Depends on: nothing.
+- **`board`**: shows. Specified: `README.md`. Depends on: nothing.
+"""  # noqa: E501
+
+
+def _own_plugin(tmp_path: Path, register: str = "") -> Path:
+    """The plugin's own repo: its manifest and script, the feature map above, a register."""
+    root = _repo(tmp_path)
+    (root / ".claude-plugin").mkdir()
+    (root / ".claude-plugin" / "plugin.json").write_text('{"name": "sdlc"}', encoding="utf-8")
+    (root / "scripts").mkdir()
+    (root / "scripts" / "sdlc.py").write_text("# the script\n", encoding="utf-8")
+    (root / "docs").mkdir()
+    (root / "docs" / "FEATURES.md").write_text(FEATURES_DOC, encoding="utf-8")
+    if register:
+        (root / ".sdlc" / "work").mkdir(parents=True)
+        (root / ".sdlc" / "work" / "inbox.md").write_text(register, encoding="utf-8")
+    assert sdlc._own_repo(root)
+    return root
+
+
+def _harness(root: Path) -> dict:
+    figures, _ = sdlc.retro.harness_figures(root)
+    return figures
+
+
+def test_retro_diffs_the_two_newest_snapshots(tmp_path: Path) -> None:
+    """R9: the newest against the one before it for `cli` and `flags`; the session kinds between
+    the two newest snapshots that have a session; the version's move."""
+    root = _repo(tmp_path)
+    _snap(root, "2026-11-01", claude="2.1.100", cli=("old",),
+          session=_session(tools=("Bash", "Gone"), commands=("simplify",)))  # fmt: skip
+    _snap(
+        root,
+        "2026-11-20",
+        claude="2.1.300",
+        cli=("mcp", "old"),
+        session=_session(tools=("Bash", "Workflow"), commands=("simplify", "code-review")),
+    )
+    _snap(root, "2026-12-01", claude="2.1.351", cli=("mcp", "plugin"), flags=("--print", "--bg"))
+    h = _retro(root)["harness"]
+    assert (h["state"], h["newest"], h["before"]) == ("read", "2026-12-01", "2026-11-20")
+    assert h["claude"] == {"from": "2.1.300", "to": "2.1.351"}
+    assert h["appeared"]["cli"] == ["plugin"] and h["disappeared"]["cli"] == ["old"]
+    assert h["appeared"]["flags"] == ["--bg"] and h["disappeared"]["flags"] == []
+    assert h["probed"] == {"newest": "2026-11-20", "before": "2026-11-01"}
+    assert h["appeared"]["tools"] == ["Workflow"] and h["disappeared"]["tools"] == ["Gone"]
+    assert h["appeared"]["commands"] == ["code-review"]
+    assert h["unmeasured"] == []
+    assert h["overlaps"] == {"state": "unmeasured", "why": sdlc.retro.OWN_ONLY_WHY}
+
+
+def test_no_snapshot_is_unmeasured(tmp_path: Path) -> None:
+    """R9: no snapshot, `unmeasured` with its why."""
+    h = _retro(_repo(tmp_path))["harness"]
+    assert h == {"state": "unmeasured", "why": sdlc.retro.NO_SNAPSHOT_WHY}
+
+
+def test_a_kind_missing_on_one_side_is_unmeasured_not_appeared(tmp_path: Path) -> None:
+    """R9: a kind null on either side is unmeasured, never all appeared or all gone; with one
+    snapshot, nothing appeared; with no session anywhere, the session kinds are unmeasured."""
+    root = _repo(tmp_path)
+    _snap(root, "2026-11-01", cli=None, session=_session(agents=None))
+    _snap(root, "2026-12-01", cli=("mcp",), session=_session())
+    h = _harness(root)
+    assert set(h["unmeasured"]) == {"cli", "agents"}
+    assert "cli" not in h["appeared"] and "agents" not in h["disappeared"]
+    (tmp_path / "one").mkdir()
+    other = _repo(tmp_path / "one")
+    _snap(other, "2026-12-01")
+    h = _harness(other)
+    assert h["before"] is None and h["appeared"] == {"cli": [], "flags": []}
+    assert h["unmeasured"] == ["tools", "commands", "agents"]
+
+
+def test_an_unreadable_snapshot_is_a_problem(tmp_path: Path) -> None:
+    """R9: a file that won't parse is skipped, with a problem in `retro`'s `problems`."""
+    root = _repo(tmp_path)
+    _snap(root, "2026-11-01", cli=("old",))
+    _snap(root, "2026-12-01", raw="{not json")
+    out = _retro(root)
+    assert out["harness"]["newest"] == "2026-11-01"
+    assert [p for p in out["problems"] if "harness-2026-12-01.json" in p], out["problems"]
+    (tmp_path / "bad").mkdir()
+    bad = _repo(tmp_path / "bad")
+    _snap(bad, "2026-12-01", raw='{"schema": 9}')
+    figures, problems = sdlc.retro.harness_figures(bad)
+    assert figures["state"] == "unmeasured" and len(problems) == 1
+
+
+def test_the_retro_reads_snapshots_and_runs_no_claude(tmp_path: Path, monkeypatch) -> None:
+    """R10: the `harness` part reads files alone; a `claude` on `PATH` that records each call is
+    never called."""
+    root = _own_plugin(tmp_path)
+    _snap(root, "2026-12-01", session=_session())
+    bin_dir, log = tmp_path / "bin", tmp_path / "claude.log"
+    bin_dir.mkdir()
+    fake = bin_dir / "claude"
+    fake.write_text(f"#!/bin/sh\necho called >> '{log}'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    real = subprocess.run
+
+    def no_claude(args, *a, **kw):
+        assert Path(str(args[0])).name != "claude", args
+        return real(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", no_claude)
+    assert _harness(root)["state"] == "read"
+    assert _retro(root)["harness"]["state"] == "read"
+    assert not log.exists()
+
+
+def test_the_report_names_built_ins_and_no_plugin(tmp_path: Path) -> None:
+    """R11: one *What Claude Code offers* line right after *What changed underneath*: the version
+    move, what appeared or went by kind, the unmeasured kinds, and never a plugin's name."""
+    root = _underneath_repo(tmp_path)
+    plugin = [{"name": "zebra-notes", "marketplace": "zebra-market", "version": "1.0.0",
+               "enabled": True}]  # fmt: skip
+    _snap(root, "2026-11-01", claude="2.1.300", plugins=plugin,
+          session=_session(agents=None, tools=("Bash", "Gone")))  # fmt: skip
+    _snap(root, "2026-12-01", claude="2.1.351", cli=("mcp", "plugin", "ultrareview"),
+          plugins=plugin, session=_session())  # fmt: skip
+    text = _report(root)
+    window = _window_section(text)
+    lines = window.splitlines()
+    [at] = [i for i, ln in enumerate(lines) if "What Claude Code offers" in ln]
+    assert "What changed underneath" in lines[at - 1]
+    line = lines[at]
+    assert "2.1.300 to 2.1.351" in line and "ultrareview" in line, line
+    assert "tools: gone Gone" in line and "unmeasured: agents" in line, line
+    assert "zebra" not in text
+    (tmp_path / "bare").mkdir()
+    bare = _underneath_repo(tmp_path / "bare")
+    [line] = [ln for ln in _report(bare).splitlines() if "What Claude Code offers" in ln]
+    assert "not measured" in line and "sdlc.py harness" in line
+
+
+def test_an_overlap_present_proposes_one_evaluate_seed(tmp_path: Path) -> None:
+    """R13: an `unevaluated` marker whose built-in the newest snapshot shows proposes one evaluate
+    seed; one it doesn't show is `present: false` and proposes none."""
+    root = _own_plugin(tmp_path)
+    _snap(root, "2026-12-01", flags=("--worktree",),
+          session=_session(tools=("Workflow",), commands=("code-review",)))  # fmt: skip
+    rows = {(r["feature"], r["built_in"]): r for r in _harness(root)["overlaps"]}
+    review = rows[("/sdlc:ship", "command:code-review")]
+    assert review == {"feature": "/sdlc:ship", "built_in": "command:code-review",
+                      "state": "unevaluated", "present": True,
+                      "propose": "Evaluate command:code-review against /sdlc:ship"}  # fmt: skip
+    ship = rows[("/sdlc:ship", "command:ship")]
+    assert ship["present"] is False and "propose" not in ship
+    proposed = [r for r in rows.values() if "propose" in r]
+    assert proposed == [review], "a keep or a wrap proposes nothing"
+
+
+def test_a_built_in_no_feature_marks_proposes_nothing(tmp_path: Path) -> None:
+    """R13: a built-in that appeared but that no marker names is listed in the diff alone."""
+    root = _own_plugin(tmp_path)
+    _snap(root, "2026-11-01", session=_session(commands=("simplify",)))
+    _snap(root, "2026-12-01", session=_session(commands=("simplify", "batch")))
+    h = _harness(root)
+    assert h["appeared"]["commands"] == ["batch"]
+    assert not [r for r in h["overlaps"] if "batch" in r["built_in"]]
+    assert not [r for r in h["overlaps"] if "propose" in r]
+
+
+def test_an_absent_or_unmeasured_overlap_proposes_nothing(tmp_path: Path) -> None:
+    """R13: with no session on any snapshot, a session kind's marker is `present: null` and
+    proposes nothing; a flag the snapshot lacks is `present: false`."""
+    root = _own_plugin(tmp_path)
+    _snap(root, "2026-12-01", flags=("--print",))
+    rows = {r["built_in"]: r for r in _harness(root)["overlaps"]}
+    assert rows["command:code-review"]["present"] is None
+    assert rows["flag:--worktree"]["present"] is False
+    assert not [r for r in rows.values() if "propose" in r]
+
+
+def test_an_overlap_already_seeded_is_not_proposed_again(tmp_path: Path) -> None:
+    """R13: an open register entry with `Evaluates: <built-in> against <feature>` stops the
+    proposal, matched by that key line, backticks stripped, never by its title."""
+    register = (
+        "# Ideas\n\n## [2026-12-02-1] [idea] Something titled otherwise\n\nWhy.\n"
+        "Evaluates: `command:code-review` against `/sdlc:ship`\n\n"
+        "## [2026-12-02-2] [idea] Evaluate command:ship against /sdlc:ship\n\nA title alone.\n"
+    )
+    root = _own_plugin(tmp_path, register)
+    _snap(root, "2026-12-01", session=_session(commands=("code-review", "ship")))
+    rows = {r["built_in"]: r for r in _harness(root)["overlaps"]}
+    assert "propose" not in rows["command:code-review"]
+    assert rows["command:ship"]["propose"] == "Evaluate command:ship against /sdlc:ship"
+
+
+def test_overlaps_are_unmeasured_in_a_host(tmp_path: Path) -> None:
+    """R13: a host gets the diff, never overlaps or wraps, whatever its docs hold."""
+    root = _repo(tmp_path)
+    (root / "docs").mkdir()
+    (root / "docs" / "FEATURES.md").write_text(FEATURES_DOC, encoding="utf-8")
+    _snap(root, "2026-12-01", session=_session())
+    h = _harness(root)
+    unmeasured = {"state": "unmeasured", "why": sdlc.retro.OWN_ONLY_WHY}
+    assert h["overlaps"] == unmeasured and h["wraps"] == unmeasured
+
+
+def test_each_wrap_is_listed_with_its_presence(tmp_path: Path) -> None:
+    """R14: each `wrap` marker with its presence here and `elsewhere: unmeasured`, and no
+    proposal of an adopt."""
+    root = _own_plugin(tmp_path)
+    _snap(root, "2026-12-01", flags=("--worktree",))
+    h = _harness(root)
+    assert h["wraps"] == [{"feature": "worktree", "built_in": "flag:--worktree", "present": True,
+                           "elsewhere": "unmeasured"}]  # fmt: skip
+    assert "adopt" not in json.dumps(h).lower()

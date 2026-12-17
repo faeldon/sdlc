@@ -1,0 +1,18 @@
+# Decisions
+
+- [x] R1 (person, direction): use the init event recorded today, neutralised: the main checkout's .sdlc/reports/captures/claude-init-2.1.351.jsonl
+- [x] D1 (builder round 1, default): Add `Evaluates` to `BODY_KEYS` so a seed's `Evaluates:` line is read as a key? Going ahead with it unless told otherwise. → settled by the approver: Your R2 direction in `decisions.md` ("add Evaluates to BODY_KEYS") is exactly D1's default. The spec's R13 needs `Evaluates:` read as a key line, and the test above pins it.
+  - OPTION: add it to `BODY_KEYS` — one word in a list nothing else names; the matching stays on a key line, as the spec intends
+  - OPTION: scan each entry's free text for `Evaluates:` — `parse_entries()` is untouched; a second, looser way of reading a register line
+  - WHY: R13 needs the line read as a key, and `BODY_KEYS` is where key lines are declared
+- [x] D2 (builder round 1, blocking): The guard refuses `sdlc.py record` to the builder, and the gate stays red until `.sdlc/setup.json` is re-recorded after the `guide/process.md` edit (R16). How should it be recorded? Recommend you run it in the worktree yourself. → decided: you run `uv run --quiet --script scripts/sdlc.py record` from this change's worktree, then resume the build
+  - OPTION: you run `uv run --quiet --script scripts/sdlc.py record` from this change's worktree, then resume the build — one command, and the guard stays as it is; the factory still has no unattended way to record setup
+  - OPTION: move R16's stance out of `guide/` (say into `.sdlc/SDLC.md`) — no record needed; but R16 names `guide/process.md`, and this repo's process docs may hold only answers to the guide
+  - OPTION: change the guard so a factory builder may run `record` — no hand step from now on; it widens a user-only guard, so it belongs in a change of its own
+  - WHY: the guard says `record` is yours alone, and editing `setup.json` by any other route would get around it
+- [x] D3 (builder round 1, finding): The spec assumes the register keeps any `Key: value` line, but `BODY_KEYS` in `scripts/sdlc.py` is a closed list. Without a change an `Evaluates:` line would be ignored and every overlap would be proposed again at each retrospective. → decided: seen
+- [x] R2 (person, direction): add Evaluates to BODY_KEYS
+- [ ] D4 (behaviour round 1, finding): In the person's recorded init event (2.1.351), `command:ship` and `command:steward` are absent from `slash_commands` and `skills`. The other markers are present: `code-review`, `security-review`, `simplify`, `schedule` and the `Workflow` tool. Those two markers will report `present: false` and propose no evaluate seed on this install. The spec says this is expected for a plan or region gap, or a misspelt marker. Check the spelling when you run `harness --probe`.
+- [ ] D5 (behaviour round 1, finding): `tests/fixtures/harness-init.jsonl` is a neutralised reduction of the capture, not the whole event. It has 28 tools against 189, 58 slash commands against 91, 23 skills against 55, and the same 6 agents. This follows R1 and is enough for `test_the_probe_keeps_only_built_ins`.
+- [ ] D6 (test round 1, finding): the fixture's init event has no `ship` or `steward` command, so the `command:ship` and `command:steward` markers will read `present: false` until the person's own `harness --probe` shows them. The builder already flagged this. The spec's Verification asks the person to compare the spellings after that run.
+- [x] R3 (person, fix): after stacking on main, make 431's retro and bugs code and tests work with 429's changes to scripts/retro.py (the last landing's gate failed 18 tests in test_bugs.py and test_retro.py, including a TypeError in the naming code), and regenerate .sdlc/setup.json with sdlc.py record

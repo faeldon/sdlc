@@ -1884,6 +1884,21 @@ def test_no_skill_grants_the_cases(skill: Path) -> None:
     assert not any("run-cases" in r for r in sdlc.ALLOW_RULES)
 
 
+@pytest.mark.parametrize("skill", SKILLS, ids=_id)
+def test_no_skill_or_gate_runs_harness(skill: Path) -> None:
+    """431 R8: no skill's rule runs `sdlc.py harness`, bare or with its paid `--probe`; it is in
+    neither `READ_ONLY` nor `ALLOW_RULES`, and neither `check.sh` nor CI names it."""
+    root = '"${CLAUDE_PLUGIN_ROOT}"/scripts'
+    for cmd in (f"{root}/sdlc.py harness", f"{root}/sdlc.py harness --probe"):
+        run = f"uv run --quiet --script {cmd}"
+        granted = [r for r in _bash_rules(skill) if _rule_regex(r).match(run)]
+        assert not granted, f"{_id(skill)} would run `{cmd}` without a prompt"
+    assert "harness" in sdlc.COMMANDS and "harness" not in sdlc.READ_ONLY
+    assert not any(" harness" in r for r in sdlc.ALLOW_RULES)
+    gates = [ROOT / "check.sh", *sorted((ROOT / ".github" / "workflows").glob("*"))]
+    assert [p.name for p in gates if "harness" in p.read_text(encoding="utf-8")] == []
+
+
 def test_ship_cases_names_the_note_environment_and_rerun() -> None:
     """156 R17: ship copies run-cases' `note` as printed; a failed case is a finding with its
     graders and trace; a case the sandbox spoiled, or one that passed on its rerun, is none."""

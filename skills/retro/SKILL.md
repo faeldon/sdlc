@@ -70,6 +70,13 @@ What `retro` gives:
   (the host with most closes, its medians by way), `versions` (`setup_recorded`: hosts by the
   version their setup last recorded, never the version they run, so never read as a host
   behind or due an update) and `surface` (the plugin's names the hosts use). Never a host's name or path.
+- `harness`: what Claude Code offers, read from the snapshots `sdlc.py harness` left in
+  `.sdlc/reports/` (never taken here). `state` `unmeasured`, with its `why`, when there is none;
+  else `newest` and `before`, `claude` (`from`, `to`), and `appeared`, `disappeared` and
+  `unmeasured` by kind (`cli`, `flags`, `tools`, `commands`, `agents`). In the plugin's own repo,
+  `overlaps` (each overlap marker in `docs/FEATURES.md`: `feature`, `built_in`, `state`, `present`,
+  and `propose` for an `unevaluated` one present and not yet seeded) and `wraps` (each `wrap`, with
+  `present` here and `elsewhere: unmeasured`); `unmeasured` in any other repo.
 - `process`: the report's figures, aggregates only. `window` (closed by tier, dropped, and how
   many were `measured`), `cycle` (per tier, median and longest `elapsed`, median `agent` and days
   open), `throughput` (closed per week by tier, by way of building in `ways` and by work class in
@@ -390,6 +397,12 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    In your own words, and never naming a host: no figure here names one, and nothing you write may.
    With `state` `unmeasured`, say nothing about hosts.
 
+   Read `harness` for what Claude Code added or took away, beside `process.underneath`. File each
+   `harness.overlaps` row's `propose` as one seed, titled as `propose` says, whose body carries
+   the line `Evaluates: <built_in> against <feature>`: an evaluation (`guide/process.md`, *What
+   Claude Code adds*), never a swap. Show each `harness.wraps` row with its `present`, a wrap to
+   revisit; never propose an adopt from it, since `elsewhere` is unmeasured.
+
    Then,
    given the above and the product pass first of all, propose up to three open goals and the milestones that reach them, new ones
    numbered from `next_ids`. Each goal ends with the outcomes it answers to, `(O1, O3)`. Each
@@ -549,7 +562,9 @@ retire candidate with `/sdlc:idea <id>`, for the person to retire, or not, one a
 so no product pass: run /sdlc:setup product to add one.` When `tests.times.state` isn't `ok`, end
 with: `No test times, so the pruning pass rests on history alone: set retro.test_times to run it
 on run times too.` When `hosts.read.unlisted` is above 0, end with: `<n> installed repo(s) not
-in your host list: run sdlc.py hosts in a terminal to see them and add or exclude each.` Then
+in your host list: run sdlc.py hosts in a terminal to see them and add or exclude each.` When
+`harness.state` is `unmeasured`, end with: `No Claude Code snapshot: run sdlc.py harness in a
+terminal (free), or sdlc.py harness --probe (one paid call) to record its built-ins too.` Then
 stop.
 
 ## Out of scope

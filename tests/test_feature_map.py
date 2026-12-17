@@ -107,6 +107,31 @@ def test_the_feature_map_points_at_real_things() -> None:
     assert sorted(NODE_RE.findall(graph[1])) == sorted(sections)
 
 
+def test_every_overlap_marker_parses() -> None:
+    """431 R12: every `Overlaps:` clause in the map reads through `overlap_markers()`, the one
+    reader, with no problem; and the reader refuses an unknown kind or state, a malformed marker,
+    a clause not right before `Specified:`, and a built-in named twice on one entry."""
+    text = _text(FEATURES)
+    rows, problems = sdlc.retro.overlap_markers(text)
+    assert problems == []
+    assert len(rows) == text.count("` (unevaluated)") + text.count("` (keep)") + text.count(
+        "` (wrap)"
+    )
+    entries = _entries()
+    assert {feature for feature, *_ in rows} <= set(entries)
+    line = "- **`x`**: y. Overlaps: {}. Specified: `README.md`. Depends on: nothing."
+    for bad in ("`skill:x` (unevaluated)", "`command:x` (adopted)", "command:x (keep)",
+                "`command:x` (keep), `command:x` (wrap)"):  # fmt: skip
+        assert sdlc.retro.overlap_markers(line.format(bad))[1], bad
+    late = "- **`x`**: y. Specified: `README.md`. Overlaps: `command:x` (keep). Depends on: z."
+    assert sdlc.retro.overlap_markers(late)[1]
+    good = line.format("`flag:--worktree` (wrap), `agent:Explore` (keep)")
+    assert sdlc.retro.overlap_markers(good) == (
+        [("x", "flag", "--worktree", "wrap"), ("x", "agent", "Explore", "keep")],
+        [],
+    )
+
+
 def test_the_process_map_holds_every_stage_skill_and_wait() -> None:
     """R13: every skill is on the map, every stage written `stage: <value>`, and its `WAIT:` nodes
     are exactly the skills whose `SKILL.md` has a WAIT heading."""

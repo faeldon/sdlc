@@ -27,9 +27,11 @@ import functools
 import importlib.util
 import json
 import math
+import os
 import re
 import statistics
 import subprocess
+import tempfile
 import tomllib
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -2689,11 +2691,13 @@ def _underneath_text(under: dict) -> str:
 
 
 def _coverage_lines(
-    process: dict, spend: dict | None, metrics: dict | None, cost: dict | None = None
-) -> str:
-    """The *Coverage* lines for the report's window, one a headline, then what changed underneath;
-    none with no change closed. `cost` is `_cost()`'s: its waste line names the runs recorded
-    before purposes, which count in no share, and its rework-by-cause line follows it."""
+    process: dict, spend: dict | None, metrics: dict | None, cost: dict | None = None,
+    harness: dict | None = None,
+) -> str:  # fmt: skip
+    """The *Coverage* lines for the report's window, one a headline, then what changed underneath
+    and what Claude Code offers (`harness`, 431); none with no change closed. `cost` is
+    `_cost()`'s: its waste line names the runs recorded before purposes, which count in no share,
+    and its rework-by-cause line follows it."""
     if not process["window"]["closed"]:
         return ""
     heads = [
@@ -2713,6 +2717,8 @@ def _coverage_lines(
     ]
     if process.get("underneath"):
         lines.append(_underneath_text(process["underneath"]))
+    if harness:
+        lines.append(_harness_text(harness))
     return "\n\n" + "\n".join(lines)
 
 
@@ -2773,12 +2779,12 @@ def _num(value) -> str:
 
 def _scorecard_text(
     card: dict | None, value: dict | None, process: dict, spend: dict | None,
-    metrics: dict | None, cost: dict | None,
+    metrics: dict | None, cost: dict | None, harness: dict | None = None,
 ) -> str:  # fmt: skip
     """`## Scorecard`: the Value band (`_value_text()`) and how outcomes are scored, the pillar
     table under `SCORECARD_HEAD`, which the next retrospective reads back, and what guards the
     pillars that have no guardrail row; then the Trust band: the coverage lines, what changed
-    underneath, and the signals no record holds."""
+    underneath, what Claude Code offers, and the signals no record holds."""
     parts = []
     if value:
         parts += [_value_text(value), OUTCOMES_MOVED]
@@ -2791,7 +2797,7 @@ def _scorecard_text(
         parts.append(GUARDED)
     else:
         parts.append("No pillar table given.")
-    trust = _coverage_lines(process, spend, metrics, cost).strip()
+    trust = _coverage_lines(process, spend, metrics, cost, harness).strip()
     signals = "; ".join(u["signal"] for u in UNMEASURED)
     parts.append((trust + "\n" if trust else "") + f"- Unmeasured signals: {signals}.")
     return "\n\n".join(parts)
@@ -3332,7 +3338,7 @@ def render_report(
     }  # fmt: skip
     scored = "{{scorecard}}" in template
     if not scored:
-        values["window"] += _coverage_lines(process, spend, metrics, cost)
+        values["window"] += _coverage_lines(process, spend, metrics, cost, figures.get("harness"))
         if value:
             values["window"] += "\n\n" + _value_text(value)
         if ways:
@@ -3382,7 +3388,9 @@ def render_report(
             _pipeline_quality_text(pipeline), _spec_text(figures.get("spec")),
         ]  # fmt: skip
         values.update(
-            scorecard=_scorecard_text(card, value, process, spend, metrics, cost),
+            scorecard=_scorecard_text(
+                card, value, process, spend, metrics, cost, figures.get("harness")
+            ),
             speed="\n\n".join(p for p in speed if p),
             quality="\n\n".join(p for p in quality if p),
             autonomy=_autonomy_text(autonomy, metrics),
@@ -3669,6 +3677,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     ways = by_way(changes, process["lead"], cost.pop("_landed"), bugs, since, today)
     shown = _surface(home, cfg, changes, since) if surface else None
     last = _last_rows(home, since)
+    harness, harness_problems = harness_figures(home)
     card = scorecard(
         process, autonomy, ways, cost, workarounds, shown if sdlc._own_repo(home) else None,
         last["scorecard"],
@@ -3683,7 +3692,8 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         "spend": _spend(home, cfg, changes, diffs), "surface": shown, "scorecard": card,
         "experience_last": last["experience"],
         "hosts": hosts_figures(home, since),
-        "problems": [*unread, *unnamed, *unknown],
+        "harness": harness,
+        "problems": [*unread, *unnamed, *unknown, *harness_problems],
     }  # fmt: skip
 
 
@@ -4905,6 +4915,7 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
         "scorecard": f["scorecard"],
         "experience": {"last": f["experience_last"]},
         "hosts": f["hosts"],
+        "harness": f["harness"],
         **f["value"],
     }
 
@@ -6055,6 +6066,402 @@ def cmd_hosts(root: Path) -> int:
         print(f"unlisted: {path}\n  to read it, append:\n    {path}\n"
               f"  to exclude it for good, append:\n    !{path}")  # fmt: skip
     return 0
+
+
+# ---------------------------------------------------------------- what Claude Code offers (431)
+
+HARNESS_SCHEMA = 1
+HARNESS_NAME_RE = re.compile(r"^harness-(\d{4}-\d{2}-\d{2})\.json$")
+HARNESS_TIMEOUT = 30  # seconds, for `--version`, `--help` and `plugin list`, each
+HARNESS_PROBE_TIMEOUT = 120  # seconds, for the one paid `claude -p`
+HARNESS_PROMPT = "Reply with the single word ok."
+HARNESS_PROBE_ARGS = (
+    "--output-format", "stream-json", "--verbose", "--max-turns", "1", "--strict-mcp-config",
+)  # fmt: skip
+# The snapshot's parts that hold names: the two `--help` gives, then the three a session's init
+# event gives, under `session`.
+HARNESS_CLI_KINDS = ("cli", "flags")
+HARNESS_SESSION_KINDS = ("tools", "commands", "agents")
+HARNESS_KINDS = (*HARNESS_CLI_KINDS, *HARNESS_SESSION_KINDS)
+# A `docs/FEATURES.md` marker's kind, as written there, and the snapshot part it is looked up in.
+MARKER_KINDS = {"cli": "cli", "flag": "flags", "tool": "tools", "command": "commands",
+                "agent": "agents"}  # fmt: skip
+MARKER_STATES = ("unevaluated", "keep", "wrap")
+NO_SNAPSHOT_WHY = "no snapshot: run sdlc.py harness"
+UNREADABLE_SNAPSHOTS_WHY = "no readable snapshot"
+FEATURE_ENTRY_RE = re.compile(r"^- \*\*`([^`]+)`\*\*: (.+)$")
+OVERLAPS_RE = re.compile(r"Overlaps: (.+?)\. Specified: ")
+MARKER_RE = re.compile(rf"^`({'|'.join(MARKER_KINDS)}):([^`\s]+)` \(([a-z]+)\)$")
+
+
+def help_parts(text: str) -> tuple[list | None, list | None, dict]:
+    """(`cli`, `flags`, why) from `claude --help`, in Commander's layout: a block's rows are the
+    lines indented exactly two spaces under its `Commands:` or `Options:` heading, a wrapped
+    description deeper. A command is its row's first name (`plugin|plugins` is `plugin`); a flag
+    each `--long` name in its row's spec, before the description. A block not found, or holding
+    none, is None with its reason, never `[]`."""
+    blocks: dict[str, list[str]] = {}
+    current = None
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            current = line.strip()[:-1] if line.rstrip().endswith(":") else None
+            if current is not None:
+                blocks.setdefault(current, [])
+        elif current is not None and line.startswith("  ") and line[2:3].strip():
+            blocks[current].append(re.split(r"\s{2,}", line.strip())[0])
+    commands = sorted({row.split()[0].split("|")[0] for row in blocks.get("Commands", [])})
+    flags = sorted({
+        name for row in blocks.get("Options", []) if row.startswith("-")
+        for name in re.findall(r"--[A-Za-z][\w-]*", row)
+    })  # fmt: skip
+    why: dict[str, str] = {}
+    out: list = []
+    for part, block, names in (("cli", "Commands", commands), ("flags", "Options", flags)):
+        if block not in blocks:
+            why[part] = f"help's {block} block not found"
+        elif not names:
+            why[part] = f"help's {block} block holds no rows"
+        out.append(names or None)
+    return out[0], out[1], why
+
+
+def _claude_text(claude: str, args: list[str], cwd: Path, timeout: int) -> tuple[str | None, str]:
+    """(stdout, why) of one `claude` call, with `host_env()`. A reason names the call's first
+    words and the failure's kind alone, never a path."""
+    said = " ".join(args[:3]) if args[0] != "-p" else "-p"
+    try:
+        out = subprocess.run(
+            [claude, *args], capture_output=True, encoding="utf-8", errors="replace", cwd=cwd,
+            env=sdlc.host_env(), timeout=timeout,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return None, f"claude {said} timed out after {timeout}s"
+    except OSError as e:
+        return None, f"claude {said} failed: {type(e).__name__}"
+    if out.returncode and args[0] != "-p":
+        return None, f"claude {said} exited {out.returncode}"
+    return out.stdout, ""
+
+
+def _user_names() -> set[str]:
+    """The user-level commands, skills and agents in the Claude config directory
+    (`CLAUDE_CONFIG_DIR`, else `~/.claude`), by file and folder name and frontmatter `name:`: a
+    probe drops each, so a snapshot names built-ins alone."""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    found: set[str] = set()
+    for pattern in ("commands/**/*.md", "agents/**/*.md", "skills/*/SKILL.md"):
+        for path in config.glob(pattern):
+            found.add(path.parent.name if path.name == "SKILL.md" else path.stem)
+            try:
+                head = path.read_text(encoding="utf-8", errors="replace")[:2000]
+            except OSError:
+                continue
+            m = re.search(r"^name:\s*['\"]?([^'\"\n]+?)['\"]?\s*$", head, re.M)
+            if m:
+                found.add(m.group(1))
+    return found
+
+
+def session_parts(event: dict, today: str, own: set[str]) -> tuple[dict, dict]:
+    """(`session`, why) from a session's init event: `tools`, `commands` (its `slash_commands`
+    and `skills` together, a leading `/` dropped) and `agents`, built-ins only: a name holding
+    `:` (a plugin's), starting `mcp__` (a connector's) or in `own` (the user's) is dropped. A key
+    the event lacks is None with its reason. No other key of the event is read."""
+
+    def builtins(names: list) -> list[str]:
+        kept = {str(n).lstrip("/") for n in names if isinstance(n, str)}
+        return sorted(n for n in kept if n and ":" not in n and not n.startswith("mcp__")
+                      and n not in own)  # fmt: skip
+
+    session: dict = {"probed": today}
+    why: dict[str, str] = {}
+    lists = {k: event.get(k) for k in ("tools", "slash_commands", "skills", "agents")}
+    lists = {k: v if isinstance(v, list) else None for k, v in lists.items()}
+    commands = [*(lists["slash_commands"] or []), *(lists["skills"] or [])]
+    for part, value, key in (
+        ("tools", lists["tools"], "tools"),
+        ("commands", None if lists["slash_commands"] is None and lists["skills"] is None
+         else commands, "slash_commands or skills"),
+        ("agents", lists["agents"], "agents"),
+    ):  # fmt: skip
+        session[part] = None if value is None else builtins(value)
+        if value is None:
+            why[part] = f"the init event has no {key}"
+    return session, why
+
+
+def _probe_session(claude: str, today: str) -> tuple[dict | None, dict]:
+    """(`session`, why) from the one paid call: `claude -p` with `HARNESS_PROBE_ARGS`, from a
+    fresh empty directory, read up to its first `system`/`init` event."""
+    with tempfile.TemporaryDirectory(prefix="sdlc-harness-") as scratch:
+        text, why = _claude_text(
+            claude, ["-p", HARNESS_PROMPT, *HARNESS_PROBE_ARGS], Path(scratch),
+            HARNESS_PROBE_TIMEOUT,
+        )  # fmt: skip
+    if text is None:
+        return None, {"session": why}
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and (event.get("type"), event.get("subtype")) == (
+            "system", "init",
+        ):  # fmt: skip
+            return session_parts(event, today, _user_names())
+    return None, {"session": "claude -p printed no init event"}
+
+
+def _plugin_parts(home: Path) -> tuple[list | None, str]:
+    """Each `claude plugin list --json` row as `name`, `marketplace`, `version` and `enabled`
+    alone, never its paths or scope; None with the reason's first words when it can't be read."""
+    rows, why = sdlc._plugin_rows(home)
+    if rows is None:
+        return None, str(why).split(":")[0]
+    out = []
+    for row in rows:
+        if isinstance(row, dict):
+            name, _, market = str(row.get("id", "")).partition("@")
+            out.append({"name": name, "marketplace": market or None,
+                        "version": row.get("version"), "enabled": row.get("enabled")})  # fmt: skip
+    return sorted(out, key=lambda r: (r["name"], r["marketplace"] or "")), ""
+
+
+def cmd_harness(root: Path, probe: bool = False) -> int:
+    """`sdlc.py harness` (431): what this Claude Code install offers, written to
+    `.sdlc/reports/harness-<date>.json` in the main checkout, which ignores itself: the version,
+    `--help`'s commands and flags, the plugin rows cut to four keys, and, with `probe` alone, the
+    built-ins one paid `claude -p` session gets. A part that can't be read is null, its reason
+    under `why`. One file a day: a rerun without `probe` keeps the day's `session`. Run by the
+    person alone, never by a skill, the retrospective or the gate."""
+    home = sdlc.main_root(root)
+    claude = sdlc.shutil.which("claude")
+    if not claude:
+        print("Not recorded: no claude on PATH.")
+        return 1
+    today = date.today().isoformat()
+    why: dict[str, str] = {}
+    version_text, said = _claude_text(claude, ["--version"], home, HARNESS_TIMEOUT)
+    version = next((t for t in (version_text or "").split() if sdlc.SEMVER_RE.match(t)), None)
+    if version is None:
+        why["claude"] = said or "claude --version printed no version"
+    help_text, said = _claude_text(claude, ["--help"], home, HARNESS_TIMEOUT)
+    if help_text is None:
+        cli, flags = None, None
+        why.update(cli=said, flags=said)
+    else:
+        cli, flags, read = help_parts(help_text)
+        why.update(read)
+    plugins, said = _plugin_parts(home)
+    if plugins is None:
+        why["plugins"] = said
+    session, probed = _probe_session(claude, today) if probe else (None, {})
+    why.update(probed)
+    path = sdlc._reports_dir(home) / f"harness-{today}.json"
+    if session is None and path.is_file():
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = None
+        if isinstance(old, dict) and isinstance(old.get("session"), dict):
+            session = old["session"]
+            old_why = old.get("why") if isinstance(old.get("why"), dict) else {}
+            why.update({k: v for k, v in old_why.items() if k in HARNESS_SESSION_KINDS})
+    record = {
+        "schema": HARNESS_SCHEMA, "taken": today, "claude": version, "cli": cli, "flags": flags,
+        "plugins": plugins, "session": session, "why": why,
+    }  # fmt: skip
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(f"Recorded {sdlc.REPORTS}/{path.name}: Claude Code {version or 'unknown'}.")
+    for part, reason in why.items():
+        print(f"{part}: {reason}")
+    if probe and "session" in probed:
+        return 1
+    return 0
+
+
+def _snapshots(home: Path) -> tuple[list[tuple[str, dict]], list[str]]:
+    """Every readable snapshot under `.sdlc/reports/`, oldest first by the date in its name, and a
+    problem for each that won't load or isn't `schema` 1. Reads files alone."""
+    reports = home / sdlc.REPORTS
+    found, problems = [], []
+    paths = sorted(reports.glob("harness-*.json")) if reports.is_dir() else []
+    for path in paths:
+        m = HARNESS_NAME_RE.match(path.name)
+        if not m:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            data = None
+        if not isinstance(data, dict) or data.get("schema") != HARNESS_SCHEMA:
+            problems.append(f"{sdlc.REPORTS}/{path.name}: not a readable harness snapshot, skipped")
+            continue
+        found.append((m.group(1), data))
+    return found, problems
+
+
+def _kind_names(snapshot: dict | None, kind: str) -> set[str] | None:
+    """A snapshot's names of one kind, None when it has none to give (null, or no session)."""
+    if snapshot is None:
+        return None
+    side = snapshot if kind in HARNESS_CLI_KINDS else snapshot.get("session")
+    value = side.get(kind) if isinstance(side, dict) else None
+    return {str(n) for n in value} if isinstance(value, list) else None
+
+
+def overlap_markers(text: str) -> tuple[list[tuple[str, str, str, str]], list[str]]:
+    """Each overlap marker in `docs/FEATURES.md`'s text as (feature, kind, name, state), and a
+    problem for each the grammar refuses: an entry's ``Overlaps: `<kind>:<name>` (<state>)``,
+    comma-separated, ending `.` right before `Specified:`, its kind one of `MARKER_KINDS` and its
+    state one of `MARKER_STATES`, no built-in twice on one entry. The one reader of it."""
+    rows: list[tuple[str, str, str, str]] = []
+    problems: list[str] = []
+    for line in text.splitlines():
+        entry = FEATURE_ENTRY_RE.match(line)
+        if not entry or "Overlaps:" not in entry.group(2):
+            continue
+        feature = entry.group(1)
+        clause = OVERLAPS_RE.search(entry.group(2))
+        if not clause:
+            problems.append(f"{feature}: its Overlaps: clause doesn't end right before Specified:")
+            continue
+        seen: set[tuple[str, str]] = set()
+        for part in clause.group(1).split(","):
+            m = MARKER_RE.match(part.strip())
+            if not m or m.group(3) not in MARKER_STATES:
+                problems.append(f"{feature}: {part.strip()!r} isn't `<kind>:<name>` (<state>)")
+                continue
+            if (m.group(1), m.group(2)) in seen:
+                problems.append(f"{feature}: {m.group(1)}:{m.group(2)} is named twice")
+                continue
+            seen.add((m.group(1), m.group(2)))
+            rows.append((feature, m.group(1), m.group(2), m.group(3)))
+    return rows, problems
+
+
+def _seeded(home: Path) -> set[str]:
+    """Every register entry's `Evaluates:` line, backticks stripped and spaces collapsed: a key
+    line, never a title."""
+    out = set()
+    for entry in sdlc.inbox_entries(home):
+        said = entry["fields"].get("Evaluates")
+        if said:
+            out.add(" ".join(said.replace("`", "").split()))
+    return out
+
+
+def _overlaps(home: Path, newest: dict, probed: dict | None) -> tuple[list, list, list[str]]:
+    """(overlaps, wraps, problems) in the plugin's own repo: each marker with its presence in the
+    newest snapshot that has its kind (`probed` for a session kind), an evaluate proposal for an
+    `unevaluated` one present and not already seeded, and each `wrap` with `elsewhere`
+    `unmeasured`: one install can't show every host's."""
+    try:
+        text = (home / "docs" / "FEATURES.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return [], [], ["docs/FEATURES.md couldn't be read for its overlap markers"]
+    markers, problems = overlap_markers(text)
+    seeded = _seeded(home)
+    overlaps, wraps = [], []
+    for feature, kind, name, state in markers:
+        part = MARKER_KINDS[kind]
+        names = _kind_names(newest if part in HARNESS_CLI_KINDS else probed, part)
+        present = None if names is None else name in names
+        built_in = f"{kind}:{name}"
+        row = {"feature": feature, "built_in": built_in, "state": state, "present": present}
+        if state == "unevaluated" and present and f"{built_in} against {feature}" not in seeded:
+            row["propose"] = f"Evaluate {built_in} against {feature}"
+        overlaps.append(row)
+        if state == "wrap":
+            wraps.append({"feature": feature, "built_in": built_in, "present": present,
+                          "elsewhere": "unmeasured"})  # fmt: skip
+    return overlaps, wraps, problems
+
+
+def harness_figures(home: Path) -> tuple[dict, list[str]]:
+    """(`retro()`'s `harness`, problems) (431): the newest snapshot against the one before it, the
+    names that appeared and disappeared per kind, the session kinds compared between the two
+    newest snapshots that have a `session`, a kind null on either side `unmeasured`; in the
+    plugin's own repo, the overlap markers and wraps. Reads files alone, never runs `claude`."""
+    snaps, problems = _snapshots(home)
+    if not snaps:
+        why = UNREADABLE_SNAPSHOTS_WHY if problems else NO_SNAPSHOT_WHY
+        return {"state": "unmeasured", "why": why}, problems
+    (newest_day, newest), before = snaps[-1], (snaps[-2] if len(snaps) > 1 else None)
+    with_session = [s for s in snaps if isinstance(s[1].get("session"), dict)]
+    probed = with_session[-1] if with_session else None
+    probed_before = with_session[-2] if len(with_session) > 1 else None
+    appeared: dict[str, list[str]] = {}
+    disappeared: dict[str, list[str]] = {}
+    unmeasured: list[str] = []
+    for kind in HARNESS_KINDS:
+        now_side, old_side = (
+            (newest, before[1] if before else None)
+            if kind in HARNESS_CLI_KINDS
+            else (probed[1] if probed else None, probed_before[1] if probed_before else None)
+        )
+        now = _kind_names(now_side, kind)
+        old = _kind_names(old_side, kind) if old_side is not None else now
+        if now is None or old is None:
+            unmeasured.append(kind)
+            continue
+        appeared[kind], disappeared[kind] = sorted(now - old), sorted(old - now)
+    figures = {
+        "state": "read",
+        "newest": newest_day,
+        "before": before[0] if before else None,
+        "probed": {"newest": probed[0] if probed else None,
+                   "before": probed_before[0] if probed_before else None},
+        "claude": {"from": before[1].get("claude") if before else None,
+                   "to": newest.get("claude")},
+        "appeared": appeared,
+        "disappeared": disappeared,
+        "unmeasured": unmeasured,
+    }  # fmt: skip
+    if sdlc._own_repo(home):
+        overlaps, wraps, bad = _overlaps(home, newest, probed[1] if probed else None)
+        figures.update(overlaps=overlaps, wraps=wraps)
+        problems += bad
+    else:
+        figures.update(overlaps={"state": "unmeasured", "why": OWN_ONLY_WHY},
+                       wraps={"state": "unmeasured", "why": OWN_ONLY_WHY})  # fmt: skip
+    return figures, problems
+
+
+def _harness_text(harness: dict | None) -> str:
+    """The *What Claude Code offers* line: the version move between the two newest snapshots, the
+    built-ins that appeared or disappeared by kind, and the kinds unmeasured. Never a plugin."""
+    if not harness:
+        return ""
+    if harness["state"] != "read":
+        return f"- What Claude Code offers: not measured ({harness['why']})."
+    c = harness["claude"]
+    if harness["before"] is None:
+        head = (f"- What Claude Code offers: one snapshot ({harness['newest']}), nothing to "
+                f"compare; Claude Code {c['to'] or 'unknown'}")  # fmt: skip
+    else:
+        moved = (
+            "unchanged"
+            if c["from"] == c["to"]
+            else f"{c['from'] or 'unknown'} to {c['to'] or 'unknown'}"
+        )
+        head = (f"- What Claude Code offers, {harness['newest']} against {harness['before']}: "
+                f"Claude Code {moved}")  # fmt: skip
+    said = []
+    for kind in HARNESS_KINDS:
+        if kind in harness["unmeasured"]:
+            continue
+        new, gone = harness["appeared"][kind], harness["disappeared"][kind]
+        if new or gone:
+            bits = ([f"appeared {', '.join(new)}"] if new else []) + (
+                [f"gone {', '.join(gone)}"] if gone else []
+            )
+            said.append(f"{kind}: {'; '.join(bits)}")
+    if harness["before"] is not None or said:
+        head += "; " + ("; ".join(said) if said else "no built-in appeared or went")
+    if harness["unmeasured"]:
+        head += f"; unmeasured: {', '.join(harness['unmeasured'])}"
+    return head + "."
 
 
 # ---------------------------------------------------------------- the insights (189)

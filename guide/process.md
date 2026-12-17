@@ -528,6 +528,20 @@ and `/sdlc:release` says so in its report. That is a nudge: the plugin never run
 on its own. A host that wants a schedule can run its own check, a scheduled agent reading
 `sdlc.py status` for instance.
 
+**What Claude Code adds.** Claude Code keeps adding built-ins that overlap what the plugin builds,
+and what an install offers varies by plan, policy, region and provider. `sdlc.py harness` records
+this install's (free; `--probe` adds one paid session's built-ins), and the retrospective lists
+what appeared or went between snapshots. An overlap is never swapped in: it is evaluated as an
+ordinary change that baselines both sides on the same inputs, for cost (tokens and dollars, from
+the figures already recorded), behaviour (whether the built-in fits what the plugin's agents and
+skills rely on: evidence, verdict and decision lines, worktrees) and availability. It ends one of
+three ways. **Adopt** when the built-in passes and is available wherever hosts run: ours is
+removed and the minimum Claude Code version pinned. **Wrap** when it passes but availability
+varies: the built-in where the install's snapshot shows it present, ours as the fallback, chosen
+by presence and never by guessing plan or region, both paths tested, and the feature's marker set
+to `wrap`. **Keep** when it doesn't earn the switch: the marker set to `keep`. The retrospective
+revisits each wrap, and it becomes an adopt once every host's snapshot shows the built-in.
+
 ## Confirm before write
 
 Every skill that writes something real drafts the exact content, shows it, asks a literal yes/no

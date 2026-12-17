@@ -200,10 +200,11 @@ OLD_HEADING_RE = re.compile(r"^##\s*\[\d{4}-\d{2}-\d{2}(?:-\d+)?\]\s*\[[^\]]+\]\
 # names the tracker issues it was filed from, `#12, #15`, the first the others' parent; `Theme:`
 # groups any entry with others and `Priority:` ranks an idea or a bug; the rest are a bug's or a
 # nit's own. `Origin: host` marks a seed or bug found using the plugin in another repo, which an
-# intent taking it proposes as its `origin:`.
+# intent taking it proposes as its `origin:`. `Evaluates: <kind>:<name> against <feature>` marks
+# the seed a retrospective filed to evaluate a Claude Code built-in against an sdlc feature (431).
 BODY_KEYS = (
     "After", "Severity", "Paths", "Introduced by", "Theme", "Cost", "Value", "Raised by", "Issue",
-    "Priority", "Origin",
+    "Priority", "Origin", "Evaluates",
 )  # fmt: skip
 BODY_RE = re.compile(rf"^({'|'.join(BODY_KEYS)}):\s*(.+)$")
 # A reference to an entry, on an `idea:`, `fixes:`, `After:` or `Groups:` line, is its id, written
@@ -5314,14 +5315,21 @@ def cli_cases(root: Path, home: Path, args) -> int:
     return cmd_cases(root, args.id)
 
 
-def _case_run_dir(home: Path) -> Path:
-    """A fresh `cases-<date>-<n>` under `.sdlc/reports/`, which ignores itself, as `factory.py`'s
-    `cmd_report_dir` makes its own (`test_the_report_folder_matches_the_factorys`)."""
+def _reports_dir(home: Path) -> Path:
+    """`.sdlc/reports/` in `home`, made when missing with its `*` `.gitignore`, so nothing written
+    under it is ever committed: a cases run's folder and `harness`'s snapshot (431)."""
     reports = home / REPORTS
     reports.mkdir(parents=True, exist_ok=True)
     ignore = reports / ".gitignore"
     if not ignore.is_file():
         ignore.write_text("*\n", encoding="utf-8", newline="\n")
+    return reports
+
+
+def _case_run_dir(home: Path) -> Path:
+    """A fresh `cases-<date>-<n>` under `.sdlc/reports/`, which ignores itself, as `factory.py`'s
+    `cmd_report_dir` makes its own (`test_the_report_folder_matches_the_factorys`)."""
+    reports = _reports_dir(home)
     stamp = f"{CASES_RUN}-{date.today().isoformat()}"
     n = 1 + sum(1 for p in reports.glob(f"{stamp}-*") if p.is_dir())
     run = reports / f"{stamp}-{n}"
@@ -8985,6 +8993,20 @@ def cli_hosts(root: Path, home: Path, args) -> int:
 
 
 @command(
+    "harness",
+    "record what this Claude Code install offers (its version, commands, flags and plugins) in "
+    ".sdlc/reports/harness-<date>.json, never committed",
+    arg(
+        "--probe",
+        action="store_true",
+        help="add the built-in tools, commands and agents a session gets: one paid claude -p call",
+    ),
+)
+def cli_harness(root: Path, home: Path, args) -> int:
+    return retro.cmd_harness(root, args.probe)
+
+
+@command(
     "retro-commit",
     "commit the direction doc, the inbox and the report as `Retrospective <date>`, the insights "
     "draft rendered into the report",
@@ -12260,11 +12282,20 @@ def parse_installs(rows, home: Path) -> list[dict]:
 
 def plugin_installs(home: Path) -> tuple[list[dict], str | None]:
     """(every sdlc and sdlc-factory install `claude plugin list` reports, why it couldn't read
-    them): the one reader of it. `claude` is found with `shutil.which`, so Windows finds
-    `claude.cmd`; any failure is `[]` and a reason, never a traceback."""
+    them), from `_plugin_rows()`; any failure is `[]` and a reason, never a traceback."""
+    rows, why = _plugin_rows(home)
+    if rows is None:
+        return [], why
+    return parse_installs(rows, home), None
+
+
+def _plugin_rows(home: Path) -> tuple[list | None, str | None]:
+    """(every row `claude plugin list --json` prints, why it couldn't read them): the one reader
+    of it, for `plugin_installs()` and `harness` (431). `claude` is found with `shutil.which`, so
+    Windows finds `claude.cmd`; any failure is None and a reason, never a traceback."""
     claude = shutil.which("claude")
     if not claude:
-        return [], "no claude on PATH"
+        return None, "no claude on PATH"
     try:
         out = subprocess.run(
             [claude, "plugin", "list", "--json"],
@@ -12275,16 +12306,16 @@ def plugin_installs(home: Path) -> tuple[list[dict], str | None]:
             timeout=UPDATE_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        return [], f"claude plugin list failed: {e}"
+        return None, f"claude plugin list failed: {e}"
     if out.returncode:
-        return [], f"claude plugin list exited {out.returncode}"
+        return None, f"claude plugin list exited {out.returncode}"
     try:
         rows = json.loads(out.stdout)
     except ValueError:
-        return [], "claude plugin list --json printed no JSON"
+        return None, "claude plugin list --json printed no JSON"
     if not isinstance(rows, list):
-        return [], "claude plugin list --json printed no list"
-    return parse_installs(rows, home), None
+        return None, "claude plugin list --json printed no list"
+    return rows, None
 
 
 def most_specific(installs: list[dict], plugin: str) -> dict | None:

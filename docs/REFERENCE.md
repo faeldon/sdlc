@@ -1977,6 +1977,40 @@ is `unmeasured`, `why` `no host list`. Its `versions.setup_recorded` counts the 
 version their `.sdlc/setup.json` last recorded, which is not the version a host runs (one reading
 the plugin in place runs the clone's), so no host is called behind on it.
 
+**What Claude Code offers: `sdlc.py harness`.** Run by you alone, never by a skill, the
+retrospective, the gate or CI, and in neither the read-only list nor the allow rules: it writes
+`.sdlc/reports/harness-<YYYY-MM-DD>.json` in the main checkout, under the folder's own `*`
+`.gitignore`, so a snapshot is never committed. It holds `schema` (1), `taken`, `claude` (the
+version `claude --version` prints), `cli` (the subcommands under `claude --help`'s `Commands:`),
+`flags` (the long flags under its `Options:`), `plugins` (each `claude plugin list --json` row as
+`name`, `marketplace`, `version` and `enabled` alone, never a path), `session` and `why`. A part
+it can't read is `null`, never `[]`, with its reason under `why`; with no `claude` on `PATH` it
+writes nothing and exits 1. A bare run reaches no model. `sdlc.py harness --probe` adds one paid
+`claude -p` (`--output-format stream-json --verbose --max-turns 1 --strict-mcp-config`, from an
+empty scratch directory, with a timeout) and fills `session` from its init event: `probed`,
+`tools`, `commands` (slash commands and skills together) and `agents`, built-ins alone: a name
+holding `:` (a plugin's), starting `mcp__` (a connector's), or one of your own commands, skills or
+agents in the Claude config directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`) is dropped. The
+event's session id, `cwd`, model, MCP servers and plugins are never read. One file a day: a rerun
+replaces it, and a bare rerun keeps the day's `session`, so a paid probe is never lost.
+
+`sdlc.py retro`'s `harness` reads those files alone and never runs `claude`. With none it is
+`{"state": "unmeasured", "why": "no snapshot: run sdlc.py harness"}`. Otherwise it gives `newest`
+and `before` (dates, `before` null with one snapshot), `probed` (the same for the snapshots with a
+`session`), `claude` (`from`, `to`), and `appeared` and `disappeared` per kind (`cli`, `flags`,
+`tools`, `commands`, `agents`): `cli` and `flags` compare the two newest snapshots, the session
+kinds the two newest with a `session`. A kind null on either side is under `unmeasured`, never all
+appeared or gone; a file that won't parse is skipped with a problem. The report's Trust band
+carries it as *What Claude Code offers*, right after *What changed underneath*, naming built-ins
+and never a plugin. In the plugin's own repo alone, `overlaps` lists each overlap marker in
+`docs/FEATURES.md`, an entry's ``Overlaps: `<kind>:<name>` (<state>)`` just before its
+`Specified:` (kind `cli`, `flag`, `tool`, `command` or `agent`; state `unevaluated`, `keep` or
+`wrap`), with its `feature`, `built_in`, `state` and `present` (null when the newest snapshot has
+no such kind), and `propose: "Evaluate <kind>:<name> against <feature>"` for each `unevaluated`
+one present that no register entry's `Evaluates: <kind>:<name> against <feature>` line already
+names; `wraps` lists each `wrap` with `present` here and `elsewhere: unmeasured`. In every other
+repo both are `unmeasured`.
+
 `sdlc.py retro`'s `scorecard` is that table: `rows`, each with its `pillar` (Speed, Quality,
 Autonomy, Cost, Simplicity), `role` (`headline` or `guardrail`), `figure`, `unit`, `value`, `n`,
 `last`, `trend` and `note`, and `since`. Each row's value is a figure another block already gives,
