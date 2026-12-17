@@ -70,7 +70,12 @@ ran, in either shell.
    `checks.md` section yourself**: an agent may have written it, and the landing runs it
    (`factory.py accept`) after a person has seen it. Then look for what doesn't announce itself: an error swallowed, an edge case the spec names and the
    code doesn't handle (empty input, a missing file, a second run), a test that can't fail,
-   behaviour changed where the diff doesn't say so.
+   behaviour changed where the diff doesn't say so. A change that adds or narrows a **reader of
+   agent-written text** (evidence, a decision's lines, a draft's split) needs tests built from
+   real replies, several shapes of each, copied from what agents wrote (a change folder's
+   `build/` and `reviews/`, in history), not only replies the builder invented; and every refusal
+   it adds says how to fix the reply in one mend. A reader tested on invented replies alone, or a
+   refusal that doesn't say how to fix the reply, is a finding.
 2. **Contract.** Every invariant in the policy doc the diff comes near.
 3. **Readability and architecture.** Names, control flow, existing patterns followed or a new one
    justified, module boundaries, abstraction at the level of its neighbours.

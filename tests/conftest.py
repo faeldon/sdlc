@@ -148,6 +148,15 @@ def no_machine_hold(monkeypatch) -> None:
     monkeypatch.delenv("SDLC_MACHINE_HELD", raising=False)
 
 
+@pytest.fixture
+def as_the_person(monkeypatch) -> None:
+    """A test that runs `tell` as the person, never an agent (426): a factory agent's session sets
+    `SDLC_FACTORY_AGENT_SESSION` (`AGENT_SESSION_ENV`), under which `tell` refuses, so a builder
+    running the suite would see the person's write refused. Named, never autouse: a test of that
+    refusal sets the variable itself and still sees it."""
+    monkeypatch.delenv("SDLC_FACTORY_AGENT_SESSION", raising=False)
+
+
 def _factory_scripts() -> list[ModuleType]:
     """Every copy of `factory.py` the test modules loaded by path: those with a
     `COMMAND_SLOTS_FROM`, found as `_scripts_that_read_memory()` finds them."""

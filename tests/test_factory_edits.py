@@ -216,6 +216,7 @@ def _tell(root: Path, capsys, words: str) -> None:
     assert code == 0, out
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_a_persons_write_row_vouches_no_record(tmp_path, capsys):
     """378 R2: `tell` appends a row with `from` and `sha256` for `decisions.md`, before its write;
@@ -234,6 +235,7 @@ def test_a_persons_write_row_vouches_no_record(tmp_path, capsys):
     assert factory.recorded_closes(folder) == []
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_a_direction_told_mid_session_is_no_agent_edit(tmp_path, capsys, monkeypatch):
     """378 R3: a builder session during which the person's direction is told (`tell`, run where
@@ -250,6 +252,7 @@ def test_a_direction_told_mid_session_is_no_agent_edit(tmp_path, capsys, monkeyp
     assert "R1 (person, direction): Keep the screen." in ledger
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_an_agent_edit_before_a_told_direction_still_stops(tmp_path, capsys):
     """378 R3: the agent ticks D1 itself, then the person's direction is told: the told row's
@@ -266,6 +269,7 @@ def test_an_agent_edit_before_a_told_direction_still_stops(tmp_path, capsys):
     assert "EDITED: decisions.md" in (folder / factory.EDITED).read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_an_agent_edit_after_a_told_direction_still_stops(tmp_path, capsys):
     """378 R3: the person's direction is told, then the agent edits the ledger: no row's `sha256`
@@ -282,6 +286,7 @@ def test_an_agent_edit_after_a_told_direction_still_stops(tmp_path, capsys):
     assert problem and "decisions.md" in problem, problem
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_two_told_lines_in_one_session_chain(tmp_path, capsys):
     """378 R3: two directions told in one session, from no ledger at all, chain from `missing`
@@ -302,6 +307,7 @@ def test_two_told_lines_in_one_session_chain(tmp_path, capsys):
 # ---------------------------------------------------------------- a direction removed (412)
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_a_builder_that_removes_a_direction_told_mid_session_stops(tmp_path, capsys, monkeypatch):
     """412: the person's direction is told while a builder session runs, and the builder puts
@@ -328,6 +334,7 @@ def test_a_builder_that_removes_a_direction_told_mid_session_stops(tmp_path, cap
     assert any("decisions.md" in p and "builder" in p for p in out["problems"]), out
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_a_direction_left_in_place_or_told_before_stops_nothing(tmp_path, capsys):
     """412: a direction told during the session and left in place, and one told before the

@@ -2461,6 +2461,7 @@ def _told(root: Path, capsys, words: str) -> None:
     assert code == 0, out
 
 
+@pytest.mark.usefixtures("as_the_person")
 def test_a_direction_told_during_a_review_reads_as_direct_not_stop(tmp_path, capsys, monkeypatch):
     """378 R5: a direction told while the builder's session runs, and another told while a round's
     reviews are in flight, each reach `directing` once the session ends; `next` is `direct`,

@@ -2107,6 +2107,7 @@ def _tell(root: Path, words: str) -> Path:
     return path
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_tell_appends_a_direction_and_removes_the_words_file(tmp_path, capsys) -> None:
     """378 R1: `tell --to direction` writes a `# Decisions` heading where there is no ledger, then
@@ -2138,6 +2139,7 @@ def test_tell_appends_a_direction_and_removes_the_words_file(tmp_path, capsys) -
     assert [d["id"] for d in factory.read_directions(folder)] == ["R1", "R5"]
 
 
+@pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
 def test_tell_refuses_outside_build(tmp_path, capsys) -> None:
     """378 R1: refused, writing nothing and keeping the words file, at any stage but `build`, with
@@ -2212,6 +2214,7 @@ def test_findings_are_filed_once_in_every_shape(tmp_path, capsys) -> None:
     assert (out["added"], out["reraised"]) == ([], []), out
 
 
+@pytest.mark.usefixtures("as_the_person")
 def test_tell_ticks_an_open_finding_and_refuses_any_other_line(tmp_path, capsys) -> None:
     """378 R10: `tell --to D<n>` ticks that open finding with the person's words, under a
     person's-write row; a default, a blocking line, a ticked finding or no line at all is refused,

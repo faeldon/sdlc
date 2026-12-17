@@ -4659,6 +4659,27 @@ def test_a_stop_offers_no_undo_that_would_drop_a_landed_commit(tmp_path, capsys)
     assert shown.startswith("stale's one\n"), "its work stays on its landing commit"
 
 
+@needs_uv
+def test_a_stop_straight_after_land_offers_no_undo(tmp_path, capsys) -> None:
+    """426 (nit 2026-12-17-19): the same moved change stopped straight after `land`, with no
+    train step between to record its `pre`, so only its landing commit (`_landing_commit()`)
+    tells `_train_stop()` it is committed: no undo is offered, and its work stays put."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 25, start=1)
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["brought_up"] == {tree.name: "fast-forwarded"}, out
+    code, out = _run(capsys, L.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    mine = factory.read_train(root)["changes"][tree.name]
+    assert not mine.get("pre") and mine["moved"].get("undo"), "only the landing commit says so"
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert "moved_undo" not in out["put_back"][0], out
+    assert _git(tree, "show", "HEAD:README.md").startswith("stale's one\n"), "its work stays"
+
+
 def test_the_behind_bound_is_the_base_branchs(tmp_path) -> None:
     """289 R2: `[land] behind` is read from the base branch alone, a whole number above 0,
     default 20; a change's own is never read, and a bad value warns and leaves the default."""

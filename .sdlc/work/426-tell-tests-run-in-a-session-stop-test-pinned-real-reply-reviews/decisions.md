@@ -1,0 +1,8 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Leave the `pre` half of `_train_stop()`'s `committed` unpinned? Going ahead with leaving it, and its removal is filed in `notes.md`. → settled by the approver: `plugins/factory/scripts/landing.py:3571-3578` sets `mine["pre"]` only to the head `_landing_commit()` returned, so whenever `pre` is set the landing-commit half of `committed` (line 3962) already holds, and a test of the `pre` half alone would need a state the code never writes. The code reviewer accepted this in round 1, and the removal is carried below.
+  - OPTION: leave it unpinned — no test built on a state the code never writes; the intent's "either half" goes unmet for a half that is dead code
+  - OPTION: pin it with a hand-written train state (`pre` set, tip not a landing commit) — meets the intent's wording; the test pins a state that can't happen
+  - WHY: the intent rules out production changes here, and a test of an impossible state proves nothing
+- [x] D2 (builder round 1, finding): The intent's premise that deleting either half of `committed` in `_train_stop()` can fail a test doesn't hold for the `pre` half. It is redundant: when `pre` is set, the put-back resets to it, and it is the landing commit. A later change could simply delete it. → decided: seen
+- [x] D3 (behaviour round 1, finding): The intent says the new reviewer clause is "pinned where the briefs' shared wording is pinned", but the builder pinned it only in `checks.md` and added nothing to the suite. After this landing, no suite test fails if the clause is dropped from either brief. The builder's report discloses this. → decided: seen
