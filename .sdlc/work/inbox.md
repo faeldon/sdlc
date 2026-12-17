@@ -235,20 +235,6 @@ See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
 Raised 2026-12-12.
 Theme: docs
 
-## [2026-12-13-11] [idea] Redact a host's [evidence] redact patterns in filed replies too
-
-Left undone by 354-evidence-redact-host-patterns, carried forward when it landed: A reply (`build/round-N.md`, a behaviour check) is filed through `_placeholders()` but not `[evidence] redact`, so a citation holding a host's pattern stays in the committed reply; it can be edited by hand, unlike the record. Redacting filed replies too (in `_defused()`'s path, with `forbidden_lines()` naming the host's matches before approve) would close it; see the build's `[default]` decision.
-See .sdlc/work/354-evidence-redact-host-patterns/notes.md in its commit.
-Raised 2026-12-13.
-Theme: evidence
-
-## [2026-12-13-16] [idea] A blank line keeps a call whole, so a command that ran reads as never run
-
-Left undone by 356-evidence-comment-ends-at-newline, carried forward when it landed: A blank line in a call (`cd wt\n\npython3 x`) still keeps the whole call as one part, so a citation of `python3 x` reads as never run. Agents often put a blank line between steps. A line holding only whitespace could add no part, as a comment-only line now does.
-See .sdlc/work/356-evidence-comment-ends-at-newline/notes.md in its commit.
-Raised 2026-12-13.
-Theme: evidence
-
 ## [2026-12-14-27] [idea] Catch Bash rule matcher drift when `claude` updates
 
 Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matcher drift on a later `claude`: since D1, `deny` and `ask` rules always fall back, so drift can no longer unbind one; a later release that matched the wrapper could still make a host's narrow `allow` rule stop matching under `auto`, sending a call to the classifier. A follow-up could rerun the capture's recipe as a person's step on each `claude` update. Not in this change's scope.
@@ -383,3 +369,15 @@ Paths: plugins/factory/scripts/factory.py
 Cost: S
 Value: low
 Raised by: 412-three-guards-the-factory-lacks
+
+## [2026-12-17-10] [idea] Redact autopilot's own replies and the seed path's spec draft with the host's evidence patterns
+
+Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forward when it landed: Autopilot's own replies (`waves/`, `intents/` under `.sdlc/reports/autopilot/`) and the seed path's spec draft are filed through `_placeholders()` alone, not `_host_redacted()`; they owe no evidence record, so 414 left them as they were.
+See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
+Raised 2026-12-17.
+
+## [2026-12-17-11] [idea] Show git's stderr when a test's `_git` helper fails
+
+Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forward when it landed: 414's gate went red twice on a scratch repo's `git add -A` exiting 128, each time in a different test unrelated to the change (`test_factory_seed.py`, then `test_retro.py`), and each passing alone. The tests' `_git` helpers raise `CalledProcessError` without git's stderr, so the gate's tail never says why; showing stderr on failure would let the next one be diagnosed.
+See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
+Raised 2026-12-17.
