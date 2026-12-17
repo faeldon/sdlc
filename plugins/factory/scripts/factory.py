@@ -10983,10 +10983,24 @@ def _base_setup(main: Path) -> str | None:
     return _base_command(main, base, "worktree_setup") if base else None
 
 
-def _seed_nits(main: Path) -> tuple[list[str], str | None]:
+def _nits_reader(main: Path):
+    """One reading of `sdlc.py nits`, taken at the first call and kept for every later one, so
+    two checks of one step share it (423)."""
+    kept: list = []
+
+    def read() -> tuple:
+        if not kept:
+            kept.append(_sdlc(["nits"], main))
+        return kept[0]
+
+    return read
+
+
+def _seed_nits(main: Path, read=None) -> tuple[list[str], str | None]:
     """The ids of the register's nits no open change claims (`sdlc.py nits`'s `building` and
-    `taken_by` both null), or why they can't be read."""
-    code, data, said = _sdlc(["nits"], main)
+    `taken_by` both null), or why they can't be read; from `read` (`_nits_reader()`) when
+    given."""
+    code, data, said = (read or _nits_reader(main))()
     if data is None:
         return [], f"sdlc.py nits couldn't be read: {said.strip()[-300:] or f'exit {code}'}"
     return [
@@ -11464,16 +11478,19 @@ def nits_beyond(folder: Path, tier: int) -> list[str]:
     return [i for i in dict.fromkeys(found) if i not in group]
 
 
-def beyond_refusals(main: Path, folder: Path, tier: int, seed: str) -> tuple[list[str], list[str]]:
+def beyond_refusals(
+    main: Path, folder: Path, tier: int, seed: str, read=None
+) -> tuple[list[str], list[str]]:
     """The nits the seed's drafts take in beyond the group (`nits_beyond()`), and why each can't
     be taken now (371 R14): one no longer an open nit, or one an open change claims, named with
     the change (`sdlc.py nits`'s `building`, else `taken_by`). `start` asks it before the
     question, and `open-seed` again at the yes, since a change opened between the two can claim
-    the same nit (412). `sdlc.py nits` is read only when the drafts take one in."""
+    the same nit (412). `sdlc.py nits` is read only when the drafts take one in, from `read`
+    (`_nits_reader()`) when given."""
     beyond = nits_beyond(folder, tier)
     if not beyond:
         return [], []
-    code, data, said = _sdlc(["nits"], main)
+    code, data, said = (read or _nits_reader(main))()
     if data is None:
         return beyond, [f"sdlc.py nits couldn't be read: {said.strip()[-300:] or f'exit {code}'}"]
     held = {n.get("id"): n.get("building") or n.get("taken_by") for n in data.get("nits") or []}
@@ -11717,10 +11734,10 @@ def _group_of(folder: Path) -> list[dict]:
     return [{"id": i, **entry_fields(e)} for i, e in seed_entries(text)]
 
 
-def _group_closed(main: Path, group: list[dict]) -> list[str]:
+def _group_closed(main: Path, group: list[dict], read=None) -> list[str]:
     """Why the group can't open now: an idea or bug no longer among `status`'s open seeds, said
     as `seed` says it (`not_open()`), or a nit an open change took (`_seed_nits()`, read only
-    when the group holds a nit)."""
+    when the group holds a nit, from `read` when given)."""
     items, _, why, seeds = _seed_items(main)
     if why:
         return [why]
@@ -11730,7 +11747,7 @@ def _group_closed(main: Path, group: list[dict]) -> list[str]:
     ]  # fmt: skip
     nits = [e["id"] for e in group if e["kind"] == "nit"]
     if nits:
-        free, why = _seed_nits(main)
+        free, why = _seed_nits(main, read)
         found += [why] if why else [
             f"{i} is no longer an open nit: another change took it, or it left the register"
             for i in nits if i not in free
@@ -11759,7 +11776,8 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     running no `new`, while a draft, the group or the base branch's `commands.worktree_setup`
     differs from what `start` showed (`shown`), one of the group is no longer open
     (`_group_closed()`), or a nit its drafts take in beyond the group is no longer free
-    (`beyond_refusals()`, 412). Then `sdlc.py new` makes the change (its worktree, branch and,
+    (`beyond_refusals()`, 412), the two reading `sdlc.py nits` once between them (423). Then
+    `sdlc.py new` makes the change (its worktree, branch and,
     with GitHub numbering, its issue), `opened` records its name in the seed folder at once, so a
     rerun after a stop never runs `new` twice, and the rest follows, each step safe to repeat: the
     setup
@@ -11786,11 +11804,12 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         issue = rest[0] if rest else None
     else:
         out["refusals"] = _shown_refusals(main, folder, seed, meta.get("tier"))
+        nits = _nits_reader(main)
         if not out["refusals"]:
-            out["refusals"] += _group_closed(main, _group_of(folder))
+            out["refusals"] += _group_closed(main, _group_of(folder), nits)
         if not out["refusals"] and meta.get("tier") in ("1", "2"):
             # A nit beyond the group claimed between `start`'s question and the yes (412).
-            out["refusals"] += beyond_refusals(main, folder, int(meta["tier"]), seed)[1]
+            out["refusals"] += beyond_refusals(main, folder, int(meta["tier"]), seed, nits)[1]
         if out["refusals"]:
             return emit(out, 1)
         argv = ["new", meta.get("slug") or "", "--tier", meta.get("tier") or "", "--title"]

@@ -2106,6 +2106,22 @@ def test_no_doc_says_any_default_escalates() -> None:
     assert "a READY decision that leaves an open default it may not carry to the landing" in agents
 
 
+STOP_NIT = (
+    "A nit that says a later run would stop on it (a reply a mend can't fix, or a refusal a later "
+    "step would hit) is never minor: it is carried to `notes.md`, at least as a seed."
+)
+
+
+def test_a_nit_that_predicts_a_stop_is_never_minor() -> None:
+    """423: the approver and the arbiter say, in the same words, that a nit predicting a stopped
+    run is carried to `notes.md`; the approver never files it as a nit or drops it."""
+    for name in ("approver", "arbiter"):
+        flat = " ".join((FACTORY / "agents" / f"{name}.md").read_text(encoding="utf-8").split())
+        assert STOP_NIT in flat, name
+    flat = " ".join((FACTORY / "agents" / "approver.md").read_text(encoding="utf-8").split())
+    assert "never `→ nit:` or `→ dropped:`" in flat
+
+
 def test_the_approver_gives_every_reason_a_line_with_its_kind() -> None:
     """145 R1: every reason the approver escalates for is a line of its own with a kind: an open
     ledger line by its id or its `- ESCALATED: D<n>:` line, else `gate:` or `look:`."""

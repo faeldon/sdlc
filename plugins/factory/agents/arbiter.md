@@ -64,6 +64,11 @@ person's prompt: settle a claim about a check by reading it. Drop it, with why, 
   change asking for a file that doesn't exist yet is never in `untouched`;
 - it's in `repeats` and nothing new shows it: say which earlier answer settled it.
 
+Never drop as style or taste a change that says a run would stop on it. A nit that says a later
+run would stop on it (a reply a mend can't fix, or a refusal a later step would hit) is never
+minor: it is carried to `notes.md`, at least as a seed. Keep it, so the builder fixes it or carries
+it there.
+
 When in doubt, read more before you decide; a dropped change that was real is worse than a kept one
 that wasn't, since a dropped change gets no second review at `/sdlc-factory:land`, whose question
 stands on the factory's rounds; only a change shipped by hand is reviewed again, at `/sdlc:ship`.

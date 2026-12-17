@@ -1620,11 +1620,43 @@ def test_sdlcs_reasons_and_newest_round_are_the_factorys(tmp_path: Path) -> None
         ("sed -n '1,5p' lib.py", False),
         ("python3 -c \"print(open('lib.py').read())\"", False),
         ("cat <<'EOF'\nx > y\nEOF", False),
+        # 423: PowerShell's own cmdlets that write a file, and their unambiguous aliases.
+        ("Set-Content -Path lib.py -Value 'x = 1'", True),
+        ("set-content lib.py 'x = 1'", True),
+        ("'x' | Out-File -FilePath notes.txt -Encoding utf8", True),
+        ("Add-Content notes.txt 'more'", True),
+        ("New-Item -ItemType File -Path notes.txt", True),
+        ("New-Item notes.txt -Value 'x'", True),
+        # A `Bash` call's `ac` is the accounting command, its `ni` @antfu/ni's: neither writes.
+        ("ac -p", False),
+        ("ac -d", False),
+        ("ni --version", False),
+        ("New-Item -ItemType Directory -Path build", False),
+        ("New-Item -ItemType:Directory build", False),
+        ("Get-Content lib.py | Select-String 'x'", False),
+        ("Test-Path out.log", False),
     ],
 )
 def test_a_shell_edit_is_known_by_its_command(command: str, writes: bool) -> None:
-    """R3: a `Bash` command writes a file by the named shapes alone."""
+    """R3: a `Bash` command writes a file by the named shapes alone; 423: a `PowerShell` one by
+    its cmdlets too."""
     assert metrics._shell(command, None)[0] is writes
+
+
+@pytest.mark.parametrize(
+    "command, writes",
+    [
+        ("ac notes.txt 'more'", True),
+        ("ni notes.txt", True),
+        ("NI notes.txt", True),
+        ("ni -ItemType Directory build", False),
+        ("Get-Content lib.py", False),
+    ],
+)
+def test_a_powershell_alias_writes_only_in_powershell(command: str, writes: bool) -> None:
+    """423: `ac` and `ni` are `Add-Content` and `New-Item` only in a `PowerShell` call."""
+    assert metrics._shell(command, None, "PowerShell")[0] is writes
+    assert metrics._shell(command, None, "Bash")[0] is False
 
 
 @pytest.mark.parametrize(
@@ -1840,6 +1872,21 @@ def test_a_powershell_call_is_counted_as_a_bash_one(tmp_path: Path) -> None:
     ], check="./check.sh")  # fmt: skip
     ship = _summary(events)["stages"]["ship"]
     assert (ship["checks"], ship["checks_failed"]) == (2, 1)
+
+
+def test_an_alias_counts_as_a_write_only_from_the_powershell_tool(tmp_path: Path) -> None:
+    """423: a session's `PowerShell` call `ni a.py` is a shell edit; its `Bash` calls `ac -p`
+    and `ni --version` are none."""
+    builder = [
+        user(0, "Build it."),
+        asst(1, "m1", [tool("PowerShell", "p1", command="ni a.py")]),
+        result(2, "p1"),
+        asst(3, "m2", [tool("Bash", "b1", command="ac -p"),
+                       tool("Bash", "b2", command="ni --version")]),
+        result(4, "b1"), result(4, "b2"),
+    ]  # fmt: skip
+    events = _role_events(tmp_path, {"sess-b": builder}, {"sess-b": "builder"})
+    assert _role_line(events)["shell_edits"] == 1
 
 
 @pytest.mark.parametrize(

@@ -2181,7 +2181,9 @@ Each agent role's `Sdlc-Role` line also says how that role worked, counted in th
 transcripts: `model=`, the model `runs/costs.jsonl` records for a factory agent's sessions (several
 joined with `,`, left off when none is recorded), then `edits=` (Edit and Write tool calls),
 `shell_edits=` (shell commands that write a file: a redirect outside `/dev/` or a temp dir, `tee`,
-`sed -i`, `perl -i`, `patch`, `git apply`, or an inline Python script that writes), `bg=` (commands
+`sed -i`, `perl -i`, `patch`, `git apply`, an inline Python script that writes, or PowerShell's
+`Set-Content`, `Out-File`, `Add-Content` (or `ac`, in a PowerShell call) and `New-Item` (or `ni`,
+in a PowerShell call) but of a directory), `bg=` (commands
 that went to the background), `tool_errors=`, `test_runs=` (runs of `[commands] check`, `sdlc.py
 gate`, or a common test runner) and `broke=` (a test run that couldn't parse or import the code,
 right after an edit). Each is a lower bound: a shape not named isn't counted. One `Sdlc-Calls:

@@ -36,7 +36,10 @@ round.
 
 **READY** when every requirement is built and tested by the reviewers' account, the last round is
 all `VERDICT: PASS` or what is left is minor and written down in `notes.md`, and nothing in the
-reviews suggests the spec itself was wrong.
+reviews suggests the spec itself was wrong. A nit that says a later run would stop on it (a reply
+a mend can't fix, or a refusal a later step would hit) is never minor: it is carried to
+`notes.md`, at least as a seed. Its `- UNDONE:` line is `→ seed:` (or `→ bug:`, as below), never
+`→ nit:` or `→ dropped:`, and one missing from `notes.md` is a look (below) naming the nit.
 
 **ESCALATE** when a person needs to look before anything else happens: a Critical or High finding
 still open; a reviewer and the builder disagreeing over a round without resolution; the build

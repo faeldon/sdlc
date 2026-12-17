@@ -1821,6 +1821,8 @@ def test_open_seed_refuses_a_nit_beyond_the_group_claimed_since_start(
     [why] = [r for r in out["refusals"] if N_TAKEN in r]
     assert "009-keep-drafts" in why and f"start {O_IDEA}" in why, why
     assert "new" not in ran, ran
+    # 423: the group's nit and the one beyond it are checked against one reading of `nits`.
+    assert ran.count("nits") == 1, ran
     assert _git_state(root) == git and _tree(root) == files
     assert not (folder / "opened").exists()
 

@@ -643,7 +643,7 @@ def _behaviour(state: dict, entry: dict, msg: dict, check: str | None) -> None:
                 state["dirty"] = True
             if name not in SHELL_TOOLS:
                 continue
-            writes, bg, test = _shell(str(inp.get("command") or ""), check)
+            writes, bg, test = _shell(str(inp.get("command") or ""), check, name)
             if writes:
                 count["shell_edits"] += 1
                 state["dirty"] = True
@@ -828,6 +828,12 @@ SCRIPT_WRITES = re.compile(
 HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)", re.S)
 QUOTED_RE = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 REDIRECT_RE = re.compile(r"(?<![\w<>&-])1?>{1,2}(?![>&])\s*([^\s;|&<>()]*)")
+# PowerShell's own cmdlets that write a file, matched case-insensitively in any shell call, since
+# no other program has their names; and their aliases, read only in a `PowerShell` call, since a
+# `Bash` call's `ac` is the accounting command and its `ni` @antfu/ni's. `sc` is never one:
+# PowerShell 7 runs `sc.exe` for it.
+PS_WRITES = ("set-content", "out-file", "add-content", "new-item")
+PS_WRITE_ALIASES = ("ac", "ni")
 # `uv run`'s options that take a value, so the value isn't the program.
 UV_VALUED = (
     "--group", "--only-group", "--with", "--with-requirements", "--python", "-p", "--project",
@@ -855,13 +861,13 @@ def _program(words: list[str]) -> list[str]:
     return [Path(words[0]).name, *words[1:]] if words else []
 
 
-def _shell(command: str, check: str | None) -> tuple[bool, bool, bool]:
+def _shell(command: str, check: str | None, tool: str = "Bash") -> tuple[bool, bool, bool]:
     """What a shell command did (`Bash` or `PowerShell`), by its shape alone: whether it wrote a
-    file (a redirect outside `SCRATCH`, `tee`, `sed -i`, `perl -i`, `patch`, `git apply`, or an
-    inline interpreter script that writes), whether it went to the background (a lone `&`), and
-    whether it ran tests (the host's check, the hand gate, the factory's `check`, or
-    `TEST_RUNNERS`). Each is a lower bound: a shape not named is missed, PowerShell's own cmdlets
-    that write (`Set-Content`, `Out-File`) among them."""
+    file (a redirect outside `SCRATCH`, `tee`, `sed -i`, `perl -i`, `patch`, `git apply`, an
+    inline interpreter script that writes, a PowerShell cmdlet in `PS_WRITES`, or, when `tool` is
+    `PowerShell`, one of `PS_WRITE_ALIASES`; `New-Item` but of a directory), whether it went to
+    the background (a lone `&`), and whether it ran tests (the host's check, the hand gate, the
+    factory's `check`, or `TEST_RUNNERS`). Each is a lower bound: a shape not named is missed."""
     line = command.strip()
     test = bool(check and line.startswith(check)) or bool(HAND_GATE_RE.search(line))
     test = test or bool(FACTORY_CHECK_RE.search(line))
@@ -890,6 +896,13 @@ def _shell(command: str, check: str | None) -> tuple[bool, bool, bool]:
                 ))
             ):  # fmt: skip
                 writes = True
+            elif program.lower() in PS_WRITES or (
+                tool == "PowerShell" and program.lower() in PS_WRITE_ALIASES
+            ):
+                # `-ItemType Directory` (or `-ItemType:Directory`) makes no file.
+                writes = writes or not any(
+                    w.lower().rsplit(":", 1)[-1] == "directory" for w in rest
+                )
             two = f"{program} {rest[0]}" if rest else program
             test = test or program in TEST_RUNNERS or two in TEST_RUNNERS
     # Quoted text is never a redirect: its shell characters are neutralised, its quotes dropped.
