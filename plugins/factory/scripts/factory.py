@@ -4512,13 +4512,24 @@ def write_findings(folder: Path, rounds: list[dict]) -> int:
 
 
 def _tree_hashes(root: Path, base: str) -> dict[str, str]:
-    """Every path the change touches, as path → its content's sha256, or `deleted`: what a
-    snapshot records, and what the gate compares before and after it runs."""
+    """Every path the change touches, as path → its content's sha256, or `deleted`. A snapshot,
+    the gate's compare and the acceptance digest read it less what can never land
+    (`_landing_hashes()`, 422)."""
     found = {}
     for p in _changed_paths(root, base):
         file = root / p
         found[p] = hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else "deleted"
     return found
+
+
+def _landing_hashes(root: Path, base: str) -> dict[str, str]:
+    """`_tree_hashes()` less every path that can never land (`landing._unlanded()`, 415), a
+    gate's output the base ignores: the one rule a round's snapshot, the gate's before/after
+    compare and `accept_build()`'s digest share, so ignored output never moves any of them (422).
+    Nothing is deleted: such a path is only not counted."""
+    hashes = _tree_hashes(root, base)
+    never = landing._unlanded(root, base, list(hashes))
+    return {p: digest for p, digest in hashes.items() if p not in never}
 
 
 @memo_call
@@ -4535,9 +4546,7 @@ def cmd_snapshot(root: Path, ident: str, n: int) -> int:
     base = _base(root)
     if base is None:
         return emit({"refusals": ["no base branch: set [git] base in .sdlc/config.toml"]}, 1)
-    hashes = _tree_hashes(root, base)
-    never = landing._unlanded(root, base, list(hashes))
-    lines = [f"{digest}  {p}\n" for p, digest in hashes.items() if p not in never]
+    lines = [f"{digest}  {p}\n" for p, digest in _landing_hashes(root, base).items()]
     path = snapshot_path(folder, n)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
@@ -6826,7 +6835,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
         ) as (slot, waited):
             # Another worktree's close may have moved the base while this gate waited (326).
             _git_forget()
-            before = _tree_hashes(root, base)
+            before = _landing_hashes(root, base)
             start = time.monotonic()
             try:
                 done = _run_check(root, command, True, cpus, extra)
@@ -6841,7 +6850,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
             except OSError as e:
                 code, output, exit_text = None, f"didn't run: {e}", "didn't run"
             seconds = round(time.monotonic() - start, 1)
-            after = _tree_hashes(root, base)
+            after = _landing_hashes(root, base)
     except SlotWaitExpired as e:
         # The check never ran, so it changed nothing.
         before = after = {}
@@ -10280,10 +10289,11 @@ def _commit_failed(root: Path, folder: Path) -> bool:
 def accept_build(root: Path, folder: Path) -> str:
     """The build an accept attempt ran on: before the landing commits the change (`stage: build`,
     where `precheck` runs, and `stage: test`, the same digest at both, 308 R6), a digest of every
-    path it touches outside its folder and of its `checks.md`, so the record, in the folder, never
-    changes the identity it records; after, its commit (`landed_build()`). A change ship stamped
-    whose commit failed (`_commit_failed()`) keeps the digest: ship writes only in its
-    folder, so a rerun matches the `PASS` it shipped on, and an edit since doesn't (308 R12)."""
+    path it touches outside its folder but what can never land (`_landing_hashes()`, 422) and of
+    its `checks.md`, so the record, in the folder, never changes the identity it records; after,
+    its commit (`landed_build()`). A change ship stamped whose commit failed (`_commit_failed()`)
+    keeps the digest: ship writes only in its folder, so a rerun matches the `PASS` it shipped
+    on, and an edit since doesn't (308 R12)."""
     meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     stage = meta.get("stage")
     uncommitted = stage == "shipped" and _commit_failed(root, folder)
@@ -10291,7 +10301,7 @@ def accept_build(root: Path, folder: Path) -> str:
         return landed_build(root)
     base = _base(root)
     digest = hashlib.sha256()
-    for p, h in sorted((_tree_hashes(root, base) if base else {}).items()):
+    for p, h in sorted((_landing_hashes(root, base) if base else {}).items()):
         digest.update(f"{h}  {p}\n".encode())
     checks = folder / "checks.md"
     digest.update(checks.read_bytes() if checks.is_file() else b"")

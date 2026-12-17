@@ -2150,6 +2150,16 @@ def test_the_approver_raises_a_look_only_for_what_no_one_approved() -> None:
     assert "`- ESCALATED: look: <what to look at> — <why>`" in flat
 
 
+def test_the_arbiter_counts_a_checks_md_proof() -> None:
+    """422: a requirement only a revert could fail, proved by a `checks.md` check, is not "no
+    test" to the arbiter either: its brief carries the clause in the code reviewer's and the
+    approver's words."""
+    clause = "nor a `checks.md` check that proves it (only a revert could fail it)"
+    for agent in ("reviewer-code", "approver", "arbiter"):
+        flat = " ".join((FACTORY / "agents" / f"{agent}.md").read_text("utf-8").split())
+        assert clause in flat, agent
+
+
 def test_decide_names_what_a_look_asks_to_see() -> None:
     """182: decide's look question names the look's target and says what each answer records."""
     flat = " ".join((FACTORY / "skills" / "decide" / "SKILL.md").read_text("utf-8").split())

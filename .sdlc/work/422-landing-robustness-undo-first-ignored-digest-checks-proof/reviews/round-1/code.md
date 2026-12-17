@@ -1,0 +1,12 @@
+VERDICT: CHANGES
+
+- CHANGE: [correctness] plugins/factory/scripts/landing.py:3960: `--stop` prints `moved_undo` (`git -C <tree> reset --keep <pre-move commit>`) for any moved change that wasn't relanded, including one that `land` has committed during the train. In the usual path (move with work uncommitted, commit, stack, red gate or `--stop`), the put-back leaves the branch at the landing commit, which is the only commit holding the work. The stop then offers as its undo a reset to a commit from before that work existed, and running it takes the landing commit and its files off the branch and out of the tree. That is the loss D1 says to avoid. Offer `moved_undo` only while the change still has no landing commit (`not mine.get("pre") and _landing_commit(tree, name) is None`); otherwise give no reset command, or say that the work is now in `<head>` and only the base under it moved. Add a test that begins on a far-behind change, lands it to `committed`, stops, and asserts no `moved_undo` is offered. `test_a_begin_killed_after_a_move_leaves_its_undo` covers only the uncommitted case.
+
+## Notes
+
+- NIT: plugins/factory/scripts/landing.py:3351: the provisional state is readable while `--begin` is still moving branches, so a plain `train` reading from another session can return `commit` or `stack` for a change mid-move. Marking the state `beginning` until line 3363 and refusing to read it as a live train while begin runs would close that window {robustness S low}
+- NIT: plugins/factory/scripts/landing.py:3403: a refused move is recorded as `state: refused`, but the change is marked `ejected` only after every move. A begin killed between the two resumes with the refused change live in the train {robustness S low}
+
+**Done well:** `_landing_hashes()` puts the snapshot, the gate's compare and the acceptance digest on one rule instead of three filters. Both ignore-rule tests also assert the negative case, that an unignored file still counts. `pre` keeps its existing meaning, with the put-back target split out into `_back_to()`.
+
+**What I ran:** I read the diff, the surrounding train code, `fresh_branch()`, `_unlanded()` and the round 1 gate record (PASS on `./check.sh`, tree unchanged). I tried to run the five new tests by name twice, and both attempts exited 75 (machine slots short), so I didn't run them myself. The finding above comes from reading `_train_stop`, `_back_to` and `_bring_up_behind` and doesn't depend on those runs.

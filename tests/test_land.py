@@ -2233,6 +2233,26 @@ def test_an_auto_landing_never_closes_over_a_resolution_no_review_passed(tmp_pat
 
 
 @needs_uv
+def test_the_accept_digest_leaves_out_what_the_base_ignores(tmp_path) -> None:
+    """422: a file the base branch's committed rules ignore, written after the build (a gate's
+    output), leaves the build's acceptance digest as it was, by `_unlanded()`'s rule; a file the
+    base doesn't ignore moves it, as before."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "digest", "digest's one")
+    folder = _folder(tree)
+    (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+    build = factory.accept_build(tree, folder)
+    (tree / "out").mkdir()
+    (tree / "out" / "gate.log").write_text("passed\n", encoding="utf-8")
+    assert "out/" in _git(tree, "status", "--porcelain"), "untracked in the change's own rules"
+    assert factory.accept_build(tree, folder) == build, "ignored gate output never counts"
+    (tree / "other.txt").write_text("by hand\n", encoding="utf-8")
+    assert factory.accept_build(tree, folder) != build, "an unignored file still counts"
+
+
+@needs_uv
 def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
     """103 R4: `factory.py accept` runs `sdlc.py accept` and records its verdict on the build as it
     stands, in the gate file's shape; the record never changes the build it records."""
@@ -4556,6 +4576,87 @@ def test_a_far_behind_change_git_cant_bring_up_is_left_out_as_it_was(tmp_path, c
     assert (out["next"], out["change"]) == ("commit", late.name), out
     assert [(e["change"], e["cause"]) for e in out["ejected"]] == [(stale.name, "refusal")], out
     assert "conflicts with main in README.md" in out["ejected"][0]["reason"], out
+
+
+@needs_uv
+def test_a_begin_killed_after_a_move_leaves_its_undo(tmp_path, capsys, monkeypatch) -> None:
+    """422: `train --begin` records a far-behind change's pre-move commit and its undo in the
+    train state before it moves the branch, so a begin killed between the move and the state
+    write leaves the record; its undo restores the original commit, work carried; and `--stop`,
+    which can't put back a change with no landing commit before its move, names that undo."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 25, start=1)  # main touches nothing the work does, so `reset --keep` can
+    head = _git(tree, "rev-parse", "HEAD")
+    moving = factory.fresh_branch
+
+    def killed(*args, **kwargs):
+        moving(*args, **kwargs)
+        raise KeyboardInterrupt("killed after the move")
+
+    monkeypatch.setattr(factory, "fresh_branch", killed)
+    with pytest.raises(KeyboardInterrupt):
+        L.cmd_train(root, begin=["001"], by="person")
+    capsys.readouterr()
+    assert _git(tree, "rev-parse", "HEAD") == _git(root, "rev-parse", "main"), "it moved"
+    moved = factory.read_train(root)["changes"][tree.name]["moved"]
+    assert moved["from"] == head, moved
+    assert moved["undo"] == f"git -C {tree} reset --keep {head}", moved
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["put_back"][0]["moved_undo"] == moved["undo"], out
+    _git(tree, "reset", "--keep", head)
+    assert _git(tree, "rev-parse", "HEAD") == head, "the undo restores the original commit"
+    assert (tree / "README.md").read_text(encoding="utf-8").startswith("stale's one\n")
+
+
+@needs_uv
+def test_a_put_back_returns_a_moved_change_to_before_its_move(tmp_path, capsys) -> None:
+    """422: a change an earlier train put back at its landing commit, far behind by the next
+    train, is moved by that train's begin, and its stop puts it back at the commit it had before
+    the move, not the moved one."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _train(root, capsys, [tree], by="person")
+    code, out = _run(capsys, L.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    landed = _git(tree, "rev-parse", "HEAD")
+    assert _git(tree, "status", "--porcelain") == "", "put back clean"
+    _behind_by(root, 25)
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["brought_up"] == {tree.name: "rebased"}, out
+    mine = factory.read_train(root)["changes"][tree.name]
+    assert mine["relanded"] is True and mine["moved"]["from"] == landed, mine
+    assert _git(tree, "rev-parse", "HEAD") != landed, "moved onto main"
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert _git(tree, "rev-parse", "HEAD") == landed, "back where it was before the move"
+    assert "moved_undo" not in out["put_back"][0], "the move is undone: no undo to offer"
+
+
+@needs_uv
+def test_a_stop_offers_no_undo_that_would_drop_a_landed_commit(tmp_path, capsys) -> None:
+    """422: a far-behind change moved with its work uncommitted, then committed by `land`, is
+    put back at that landing commit, the only commit holding its work; `--stop` offers no reset
+    to the commit before the move, which would take the work off the branch."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 25, start=1)
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["brought_up"] == {tree.name: "fast-forwarded"}, out
+    code, out = _run(capsys, L.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    code, out = _run(capsys, L.cmd_train, root)
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert "moved_undo" not in out["put_back"][0], out
+    assert L._landing_commit(tree, tree.name) is not None, "still its landing commit"
+    shown = _git(tree, "show", "HEAD:README.md")
+    assert shown.startswith("stale's one\n"), "its work stays on its landing commit"
 
 
 def test_the_behind_bound_is_the_base_branchs(tmp_path) -> None:

@@ -3172,28 +3172,30 @@ def _landing_commit(tree: Path, name: str) -> str | None:
 
 
 def _put_back(tree: Path, folder: Path, mine: dict) -> tuple[str | None, str | None]:
-    """A change's branch back at its pre-train commit, `git reset --keep`, its records from the
+    """A change's branch back at its pre-train commit (`_back_to()`: before `train --begin` moved
+    it, 422), `git reset --keep`, its records from the
     train's attempt (the gate files, its landing round, its steps) checked out into its folder
     for the caller to record over and amend in: the undo, and why it couldn't. Its own documents
-    (`FIX_DOCS`) go back to the pre-train commit's, or away where it has none, so a landing fix's
+    (`FIX_DOCS`) go back to that commit's, or away where it has none, so a landing fix's
     edit to them goes with the fix's code (400 R1): between the two commits nothing else writes
     them."""
     if factory._rebasing(tree):
         factory._git(tree, "rebase", "--abort")
     head = factory._git(tree, "rev-parse", "HEAD") or ""
-    if not mine.get("pre") or head == mine["pre"]:
+    back = _back_to(mine)
+    if not back or head == back:
         return None, None
     _amend_record(tree, folder)  # dirty records into the stacked commit, so the reset is clean
     kept = factory._git(tree, "rev-parse", "HEAD") or head
-    done = _git_run(tree, ["reset", "-q", "--keep", mine["pre"]])
+    done = _git_run(tree, ["reset", "-q", "--keep", back])
     if done.returncode:
-        return None, f"git reset --keep {mine['pre'][:12]} refused: {done.stderr.strip()[-300:]}"
+        return None, f"git reset --keep {back[:12]} refused: {done.stderr.strip()[-300:]}"
     rel = folder.relative_to(tree).as_posix()
     factory._git(tree, "checkout", "-q", kept, "--", rel)
     for doc in FIX_DOCS:
         path = f"{rel}/{doc}"
-        if factory._git(tree, "cat-file", "-e", f"{mine['pre']}:{path}") is not None:
-            factory._git(tree, "checkout", "-q", mine["pre"], "--", path)
+        if factory._git(tree, "cat-file", "-e", f"{back}:{path}") is not None:
+            factory._git(tree, "checkout", "-q", back, "--", path)
         elif (folder / doc).exists():
             factory._git(tree, "rm", "-q", "-f", "--", path)
     marker = folder / "runs" / "land-resolved"
@@ -3315,9 +3317,6 @@ def _train_begin(
     given, why = _persons_impacts(picked, by, impacts or [])
     if why:
         return factory.emit({"refusals": [why]}, 1)
-    brought, left = _bring_up_behind(cfg, picked, base)
-    if len(left) == len(picked):
-        return factory.emit({"refusals": list(left.values())}, 1)
     tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or ""
     # The landing round each change already has, from an earlier train: this train never judges
     # a change by that round's replies (`_fresh_round()` opens a new one).
@@ -3348,6 +3347,13 @@ def _train_begin(
         "ejections": [],
         "began": factory._utc_now(),
     }  # fmt: skip
+    # Each far-behind change's undo is in the state before its branch moves (422).
+    brought, left = _bring_up_behind(main, cfg, state, picked, base)
+    if len(left) == len(picked):
+        # Nothing moved, and no train began: the provisional state goes, logged as no train.
+        if path := train_path(main):
+            path.unlink(missing_ok=True)
+        return factory.emit({"refusals": list(left.values())}, 1)
     # A far-behind change git couldn't bring up to date is left out from the start, as ejected
     # on a refusal: nothing was stacked or committed, so there is nothing to put back (415).
     for name, reason in left.items():
@@ -3367,26 +3373,50 @@ def _train_begin(
 
 
 def _bring_up_behind(
-    cfg: dict, picked: list[dict], base: str
+    main: Path, cfg: dict, state: dict, picked: list[dict], base: str
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Each picked change at or past `[land] behind` commits behind `base` (`_behind_base()`),
     brought up to date in its worktree before the train's first stack, by `fresh`'s own move
-    (`factory.fresh_branch()`), so its conflicts are settled once, by git, and the train's `pre`
-    for it is the commit on today's base (415). The landing's question names it (`BEHIND_SAID`).
-    `fresh`'s state by change, and why by change for one it refused: a conflict git can't settle,
-    aborted and left as it was for the person, never resolved by an agent."""
+    (`factory.fresh_branch()`), so its conflicts are settled once, by git (415). The landing's
+    question names it (`BEHIND_SAID`). Before any branch moves, each one's entry in `state`
+    records `moved`: the commit it was at (`from`) and the undo, `sdlc.py base`'s own, and the
+    state is written, so a begin killed part way leaves the record `--stop` and the person can
+    use; each move then records `fresh`'s own state and undo, written again (422). `fresh`'s
+    state by change, and why by change for one it refused: a conflict git can't settle, aborted
+    and left as it was for the person, never resolved by an agent."""
     bound = cfg["land"].get("behind", factory.DEFAULTS["land"]["behind"])
-    brought, left = {}, {}
-    for r in picked:
+    due = [r for r in picked if _behind_base(Path(r["worktree"]), base)[0] >= bound]
+    for r in due:
         tree = Path(r["worktree"])
-        if _behind_base(tree, base)[0] < bound:
-            continue
-        state, _, why = factory.fresh_branch(tree, r["change"], base)
+        head = factory._git(tree, "rev-parse", "HEAD") or ""
+        state["changes"][r["change"]]["moved"] = {
+            "from": head, "undo": f"git -C {tree} reset --keep {head}", "state": None,
+        }  # fmt: skip
+    if due:
+        write_train(main, state)
+    brought, left = {}, {}
+    for r in due:
+        moved = state["changes"][r["change"]]["moved"]
+        done, undo, why = factory.fresh_branch(Path(r["worktree"]), r["change"], base)
         if why:
             left[r["change"]] = f"couldn't be brought up to date on {base}: {why}"
+            moved.update(state="refused", undo=None)
         else:
-            brought[r["change"]] = state
+            brought[r["change"]] = done
+            moved.update(state=done, undo=undo or moved["undo"])
+        write_train(main, state)
     return brought, left
+
+
+def _back_to(mine: dict) -> str | None:
+    """The commit a put-back returns change `mine` to: the one it had before `train --begin`
+    moved it (`moved`, 422) when that was its own landing commit (`relanded`), so the move is
+    undone with the rest; else its pre-train commit, `pre`. A change committed only after its
+    move has no commit before the move to go back to that holds its work."""
+    moved = mine.get("moved") or {}
+    if moved.get("from") and moved.get("state") != "refused" and mine.get("relanded"):
+        return moved["from"]
+    return mine.get("pre")
 
 
 def _stored_fixes(
@@ -3922,8 +3952,17 @@ def _train_stop(main: Path, state: dict) -> int:
             if problem := _record_ejection(folder, "stop", state.get("began")):
                 problems.append(f"{name}: {problem}")
             _amend_record(tree, folder)
-        put_back.append({"change": name, "undo": undo,
-                         "head": (factory._git(tree, "rev-parse", "HEAD") or "")[:12]})  # fmt: skip
+        entry = {"change": name, "undo": undo,
+                 "head": (factory._git(tree, "rev-parse", "HEAD") or "")[:12]}  # fmt: skip
+        # A move the put-back couldn't undo, offered to the person only while the work is still
+        # uncommitted (422): once a landing commit holds it, a reset to before the move would
+        # take the work off the branch, so only the base under it moved, and nothing is offered.
+        moved = mine.get("moved") or {}
+        undone = _back_to(mine) == moved.get("from")
+        committed = mine.get("pre") or _landing_commit(tree, name) is not None
+        if moved.get("undo") and moved.get("state") != "refused" and not undone and not committed:
+            entry["moved_undo"] = moved["undo"]
+        put_back.append(entry)
     write_train(main, None)
     return factory.emit(
         {"state": "stopped", "reason": reason, "put_back": put_back, "problems": problems}

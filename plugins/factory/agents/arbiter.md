@@ -53,7 +53,9 @@ ran, in either shell.
 ## How to judge each change
 
 Keep a change only when the code shows it: the defect is there at the line named, or a requirement
-it names really has no code or no test. You may run a named test, in the foreground, to settle a
+it names really has no code, or neither a test that would fail without it nor a `checks.md` check
+that proves it (only a revert could fail it). A requirement such a check proves has its test: drop
+a change asking for a suite test for it. You may run a named test, in the foreground, to settle a
 claim, but never a `checks.md` section's commands, which only `sdlc.py accept` runs, under a
 person's prompt: settle a claim about a check by reading it. Drop it, with why, when:
 

@@ -563,6 +563,26 @@ def test_a_gate_that_changes_the_tree_or_runs_too_long_fails(tmp_path, capsys, m
     assert code == 1 and out["exit"] == "timeout" and out["attempt"] == 2
 
 
+def test_a_gate_leaves_out_what_the_base_ignores(tmp_path, capsys) -> None:
+    """422: gate output under a path the base branch's committed rules ignore, untracked in a
+    change whose older rules don't, never changes the tree the gate compares, by `_unlanded()`'s
+    rule; a path the base doesn't ignore still does."""
+    root = _change(tmp_path)
+    _gate_config(root, "mkdir -p out && printf ran > out/gate.log")
+    _git(root, "checkout", "-q", "main")
+    (root / ".gitignore").write_text("out/\n", encoding="utf-8", newline="\n")
+    _git(root, "add", ".gitignore")
+    _git(root, "commit", "-q", "-m", "main ignores out/")
+    _git(root, "checkout", "-q", NAME)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert (code, out["verdict"]) == (0, "PASS"), out
+    assert (root / "out" / "gate.log").is_file(), "an ignored path is never deleted"
+    _gate_config(root, "printf ran > gate.log")
+    code, out = _gate(root, capsys)
+    assert code == 1 and out["tree"] == "changed: gate.log", out
+
+
 def test_with_no_gate_the_build_goes_to_review(tmp_path, capsys) -> None:
     """R6: no `[commands] check` on the base branch, no step and no file, and why."""
     root = _change(tmp_path)
