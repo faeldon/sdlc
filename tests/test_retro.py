@@ -62,9 +62,14 @@ One draft.
 
 def _git(root: Path, *args: str, when: str | None = None) -> str:
     env = os.environ | ({"GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when} if when else {})
-    out = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, check=True, env=env
-    )
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, text=True, check=True, env=env
+        )
+    except subprocess.CalledProcessError as e:
+        raise AssertionError(
+            f"git {' '.join(args)} exited {e.returncode}: {(e.stderr or '').strip()}"
+        ) from e
     return out.stdout.strip()
 
 
@@ -196,6 +201,17 @@ def _defined(path: Path) -> set[str]:
         elif isinstance(node, ast.Assign):
             names.update(t.id for t in node.targets if isinstance(t, ast.Name))
     return names
+
+
+def test_a_failing_git_call_says_what_git_said(tmp_path: Path) -> None:
+    """408: a git call that fails names the command and carries git's stderr, so a red gate
+    on a helper's commit can be read."""
+    root = _repo(tmp_path)
+    with pytest.raises(AssertionError) as raised:
+        _git(root, "rev-parse", "--verify", "no-such-ref")
+    said = str(raised.value)
+    assert "rev-parse --verify no-such-ref" in said, said
+    assert "exited 128" in said and "fatal: Needed a single revision" in said, said
 
 
 def test_retro_lives_in_its_own_file() -> None:

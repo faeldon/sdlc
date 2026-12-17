@@ -846,14 +846,26 @@ def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, mon
         noted.append((cause, json.loads(path.read_text(encoding="utf-8"))["cause"]))
 
     monkeypatch.setattr(factory, "_note_cause", note)
-    holder = _holder(root, tmp_path, seconds=1.0)
+    holder = _holder(root, tmp_path)
+
+    def release() -> None:
+        # The slot is let go once the waiter's ticket reads `slots`, never on a timer (408); a
+        # waiter that never says so is let go at the deadline, and fails on `noted` below.
+        try:
+            _until(lambda: ("slots", "slots") in noted)
+        finally:
+            _kill(holder)
+
+    releaser = threading.Thread(target=release)
+    releaser.start()
     try:
         with factory.machine_slots(
             root, factory.machine_of(1, 1), NAME, step="gate", record=folder
         ) as (slot, waited):
             assert slot == 0 and waited > 0
     finally:
-        holder.wait(timeout=30)
+        releaser.join(timeout=30)
+        _kill(holder)
     assert noted == [("slots", "slots"), ("memory", "memory")], noted
     [row] = [json.loads(ln) for ln in (folder / factory.MACHINE_WAITS).read_text().splitlines()]
     assert row["pool"] > 0 and row["memory"] > 0, row

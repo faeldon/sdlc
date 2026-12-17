@@ -1315,6 +1315,31 @@ def test_the_run_fields_are_the_run_start_names(tmp_path, capsys) -> None:
     assert code == 1 and "the run changed since it was shown" in out["refusals"][0], out
 
 
+def test_a_round_check_on_the_base_is_the_same_run_from_start_to_release(tmp_path, capsys) -> None:
+    """408 (321): with `[commands] round_check` set on the base branch, `start`'s `hold.run` is the
+    digest with it, `hold --run` takes that digest, and once the wait closes the release reads the
+    same run: it starts with nothing changed, and `hold --release` spends it. A call site that
+    dropped the round check would digest another run, and the hold would read as changed."""
+    root = _host(tmp_path)
+    _write(root / ".sdlc" / "config.toml", '[commands]\ncheck = "make check"\n'
+           'round_check = "make quick"\n')  # fmt: skip
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "a round check")
+    _open(root, "288-open-one")
+    tree = _open(root, "008-reopen-drafts", "design", 2, depends="[288]")
+    run = _waits(capsys, tree)["hold"]["run"]
+    fields = factory._run_fields(tree, 2)
+    assert run == factory.run_digest(fields, "make check", [], "make quick")
+    assert run != factory.run_digest(fields, "make check", [])
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", run)
+    assert code == 0 and out["approves"] == "build", out
+    _close(root, "288-open-one")
+    state = _waits(capsys, tree)["released"]
+    assert state is not None and (state["starts"], state["why"]) == (True, []), state
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
+    assert code == 0 and out["released"], out
+
+
 def test_a_hold_past_where_it_stands_never_releases(tmp_path, capsys) -> None:
     """303 R5's last condition: a change moved to `stage: build` is refused a release, writing
     nothing; and a `start` carrying a restart, an upgrade or a reask never starts the hold."""

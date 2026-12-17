@@ -1163,6 +1163,28 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     assert not (change / "runs" / "builder.sessions").exists()
 
 
+def test_a_held_seeds_run_carries_the_round_check(tmp_path, capsys) -> None:
+    """408 (321): a held seed on a base branch that sets `[commands] round_check` is asked with
+    the run's digest taken with it, the digest `hold --run` and the release compare it to."""
+    config = '[commands]\ncheck = "make check"\nround_check = "make quick"\n'
+    root, folder = _seeded(tmp_path, capsys, tier=1, config=config)
+    other = root / ".claude" / "worktrees" / "007-other-drafts"
+    _git(root, "worktree", "add", "-q", "-b", "007-other-drafts", str(other), "main")
+    (other / ".sdlc" / "work" / "007-other-drafts").mkdir(parents=True)
+    (other / ".sdlc" / "work" / "007-other-drafts" / "intent.md").write_text(
+        "---\nid: 007\nslug: other-drafts\ntier: 1\nstage: build\n---\n\n# 007 — Other\n",
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    draft = (folder / "intent.md").read_text(encoding="utf-8")
+    (folder / "intent.md").write_text(draft.replace("depends_on:\n", "depends_on: [007]\n"),
+                                      encoding="utf-8", newline="\n")  # fmt: skip
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0 and out["hold"]["on"] == ["007"], out
+    fields = factory._run_fields(root, 1)
+    assert out["hold"]["run"] == factory.run_digest(fields, "make check", [], "make quick")
+    assert out["hold"]["run"] != factory.run_digest(fields, "make check", [])
+
+
 # ---------------------------------------------------------------- R6: nothing public before the yes
 
 
