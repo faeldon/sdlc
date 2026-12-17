@@ -469,3 +469,13 @@ A factory reviewer whose every Bash call exits 75 (no machine slot within the 5-
 Severity: high
 Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/reviewer-docs.md
 Theme: factory
+
+## [2026-12-17-8] [bug] A train of one stops with "gate named twice" when a landing fix edits only the change's own checks.md, plan.md or intent.md
+
+A landing fix confined to the change's own `checks.md`, `plan.md` or `intent.md` reads as no change: `_tree_changed()` in `plugins/factory/scripts/landing.py` diffs the stacked commit against the fixed one with `.sdlc/work/` excluded, so the train never takes the amended commit as stacked, the tip's gate runs on it but is never found, and the loop stops because the same step was named twice. It should count a difference in that change's own `checks.md`, `plan.md` or `intent.md` as a fix (a `checks.md` one going through `checks` before any `accept`). To see it: land one change with `yes, with a change` whose fix edits only its `checks.md`. A candidate fix: give `_tree_changed()` the change's name, and when the diff outside `.sdlc/work/` is empty, diff the change's own three files in a separate `git diff --quiet` call (an exclude pathspec wins over a path named beside it); pass `name` from `_train_reading()`'s amended-commit check. A covering test, `test_a_train_of_one_whose_fix_edits_only_its_checks_reaches_the_gate` in `tests/test_train.py`, lands a train of one whose stored fix edits only its `checks.md` and asserts one gate after the fix, no stop, and the shorter `checks.md` in the `Close` commit; it failed before that fix and passed after.
+
+Severity: high
+Paths: plugins/factory/scripts/landing.py, tests/test_train.py
+Introduced by: 139-landing-train
+Theme: landing
+Origin: host
