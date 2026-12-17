@@ -107,21 +107,28 @@ Split `asked` by the raising role and round and by a reason the ledger line can 
 Theme: autonomy
 Raised 2026-12-07.
 
-## [2026-12-07-13] [idea] The retrospective reads what Claude Code added, and what this install has
+## [2026-12-07-13] [idea] The retrospective notices what Claude Code added, and each overlap is evaluated before sdlc adopts it
 
 Claude Code keeps adding built-ins that overlap what sdlc builds itself (on 2.1.332, `/code-review`
 with parallel and cloud reviewers, `/security-review`, `/simplify`, the `Workflow` tool, worktree
-isolation, Artifacts, `/ship` and `/steward`, scheduled agents), and some reach a region or account
-later than they're announced. Nothing in the plugin notices either. Two parts: a read-only
-`sdlc.py harness` that records what this install actually offers (`claude --version`, its commands
-and flags, the enabled plugins, and, through one small paid `claude -p` probe kept out of the gate,
-the built-in skills and tools a session gets) to `.sdlc/reports/harness-<date>.json`; and a
-retrospective pass that, when `underneath.changed.claude` is true, reads the Claude Code changelog
-between the last retrospective's version and today's against `docs/FEATURES.md` and that record,
-and proposes adopt, wrap or keep seeds, each only for what this install has. Product stance to
-settle: when a built-in covers a feature, sdlc wraps it with its own as the fallback, so a host
-whose Claude Code lacks it still runs (O1). The first audit, by hand, is
-.sdlc/reports/harness-audit-2026-12-07.md.
+isolation, Artifacts, `/ship` and `/steward`, scheduled agents), and their availability varies by
+plan (Pro and Max against Team and Enterprise), admin policy, region, API provider (Anthropic,
+Bedrock, Vertex) and cloud access. Nothing in the plugin notices either. (a) A read-only
+`sdlc.py harness` records what this install actually offers (`claude --version`, its commands and
+flags, the enabled plugins, and, through one small paid `claude -p` probe kept out of the gate, the
+built-in skills and tools a session gets) to `.sdlc/reports/harness-<date>.json`, never committed;
+the retrospective diffs it against the last snapshot to spot new built-ins. (b) For each overlap
+with a feature in `docs/FEATURES.md`, the retrospective proposes one seed, "evaluate <built-in>
+against <our feature>", never a swap. (c) That evaluation is an ordinary change that baselines both
+on the same inputs: cost (tokens and dollars, from the figures the factory already records),
+behaviour (whether it fits what sdlc's agents and skills rely on: evidence, verdict and decision
+lines, worktrees) and availability. (d) Its decision: adopt when the built-in passes and is
+available wherever hosts run (ours removed, the minimum Claude Code version pinned); wrap when it
+passes but availability varies (the built-in where the install's snapshot shows it present, ours as
+the fallback, chosen by presence and never by guessing plan or region, with both paths tested);
+keep ours when the built-in doesn't earn the switch. (e) The retrospective revisits each wrap and
+turns it into an adopt once every host's snapshot shows the built-in. The first audit, by hand, was
+.sdlc/reports/harness-audit-2026-12-07.md, no longer on disk.
 Theme: retro
 Raised 2026-12-07.
 
