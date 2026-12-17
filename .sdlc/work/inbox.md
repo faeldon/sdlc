@@ -221,13 +221,6 @@ Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
 Introduced by: 303-held-build-continues
 Theme: factory
 
-## [2026-12-12-5] [idea] Fix the github tracker's refusal text that names a retired `ids` key
-
-Left undone by 339-tests-pruned-1-14, carried forward when it landed: `scripts/trackers/github.py`'s refusal of an issue number a local folder holds says "Keep `ids = "local"`", a key `[archive]` no longer has.
-See .sdlc/work/339-tests-pruned-1-14/notes.md in its commit.
-Raised 2026-12-12.
-Theme: docs
-
 ## [2026-12-14-27] [idea] Catch Bash rule matcher drift when `claude` updates
 
 Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matcher drift on a later `claude`: since D1, `deny` and `ask` rules always fall back, so drift can no longer unbind one; a later release that matched the wrapper could still make a host's narrow `allow` rule stop matching under `auto`, sending a call to the classifier. A follow-up could rerun the capture's recipe as a person's step on each `claude` update. Not in this change's scope.
@@ -245,17 +238,6 @@ Cost: S
 Value: med
 Raised by: 375-checks-count-and-quiet-history
 
-## [2026-12-15-1] [nit] COMMAND_RE misses a typed command recorded with command-message first
-
-Left undone by 377-user-only-writes-ask, filed as a nit when it landed: pre-existing: scripts/metrics.py:292: `COMMAND_RE` only matches an entry that starts with `<command-name>`. A non-`sdlc` command written `<command-message>` first is therefore not counted as a command, and its tags may be counted as the person's words.
-See .sdlc/work/377-user-only-writes-ask/notes.md in its commit.
-
-Theme: metrics
-Paths: scripts/metrics.py
-Cost: S
-Value: med
-Raised by: 377-user-only-writes-ask
-
 ## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
 
 Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
@@ -263,16 +245,6 @@ Every train runs `[commands] build` at the tip when `build_due()` says so, whate
 Paths: plugins/factory/scripts/landing.py
 Issue: #381
 Theme: landing
-
-## [2026-12-15-18] [bug] A missing serves: line reads as "serving no outcome" in start's question but as a problem in status
-
-With a product doc, an intent with no `serves:` line is worded "serving no outcome" by `factory.py`'s `serving_clause()`, the same as `serves: none`, so the person approves that. Then `sdlc.py`'s `serves_errors()` reports "serves: missing" for the open change, under both Problems and Needs you, and the board moves a running change to Needs you. Read a missing line as `none` everywhere: `serves_errors()` stops reporting it, keeping the empty, mixed, unknown-outcome and no-product-doc checks; intent and the build skill keep proposing outcomes but stop requiring the line. If it recurs, Needs you should list decisions only, not format problems.
-
-Severity: low
-Paths: scripts/sdlc.py, plugins/factory/scripts/factory.py
-Introduced by: 069-intent-proposes-serves
-Issue: #389
-Theme: setup
 
 ## [2026-12-15-19] [idea] Ask what a change could remove, not only what it adds
 
