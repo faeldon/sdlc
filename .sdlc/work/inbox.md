@@ -354,12 +354,6 @@ Left undone by 405-landing-honours-the-base-ignore, carried forward when it land
 See .sdlc/work/405-landing-honours-the-base-ignore/notes.md in its commit.
 Raised 2026-12-17.
 
-## [2026-12-17-4] [idea] A plain explainer of how the factory shares the machine
-
-The rules for slots, weights, per-command holds, the gate queue, memory pressure and CPU admission by measured fit are all in plugins/factory/README.md (about lines 315-465) and docs/REFERENCE.md, but as dense contract prose; a newcomer can't tell from it why the board shows "1 of 10 slots in use" while six steps wait with "cores busy". Write plugins/factory/MACHINE.md: the model (slots are a booking ledger, not a CPU fence), the admission path (slots, then memory, then cores under the load average), the queue order and owed cores, how to read the board strip, status's Machine line and each waiting message, worked cases (a lagging load average or work outside the factory holding the queue), and the tuning knobs with where the evidence is (Sdlc-Use trailers, the retro). Link it from the factory README's machine bullets and REFERENCE.md's SDLC_CPUS section; explain and point back rather than restate rules, so the contract stays in one place.
-Theme: docs
-Raised 2026-12-17.
-
 ## [2026-12-17-5] [bug] A reviewer that couldn't run any command stops the factory run with no way on
 
 A factory reviewer whose every Bash call exits 75 (no machine slot within the 5-minute wait) can't run anything, so it writes VERDICT: CHANGES with no CHANGE: line. `verdicts` then stops the run with way "rerun", which no rerun can clear: no mend covers a CHANGES verdict without CHANGE lines, and nothing re-asks the reviewer, leaving /sdlc:ship as the only way on. It should instead give that reviewer a mend or a reask, or have its round wait for slots, never a dead stop. Seen on 410's round-1 docs review on 2026-12-17 with the load at about 55 on 10 cores; 411's five reviewers also all exited 75 and passed without running anything. To see it: run a review round while the machine's slots stay short past the command wait, then `verdicts`.
@@ -388,3 +382,13 @@ Paths: tests/test_retro.py
 Cost: S
 Value: med
 Raised by: 408-four-test-gaps
+
+## [2026-12-17-7] [nit] the page quotes the strip and `waiting for …` messages as the code prints them today.
+
+Raised by the docs review of 417-machine-sharing-explained, round 1: plugins/factory/MACHINE.md: the page quotes the strip and `waiting for …` messages as the code prints them today. Change 411 is rewording the strip, so those quotes need checking when 411 lands.
+
+Theme: docs
+Paths: plugins/factory/MACHINE.md
+Cost: S
+Value: med
+Raised by: 417-machine-sharing-explained (context)
