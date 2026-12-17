@@ -191,12 +191,6 @@ One misreading: a call Claude Code refuses before it runs (here a pwsh parse fai
 Raised 2026-12-10.
 Theme: tests
 
-## [2026-12-14-27] [idea] Catch Bash rule matcher drift when `claude` updates
-
-Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matcher drift on a later `claude`: since D1, `deny` and `ask` rules always fall back, so drift can no longer unbind one; a later release that matched the wrapper could still make a host's narrow `allow` rule stop matching under `auto`, sending a call to the classifier. A follow-up could rerun the capture's recipe as a person's step on each `claude` update. Not in this change's scope.
-See .sdlc/work/376-bash-rules-keep-holds/notes.md in its commit.
-Raised 2026-12-14.
-
 ## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
 
 Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
@@ -211,12 +205,6 @@ Nothing in the loop asks "what could we remove?". The intent has no prompt for w
 
 Issue: #390
 Theme: retro
-
-## [2026-12-15-20] [idea] Guard: scan a quoted heredoc body fed to a shell line by line
-
-Left undone by 392-guard-command-position, carried forward when it landed: `bash <<'EOF'` whose body holds an unmatched apostrophe (`don't`) can't be scanned as commands, so the whole call falls back to `RUN_RE`: a plain-form run in a command position is still refused, while a run `RUN_RE` doesn't cover (behind `sudo`, say) passes. Following a quoted body line by line, as bash's own reading of the script does, would close that.
-See .sdlc/work/392-guard-command-position/notes.md in its commit.
-Raised 2026-12-15.
 
 ## [2026-12-16-3] [idea] Read each change's records once in retro()
 
