@@ -180,17 +180,6 @@ See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: autonomy
 
-## [2026-12-10-13] [idea] Replace the assumed PowerShell stream fixture with a real Windows capture, and read a harness refusal by its marker
-
-Left undone by 330-agents-shell-on-windows, carried forward when it landed: `tests/fixtures/stream-powershell-calls.jsonl` is the assumed shape; replace it with a real Windows capture when the person runs the spec's Verification.
-See .sdlc/work/330-agents-shell-on-windows/notes.md in its commit.
-
-A real capture now exists (Windows 11, PowerShell 7.7.1, `claude` 2.1.317, headless stream-json), redacted, in `.sdlc/reports/captures/windows-powershell-2.1.317.jsonl` on the main checkout (ignored): a green call, a red one, an exit 75 with stderr, a background one, and the `permission_denied` event and result of a call refused before it ran (its `tool_use` line wasn't kept; write one in). Today's evidence reader and 419's unrun check read the first four correctly. Where the real shapes differ from the fixture: a red result is a bare `Exit code 1`; `tool_use_result` is an `Error: …` string on failure and a `{stdout, stderr}` object on success; the background result has a longer trailer and a Windows path; the init line lists both `Bash` and `PowerShell`; a background task's completion starts a second init and result turn.
-
-One misreading: a call Claude Code refuses before it runs (here a pwsh parse failure, "The command line is too long") arrives as a `permission_denied` system event and a `tool_result_meta` entry with `non_execution_kind: "user-rejected"`, but `evidence._refused()` matches only the auto mode classifier's two phrases (`REFUSED_BEFORE_RUN`), so it reads the call as one that ran with no exit, and the evidence stop names the wrong cause and way on. Replace the fixture with the real shapes, and have `_refused()` read the structured marker, keeping the phrases as a fallback.
-Raised 2026-12-10.
-Theme: tests
-
 ## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
 
 Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
