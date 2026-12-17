@@ -66,16 +66,6 @@ set up by an early version.
 Theme: setup
 Priority: low
 
-## [2026-11-10-2] [idea] Cover the tool prompts a default-mode host's skills meet
-
-What 2026-10-26-5 first set out to do, left once 047 found no prompt recorded here
-(`prompt_modes=auto` on every Close commit): once a host running in `default` mode records
-`Sdlc-Prompt` lines, give each recurring prompt that isn't asking on purpose the `allowed-tools`
-rule its skill lacks, or move its logic into `sdlc.py`. See .sdlc/work/047-cut-extra-stops/notes.md.
-Theme: permissions
-Priority: low
-Raised 2026-11-10.
-
 ## [2026-11-13-1] [idea] Approve-path cases for the skill evals
 
 053 landed the six stop-at-WAIT cases; the cases approved through a WAIT (its spec's R3, R5 and
