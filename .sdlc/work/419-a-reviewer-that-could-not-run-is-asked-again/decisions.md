@@ -1,0 +1,9 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Name the line and its regex `ROOM_LINE`/`ROOM_RE` rather than the spec's `BUSY_RE`? Going ahead with `ROOM_*` unless told otherwise. → settled by the approver: `ROOM_LINE`/`ROOM_RE` is only a name. `BUSY_RE` already exists in `factory.py` and `parking.py` reads it for a different line. The code reviewer called the choice well done, and no round disputed it.
+  - OPTION: `ROOM_LINE`/`ROOM_RE` — no clash with parking's existing `BUSY_RE`, which reads a host's `SDLC-BUSY-*` lines; differs from the spec's wording
+  - OPTION: rename parking's `BUSY_RE` and take the name — matches the spec; touches `parking.py` and its tests, beyond this change's scope
+  - WHY: `BUSY_RE` already exists in `factory.py`, and `parking.py` reads it, for a different line
+- [x] D2 (builder round 1, finding): R10 says the existing suites pass unchanged except the R1 rewrite, but `test_a_stop_names_its_way` also locked in a bare CHANGES as `rerun`, which R1 reverses. I updated that test so it checks R1's rule and still covers "anything else is rerun". → decided: seen
+- [x] D3 (behaviour round 1, blocking): I couldn't run the end-to-end path, so I can't vouch for this change. I read the intent, spec, checks and gate record, but every test run I tried exited 75 for the machine's slots. Should the round wait for room and review again, or go on without a run? OPTION: rerun this behaviour check once slots are free. It costs one more session, and the verdict then rests on the spec's targeted tests (`-k "changes_verdict or unrun"`) actually running. OPTION: accept the gate record alone, which was green and covered the whole suite. That is faster, but it is a PASS no end-to-end command stood behind, which is the failure 419 exists to stop. → decided: rerun this behaviour check once slots are free
+  - WHY: this change says a verdict with no command behind it must not be counted, and I shouldn't count mine.

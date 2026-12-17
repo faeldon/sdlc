@@ -99,6 +99,11 @@ A problem in code this change didn't touch is not a CHANGE: return it as
 The first line is exactly `VERDICT: PASS` or `VERDICT: CHANGES`. CHANGES when any requirement has
 no test that would fail without it, a test can't fail, or the suite fails; PASS otherwise.
 
+A command that exits 75 with a line saying the machine's slots or memory stayed short never
+ran: the factory gave it no room in time. Try it once more. If what your verdict rests on still
+can't run, don't guess a verdict: make the first line `UNRUN: <the commands that couldn't run>`,
+with no VERDICT line, and the factory asks you again once it holds room for you.
+
 Then, for each, one line:
 
 ```

@@ -303,6 +303,20 @@ def _mend_unanswered(c: Case, role: str) -> str:
     return c.task(state, "mend", role)
 
 
+def _mend_reviewer(c: Case, why: str) -> str:
+    """419: a reviewer's CHANGES with no change (`no-change`), or a reply whose session's commands
+    were refused for the machine's room (`unrun`), resumed and asked for its whole reply again."""
+    rel = "reviews/round-1/code.md"
+    if why == "no-change":
+        c.write(rel, "VERDICT: CHANGES\n\nThe tests are thin.\n")
+        problems = [factory._bare_changes(1, "code")]
+    else:
+        c.write(rel, "VERDICT: PASS\n")
+        problems = [factory.unrun_problem(rel, "3 of 3 commands refused for room")]
+    state = _reviewed(1, next="stop", problems=problems, mend=["code"])
+    return c.task(state, "mend", "code")
+
+
 def _reask(c: Case, role: str) -> str:
     """264 R5: a role whose reply still won't read after its mend, asked afresh: its own task's
     prompt for the round, then what the script found, as its mend words it."""
@@ -491,6 +505,8 @@ CASES: dict[str, Callable[[Case], str]] = {
     "mend-verdict": lambda c: _mend(c, "code"),
     "mend-no-verdict": lambda c: _mend_unanswered(c, "code"),
     "mend-no-decision": lambda c: _mend_unanswered(c, "approver"),
+    "mend-no-change": lambda c: _mend_reviewer(c, "no-change"),
+    "mend-unrun": lambda c: _mend_reviewer(c, "unrun"),
     "mend-builder": lambda c: _mend(c, "builder"),
     "mend-behaviour": lambda c: _mend(c, "behaviour"),
     "reask-builder": lambda c: _reask(c, "builder"),

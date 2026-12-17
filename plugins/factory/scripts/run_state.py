@@ -11,7 +11,9 @@ an ESCALATE with no reason the script reads (`unreasoned()`), and the gate as it
 (`answer_round()`) are `factory.py`'s, since it reads them too. It decides from the rounds alone,
 reading no state file but `runs/mended`, the vouched `runs/parked.md`, the vouched
 `runs/edited.md` (an agent's edit of `decisions.md` or
-`spec.md`, a stop), the vouched `build/land-accept.md` and whether `checks.md` exists (whether
+`spec.md`, a stop), the vouched `runs/unrun` (a reviewer reply whose session couldn't run its
+commands for the machine's room, never counted, 419), the vouched `build/land-accept.md` and
+whether `checks.md` exists (whether
 `precheck` has recorded an attempt on the build as it stands, `prechecked()`, 308), the vouched
 answered records (`build/round-<N>.answered.md`) and the vouched
 directed records (`build/round-<N>.directed.md`, each direction of the person's and each answer a
@@ -279,10 +281,18 @@ def loop_state(
                 found = factory.evidence.evidence_problems(root, folder, reply, role)
                 mendable.setdefault(role, []).extend(found)
     problems += [p for found in mendable.values() for p in found]
-    # A last-round reply with no verdict read, its lines disagreeing or none at all (301).
+    # A last-round reply whose session couldn't run its commands for the machine's room (419 R8),
+    # or with no verdict read, its lines disagreeing or none at all (301), or a CHANGES with no
+    # change (419 R1).
     for role in factory.REVIEWERS if last else ():
-        if factory.verdict_unread(folder / "reviews" / f"round-{last['round']}" / f"{role}.md"):
-            mendable.setdefault(role, []).append(factory._no_verdict(last["round"], role))
+        rel = f"reviews/round-{last['round']}/{role}.md"
+        reply = folder / rel
+        if rel in run["unrun"] and reply.is_file():
+            problem = factory.unrun_problem(rel, run["unrun"][rel])
+            mendable.setdefault(role, []).append(problem)
+        elif factory.verdict_unread(reply):
+            problem = factory.unread_problem(last["round"], role, "round", reply)
+            mendable.setdefault(role, []).append(problem)
     # The arbiter's answers in the last round the script couldn't read, and the approver's
     # decision lines that disagree, or none at all (301): each its own agent's to give again.
     if last:

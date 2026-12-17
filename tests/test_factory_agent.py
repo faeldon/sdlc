@@ -655,6 +655,40 @@ def test_a_reviewer_s_missing_verdict_is_mended_then_reasked_then_handed(
     _ladder(root, capsys, claude, monkeypatch, "code", reply, "Reading the tests now.")
 
 
+def test_a_bare_changes_is_mended_then_reasked_then_handed(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """419 R2, R3: a reviewer's `VERDICT: CHANGES` with no `- CHANGE:` line is mended by that
+    reviewer's own session, told the `no-change` part and recorded as `change-lines`; still bare,
+    a fresh `reask`; still bare after that, `hand`. No step reads `rerun`."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    reply = folder / "reviews" / "round-1" / "code.md"
+    bare = "VERDICT: CHANGES\n\nThe tests are thin.\n"
+    reply.write_text(bare, encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["code"]), out
+    (folder / "runs").mkdir()
+    (folder / "runs" / "reviewer-code.sessions").write_text("s-1\n", encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLAUDE_REPLY", bare)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "code", None)
+    assert code == 0, out
+    argv = claude()[-1]["argv"]
+    assert argv[-2:] == ["--resume", "s-1"], "the reviewer's own session"
+    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "no-change")
+    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == "code 1 change-lines\n"
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["reask"]) == ("stop", "reask", ["code"]), out
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "code", None)
+    assert code == 0, out
+    argv = claude()[-1]["argv"]
+    assert "--session-id" in argv and "--resume" not in argv
+    assert argv[argv.index("-p") + 1].endswith(factory.prompt_part("mend", "no-change"))
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"], out["reask"]) == ("stop", "hand", [], []), out
+
+
 def test_an_approver_s_late_decision_is_mended_then_reasked_then_handed(
     tmp_path, capsys, claude, monkeypatch
 ) -> None:
@@ -1882,6 +1916,17 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
         return "builder", judged(report, "builder")
     if cause == "verdict-lines":
         return "code", [factory._no_verdict(1, "code")]
+    if cause == "change-lines":
+        # 419 R2: a CHANGES verdict with no change to check.
+        reply = folder / "reviews" / "round-1" / "code.md"
+        reply.parent.mkdir(parents=True, exist_ok=True)
+        reply.write_text("VERDICT: CHANGES\n\nThin.\n", encoding="utf-8", newline="\n")
+        return "code", [factory.unread_problem(1, "code", "round", reply)]
+    if cause == "unrun":
+        # 419 R11: a reviewer whose every command was refused for the machine's room.
+        return "code", [
+            factory.unrun_problem("reviews/round-1/code.md", "2 of 2 commands refused for room")
+        ]
     if cause == "decision-lines":
         (folder / "decision.md").write_text(
             "So:\n\nDECISION: ESCALATE\nDECISION: READY\n", "utf-8", newline="\n"

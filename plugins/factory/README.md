@@ -396,7 +396,11 @@ spec.
   and `ask` Bash rules still hold the session whole, whatever the finding, so a later `claude`
   that matched the wrapper could never unbind one. A Bash call with a heredoc or a `<` of its own
   is held as any other. A command whose slot doesn't come free in 5 minutes never runs: it
-  exits 75, with one line on stderr naming the machine's slots or memory, and the session's Bash
+  exits 75, with one line on stderr naming the machine's slots or memory. A reviewer whose every
+  command exited so, or one that did and whose reply opens `UNRUN:`, gave no verdict on the
+  build: `agent` notes its reply in `runs/unrun`, `verdicts` never counts it, and its mend (then
+  its reask) runs under a whole-session hold, waiting for an agent's weight and holding it, so
+  none of its commands can be refused for room (419). And the session's Bash
   timeouts (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, the host's own or the tool's
   defaults) are raised by those 5 minutes, so a command never has less time to run. A call's own
   timeout, which the model sets on the call, is raised by the wait too: the session is started
@@ -831,6 +835,11 @@ round.
                                 couldn't be written, its stop; read only while the records
                                 ledger vouches for it, and one it doesn't is a stop for every
                                 reply
+  runs/unrun                    <reply>: <k> of <n> commands refused for room for each reviewer
+                                reply whose session couldn't run its commands for the machine's
+                                room (419), its stop: written by agent from the session's
+                                stream; read only while the records ledger vouches for it, and
+                                one it doesn't is a stop for every reply
   runs/edited.md                EDITED: decisions.md, spec.md or runs/unrecorded, then BY: the
                                 role, task and session, WAS: its hash before and COPY: the copy
                                 of it as it was, runs/<name>.<session>.before, offered only while

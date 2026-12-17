@@ -85,6 +85,11 @@ The first line is exactly `VERDICT: PASS` or `VERDICT: CHANGES`: CHANGES when th
 CHANGE line, PASS otherwise. Then each `- CHANGE:` line, as above; a line with no pass tag is
 filed under context.
 
+A command that exits 75 with a line saying the machine's slots or memory stayed short never
+ran: the factory gave it no room in time. Try it once more. If what your verdict rests on still
+can't run, don't guess a verdict: make the first line `UNRUN: <the commands that couldn't run>`,
+with no VERDICT line, and the factory asks you again once it holds room for you.
+
 A finding that is really a question for the person (the spec is silent on what the doc should
 say, or the edit is a trade-off only they can make) is not a CHANGE. Raise it as
 `- DECISION: [blocking] <question>, options, your recommendation`, or `[default]` with the

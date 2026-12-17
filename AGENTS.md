@@ -428,7 +428,9 @@ and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `
 `runs/parked.md`, the vouched `runs/edited.md`, which `agent` writes when a builder or resolver
 session changed `decisions.md`, `spec.md` or `runs/unrecorded`, a stop (`session_edits()`), the
 vouched `runs/unrecorded`, a reply whose evidence record couldn't be written
-(`evidence_problems()`), the vouched `build/land-accept.md` and whether `checks.md` exists
+(`evidence_problems()`), the vouched `runs/unrun`, a reviewer reply whose session's commands were
+refused for the machine's room, never counted and mended under a whole-session hold
+(`unrun_reply()`, 419), the vouched `build/land-accept.md` and whether `checks.md` exists
 (`prechecked()`, so it names `precheck` before `handback`), and the vouched answered and directed
 round records (`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the clock only
 for a park (`now`, which its caller may give): a host's check exiting the base branch's

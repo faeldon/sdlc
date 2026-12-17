@@ -4793,12 +4793,22 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     # arbiter's unread answers.
     mendable: dict[str, list[str]] = {}
     reviews = land_reviews(path, wanted)
+    unrun, forged = factory.unrun_replies(root, folder)
     for role in wanted:
         file = path / f"{role}.md"
         if not file.is_file():
             continue
+        # A reply whose session couldn't run its commands for the machine's room is never counted
+        # (419 R12): left out of `reviews`, its role's to give again.
+        rel = f"reviews/land-{n}/{role}.md"
+        if rel in unrun:
+            reviews.pop(role, None)
+            problem = factory.unrun_problem(rel, unrun[rel])
+            problems.append(problem)
+            mendable.setdefault(role, []).append(problem)
+            continue
         if role not in reviews:
-            problem = factory._no_verdict(n, role, "land")
+            problem = factory.unread_problem(n, role, "land", file)
             problems.append(problem)
             if factory.verdict_unread(file):
                 mendable.setdefault(role, []).append(problem)
@@ -4831,6 +4841,9 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
             )
     # An agent's edit of the person's ledger or the spec, in a build or a landing session (276).
     problems += factory.edit_problems(root, folder)
+    # A note of unrun replies the script didn't write is a stop, never read as none (419 R9).
+    if forged:
+        problems.append(forged)
     # The rebased change is gated by the script before any reviewer reads it, as each build was.
     # Red is a stop, never a fix: the landing has no builder round, so the person ships it.
     gate = _land_gate_state(root, folder, n, settled)
@@ -4892,7 +4905,8 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
 
 def land_reviews(path: Path, roles: list[str]) -> dict[str, dict]:
     """The replies in landing round folder `path` of each of `roles` whose verdict reads
-    (`opening()`), `{role: {verdict, changes}}`: a role with no file, or none read, is left out."""
+    (`opening()`), `{role: {verdict, changes}}`: a role with no file, none read, or a CHANGES that
+    lists no change (419 R4, `bare_changes()`'s case, a mend's), is left out."""
     reviews = {}
     for role in roles:
         file = path / f"{role}.md"
@@ -4901,10 +4915,10 @@ def land_reviews(path: Path, roles: list[str]) -> dict[str, dict]:
         lines = file.read_text(encoding="utf-8").splitlines()
         if found := factory.opening(lines, factory.VERDICT_RE):
             at, m = found
-            reviews[role] = {
-                "verdict": m.group(1),
-                "changes": [c.group(1) for c in map(factory.CHANGE_RE.match, lines[at + 1 :]) if c],
-            }
+            changes = [c.group(1) for c in map(factory.CHANGE_RE.match, lines[at + 1 :]) if c]
+            if m.group(1) == "CHANGES" and not changes:
+                continue
+            reviews[role] = {"verdict": m.group(1), "changes": changes}
     return reviews
 
 

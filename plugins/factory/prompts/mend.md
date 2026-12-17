@@ -17,6 +17,14 @@ Your reply holds VERDICT: lines that disagree, so the script can't read your ver
 
 Your reply holds no VERDICT: line, so the script can't read your verdict: it reads only a line that starts with VERDICT: PASS or VERDICT: CHANGES, never one inside a sentence. Finish your review, then reply again, the whole reply, with one VERDICT: line as the first line and nothing before it.
 
+## no-change
+
+Your reply says VERDICT: CHANGES but lists no - CHANGE: line, so there is nothing for the arbiter to check or the builder to rework. Reply again, the whole reply, with one VERDICT: line as the first line and nothing before it: VERDICT: CHANGES with at least one `- CHANGE: <path>:<line>: <what to change>` line after it, or VERDICT: PASS if nothing needs changing.
+
+## unrun
+
+Your commands were refused for the machine's room (each exited 75 without running), so the script doesn't read your verdict: it rests on nothing you ran. This session now holds its room for as long as it runs, so no command of yours will be refused for it. Run what your verdict rests on, then reply again, the whole reply, with one VERDICT: line as the first line and nothing before it.
+
 ## decision
 
 Your reply holds DECISION: lines that disagree, so the script can't read your decision. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it.

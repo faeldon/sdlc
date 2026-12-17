@@ -90,6 +90,11 @@ A failure in code this change didn't touch is not a CHANGE: return it as
 The first line is exactly `VERDICT: PASS` or `VERDICT: CHANGES`. CHANGES when the end-to-end path
 doesn't do what the spec says, or a check you read would fail; PASS otherwise.
 
+A command that exits 75 with a line saying the machine's slots or memory stayed short never
+ran: the factory gave it no room in time. Try it once more. If what your verdict rests on still
+can't run, don't guess a verdict: make the first line `UNRUN: <the commands that couldn't run>`,
+with no VERDICT line, and the factory asks you again once it holds room for you.
+
 Then, for each failure, one line:
 
 ```

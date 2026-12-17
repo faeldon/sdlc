@@ -3698,3 +3698,77 @@ def test_a_fixed_gate_never_starts_ahead_of_a_fit_gate_waiting_on_cores(
     finally:
         factory._drop_ticket(where, token, fd)
     assert _holds(root) == []
+
+
+# ---------------------------------------------------------------- 419 R11: an unrun reply's mend
+
+
+def _unrun_round(root: Path) -> Path:
+    """Round 1 reviewed, its code reviewer's reply listed in a vouched `runs/unrun`, its session
+    one to resume: the folder."""
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    reply = folder / "reviews" / "round-1" / "code.md"
+    factory._note_unrun(root, folder, reply, "3 of 3 commands refused for room")
+    (folder / "runs" / "reviewer-code.sessions").write_text("s-code\n", encoding="utf-8")
+    return folder
+
+
+def _mended_stream() -> str:
+    """A session that ran `git diff` and replied with a verdict, as `claude` streams it."""
+    use = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "git diff"}}
+    done = {"type": "tool_result", "tool_use_id": "toolu_1", "content": "diff", "is_error": False}
+    text = {"type": "text", "text": "VERDICT: PASS\n\nThe diff holds each requirement."}
+    events = [
+        {"type": "assistant", "message": {"content": [use]}, "parent_tool_use_id": None},
+        {"type": "user", "message": {"content": [done]}, "parent_tool_use_id": None},
+        {"type": "assistant", "message": {"content": [text]}, "parent_tool_use_id": None},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "x"},
+    ]
+    return "\n".join(json.dumps(e) for e in events) + "\n"
+
+
+def test_an_unrun_mend_holds_its_session_whole(tmp_path, capsys, monkeypatch, slots_on) -> None:
+    """419 R11: with per-command holds on, the mend of a reply whose commands were refused for
+    room holds an agent's weight for its whole session: its env names no
+    `CLAUDE_CODE_SHELL_PREFIX` and carries `SDLC_MACHINE_HELD`, so none of its commands can exit
+    75 for room; it is told the `unrun` part, resumes its own session, and records `unrun` as its
+    cause. Its session ran its commands, so its line leaves `runs/unrun`."""
+    root = _pool(tmp_path, monkeypatch)
+    folder = _unrun_round(root)
+    assert factory.command_slots(root, NAME, "normal", folder) is not None, "per command is on"
+
+    def during(env):
+        return {"weight": factory.AGENT_HOLD["weight"], "holds": _holds(root)}
+
+    calls = _real_session(monkeypatch, _mended_stream(), during)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "code", None)
+    assert code == 0 and "problem" not in out, out
+    [call] = calls
+    assert factory.SHELL_PREFIX_ENV not in call["env"], "no wrapper: no command refused for room"
+    assert call["env"][factory.MACHINE_HELD] == str(call["during"]["weight"])
+    assert call["during"]["weight"] > 0 and call["during"]["holds"], "the weight held, whole"
+    argv = call["argv"]
+    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "unrun")
+    assert argv[argv.index("--resume") + 1] == "s-code"
+    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == "code 1 unrun\n"
+    assert (folder / factory.UNRUN).read_text(encoding="utf-8") == ""
+
+
+def test_an_unrun_mend_past_its_wait_spends_nothing(
+    tmp_path, capsys, monkeypatch, slots_on
+) -> None:
+    """419 R11: with every slot held past `SLOT_WAIT`, the unrun mend runs no session and records
+    no mend and no cause, so the next run of the same step waits again."""
+    root = _pool(tmp_path, monkeypatch)
+    folder = _unrun_round(root)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    calls = _real_session(monkeypatch, _mended_stream())
+    with ExitStack() as stack:
+        _hold_slots(stack, root, range(4))
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "code", None)
+    assert code == 1 and "no agent session ran" in out["problem"], out
+    assert calls == []
+    assert not (folder / factory.MENDED).exists() and not (folder / factory.MEND_CAUSES).exists()
+    out = _run(capsys, factory.cmd_verdicts, root, "008", None)[1]
+    assert (out["way"], out["mend"]) == ("mend", ["code"]), out

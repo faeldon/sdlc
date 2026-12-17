@@ -2354,13 +2354,16 @@ def opening(lines: list[str], regex: re.Pattern) -> tuple[int, re.Match] | None:
 
 
 def read_rounds(
-    folder: Path, reviewers: list[str], kind: str = "round"
+    folder: Path, reviewers: list[str], kind: str = "round", unrun: dict[str, str] | None = None
 ) -> tuple[list[dict], list[str]]:
     """Every `reviews/round-<N>/`, in order (the landing's `reviews/land-<n>/` with `kind`
     `land`): each reviewer's verdict, the changes it asks for, the pre-existing problems it found
     and its nits, the arbiter's answer when there is one, and whether the round is complete for
     `reviewers`, the ones the run's depth expects. A file with no verdict `opening()` reads is a
-    problem, never a guess."""
+    problem, never a guess; so is a reply `unrun` lists (`{reply path from the folder: why}`,
+    `unrun_replies()`, 419 R8), whose session ran nothing its verdict could rest on: left out,
+    never counted."""
+    unrun = unrun or {}
     base = folder / "reviews"
     found = []
     problems = []
@@ -2373,6 +2376,10 @@ def read_rounds(
             file = path / f"{role}.md"
             if not file.is_file():
                 continue
+            rel = f"reviews/{kind}-{n}/{role}.md"
+            if rel in unrun:
+                problems.append(unrun_problem(rel, unrun[rel]))
+                continue
             lines = file.read_text(encoding="utf-8").splitlines()
             answer = opening(lines, VERDICT_RE)
             if not answer:
@@ -2382,11 +2389,8 @@ def read_rounds(
             after = lines[at + 1 :]
             changes = [c.group(1) for c in map(CHANGE_RE.match, after) if c]
             if m.group(1) == "CHANGES" and not changes:
-                # Nothing to verify or rework: a malformed reply, refused like one with no verdict.
-                problems.append(
-                    f"reviews/{kind}-{n}/{role}.md says VERDICT: CHANGES but lists no - CHANGE: "
-                    "line"
-                )
+                # Nothing to verify or rework: its reviewer's to give again (419 R1).
+                problems.append(_bare_changes(n, role, kind))
                 continue
             preexisting = [c.group(1) for c in map(PREEXISTING_RE.match, after) if c]
             nits = [read_nit(c.group(1)) for c in map(FINDING_NIT_RE.match, after) if c]
@@ -2420,6 +2424,100 @@ def _no_verdict(n: int, role: str, kind: str = "round") -> str:
     )
 
 
+def _bare_changes(n: int, role: str, kind: str = "round") -> str:
+    """The problem a round's reply is when its verdict is CHANGES and it lists no change (419)."""
+    return f"reviews/{kind}-{n}/{role}.md says VERDICT: CHANGES but {NO_CHANGE_LINE}"
+
+
+# The words a bare CHANGES problem holds, its mend's cause marker (`MEND_MARKERS`).
+NO_CHANGE_LINE = "lists no - CHANGE: line"
+
+
+def bare_changes(path: Path) -> bool:
+    """Whether a reply's verdict `opening()` reads is CHANGES with no `- CHANGE:` line after it
+    (419 R1): nothing to arbitrate or rework, which a mend may ask the reviewer to give again."""
+    if not path.is_file():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    answer = opening(lines, VERDICT_RE)
+    if not answer or answer[1].group(1) != "CHANGES":
+        return False
+    return not any(map(CHANGE_RE.match, lines[answer[0] + 1 :]))
+
+
+def unread_problem(n: int, role: str, kind: str, path: Path) -> str:
+    """The problem a reply `verdict_unread()` names is, word for word as the round's reading
+    says it, so a stop's mendable problem and the round's are one string: a bare CHANGES's
+    (`_bare_changes()`), else `_no_verdict()`'s."""
+    return _bare_changes(n, role, kind) if bare_changes(path) else _no_verdict(n, role, kind)
+
+
+# The note of each reviewer reply whose session couldn't run its commands for the machine's room
+# (419 R7): `<reply path from the folder>: <k> of <n> commands refused for room` a line, written by
+# `agent` alone from the session's stream (`unrun_reply()`, `_note_unrun()`), vouched in the
+# records ledger, and read by `verdicts` and `land-verdicts` (`unrun_replies()`).
+UNRUN = Path("runs") / "unrun"
+# Why every reply stops when `UNRUN` is there and the records ledger doesn't vouch for it (R9).
+UNRUN_FORGED = f"{UNRUN.as_posix()} isn't a record the script wrote: remove it, then rerun"
+# The words an unrun reply's problem holds, its mend's cause marker (`MEND_MARKERS`) and the sign
+# a mend or reask reads to tell it the `unrun` part (`unrun_told()`).
+UNRUN_MARK = "its commands were refused for the machine's room, so its verdict isn't read"
+
+
+def unrun_problem(rel: str, why: str) -> str:
+    """The problem a reply `runs/unrun` lists is (419 R8): its path, why, and `UNRUN_MARK`."""
+    return f"{rel}: {why}: {UNRUN_MARK}"
+
+
+def unrun_told(problems: list[str], where: str) -> bool:
+    """Whether `problems` name the reply at `where` (its path from the folder) unrun (419 R11)."""
+    return any(p.startswith(f"{where}: ") and UNRUN_MARK in p for p in problems)
+
+
+def unrun_replies(root: Path, folder: Path) -> tuple[dict[str, str], str | None]:
+    """The replies `UNRUN` lists, `{reply path from the folder: why}`, and `UNRUN_FORGED` when the
+    note is there and the records ledger doesn't vouch for it (419 R9), so a line deleted by hand
+    never lets a reply's verdict count; else None. No note, no reply, no problem."""
+    path = folder / UNRUN
+    if not path.exists():
+        return {}, None
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    found = {}
+    for line in lines:
+        rel, sep, why = line.partition(": ")
+        if sep:
+            found[rel] = why
+    return found, None if vouched(root, folder, path) else UNRUN_FORGED
+
+
+def _note_unrun(root: Path, folder: Path, target: Path, why: str | None) -> None:
+    """`UNRUN` with the reply at `target`'s line dropped, and, when `why` is given (this run's
+    session was unrun, `unrun_reply()`), its line added (419 R7), as `evidence._note_unrecorded()`
+    keeps `runs/unrecorded`: each version vouched in the records ledger before it is written, a
+    note the ledger doesn't vouch for kept unvouched, so the stop it is survives another reply's
+    run, and a note that can't be written left."""
+    path = folder / UNRUN
+    rel = target.relative_to(folder).as_posix()
+    try:
+        old = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        lines = [line for line in old if not line.startswith(f"{rel}: ")]
+        trusted = not path.exists() or vouched(root, folder, path) or (bool(old) and not lines)
+        if why is not None:
+            lines.append(f"{rel}: {why}")
+        if lines or path.is_file():
+            text = "".join(f"{line}\n" for line in lines)
+            if trusted:
+                with suppress(OSError):
+                    _vouch(root, folder, path, text)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+    except (OSError, UnicodeDecodeError):
+        pass
+
+
 def preamble(path: Path) -> bool:
     """Whether a reply holds verdict lines but `opening()` reads none: lines that disagree, none
     of them first, which the run may mend once by asking again. Never read as either verdict."""
@@ -2443,13 +2541,26 @@ def unanswered(path: Path, regex: re.Pattern) -> bool:
 
 
 def verdict_unread(path: Path) -> bool:
-    """Whether a reviewer's reply has no verdict `opening()` reads and a mend may ask for one:
-    verdict lines that disagree (`preamble()`) or none at all (`unanswered()`)."""
-    return preamble(path) or unanswered(path, VERDICT_RE)
+    """Whether a reviewer's reply has no verdict the round can use and a mend may ask for one:
+    verdict lines that disagree (`preamble()`), none at all (`unanswered()`), or a CHANGES that
+    lists no change (`bare_changes()`, 419)."""
+    return preamble(path) or unanswered(path, VERDICT_RE) or bare_changes(path)
+
+
+def reviewer_told(problems: list[str], folder: Path, reply: Path) -> str:
+    """A reviewer's mend or reask words for the stop's `problems`: the `unrun` part when they name
+    its reply unrun (419 R11), chosen first, since an unrun reply may be unread too; else
+    `verdict_told()`'s for a reply with no verdict read; else the evidence mend's."""
+    where = reply.relative_to(folder).as_posix()
+    if unrun_told(problems, where):
+        return prompt_part("mend", "unrun")
+    return verdict_told(reply) if verdict_unread(reply) else evidence_mend(problems, where)
 
 
 def verdict_told(path: Path) -> str:
     """The mend's words for a reply `verdict_unread()` names, saying which the script found."""
+    if bare_changes(path):
+        return prompt_part("mend", "no-change")
     return prompt_part("mend", "verdict" if preamble(path) else "no-verdict")
 
 
@@ -2557,8 +2668,11 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
     its `start` whether a restart or the upgrade starts a run there; and the newest restart
     (`restart`, or None) and the upgrade (`upgrade`, or None), whose round starts the run, the
     newer of the two; and the docs round's reading (`docs_round`, or None, 271), a round complete
-    once its docs reviewer replied and never beyond `[light]`."""
-    rounds, problems = read_rounds(folder, cfg["reviewers"])
+    once its docs reviewer replied and never beyond `[light]`; and the replies `runs/unrun` lists
+    (`unrun`, 419), each left out of its round, an unvouched note a problem (`UNRUN_FORGED`)."""
+    unrun, forged = unrun_replies(root, folder)
+    rounds, problems = read_rounds(folder, cfg["reviewers"], unrun=unrun)
+    problems += [forged] if forged else []
     restarts, wrong = read_restarts(folder)
     problems += wrong
     upgrade, wrong = read_upgrade(folder)
@@ -2591,6 +2705,7 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
             if r["round"] == n:
                 r["complete"] = set(reading["reviewers"]) <= set(r["reviews"])
     run["restart"], run["upgrade"] = restart, upgrade
+    run["unrun"] = unrun
     return rounds, problems, run
 
 
@@ -7408,7 +7523,7 @@ MEND_CAUSES = Path("runs") / "mend-causes"
 MEND_CAUSE_NAMES = (
     "no-evidence", "no-record", "read-cited", "never-run", "no-exit", "red-run", "part-run",
     "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers",
-    "refused", "copied", "hook-refused", "other",
+    "refused", "copied", "hook-refused", "change-lines", "unrun", "other",
 )  # fmt: skip
 # The names a record from before the verifier became the arbiter holds, each read as the name it
 # has now: a role (`costs.jsonl`'s `role`, `runs/<role>.sessions`, `runs/mended`), a build step
@@ -7450,7 +7565,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "directed": "directions"},
         "decided": {"main": "decided answer", "version": "decided version",
                     "reviews": "round rel", "again": "decided answer"},
-        "mend": {"evidence": "problems", "verdict": "", "no-verdict": "", "decision": "",
+        "mend": {"evidence": "problems", "verdict": "", "no-verdict": "", "no-change": "",
+                 "unrun": "", "decision": "",
                  "no-decision": "", "confirm": "problems", "reason": "", "arbitrate": "problems"},
         "reask": {"builder": "rel round"},
         "resolve": {"main": "files", "gone": "gone inbox"},
@@ -7714,13 +7830,15 @@ def reasked(folder: Path) -> set[tuple[str, int]]:
 
 def verdict_mend(folder: Path, state: dict, role: str | None) -> bool:
     """Whether `mend` for `role` resumes that agent's own session to answer in its shape: a
-    reviewer whose reply in the last round holds no verdict the script reads (`verdict_unread()`),
+    reviewer whose reply in the last round holds no verdict the script reads (`verdict_unread()`)
+    or whose session couldn't run its commands (`unrun_told()`, 419, so it keeps what it read),
     the approver, or the arbiter. A behaviour check owing evidence runs afresh instead."""
     if role in ("approver", "arbiter"):
         return True
     rnd = state["rounds"][-1]["round"] if state.get("rounds") else 0
     reply = folder / "reviews" / f"round-{rnd}" / f"{role}.md"
-    return bool(rnd) and role in REVIEWERS and verdict_unread(reply)
+    unrun = unrun_told(state.get("problems") or [], f"reviews/round-{rnd}/{role}.md")
+    return bool(rnd) and role in REVIEWERS and (unrun or verdict_unread(reply))
 
 
 def agent_name(role: str) -> str:
@@ -7941,6 +8059,20 @@ def rules_finding(capture: dict) -> str | None:
 # seconds; the Bash tool's timeouts are raised by as much (`bash_timeouts()`).
 COMMAND_WAIT = 5 * 60
 COMMAND_BUSY_EXIT = 75
+# The one line `command-run` prints on stderr past that wait (R7), `what` one of `ROOM_WHAT`, and
+# the regex that reads it back out of a session's stream (419 R6): built from the line itself, so
+# the writer and the reader can't drift. Named apart from parking's `BUSY_RE`, a host's own line.
+ROOM_LINE = "{change}: {what} stayed short for {waited}s, so the command didn't run"
+ROOM_WHAT = ("the machine's slots", "memory")
+ROOM_RE = re.compile(
+    "^"
+    + re.escape(ROOM_LINE)
+    .replace(re.escape("{change}"), r"\S+")
+    .replace(re.escape("{what}"), "(?:" + "|".join(map(re.escape, ROOM_WHAT)) + ")")
+    .replace(re.escape("{waited}"), r"[0-9.e+-]+")
+    + r"[ \t\r]*$",
+    re.M,
+)
 # The Bash tool's own timeouts, in milliseconds, and the variables a host sets them by.
 BASH_TIMEOUTS = {"BASH_DEFAULT_TIMEOUT_MS": 120_000, "BASH_MAX_TIMEOUT_MS": 600_000}
 # The permission modes under which a host's rules can't be bypassed or newly refused (D6).
@@ -8280,7 +8412,7 @@ def command_audit(plan: dict, log: Path, done: object) -> str | None:
 @contextmanager
 def agent_hold(
     root: Path, machine: dict, change: str, kind: str = "agent", level: str = "normal",
-    record: Path | None = None,
+    record: Path | None = None, whole: bool = False,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """`machine_slots()` for an agent session (355 R4), its wait recorded in `record`, the change
     folder, when there is one (359 R10). With per-command holds (`command_slots()`, 363), the
@@ -8288,9 +8420,11 @@ def agent_hold(
     for nothing (R2), but still writes its use row, at weight 0, and `AGENT_HOLD` holds the plan
     for `_claude()`. Under the fallback it holds `kind`'s weight for the whole session, as
     before: `agent`, or `ui-agent` for a UI reviewer whose hold covers its screenshots, its
-    weight in `AGENT_HOLD` for the block."""
+    weight in `AGENT_HOLD` for the block. `whole` takes the fallback whatever `command_slots()`
+    would say (419 R11): the session waits its turn for its weight and holds it while it runs,
+    and its commands, run with no wrapper, can't be refused for room."""
     weight = step_weight(kind, machine["slots"], machine["gate_jobs"])
-    plan = command_slots(root, change, level, record)
+    plan = None if whole else command_slots(root, change, level, record)
     held = weight if plan is not None else 0
     with machine_slots(
         root, machine, change, kind, level, held, step="agent", record=record
@@ -8390,8 +8524,8 @@ def cmd_command_run(
                 print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
                 return 127
     except SlotWaitExpired as e:
-        what = "memory" if isinstance(e, MemoryWaitExpired) else "the machine's slots"
-        print(f"{change}: {what} stayed short for {e.waited:g}s, so the command didn't run",
+        what = ROOM_WHAT[1] if isinstance(e, MemoryWaitExpired) else ROOM_WHAT[0]
+        print(ROOM_LINE.format(change=change, what=what, waited=f"{e.waited:g}"),
               file=sys.stderr, flush=True)  # fmt: skip
         return COMMAND_BUSY_EXIT
     return 128 - done.returncode if done.returncode < 0 else done.returncode
@@ -8423,7 +8557,7 @@ def holds(role: str, reply: str, task: str | None = None) -> bool:
     the file."""
     lines = reply.splitlines()
     if role in REVIEWERS:
-        return any(map(VERDICT_RE.match, lines))
+        return any(map(VERDICT_RE.match, lines)) or unrun_said(reply)
     if role == "approver":
         return any(map(CHECKS_RE.match if task == "land-checks" else DECISION_RE.match, lines))
     if role == "arbiter":
@@ -8433,6 +8567,39 @@ def holds(role: str, reply: str, task: str | None = None) -> bool:
     if role == "autopilot-planner":
         return any(re.match(r"^\s*(- WAVE:|NONE\s*$)", line) for line in lines)
     return evidence.EVIDENCE in [line.strip() for line in lines]
+
+
+# A reviewer's first line saying what couldn't run for the machine's room (419 R15): no verdict,
+# and believed only beside a refusal its session's stream shows (`unrun_reply()`).
+UNRUN_RE = re.compile(r"^\s*UNRUN:")
+
+
+def unrun_said(reply: str) -> bool:
+    """Whether a reply's first line that isn't blank opens `UNRUN:` (419 R13)."""
+    first = next((line for line in reply.splitlines() if line.strip()), "")
+    return bool(UNRUN_RE.match(first))
+
+
+def _refused_for_room(call: dict) -> bool:
+    """Whether a shell call exited `COMMAND_BUSY_EXIT` with `command-run`'s line (`ROOM_RE`):
+    refused for the machine's slots or memory, never run. A 75 of the command's own isn't."""
+    return call.get("exit") == COMMAND_BUSY_EXIT and bool(ROOM_RE.search(call.get("output") or ""))
+
+
+def unrun_reply(calls: list[dict] | None, reply: str) -> str | None:
+    """Why a reviewer's session couldn't run its commands, `<k> of <n> commands refused for room`,
+    or None (419 R5): read from the calls its own stream shows (`evidence.session_calls()`), never
+    the reply's claims alone. Unrun when the session started a call and every started call was
+    refused for room (`_refused_for_room()`), or when one was and the reply opens `UNRUN:`
+    (`unrun_said()`). A call the harness refused before it ran (`evidence._refused()`) never
+    started; no stream (None), no call, or a 75 without the line is never unrun. Pure."""
+    if not calls:
+        return None
+    started = [c for c in calls if not evidence._refused(c)]
+    refused = [c for c in started if _refused_for_room(c)]
+    if not refused or (len(refused) < len(started) and not unrun_said(reply)):
+        return None
+    return f"{len(refused)} of {len(started)} commands refused for room"
 
 
 def purpose_of(
@@ -8887,7 +9054,7 @@ def _task_prompt(
         )
     if verdict_mend(folder, state, role):
         reply = folder / "reviews" / f"round-{reviewed}" / f"{role}.md"
-        return verdict_told(reply), reply, False
+        return reviewer_told(state["problems"], folder, reply), reply, False
     if role == "builder":
         where = f"build/round-{state['built']}.md"
         return evidence_mend(state["problems"], where), folder / where, False
@@ -8931,7 +9098,7 @@ def _reask_prompt(
         return f"{own[0]}\n\n{mend[0]}", mend[1], False
     where = f"reviews/round-{reviewed}/{role}.md"
     reply = folder / where
-    told = verdict_told(reply) if verdict_unread(reply) else evidence_mend(state["problems"], where)
+    told = reviewer_told(state["problems"], folder, reply)
     return f"{head}{prompt_part('review', 'main', round=reviewed)} {told}", reply, False
 
 
@@ -8939,7 +9106,9 @@ def _reask_prompt(
 # a more specific marker comes before one it holds (`READ_NOT_RUN` before `CITED_NEVER_RAN`).
 MEND_MARKERS = (
     (NO_DECISION, "decision-lines"), (UNCARRIED, "uncarried-default"), (NO_REASON, "no-reason"),
-    ("holds no VERDICT", "verdict-lines"), (evidence.EVIDENCE_NO_SECTION, "no-evidence"),
+    (UNRUN_MARK, "unrun"), ("holds no VERDICT", "verdict-lines"),
+    (NO_CHANGE_LINE, "change-lines"),
+    (evidence.EVIDENCE_NO_SECTION, "no-evidence"),
     (evidence.EVIDENCE_CITES_NOTHING, "no-evidence"), (evidence.EVIDENCE_NO_RECORD, "no-record"),
     (evidence.READ_NOT_RUN, "read-cited"), (evidence.CITED_REFUSED, "refused"),
     (evidence.CITED_HOOK_REFUSED, "hook-refused"),
@@ -9117,8 +9286,9 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
             gone = [p for p in state["problems"] if p.startswith(f"reviews/land-{n}/{VERIFIED}")]
             told = prompt_part("mend", "arbitrate", problems="; ".join(gone))
             return told, where / VERIFIED, False
-        if verdict_unread(where / f"{role}.md"):
-            return verdict_told(where / f"{role}.md"), where / f"{role}.md", False
+        reply = where / f"{role}.md"
+        if unrun_told(state["problems"], f"reviews/land-{n}/{role}.md") or verdict_unread(reply):
+            return reviewer_told(state["problems"], folder, reply), reply, False
         planned = _land_task(root, folder, "land-review", role)
         if isinstance(planned, str):
             return planned
@@ -9139,10 +9309,8 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
         if role == "arbiter":
             gone = [p for p in state["problems"] if p.startswith(f"reviews/land-{n}/{VERIFIED}")]
             told = prompt_part("mend", "arbitrate", problems="; ".join(gone))
-        elif verdict_unread(where / f"{role}.md"):
-            told = verdict_told(where / f"{role}.md")
         else:
-            told = evidence_mend(state["problems"], f"reviews/land-{n}/{role}.md")
+            told = reviewer_told(state["problems"], folder, where / f"{role}.md")
         return f"{own[0]} {told}", own[1], False
     if task == "land-review":
         if role not in REVIEWERS:
@@ -9317,6 +9485,13 @@ def cmd_agent(
     replaced = replaced_digest(target, root) if mending else None
     if mending:
         causes = mend_causes(role, mend_problems(root, folder, cfg, state, task, target))
+    # A mend or reask of a reply whose session couldn't run its commands holds its session whole,
+    # so it waits for room and none of its commands can be refused for it (419 R11).
+    starved = (
+        mending
+        and role in REVIEWERS
+        and target.relative_to(folder).as_posix() in unrun_replies(root, folder)[0]
+    )
     # Under autopilot alone, the spec-writer, builder and approver are asked to name a contract
     # they'd break or relax (R20), which holds the change.
     if task in CONTRACT_TASKS and autopilot_running(root):
@@ -9339,7 +9514,9 @@ def cmd_agent(
     upgrade = state.get("upgraded")
     at_p = bool(upgrade) and state["next"] == "build" and state["round"] == upgrade["round"]
     resumed = resumed or (task == "build" and at_p)
-    resumed = resumed or bool(task == "land-mend" and (role == "arbiter" or verdict_unread(target)))
+    resumed = resumed or bool(
+        task == "land-mend" and (role == "arbiter" or starved or verdict_unread(target))
+    )
     if resumed:
         # A run in flight across the rename holds its arbiter's session under the old name.
         old = [k for k, v in RENAMED.items() if v == agent_name(role)]
@@ -9368,6 +9545,7 @@ def cmd_agent(
                 "ui-agent" if shooting else "agent",
                 level,
                 record=folder,
+                whole=starved,
             )
         )
     except SlotWaitExpired as e:
@@ -9504,6 +9682,13 @@ def cmd_agent(
         out["evidence"] = evidence._record_evidence(
             root, folder, target, session, task, calls, replaced
         )
+    # Whether a reviewer's session could run its commands, from its own stream: its line in
+    # `runs/unrun` dropped, and added only when this run's session couldn't (419 R7).
+    if role in REVIEWERS and task in (*reviewing, "mend", "land-mend"):
+        why = unrun_reply(calls, reply)
+        _note_unrun(root, folder, target, why)
+        if why:
+            out["unrun"] = why
     if mending:
         landed = task in LAND_TASKS
         rnd = f"land-{land_round(folder)}" if landed else mend_round(state, role)

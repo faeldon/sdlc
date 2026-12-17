@@ -4228,6 +4228,71 @@ def test_a_landing_reply_with_no_verdict_is_mended_then_reasked_then_stopped(
 
 
 @needs_uv
+def test_a_landing_bare_changes_is_mended_never_arbitrated(tmp_path, capsys, monkeypatch) -> None:
+    """419 R4: a landing reviewer's `VERDICT: CHANGES` with no `- CHANGE:` line is its role's to
+    give again: `mend`, told the `no-change` part, then `reask`, then the ship-by-hand stop; never
+    `arbitrate`, nor a bare stop."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    reply = folder / "reviews" / "land-1" / "behaviour.md"
+    bare = "VERDICT: CHANGES\n\nIt breaks on reopen.\n"
+    reply.write_text(bare, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "reviewer-behaviour.sessions").write_text("s-b\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
+    assert out["problems"] == [factory._bare_changes(1, "behaviour", "land")], out
+    calls = _replies(monkeypatch, bare)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0, out
+    assert calls[0][-2:] == ["--resume", "s-b"]
+    assert calls[0][calls[0].index("-p") + 1] == factory.prompt_part("mend", "no-change")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["reask"]) == ("reask", ["behaviour"]), out
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 0, out
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "stop" and "/sdlc:ship 001" in out["problems"][-1], out
+
+
+@needs_uv
+def test_a_landing_unrun_pass_is_mended_not_counted(tmp_path, capsys, monkeypatch) -> None:
+    """419 R12: a landing reviewer whose every command was refused for the machine's room has its
+    PASS left out of `reviews`: `land-verdicts` names `mend`, never `pass`; the `land-mend`
+    resumes it, told the `unrun` part, under the whole-session hold; once its session runs its
+    commands, the PASS counts."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    busy = f"Exit code 75\n{folder.name}: the machine's slots stayed short for 300s, so the "
+    busy += "command didn't run"
+    refused = [{"command": "head -5 intent.md", "exit": 75, "why": None, "output": busy}]
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [PASSED], None, None, refused))
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-review", "behaviour", None)
+    assert code == 0 and out["unrun"] == "1 of 1 commands refused for room", out
+    session = out["session"]
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
+    assert "behaviour" not in out["reviews"], "an unrun PASS never counts toward pass"
+    assert factory.UNRUN_MARK in out["problems"][0], out
+    seen = []
+
+    def mend(argv, cwd):
+        seen.append((argv, factory.AGENT_HOLD.get("commands"), factory.AGENT_HOLD["weight"]))
+        return 0, [PASSED], None, None, said_calls(PASSED)
+
+    monkeypatch.setattr(factory, "_claude", mend)
+    monkeypatch.setattr(factory, "command_slots", lambda *a: {"version": "x", "where": tmp_path})
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0 and "unrun" not in out, out
+    [(argv, commands, weight)] = seen
+    assert argv[-2:] == ["--resume", session], "the reviewer keeps what it read"
+    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "unrun")
+    assert commands is None and weight > 0, "held whole, with no per-command wrapper"
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "pass" and "behaviour" in out["reviews"], out
+
+
+@needs_uv
 def test_a_landing_stops_for_cause_even_beside_a_mendable_problem(tmp_path, capsys) -> None:
     """109 R6: a red landing gate beside a missing record stops the landing: no mend moves it."""
     config = '[commands]\ncheck = "test ! -f broken.txt"\n'

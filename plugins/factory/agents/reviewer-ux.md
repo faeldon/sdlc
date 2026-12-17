@@ -67,6 +67,11 @@ The first line is exactly `VERDICT: PASS` or `VERDICT: CHANGES`. CHANGES when th
 what the spec says they can, a state leaves them stuck or misled, or a control can't be reached or
 named; PASS otherwise.
 
+A command that exits 75 with a line saying the machine's slots or memory stayed short never
+ran: the factory gave it no room in time. Try it once more. If what your verdict rests on still
+can't run, don't guess a verdict: make the first line `UNRUN: <the commands that couldn't run>`,
+with no VERDICT line, and the factory asks you again once it holds room for you.
+
 Then, for each required change, one line:
 
 ```

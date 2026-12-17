@@ -103,6 +103,11 @@ Critical finding (broken behaviour, data loss, a broken invariant) or Required o
 with no code, or with neither a test that would fail without it nor a `checks.md` check that
 proves it (only a revert could fail it), a wrong abstraction, poor error handling); PASS otherwise.
 
+A command that exits 75 with a line saying the machine's slots or memory stayed short never
+ran: the factory gave it no room in time. Try it once more. If what your verdict rests on still
+can't run, don't guess a verdict: make the first line `UNRUN: <the commands that couldn't run>`,
+with no VERDICT line, and the factory asks you again once it holds room for you.
+
 Then, for each Critical or Required finding, one line:
 
 ```
