@@ -145,13 +145,6 @@ whose Claude Code lacks it still runs (O1). The first audit, by hand, is
 Theme: retro
 Raised 2026-12-07.
 
-## [2026-12-08-31] [idea] A retried land-fix commit still adds the Fixed while landing paragraph
-
-Left undone by 311-kept-change-back-to-factory, carried forward when it landed: If `_say_fixed()` fails, or the process dies, after `_amend_record()` has amended the fix in, a rerun of `land-fix --commit` finds nothing changed and takes the already-made path, so the `Fixed while landing` paragraph is never added (the code and test reviewers' nit, round 1).
-See .sdlc/work/311-kept-change-back-to-factory/notes.md in its commit.
-Raised 2026-12-08.
-Theme: landing
-
 ## [2026-12-10-1] [idea] Retro shows escapes by the window the introducing change closed in
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: report the escape rate by the window the introducing change closed in, beside the window the bug was reported in, and how many escapes came from changes older than the window. The 0.39 counted 13 escapes from changes closed before it, and read as a fourfold rise.
@@ -263,14 +256,6 @@ Cost: S
 Value: med
 Raised by: 377-user-only-writes-ask
 
-## [2026-12-15-5] [idea] Bring a far-behind change up to date before the train stacks it
-
-A change past `[land] behind` gets only the `behind` signal from `land-check`; `train --begin` stacks it as it is, so each train resolves the same conflicts again through the resolver and meets the base's newer rules (a test the base added, an ignore line it added) for the first time at the gate. `train --begin`, or `land-check` past the threshold, could run `fresh` before the first stack, so the conflict is resolved once. The resolver should also read a side that deletes lines as a deletion, never "keep both": one resolution kept a test the base had deliberately deleted, caught only by a later review.
-
-Paths: plugins/factory/scripts/landing.py, plugins/factory/agents/resolver.md
-Issue: #384
-Theme: landing
-
 ## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
 
 Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
@@ -313,12 +298,6 @@ Raised 2026-12-16.
 Read each change's records once in retro(). scripts/retro.py's report_figures() reads every change in the window separately for autonomy, specs, cost and the pipeline, each through _records_at(), whose every file read is one `git show` with no cache. Within one retro() a change's decision.md is read three times (scripts/factory_records.py and scripts/retro.py), its Close message twice (scripts/sdlc.py), runs/ejections.jsonl twice and its build listing twice. Core has no read memo; the factory got git_memo() in 385 and 388. From tests/test_retro.py's durations (2026-12-15, one worker): retro() costs about 0.37 s on an empty repo, each hand-built change in the window adds 0.4 to 0.5 s and each factory change about 0.7 s, so the cost grows with every change a retrospective covers, and the file's 216 full calls are about four-fifths of its 450 s. None of this is profiled yet, so profile first: count git processes per retro() by caller on a window of about ten factory changes and record it in notes.md. Then remove the repeats where the count says they are: read a change's records once per retro() and hand them to each section, or batch the reads. retro() writes nothing within a call, so a per-call cache has no write to go stale on; retro-commit and the host commands retro runs stay outside it. Pin a bound on git processes for a window of N changes, as tests/test_git_reads.py does for the factory, and that the report is byte-identical before and after on the same repo. Record the count and tests/test_retro.py's summed durations, before and after, in notes.md.
 Theme: retro
 Raised 2026-12-16.
-
-## [2026-12-17-2] [idea] The review-staleness signal honours the base branch's ignore rules
-
-Left undone by 405-landing-honours-the-base-ignore, carried forward when it landed: The review-staleness signal (`land_unreviewed()`, through `factory._tree_hashes()` and `_changed_with_fork()`) still counts an untracked file the base ignores as "changed since its last review", and the build-round snapshot records it. So a gate's output written before the commit takes an `auto` landing away (the gate is the person's), and a relanded change carrying such output asks the person. This change covers the untracked and dirty checks alone, as its intent scopes; the test lands as the person for that reason.
-See .sdlc/work/405-landing-honours-the-base-ignore/notes.md in its commit.
-Raised 2026-12-17.
 
 ## [2026-12-17-5] [bug] A reviewer that couldn't run any command stops the factory run with no way on
 
@@ -371,3 +350,24 @@ Raised 2026-12-17.
 Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forward when it landed: 414's gate went red twice on a scratch repo's `git add -A` exiting 128, each time in a different test unrelated to the change (`test_factory_seed.py`, then `test_retro.py`), and each passing alone. The tests' `_git` helpers raise `CalledProcessError` without git's stderr, so the gate's tail never says why; showing stderr on failure would let the next one be diagnosed.
 See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
 Raised 2026-12-17.
+
+## [2026-12-17-12] [nit] filter the gate compare and the acceptance digest through `_unlanded()`
+
+Left undone by 415-landing-follow-ups-ignore-retry-and-behind, filed as a nit when it landed: `factory._tree_hashes()` still counts a path the base ignores in its two other readers: the gate's before/after compare (whether the gate changed the tree) and the build's identity digest for acceptance (`accept_build()`). Neither is the review staleness this change was for, but a gate's ignored output written between the build gate and the landing could still move the digest; filter them through `landing._unlanded()` if a landing is ever seen held on it.
+See .sdlc/work/415-landing-follow-ups-ignore-retry-and-behind/notes.md in its commit.
+
+Theme: robustness
+Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
+Cost: S
+Value: low
+Raised by: 415-landing-follow-ups-ignore-retry-and-behind
+
+## [2026-12-17-13] [nit] begin moves branches before writing train state, so a crash between the two leaves moved branches and no record of them; record the undo first (see Medium)
+
+Raised by the security review of 415-landing-follow-ups-ignore-retry-and-behind, round 1: plugins/factory/scripts/landing.py:3310: begin moves branches before writing train state, so a crash between the two leaves moved branches and no record of them; record the undo first (see Medium)
+
+Theme: robustness
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 415-landing-follow-ups-ignore-retry-and-behind (contract)
