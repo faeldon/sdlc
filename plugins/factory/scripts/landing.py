@@ -845,7 +845,8 @@ def land_unreviewed(root: Path, folder: Path, cfg: dict) -> list[str] | None:
     """The paths the change touches that hash otherwise than in the newest complete build round's
     snapshot, whose reviewers read exactly that content: changed since its last review, by hand or
     by `sdlc.py resolve`. A path absent from both is unchanged, and the change folders never count
-    (`_changed_paths()`). None with no complete round, no snapshot of it, or no base branch."""
+    (`_changed_paths()`), nor does a path that can never land (`_unlanded()`, 415), a gate's
+    output the base ignores. None with no complete round, no snapshot of it, or no base branch."""
     rounds, _, _ = factory._rounds_at_depth(root, folder, cfg)
     done = [r["round"] for r in rounds if r["complete"]]
     snap = factory.read_snapshot(folder, done[-1]) if done else None
@@ -853,10 +854,33 @@ def land_unreviewed(root: Path, folder: Path, cfg: dict) -> list[str] | None:
     if snap is None or base is None:
         return None
     now = factory._tree_hashes(root, base)
-    return sorted(p for p in set(now) | set(snap) if now.get(p) != snap.get(p))
+    differ = [p for p in set(now) | set(snap) if now.get(p) != snap.get(p)]
+    never = _unlanded(root, base, differ)
+    return sorted(p for p in differ if p not in never)
+
+
+def _unlanded(root: Path, base: str, paths: list[str]) -> set[str]:
+    """Which of `paths` can never land (415): outside the change's tracked diff against where it
+    left `base` (committed and worktree edits of tracked files, deletions among them), and ignored
+    by the base's committed rules (`_base_ignored()`, 405), as a gate's output an older branch's
+    rules don't ignore. A tracked path always lands, so never one. Empty with no merge base or a
+    git read failing: every path then counts, as before."""
+    fork = factory._git(root, "merge-base", base, "HEAD") if paths else None
+    if not fork:
+        return set()
+    tracked = factory._git_z(root, "diff", "--name-only", "-z", "--no-renames", fork)
+    if tracked is None:
+        return set()
+    return _base_ignored(root, [p for p in paths if p not in set(tracked)])
 
 
 UNREVIEWED_UNKNOWN = "no snapshot of its last review"
+# What the yes does for a change past `[land] behind` (415): `train --begin` brings it up to date
+# on the base before its first stack (`_bring_up_behind()`), said in its signal and the question.
+BEHIND_SAID = (
+    "brought up to date on the base before its first stack, a conflict git can't settle left out "
+    "for you to resolve by hand"
+)
 
 
 # Each signal's kind (216 R25), in the order `land_signals()` can give them: what autopilot's
@@ -1084,7 +1108,8 @@ def land_signals(
     `kinds`, when given, gets each signal's kind (`SIGNAL_KINDS`) added, one for each string, in
     the same order (216 R25). `behind` is how far the change's branch is behind the base branch
     and the paths both changed since they parted (`_behind_base()`), a signal at `[land] behind`
-    commits or more (289 R1): advice, never an exclusion. With `probe`, the base branch's
+    commits or more (289 R1), never an exclusion: `train --begin` brings such a change up to date
+    before its first stack (`_bring_up_behind()`, 415). With `probe`, the base branch's
     `[land] probe` runs once for the change when set (`run_probe()`, 365 R7): a refusal, or an
     answer it couldn't read, is a signal, never an exclusion (R8)."""
     signals, excluded = [], []
@@ -1144,7 +1169,7 @@ def land_signals(
         count, shared = behind
         both = f"; both changed {', '.join(shared[:5])}" if shared else ""
         add("behind", f"{count} commits behind {factory._base(worktree) or 'the base branch'}"
-            f"{both}: leave one out to rebuild it on today's base")  # fmt: skip
+            f"{both}: {BEHIND_SAID}")  # fmt: skip
     impact = read_impact(folder)
     if impact is None:
         add("impact", "decision.md proposes no `- IMPACT:`")
@@ -1246,7 +1271,8 @@ def land_question(
     whose `build` is true, `build_due()`), for failed, inconclusive or skipped cases approved as
     shown, for a host probe's refusal or unread answer approved as shown (365 R9), for the
     dispositions and confirmations, for the agents' nits to file, for a fix carried from an
-    earlier landing (400 R3), and for `How to recover:`, each only when some change in the batch
+    earlier landing (400 R3), for a far-behind change brought up to date before its first stack
+    (`behind`, 415), and for `How to recover:`, each only when some change in the batch
     has one, and the cases' total ceiling, the sum of each
     change's own cap (313 R16); what the train does (stacked in this order, gated once at the
     tip, a red tip bisected and the change at fault left out, a conflict resolved by one landing
@@ -1302,6 +1328,8 @@ def land_question(
         parts.append("its agents' nits filed as shown")
     if any(c.get("carried") for c in batch):
         parts.append("its carried fixes made again as shown")
+    if any(c.get("behind") for c in batch):
+        parts.append(f"its far-behind changes {BEHIND_SAID.replace('the base', base, 1)}")
     if any(c["recover"] for c in batch):
         parts.append("with how to recover shown")
     resolved = "a conflict resolved by one landing agent and reviewed again"
@@ -1386,6 +1414,9 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
         # (365 R2).
         if "probe" in kinds:
             entry["probe"] = signals[kinds.index("probe")]
+        # Only a change `train --begin` brings up to date carries the key (415).
+        if "behind" in kinds:
+            entry["behind"] = True
         if excluded:
             left_out.append({**entry, "excluded": excluded})
         elif len(batch) >= cfg["land"]["batch"]:
@@ -2604,7 +2635,9 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
     a run record beside them (350), every tracked path outside the folder, and each untracked one
     `--ask` didn't list in `build/land-<round>.untracked` (`_untracked_outside()`, written once,
     vouched first, read only while the records ledger vouches for it, 298 R3), its message then
-    saying the fix (`_say_fixed()`, 311 R8). An untracked path
+    saying the fix (`_say_fixed()`, 311 R8), and the paths listed in `build/land-<round>.fixed`,
+    vouched and amended in with them, so a rerun that finds nothing changed after the amend says
+    the fix it made and reports it `fixed` (415). An untracked path
     it listed, or any with no vouched list, is a stray, not the builder's: refused, named, nothing
     amended (252). With nothing changed, it goes on only when the
     builder's report answers `FIX: ALREADY MADE` with its evidence (`_not_already_made()`), and
@@ -2644,19 +2677,47 @@ def cmd_land_fix(root: Path, ident: str, ask: str | None, commit: bool) -> int:
         # A carried fix is done with once made, its removal in the fix's own amend, or, already
         # made, in the landing's next record amend (400 R5).
         carried = folder / LAND_FIX_CARRIED
-        if not fixed:
+        words = factory.land_ask(folder, n) or ""
+        marker = _fix_made_path(folder, n)
+        # Read from the commit, never the worktree: only an amend that was made counts.
+        code, committed = (
+            factory._git_call(root, ("show", f"HEAD:{marker.relative_to(root).as_posix()}"), "text")
+            if not fixed
+            else (1, "")
+        )
+        record = marker.relative_to(folder).as_posix()
+        amended = (
+            committed.splitlines()
+            if not code and factory.vouched_text(root, folder, record, committed)
+            else None
+        )
+        made_now = bool(fixed)
+        if amended is not None:
+            # An earlier run amended the fix in and stopped before saying it (415): say it now.
+            if why := _say_fixed(root, folder, n, words):
+                return factory.emit({**out, "refusals": [why]}, 1)
+            fixed, made_now = amended, True
+        elif not fixed:
             if refusals := _not_already_made(root, folder, n):
                 return factory.emit({**out, "refusals": refusals}, 1)
             carried.unlink(missing_ok=True)
         else:
             carried.unlink(missing_ok=True)
-            if why := _amend_record(root, folder, also=fixed) or _say_fixed(
-                root, folder, n, factory.land_ask(folder, n) or ""
-            ):
+            # The marker goes into the fix's own amend, vouched first, so a rerun after the amend
+            # knows the fix was made and only its paragraph may be missing (415).
+            text = "".join(f"{p}\n" for p in fixed)
+            try:
+                factory._vouch(root, folder, marker, text)
+            except OSError:
+                pass  # no marker: a rerun after a stop reads as before
+            else:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(text, encoding="utf-8", newline="\n")
+            if why := _amend_record(root, folder, also=fixed) or _say_fixed(root, folder, n, words):
                 return factory.emit({**out, "refusals": [why]}, 1)
         _train_fix(root, folder, done=True)
         head = factory._git(root, "rev-parse", "--short", "HEAD")
-        made = {"fixed": fixed, "already_made": not fixed, "head": head}
+        made = {"fixed": fixed, "already_made": not made_now, "head": head}
         return factory.emit({**out, "round": n, **made})
     meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     if meta.get("stage") != "shipped":
@@ -2746,6 +2807,12 @@ def _fix_untracked_path(folder: Path, n: int) -> Path:
     """Where `land-fix --ask` lists the untracked paths outside change `folder` as landing round
     `n` opened, one a line, beside the round's ask file (252)."""
     return folder / "build" / f"land-{n}.untracked"
+
+
+def _fix_made_path(folder: Path, n: int) -> Path:
+    """Where `land-fix --commit` lists the paths it amended in for landing round `n`, one a line,
+    vouched and amended in with them, so a rerun after the amend knows the fix was made (415)."""
+    return folder / "build" / f"land-{n}.fixed"
 
 
 def _untracked_outside(entries: list[tuple[str, str]], folder: Path, root: Path) -> list[str]:
@@ -3248,6 +3315,9 @@ def _train_begin(
     given, why = _persons_impacts(picked, by, impacts or [])
     if why:
         return factory.emit({"refusals": [why]}, 1)
+    brought, left = _bring_up_behind(cfg, picked, base)
+    if len(left) == len(picked):
+        return factory.emit({"refusals": list(left.values())}, 1)
     tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or ""
     # The landing round each change already has, from an earlier train: this train never judges
     # a change by that round's replies (`_fresh_round()` opens a new one).
@@ -3278,13 +3348,45 @@ def _train_begin(
         "ejections": [],
         "began": factory._utc_now(),
     }  # fmt: skip
+    # A far-behind change git couldn't bring up to date is left out from the start, as ejected
+    # on a refusal: nothing was stacked or committed, so there is nothing to put back (415).
+    for name, reason in left.items():
+        state["changes"][name]["ejected"] = reason
+        state["ejections"].append({"change": name, "reason": reason, "cause": "refusal",
+                                   "first": False})  # fmt: skip
     write_train(main, state)
     _log_train(main, {"began": state["began"]})
     out = {"state": "begun", "order": state["order"], "by": by, "base": base, "tip": tip}
+    if brought or left:
+        out["brought_up"] = brought
+        out["left_out"] = [{"change": n, "reason": why} for n, why in left.items()]
     if stored:
         out["fixes"] = [{"change": n, "ask": stored[n]["ask"]} for n in state["order"]
                         if n in stored]  # fmt: skip
     return factory.emit(out)
+
+
+def _bring_up_behind(
+    cfg: dict, picked: list[dict], base: str
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Each picked change at or past `[land] behind` commits behind `base` (`_behind_base()`),
+    brought up to date in its worktree before the train's first stack, by `fresh`'s own move
+    (`factory.fresh_branch()`), so its conflicts are settled once, by git, and the train's `pre`
+    for it is the commit on today's base (415). The landing's question names it (`BEHIND_SAID`).
+    `fresh`'s state by change, and why by change for one it refused: a conflict git can't settle,
+    aborted and left as it was for the person, never resolved by an agent."""
+    bound = cfg["land"].get("behind", factory.DEFAULTS["land"]["behind"])
+    brought, left = {}, {}
+    for r in picked:
+        tree = Path(r["worktree"])
+        if _behind_base(tree, base)[0] < bound:
+            continue
+        state, _, why = factory.fresh_branch(tree, r["change"], base)
+        if why:
+            left[r["change"]] = f"couldn't be brought up to date on {base}: {why}"
+        else:
+            brought[r["change"]] = state
+    return brought, left
 
 
 def _stored_fixes(

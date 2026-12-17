@@ -44,6 +44,10 @@ ran, in either shell.
 - **Keep every change's intent.** Each side's change stays as it was built: where both changed
   the same code, combine them so each still does what its spec says. Where they truly can't both
   hold, keep what each spec requires and say what you couldn't keep.
+- **A side that deletes lines is a deletion to keep, never "keep both".** Where one side removed
+  lines (a test, a rule, a block) and the other left them as they were, the removal is that side's
+  change: the merged file goes without them. Keep both only where each side added or changed
+  lines of its own; a line one side deleted and the other only kept is never one of those.
 - **Never re-implement either side.** No new behaviour, no refactor, no rename, no fix to anything
   you notice on the way: put what you noticed in your report instead.
 - **Remove every conflict marker.** A marker left in a file is refused by the script.

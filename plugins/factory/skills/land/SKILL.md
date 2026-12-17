@@ -127,8 +127,9 @@ that didn't read (its cap unknown), and a skip with why; and the question,
 asking`, and go to Step 3 with `--by auto`. A signal is anything the plugin's rules don't let it
 decide alone: a sensitive or irreversible path, `impact: major` or none proposed, an ESCALATE, a
 decision still open or assumed, an issue someone filed (`closes:`), a branch at least `[land]
-behind` commits behind the base branch (`behind`, with the paths both changed: `leave one out`
-rebuilds it on today's base), a resolved conflict no
+behind` commits behind the base branch (`behind`, with the paths both changed: the yes brings it
+up to date on the base at `train --begin`, before its first stack, and leaves out one whose
+conflict git can't settle, for the person), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), a fix
 made while landing, a fix carried from an earlier landing (`carried`, shown as `Carried fix:`,
 which autopilot never lands), changes its last landing review kept (`kept`), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
@@ -222,6 +223,10 @@ fixes and the impacts, with `--by person` only):
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --begin <NNN…> --by <auto or person>
 ```
+
+Its `brought_up` names each far-behind change it brought up to date, and `left_out` each one git
+couldn't, with why: say each in a line. A change left out is ejected from the start; the rest
+begin.
 
 And start the loop with the Bash tool's `run_in_background`:
 

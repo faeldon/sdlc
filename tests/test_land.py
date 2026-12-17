@@ -4434,11 +4434,63 @@ def test_a_far_behind_change_signals_behind(tmp_path, capsys) -> None:
     assert entry["change"] == tree.name and "behind" in entry["signal_kinds"], entry
     said = entry["signals"][entry["signal_kinds"].index("behind")]
     assert "25 commits behind main" in said and "README.md" in said, said
-    assert "leave one out" in said, said
+    assert factory.landing.BEHIND_SAID in said, said
     assert "elsewhere-" not in said, "only the paths both sides changed"
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     assert batch["clear"] is False
     assert "behind" in factory.landing.SIGNAL_KINDS
+
+
+@needs_uv
+def test_a_far_behind_change_is_brought_up_to_date_before_its_first_stack(tmp_path, capsys):
+    """415: the landing's question names bringing a far-behind change up to date; `train
+    --begin`, after the yes, does it by `fresh`'s own move, so the change sits on today's base,
+    its uncommitted work carried, before the train first stacks or commits it."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 25)
+    code, batch = _run(capsys, L.cmd_land_check, root, [])
+    assert code == 0 and batch["batch"][0]["behind"] is True, batch
+    question = batch["question"]
+    assert "its far-behind changes brought up to date on main before its first stack" in question
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["state"] == "begun" and out["left_out"] == [], out
+    assert list(out["brought_up"]) == [tree.name], out
+    assert _git(tree, "merge-base", "HEAD", "main") == _git(root, "rev-parse", "main")
+    carried = (tree / "README.md").read_text(encoding="utf-8")
+    assert carried == "stale's one\ntwo\nthree, said main\n", "its work carried onto main's"
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"], out["ejected"]) == ("commit", tree.name, []), out
+
+
+@needs_uv
+def test_a_far_behind_change_git_cant_bring_up_is_left_out_as_it_was(tmp_path, capsys):
+    """415: a far-behind change whose conflict git can't settle is never handed to an agent:
+    `train --begin` aborts it as `fresh` does, leaves its worktree as it was and the change out of
+    the train, ejected on a refusal naming the conflict; the rest begin. With nothing left, begin
+    refuses and writes no train."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    stale = _ready(root, "stale", "stale's one")
+    (root / "README.md").write_text("main's one\ntwo\nthree\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "main edits the same line")
+    for k in range(1, 25):
+        _move(root, k)
+    head = _git(stale, "rev-parse", "HEAD")
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 1 and "conflicts with main in README.md" in out["refusals"][0], out
+    assert factory.read_train(root) is None
+    late = _ready(root, "late", "late's one")
+    code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
+    assert code == 0 and out["brought_up"] == {}, out
+    assert [o["change"] for o in out["left_out"]] == [stale.name], out
+    assert _git(stale, "rev-parse", "HEAD") == head, "never moved"
+    assert (stale / "README.md").read_text(encoding="utf-8").startswith("stale's one\n")
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"]) == ("commit", late.name), out
+    assert [(e["change"], e["cause"]) for e in out["ejected"]] == [(stale.name, "refusal")], out
+    assert "conflicts with main in README.md" in out["ejected"][0]["reason"], out
 
 
 def test_the_behind_bound_is_the_base_branchs(tmp_path) -> None:
@@ -4746,6 +4798,31 @@ def test_a_hand_edit_after_the_approver_is_a_signal_and_recorded(tmp_path, capsy
     assert "No snapshot of its last review." in message
     signals = factory.landing.land_signals(folder, tree, "READY", cfg, unreviewed=None)[0]
     assert "no snapshot of its last review" in signals
+
+
+@needs_uv
+def test_a_path_the_base_ignores_is_never_unreviewed(tmp_path, capsys) -> None:
+    """415: gate output under a path the base branch's committed rules ignore, untracked in a
+    worktree whose older rules don't, is neither changed since its last review nor in a round's
+    snapshot; a path the base doesn't ignore counts as before, and a tracked one always does."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "ignored", "ignored's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+    (tree / "out").mkdir()
+    (tree / "out" / "gate.log").write_text("passed\n", encoding="utf-8")
+    cfg = factory.load_config(tree)[0]
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == [], "gate output never counts"
+    (tree / "other.txt").write_text("by hand\n", encoding="utf-8")
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["other.txt"]
+    code, out = _run(capsys, factory.cmd_snapshot, tree, "001", 2)
+    listed = factory.read_snapshot(folder, 2)
+    assert code == 0 and "out/gate.log" not in listed, (out, listed)
+    assert {"README.md", "other.txt"} <= set(listed), listed
+    _git(tree, "add", "-f", "--", "out/gate.log")
+    unreviewed = factory.landing.land_unreviewed(tree, folder, cfg)
+    assert unreviewed == ["other.txt", "out/gate.log"], "tracked, it lands, so it counts"
 
 
 @needs_uv
@@ -6203,6 +6280,35 @@ def test_a_landing_fix_is_said_in_the_commit(tmp_path, capsys) -> None:
     code, out = _run(capsys, L.cmd_land_fix, made, "001", None, True)
     assert (code, out["already_made"]) == (0, True), out
     assert "Fixed while landing" not in _git(made, "log", "-1", "--format=%B"), "nothing amended"
+
+
+@needs_uv
+def test_a_retried_fix_commit_says_the_fix_once(tmp_path, capsys, monkeypatch) -> None:
+    """415: a `land-fix --commit` that amended the fix in but stopped before saying it leaves its
+    paragraph to the rerun, which finds nothing changed: the rerun says it, once, and reports the
+    fix as made, never already made; a run after both adds nothing."""
+    L = factory.landing
+    root = _repo(tmp_path)
+    tree = _ready(root, "retry", "retry's one")
+    folder = _folder(tree)
+    assert _run(capsys, L.cmd_land, tree, "001", "person")[0] == 0
+    assert _run(capsys, L.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
+    (tree / "README.md").write_text("retry's one\nTWO\nthree\n", encoding="utf-8")
+    real = L._say_fixed
+    monkeypatch.setattr(L, "_say_fixed", lambda *a: "the process stopped here")
+    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
+    assert code == 1 and out["refusals"] == ["the process stopped here"], out
+    assert _git(tree, "show", "HEAD:README.md").splitlines()[1] == "TWO", "the fix amended in"
+    assert "Fixed while landing" not in _git(tree, "log", "-1", "--format=%B")
+    monkeypatch.setattr(L, "_say_fixed", real)
+    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
+    assert (code, out["fixed"], out["already_made"]) == (0, ["README.md"], False), out
+    message = _git(tree, "log", "-1", "--format=%B")
+    assert message.count(f"Fixed while landing (land-1): {FIX_WORDS}") == 1, message
+    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
+    assert code == 0 and _git(tree, "log", "-1", "--format=%B") == message, out
+    assert _git(tree, "status", "--porcelain") == ""
+    assert _git(tree, "rev-list", "--count", "main..HEAD") == "1"
 
 
 @pytest.mark.parametrize("doc, new", [("intent.md", False), ("plan.md", True), ("spec.md", True)])

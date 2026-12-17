@@ -178,6 +178,8 @@ LANDING_NAMES = {
     "checks_sha",
     # 308 R7: the landing's acceptance checks cleared before ready, beside `_accept_state()`.
     "cmd_precheck",
+    # 415: what can never land, by 405's `_base_ignored()`, which a round's snapshot leaves out.
+    "_unlanded",
 }
 
 # 171 R1: the build loop's one reading, and every function only it calls.

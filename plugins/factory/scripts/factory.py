@@ -4372,7 +4372,8 @@ def _tree_hashes(root: Path, base: str) -> dict[str, str]:
 @memo_call
 def cmd_snapshot(root: Path, ident: str, n: int) -> int:
     """Write `build/round-<N>.files`: a hash of every path the change touches as round `n`'s build
-    left it, so the next round's reviewers read what the rework changed. A file in the change's
+    left it, so the next round's reviewers read what the rework changed, but a path that can never
+    land (`landing._unlanded()`, 415), a gate's output the base ignores. A file in the change's
     folder, never a commit, a stash or anything under `.git/`."""
     folder, refusal = find_change(root, ident)
     if refusal:
@@ -4382,7 +4383,9 @@ def cmd_snapshot(root: Path, ident: str, n: int) -> int:
     base = _base(root)
     if base is None:
         return emit({"refusals": ["no base branch: set [git] base in .sdlc/config.toml"]}, 1)
-    lines = [f"{digest}  {p}\n" for p, digest in _tree_hashes(root, base).items()]
+    hashes = _tree_hashes(root, base)
+    never = landing._unlanded(root, base, list(hashes))
+    lines = [f"{digest}  {p}\n" for p, digest in hashes.items() if p not in never]
     path = snapshot_path(folder, n)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
@@ -9804,6 +9807,41 @@ def _sdlc(
     return done.returncode, data if isinstance(data, dict) else None, done.stdout + done.stderr
 
 
+def fresh_branch(root: Path, name: str, base: str | None) -> tuple[str, str | None, str | None]:
+    """`fresh`'s move of change `name`'s branch onto `base` in its worktree `root`, whatever its
+    stage: `sdlc.py base`, and `sdlc.py resolve` when `base` refuses on a conflict it can take on,
+    a real conflict aborted (`resolve --abort`) and left for the person, no agent run. Its state
+    (`current`, `fast-forwarded`, `rebased` or `resolved`), the undo, and why it refused, or None.
+    `cmd_fresh()` before a run, and the landing train's begin for a far-behind change (415)."""
+    _, based, said = _sdlc(["base", name], root)
+    action = (based or {}).get("action")
+    if based is None:
+        return "refused", None, f"sdlc.py base didn't run: {said.strip()[-500:]}"
+    if action in ("current", "fast-forwarded", "rebased"):
+        return action, based.get("undo"), None
+    reason = str(based.get("reason") or said).strip()
+    if not based.get("resolvable"):
+        return "refused", None, f"sdlc.py base refused: {reason[-500:]}"
+    _, resolved, said = _sdlc(["resolve", name], root)
+    state = (resolved or {}).get("state")
+    if state in ("clean", "current"):
+        return "resolved", resolved.get("undo"), None
+    if state != "conflict":
+        why = (resolved or {}).get("reason") or said
+        return "refused", None, f"sdlc.py resolve refused: {str(why).strip()[-500:]}"
+    files = ", ".join(resolved.get("conflicted") or [])
+    way = (
+        f"{name} conflicts with {base or 'the base branch'} in {files}: left as it was, for the "
+        "person to resolve with /sdlc:ship from its worktree, or sdlc.py resolve"
+    )
+    _, aborted, said = _sdlc(["resolve", name, "--abort"], root)
+    if (aborted or {}).get("state") != "aborted":
+        why = (aborted or {}).get("reason") or said
+        undo = resolved.get("undo")
+        way = f"{way}; resolve --abort refused ({str(why).strip()[-300:]}): undo: {undo}"
+    return "refused", None, way
+
+
 @memo_call
 def cmd_fresh(root: Path, ident: str) -> int:
     """Bring change `ident`'s branch up to date with the base branch before a run starts, through
@@ -9851,37 +9889,12 @@ def cmd_fresh(root: Path, ident: str) -> int:
         allowed = " or ".join(f"tier {t} at stage: {s}" for t, s in sorted(STARTS["build"]))
         here = f"{folder.name} is tier {tier} at stage: {stage}"
         return refuse(f"build starts from {allowed}; {here}")
-    _, based, said = _sdlc(["base", folder.name], root)
-    action = (based or {}).get("action")
-    if based is None:
-        return refuse(f"sdlc.py base didn't run: {said.strip()[-500:]}")
-    if action in ("current", "fast-forwarded", "rebased"):
-        out.update(state=action, undo=based.get("undo"))
-        out["head"] = _git(root, "rev-parse", "--short", "HEAD")
-        return emit(out)
-    reason = str(based.get("reason") or said).strip()
-    if not based.get("resolvable"):
-        return refuse(f"sdlc.py base refused: {reason[-500:]}")
-    _, resolved, said = _sdlc(["resolve", folder.name], root)
-    state = (resolved or {}).get("state")
-    if state in ("clean", "current"):
-        out.update(state="resolved", undo=resolved.get("undo"))
-        out["head"] = _git(root, "rev-parse", "--short", "HEAD")
-        return emit(out)
-    if state != "conflict":
-        why = (resolved or {}).get("reason") or said
-        return refuse(f"sdlc.py resolve refused: {str(why).strip()[-500:]}")
-    files = ", ".join(resolved.get("conflicted") or [])
-    way = (
-        f"{folder.name} conflicts with {out['base']} in {files}: left as it was, for the person to "
-        "resolve with /sdlc:ship from its worktree, or sdlc.py resolve"
-    )
-    _, aborted, said = _sdlc(["resolve", folder.name, "--abort"], root)
-    if (aborted or {}).get("state") != "aborted":
-        why = (aborted or {}).get("reason") or said
-        undo = resolved.get("undo")
-        return refuse(f"{way}; resolve --abort refused ({str(why).strip()[-300:]}): undo: {undo}")
-    return refuse(way)
+    state, undo, why = fresh_branch(root, folder.name, out["base"])
+    if why:
+        return refuse(why)
+    out.update(state=state, undo=undo)
+    out["head"] = _git(root, "rev-parse", "--short", "HEAD")
+    return emit(out)
 
 
 @command(

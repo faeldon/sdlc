@@ -156,7 +156,10 @@ reviewing, and deciding whether to escalate.
   reaches the base branch. A change the gate ejected keeps its stack's conflict resolution
   (`runs/land-resolution`), and its next stack replays it with no resolver when the conflict's
   two sides are the same; one a review or a refusal ejected is resolved afresh. A change at least
-  `[land] behind` commits behind the base branch is a signal, so you see it before the yes. So is
+  `[land] behind` commits behind the base branch is a signal, so you see it before the yes, and the
+  yes brings it up to date on the base (as `fresh` does before a build) when the train begins,
+  before its first stack, so its conflicts are settled once; one whose conflict git can't settle
+  is left out of the train, as it was, for you to resolve by hand. So is
   what your own `[land] probe` says, when the base branch sets one: `land-check` runs that command
   once for each change, with no prompt, from a fresh checkout of the base branch's tip (so a change
   can't edit its own answer), `{checkout}` the change's worktree and `{base}` its merge base, each

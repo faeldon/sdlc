@@ -2078,7 +2078,8 @@ read-only sub-agents as runs of theirs, never as the person's stages. A change `
 landed owes `land` in place of `ship` and `close`: one approval per batch, which approves itself on
 a batch with no risk signal (`[land] auto` in `.sdlc/factory.toml`, read from the base branch,
 default on; `[land] batch`, default 5; `[land] behind`, default 20, the commits a change's branch
-may be behind the base branch before `land-check` signals it; `[land] probe`, unset by default,
+may be behind the base branch before `land-check` signals it and `train --begin` brings it up to
+date before its first stack; `[land] probe`, unset by default,
 the host's own check of each change before the question). `land-check` runs the base branch's
 `[land] probe` once for each change, with no prompt, from a fresh checkout of the base branch's
 tip, `{checkout}` the change's worktree and `{base}` its merge base, each quoted, within 60
