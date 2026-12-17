@@ -191,26 +191,6 @@ One misreading: a call Claude Code refuses before it runs (here a pwsh parse fai
 Raised 2026-12-10.
 Theme: tests
 
-## [2026-12-11-17] [bug] Reading a held change with start spends its approving hold while it still waits
-
-`factory.py start <NNN> --for build` on a change held by an approving hold (`hold --approves`)
-spends the hold's yes whenever `released.starts` is false, even when the only reason is
-`still waits on <n>`, the hold's own condition. It stamps `RELEASED:` into `runs/held.md`, so the
-build no longer starts by itself when the changes it waits on land, and the next
-`/sdlc-factory:build NNN` asks again. Spending the yes is right when something changed since it was
-given (the run, the base branch's factory config or gate, a new wait, a dropped dependency), as
-303's D5 meant. It should not happen for "not yet". The build skill's Step 0 also says `start`
-"writes nothing", which led a supervisor to run it as a read-only check of a held change.
-
-To see it: hold a change with `hold <NNN> --on <open change> --approves build --run <digest>`,
-run `start <NNN> --for build` while that change is still open, and `runs/held.md` gains
-`RELEASED:`, with `released.voided` set and `why` holding only `still waits on <n>`.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/build/SKILL.md
-Introduced by: 303-held-build-continues
-Theme: factory
-
 ## [2026-12-14-27] [idea] Catch Bash rule matcher drift when `claude` updates
 
 Left undone by 376-bash-rules-keep-holds, carried forward when it landed: Matcher drift on a later `claude`: since D1, `deny` and `ask` rules always fall back, so drift can no longer unbind one; a later release that matched the wrapper could still make a host's narrow `allow` rule stop matching under `auto`, sending a call to the classifier. A follow-up could rerun the capture's recipe as a person's step on each `claude` update. Not in this change's scope.
@@ -292,24 +272,13 @@ Cost: S
 Value: med
 Raised by: 415-landing-follow-ups-ignore-retry-and-behind (contract)
 
-## [2026-12-17-15] [idea] Watch runs/unrun for deletion like runs/unrecorded
+## [2026-12-17-18] [nit] Unset SDLC_FACTORY_AGENT_SESSION in a fixture so the tell tests pass inside an agent session
 
-Left undone by 419-a-reviewer-that-could-not-run-is-asked-again, carried forward when it landed: `runs/unrun` isn't in `WATCHED`: a builder or resolver session that deletes it would let an unrun reply's verdict read, where `runs/unrecorded` is guarded against that edit. A builder only runs after the unrun stop is mended, so the window is narrow; adding it is one entry in `WATCHED` and the landing's own-records list, left out as beyond the spec.
-See .sdlc/work/419-a-reviewer-that-could-not-run-is-asked-again/notes.md in its commit.
-Raised 2026-12-17.
+Left undone by 421-unrun-guarded-and-shown-and-a-hold-kept-while-it-waits, filed as a nit when it landed: The `tell` tests in `tests/test_factory_edits.py` (378, 412) fail when the suite runs inside a factory agent's session, which has `SDLC_FACTORY_AGENT_SESSION` set, so `tell` refuses. They pass with it unset. A conftest fixture that unsets it for the tests would let a builder run them as they are.
+See .sdlc/work/421-unrun-guarded-and-shown-and-a-hold-kept-while-it-waits/notes.md in its commit.
 
-## [2026-12-17-16] [idea] Show an unrun reviewer reply as unrun in the board and status round counts
-
-Left undone by 419-a-reviewer-that-could-not-run-is-asked-again, carried forward when it landed: The board's and `status`'s round counts (`factory_records.card_reading()`) still show an unrun PASS as PASS until it is mended (the spec's out-of-scope line).
-See .sdlc/work/419-a-reviewer-that-could-not-run-is-asked-again/notes.md in its commit.
-Raised 2026-12-17.
-
-## [2026-12-17-17] [nit] a `runs/unrun` deleted after the ledger vouched for it reads as no note; read it as `UNRUN_FORGED` as an edit is
-
-Raised by the security review of 419-a-reviewer-that-could-not-run-is-asked-again, round 1: plugins/factory/scripts/factory.py:2482: a `runs/unrun` deleted after the ledger vouched for it reads as no note; read it as `UNRUN_FORGED` as an edit is
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py
+Theme: tests
+Paths: tests/conftest.py, tests/test_factory_edits.py
 Cost: S
 Value: med
-Raised by: 419-a-reviewer-that-could-not-run-is-asked-again (contract)
+Raised by: 421-unrun-guarded-and-shown-and-a-hold-kept-while-it-waits
