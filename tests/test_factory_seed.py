@@ -1795,6 +1795,35 @@ def test_seed_start_refuses_taking_in_a_claimed_nit(tmp_path, capsys) -> None:
     assert any(N_TAKEN in r for r in out["refusals"]), out["refusals"]
 
 
+@needs_uv
+def test_open_seed_refuses_a_nit_beyond_the_group_claimed_since_start(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """412: `start` passes drafts that take in a free nit beyond the group; another change claims
+    it before the yes; `open-seed` refuses, running no `new` and writing nothing, naming the nit
+    and the change that claims it, as `start` would."""
+    root, folder = _offer_seeded(tmp_path, capsys, 1, f", {N_TAKEN}")
+    code, out = _run(capsys, factory.cmd_seed_start, root, O_IDEA, "build")
+    assert code == 0, out
+    _taken(root, N_BUILDING, f"\n## Approach\n\nKeep them.\n\nNits taken in: {N_TAKEN}.\n")
+    git, files = _git_state(root), _tree(root)
+    ran = []
+    real_sdlc = factory._sdlc
+
+    def sdlc_spy(args, cwd):
+        ran.append(args[0])
+        return real_sdlc(args, cwd)
+
+    monkeypatch.setattr(factory, "_sdlc", sdlc_spy)
+    code, out = _run(capsys, factory.cmd_open_seed, root, O_IDEA)
+    assert code == 1, out
+    [why] = [r for r in out["refusals"] if N_TAKEN in r]
+    assert "009-keep-drafts" in why and f"start {O_IDEA}" in why, why
+    assert "new" not in ran, ran
+    assert _git_state(root) == git and _tree(root) == files
+    assert not (folder / "opened").exists()
+
+
 @pytest.mark.portable
 def test_nits_beyond_reads_a_tier_2_intents_approach_too(tmp_path) -> None:
     """371 R13, R14: a Tier 2's ids taken in on the intent's Approach line, which the landing

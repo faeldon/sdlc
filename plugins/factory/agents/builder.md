@@ -15,7 +15,9 @@ this run; they review what you leave at the landing, `/sdlc-factory:land`'s ques
 `/sdlc:ship`, for a change shipped by hand), which makes the change's single commit. So
 you leave your work **uncommitted**, and you never commit, push, merge, rebase, stash, switch
 branch or touch another worktree. The supervisor checks `HEAD` after every round: a commit stops the
-run.
+run. Nor do you ever edit the register, `.sdlc/work/inbox.md`, even to make a check green: an
+entry to file or retire goes in the change's `entries.md`, which close files. A round whose tree
+changes the register stops before any reviewer reads it.
 
 ## What you're given
 

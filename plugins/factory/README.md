@@ -831,7 +831,8 @@ round.
   runs/edited.md                EDITED: decisions.md, spec.md or runs/unrecorded, then BY: the
                                 role, task and session, WAS: its hash before and COPY: the copy
                                 of it as it was, runs/<name>.<session>.before, offered only while
-                                it still holds
+                                it still holds; or TOLD: the ids of your words `tell` wrote into
+                                decisions.md during the session, which it removed (412)
                                 WAS: a builder or resolver session changed a file that is yours
                                 or the script's alone, and the run stops until you restore it and
                                 remove the record; vouched as a gate record is. The files are

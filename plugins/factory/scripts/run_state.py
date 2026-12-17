@@ -16,7 +16,8 @@ reading no state file but `runs/mended`, the vouched `runs/parked.md`, the vouch
 answered records (`build/round-<N>.answered.md`) and the vouched
 directed records (`build/round-<N>.directed.md`, each direction of the person's and each answer a
 builder asked again, as sent), and the clock only for a park, as `now`, which its caller may give
-(222 R7); it writes nothing, and runs no process but the `git` calls `factory._git` makes for it:
+(222 R7); and git alone for whether the checkout changes the register (`register_problems()`,
+412). It writes nothing, and runs no process but the `git` calls `factory._git` makes for it:
 never `claude`, never a host's command.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
@@ -139,6 +140,29 @@ def prechecked(root: Path, folder: Path) -> bool:
     return any(
         a["build"] == build for a in (factory.read_gate_file(path) or {"attempts": []})["attempts"]
     )
+
+
+def register_problems(root: Path, folder: Path) -> list[str]:
+    """The stop a round is when the checkout changes the register (`factory.INBOX`) against where
+    the change left the base branch, committed on its branch, staged, unstaged or untracked (412,
+    #394): a change's branch never edits it, and the landing's `commit` would refuse it after
+    every review. Never mended, and the file never restored: the person (or the builder, resumed)
+    puts it back. [] with no base branch or no fork."""
+    base = factory._base(root)
+    fork = factory._git(root, "merge-base", base, "HEAD") if base else None
+    if not fork:
+        return []
+    register = factory.INBOX.as_posix()
+    listing = ("--name-only", "-z", "--no-renames", fork, "--", register)
+    tracked = factory._git_z(root, "diff", *listing)
+    untracked = factory._git_z(root, "ls-files", "-z", "--others", "--exclude-standard", register)
+    if register not in (tracked or []) + (untracked or []):
+        return []
+    return [
+        f"the round changes {register}, which a change's branch never edits: an entry to file or "
+        f"retire goes in {folder.name}'s entries.md, which close files; put {register} back as "
+        f"it was where the change left {base} (git checkout {fork[:12]} -- {register}), then rerun"
+    ]
 
 
 def loop_state(
@@ -289,6 +313,9 @@ def loop_state(
     rnd = last["round"] if last else 0
     # An agent's edit of the person's ledger or the spec: the person's to restore, never mended.
     problems += factory.edit_problems(root, folder)
+    # A register edited on the branch, which the landing would refuse: stopped before a gate or a
+    # reviewer reads the round (412), the person's or the resumed builder's to put back.
+    problems += register_problems(root, folder)
     owed = {role: found for role, found in mendable.items() if found}
     mends, reasks = factory.mended(folder), factory.reasked(folder)
 

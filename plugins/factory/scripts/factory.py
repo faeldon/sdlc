@@ -4035,7 +4035,10 @@ def cmd_verdicts(
     - `done`: the decision is in.
     - `stop`: a problem, or `HEAD` moved: an agent committed, which none may. An agent's edit of
       `decisions.md` or `spec.md` in its own session (the vouched `runs/edited.md`,
-      `edit_problems()`) is one, never mended: the person restores the file.
+      `edit_problems()`) is one, never mended: the person restores the file. So is a checkout
+      that changes the register against where the change left the base
+      (`run_state.register_problems()`,
+      412), read before any gate or reviewer, its way `rerun`.
 
     What has been built and what has been reviewed are compared by round: a builder report newer
     than the last complete review round is always reviewed, whether it came from a rework or from
@@ -4601,24 +4604,26 @@ def _text_digest(text: bytes | str | None) -> str:
     return _record_digest(text)
 
 
-def _write_row(root: Path, folder: Path, record: str, was: str | None, text: str) -> None:
+def _write_row(
+    root: Path, folder: Path, record: str, was: str | None, text: str, said: str
+) -> None:
     """Append the person's-write row for `record` in change `folder`, from `was` (None: it wasn't
-    there) to `text`, before the write. Raises OSError when it can't, so nothing is written."""
+    there) to `text`, before the write, its `id` the line `said` (`R<n>` or `D<n>`), for a stop
+    to name (412). Raises OSError when it can't, so nothing is written."""
     row = {"change": folder.name, "record": record, "from": _text_digest(was)}
-    _append_ledger(root, json.dumps(row | {"sha256": _text_digest(text)}) + "\n")
+    _append_ledger(root, json.dumps(row | {"sha256": _text_digest(text), "id": said}) + "\n")
 
 
-def person_chain(root: Path, folder: Path, before: bytes | None, now: bytes | None) -> bool:
-    """Whether `decisions.md` went from `before` to `now` by the person's writes alone (378 R3):
-    a chain of this change's person's-write rows, each one's `from` the last one's `sha256`, from
-    `before`'s digest to `now`'s. An agent's edit anywhere on the way breaks it. Bounded by the
-    rows; False without a ledger."""
+def person_rows(root: Path, folder: Path) -> list[dict]:
+    """Change `folder`'s person's-write rows for `decisions.md`, oldest first: [] without a
+    ledger. `agent` counts them as a session starts, so `session_edits()` sees those added during
+    it (412)."""
     where = _slot_dir(root)
     try:
         lines = (where / RECORDS_LEDGER).read_text(encoding="utf-8").splitlines() if where else []
     except (OSError, UnicodeDecodeError):
-        return False
-    steps: dict[str, set[str]] = {}
+        return []
+    rows = []
     for line in lines:
         try:
             row = json.loads(line)
@@ -4628,7 +4633,18 @@ def person_chain(root: Path, folder: Path, before: bytes | None, now: bytes | No
             isinstance(row, dict) and row.get("change") == folder.name
             and row.get("record") == "decisions.md" and "from" in row
         ):  # fmt: skip
-            steps.setdefault(str(row["from"]), set()).add(str(row.get("sha256")))
+            rows.append(row)
+    return rows
+
+
+def person_chain(root: Path, folder: Path, before: bytes | None, now: bytes | None) -> bool:
+    """Whether `decisions.md` went from `before` to `now` by the person's writes alone (378 R3):
+    a chain of this change's person's-write rows, each one's `from` the last one's `sha256`, from
+    `before`'s digest to `now`'s. An agent's edit anywhere on the way breaks it. Bounded by the
+    rows; False without a ledger."""
+    steps: dict[str, set[str]] = {}
+    for row in person_rows(root, folder):
+        steps.setdefault(str(row["from"]), set()).add(str(row.get("sha256")))
     reached, edge, goal = {_text_digest(before)}, {_text_digest(before)}, _text_digest(now)
     for _ in range(sum(len(v) for v in steps.values())):
         edge = {n for e in edge for n in steps.get(e, ())} - reached
@@ -4650,10 +4666,20 @@ def watched_texts(folder: Path) -> dict[str, bytes | None]:
 
 
 def session_edits(
-    root: Path, folder: Path, role: str, task: str, session: str, before: dict[str, bytes | None]
+    root: Path,
+    folder: Path,
+    role: str,
+    task: str,
+    session: str,
+    before: dict[str, bytes | None],
+    rows: int | None = None,
 ) -> str | None:
     """The stop an agent's session is when it changed a `WATCHED` file from `before`, its texts as
-    the session started, or None when it changed none. Each changed file gets a section of the
+    the session started, or None when it changed none. With `rows`, how many `person_rows()` the
+    change had as the session started, it is a stop too when the person told words during the
+    session (rows added since) and `decisions.md` ends as it began, not as the newest row wrote
+    it: the agent removed them (412). That section's `WAS:` is the newest row's digest, its
+    `TOLD:` the ids the rows name, and it keeps no copy. Each changed file gets a section of the
     vouched `EDITED` record, which starts from the record as it was when the session changed it,
     and a file there before gets a copy of it as it was, `runs/<name>.<session>.before`, written
     over whatever stands there and named on the section's `COPY:` line, for the person to restore
@@ -4667,7 +4693,12 @@ def session_edits(
         root, folder, before.get("decisions.md"), now["decisions.md"]
     ):
         changed.remove("decisions.md")
-    if not changed:
+    told: list[dict] = []
+    if rows is not None and "decisions.md" not in changed:
+        added = person_rows(root, folder)[rows:]
+        if added and str(added[-1].get("sha256")) != _text_digest(now["decisions.md"]):
+            told = added
+    if not changed and not told:
         return None
     path = folder / EDITED
     old = before.get(EDITED.as_posix())
@@ -4685,8 +4716,14 @@ def session_edits(
             (folder / copy).parent.mkdir(parents=True, exist_ok=True)
             (folder / copy).write_bytes(was)
             text += f"COPY: {copy.as_posix()}\n"
-    names = ", ".join(changed)
-    stop = f"the {role} changed {names} in its own session ({task}), which no agent may"
+    ids = ", ".join(dict.fromkeys(str(r.get("id") or "a direction") for r in told))
+    if told:
+        text += "" if not text or text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n"
+        text += (f"EDITED: decisions.md\nBY: {role}, task {task}, session {session}\n"
+                 f"WAS: {told[-1].get('sha256')}\nTOLD: {ids}\n")  # fmt: skip
+    stops = [f"changed {', '.join(changed)}"] if changed else []
+    stops += [f"removed {ids} from decisions.md, the person's words told meanwhile"] if told else []
+    stop = f"the {role} {' and '.join(stops)} in its own session ({task}), which no agent may"
     try:
         _vouch(root, folder, path, text)
     except OSError as e:
@@ -4713,11 +4750,19 @@ def edit_problems(root: Path, folder: Path) -> list[str]:
         key, _, value = line.partition(": ")
         if key == "EDITED":
             sections.append({"EDITED": value.strip()})
-        elif key in ("BY", "WAS", "COPY") and sections:
+        elif key in ("BY", "WAS", "COPY", "TOLD") and sections:
             sections[-1][key] = value.strip()
     problems = []
     for section in sections:
         name, was, copy = section["EDITED"], section.get("WAS", "missing"), section.get("COPY")
+        if told := section.get("TOLD"):
+            # The person's words removed in the session they were told in (412): no copy holds them.
+            problems.append(
+                f"an agent removed {told} from {name}, the person's words told during its session "
+                f"({section.get('BY', 'unnamed')}): tell them again (the text whose sha256 is WAS "
+                f"{was} held them), then remove {rel} and rerun"
+            )
+            continue
         try:
             held = hashlib.sha256((folder / copy).read_bytes()).hexdigest() if copy else None
         except OSError:
@@ -7061,7 +7106,7 @@ def cmd_tell(root: Path, ident: str, to: str) -> int:
         text = "".join(lines)
         out["id"] = to
     try:
-        _write_row(root, folder, "decisions.md", was, text)
+        _write_row(root, folder, "decisions.md", was, text, out["id"])
     except OSError as e:
         return emit({**out, "refusals": [f"the records ledger couldn't take the write: {e}"]}, 1)
     path.write_text(text, encoding="utf-8", newline="\n")
@@ -9381,12 +9426,16 @@ def cmd_agent(
         # What the person and the script alone write, as the session finds it, for an agent that
         # can edit: read again the moment it ends, before the script writes anything (276).
         watched = watched_texts(folder) if role in EDITS_ROLES else None
+        # The person's writes so far, so words told during the session and removed by it are seen.
+        rows_before = len(person_rows(root, folder)) if watched is not None else None
         started = _utc_now()
         # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
         code, replies, problem, figures, *streamed = _claude(argv, root)
         # What the audit of the session's commands found (363 R11): a note, never a problem.
         note = AGENT_HOLD.get("note")
-    edited = session_edits(root, folder, role, task, session, watched) if watched else None
+    edited = (
+        session_edits(root, folder, role, task, session, watched, rows_before) if watched else None
+    )
     calls = streamed[0] if streamed else None
     if figures:
         record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
@@ -11195,6 +11244,27 @@ def nits_beyond(folder: Path, tier: int) -> list[str]:
     return [i for i in dict.fromkeys(found) if i not in group]
 
 
+def beyond_refusals(main: Path, folder: Path, tier: int, seed: str) -> tuple[list[str], list[str]]:
+    """The nits the seed's drafts take in beyond the group (`nits_beyond()`), and why each can't
+    be taken now (371 R14): one no longer an open nit, or one an open change claims, named with
+    the change (`sdlc.py nits`'s `building`, else `taken_by`). `start` asks it before the
+    question, and `open-seed` again at the yes, since a change opened between the two can claim
+    the same nit (412). `sdlc.py nits` is read only when the drafts take one in."""
+    beyond = nits_beyond(folder, tier)
+    if not beyond:
+        return [], []
+    code, data, said = _sdlc(["nits"], main)
+    if data is None:
+        return beyond, [f"sdlc.py nits couldn't be read: {said.strip()[-300:] or f'exit {code}'}"]
+    held = {n.get("id"): n.get("building") or n.get("taken_by") for n in data.get("nits") or []}
+    way = f"take it off the `Nits taken in:` line, then run start {seed} again"
+    return beyond, [
+        f"the drafts take in {i}, which isn't an open nit in the register: {way}"
+        if i not in held else f"the drafts take in {i}, which open change {held[i]} claims: {way}"
+        for i in beyond if i not in held or held[i]
+    ]  # fmt: skip
+
+
 def _group_has_nit(folder: Path) -> bool:
     """Whether the group `entry.md` holds has a nit among it."""
     entry = folder / SEED_ENTRY
@@ -11257,16 +11327,11 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
             f"add it, then run start {seed} again"
         )
     out["ids"] = ids
-    out["nits_beyond"] = beyond = nits_beyond(folder, tier) if not refusals else []
-    if beyond:
-        # A nit the drafts take in beyond the group must be free (371 R14): `_seed_nits()` is read
-        # only then, so drafts taking in none cost no `sdlc.py` call.
-        free, why = _seed_nits(main)
-        refusals += [why] if why else [
-            f"the drafts take in {i}, which isn't an open nit: unknown, or an open change takes "
-            f"it: take it off the `Nits taken in:` line, then run start {seed} again"
-            for i in beyond if i not in free
-        ]  # fmt: skip
+    # A nit the drafts take in beyond the group must be free (371 R14): `sdlc.py nits` is read
+    # only then, so drafts taking in none cost no `sdlc.py` call.
+    beyond, held = beyond_refusals(main, folder, tier, seed) if not refusals else ([], [])
+    out["nits_beyond"] = beyond
+    refusals += held
     if not refusals and out["base"] is None:
         refusals.append("no base branch: set [git] base in .sdlc/config.toml")
     config, why = _seed_config(main) if not refusals else ({}, None)
@@ -11472,10 +11537,12 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     """After the person's yes, open seed group `seed` (its lead) as the change its drafts
     describe: refused, running nothing, under a live autopilot run (`autopilot_running()`), and,
     running no `new`, while a draft, the group or the base branch's `commands.worktree_setup`
-    differs from what `start` showed (`shown`) or one of the group is no longer open
-    (`_group_closed()`). Then `sdlc.py new` makes the change (its worktree, branch and, with GitHub
-    numbering, its issue), `opened` records its name in the seed folder at once, so a rerun after
-    a stop never runs `new` twice, and the rest follows, each step safe to repeat: the setup
+    differs from what `start` showed (`shown`), one of the group is no longer open
+    (`_group_closed()`), or a nit its drafts take in beyond the group is no longer free
+    (`beyond_refusals()`, 412). Then `sdlc.py new` makes the change (its worktree, branch and,
+    with GitHub numbering, its issue), `opened` records its name in the seed folder at once, so a
+    rerun after a stop never runs `new` twice, and the rest follows, each step safe to repeat: the
+    setup
     command shown run once (`_run_setup()`, the `setup` marker written first, so a rerun never
     runs it again; a failure reported, never a stop), the approved intent written
     (`seeded_intent()`, the group on `idea:`, `fixes:` and `closes:`), a Tier 2's spec draft moved
@@ -11501,6 +11568,9 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         out["refusals"] = _shown_refusals(main, folder, seed, meta.get("tier"))
         if not out["refusals"]:
             out["refusals"] += _group_closed(main, _group_of(folder))
+        if not out["refusals"] and meta.get("tier") in ("1", "2"):
+            # A nit beyond the group claimed between `start`'s question and the yes (412).
+            out["refusals"] += beyond_refusals(main, folder, int(meta["tier"]), seed)[1]
         if out["refusals"]:
             return emit(out, 1)
         argv = ["new", meta.get("slug") or "", "--tier", meta.get("tier") or "", "--title"]

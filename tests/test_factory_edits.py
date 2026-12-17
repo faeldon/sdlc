@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from factory_helpers import NAME, _change, _round, _run, _verdicts, factory
+from factory_helpers import NAME, _build_report, _change, _git, _round, _run, _verdicts, factory
 
 LEDGER = "# Decisions\n\n- [ ] D1 (builder round 1, default): Page at 50? Going ahead with 50.\n"
 
@@ -228,7 +228,7 @@ def test_a_persons_write_row_vouches_no_record(tmp_path, capsys):
     [row] = [r for r in rows if r.get("record") == "decisions.md"]
     text = (folder / "decisions.md").read_text(encoding="utf-8")
     assert row == {"change": NAME, "record": "decisions.md", "from": "missing",
-                   "sha256": factory._record_digest(text)}  # fmt: skip
+                   "sha256": factory._record_digest(text), "id": "R1"}  # fmt: skip
     assert not factory.vouched(root, folder, folder / "decisions.md")
     assert not factory.vouched_text(root, folder, "decisions.md", text)
     assert factory.recorded_closes(folder) == []
@@ -297,3 +297,84 @@ def test_two_told_lines_in_one_session_chain(tmp_path, capsys):
     (folder / "spec.md").write_text("# rewritten\n", encoding="utf-8")
     problem = factory.session_edits(root, folder, "builder", "build", "s-2", before)
     assert problem and "spec.md" in problem and "decisions.md" not in problem, problem
+
+
+# ---------------------------------------------------------------- a direction removed (412)
+
+
+@pytest.mark.portable
+def test_a_builder_that_removes_a_direction_told_mid_session_stops(tmp_path, capsys, monkeypatch):
+    """412: the person's direction is told while a builder session runs, and the builder puts
+    `decisions.md` back as the session found it: the file ends as it began, yet a person's-write
+    row was added during the session, so it is a stop naming the direction, recorded in the
+    vouched `runs/edited.md`, which `verdicts` reads as a `rerun` stop."""
+    root = _change(tmp_path, stage="build")
+    folder = _folder(root)
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+
+    def edit():
+        _tell(root, capsys, "Keep the screen.")
+        (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+
+    _session(monkeypatch, edit)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 1 and "R1" in out["problem"] and "decisions.md" in out["problem"], out
+    record = folder / factory.EDITED
+    assert factory.vouched(root, folder, record)
+    text = record.read_text(encoding="utf-8")
+    assert "EDITED: decisions.md" in text and "TOLD: R1" in text, text
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    assert any("decisions.md" in p and "builder" in p for p in out["problems"]), out
+
+
+@pytest.mark.portable
+def test_a_direction_left_in_place_or_told_before_stops_nothing(tmp_path, capsys):
+    """412: a direction told during the session and left in place, and one told before the
+    session started that the file still holds, change nothing."""
+    root = _change(tmp_path, stage="build")
+    folder = _folder(root)
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    _tell(root, capsys, "Keep the screen.")
+    before, rows = factory.watched_texts(folder), len(factory.person_rows(root, folder))
+    assert rows == 1
+    assert factory.session_edits(root, folder, "builder", "build", "s-1", before, rows) is None
+    _tell(root, capsys, "Build it in mock mode.")
+    assert factory.session_edits(root, folder, "builder", "build", "s-2", before, rows) is None
+    assert not (folder / factory.EDITED).exists()
+
+
+# ---------------------------------------------------------------- a register edited (412)
+
+
+def _register_round(root: Path) -> None:
+    """The register on the base branch, then the change's branch on it with round 1 built."""
+    inbox = root / ".sdlc" / "work" / "inbox.md"
+    _git(root, "checkout", "-q", "main")
+    inbox.parent.mkdir(parents=True, exist_ok=True)
+    inbox.write_text("# Inbox\n\n- 2026-12-01-1 [nit] a nit\n", encoding="utf-8", newline="\n")
+    _git(root, "add", str(inbox))
+    _git(root, "commit", "-q", "-m", "register")
+    _git(root, "checkout", "-q", NAME)
+    _git(root, "rebase", "-q", "main")
+    _build_report(root, 1)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("committed", [False, True], ids=["in-the-tree", "committed"])
+def test_a_round_that_edits_the_register_stops_before_review(tmp_path, capsys, committed):
+    """412 (#394): a round whose tree changes `.sdlc/work/inbox.md` against where the change left
+    the base, in the working tree or committed on the branch, is a `rerun` stop before any gate
+    or reviewer, naming the register and `entries.md`; one that leaves it alone reads on."""
+    root = _change(tmp_path)
+    _register_round(root)
+    assert _verdicts(root, capsys)["next"] != "stop"
+    inbox = root / ".sdlc" / "work" / "inbox.md"
+    inbox.write_text("# Inbox\n", encoding="utf-8", newline="\n")
+    if committed:
+        _git(root, "commit", "-q", "-m", "the builder retires the nit", "--", str(inbox))
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"]) == ("stop", "rerun"), out
+    [problem] = [p for p in out["problems"] if ".sdlc/work/inbox.md" in p]
+    assert "entries.md" in problem, problem
+    assert inbox.read_text(encoding="utf-8") == "# Inbox\n", "the check never restores it"
