@@ -152,16 +152,6 @@ See .sdlc/work/311-kept-change-back-to-factory/notes.md in its commit.
 Raised 2026-12-08.
 Theme: landing
 
-## [2026-12-08-36] [nit] only `run_digest()` itself is tested with a `round_check`; no test sets one on the base branch and runs `start`, `hold` and the release, so dropping the argument at one of its four call sites would pass, and a held build would then read as a changed run
-
-Raised by the test review of 321-fast-round-gate, round 2: tests/test_factory.py:357: only `run_digest()` itself is tested with a `round_check`; no test sets one on the base branch and runs `start`, `hold` and the release, so dropping the argument at one of its four call sites would pass, and a held build would then read as a changed run
-
-Theme: tests
-Paths: tests/test_factory.py
-Cost: S
-Value: med
-Raised by: 321-fast-round-gate (correctness)
-
 ## [2026-12-10-1] [idea] Retro shows escapes by the window the introducing change closed in
 
 Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: report the escape rate by the window the introducing change closed in, beside the window the bug was reported in, and how many escapes came from changes older than the window. The 0.39 counted 13 escapes from changes closed before it, and read as a fourfold rise.
@@ -269,29 +259,12 @@ See .sdlc/work/354-evidence-redact-host-patterns/notes.md in its commit.
 Raised 2026-12-13.
 Theme: evidence
 
-## [2026-12-13-13] [idea] Update the stale `gate_jobs` share comment in tests/test_modules.py
-
-Left undone by 355-machine-budget, carried forward when it landed: `tests/test_modules.py`'s comment above `SHARED_CHILDREN` still says the check, the build and `claude` take "the share of `gate_jobs`"; it is now a step's share of `[machine] slots`. A comment only: the test it describes is unchanged and passes.
-See .sdlc/work/355-machine-budget/notes.md in its commit.
-Raised 2026-12-13.
-Theme: tests
-
 ## [2026-12-13-16] [idea] A blank line keeps a call whole, so a command that ran reads as never run
 
 Left undone by 356-evidence-comment-ends-at-newline, carried forward when it landed: A blank line in a call (`cd wt\n\npython3 x`) still keeps the whole call as one part, so a citation of `python3 x` reads as never run. Agents often put a blank line between steps. A line holding only whitespace could add no part, as a comment-only line now does.
 See .sdlc/work/356-evidence-comment-ends-at-newline/notes.md in its commit.
 Raised 2026-12-13.
 Theme: evidence
-
-## [2026-12-13-18] [nit] `_holder(..., seconds=1.0)` leaves under a second for the waiter to get past its grace while the slot is still held.
-
-Raised by the code review of 359-board-machine-waits, round 2: tests/test_gate_queue.py:816: `_holder(..., seconds=1.0)` leaves under a second for the waiter to get past its grace while the slot is still held. On a loaded machine it could miss the `slots` wait and fail `noted == [...]`. Release the holder once the ticket reads `slots` instead of on a timer
-
-Theme: tests
-Paths: tests/test_gate_queue.py
-Cost: S
-Value: med
-Raised by: 359-board-machine-waits (correctness)
 
 ## [2026-12-13-23] [bug] A record append follows a symlink in the change's tree and can write outside it
 
@@ -439,17 +412,6 @@ Paths: plugins/factory/scripts/factory.py, plugins/factory/agents/builder.md
 Issue: #394
 Theme: factory
 
-## [2026-12-16-16] [nit] make the `_git` helper put git's stderr in its failure
-
-Left undone by 403-bash-timeouts-test-ignores-the-runner, filed as a nit when it landed: `tests/test_retro.py::test_the_architecture_block_stays_small_however_large_the_repo` failed once in round 1's gate (a `git commit` in its scratch repo exited 128, on the sixth `_close`), and passed run alone (36.7s). Its `_git` helper raises `CalledProcessError` with `capture_output=True`, so the gate's tail shows no git stderr and the cause can't be read. A later change could make `_git` put git's stderr in the failure, so the next flake names itself. Not this change's: it touches only `tests/test_machine.py`.
-See .sdlc/work/403-bash-timeouts-test-ignores-the-runner/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_retro.py
-Cost: S
-Value: med
-Raised by: 403-bash-timeouts-test-ignores-the-runner
-
 ## [2026-12-17-2] [idea] The review-staleness signal honours the base branch's ignore rules
 
 Left undone by 405-landing-honours-the-base-ignore, carried forward when it landed: The review-staleness signal (`land_unreviewed()`, through `factory._tree_hashes()` and `_changed_with_fork()`) still counts an untracked file the base ignores as "changed since its last review", and the build-round snapshot records it. So a gate's output written before the commit takes an `auto` landing away (the gate is the person's), and a relanded change carrying such output asks the person. This change covers the untracked and dirty checks alone, as its intent scopes; the test lands as the person for that reason.
@@ -479,3 +441,14 @@ Paths: plugins/factory/scripts/landing.py, tests/test_train.py
 Introduced by: 139-landing-train
 Theme: landing
 Origin: host
+
+## [2026-12-17-6] [nit] set `gc.auto=0` in `_repo()` to stop the architecture-block test flaking on `could not parse HEAD`
+
+Left undone by 408-four-test-gaps, filed as a nit when it landed: `tests/test_retro.py::test_the_architecture_block_stays_small_however_large_the_repo` still flakes. With 408's `_git` it now says why: `git commit -q -m ship 006-change-5 exited 128: fatal: could not parse HEAD` (seen once on 2026-12-17, while the machine was loaded; the test passes alone). A guess, not checked: git's detached background `gc --auto` repacks the scratch repo's refs while the next commit reads `HEAD`. If so, setting `gc.auto=0` in the helper `_repo()` would fix it. Out of this change's scope.
+See .sdlc/work/408-four-test-gaps/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_retro.py
+Cost: S
+Value: med
+Raised by: 408-four-test-gaps
