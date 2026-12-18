@@ -49,3 +49,11 @@ Severity: med
 Paths: scripts/sdlc.py
 Theme: intake
 Origin: host
+
+## [2026-12-18-17] [idea] Run a host's deploys after each landing, and stop a build for a person's deploy its slow gate needs
+
+A host wants a landed change's deploys run from the main checkout after its close and before the next change's close, through a `[commands] land_deploy` command (with `{id}`): exit 0 goes on, an exit the host marks as "a person's step is owed" stops the train with that change landed and shows the command the person types, in the landing's report and on the board until done, and any other failure stops with its line, never retried. Today no such key exists (`sdlc.py config` warns it is unknown), so owed deploys are forgotten until something downstream fails. Second half: a builder's `- PERSON:` step that must run before the slow gate (a deploy whose tables `[commands] build` reads) only shows at the landing's question, so the change reaches READY and the train stops at `build` on the tip; such a step should stop the build at that point and ask the person instead.
+Issue: #446
+Theme: landing
+Origin: host
+Raised 2026-12-18.
