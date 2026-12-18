@@ -269,6 +269,8 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(L, "read_impact", lambda folder: "major")
     monkeypatch.setattr(L, "run_probe", lambda tree, command: ("refused", '"table empty"'))
     monkeypatch.setattr(L, "base_deploy", lambda tree: "make deploy {id}")  # 448 R12
+    sets = [{"key": "git.push", "base": "unset", "lands": '["close"]'}]
+    monkeypatch.setattr(L, "close_keys_set", lambda tree: (sets, None))  # 452 R4
     _ledger(
         folder,
         DEFAULT_LINE,
@@ -308,6 +310,9 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     assert len(kinds) == len(signals), list(zip(kinds, signals, strict=False))
     assert set(kinds) <= set(L.SIGNAL_KINDS)
     assert set(kinds) == set(L.SIGNAL_KINDS) - {"unread"}, "every kind reached"
+    assert list(dict.fromkeys(kinds)) == [k for k in L.SIGNAL_KINDS if k in kinds], "in order"
+    assert L.SIGNAL_KINDS.index("commands") == L.SIGNAL_KINDS.index("deploy") + 1
+    assert kinds[signals.index('sets what a close runs: git.push: unset → ["close"]')] == "commands"
     assert kinds[signals.index("impact: major")] == "impact"
     assert kinds[signals.index(L.LANDING_FIXED)] == "fixed"
     monkeypatch.setattr(L, "_preflight", lambda folder, tree: (None, "boom"))
@@ -3355,3 +3360,60 @@ def test_autopilot_never_answers_a_before_build_step(tmp_path, capsys, monkeypat
     _, mine, folder = _only(root)
     assert mine["place"] == "held" and factory.AUTOPILOT_PERSON in mine["why"], mine
     assert "- [ ] D1" in (folder / "decisions.md").read_text(encoding="utf-8")
+
+
+def test_the_preview_question_names_the_cleanup(tmp_path, capsys, fake_sdlc, no_env) -> None:
+    """452 R9: with the base branch's `close_cleanup_runs` true, the question names the cleanup
+    right after `by=autopilot`, or after the deploy's clause when there is one; unset or off, it is
+    as it was."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+
+    def asked(config: str | None) -> str:
+        if config is not None:
+            _on_main(root, config, "config.toml")
+        argv = ("preview", None, ["drafts"], 20.0, 6.0, 1)
+        return _run(capsys, ap.cmd_autopilot, root, *argv)[1]["question"]
+
+    unset = asked(None)
+    cleanup = "[commands]\nclose_cleanup = '! sh cleanup.sh {id}'\n"
+    assert asked(cleanup) == unset
+    assert asked(cleanup + "close_cleanup_runs = false\n") == unset
+    clause = (
+        ", each landed change's cleanup (sh cleanup.sh {id}) run from the main checkout as its "
+        "close's last step"
+    )
+    on = asked(cleanup + "close_cleanup_runs = true\n")
+    assert "by=autopilot" + clause in on, on
+    assert on.replace(clause, "") == unset
+    both = asked(cleanup + "close_cleanup_runs = true\nland_deploy = 'make deploy {id}'\n")
+    assert "the run ending at the first owed or failed" + clause in both, both
+
+
+def test_land_batch_holds_a_change_that_sets_a_close_key(tmp_path, monkeypatch) -> None:
+    """452 R10: a change whose `land-check` signals include `commands` is held for the person,
+    never begun or landed, the hold naming the signal; the rest lands."""
+    sets, plain = "008-sets", "009-plain"
+    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (sets, plain)}}
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    said = 'sets what a close runs: commands.land_deploy: unset → "make deploy {id}"'
+    batch = [
+        {"change": sets, "signal_kinds": ["commands"], "signals": [said],
+         "commands": [{"key": "commands.land_deploy", "base": "unset",
+                       "lands": '"make deploy {id}"'}]},
+        {"change": plain, "signal_kinds": [], "signals": []},
+    ]  # fmt: skip
+    outs = {"land-check": {"batch": batch}, "train": {"landed": [plain]}}
+    calls: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        calls.append(list(argv))
+        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, [sets, plain])
+    why = f"it sets what a close runs: only the person's yes lands it: {said}"
+    assert got["held"] == {sets: why}, got["held"]
+    begun = next(c for c in calls if c[:2] == ["train", "--begin"])
+    assert "008" not in begun and "009" in begun, begun
+    assert got["landed"] == [plain]

@@ -142,7 +142,13 @@ the worktree's and branch's removal and the push, for a shipped or a dropped cha
 `close_list` found, with ten minutes to finish. Both keys are read from the base branch's config as
 it was before the merge, so a change that turns the switch on, or edits the command, takes effect
 from the next close. A cleanup that fails or times out is reported as `cleanup_failed` and handed to
-the human; the close has landed all the same, and won't run it again.
+the human; the close has landed all the same, and won't run it again. The factory's landing
+question names the cleanup too, beside the deploy, for each change it closes, as autopilot's
+question does for each change it lands; it is never a signal. A change whose own config sets,
+changes or removes a key a close reads for what it runs (these two, `land_deploy`,
+`archive.target`, `archive.command`, `git.push` and `release.remote`, where it pushes) carries a
+`commands` signal at the factory's landing instead, naming each key with its value on the base
+and once it lands, since a later close runs it.
 
 `commands.land_deploy` names a landed change's deploy, `{id}` its number. Unset by default, and
 then close does nothing new. When the base branch's config from before the merge names it (so a
@@ -977,7 +983,9 @@ read-only, writing nothing and running no `factory.py`.
 
 `status` ends with `■ Needs you`, which on the board leads the attention band at the top of the
 page: each change waiting on the person, its
-line, and under it a `needs you:` line saying what it waits for, or `nothing` when none is. The
+line, and under it a `needs you:` line saying what it waits for, or `nothing` when none is. Each
+open deploy comes first, a line of its own and not a change, in close's words for it
+(`land_deploy`, in *Configuration*), and counts in the section's total. The
 texts are the board's (below), read by the same rules: `fix:` and
 each problem, at any stage; at `build`, a stop's way on in plain words (`stopped: fix its cause and
 rerun`, `stopped: rerun to ask an agent again` for a mend whose reply still has to be read,

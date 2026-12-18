@@ -234,9 +234,31 @@ def test_a_refused_push_never_runs_the_deploy(tmp_path, capsys, monkeypatch) -> 
     assert _log(tmp_path) == [] and _record(root)[branch]["state"] == "owed"
 
 
-def _owe(root: Path, change: str, entry: dict) -> None:
+def _owe(root: Path, change: str, entry: dict | None) -> None:
     with sdlc.closing._main_lock(root):
         assert sdlc._write_deploy_record(root, change, entry) is None
+
+
+@pytest.mark.parametrize("entry", [None, {"state": "failed", "exit": 4, "line": "x", "at": "t"}])
+def test_a_rerun_with_no_pending_deploy_reports_it_and_runs_nothing(
+    tmp_path, capsys, monkeypatch, entry
+) -> None:
+    """452 R14 (nit 2026-12-18-23): a close that stopped before its deploy left it `pending`; with
+    that entry since removed or marked failed, the rerun reports `ran: false` with why, and runs
+    nothing."""
+    root = _repo(tmp_path, _script(tmp_path, ""))
+    tree, branch = _shipped(root)
+    code, out = _close(tree, capsys, monkeypatch)
+    assert code == 3 and _record(root)[branch]["state"] == "pending", out
+    _owe(root, branch, entry)
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 0, out
+    assert out["deploy"] == {
+        "command": f'sh "{tmp_path}/deploy.sh" 001',
+        "ran": False,
+        "why": "its record holds no pending deploy",
+    }
+    assert "deploy" not in out["done"] and _log(tmp_path) == []
 
 
 def test_a_dropped_change_runs_no_deploy_and_is_never_refused(

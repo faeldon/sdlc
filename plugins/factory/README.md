@@ -194,7 +194,18 @@ reviewing, and deciding whether to escalate.
   change carries a `deploy` signal so the batch never passes itself, and the question names the
   command. A deploy that is owed (its last line `SDLC-OWED: <command>`) or failed stops the train
   with that change landed, never an ejection or an undo: run what the stop says, then `sdlc.py
-  deployed <NNN>`, then `/sdlc-factory:land` again. Autopilot ends its run there. A
+  deployed <NNN>`, then `/sdlc-factory:land` again. Autopilot ends its run there. With the base
+  branch's `close_cleanup_runs` true, the question and what it shows name the cleanup each close
+  runs as its last step too (`Cleanup after its close:`), beside the deploy and never a signal.
+  Since a close reads what it runs from the config an earlier change in the batch already landed,
+  a change whose own `.sdlc/config.toml` sets, changes or removes `land_deploy`, `close_cleanup`,
+  `close_cleanup_runs`, `archive.target`, `archive.command`, `git.push` or `release.remote` (where
+  a close pushes) carries a `commands` signal naming each key with its value on the base and once
+  it lands (`What a close runs, as it sets it:` under the change), measured against where the
+  change forked, so a key only the base moved is never its; a config that won't parse is the same
+  signal, never an exclusion. The
+  question then says your yes covers what its changes set taking effect, so such a batch never
+  passes itself, and autopilot holds the change for you. A
   step that fails on git's lock (another git process holding `index.lock`) is tried again after a
   short wait, a few times, before it stops, and that stop names the lock and never ejects; rerun
   `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
@@ -237,7 +248,8 @@ reviewing, and deciding whether to escalate.
   passed on the build as it stands, a person's step, a change at least `[land] behind` commits
   behind the base branch, skills' cases in
   scope (and any that failed, hit the sandbox, were inconclusive or skipped, or a host scope
-  that didn't read), your `[land] probe` refusing it or not reading, undone notes, nits to file, a
+  that didn't read), your `[land] probe` refusing it or not reading, the base branch's deploy, a
+  config of its own that sets what a close runs, undone notes, nits to file, a
   hold autopilot recorded in its `runs/autopilot.md`),
   recorded as `Sdlc-Landed: by=auto` on the change's commit and never as your review. Otherwise
   its one question shows what your yes approves, for each change: each acceptance check's name
@@ -1223,7 +1235,8 @@ a reviewer or the approver raised that no later builder round says it built (`- 
 outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check`
 excludes or the train stops on; one with an acceptance check the read-only list refuses, or with
 skills' cases in scope, since neither runs unattended; one your `[land] probe` refuses or can't
-read, which only you weigh; an open finding (`- FINDING:`), which no person has seen, held as `a
+read, which only you weigh; one whose own diff sets what a close runs (a `commands` signal), held
+as `it sets what a close runs: only the person's yes lands it`; an open finding (`- FINDING:`), which no person has seen, held as `a
 finding no person has seen: D<n>`; a blocking line autopilot itself answered `add a requirement:`,
 held as `a requirement only the person adds: D<n>`, and a run that names `amend`; and a blocking
 call with no recommendation, or one recommending `upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE,

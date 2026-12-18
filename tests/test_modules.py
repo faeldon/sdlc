@@ -879,6 +879,19 @@ def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> N
     assert not early, f"{module.name} reads {binding} while loading: {early}"
 
 
+def test_close_keys_are_config_keys() -> None:
+    """452 R5: each close key `landing.py` compares is a key `sdlc.py` reads, under the same
+    section, so a rename or a typo fails here rather than naming nothing. D2: `release.remote`,
+    where close's push goes, is one, last."""
+    sdlc = _load("sdlc_close_keys", SDLC_PY)
+    factory = _load("factory_close_keys", FACTORY_PY)
+    keys = factory.landing.CLOSE_KEYS
+    assert len(keys) == 7 and len(set(keys)) == 7, keys
+    assert keys[-1] == ("release", "remote"), keys
+    missing = [f"{s}.{k}" for s, k in keys if k not in sdlc.CONFIG_KEYS.get(s, {})]
+    assert not missing, missing
+
+
 @pytest.mark.parametrize(
     "path",
     [FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],

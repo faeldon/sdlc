@@ -1271,7 +1271,8 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     """Land `names` as a train by autopilot: each one's read-only checks run first (`accept`),
     unless its accept record is already a current `PASS` (`precheck`'s, 308), then
     `land-check` (a change it excludes, or one with skills' cases in scope, a person's step,
-    a signal from the host's probe, 365 R10, or a fix carried from an earlier landing, 400 R6,
+    a signal from the host's probe, 365 R10, a fix carried from an earlier landing, 400 R6, or
+    a config of its own that sets what a close runs, a `commands` signal, 452 R10,
     held), then `train --begin --by autopilot` and
     `train --run`; a train stop the loop can't take is ended with `train --stop`, which puts
     every change not landed back, and those are held."""
@@ -1315,6 +1316,10 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
         elif probed := [s for k, s in pairs if k == "probe"]:
             # The host flagged it before the gate (365 R10): only the person weighs that.
             held[entry["change"]] = "the host's probe flagged it: " + probed[0]
+        elif named := [s for k, s in pairs if k == "commands"]:
+            # Its own config sets what a later close runs (452 R10): only the person weighs that.
+            held[entry["change"]] = ("it sets what a close runs: only the person's yes lands "
+                                     "it: " + named[0])  # fmt: skip
         elif entry["change"] in left:
             batch.append(entry["change"])
     if not batch:
@@ -1832,9 +1837,12 @@ def write_summary(main: Path, state: dict) -> Path:
 DEPLOY_STOPPED = "a landing's deploy stopped the run"
 
 
-def preview_question(goal: dict, bounds: dict, cfg: dict, deploy: str | None = None) -> str:
-    """The WAIT's question, naming the goal its yes approves with the caps (231 R5), and with
-    `deploy` (the base branch's `land_deploy`, 448 R14) the deploy each landing runs. The skill
+def preview_question(
+    goal: dict, bounds: dict, cfg: dict, deploy: str | None = None, cleanup: str | None = None
+) -> str:
+    """The WAIT's question, naming the goal its yes approves with the caps (231 R5), with
+    `deploy` (the base branch's `land_deploy`, 448 R14) the deploy each landing runs, and with
+    `cleanup` (its `close_cleanup` while close runs it, 452 R9) the cleanup after it. The skill
     quotes it with its values as `<…>` marks (`test_the_skill_quotes_the_preview_question`)."""
     deploying = (
         f", each landed change's deploy ({deploy}) run from the main checkout after its close, "
@@ -1842,6 +1850,11 @@ def preview_question(goal: dict, bounds: dict, cfg: dict, deploy: str | None = N
         if deploy
         else ""
     )
+    if cleanup:
+        deploying += (
+            f", each landed change's cleanup ({cleanup}) run from the main checkout as its "
+            "close's last step"
+        )
     return (
         f'Run autopilot toward {goal["arg"]} "{goal["title"]}" ({goal["source"]}) until '
         f"${bounds['usd']} or {bounds['hours']} hours are spent, review debt "
@@ -1887,8 +1900,8 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         warnings.append(NO_GOAL)
     elif not found:
         warnings.append(f"the goal {goal['arg']} has no candidate within the bounds")
-    deploy = factory.landing.base_deploy(main)
-    question = None if goal is None else preview_question(goal, bounds, cfg, deploy)
+    deploy, cleanup = factory.landing.base_deploy(main), factory.landing.base_cleanup(main)
+    question = None if goal is None else preview_question(goal, bounds, cfg, deploy, cleanup)
     if goal is None:
         said = ["- none: no milestone or theme has a candidate within the bounds"]
     else:

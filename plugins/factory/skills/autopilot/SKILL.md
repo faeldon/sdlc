@@ -122,7 +122,10 @@ Ask `--preview`'s `question` literally, as printed; never word your own. Its for
 When the base branch names `[commands] land_deploy`, `--preview`'s question adds `, each landed
 change's deploy (<command>) run from the main checkout after its close, the run ending at the
 first owed or failed` after `by=autopilot`: ask it as printed. A landing whose deploy is owed or
-failed ends the run, and its end reason names the change and what the person runs.
+failed ends the run, and its end reason names the change and what the person runs. When the base
+branch's `[commands] close_cleanup_runs` is true and it names `close_cleanup`, the question adds
+`, each landed change's cleanup (<command>) run from the main checkout as its close's last step`
+after the deploy's clause, or after `by=autopilot` with no deploy: ask it as printed too.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and `autopilot --preview`'s

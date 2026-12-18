@@ -55,6 +55,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
@@ -760,7 +761,9 @@ def land_shown(batch: list[dict]) -> str:
     change by its name and intent's title, its approver's impact (or none proposed) right under
     it (275 R1), then each part `land_parts()` gives it, only those it
     has: its checks (each passed one saying so), its person's steps, its cases and their cap,
-    the host's probe's signal (`Host's probe:`, 365 R9), each undone note with its disposition,
+    the host's probe's signal (`Host's probe:`, 365 R9), its deploy and the base's cleanup (448
+    R12, 452 R8), each close key its own config sets (`What a close runs, as it sets it:`, 452
+    R6), each undone note with its disposition,
     each assumed decision with what the build assumed and the approver's reason
     (`_assumed_shown()`), each default the approver settled with its reason, its `How to
     recover:` lines, the agents' nits to file, by their `shown` line, what its last landing
@@ -795,6 +798,11 @@ def land_shown(batch: list[dict]) -> str:
             lines.append(f"  Host's probe: {c['probe']}")
         if c.get("deploy"):
             lines.append(f"  Deploy after its close: {c['deploy']}")
+        if c.get("cleanup"):
+            lines.append(f"  Cleanup after its close: {c['cleanup']}")
+        lines += listed("What a close runs, as it sets it",
+                        [f"{k['key']}: {k['base']} → {k['lands']}"
+                         for k in c.get("commands") or []])  # fmt: skip
         disposed = [
             f"{u['text']} → {u['shown']}" if "shown" in u
             else f"{u['text']} → seed: {u['seed']}" if "seed" in u
@@ -897,7 +905,7 @@ BEHIND_SAID = (
 SIGNAL_KINDS = (
     "sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open", "finding",
     "assumed", "settled", "resolved", "fixed", "kept", "unreviewed", "auto_off", "undone", "checks",
-    "person", "cases", "probe", "deploy", "nits", "held", "unread",
+    "person", "cases", "probe", "deploy", "commands", "nits", "held", "unread",
 )  # fmt: skip
 
 
@@ -908,6 +916,91 @@ def base_deploy(root: Path) -> str | None:
     base = factory._base(root)
     command = factory._base_command(root, base, "land_deploy") if base else None
     return re.sub(r"^!\s*", "", command) if command else None
+
+
+def base_cleanup(root: Path) -> str | None:
+    """The base branch's `[commands] close_cleanup` (452 R8), its leading `!` dropped, `{id}` left
+    in, only while its `close_cleanup_runs` is TOML `true`, as `sdlc.py` keeps a non-bool as off;
+    None otherwise, or with no base branch or a config that won't parse. Run by `sdlc.py close` as
+    its last step, never by the factory: the landing only names it, never as a signal."""
+    base = factory._base(root)
+    if base is None:
+        return None
+    try:
+        data = tomllib.loads(
+            factory._git(root, "show", f"{base}:{factory.SDLC_CONFIG.as_posix()}") or ""
+        )
+    except tomllib.TOMLDecodeError:
+        return None
+    commands = data.get("commands")
+    commands = commands if isinstance(commands, dict) else {}
+    command = commands.get("close_cleanup")
+    if commands.get("close_cleanup_runs") is not True or not isinstance(command, str):
+        return None
+    return re.sub(r"^!\s*", "", command) if command.strip() else None
+
+
+# The close keys (452): what decides the host commands `sdlc.py close` runs for a landed change,
+# its deploy and cleanup (read from the base branch before its merge) and its archive, push and
+# the remote it pushes to (read from the main checkout as it starts; `release.remote`, D2), so an
+# earlier change in a batch sets them for a later close. Copies of `sdlc.py`'s `CONFIG_KEYS`
+# names, pinned by a test.
+CLOSE_KEYS = (
+    ("commands", "land_deploy"), ("commands", "close_cleanup"), ("commands", "close_cleanup_runs"),
+    ("archive", "target"), ("archive", "command"), ("git", "push"), ("release", "remote"),
+)  # fmt: skip
+CLOSE_UNSET = "unset"
+CLOSE_SAID = "sets what a close runs: "
+
+
+def _close_value(data: dict, section: str, key: str) -> str:
+    """A close key's raw value in a parsed config, rendered as JSON, or `unset` when absent: never
+    resolved through `sdlc.py`'s defaults, so only what a file says is compared."""
+    table = data.get(section)
+    if not isinstance(table, dict) or key not in table:
+        return CLOSE_UNSET
+    return json.dumps(table[key], ensure_ascii=False, default=str)
+
+
+def close_keys_set(worktree: Path) -> tuple[list[dict], str | None]:
+    """The close keys the change in `worktree` sets, changes or removes in its own
+    `.sdlc/config.toml` (452 R1): each `{"key", "base", "lands"}`, `base` its value at the base
+    branch's tip and `lands` its value in the checkout as it stands, named only when that differs
+    from the fork's (`merge-base`) and from the tip's, so a key only the base moved is never the
+    change's (R2). The second value is where a config that won't parse is (`the fork`, the base
+    branch, `the change`), read only when the change's text differs from the fork's (R3). A
+    missing file is every key unset; with no merge base the fork is the tip, erring towards naming.
+    `([], None)` with no base branch, or when the change left the file as it forked. Runs git and
+    reads one file, never a host command."""
+    base = factory._base(worktree)
+    if base is None:
+        return [], None
+    rel = factory.SDLC_CONFIG.as_posix()
+    path = worktree / factory.SDLC_CONFIG
+    try:
+        mine = path.read_text(encoding="utf-8") if path.is_file() else ""
+    except (OSError, UnicodeDecodeError):
+        return [], "the change"
+    fork = factory._git(worktree, "merge-base", base, "HEAD")
+    tip = None if fork else (factory._git(worktree, "show", f"{base}:{rel}") or "")
+    at_fork = (factory._git(worktree, "show", f"{fork}:{rel}") or "") if fork else tip
+    if mine.strip() == at_fork.strip():
+        return [], None
+    if tip is None:
+        tip = factory._git(worktree, "show", f"{base}:{rel}") or ""
+    parsed = []
+    for where, text in (("the fork", at_fork), (base, tip), ("the change", mine)):
+        try:
+            parsed.append(tomllib.loads(text))
+        except tomllib.TOMLDecodeError:
+            return [], where
+    then, now, lands = parsed
+    named = []
+    for section, key in CLOSE_KEYS:
+        was, held, value = (_close_value(d, section, key) for d in (then, now, lands))
+        if value not in (was, held):
+            named.append({"key": f"{section}.{key}", "base": held, "lands": value})
+    return named, None
 
 
 # A hold autopilot wrote in the change's `runs/autopilot.md` (`autopilot.hold()`, 265): `- <stamp>
@@ -1108,6 +1201,7 @@ def land_signals(
     kinds: list[str] | None = None,
     behind: tuple[int, list[str]] | None = None,
     probe: bool = True,
+    named: list[dict] | None = None,
 ) -> tuple[list, list]:
     """Why change `folder` needs the person at the batch's gate (`signals`), and why it can't land
     in a batch at all, only by hand (`excluded`): what `sdlc.py preflight` reads of its risk, its
@@ -1128,7 +1222,9 @@ def land_signals(
     commits or more (289 R1), never an exclusion: `train --begin` brings such a change up to date
     before its first stack (`_bring_up_behind()`, 415). With `probe`, the base branch's
     `[land] probe` runs once for the change when set (`run_probe()`, 365 R7): a refusal, or an
-    answer it couldn't read, is a signal, never an exclusion (R8)."""
+    answer it couldn't read, is a signal, never an exclusion (R8). The close keys the change's own
+    config sets (`close_keys_set()`, 452 R1) are one `commands` signal, a config that won't parse
+    one too (R3); `named`, when given, gets each key the reader named, as `kinds` gets kinds."""
     signals, excluded = [], []
     kinds = [] if kinds is None else kinds
 
@@ -1247,6 +1343,17 @@ def land_signals(
     # batch that deploys never passes itself.
     if deploy := base_deploy(worktree):
         add("deploy", f"its deploy runs after its close: {_deploy_for(deploy, folder.name)}")
+    # What its own config sets for a close to run (452 R1, R3): a signal, never an exclusion, so a
+    # batch that changes what a later close runs never passes itself.
+    keys, unparsed = close_keys_set(worktree)
+    if named is not None:
+        named.extend(keys)
+    if keys:
+        add("commands", CLOSE_SAID + "; ".join(f"{k['key']}: {k['base']} → {k['lands']}"
+                                               for k in keys))  # fmt: skip
+    elif unparsed:
+        add("commands", f"{CLOSE_SAID}{factory.SDLC_CONFIG.as_posix()} doesn't parse at "
+            f"{unparsed}: what its closes run can't be read")  # fmt: skip
     if n := len(parts["nits"]):
         past = sum(i["reason"] == factory.CAP_REASON for i in nit_findings(worktree, folder, cfg))
         add(
@@ -1282,7 +1389,7 @@ def _cases_signals(cases: dict) -> list[str]:
 
 
 def _deploy_for(command: str, change: str) -> str:
-    """The base branch's deploy command as close runs it for `change`: `{id}` its number."""
+    """A base command (its deploy or cleanup) as close runs it for `change`: `{id}` its number."""
     return command.replace("{id}", change.split("-")[0])
 
 
@@ -1292,6 +1399,7 @@ def land_question(
     moves: int | None = None,
     gated: bool = True,
     deploy: str | None = None,
+    cleanup: str | None = None,
 ) -> str:
     """The batch's question, worded here so the skill never words its own: each change shipped
     with its approver's impact or the one the person gives; a clause for the checks
@@ -1312,7 +1420,9 @@ def land_question(
     them. Without `gated` (a base branch naming no `[commands] check`), it says the tip is
     not gated, and why, in place of the gate's clause (217 R7). With `deploy` (the base branch's
     `land_deploy`, `base_deploy()`), a clause names each change's deploy, run by its close (448
-    R12)."""
+    R12); with `cleanup` (the base's `close_cleanup` while close runs it, `base_cleanup()`), one
+    names its cleanup, and when a change's own config sets a close key (`commands`), one says the
+    yes covers it taking effect (452 R6, R8)."""
     if moves is None:
         moves = factory.DEFAULTS["land"]["moves"]
     n = len(batch)
@@ -1367,6 +1477,11 @@ def land_question(
     if deploy:
         parts.append(f"each change's deploy ({deploy}) run from the main checkout after its "
                      "close, in order, stopping at the first owed or failed")  # fmt: skip
+    if cleanup:
+        parts.append(f"each change's cleanup ({cleanup}) run from the main checkout as its "
+                     "close's last step")  # fmt: skip
+    if any(c.get("commands") for c in batch):
+        parts.append("what its changes set for a close to run taking effect as shown")
     resolved = "a conflict resolved by one landing agent and reviewed again"
     gate = (
         "gated once at the tip (a red tip bisected, the change at fault left out with why and "
@@ -1424,6 +1539,7 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
         unreviewed = _unreviewed_at_test(worktree, folder, cfg)
         base = factory._base(worktree)
         kinds: list[str] = []
+        named: list[dict] = []
         signals, excluded = land_signals(
             folder,
             worktree,
@@ -1433,6 +1549,7 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
             unreviewed=unreviewed,
             kinds=kinds,
             behind=_behind_base(worktree, base) if base else None,
+            named=named,
         )
         if pre is None:
             signals = [f"preflight couldn't be read: {said.strip()[-300:]}"]
@@ -1455,6 +1572,12 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
         # Only with the base branch's `land_deploy` set (448 R12): the command its close runs.
         if "deploy" in kinds:
             entry["deploy"] = _deploy_for(base_deploy(worktree), r["change"])
+        # Only a change whose own config sets what a close runs (452 R6): each key, as read once.
+        if "commands" in kinds:
+            entry["commands"] = named
+        # Only with the base branch's cleanup on (452 R8): the command its close runs last.
+        if cleanup := base_cleanup(worktree):
+            entry["cleanup"] = _deploy_for(cleanup, r["change"])
         if excluded:
             left_out.append({**entry, "excluded": excluded})
         elif len(batch) >= cfg["land"]["batch"]:
@@ -1465,8 +1588,10 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
     trunk = factory._base(root)
     base = trunk or "the base branch"
     gated = bool(trunk) and factory._base_check(root, trunk) is not None
-    deploy = base_deploy(root)
-    question = land_question(batch, base, cfg["land"]["moves"], gated, deploy) if batch else None
+    deploy, cleanup = base_deploy(root), base_cleanup(root)
+    question = (
+        land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup) if batch else None
+    )
     return factory.emit({
         "batch": batch, "excluded": left_out, "over_limit": over, "clear": clear,
         "question": question, "shown": land_shown(batch) if batch else None,

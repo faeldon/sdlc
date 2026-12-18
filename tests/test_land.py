@@ -7114,3 +7114,178 @@ def test_a_deploy_is_a_signal_on_every_change_and_the_question_names_it(tmp_path
     )
     assert clause in out["question"], out["question"]
     assert out["question"].replace(f", {clause}", "") == unset["question"]
+
+
+# ---------------------------------------------------------------- what a close runs (452)
+
+
+SETS_CLOSE = "[commands]\nland_deploy = '! make deploy {id}'\n\n[git]\npush = [\"close\"]\n"
+SETS_SAID = (
+    'sets what a close runs: commands.land_deploy: unset → "! make deploy {id}"; '
+    'git.push: unset → ["close"]'
+)
+SETS_CLAUSE = "what its changes set for a close to run taking effect as shown"
+
+
+def _sets(tree: Path, text: str) -> None:
+    """The change's own `.sdlc/config.toml`, uncommitted as at `stage: test`, and its last review
+    round's snapshot taken again, so the edit is no `unreviewed` signal."""
+    (tree / ".sdlc" / "config.toml").write_text(text, encoding="utf-8", newline="\n")
+    _resnap(tree)
+
+
+@needs_uv
+def test_a_change_that_sets_a_close_key_carries_a_signal(tmp_path, capsys) -> None:
+    """452 R1, R6: a change whose own config sets `land_deploy` and `git.push` carries one
+    `commands` signal naming each key with its base and landed values, in the close keys' order;
+    its entry carries `commands`, `shown` lists them under it, the question adds its clause, and
+    the batch is never clear. The change that sets nothing carries no key."""
+    root = _repo(tmp_path)
+    plain = _ready(root, "plain", "plain's")
+    tree = _ready(root, "sets", "sets'")
+    _sets(tree, SETS_CLOSE)
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    by = {c["change"]: c for c in out["batch"]}
+    entry = by[tree.name]
+    assert entry["signals"] == [SETS_SAID] and entry["signal_kinds"] == ["commands"], entry
+    assert out["clear"] is False
+    assert entry["commands"] == [
+        {"key": "commands.land_deploy", "base": "unset", "lands": '"! make deploy {id}"'},
+        {"key": "git.push", "base": "unset", "lands": '["close"]'},
+    ]
+    assert "commands" not in by[plain.name] and by[plain.name]["signals"] == []
+    [block] = [b for b in out["shown"].split("\n\n") if b.startswith(tree.name)]
+    assert (
+        "  What a close runs, as it sets it:\n"
+        '  - commands.land_deploy: unset → "! make deploy {id}"\n'
+        '  - git.push: unset → ["close"]'
+    ) in block, out["shown"]
+    assert out["shown"].count("What a close runs") == 1
+    assert SETS_CLAUSE in out["question"], out["question"]
+
+
+@needs_uv
+@pytest.mark.parametrize("case", ["base moved", "other keys", "base holds it"])
+def test_a_key_only_the_base_changed_is_never_the_changes(tmp_path, capsys, case) -> None:
+    """452 R2: no `commands` signal for a key the base set after the change forked (the change
+    still carries its `deploy` signal), for a change editing only other keys, or for a change
+    setting a key to the value the base's tip already holds."""
+    root = _repo(tmp_path)
+    if case == "base moved":
+        _config(root, "[commands]\nland_deploy = 'make old {id}'\n")
+        tree = _ready(root, "plain", "plain's")
+        _deploy_main(root, "make new {id}")
+    elif case == "other keys":
+        _config(root, "[git]\npush = []\n")
+        tree = _ready(root, "plain", "plain's")
+        _sets(tree, '[git]\npush = []\n\n[review]\nsensitive = ["x/"]\n')
+    else:
+        tree = _ready(root, "plain", "plain's")
+        _deploy_main(root, "make deploy {id}")
+        _sets(tree, "[commands]\nland_deploy = 'make deploy {id}'\n")
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = out["batch"]
+    assert "commands" not in entry["signal_kinds"] and "commands" not in entry, entry
+    assert SETS_CLAUSE not in out["question"]
+    if case != "other keys":
+        assert "deploy" in entry["signal_kinds"], entry
+
+
+@needs_uv
+def test_an_unparsable_config_is_a_commands_signal(tmp_path, capsys) -> None:
+    """452 R3: a change whose config won't parse is a `commands` signal saying where, never an
+    exclusion; so is one whose base's tip won't parse, once the change edits its own."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "broken", "broken's")
+    _sets(tree, "[commands\nland_deploy = 'x'\n")
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert out["excluded"] == [], out["excluded"]
+    [entry] = out["batch"]
+    said = (
+        "sets what a close runs: .sdlc/config.toml doesn't parse at the change: what its closes "
+        "run can't be read"
+    )
+    assert entry["signal_kinds"][entry["signals"].index(said)] == "commands", entry
+    assert entry["commands"] == [], "a signal, with nothing to list"
+    assert SETS_CLAUSE not in out["question"] and "What a close runs" not in out["shown"]
+    _config(root, "[commands\n")
+    _sets(tree, "[commands]\nland_deploy = 'x'\n")
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = out["batch"]
+    assert out["excluded"] == [] and entry["signals"] == [said.replace("the change", "main")]
+
+
+@needs_uv
+def test_land_by_auto_refuses_a_change_that_sets_a_close_key(tmp_path) -> None:
+    """452 R7: `land --by auto`'s recheck refuses a change that sets `land_deploy`, naming the
+    signal, since the gate is the person's."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "sets", "sets'")
+    _sets(tree, "[commands]\nland_deploy = 'make deploy {id}'\n")
+    got = factory.landing._land_readiness(tree, _folder(tree), "auto")
+    said = 'sets what a close runs: commands.land_deploy: unset → "make deploy {id}"'
+    assert got["refusal"] == f"the gate is the person's: {said}", got["refusal"]
+
+
+@needs_uv
+def test_a_change_that_moves_the_push_remote_carries_a_signal(tmp_path, capsys) -> None:
+    """452 D2: `release.remote`, where every later close pushes the base branch, is a close key,
+    named after `git.push`, so a change moving it to another remote is shown before the yes."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "remote", "remote's")
+    _sets(tree, '[git]\npush = ["close"]\n\n[release]\nremote = "upstream"\n')
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = out["batch"]
+    assert entry["signal_kinds"] == ["commands"] and out["clear"] is False, entry
+    assert entry["commands"] == [
+        {"key": "git.push", "base": "unset", "lands": '["close"]'},
+        {"key": "release.remote", "base": "unset", "lands": '"upstream"'},
+    ]
+    assert '  - release.remote: unset → "upstream"' in out["shown"], out["shown"]
+
+
+@needs_uv
+def test_the_bases_cleanup_is_named_only_when_close_runs_it(tmp_path, capsys) -> None:
+    """452 R8: the base's `close_cleanup` is named in the entries (`{id}` filled), `shown` and the
+    question only while its `close_cleanup_runs` is true, and is never a signal; unset, or off,
+    all three read as with no cleanup. `land-check` runs neither the deploy nor the cleanup."""
+    root = _repo(tmp_path)
+    _ready(root, "one", "one's")
+    deploy = f"touch '{tmp_path}/deployed'"
+    cleanup = f"touch '{tmp_path}/cleaned' {{id}}"
+    head = f'[commands]\nland_deploy = "{deploy}"\n'
+
+    def check(text: str) -> dict:
+        _config(root, text)
+        return _run(capsys, factory.landing.cmd_land_check, root, [])[1]
+
+    plain = check(head)
+    for text in (
+        head + "close_cleanup_runs = true\n",
+        head + f'close_cleanup = "! {cleanup}"\nclose_cleanup_runs = false\n',
+        head + f'close_cleanup = "! {cleanup}"\n',
+    ):
+        out = check(text)
+        assert (out["question"], out["shown"], out["batch"]) == (
+            plain["question"],
+            plain["shown"],
+            plain["batch"],
+        ), text
+    out = check(head + f'close_cleanup = "! {cleanup}"\nclose_cleanup_runs = true\n')
+    [entry] = out["batch"]
+    number = entry["change"].split("-")[0]
+    assert entry["cleanup"] == f"touch '{tmp_path}/cleaned' {number}"
+    assert (entry["signals"], entry["signal_kinds"]) == (
+        plain["batch"][0]["signals"],
+        plain["batch"][0]["signal_kinds"],
+    ), "never a signal"
+    assert (
+        f"  Deploy after its close: {deploy}\n"
+        f"  Cleanup after its close: touch '{tmp_path}/cleaned' {number}"
+    ) in out["shown"], out["shown"]
+    clause = (
+        f", each change's cleanup ({cleanup}) run from the main checkout as its close's last step"
+    )
+    assert "stopping at the first owed or failed" + clause in out["question"], out["question"]
+    assert out["question"].replace(clause, "") == plain["question"]
+    assert not (tmp_path / "deployed").exists() and not (tmp_path / "cleaned").exists()
