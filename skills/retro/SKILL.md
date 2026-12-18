@@ -65,7 +65,8 @@ What `retro` gives:
 - `hosts`: in the plugin's own repo alone, the counts from the other repos on this machine its
   gitignored host list names, apart from every other figure; `state` `unmeasured`, with its `why`,
   everywhere else and with no list. `read` (hosts `listed`, `read`, `unreadable` by reason,
-  `unlisted`, the installed repos the list doesn't name, and the `note`), `window` and `all`
+  `unlisted`, the installed repos the list doesn't name, `read.at`, the read hosts by where they
+  were read, `remote` or `local`, `local_why`, the local reads by why, and the `note`), `window` and `all`
   (closed and dropped, `by_way`, `tiers`, `dropped_at`, `escapes`, `prompts`, `metrics`), `busiest`
   (the host with most closes, its medians by way), `versions` (`setup_recorded`: hosts by the
   version their setup last recorded, never the version they run, so never read as a host
@@ -563,6 +564,7 @@ so no product pass: run /sdlc:setup product to add one.` When `tests.times.state
 with: `No test times, so the pruning pass rests on history alone: set retro.test_times to run it
 on run times too.` When `hosts.read.unlisted` is above 0, end with: `<n> installed repo(s) not
 in your host list: run sdlc.py hosts in a terminal to see them and add or exclude each.` When
+`hosts.read.at.local` is above 0, end with: `<n> host repo(s) read at their local base: run sdlc.py hosts --fetch in a terminal before the next retrospective to read them at their remote's.` When
 `harness.state` is `unmeasured`, end with: `No Claude Code snapshot: run sdlc.py harness in a
 terminal (free), or sdlc.py harness --probe (one paid call) to record its built-ins too.` Then
 stop.

@@ -196,13 +196,19 @@ window for `/sdlc:retro`, which scores O1 and O2 in `.sdlc/PRODUCT.md` from them
 The repos on your machine that use the plugin are evidence too. List them in `.sdlc/hosts.local`
 in the main checkout, gitignored as `.sdlc/terms.local` is: one absolute path a line (`~`
 expanded), blank and `#` lines ignored, and `!<path>` to leave a repo out for good. `sdlc.py
-retro` then reads each listed repo's history by git reads alone (never a host command, a fetch or
-a write) into its `hosts` block and the report's `## Hosts`: counts and the plugin's own names,
-never a host's name, path, title or prose, and never pooled with this repo's figures. With no list
-it reads none, and says `unmeasured`. `sdlc.py hosts` prints each listed repo's state and path,
-and each repo with sdlc installed at project or local scope that the list doesn't name, with the
-line to append to read it and the `!` line to leave it out; it writes nothing, and only you run
-it, since its paths must stay out of anything committed.
+retro` then reads each listed repo's history by git reads alone (never a host command or a write,
+and no network) at the newer of its base branch and that branch's remote-tracking ref, into its
+`hosts` block and the report's `## Hosts`: counts and the plugin's own names, never a host's name,
+path, title or prose, and never pooled with this repo's figures. With no list it reads none, and
+says `unmeasured`. `sdlc.py hosts` prints each listed repo's state and path, with where it was
+read (`at remote`, or `at local` with why), and each repo with sdlc installed at project or local
+scope that the list doesn't name, with the line to append to read it and the `!` line to leave it
+out. Only you run it, since its paths must stay out of anything committed. It writes nothing but,
+run as `sdlc.py hosts --fetch`, each read repo's remote-tracking base: one `git fetch` of the base
+branch into `refs/remotes/` alone, with no hook, no tags and no prompt, never the working tree, the
+index, the stash or a local branch. A repo that can't be fetched prints `unfetched (no-remote)`,
+`(unreachable)` or `(failed)`, is read at its local base, and stops nothing. Run it before a
+retrospective to read the hosts as their remotes have them.
 
 ## Design philosophy
 

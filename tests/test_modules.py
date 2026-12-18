@@ -1167,6 +1167,8 @@ GIT_OVERRIDES = {
     ("sdlc.py", "_fetch_notes"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("closing.py", "_push"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    # 439: the person's `hosts --fetch`, one host's base branch into its tracking ref.
+    ("retro.py", "fetch_host"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("landing.py", "_land_close_step"): ["{'GIT_EDITOR': 'true'}"],
     ("landing.py", "cmd_resolve"): ["{'GIT_EDITOR': 'true'}"],
     # 365: the landing probe's copy of `sdlc.py`'s, pinned in `tests/test_windows.py`.
@@ -1182,6 +1184,7 @@ GIT_ENV_GIVEN = {
     ("sdlc.py", "_fetch_notes"): ["git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("closing.py", "_push"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("updates.py", "latest_release"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
+    ("retro.py", "fetch_host"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("landing.py", "_git_run"): ["factory.git_env(env)"] * 2,
     ("landing.py", "_git_env"): ["factory.git_env(env)"],
 }
@@ -1245,6 +1248,10 @@ GIT_PASSED = {
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
     ],
     ("updates.py", "latest_release"): [
+        ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
+        ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
+    ],
+    ("retro.py", "fetch_host"): [
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
     ],

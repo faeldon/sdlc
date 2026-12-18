@@ -2058,7 +2058,13 @@ in every repo but the plugin's own, which reads no other repo. There, with a hos
 it holds the counts from the listed repos' history, apart from every other figure; with no list it
 is `unmeasured`, `why` `no host list`. Its `versions.setup_recorded` counts the hosts by the
 version their `.sdlc/setup.json` last recorded, which is not the version a host runs (one reading
-the plugin in place runs the clone's), so no host is called behind on it.
+the plugin in place runs the clone's), so no host is called behind on it. Each host is read at the
+newer of its base branch and that branch's remote-tracking ref: `hosts.read.at` counts the hosts
+read at each (`remote`, `local`), and `hosts.read.local_why` the local reads by why (`ahead`, the
+local base has commits the remote lacks; `no-tracking`, it has no remote-tracking ref). The scan
+never fetches; `sdlc.py hosts --fetch`, run by you alone, first fetches each host's base branch
+into its remote-tracking ref, nothing else, so the next retrospective reads it as its remote has
+it.
 
 **What Claude Code offers: `sdlc.py harness`.** Run by you alone, never by a skill, the
 retrospective, the gate or CI, and in neither the read-only list nor the allow rules: it writes

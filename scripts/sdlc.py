@@ -9680,10 +9680,17 @@ def cli_retro(root: Path, home: Path, args) -> int:
 @command(
     "hosts",
     "the host repos the retrospective reads, from the plugin's own repo's host list, with their "
-    "paths, and the installed repos the list doesn't name; writes nothing",
+    "paths and where each was read, and the installed repos the list doesn't name; writes nothing "
+    "but, with --fetch, each host's remote-tracking base",
+    arg(
+        "--fetch",
+        action="store_true",
+        help="first fetch each read host's base branch into its remote-tracking ref alone, never "
+        "its working tree or a local branch, running no host hook",
+    ),
 )
 def cli_hosts(root: Path, home: Path, args) -> int:
-    return retro.cmd_hosts(root)
+    return retro.cmd_hosts(root, args.fetch)
 
 
 @command(

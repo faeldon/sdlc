@@ -181,12 +181,14 @@ matches are questions, never counted. Its `surface` is built from the code (`COM
 `unmeasured`, never `unused`; `docs/FEATURES.md` and `docs/PROCESS.md` are the maps of it,
 checked against the code by `tests/test_feature_map.py`. In the plugin's own repo alone, with a
 gitignored `.sdlc/hosts.local`, it also reads the listed host repos' history, by git reads alone,
-into `hosts` (`hosts_figures()`): counts and fixed words only, never a host's name or path, and
-never pooled with this repo's figures; `sdlc.py hosts` alone prints paths, to the terminal, and is
-in neither `READ_ONLY` nor `ALLOW_RULES`; nor is `sdlc.py harness` (`cmd_harness()`), run by the
-person alone, which writes only its ignored snapshot of what this Claude Code install offers under
-`.sdlc/reports/` and makes a paid call only with `--probe`, the snapshots `retro`'s `harness`
-reads as files (`harness_figures()`). `scripts/retro.py`'s docstring; REFERENCE.md,
+at the newer of each base branch and its remote-tracking ref (`read_host()`), into `hosts`
+(`hosts_figures()`): counts and fixed words only, never a host's name or path, and never pooled
+with this repo's figures; `sdlc.py hosts` alone prints paths, to the terminal, and is in neither
+`READ_ONLY` nor `ALLOW_RULES`, and the person's `sdlc.py hosts --fetch` is the one write to a host,
+its remote-tracking base alone (`fetch_host()`); nor is `sdlc.py harness` (`cmd_harness()`), run
+by the person alone, which writes only its ignored snapshot of what this Claude Code install
+offers under `.sdlc/reports/` and makes a paid call only with `--probe`, the snapshots `retro`'s
+`harness` reads as files (`harness_figures()`). `scripts/retro.py`'s docstring; REFERENCE.md,
 *Retrospectives* and *The product doc*.
 
 **The board: `scripts/board.py`.** It writes nothing, `stage:` included, serves `127.0.0.1`

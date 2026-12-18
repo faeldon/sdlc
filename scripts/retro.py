@@ -5658,6 +5658,13 @@ SETUP_RECORDED_NOTE = (
 )
 # Why a listed host couldn't be read, each a fixed word (R5).
 UNREADABLE = ("missing", "not-a-repo", "no-base", "failed")
+# Where a read host was read (439 R6, R8): at its remote-tracking base, or at its local one with
+# why, each a fixed word.
+READ_AT = ("remote", "local")
+LOCAL_WHY = ("ahead", "no-tracking")
+# Why `hosts --fetch` couldn't fetch a host (439 R4), each a fixed word printed to the terminal.
+UNFETCHED = ("no-remote", "unreachable", "failed")
+HOST_FETCH_TIMEOUT = 60  # seconds, for each host's one `git fetch`
 # What a host holds that no figure here reads, and what would measure it.
 HOSTS_UNMEASURED = [
     {
@@ -5689,12 +5696,85 @@ def _git_dir(path: Path) -> bool:
     return sdlc._git(path, "rev-parse", "--git-dir") is not None
 
 
+def _upstream(checkout: Path, trunk: str) -> str | None:
+    """The remote-tracking ref the base branch `trunk` names as its upstream, whether or not it
+    exists yet; None with no upstream, or one that is a local branch (`.`). A git read."""
+    up = sdlc._git(checkout, "for-each-ref", "--format=%(upstream)", f"refs/heads/{trunk}")
+    return up if up and up.startswith("refs/remotes/") else None
+
+
+def _tracking(checkout: Path, trunk: str) -> str | None:
+    """The base branch's remote-tracking ref that exists (439): its upstream's, else
+    `refs/remotes/origin/<trunk>`, else None. Git reads alone."""
+    for ref in (_upstream(checkout, trunk), f"refs/remotes/origin/{trunk}"):
+        if ref and sdlc._git(checkout, "rev-parse", "--verify", "-q", ref) is not None:
+            return ref
+    return None
+
+
+def _read_at(checkout: Path, trunk: str) -> tuple[str, str, str | None]:
+    """Where a host is read (439 R6): `(ref, at, why)`, its tracking ref and `remote` when that
+    holds every commit of the local base, else the local base, `local`, with `ahead` (the local
+    base has commits the tracking ref lacks) or `no-tracking`. Git reads alone."""
+    tracking = _tracking(checkout, trunk)
+    if tracking is None:
+        return trunk, "local", "no-tracking"
+    if sdlc._git(checkout, "rev-list", "--count", f"{tracking}..{trunk}") == "0":
+        return tracking, "remote", None
+    return trunk, "local", "ahead"
+
+
+def _fetch_source(checkout: Path, trunk: str) -> tuple[str, str, str] | None:
+    """What `fetch_host()` fetches (439 R4): `(remote, branch on the remote, tracking ref)`, from
+    the base branch's upstream when it names a remote, else `origin`'s `<trunk>`; None with
+    neither. Git reads alone."""
+    upstream = _upstream(checkout, trunk)
+    remote = sdlc._git(checkout, "config", "--get", f"branch.{trunk}.remote")
+    merge = sdlc._git(checkout, "config", "--get", f"branch.{trunk}.merge")
+    if upstream and remote and remote != "." and merge:
+        return remote, merge, upstream
+    if "origin" in (sdlc._git(checkout, "remote") or "").splitlines():
+        return "origin", f"refs/heads/{trunk}", f"refs/remotes/origin/{trunk}"
+    return None
+
+
+def fetch_host(checkout: Path, trunk: str) -> str:
+    """Fetch one host's base branch into its remote-tracking ref alone (439 R1-R4, R11): `fetched`,
+    or why not, an `UNFETCHED` word. One `git fetch` through one explicit refspec whose
+    destination is under `refs/remotes/`, `--refmap=` so no configured refspec writes beside it,
+    with no hook (an empty `core.hooksPath`), no gc or maintenance, no tags, no submodules and no
+    prompt: the host's working tree, index, stash and local branches are never touched. A
+    refusal or a timeout is `unreachable`; anything raised is `failed`, never raised."""
+    try:
+        source = _fetch_source(checkout, trunk)
+        if source is None:
+            return "no-remote"
+        remote, merge, dest = source
+        if not dest.startswith("refs/remotes/"):
+            return "no-remote"
+        with tempfile.TemporaryDirectory() as hooks:
+            done = subprocess.run(
+                ["git", "-C", str(checkout), "-c", f"core.hooksPath={hooks}", "-c", "gc.auto=0",
+                 "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-tags",
+                 "--no-recurse-submodules", "--refmap=", remote, f"+{merge}:{dest}"],
+                capture_output=True, encoding="utf-8", errors="replace",
+                env=sdlc.git_env({"GIT_TERMINAL_PROMPT": "0"}), stdin=subprocess.DEVNULL,
+                timeout=HOST_FETCH_TIMEOUT,
+            )  # fmt: skip
+        return "fetched" if done.returncode == 0 else "unreachable"
+    except subprocess.TimeoutExpired:
+        return "unreachable"
+    except Exception:
+        return "failed"
+
+
 def read_host(path: Path) -> dict | str:
     """One host's records, or the word for why it can't be read (R4, R5): its closed and dropped
     changes on its base branch, its `setup.json` version, the config keys it sets and the files
-    under `.sdlc/templates/`, all at the base branch. Git reads alone (`log`, `show`, `rev-parse`,
-    `symbolic-ref`): no host command, hook, fetch or write. Any failure while reading is
-    `failed`, never raised."""
+    under `.sdlc/templates/`, all at the newer of the local base and its remote-tracking ref
+    (`_read_at()`, 439), with `at` and `why` saying which. Git reads alone (`log`, `show`,
+    `rev-parse`, `rev-list`, `symbolic-ref`, `for-each-ref`): no host command, hook, fetch or
+    write. Any failure while reading is `failed`, never raised."""
     if not path.is_dir():
         return "missing"
     try:
@@ -5704,19 +5784,23 @@ def read_host(path: Path) -> dict | str:
         trunk = sdlc.load_config(checkout)[0]["git"]["base"]
         if not trunk or sdlc._git(checkout, "rev-parse", "--verify", "-q", trunk) is None:
             return "no-base"
+        ref, at, why = _read_at(checkout, trunk)
         try:
             setup = json.loads(
-                sdlc._git(checkout, "show", f"{trunk}:{sdlc.HOST_DIR}/setup.json") or ""
+                sdlc._git(checkout, "show", f"{ref}:{sdlc.HOST_DIR}/setup.json") or ""
             )
         except ValueError:
             setup = {}
-        listing = sdlc._git(checkout, "show", f"{trunk}:{sdlc.HOST_DIR}/templates/") or ""
+        listing = sdlc._git(checkout, "show", f"{ref}:{sdlc.HOST_DIR}/templates/") or ""
         return {
             "checkout": checkout,
-            "closed": sdlc.closed_changes(checkout, None, trunk),
-            "dropped": sdlc.dropped_changes(checkout, None, trunk),
+            "trunk": trunk,
+            "at": at,
+            "why": why,
+            "closed": sdlc.closed_changes(checkout, None, ref),
+            "dropped": sdlc.dropped_changes(checkout, None, ref),
             "version": setup.get("version") if isinstance(setup, dict) else None,
-            "keys": _keys_set(checkout, trunk) or set(),
+            "keys": _keys_set(checkout, ref) or set(),
             # `git show <tree>` prints `tree <ref>`, a blank line, then one name a line.
             "templates": {n for n in listing.splitlines()[2:] if n and not n.endswith("/")},
         }
@@ -5736,7 +5820,8 @@ def _vocabulary(home: Path) -> dict[str, set[str]]:
     names["stage"] = set(sdlc.metrics.STAGES)
     names["reached"] = set(sdlc.REACHED)
     names["words"] = {
-        *TIERS, "unknown", *WAYS, *UNREADABLE, "read", "unmeasured", OWN_ONLY_WHY, NO_LIST_WHY,
+        *TIERS, "unknown", *WAYS, *UNREADABLE, *READ_AT, *LOCAL_WHY, "read", "unmeasured",
+        OWN_ONLY_WHY, NO_LIST_WHY,
         HOST_NOTE, *(u[k] for u in HOSTS_UNMEASURED for k in ("signal", "needs")),
     }  # fmt: skip
     return names
@@ -5971,6 +6056,8 @@ def hosts_figures(home: Path, since: dict | None) -> dict:
         return {"state": "unmeasured", "why": NO_LIST_WHY}
     vocab = _vocabulary(home)
     states = Counter(state for _, state, _ in listed["rows"])
+    ats = Counter(got["at"] for _, state, got in listed["rows"] if state == "read")
+    whys = Counter(got["why"] for _, state, got in listed["rows"] if state == "read")
     hosts = []
     for _, state, got in listed["rows"]:
         if state == "read":
@@ -6002,6 +6089,8 @@ def hosts_figures(home: Path, since: dict | None) -> dict:
             "repeated": states["repeated"],
             "excluded": len(listed["excluded"]),
             "unreadable": {w: states[w] for w in UNREADABLE if states[w]},
+            "at": {w: ats[w] for w in READ_AT},
+            "local_why": {w: whys[w] for w in LOCAL_WHY if whys[w]},
             "unlisted": None if listed["unlisted"] is None else len(listed["unlisted"]),
             "discovery": listed["discovery"],
             "note": HOST_NOTE,
@@ -6038,9 +6127,11 @@ def _hosts_text(hosts: dict | None) -> str:
     r = hosts["read"]
     unread = sum(r["unreadable"].values())
     unlisted = "not known" if r["unlisted"] is None else str(r["unlisted"])
+    where = (f" {r['at']['remote']} read at their remote-tracking base, {r['at']['local']} at "
+             "their local base." if r["read"] else "")  # fmt: skip
     parts = [
         f"{r['read']} host repos read of {r['listed']} listed; {unread} couldn't be read; "
-        f"{unlisted} installed repos not in the host list. {HOST_NOTE}"
+        f"{unlisted} installed repos not in the host list.{where} {HOST_NOTE}"
     ]
     if not r["read"]:
         return parts[0]
@@ -6064,10 +6155,13 @@ def _hosts_text(hosts: dict | None) -> str:
     return "\n\n".join(parts)
 
 
-def cmd_hosts(root: Path) -> int:
-    """`sdlc.py hosts` (R10): each listed host's path and state, and each installed repo the list
-    doesn't name, with the two lines to append, `<path>` to read it or `!<path>` to exclude it for
-    good. Paths go to the terminal alone, never into a figure or a report. Writes nothing."""
+def cmd_hosts(root: Path, fetch: bool = False) -> int:
+    """`sdlc.py hosts` (R10): each listed host's path and state, a read host's with where it was
+    read (439), and each installed repo the list doesn't name, with the two lines to append,
+    `<path>` to read it or `!<path>` to exclude it for good. Paths go to the terminal alone, never
+    into a figure or a report. Writes nothing but, with `fetch` (`--fetch`, 439), each read
+    host's remote-tracking base (`fetch_host()`), each host's outcome printed before the list is
+    read again; a host that can't be fetched stops nothing."""
     home = sdlc.main_root(root)
     if not sdlc._own_repo(home):
         print(f"Hosts are {OWN_ONLY_WHY}; nothing is read here.")
@@ -6077,9 +6171,18 @@ def cmd_hosts(root: Path) -> int:
         print(f"No host list: write one path a line to {(home / HOSTS_FILE).as_posix()} (it may "
               "start empty) and rerun to see the installed repos it doesn't name.")  # fmt: skip
         return 0
+    if fetch:
+        for path, state, got in listed["rows"]:
+            if state == "read":
+                word = fetch_host(got["checkout"], got["trunk"])
+                said = "fetched" if word == "fetched" else f"unfetched ({word})"
+                print(f"{said}: {path.as_posix()}")
+        listed = _read_hosts(home)
     print(f"Host list: {(home / HOSTS_FILE).as_posix()}")
-    for path, state, _ in listed["rows"]:
-        print(f"{state}: {path.as_posix()}")
+    for path, state, got in listed["rows"]:
+        where = "" if state != "read" else (
+            " (at remote)" if got["at"] == "remote" else f" (at local: {got['why']})")  # fmt: skip
+        print(f"{state}: {path.as_posix()}{where}")
     for path in listed["excluded"]:
         print(f"excluded: {path.as_posix()}")
     if listed["unlisted"] is None:
