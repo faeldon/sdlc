@@ -35,14 +35,6 @@ Cost: S
 Value: low
 Raised by: 443-sweep-prompt-assertions-and-two-nits
 
-## [2026-12-18-14] [bug] Scratch-repo git calls in tests still fail intermittently with exit 128
-
-Scratch-repo git calls in tests still fail intermittently with exit 128 ("error: unable to create temporary file: No such file or directory", "failed to insert into database"), even after 420-scratch-repos-never-gc-and-git-failures-say-why. Round gates went red on it in 403, 414 (twice) and 421, the same test three times (tests/test_retro.py::test_the_architecture_block_stays_small_however_large_the_repo, which writes 200 files into a tmp_path repo) and once test_factory_seed.py::test_offered_nits_are_the_open_unclaimed_ones. Each red passed on its next attempt with no code change, and each costs a builder fix cycle and a full regate (~7½ min); at the landing gate the same flake bisects and can eject a change. It should never fail for a reason in the machine rather than the code. To see it: the FAIL attempts in those changes' build/round-*.gate.md in their commits.
-
-Severity: high
-Paths: tests/conftest.py, tests/test_git_harness.py, tests/test_retro.py
-Theme: tests
-
 ## [2026-12-18-15] [idea] Build-round gates skip the slow scratch-repo tests unless the round touches their code
 
 Option B: build-round gates skip the slow scratch-repo tests unless the round touches their code. Set this repo's [commands] round_check to a small script that runs ./check.sh's steps but deselects the tmp_path tests of tests/test_train.py, tests/test_land.py and tests/test_retro.py, unless SDLC_CHANGED names one of their trigger paths (test_train/test_land: the test file itself, plugins/factory/scripts/landing.py, tests/in_process.py, tests/train_driver.py; test_retro: itself, scripts/retro.py). The landing gate keeps running the full ./check.sh, so nothing deferred is lost, only found later. Measured 2026-12-18 on main 24bd114d, 10 cores: the full suite takes 404 s and 402 s, with the skip set left out 247 s and 242 s (808 tests skipped), so about 160 s saved per round gate, roughly 4 minutes per change at ~1.45 rounds a change, and the cores freed for other gates and agents. Across the 42 changes since 399 it would have caused no late reds: the 3 reds in the skip set were the pre-420 git-maintenance flake, which 444 confirmed is gone. The trigger list lives in one place, with a test that fails when a skipped test file's code moves and its triggers aren't updated.
