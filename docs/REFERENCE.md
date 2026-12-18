@@ -541,7 +541,9 @@ changed under them, and drafts the changes you haven't made yourself, behind its
    `claude plugin update sdlc-factory@sdlc --scope <scope>` for each of the factory's;
 3. restart Claude Code: every running session keeps the copy it started with;
 4. `/sdlc:setup`, which refreshes what the release changed under your docs;
-5. commit what setup names: its report ends with
+5. setup commits what it wrote behind the same yes, through `sdlc.py setup-commit`, as
+   `Refresh the sdlc setup for <plugin version>`, on the base branch and never pushed. A refused
+   commit (the main checkout off the base branch, a path already staged) prints the line instead,
    `git add <uncommitted> && git commit -m "Refresh the sdlc setup for <plugin version>"`, from
    `readiness`'s `uncommitted` (the paths setup owns with uncommitted changes).
 
@@ -611,6 +613,15 @@ won't read, or when it is older than the plugin and `drift` finds something setu
 same rule that makes `readiness` say `complete: false`). So after a release that changed nothing
 under your setup there is no nudge, and the record keeps the version setup last wrote at: setup
 stops at `complete` and writes nothing.
+
+**`sdlc.py setup-commit`** is how setup commits what it wrote, behind its one yes: one commit on
+the base branch, in the main checkout, of exactly the paths that run wrote and `.sdlc/setup.json`,
+never another path in the checkout, never pushed. It refuses, committing and staging nothing, from
+a change's worktree, with no base branch or the main checkout off it, for a path that isn't
+setup's (anything under `.sdlc/work/` included) or that holds staged changes, and when nothing
+named changed. `setup-commit --check`, run before the question, writes nothing and names the
+subject, any reason it would refuse, and each named path's edits already uncommitted, which the
+question shows.
 
 **`sdlc.py drift`** (read-only, JSON) compares each block of your doc with the default now and the
 recorded hash, and sorts what it finds:

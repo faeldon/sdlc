@@ -251,7 +251,15 @@ same change. `git.attribution` has no default on purpose: unset is a question se
 `readiness`'s `complete` lets a rerun read setup's `SKILL.md` alone, and errs towards false: a wrong
 true skips a host's setup without a word. The `setup` case's fixture must stay complete
 (`test_the_set_up_fixture_is_complete`). A nudge in `status` is never a problem: `vet --strict`
-refuses. REFERENCE.md, *After an update*; `cmd_record()`, `cmd_readiness()`.
+refuses. Setup's one yes also commits what it wrote, through `setup-commit`
+(`cmd_setup_commit()`): one commit on the base branch in the main checkout, under `_main_lock()`,
+of the named paths that changed and `.sdlc/setup.json` alone, staged by literal pathspec, never
+the tree whole, and only paths `setup_writable()` allows, never one under `work_rel()` (the
+register stays `inbox-commit`'s and close's). Its subject is `SETUP_SUBJECTS`' and its message
+nothing else, no trailer; every refusal is found before anything is staged, and a commit git
+refuses is unstaged again. It never pushes and is never in `READ_ONLY`; its `--check`, run before
+setup's question, writes nothing, so it is no write before a WAIT. REFERENCE.md, *After an
+update*; `cmd_record()`, `cmd_readiness()`.
 
 **Updates: `cmd_update()` and the update hook.** The plugin's one hook is in `hooks/hooks.json`
 (`test_sdlc_loads_nothing_from_plugins` pins it, and no second): the update check's, which runs

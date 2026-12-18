@@ -101,7 +101,7 @@ graph LR
 - **`/sdlc:publish`**: pushes the release and its tag, then runs the host's publish command. Specified: `skills/publish/SKILL.md`. Depends on: `/sdlc:release`.
 - **`release units`**: `[[release.unit]]`, the parts of a repo released apart, each on its own version, tag and changelog section, from the landed changes whose diff touches its paths. Specified: `docs/REFERENCE.md`. Depends on: `/sdlc:release`, `landed`.
 - **`/sdlc:retro`**: runs the retrospective's passes over history and commits the direction doc, the register and its report. Specified: `skills/retro/SKILL.md`. Depends on: `retro`, `surface`.
-- **`/sdlc:setup`**: sets a repo up for the plugin, or refreshes what an update changed under it. Specified: `skills/setup/SKILL.md`. Depends on: `drift`, `process doc`.
+- **`/sdlc:setup`**: sets a repo up for the plugin, or refreshes what an update changed under it, and commits what it wrote behind its one yes. Specified: `skills/setup/SKILL.md`. Depends on: `drift`, `process doc`.
 - **`/sdlc:uninstall`**: takes setup's files and lines back out of a repo. Specified: `skills/uninstall/SKILL.md`. Depends on: `/sdlc:setup`.
 - **`/sdlc:update`**: prints the steps that take a newer release in this repo (`sdlc.py update`), and runs its `claude plugin update` commands after its WAIT. Specified: `skills/update/SKILL.md`. Depends on: `/sdlc:setup`, `the update check`.
 - **`the update check`**: the plugin's one hook, at a session's start: it prints one line when a newer release is out (`sdlc.py update --hook`), else when this repo's setup has something to draft, checks at most once a day, and only advises. `/sdlc:status` repeats the line. Specified: `hooks/hooks.json`. Depends on: `/sdlc:status`.

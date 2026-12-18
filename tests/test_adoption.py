@@ -770,8 +770,11 @@ def test_a_host_hears_what_an_update_changed_and_can_take_setup_out(tmp_path: Pa
     created = (".sdlc/config.toml", ".sdlc/HEALTH.md", ".gitignore")
     made = run("record", "--created", *created, "--gitignore-line")
     assert made.returncode == 0, made.stderr
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "Set the repo up for the sdlc plugin")
+    # 436 R9: setup's own commit, as its Step 5 makes it, leaves nothing for the person to type.
+    committed = run("setup-commit", *created)
+    assert committed.returncode == 0, committed.stdout + committed.stderr
+    assert json.loads(committed.stdout)["subject"] == "Set the repo up for the sdlc plugin"
+    assert _git(root, "status", "--porcelain") == ""
 
     health = plugin / "defaults" / "HEALTH.md"
     text = health.read_text(encoding="utf-8")

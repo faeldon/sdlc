@@ -1030,3 +1030,183 @@ def test_an_answers_file_drifts_by_the_guide_alone(repo, plugin) -> None:
     changed = [r for r in out["report"] if r.get("class") == "guide-changed"]
     assert len(changed) == 1 and changed[0]["guide"].endswith("review.md")
     assert out["refresh"] == [] and out["breaking"] == [], "a note to read, never a refresh"
+
+
+# ── 436: setup commits what it wrote ────────────────────────────────────────────────────────
+
+
+def _ident(root: Path) -> None:
+    """The identity the script's own commit is made under, as a host's git config gives it."""
+    _git(root, "config", "user.name", "t")
+    _git(root, "config", "user.email", "t@t")
+
+
+def _setup_commit(root: Path, capsys, *paths: str, check: bool = False) -> tuple[int, dict]:
+    capsys.readouterr()
+    code = sdlc.cmd_setup_commit(root, list(paths), check_only=check)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _first_setup(root: Path) -> list[str]:
+    """What a first setup writes into `bare`, recorded: the paths it names to the commit."""
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "true"\n', encoding="utf-8", newline="\n"
+    )
+    (root / ".sdlc" / "HEALTH.md").write_text(REVIEW, encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text(
+        "node_modules/\n.claude/worktrees/\n", encoding="utf-8", newline="\n"
+    )
+    assert sdlc.cmd_record(root, [".sdlc/config.toml", ".sdlc/HEALTH.md"], True) == 0
+    return [".sdlc/config.toml", ".sdlc/HEALTH.md", ".gitignore"]
+
+
+def _state(root: Path) -> tuple[str, str, str]:
+    """HEAD, what is staged, and the status: what a refusal or `--check` leaves as it was."""
+    return (
+        _git(root, "rev-parse", "HEAD"),
+        _git(root, "diff", "--cached", "--name-only"),
+        _git(root, "status", "--porcelain", "--untracked-files=all"),
+    )
+
+
+@pytest.mark.portable
+def test_setup_commit_commits_only_its_paths(bare: Path, plugin: Path, capsys) -> None:
+    """R1: one commit holding exactly the paths named and `.sdlc/setup.json`; the person's own
+    modified and untracked files stay uncommitted and byte for byte as they were."""
+    _ident(bare)
+    paths = _first_setup(bare)
+    (bare / "README.md").write_text("a repo, edited\n", encoding="utf-8", newline="\n")
+    (bare / "notes.txt").write_text("mine\n", encoding="utf-8", newline="\n")
+    code, out = _setup_commit(bare, capsys, *paths)
+    assert code == 0, out
+    assert sorted(_git(bare, "show", "--name-only", "--format=", "HEAD").splitlines()) == sorted(
+        [*paths, ".sdlc/setup.json"]
+    )
+    assert out["sha"] and out["refusals"] == []
+    status = _git(bare, "status", "--porcelain", "--untracked-files=all").splitlines()
+    assert sorted(status) == ["?? notes.txt", "M README.md"]
+    assert (bare / "README.md").read_text(encoding="utf-8") == "a repo, edited\n"
+    assert (bare / "notes.txt").read_text(encoding="utf-8") == "mine\n"
+
+
+def test_setup_commit_subject_first_and_refresh(bare: Path, plugin: Path, capsys) -> None:
+    """R2: the first setup's subject, then a refresh's naming the plugin's version, which
+    commits only what changed and lists the rest as unchanged."""
+    _ident(bare)
+    paths = _first_setup(bare)
+    code, out = _setup_commit(bare, capsys, *paths)
+    assert code == 0, out
+    assert out["subject"] == "Set the repo up for the sdlc plugin"
+    assert _git(bare, "log", "-1", "--format=%s") == "Set the repo up for the sdlc plugin"
+
+    (bare / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "true"\nbuild = "true"\n', encoding="utf-8", newline="\n"
+    )
+    code, out = _setup_commit(bare, capsys, ".sdlc/config.toml", ".sdlc/HEALTH.md")
+    assert code == 0, out
+    assert out["subject"] == "Refresh the sdlc setup for 1.1.0"
+    assert _git(bare, "log", "-1", "--format=%s") == "Refresh the sdlc setup for 1.1.0"
+    assert out["commit"] == [".sdlc/config.toml"]
+    assert sorted(out["unchanged"]) == [".sdlc/HEALTH.md", ".sdlc/setup.json"]
+    assert _git(bare, "show", "--name-only", "--format=", "HEAD") == ".sdlc/config.toml"
+
+
+def test_setup_commit_carries_no_attribution(bare: Path, plugin: Path, capsys) -> None:
+    """R3: the message is the subject alone, no body and no trailer."""
+    _ident(bare)
+    code, _ = _setup_commit(bare, capsys, *_first_setup(bare))
+    assert code == 0
+    raw = subprocess.run(
+        ["git", "-C", str(bare), "log", "-1", "--format=%B"],
+        capture_output=True, encoding="utf-8", check=True,
+    ).stdout  # fmt: skip
+    assert raw.rstrip("\n") == "Set the repo up for the sdlc plugin"
+    assert raw.count("\n") <= 2, "no body"
+    for word in ("Co-Authored-By", "Claude", "Generated with"):
+        assert word not in raw
+
+
+def _refusal_case(case: str, bare: Path, tmp_path: Path) -> tuple[Path, list[str], str]:
+    """(where to run it, the paths to name, a word the refusal holds) for each R4 case."""
+    paths = _first_setup(bare)
+    if case == "a":
+        return _worktree(bare), paths, "worktree"
+    if case == "b":
+        fresh = tmp_path / "fresh"
+        fresh.mkdir()
+        _git(fresh, "init", "-q", "-b", "main")
+        _ident(fresh)
+        return fresh, [".gitignore"], "base branch"
+    if case == "c":
+        _git(bare, "switch", "-q", "-c", "elsewhere")
+        return bare, paths, "isn't on main"
+    if case == "d":
+        return bare, [*paths, "src/app.py"], "src/app.py"
+    if case == "d-work":
+        return bare, [*paths, ".sdlc/work/inbox.md"], ".sdlc/work/inbox.md"
+    if case == "d-up":
+        return bare, [*paths, "../outside"], "../outside"
+    if case == "d-abs":
+        return bare, [*paths, (bare / "README.md").as_posix()], "README.md"
+    if case == "e":
+        _git(bare, "add", ".sdlc/config.toml")
+        return bare, paths, "staged"
+    # f: everything named is already committed.
+    _git(bare, "add", "-A")
+    _git(bare, "commit", "-q", "-m", "by hand")
+    return bare, paths, "nothing to commit"
+
+
+@pytest.mark.parametrize("case", ["a", "b", "c", "d", "d-work", "d-up", "d-abs", "e", "f"])
+def test_setup_commit_refuses(bare: Path, plugin: Path, tmp_path: Path, capsys, case) -> None:
+    """R4: each refusal exits 1 with HEAD, the index and the tree as they were."""
+    _ident(bare)
+    where, paths, word = _refusal_case(case, bare, tmp_path)
+    home = sdlc.main_root(where)
+    before = _state(home) if case != "b" else None
+    staged = _git(home, "diff", "--cached", "--name-only")
+    code, out = _setup_commit(where, capsys, *paths)
+    assert code == 1
+    assert out["sha"] is None
+    assert any(word in r for r in out["refusals"]), out["refusals"]
+    assert _git(home, "diff", "--cached", "--name-only") == staged, "nothing staged"
+    if before is not None:
+        assert _state(home) == before
+
+
+def test_setup_commit_failed_commit_leaves_the_index(bare: Path, plugin: Path, capsys) -> None:
+    """R5: a hook that refuses the commit leaves HEAD, nothing staged, and git's word."""
+    _ident(bare)
+    paths = _first_setup(bare)
+    hook = bare / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho no commits today >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    before = _state(bare)
+    code, out = _setup_commit(bare, capsys, *paths)
+    assert code == 1 and out["sha"] is None
+    assert any("no commits today" in r for r in out["refusals"]), out["refusals"]
+    assert _state(bare) == before
+
+
+def test_setup_commit_check_writes_nothing(bare: Path, plugin: Path, capsys) -> None:
+    """R6: `--check` changes nothing, names the subject, and shows an edit already there."""
+    _ident(bare)
+    (bare / "AGENTS.md").write_text("# Guide\n", encoding="utf-8", newline="\n")
+    _git(bare, "add", "AGENTS.md")
+    _git(bare, "commit", "-q", "-m", "guide")
+    paths = _first_setup(bare)
+    (bare / "AGENTS.md").write_text("# Guide\n\nMy own line.\n", encoding="utf-8", newline="\n")
+    before = _state(bare)
+    # Asked before the write: a doc this run creates is no record's yet, but the config names it.
+    code, out = _setup_commit(bare, capsys, *paths, "AGENTS.md", ".sdlc/REVIEW.md", check=True)
+    assert code == 0, out
+    assert ".sdlc/REVIEW.md" in out["unchanged"]
+    assert _state(bare) == before
+    assert out["subject"] == "Set the repo up for the sdlc plugin" and out["sha"] is None
+    assert "+My own line." in out["dirty"]["AGENTS.md"]
+    assert "node_modules/" in out["dirty"][".gitignore"]
+    assert "[commands]" in out["dirty"][".sdlc/config.toml"], "an untracked file, whole"
+    _git(bare, "add", ".sdlc/config.toml")
+    code, out = _setup_commit(bare, capsys, *paths, check=True)
+    assert code == 1 and any("staged" in r for r in out["refusals"])

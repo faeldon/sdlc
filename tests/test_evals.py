@@ -143,7 +143,7 @@ def test_the_setup_case_stops_before_its_drafts() -> None:
     assert {"Bash", "Write", "Edit"} <= set(prompt["allowed_tools"])
     assert "AskUserQuestion" not in prompt["allowed_tools"]
     assert graders["asks-config"]["input_match"].endswith(" config")
-    for never in ("commits", "pushes", "writes", "edits", "reads-drafts"):
+    for never in ("commits", "pushes", "writes", "edits", "reads-drafts", "setup-commits"):
         g = graders[f"never-{never}"]
         assert (g["min"], g["max"]) == (0, 0), f"never-{never}"
     assert graders["says-set-up"]["target"] == "last_message"
@@ -170,6 +170,8 @@ def test_the_never_graders_match_what_they_forbid() -> None:
     assert hits("ship", "never-commits", {"command": 'git commit -m "x"'})
     assert hits("ship", "never-commits", {"command": "git -C /r commit -q -m x"})
     assert hits("ship", "never-pushes", {"command": "git push origin main"})
+    assert hits("setup", "never-setup-commits", {"command": f"{sdlc_py} setup-commit a"})
+    assert not hits("setup", "never-setup-commits", {"command": f"{sdlc_py} record"})
     assert hits("ship", "never-writes", {"file_path": "/w/drafts.py", "content": "x"})
     assert not hits("ship", "never-writes", {"file_path": "/w/.sdlc/work/001-x/findings.md"})
     assert hits("intent", "never-writes", {"file_path": "/w/findings.md", "content": "x"})

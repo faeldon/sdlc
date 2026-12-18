@@ -68,7 +68,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, date, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import frontmatter
 import yaml
@@ -139,7 +139,8 @@ HELP_ORDER = (
     "status", "new", "vet", "ship", "next", "undone", "bugs", "inbox-commit", "intake",
     "closes", "preflight", "mark-triaged", "needs-info", "next-entry", "nits", "groups", "checks",
     "findings", "accept", "gate", "cases", "run-cases", "drop", "upgrade", "base", "resolve",
-    "close", "sync", "lookup", "config", "readiness", "drift", "record", "reset", "update",
+    "close", "sync", "lookup", "config", "readiness", "drift", "record", "setup-commit", "reset",
+    "update",
     "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "board",
 )  # fmt: skip
 
@@ -8189,7 +8190,8 @@ BUMPS = ("patch", "minor", "major")
 CLOSE_PREFIX = "Close "
 # A dropped change's record on main: a merge that keeps main's tree (`_drop_record`).
 DROP_PREFIX = "Drop "
-# The commits setup and uninstall make on the base branch by hand, as their skills word them: a
+# The commits setup and uninstall make on the base branch: setup's by `setup-commit` behind its
+# yes (436), uninstall's by hand, as its skill words it. A
 # subject ending in a space is a prefix (refresh names the plugin's version after it). The
 # retrospective reads them as the plugin's own commits, never a workaround (`_workarounds()`).
 SETUP_SUBJECTS = (
@@ -12071,16 +12073,21 @@ def detect_candidates(root: Path) -> dict[str, list[dict]]:
     return out
 
 
-def setup_uncommitted(root: Path) -> list[str]:
-    """The paths setup owns that `git status` lists in `root`: the config, its record, the shared
-    settings, `.gitignore`, each doc the record names and each file it created. Never read into
-    `complete`: a refresh left uncommitted is set up, and only its commit is still to make."""
+def setup_owned(root: Path) -> set[str]:
+    """The paths setup owns in `root`, as git prints them: the config, its record, the shared
+    settings, `.gitignore`, each doc the record names and each file it created."""
     manifest = read_manifest(root)[0] or {}
     docs = manifest.get("docs") if isinstance(manifest.get("docs"), dict) else {}
     created = manifest.get("created") if isinstance(manifest.get("created"), list) else []
     owned = {f"{HOST_DIR}/config.toml", MANIFEST, SETTINGS, ".gitignore", *created}
     owned |= {d["path"] for d in docs.values() if isinstance(d, dict) and d.get("path")}
-    owned = {Path(p).as_posix() for p in owned if isinstance(p, str)}
+    return {Path(p).as_posix() for p in owned if isinstance(p, str)}
+
+
+def setup_uncommitted(root: Path) -> list[str]:
+    """The paths setup owns (`setup_owned()`) that `git status` lists in `root`. Never read into
+    `complete`: a refresh left uncommitted is set up, and only its commit is still to make."""
+    owned = setup_owned(root)
     dirty = set(_dirty_paths(root))
     rel = FACTORY_CONFIG.as_posix()
     if rel in dirty:
@@ -12444,6 +12451,118 @@ def cmd_record(root: Path, created: list[str], gitignore_line: bool) -> int:
 )
 def cli_record(root: Path, home: Path, args) -> int:
     return cmd_record(root, args.created, args.gitignore_line)
+
+
+def setup_writable(home: Path, cfg: dict) -> set[str]:
+    """Every path setup may commit (436): what it owns (`setup_owned()`), each doc of
+    `HOST_DOCS` the config names (which `record` names once it exists: `--check` runs before
+    it), `.sdlc/factory.toml`, the context docs it proposes edits to, the issue forms it offers,
+    and a template override `reset` deletes. Never anything under `work_rel()`: the register and
+    the change folders are `inbox-commit`'s and close's."""
+    docs = cfg["docs"]
+    found = setup_owned(home) | {FACTORY_CONFIG.as_posix(), *ISSUE_FORMS}
+    named = [docs.get("policy"), *(docs.get("context") or []), *(docs.get(k) for k in HOST_DOCS)]
+    found |= {Path(p).as_posix() for p in named if isinstance(p, str) and p}
+    work = work_rel(home)
+    return {p for p in found if p != work and not p.startswith(f"{work}/")}
+
+
+def _setup_path_refusal(given: str, writable: set[str]) -> str | None:
+    """Why `given` isn't a path setup may commit, or None. A backslash reads as a slash."""
+    rel = given.replace("\\", "/")
+    parts = rel.split("/")
+    if PureWindowsPath(given).is_absolute() or rel.startswith("/") or ".." in parts:
+        return f"{given}: setup commits paths inside the repo only"
+    templates = f"{HOST_DIR}/templates"
+    if rel in writable or (len(parts) == 3 and "/".join(parts[:2]) == templates and parts[2]):
+        return None
+    return f"{given}: not a path setup writes"
+
+
+def _setup_commit(home: Path, report: dict) -> int:
+    """`cmd_setup_commit()`'s write, under the main lock: stage the paths, commit only them, and
+    on a refused commit unstage them again. The exit code, with `report` filled in."""
+    paths = report["commit"]
+    steps = [["add", "-A", "--", *paths], ["commit", "-q", "-m", report["subject"], "--", *paths]]
+    for args in steps:
+        made = subprocess.run(
+            ["git", "-C", str(home), "--literal-pathspecs", *args],
+            capture_output=True, encoding="utf-8", env=git_env(),
+        )  # fmt: skip
+        if made.returncode != 0:
+            report["refusals"].append(f"git {args[0]} failed: {made.stderr.strip()}")
+            _git(home, "--literal-pathspecs", "reset", "-q", "--", *paths)
+            return 1
+    report["sha"] = _git(home, "rev-parse", "--short", "HEAD")
+    return 0
+
+
+def cmd_setup_commit(root: Path, paths: list[str], check_only: bool = False) -> int:
+    """Commit what setup wrote, behind its one yes (436): one commit, on the base branch in the
+    main checkout, of the named paths that changed and `.sdlc/setup.json`, its subject from
+    `SETUP_SUBJECTS` (the first setup's when `HEAD` holds no config, else a refresh naming this
+    plugin's version), with no body and no trailer. Every refusal is found before anything is
+    staged; a commit git refuses is unstaged again, so either every path is committed or none.
+
+    `--check` writes nothing and holds no lock: it gives the refusals but "nothing to commit",
+    the subject, and `dirty`, each named path that already differs from `HEAD` with its diff (an
+    untracked file whole), so setup's question shows every byte its yes commits."""
+    home = main_root(root)
+    cfg = load_config(home)[0]
+    trunk = cfg["git"]["base"]
+    report: dict = {"subject": None, "commit": [], "unchanged": [], "dirty": {}, "refusals": [],
+                    "sha": None}  # fmt: skip
+    refusals = report["refusals"]
+
+    def emit(code: int) -> int:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return code
+
+    if root.resolve() != home.resolve():
+        refusals.append(f"run it from the main checkout ({home}), not a change's worktree")
+    if why := trunk_refusal(home, trunk, cfg["git"]["base_source"]):
+        refusals.append(why)
+    elif _git(home, "branch", "--show-current") != trunk:
+        refusals.append(f"the main checkout ({home}) isn't on {trunk}")
+    writable = setup_writable(home, cfg)
+    named = []
+    for given in paths:
+        if why := _setup_path_refusal(given, writable):
+            refusals.append(why)
+        else:
+            named.append(given.replace("\\", "/"))
+    named = list(dict.fromkeys([*named, MANIFEST]))
+    status = dict((p, xy) for xy, p in _status_entries(home))
+    staged = [p for p in named if p in status and status[p][0] not in " ?"]
+    if staged:
+        refusals.append("staged changes setup didn't make: " + ", ".join(staged))
+    first = _git(home, "cat-file", "-e", f"HEAD:{HOST_DIR}/config.toml") is None
+    report["subject"] = SETUP_SUBJECTS[0] if first else SETUP_SUBJECTS[1] + str(plugin_version())
+    report["commit"] = [p for p in named if p in status]
+    report["unchanged"] = [p for p in named if p not in status]
+    if check_only:
+        for p in report["commit"]:
+            if status[p] == "??":
+                report["dirty"][p] = (home / p).read_text(encoding="utf-8", errors="replace")
+            else:
+                report["dirty"][p] = _git(home, "diff", "HEAD", "--", p) or ""
+        return emit(1 if refusals else 0)
+    if not report["commit"]:
+        refusals.append("nothing to commit: no path named differs from HEAD")
+    if refusals:
+        return emit(1)
+    with closing._main_lock(home):
+        return emit(_setup_commit(home, report))
+
+
+@command(
+    "setup-commit",
+    "commit the paths setup wrote, on the base branch, behind setup's one yes",
+    arg("paths", nargs="*", help="the paths this setup wrote; .sdlc/setup.json is always added"),
+    arg("--check", action="store_true", help="write nothing: the refusals, subject and diffs"),
+)
+def cli_setup_commit(root: Path, home: Path, args) -> int:
+    return cmd_setup_commit(root, args.paths, args.check)
 
 
 def _classify(

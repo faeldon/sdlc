@@ -81,8 +81,9 @@ anything slow worth checking separately, what a design here must never break), a
   team on GitHub, `.sdlc/PROJECT.md`, with assignees on. A lightweight repo gets neither, and a
   local one is numbered by a counter, with no issues.
 
-It writes after one approval and never commits: it ends by printing the `git add` and
-`git commit` for you to run. Run `/sdlc:setup` again any time to check the repo is still set up.
+It writes after one approval, and that yes also commits what it wrote, only those paths, on your
+base branch (`Set the repo up for the sdlc plugin`); it never pushes. Run `/sdlc:setup` again any
+time to check the repo is still set up.
 
 `docs/` stays yours: the plugin's own documents live in `.sdlc/`.
 
@@ -223,9 +224,10 @@ claude plugin update sdlc-factory@sdlc --scope project   # and the factory, wher
 Then **restart Claude Code**: the running session keeps the copy it started with. Then run
 `/sdlc:setup`, which refuses (`restart first`) until the restart. The docs it copied are yours,
 so an update never changes them; setup shows what the new defaults changed, drafts the blocks you
-never edited, and lists apart anything the plugin would now misread. Last, commit what setup
-names: its report ends with the `git add … && git commit -m "Refresh the sdlc setup for …"` line
-for the files it wrote. `/sdlc:setup reset <doc>` puts one back to the default. See
+never edited, and lists apart anything the plugin would now misread. Its one yes also commits
+the files it wrote, as `Refresh the sdlc setup for …`; only when that commit is refused does its
+report print the `git add … && git commit` line for you. `/sdlc:setup reset <doc>` puts one back
+to the default. See
 [After an update](docs/REFERENCE.md#after-an-update-refresh-reset-uninstall).
 
 A repo set up before 1.4.0 keeps its changes in the old `work/` at its root, which 1.5.0 no

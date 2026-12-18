@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Set a repo up for the sdlc plugin, or check that it still is, and after a plugin update refresh what the update changed under it — first asks whether it's a lightweight repo or a product, run by one person or a team, tracked on GitHub or locally, then gitignores the change worktrees, writes .sdlc/config.toml with the commands the repo's own task files suggest and the numbering the answers pick, scaffolds the process doc and the review passes from the plugin's defaults, generates an AGENTS.md (imported by a one-line CLAUDE.md) when the repo has neither, or proposes additions to the one there is, and allowlists the plugin's read-only commands; for a product it interviews for the product doc (users, outcomes, the evidence commands the retrospective reads), and for a team on GitHub it drafts the project doc (issue fields). Drafts everything, writes after one approval, and commits nothing. Use before a repo's first /sdlc:intent, when /sdlc:status says the repo isn't set up, after `claude plugin update`, with `product` or `project` to add that doc to a repo already set up, or with `reset` to put a doc or template override back to the plugin's default. Not for opening a change (/sdlc:intent), the repo's own drift scans (/sdlc:health), or taking the plugin back out (/sdlc:uninstall).
+description: Set a repo up for the sdlc plugin, or check that it still is, and after a plugin update refresh what the update changed under it — first asks whether it's a lightweight repo or a product, run by one person or a team, tracked on GitHub or locally, then gitignores the change worktrees, writes .sdlc/config.toml with the commands the repo's own task files suggest and the numbering the answers pick, scaffolds the process doc and the review passes from the plugin's defaults, generates an AGENTS.md (imported by a one-line CLAUDE.md) when the repo has neither, or proposes additions to the one there is, and allowlists the plugin's read-only commands; for a product it interviews for the product doc (users, outcomes, the evidence commands the retrospective reads), and for a team on GitHub it drafts the project doc (issue fields). Drafts everything, and after one approval writes it and commits what it wrote, never pushing. Use before a repo's first /sdlc:intent, when /sdlc:status says the repo isn't set up, after `claude plugin update`, with `product` or `project` to add that doc to a repo already set up, or with `reset` to put a doc or template override back to the plugin's default. Not for opening a change (/sdlc:intent), the repo's own drift scans (/sdlc:health), or taking the plugin back out (/sdlc:uninstall).
 argument-hint: "[product | project — add that doc | reset <doc | template | all>]"
 allowed-tools:
   - AskUserQuestion
@@ -16,6 +16,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py vet *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py drift *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py record *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py setup-commit *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py reset *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py update *)'
 disable-model-invocation: true
@@ -25,9 +26,9 @@ disable-model-invocation: true
 
 Runs once per repo, and again whenever someone wants to know whether it is still set up, which is
 always worth doing after the plugin updates. On a repo that already is, it reports that and offers
-only what's missing, and what the update changed under the docs it copied. **It writes nothing until the
-human has seen every file and every edit and said yes**, and it never commits: the pipeline can't
-ship its own setup, because it needs the setup first.
+only what's missing, and what the update changed under the docs it copied. **It writes nothing
+until the human has seen every file and every edit and said yes**, a yes that also commits the
+paths it wrote, only those, on the base branch. It never pushes.
 
 ## Step 0 — See what's there (mechanical, no confirmation needed)
 
@@ -65,9 +66,17 @@ every file. Work through them, then come back for Step 4.
 
 ## Step 4 — WAIT for explicit approval
 
-Ask literally, listing every path:
+First ask the script what the commit would be, naming every path the question lists:
 
-> `Write these files and edits: <paths>? (yes / change one / leave one out)`
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py setup-commit --check <paths>
+```
+
+It writes nothing. `<commit>` is `commit them as "<subject>"`, or, with `refusals`, `leave them
+uncommitted (<refusal>)`, the first. Add each `dirty` path's diff to the yes options' `preview`,
+labelled as uncommitted edits already there, which the commit carries too. Ask, every path listed:
+
+> `Write these files and edits, then <commit>: <paths>? (yes / change one / leave one out)`
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and each path it writes,
@@ -91,13 +100,15 @@ only a file name in `.sdlc/templates/` and refuses one with uncommitted edits:
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py reset <name>
 ```
 
-Then record what setup offered, so the next `drift` compares against it. `--created` names each
-file this run created (none on a refresh), and `--gitignore-line` is given when this run added the
-`.claude/worktrees/` line to `.gitignore`: `/sdlc:uninstall` removes only what the record says
-setup wrote. Then prove it:
+Then record what setup offered, so the next `drift` compares against it (`--created`: each file
+this run created, none on a refresh; `--gitignore-line` when it added the `.claude/worktrees/`
+line, since `/sdlc:uninstall` removes only what the record says setup wrote). Then commit what was
+written, `.sdlc/setup.json` added for you, unless Step 4's `--check` refused (that yes approved no
+commit: leave `setup-commit` out), and prove it:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py record --created <paths created> && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py setup-commit <paths written>; \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py readiness && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py vet
 ```
@@ -110,17 +121,17 @@ passed; a gate that fails on a clean tree isn't one yet.
 
 Start with the three profile answers and what each decided: which optional docs were drafted or
 left out, and how changes are numbered and archived. Then the attribution answer, when Step 2
-asked it, and what it wrote. Then report each item and what became of
-it, what was left at its default and why, and anything the
-human still has to do (a `<` line left in a doc, `gh auth login`). End with the commit, for the
-human to run, naming exactly the paths written, `.sdlc/setup.json` among them:
+asked it, and what it wrote. Then each item and what became of it, what was left at its default
+and why, and anything the human still has to do (a `<` line left in a doc, `gh auth login`);
+after a refresh or a reset, what was taken and what was left in `report` and why. End with the
+commit's subject and short `sha`. When `setup-commit` refused (say why), print the commit for the
+human to run instead, naming exactly the paths written, `.sdlc/setup.json` among them:
 
 ```
 git add <the paths> && git commit -m "Set the repo up for the sdlc plugin"
 ```
 
-After a refresh or a reset, report what was taken, what was left in `report` and why, and the
-commit for every path in `uncommitted` as `readiness` now gives it:
+and for a refresh's refused commit, or `uncommitted` paths an earlier run left (`readiness`):
 
 ```
 git add <uncommitted> && git commit -m "Refresh the sdlc setup for <plugin version>"
@@ -130,7 +141,7 @@ Then the next step: `/sdlc:intent` for the first change.
 
 ## Out of scope
 
-- Committing, pushing, or opening an issue. The human commits; `/sdlc:intent` opens the first issue.
+- Pushing, opening an issue (`/sdlc:intent` opens the first), or committing what an earlier run left.
 - Rewriting an existing `CLAUDE.md`, `AGENTS.md`, review or process doc. Additions are proposed as diffs.
 - Writing templates in `.sdlc/templates/`. The plugin's are generic and work; a repo adds its own
   later, and `reset` only removes one.

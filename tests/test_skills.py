@@ -1185,7 +1185,45 @@ def test_setup_s_wait_stays_in_its_skill_and_asks_as_before() -> None:
     """R6: the drafts moved, the gate didn't: same question, same place, the write after it."""
     steps = _steps("setup")
     assert set(steps) == {"0", "4", "5", "6"}
-    assert "Write these files and edits: <paths>? (yes / change one / leave one out)" in steps["4"]
+    assert SETUP_QUESTION in steps["4"]
+
+
+SETUP_QUESTION = (
+    "Write these files and edits, then <commit>: <paths>? (yes / change one / leave one out)"
+)
+SETUP_COMMIT = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py setup-commit'
+
+
+def test_setup_commits_behind_its_one_wait() -> None:
+    """436 R8: `--check` before the question, which names the commit or why it is left; the
+    commit after `record`, chained; still one WAIT, and the hand line kept for a refusal."""
+    text = BY_ID["sdlc:setup"].read_text(encoding="utf-8")
+    assert len(re.findall(r"(?m)^#+ .*WAIT", text)) == 1
+    steps = _steps("setup")
+    step4 = steps["4"]
+    assert f"{SETUP_COMMIT} --check <paths>" in step4
+    assert step4.index("setup-commit --check") < step4.index(SETUP_QUESTION)
+    assert '`commit them as "<subject>"`' in step4
+    assert "`leave them uncommitted (<refusal>)`" in step4 and "`dirty`" in step4
+    step5 = steps["5"]
+    chained = f"sdlc.py record --created <paths created> && \\ {SETUP_COMMIT} <paths written>"
+    assert chained in step5
+    step6 = steps["6"]
+    assert 'git add <the paths> && git commit -m "Set the repo up for the sdlc plugin"' in step6
+    assert "refused" in step6
+
+
+@pytest.mark.parametrize("skill", SKILLS, ids=_id)
+def test_setup_commit_is_never_allowed_unasked(skill: Path) -> None:
+    """436 R7: `setup-commit` commits, so it is never in `READ_ONLY` or `ALLOW_RULES`, and only
+    setup's own rule, granted for the turn behind its WAIT, runs it."""
+    assert "setup-commit" in sdlc.COMMANDS and "setup-commit" not in sdlc.READ_ONLY
+    assert not any("setup-commit" in r for r in sdlc.ALLOW_RULES)
+    granted = [r for r in _bash_rules(skill) if "setup-commit" in r]
+    if _id(skill) == "sdlc:setup":
+        assert granted == [f"Bash({SETUP_COMMIT} *)"]
+    else:
+        assert not granted, f"{_id(skill)} could commit setup's paths"
 
 
 def test_setup_s_skill_stays_under_its_budget() -> None:
