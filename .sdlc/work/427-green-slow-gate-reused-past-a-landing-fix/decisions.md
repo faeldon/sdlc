@@ -1,6 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, default): Look for the earlier green build in the tip change's own vouched build records from any earlier landing round, as long as the base commit, changes and order match, rather than only in the running train's state. Going ahead with this unless told otherwise. → settled by the approver: The intent's Problem (#381) and its first outcome describe reuse in the *next* train, naming `land-<n>`, and `plan.md` shows that a fix for a kept review is only made by a later train, so the running-train-only option would never reuse anything. `_reusable_build()` looks in earlier landing rounds' vouched records only when the base commit, changes and order match (`_stack_matches()`), and round 2's tests pin those limits.
-  - OPTION: earlier landing rounds' records, same base, changes and order — fixes #381 as reported (a kept fix always lands in the next train); depends on the old commit still being in the repo, and runs the build in full once `gc` prunes it
-  - OPTION: only the running train's state — the intent's literal words; a fix after a kept review always comes in a new train, so this never reuses anything
-  - WHY: the intent's Problem and its first outcome describe the next-train case, and `build: reused from land-<n>` names an earlier landing round

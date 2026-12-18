@@ -153,14 +153,6 @@ See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
 Raised 2026-12-10.
 Theme: retro
 
-## [2026-12-15-8] [idea] Reuse a green slow gate when a landing fix touches no build_when path
-
-Every train runs `[commands] build` at the tip when `build_due()` says so, whatever changed since the last green run: a one-line docs fix kept by a landing review re-ran a 12-minute slow gate. When the only difference from a tip whose slow gate passed (same base, same change) is a landing fix touching no `build_when` path, reuse that green build and say so (`build: reused from land-<n>`). `check` still runs; a sensitive path in the fix, or any base movement, still runs the build in full.
-
-Paths: plugins/factory/scripts/landing.py
-Issue: #381
-Theme: landing
-
 ## [2026-12-15-19] [idea] Ask what a change could remove, not only what it adds
 
 Nothing in the loop asks "what could we remove?". The intent has no prompt for whether removing or changing something underneath would do instead of adding a rule, field, check or special case; the spec's Alternatives rejected weighs a subtraction only by chance; and retro's passes all lean toward adding (review bullets, skill rules, tighter review). Proposed: one intent-template prompt (what this adds or patches, and whether a removal does it instead); the spec names the subtraction option when the intent names an addition; one retro Process question from countable figures — repeat patches (a run of changes editing the same rule, file or theme, disposition a "rethink <X>" seed) and added-against-removed (review bullets, required fields, start refusals and host rules at both ends of the window, naming each rule that caused stops); and the principle stated once in `guide/process.md`, which a host's SDLC.md may add hotspots to without restating.
