@@ -85,8 +85,8 @@ Cost: S
 Value: med
 Raised by: 435-flag-a-factory-change-idle-at-a-supervisor-step (correctness)
 
-## [2026-12-18-11] [idea] Read a citation's leading cd into the agent's own worktree as the command it ran
+## [2026-12-18-12] [idea] Sweep `not in prompt` test assertions for worktree-name fragility. Any later change whose slug contains the asserted word would fail the gate, so it is kept as a seed and not a nit.
 
-A behaviour check's `## Evidence` often cites a command as `cd <path-to-clone>/.claude/worktrees/<change> && <command>`, when its shell was already in that worktree and it ran `<command>` alone. `evidence_problems()` matches a citation against the record word for word, so it reads the command as never run, and the change stops. The mend, and then the reask, end the same way, because the reviewer keeps citing the `cd`. That stopped 434's, 435's and 436's behaviour checks, and 436 ended at `ship it by hand` with a reply whose `VERDICT: PASS` and recorded runs were sound. A citation whose only difference from a recorded call is a leading `cd` into the session's own worktree (or its change folder) should match that call. Any other `cd`, and any other difference, should still fail.
-Theme: factory
+Left undone by 441-a-home-cd-citation-matches-a-call-that-moves-later, carried forward when it landed: Tests that assert a short word is absent from a builder prompt can fail on the worktree's own name, because the prompt carries the script's path (`check_line()`). In round 1, `test_rework_hands_the_builder_its_cheap_nits` matched `later` in `…-moves-later`. Other `not in prompt` assertions could be swept for the same fragility.
+See .sdlc/work/441-a-home-cd-citation-matches-a-call-that-moves-later/notes.md in its commit.
 Raised 2026-12-18.
