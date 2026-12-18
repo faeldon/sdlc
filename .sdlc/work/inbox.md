@@ -178,3 +178,9 @@ Paths: scripts/sdlc.py
 Cost: S
 Value: med
 Raised by: 435-flag-a-factory-change-idle-at-a-supervisor-step (correctness)
+
+## [2026-12-18-11] [idea] Read a citation's leading cd into the agent's own worktree as the command it ran
+
+A behaviour check's `## Evidence` often cites a command as `cd <path-to-clone>/.claude/worktrees/<change> && <command>`, when its shell was already in that worktree and it ran `<command>` alone. `evidence_problems()` matches a citation against the record word for word, so it reads the command as never run, and the change stops. The mend, and then the reask, end the same way, because the reviewer keeps citing the `cd`. That stopped 434's, 435's and 436's behaviour checks, and 436 ended at `ship it by hand` with a reply whose `VERDICT: PASS` and recorded runs were sound. A citation whose only difference from a recorded call is a leading `cd` into the session's own worktree (or its change folder) should match that call. Any other `cd`, and any other difference, should still fail.
+Theme: factory
+Raised 2026-12-18.
