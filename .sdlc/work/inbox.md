@@ -132,39 +132,12 @@ turns it into an adopt once every host's snapshot shows the built-in. The first 
 Theme: retro
 Raised 2026-12-07.
 
-## [2026-12-10-1] [idea] Retro shows escapes by the window the introducing change closed in
-
-Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: report the escape rate by the window the introducing change closed in, beside the window the bug was reported in, and how many escapes came from changes older than the window. The 0.39 counted 13 escapes from changes closed before it, and read as a fourfold rise.
-See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
-Raised 2026-12-10.
-Theme: retro
-
-## [2026-12-10-2] [idea] Retro compares versions' escape rates over an equal horizon
-
-Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: give the escape rate by plugin version over an equal horizon past each change's close, shown only once every version's row has had it, so a version's rate is never its changes' first days against another's weeks (answer 3 could not set age aside).
-See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
-Raised 2026-12-10.
-Theme: retro
-
-## [2026-12-10-3] [idea] Retro counts a finding against an escape only when it names it
-
-Left undone by 328-escapes-read-against-reviews, carried forward when it landed: Retro: count a finding "on an escape's paths" only when it names the bug or its rule, not when it shares a file; 216's 7 and 244's 5 such findings named 1 of their 6 escapes.
-See .sdlc/work/328-escapes-read-against-reviews/notes.md in its commit.
-Raised 2026-12-10.
-Theme: retro
-
 ## [2026-12-15-19] [idea] Ask what a change could remove, not only what it adds
 
 Nothing in the loop asks "what could we remove?". The intent has no prompt for whether removing or changing something underneath would do instead of adding a rule, field, check or special case; the spec's Alternatives rejected weighs a subtraction only by chance; and retro's passes all lean toward adding (review bullets, skill rules, tighter review). Proposed: one intent-template prompt (what this adds or patches, and whether a removal does it instead); the spec names the subtraction option when the intent names an addition; one retro Process question from countable figures — repeat patches (a run of changes editing the same rule, file or theme, disposition a "rethink <X>" seed) and added-against-removed (review bullets, required fields, start refusals and host rules at both ends of the window, naming each rule that caused stops); and the principle stated once in `guide/process.md`, which a host's SDLC.md may add hotspots to without restating.
 
 Issue: #390
 Theme: retro
-
-## [2026-12-16-3] [idea] Read each change's records once in retro()
-
-Read each change's records once in retro(). scripts/retro.py's report_figures() reads every change in the window separately for autonomy, specs, cost and the pipeline, each through _records_at(), whose every file read is one `git show` with no cache. Within one retro() a change's decision.md is read three times (scripts/factory_records.py and scripts/retro.py), its Close message twice (scripts/sdlc.py), runs/ejections.jsonl twice and its build listing twice. Core has no read memo; the factory got git_memo() in 385 and 388. From tests/test_retro.py's durations (2026-12-15, one worker): retro() costs about 0.37 s on an empty repo, each hand-built change in the window adds 0.4 to 0.5 s and each factory change about 0.7 s, so the cost grows with every change a retrospective covers, and the file's 216 full calls are about four-fifths of its 450 s. None of this is profiled yet, so profile first: count git processes per retro() by caller on a window of about ten factory changes and record it in notes.md. Then remove the repeats where the count says they are: read a change's records once per retro() and hand them to each section, or batch the reads. retro() writes nothing within a call, so a per-call cache has no write to go stale on; retro-commit and the host commands retro runs stay outside it. Pin a bound on git processes for a window of N changes, as tests/test_git_reads.py does for the factory, and that the report is byte-identical before and after on the same repo. Record the count and tests/test_retro.py's summed durations, before and after, in notes.md.
-Theme: retro
-Raised 2026-12-16.
 
 ## [2026-12-17-7] [nit] the page quotes the strip and `waiting for …` messages as the code prints them today.
 
@@ -211,3 +184,9 @@ Paths: docs/REFERENCE.md
 Cost: S
 Value: low
 Raised by: 428-output-checks-replace-the-user-only-guard
+
+## [2026-12-18-3] [idea] Keep the retro memo across `-c k=v`, `tag` and `for-each-ref` reads, in the factory's and core's pinned classifier together
+
+Left undone by 429-escape-figures-read-fairly-and-records-read-once, carried forward when it landed: The 8 repeats a change left cross a read the classifier calls a write, which empties the memo: `_workarounds()`' `git -c core.quotePath=false log …` (its verb read as `-c`), `tag --contains`/`--merged`, `for-each-ref` and `grep`. Each is a read of refs or a tree; keeping them means changing `factory.py`'s `_git_class()` and core's pinned copy together (a `-c k=v` prefix skipped before the verb, `tag --list`/`--contains`/`--merged` and `for-each-ref` kept), and `_lookback()` rereading `_change_rows()` for changes the window already sized.
+See .sdlc/work/429-escape-figures-read-fairly-and-records-read-once/notes.md in its commit.
+Raised 2026-12-18.
