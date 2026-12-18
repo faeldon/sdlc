@@ -1,1 +1,0 @@
-after stacking on main, make 431's retro and bugs code and tests work with 429's changes to scripts/retro.py (the last landing's gate failed 18 tests in test_bugs.py and test_retro.py, including a TypeError in the naming code), and regenerate .sdlc/setup.json with sdlc.py record
