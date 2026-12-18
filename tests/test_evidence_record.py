@@ -1862,6 +1862,50 @@ def test_a_cd_home_after_a_trip_elsewhere(tmp_path) -> None:
     assert factory.evidence.CITED_NEVER_RAN not in found[0], found
 
 
+# 436's shape: a scratch-repo check that starts at home and moves away inside itself.
+SCRATCH_TAIL = "uv run --script $S setup-commit"
+SCRATCH = f"S=$PWD/scripts/sdlc.py; D=$(mktemp -d); cd $D && git init -q && {SCRATCH_TAIL}"
+
+
+def test_a_cd_home_matches_a_whole_call_that_moves_later(tmp_path) -> None:
+    """441: a citation `cd <own> && <rest>`, `<rest>` a call made at home recorded whole, counts as
+    that call's run whatever `cd` the call makes after its start, for the builder and the
+    behaviour check, in the main checkout or a worktree; a `!` before it still expects non-zero."""
+    _change(tmp_path)
+    cited = f"cd <path-to-clone> && {SCRATCH}"
+    for role in ("builder", "behaviour"):
+        assert _parted(tmp_path, cited, [_call(SCRATCH, 0)], role) == [], role
+    ran = [_call(PYTEST, 0), _call(SCRATCH, 0), _call(PYTEST, 0)]
+    assert _parted(tmp_path, cited, ran, "behaviour") == [], "started home after a call home"
+    spelled = f"cd <path-to-clone>/.claude/worktrees/{NAME} && {SCRATCH}"
+    in_tree = tmp_path / "tree"
+    in_tree.mkdir()
+    assert _tree_runs(in_tree, spelled, [_call(SCRATCH, 0)]) == [], "in a worktree"
+    negated = f"! cd <path-to-clone> && {SCRATCH}"
+    assert _parted(tmp_path, negated, [_call(SCRATCH, 1)]) == [], "a `!` of a red run"
+    assert _parted(tmp_path, negated, [_call(SCRATCH, 0)]) == [
+        f"build/round-1.md: `{negated}`: {factory.evidence.CITED_RED_RUN} 0, where `!` expects "
+        "a non-zero exit"
+    ], "a `!` of a green run"
+
+
+def test_a_cd_home_still_refuses_a_part_after_a_move_or_a_call_made_away(tmp_path) -> None:
+    """441: everything else reads as before: a `cd` home before only a part of a call that moved,
+    the whole call made after the session moved away with no reset line, and a call made after
+    one that moved, are each never run."""
+    _change(tmp_path)
+    part = f"cd <path-to-clone> && {SCRATCH_TAIL}"
+    for role in ("builder", "behaviour"):
+        found = _parted(tmp_path, part, [_call(SCRATCH, 0)], role)
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], (role, found)
+    away = [_call("cd /opt/elsewhere", 0), _call(SCRATCH, 0)]
+    found = _parted(tmp_path, f"cd <path-to-clone> && {SCRATCH}", away)
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], found
+    after = [_call(SCRATCH, 0), _call(PYTEST, 0)]
+    found = _parted(tmp_path, f"cd <path-to-clone> && {PYTEST}", after, "behaviour")
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], found
+
+
 @pytest.mark.portable
 def test_the_evidence_prompts_ask_for_a_response_of_its_own() -> None:
     """322 R8: the builder's and the behaviour check's prompts each say to run a command they

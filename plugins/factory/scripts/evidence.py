@@ -50,7 +50,9 @@ at home (`_home_calls()`): each `## Run` starts there, a call that moves elsewhe
 a recorded bare `<path-to-clone>` is the main checkout alone, so a worktree's session that ran
 there left home, and the harness's `Shell cwd was reset to <own>` as a call's last line of output
 (`CWD_RESET`), or a move only home, brings it back. A move with no reset line keeps it away. A
-`cd` into any other directory still has to have run.
+`cd` into any other directory still has to have run. A rest that matches a call whole counts as
+its run when the call started at home, whatever `cd` it makes after (441, `_home_run()`): the
+whole match repeats each move it made. A part of such a call is never read as run at home.
 
 A move inside the checkout (337, D1). A call that exited non-zero, made at home, whose every move
 is home or plainly inside the checkout (`_inside()`: a path under it, or a relative one with no
@@ -536,24 +538,32 @@ def _inside(arg: str, own: str) -> bool:
 
 def _home_calls(calls: list[dict], own: str) -> list[dict]:
     """The calls of `calls` (refused ones already left out) that ran from the session's own
-    checkout `own`, as the record writes it (305, 322 R6). Each `## Run` starts at home. A call ran
-    there when the session was at home before it and every `cd`, `pushd` or `popd` it runs
-    (`CD_MOVES_RE`) names `own`, one into the main checkout a move when the session ran in a
-    worktree. After a call, the session is home again when its output's last line is
-    `CWD_RESET` naming `own`, or it moved only home; it stays home when it was there and the call
-    exited non-zero with every move home or inside the checkout (`_inside()`, 337 D1: the
-    committed records show a failed call's move never carrying); else a move elsewhere leaves it
-    away. Conservative: a `cd` elsewhere in a subshell or a brace group counts as a move too, a
-    call with no exit is read as one that moved, and a move with no reset line keeps the session
-    away, the harness's rule not guessed."""
-    home, run, at_home = [], None, True
+    checkout `own`, as the record writes it (305, 322 R6): those that started there
+    (`_home_walk()`) and every `cd`, `pushd` or `popd` of which (`CD_MOVES_RE`) names `own`, one
+    into the main checkout a move when the session ran in a worktree."""
+    return _home_walk(calls, own)[1]
+
+
+def _home_walk(calls: list[dict], own: str) -> tuple[list[dict], list[dict]]:
+    """`(started, home)`: the calls of `calls` (refused ones already left out) that started at the
+    session's own checkout `own`, whatever they moved to after (441), and of those the ones whose
+    every move names `own` (`_home_calls()`). Each `## Run` starts at home. After a call, the
+    session is home again when its output's last line is `CWD_RESET` naming `own`, or it moved
+    only home; it stays home when it was there and the call exited non-zero with every move home
+    or inside the checkout (`_inside()`, 337 D1: the committed records show a failed call's move
+    never carrying); else a move elsewhere leaves it away. Conservative: a `cd` elsewhere in a
+    subshell or a brace group counts as a move too, a call with no exit is read as one that moved,
+    and a move with no reset line keeps the session away, the harness's rule not guessed."""
+    started, home, run, at_home = [], [], None, True
     for call in calls:
         if call["run"] != run:
             run, at_home = call["run"], True
         args = [m.group(1) for m in CD_MOVES_RE.finditer(call["command"])]
         moves = [_home(arg, {own}) for arg in args]
-        if at_home and all(moves):
-            home.append(call)
+        if at_home:
+            started.append(call)
+            if all(moves):
+                home.append(call)
         lines = [line for line in call["output"].splitlines() if line.strip()]
         # An echoed exit is the command's: the shell call itself exited 0, so its move carried.
         failed = call["exit"] not in (None, 0) and not ECHO_EXIT_RE.search(call["command"])
@@ -567,7 +577,24 @@ def _home_calls(calls: list[dict], own: str) -> list[dict]:
             pass
         elif moves:
             at_home = all(moves)
-    return home
+    return started, home
+
+
+def _home_run(
+    calls: list[dict], rest: str, own: str, name: str
+) -> tuple[dict | None, tuple[dict, int | None, bool] | None, bool]:
+    """`_expected_run()` of `rest`, the citation after its `cd` home (`_home_cd()`), among the
+    calls that ran at home (`_home_calls()`) and those that started at home and ran as `rest`
+    whole (441): a whole match repeats every `cd` the call made, so it claims nothing the call
+    didn't run, while a part after a move elsewhere is never read as run at home."""
+    started, home = _home_walk(calls, own)
+    at_home = {id(call) for call in home}
+    found = [
+        call
+        for call in started
+        if id(call) in at_home or _expected_run([call], rest, name)[0] is not None
+    ]
+    return _expected_run(found, rest, name)
 
 
 HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
@@ -998,7 +1025,7 @@ def _ran_in(calls: list[dict], key: str, own: str, name: str) -> bool:
     rest = _home_cd(key, {own, BARE_CLONE})
     if rest is None:
         return False
-    call, part, _ = _expected_run(_home_calls(calls, own), rest, name)
+    call, part, _ = _home_run(calls, rest, own, name)
     return call is not None or part is not None
 
 
@@ -1070,7 +1097,7 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         call, part, flip = _expected_run(calls, key, folder.name)
         rest = _home_cd(key, cited_home) if call is None and part is None else None
         if rest is not None:
-            found = _expected_run(_home_calls(calls, own), rest, folder.name)
+            found = _home_run(calls, rest, own, folder.name)
             if found[0] is not None or found[1] is not None:
                 key, (call, part, flip) = rest, found
         unrun = call is None and part is None

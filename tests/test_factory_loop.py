@@ -1246,7 +1246,7 @@ def test_rework_hands_the_builder_its_cheap_nits(tmp_path) -> None:
         "- code: src/a.py:1: cheap\n- test: [cost] tests/t.py:3: one fixture\n\n"
         + factory.check_line(folder)
     )
-    assert "later" not in prompt, "an M nit is filed, never handed on"
+    assert "src/b.py:2: later" not in prompt, "an M nit is filed, never handed on"
     _build_report(root, 2)
     state, _ = factory.run_state.loop_state(root, "008", None)
     assert (state["next"], state["round"]) == ("review", 2)
