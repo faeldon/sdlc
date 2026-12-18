@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -166,6 +167,34 @@ def test_board_state_carries_stalled(tmp_path, capsys) -> None:
     page = (Path(sdlc.__file__).parent / "board.html").read_text(encoding="utf-8")
     assert '{ key: "stalled", label: "Stalled"' in page
     assert "c.stalled" in page
+
+
+def test_status_json_and_the_board_read_mode_as_status_does(tmp_path, capsys) -> None:
+    """443: `status`, `status --json` and the board take a change's `mode` from one helper,
+    `run_mode()`, so the three agree on whether it is stalled: a run's folder is a factory run's,
+    and with it gone the change is one built by hand, stalled nowhere."""
+    root = _stalled_repo(tmp_path, capsys)
+    folder = _folder(root)
+    assert sdlc.run_mode(folder) == "factory"
+
+    def readings() -> tuple[bool, bool, bool]:
+        sdlc.cli_status(root, root, argparse.Namespace(all=False))
+        text = "■ Stalled: 1" in capsys.readouterr().out
+        sdlc.cli_status(root, root, argparse.Namespace(json=True, all=False))
+        json_stalled = json.loads(capsys.readouterr().out)["changes"][0]["stalled"] is not None
+        card = {c["change"]: c for c in sdlc._load_board().state(root)["changes"]}[NAME]
+        return text, json_stalled, card["stalled"] is not None
+
+    assert readings() == (True, True, True)
+    shutil.rmtree(folder / "runs")
+    assert sdlc.run_mode(folder) == "manual"
+    assert readings() == (False, False, False)
+    copies = [
+        path.name
+        for path in (Path(sdlc.__file__), Path(sdlc.__file__).parent / "board.py")
+        for _ in range(path.read_text(encoding="utf-8").count('"factory" if (folder / "runs")'))
+    ]
+    assert copies == ["sdlc.py"], "the rule is `run_mode()`'s alone"
 
 
 # ---------------------------------------------------------------- R12: read-only and cheap

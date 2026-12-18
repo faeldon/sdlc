@@ -970,6 +970,46 @@ def test_status_says_how_each_held_step_was_admitted(tmp_path, capsys, monkeypat
                     "slots by measured fit 2, by fixed weight 1"), line  # fmt: skip
 
 
+def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypatch) -> None:
+    """443: `plugins/factory/MACHINE.md` quotes `status`'s `Machine` line, the board's strip and
+    each wait message as the code prints them, rendered here from the code's own helpers on the
+    page's own numbers (a pool of 10, agents' room of 4)."""
+    page = (ROOT / "plugins" / "factory" / "MACHINE.md").read_text(encoding="utf-8")
+    root = _change(tmp_path)
+    held = {"1-a": {"change": "008-x", "kind": "agent", "step": "agent", "weight": 1,
+                    "slots": [0], "since": 1.0, "admitted": "fit", "cores": 1.0}}  # fmt: skip
+    fds = _live_holds(root, held)
+    try:
+        lines = _status(root, capsys, monkeypatch)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    [line] = [ln for ln in lines if ln.startswith("■ Machine:")]
+    slots = sdlc.machine_use(root)["slots"]
+    line = line.replace(f" of {slots} slots", " of 10 slots")
+    assert f"\n{line}\n" in page, line
+    strip = line.removeprefix("■ Machine: ") + " · memory: no pressure at …"
+    assert f"\n{strip}\n" in page, "the board's strip says what status does, then memory"
+    gate = f"waiting for {factory._slots_text('gate', 7)} ({factory._use_text('gate', [0], 10, 1)})"
+    free = list(range(6))  # the agents' room, 6 to 9, full: 4 of the pool in use
+    agent = (
+        f"waiting for {factory._slots_text('agent', 1)} ({factory._use_text('agent', free, 10, 1)})"
+    )
+    place = factory._place_line(
+        "NNN-slug", 1, {"effective": "normal", "dependents": 1}, 40.0,
+        factory._slots_text("agent", 1),
+    )  # fmt: skip
+    room = factory.ROOM_LINE.format(change="NNN-slug", what=factory.ROOM_WHAT[0], waited="301.4")
+    memory = "waiting for memory (the machine reports memory pressure)"
+    source = (ROOT / "plugins" / "factory" / "scripts" / "factory.py").read_text(encoding="utf-8")
+    assert f'{{change}}: {memory}"' in source
+    flat = " ".join(page.split())
+    hand = f"NNN-slug: {gate}, up to {sdlc._wait_text(sdlc.SLOT_WAIT)}"
+    told = (f"NNN-slug: {gate}", f"NNN-slug: {agent}", place, room, f"NNN-slug: {memory}", hand)
+    for said in told:
+        assert f"`{said}`" in flat, said
+
+
 def test_status_prints_no_machine_line_with_nothing_held(tmp_path, capsys, monkeypatch) -> None:
     """366 R13: with no live hold, `status` prints no machine line; a dead hold is no hold."""
     root = _change(tmp_path)

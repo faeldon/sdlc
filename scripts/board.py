@@ -465,7 +465,7 @@ def _entry(
         "touched_ago": None if touched is None else round(now - touched),
         "issue": f"{issues}{int(rec['id'])}" if issues else None,
         "files": read("the folder", lambda: _files(folder), []),
-        "mode": "factory" if (folder / "runs").is_dir() else "manual",
+        "mode": sdlc.run_mode(folder),
         "rebasing": rebasing,
         # Opened with no person's yes (216): the page marks autopilot's.
         "opened_by": rec.get("opened_by"),

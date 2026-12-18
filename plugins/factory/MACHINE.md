@@ -98,13 +98,14 @@ exactly.
 `scripts/board.html`) shows a line like:
 
 ```text
-1 of 10 slots in use (agent 1); by measured fit 1, by fixed weight 0 · memory: no pressure at …
+1 of 10 slots in use (agent 1); slots by measured fit 1, by fixed weight 0 · memory: no pressure at …
 ```
 
 - `1 of 10 slots in use` counts **booked** slots: the weights of the live holds. It is not the
   CPU in use. A machine can be fully busy with one slot booked (see the worked cases).
 - `(agent 1)` gives the booked slots by kind of step.
-- `by measured fit … by fixed weight …` gives the same slots by how each step was admitted.
+- `slots by measured fit … by fixed weight …` gives the same slots by how each step was
+  admitted.
 - `memory: …` is the last memory reading a waiting step took, and when it was taken. Before the
   first reading it says `no memory reading yet`.
 
@@ -117,7 +118,7 @@ place … · … · … · <cause>`.
 and a `Machine` line while any step holds slots:
 
 ```text
-■ Machine: 1 of 10 slots in use (agent 1); by measured fit 1, by fixed weight 0
+■ Machine: 1 of 10 slots in use (agent 1); slots by measured fit 1, by fixed weight 0
 ```
 
 **The causes** on a ticket (`CAUSE_WORDS`):
@@ -137,8 +138,14 @@ and a `Machine` line while any step holds slots:
 - `NNN-slug: waiting for memory (the machine reports memory pressure)`: memory.
 - `NNN-slug: waiting for cores (9.5 of 10 in use, this step needs 2.0)`: cores. Here
   `in use` means busy as the admission path computes it, including owed cores, not booked slots.
+  On Linux, while CPU pressure says the CPU is stalled, it ends `; CPU is stalled)`.
+- `NNN-slug: no CPU reading now, so this step waits on its fixed weight: 7 gate slots`: a step
+  admitted by measured fit that finds no CPU reading waits on its fixed weight from then on.
 - `NNN-slug: place 2 in line for an agent slot (normal; 1 open changes wait on it; waited 40s)`:
   its place, printed again whenever the place or the level changes.
+
+A gate run by hand (`sdlc.py gate`) prints the slots and memory lines with how long it will wait
+added, like `NNN-slug: waiting for 7 gate slots (9 of 10 in use), up to 30 minutes`.
 
 An agent's single command prints none of these. If its slot doesn't come free within
 `COMMAND_WAIT`, it exits 75 with one line naming the machine's slots, like `NNN-slug: the

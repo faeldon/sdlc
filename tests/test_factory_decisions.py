@@ -44,6 +44,8 @@ from factory_helpers import (
     needs_uv,
     said_calls,
     sdlc,
+    slug_holding,
+    unpathed,
 )
 
 # ---------------------------------------------------------------- decisions that are a person's
@@ -2333,32 +2335,37 @@ def _offering(tmp_path: Path) -> Path:
 
 
 @needs_uv
-def test_the_spec_prompt_offers_the_nits_on_the_intents_paths(tmp_path, capsys, claude) -> None:
+def test_the_spec_prompt_offers_the_nits_on_the_intents_paths(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
     """371 R10: a first spec draft is told the open nits on the intent's paths, leaving out those
-    the intent names; a recheck is not."""
+    the intent names; a recheck is not. Its slug holding the ids changes nothing (443)."""
     root = _offering(tmp_path)
+    slug_holding(monkeypatch, NAMED_NIT, ELSEWHERE_NIT)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
     assert code == 0, out
     prompt = claude()[-1]["argv"][1]
     assert factory.prompt_part(
         "spec", "nits", nits=f'{OFFERED_NIT} "The readme has no title" (S low, docs; README.md)'
     ) in prompt, prompt  # fmt: skip
-    assert NAMED_NIT not in prompt.split("These open nits", 1)[1]
-    assert ELSEWHERE_NIT not in prompt
+    assert NAMED_NIT not in unpathed(prompt).split("These open nits", 1)[1]
+    assert ELSEWHERE_NIT not in unpathed(prompt)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None, None, True)
     assert code == 0 and "These open nits" not in claude()[-1]["argv"][1], out
 
 
 @needs_uv
 def test_an_autopilot_spec_prompt_offers_no_nits(tmp_path, capsys, claude, monkeypatch) -> None:
-    """371 R10: under autopilot the spec-writer is offered no nit: autopilot takes none unasked."""
+    """371 R10: under autopilot the spec-writer is offered no nit: autopilot takes none unasked.
+    Its slug holding the id changes nothing (443)."""
     root = _offering(tmp_path)
+    slug_holding(monkeypatch, OFFERED_NIT)
     monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
     assert code == 0, out
     prompt = claude()[-1]["argv"][1]
     assert "never break or relax one yourself" in prompt, "autopilot's own part is there"
-    assert "These open nits" not in prompt and OFFERED_NIT not in prompt
+    assert "These open nits" not in prompt and OFFERED_NIT not in unpathed(prompt)
 
 
 # ---------------------------------------------------------------- the person's words mid-run (378)

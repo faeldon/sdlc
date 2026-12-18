@@ -7510,6 +7510,13 @@ def needs_of(rec: dict) -> list[str]:
     return needs
 
 
+def run_mode(folder: Path) -> str:
+    """How a change is built, as `status`, `status --json` and the board read it (443): `factory`
+    while its folder holds a run's `runs/`, else `manual`. The one rule, so the three never
+    disagree on what `stalled_of()` and `column()` read."""
+    return "factory" if (folder / "runs").is_dir() else "manual"
+
+
 def stalled_of(rec: dict) -> dict | None:
     """A factory change left idle at a step only its supervisor takes (435 R9), from fields
     already read: `stage`, `mode`, `id`, `owed` (`factory_records.owed()`), `live`
@@ -13866,8 +13873,11 @@ def _stalled_changes(root: Path, home: Path, a: dict) -> list[dict]:
     out = []
     for rec in a["open"]:
         folder = Path(root, rec["dir"])
-        mode = "factory" if (folder / "runs").is_dir() else "manual"
-        reading = rec | {"mode": mode, "change": f"{rec['id']}-{rec['slug']}", "now": now}
+        reading = rec | {
+            "mode": run_mode(folder),
+            "change": f"{rec['id']}-{rec['slug']}",
+            "now": now,
+        }
         reading |= stall(folder, reading)
         out.append({"change": reading["change"], "stage": rec["stage"],
                     "stalled": stalled_of(reading)})  # fmt: skip
@@ -13962,7 +13972,7 @@ def cli_status(root: Path, home: Path, args) -> int:
             "spec_filled": "spec.md" in rec["artifacts"] and "spec.md" not in rec["unfilled"],
             # A landing stopped before its commit; one stopped after is in the ready list.
             "land_stop": factory_records.read_land_stop(folder) if rec["stage"] == "test" else None,
-            "mode": "factory" if (folder / "runs").is_dir() else "manual",
+            "mode": run_mode(folder),
             "change": f"{rec['id']}-{rec['slug']}",
             "now": datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }  # fmt: skip

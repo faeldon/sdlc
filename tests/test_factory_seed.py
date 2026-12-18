@@ -20,7 +20,17 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from factory_helpers import FACTORY_PY, ROOT, _git, _run, factory, needs_uv, sdlc
+from factory_helpers import (
+    FACTORY_PY,
+    ROOT,
+    _git,
+    _run,
+    factory,
+    needs_uv,
+    sdlc,
+    slug_holding,
+    unpathed,
+)
 
 IDEA = "2026-12-04-34"
 BUG = "2026-12-04-35"
@@ -1776,8 +1786,9 @@ def test_seed_spec_prompt_offers_the_nits_on_the_drafts_paths(
     tmp_path, capsys, monkeypatch
 ) -> None:
     """371 R11: the seed's first spec draft is told the open nits on the draft intent's paths,
-    the group's own left out; a revision is not."""
+    the group's own left out; a revision is not. Its slug holding the id changes nothing (443)."""
     root, folder = _offer_seeded(tmp_path, capsys, 2)
+    slug_holding(monkeypatch, N_FILE)
     session = Session()
     monkeypatch.setattr(factory, "_claude", session)
     code, out = _run(capsys, factory.cmd_seed_spec, root, O_IDEA, None, False)
@@ -1785,7 +1796,7 @@ def test_seed_spec_prompt_offers_the_nits_on_the_drafts_paths(
     prompt = session.calls[-1]["argv"][2]
     assert "These open nits sit on paths this change names: " in prompt, prompt
     assert f'{N_HOLDING} "The source folder has a stray file" (S low, drafts; src/)' in prompt
-    assert N_FILE not in prompt.split("These open nits", 1)[1], "the group's own nit"
+    assert N_FILE not in unpathed(prompt).split("These open nits", 1)[1], "the group's own nit"
     code, out = _run(capsys, factory.cmd_seed_spec, root, O_IDEA, None, True)
     assert "These open nits" not in session.calls[-1]["argv"][2]
 

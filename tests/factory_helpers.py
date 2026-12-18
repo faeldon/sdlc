@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -62,6 +63,22 @@ def _git(root: Path, *args: str) -> str:
         ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
     )
     return out.stdout.strip()
+
+
+def slug_holding(monkeypatch, *words: str) -> Path:
+    """Run the factory as if from a worktree whose slug holds `words` (443): a builder's prompt
+    names `factory.FACTORY_SCRIPT` by its path (`check_line()`), so a test asserting one of the
+    words absent from a prompt passes here only if it reads the prompt `unpathed()`. The path."""
+    slug = "-".join(sdlc.slugify(w) for w in words)
+    script = Path("/clone/.claude/worktrees", f"999-{slug}", "plugins/factory/scripts/factory.py")
+    monkeypatch.setattr(factory, "FACTORY_SCRIPT", script)
+    return script
+
+
+def unpathed(prompt: str) -> str:
+    """`prompt` with the factory script's path, as `check_line()` quotes it, made `<factory.py>`:
+    the prompt's own words, none from the worktree's name (443)."""
+    return prompt.replace(shlex.quote(factory.FACTORY_SCRIPT.as_posix()), "<factory.py>")
 
 
 def git_calls(monkeypatch, children: bool = False) -> list[tuple[str, ...]]:
