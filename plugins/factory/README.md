@@ -473,10 +473,15 @@ spec.
   and the board shows it as a strip, and on each waiting change's card.
   Once a step holds its slots it keeps a hold beside them (`sdlc-factory-gate-hold-<token>.json`
   and its lock, held as a ticket's is) until it ends, and each memory reading is kept in
-  `sdlc-factory-machine-reading.json`, both in the git common dir: the board's strip shows from
+  `sdlc-factory-machine-reading.json`, both in the git common dir, with, from a step admitted by
+  measured fit, the CPU reading it last took (as it entered, or as its last wait for cores
+  decided): the 1-minute `load`, the usable `cores` and whether CPU PSI said `stalled`, a record
+  of a reading already taken, never a new one; a step admitted by its fixed weight reads no CPU,
+  and keeps none: the board's strip shows from
   them how many of the pool's slots are in use, by kind of step and by measured fit or fixed
   weight (each hold says how it was admitted, and the cores it declares; `sdlc.py status` prints
-  the same as its `Machine` line while any step holds slots), and the last reading. Only the
+  the same as its `Machine` line while any step holds slots), and the last reading, ending
+  `cpu <load>/<cores>` (and `stalled`) while it has a CPU figure. Only the
   factory removes a dead hold. A step that waited (a gate, a `check`, a `precheck`, an `accept`,
   an agent session or, per command, an agent's command, a UI review's screenshots), in a change
   whose folder has `runs/`, adds a row to the change's `runs/machine-waits.jsonl`: its step and kind, when it began and ended, its seconds waiting for

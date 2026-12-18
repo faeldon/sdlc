@@ -108,6 +108,11 @@ exactly.
   admitted.
 - `memory: …` is the last memory reading a waiting step took, and when it was taken. Before the
   first reading it says `no memory reading yet`.
+- `cpu 11.7/10` follows it while that reading has a CPU figure: the 1-minute load average over
+  the usable cores, as the step last read them (as it entered, or as its last wait for cores
+  decided), and `, stalled` when Linux's CPU PSI said so. Only a step admitted by measured fit
+  reads the CPU, so after one admitted by its fixed weight, or on Windows, it is left out.
+  `status`'s `Machine` line ends the same way.
 
 Under that line comes `gate queue: N` and one entry per waiting step, in the order freed slots
 go to them: its kind and weight, its level, the open changes waiting on it, how long it has

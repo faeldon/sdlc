@@ -761,16 +761,19 @@ function machineWait(w) {
 
 // The band's line (359 R8), from `st.machine` alone: the slots the live holds take out of the
 // pool, by kind of step and by how each was admitted (366 R13), and the last memory reading a
-// wait decided on, with when it was taken.
+// wait decided on, with when it was taken, and the CPU load over the usable cores read with it,
+// only while the reading has both (449).
 function machineLine(m) {
   if (!m) return null;
   const kinds = Object.entries(m.by_kind || {}).map(([k, n]) => `${k} ${n}`).join(", ");
   const r = m.reading;
   const memory = !r ? "no memory reading yet"
     : `memory: ${r.pressure === true ? "under pressure" : r.pressure === false ? "no pressure" : "no reading"} at ${r.at}`;
+  const cpu = r && typeof r.load === "number" && typeof r.cores === "number"
+    ? ` · cpu ${r.load.toFixed(1)}/${r.cores}${r.stalled === true ? ", stalled" : ""}` : "";
   const by = m.by_admission;
   const admitted = by && m.used ? `; slots by measured fit ${by.fit}, by fixed weight ${by.weight}` : "";
-  return h("span", {}, `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""}${admitted} · ${memory}`);
+  return h("span", {}, `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""}${admitted} · ${memory}${cpu}`);
 }
 
 // The gate queue's strip (309, 355), from `st.gate_queue` and `st.machine` alone: the pool in use

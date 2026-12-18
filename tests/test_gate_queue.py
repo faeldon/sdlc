@@ -1010,6 +1010,71 @@ def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypat
         assert f"`{said}`" in flat, said
 
 
+AT = "2026-12-18T12:07:00Z"
+CPU = {"load": 11.7, "cores": 10, "stalled": False}
+
+
+@pytest.mark.parametrize(
+    ("written", "got"),
+    [
+        (CPU, CPU),
+        ({"load": 0, "cores": 1, "stalled": True}, {"load": 0, "cores": 1, "stalled": True}),
+        # An older factory's reading: no CPU keys, still read.
+        ({}, {"load": None, "cores": None, "stalled": None}),
+        # Each figure checked alone, as `read_hold()` checks `cores`.
+        ({"load": True, "cores": 10, "stalled": False}, {**CPU, "load": None}),
+        ({"load": -1.0, "cores": 10, "stalled": False}, {**CPU, "load": None}),
+        ({"load": "11.7", "cores": 10, "stalled": False}, {**CPU, "load": None}),
+        ({"load": 1e9, "cores": 10, "stalled": False}, {**CPU, "load": None}),
+        ({"load": 11.7, "cores": 0, "stalled": False}, {**CPU, "cores": None}),
+        ({"load": 11.7, "cores": 10.0, "stalled": False}, {**CPU, "cores": None}),
+        ({"load": 11.7, "cores": True, "stalled": False}, {**CPU, "cores": None}),
+        ({"load": 11.7, "cores": 10, "stalled": "no"}, {**CPU, "stalled": None}),
+    ],
+)
+def test_the_reading_gives_its_cpu_figures_when_well_formed(written, got) -> None:
+    """449: `read_reading()` gives `load`, `cores` and `stalled` as written when each is
+    well-formed (a finite number of 0 or more; a whole number of 1 or more; a bool), each None
+    otherwise, and an older factory's file, with none of them, still reads."""
+    text = json.dumps({"pressure": False, "at": AT, **written})
+    assert records.read_reading(text) == {"pressure": False, "at": AT, **got}
+    nan = text.replace(json.dumps(written.get("load")), "NaN", 1) if written == CPU else None
+    if nan:
+        assert records.read_reading(nan)["load"] is None, "NaN is no load"
+
+
+@pytest.mark.parametrize(
+    ("written", "said"),
+    [
+        (CPU, " · cpu 11.7/10"),
+        ({"load": 3, "cores": 8, "stalled": True}, " · cpu 3.0/8, stalled"),
+        ({}, ""),
+        ({"load": 11.7, "cores": 0, "stalled": False}, ""),
+    ],
+)
+def test_status_says_the_cpu_reading_beside_the_slots(
+    tmp_path, capsys, monkeypatch, written, said
+) -> None:
+    """449: `machine_use()` passes the reading's CPU figures through, and `status`'s `Machine`
+    line ends with `cpu <load>/<cores>`, the load to one decimal, and `stalled` when PSI said so;
+    with no figures (an older factory's reading, or one that won't read), no `cpu` words."""
+    root = _change(tmp_path)
+    reading = {"pressure": False, "at": AT, **written}
+    (_common(root) / factory.MACHINE_READING).write_text(json.dumps(reading), encoding="utf-8")
+    fds = _live_holds(root, HELD)
+    try:
+        got = sdlc.machine_use(root)["reading"]
+        lines = _status(root, capsys, monkeypatch)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    assert got == records.read_reading(json.dumps(reading)), got
+    [line] = [ln for ln in lines if ln.startswith("■ Machine:")]
+    slots = sdlc.machine_use(root)["slots"]
+    assert line == (f"■ Machine: 3 of {slots} slots in use (gate 2, agent 1); "
+                    f"slots by measured fit 2, by fixed weight 1{said}"), line  # fmt: skip
+
+
 def test_status_prints_no_machine_line_with_nothing_held(tmp_path, capsys, monkeypatch) -> None:
     """366 R13: with no live hold, `status` prints no machine line; a dead hold is no hold."""
     root = _change(tmp_path)

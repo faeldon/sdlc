@@ -4721,6 +4721,59 @@ def test_the_machine_lines_are_built_as_text() -> None:
     assert "gateQueue(st.gate_queue, st.machine)" in render, "the strip is given the pool"
 
 
+def _machine_line(machine: dict) -> str:
+    """The page's `machineLine()` on `machine`, run under node over the stand-in DOM, as text."""
+    _, script = _page_parts()
+    helper = re.search(r"^function h\(tag, attrs, \.\.\.children\) \{.*?^\}$", script, re.S | re.M)
+    line = re.search(r"^function machineLine\(m\) \{.*?^\}$", script, re.S | re.M)
+    assert helper and line, "h() and machineLine()"
+    program = "\n".join(
+        [
+            '"use strict";',
+            _FAKE_DOM,
+            helper.group(0),
+            line.group(0),
+            "const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));",
+            "process.stdout.write(JSON.stringify(machineLine(input)));",
+        ]
+    )
+    out = subprocess.run(
+        ["node", "-e", program],
+        input=json.dumps(machine),
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return _text(json.loads(out.stdout))
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("figures", "said"),
+    [
+        ({"load": 11.7, "cores": 10, "stalled": False}, " · cpu 11.7/10"),
+        ({"load": 3, "cores": 8, "stalled": True}, " · cpu 3.0/8, stalled"),
+        ({}, ""),
+        ({"load": 11.7, "cores": 0}, ""),
+    ],
+)
+def test_the_strip_says_the_cpu_reading_beside_memory(repo, figures, said) -> None:
+    """449: the board's strip shows `cpu <load>/<cores>` after its memory words, from
+    `/state.json`'s `machine.reading` as `machine_use()` reads it, and `stalled` when PSI said
+    so; with no figures, no `cpu` words."""
+    machine = _pool_of(repo, 10)
+    reading = {"pressure": False, "at": "2026-12-18T12:07:00Z", **figures}
+    with factory.machine_slots(repo, machine, "001-reopen-drafts", "agent", step="agent"):
+        # Written once the step holds its slots: taking them keeps a reading of its own.
+        path = _common(repo) / factory.MACHINE_READING
+        path.write_text(json.dumps(reading), encoding="utf-8")
+        got = board.state(repo)["machine"]
+    assert _machine_line(got) == (
+        "1 of 10 slots in use (agent 1); slots by measured fit 0, by fixed weight 1"
+        f" · memory: no pressure at 2026-12-18T12:07:00Z{said}"
+    )
+
+
 @pytest.mark.portable
 def test_a_park_on_the_machine_reads_apart_from_a_host_park(repo) -> None:
     """359 R9: a gate parked past its wait on the machine's slots or on memory says so in its own

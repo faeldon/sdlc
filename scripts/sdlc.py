@@ -4482,7 +4482,7 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     base branch's `[machine]` (`_machine_at()`); `used`, the slots the live holds take, and
     `by_kind`, those slots by kind of step, and `by_admission`, by how each was admitted (`fit`
     or `weight`, 366 R13; a hold with no `admitted` is an older writer's, by weight); and
-    `reading`, the last memory reading
+    `reading`, the last memory reading, with the CPU figures read beside it (449)
     (`factory_records.read_reading()`), or None; and `rules`, the note for a `claude` newer than
     the one whose Bash rule matching was rechecked, as the newest per-command session recorded it
     (`factory_records.seen_note()`, 425), or None. Read-only: each hold's lock is opened read-only
@@ -13789,15 +13789,20 @@ def print_status(a: dict) -> None:
 
     # The slots live holds take, by kind, and how they were admitted (366 R13), and a newer
     # `claude`'s rule matching (425): left out while nothing holds any and the note is unset,
-    # which is most of the time.
+    # which is most of the time. The last reading's CPU load over the usable cores ends it
+    # (449), only while the reading has both.
     if (m := a.get("machine")) and (m["used"] or m.get("rules")):
         kinds = ", ".join(f"{k} {n}" for k, n in m["by_kind"].items())
         by = m["by_admission"]
+        r = m.get("reading") or {}
+        cpu = ""
+        if r.get("load") is not None and r.get("cores") is not None:
+            cpu = f" · cpu {r['load']:.1f}/{r['cores']}{', stalled' if r.get('stalled') else ''}"
         print(
             f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
-            f"slots by measured fit {by['fit']}, by fixed weight {by['weight']}"
+            f"slots by measured fit {by['fit']}, by fixed weight {by['weight']}{cpu}"
             if m["used"]
-            else "\n■ Machine"
+            else f"\n■ Machine{cpu}"
         )
         if m.get("rules"):
             print(f"    ⚠  {m['rules']}")

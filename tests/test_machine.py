@@ -1144,6 +1144,65 @@ def test_each_memory_reading_is_kept_for_the_board(tmp_path, monkeypatch, raw, k
     datetime.strptime(data["at"], "%Y-%m-%dT%H:%M:%SZ")
 
 
+def _kept(root: Path) -> dict:
+    return json.loads((_common(root) / factory.MACHINE_READING).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("stalled", [False, True])
+def test_a_memory_reading_carries_the_cpu_reading_it_entered_on(
+    tmp_path, monkeypatch, stalled
+) -> None:
+    """449: a step admitted by measured fit keeps, beside the memory reading's `pressure` and
+    `at`, the CPU reading it entered on: the 1-minute load, the usable cores and whether PSI said
+    stalled, as it read them, with no CPU read of its own."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "memory_pressure", lambda: False)
+    _seed(root, "gate", "normal", 2.0)
+    read = _readings(monkeypatch, {"load": 1.5, "stalled": stalled})
+    with factory.machine_slots(root, machine, "008-x", "gate"):
+        assert _mine(root, "008-x")["admitted"] == "fit"
+    kept = _kept(root)
+    assert {k: kept[k] for k in ("pressure", "load", "cores", "stalled")} == {
+        "pressure": False, "load": 1.5, "cores": 10, "stalled": stalled}  # fmt: skip
+    assert len(read) == 2, "its entry's reading and its start's, and none for the record"
+
+
+def test_a_memory_reading_carries_the_cpu_reading_a_wait_decided_on(tmp_path, monkeypatch) -> None:
+    """449: a step waiting for cores keeps, with each memory reading, the CPU reading its last
+    poll decided on, so the figure it waited on is the one shown."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "memory_pressure", lambda: False)
+    _seed(root, "gate", "normal", 2.0)
+    _readings(monkeypatch, 3.0, 11.7, 11.7, 3.0)
+    with (
+        _declared(root, {"1-other": _held_by("009-y", 4.0, "agent")}),
+        factory.machine_slots(root, machine, "008-x", "gate") as (_, waited),
+    ):
+        pass
+    assert waited > 0, "it waited for cores"
+    assert _kept(root)["load"] == 11.7, _kept(root)
+
+
+@pytest.mark.parametrize("case", ["no history", "no reading", "raises", "nan"])
+def test_a_memory_reading_with_no_cpu_reading_holds_no_cpu_figures(
+    tmp_path, monkeypatch, case
+) -> None:
+    """449: with no CPU reading (a step admitted by its fixed weight, which reads none past its
+    entry; none given; one that fails; one that won't read), the kept reading holds `pressure`
+    and `at` alone, never a stand-in figure."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "memory_pressure", lambda: False)
+    if case != "no history":
+        _seed(root, "gate", "normal", 2.0)
+    value = {"no reading": None, "raises": OSError("no load average")}.get(case)
+    read = _readings(monkeypatch, {"load": float("nan"), "stalled": False} if case == "nan"
+                     else 9.0 if case == "no history" else value)  # fmt: skip
+    with factory.machine_slots(root, machine, "008-x", "gate"):
+        assert _mine(root, "008-x")["admitted"] == "weight"
+    assert set(_kept(root)) == {"pressure", "at"}, _kept(root)
+    assert len(read) == (0 if case == "no history" else 1), read
+
+
 def _rows(folder: Path) -> list[dict]:
     path = folder / factory.MACHINE_WAITS
     return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()]

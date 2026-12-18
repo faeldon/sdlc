@@ -5975,13 +5975,19 @@ def _note_ticket(where: Path, token: str, **fields: object) -> None:
 _READING: dict[str, bool | None] = {}
 
 
-def _read_memory(where: Path) -> bool:
-    """`_short_of_memory()`, with its reading kept in `MACHINE_READING` (359 R5)."""
+def _read_memory(where: Path, cpu: dict | None = None) -> bool:
+    """`_short_of_memory()`, with its reading kept in `MACHINE_READING` (359 R5), and beside it,
+    with `cpu`, the last CPU reading the step took (`_read_cpu()`'s, as it entered or as it last
+    polled), its 1-minute `load`, the usable `cores` and whether PSI said `stalled` (449): a
+    record of a reading already taken, never a new one, nor an input to admission; with none, the
+    memory reading alone."""
     _READING.clear()
     short = _short_of_memory()
-    pressure = _READING.pop("pressure", short)
+    kept: dict = {"pressure": _READING.pop("pressure", short), "at": _utc_now()}
+    if cpu is not None:
+        kept.update(load=cpu["load"], cores=usable_cores(), stalled=cpu["stalled"])
     with suppress(OSError):
-        _record_write(where / MACHINE_READING, json.dumps({"pressure": pressure, "at": _utc_now()}))
+        _record_write(where / MACHINE_READING, json.dumps(kept))
     return short
 
 
@@ -6421,10 +6427,12 @@ def machine_slots(
     }  # fmt: skip
     # Its mode, decided once as it enters (366 R5): `fit` only with a measure for its step and
     # level and a CPU reading now; else `weight`, today's, with no CPU read past this one.
-    cores = None
+    # `seen`, the last CPU reading it took, is kept with each memory reading (449), never read
+    # for it: a step admitted by weight reads none, and keeps none.
+    cores, seen = None, None
     if where is not None and need > 0:
         cores = measured_cores(_history_rows(where), used["step"], level)
-        if cores is not None and _read_cpu() is None:
+        if cores is not None and (seen := _read_cpu()) is None:
             cores = None
     fixed_need = need
     if cores is not None:
@@ -6483,7 +6491,7 @@ def machine_slots(
             # R10): under pressure the head lets its slots go, and the true reason to wait is
             # memory. A gate with no turn free could take none, so it waits on the slot.
             mine = slot_pick(kind, need, set(free), slots, jobs, turn=turn)
-            if (taken is not None or mine) and _read_memory(where):
+            if (taken is not None or mine) and _read_memory(where, seen):
                 for k in taken or []:
                     _unlock(fds[k])
                 taken = None
@@ -6504,7 +6512,7 @@ def machine_slots(
             # behind another session doing the same could last until `SLOT_WAIT`, and the slots
             # its session holds already bound it.
             if cores is not None and held == 0 and (taken is not None or mine):
-                reading = _read_cpu()
+                seen = reading = _read_cpu()
                 if reading is None:
                     # No reading now: the fixed weight for the rest of the wait (R8).
                     for k in taken or []:

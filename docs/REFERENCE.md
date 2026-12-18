@@ -1202,10 +1202,13 @@ whole line under `Gate queue`, each step's kind and weight with it, and why it w
 full`, `memory pressure`, `cores busy`, or `cause unknown` for a step that doesn't say), while
 any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
 slots, `status` also prints `Machine: <used> of <slots> slots in use (…); slots by measured fit <n>,
-by fixed weight <n>`. The board shows the same line as a
+by fixed weight <n>`, ending `· cpu <load>/<cores>` (`, stalled` when Linux's CPU PSI said so)
+while the last reading has a CPU figure. The board shows the same line as a
 strip above its columns, headed by the pool in use: `8 of 10 slots in use (gate 7, agent 1);
-slots by measured fit 0, by fixed weight 8 · memory: no pressure at <time>`, from the holds the running steps keep, a hand gate's among them, and the memory
-reading the last wait decided on. A card whose change has a step in the line says `waiting for
+slots by measured fit 0, by fixed weight 8 · memory: no pressure at <time> · cpu 11.7/10`, from the holds the running steps keep, a hand gate's among them, and the memory
+reading the last wait decided on, with the 1-minute load and the usable cores of the CPU reading
+that step last took, when it was admitted by measured fit. Where it took none (admitted by its
+fixed weight, on Windows, or with `SDLC_NO_CPU_READING=1`), neither says `cpu`. A card whose change has a step in the line says `waiting for
 the machine: place 2 · agent · 3m · slots full`. The board and `status` only read the queue, the
 holds and the reading: they make, take or remove none.
 

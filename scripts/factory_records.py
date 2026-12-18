@@ -2281,15 +2281,25 @@ def read_hold(text: str) -> dict | None:
 
 def read_reading(text: str) -> dict | None:
     """`MACHINE_READING`'s `pressure` (True, False, or None for no reading) and `at`, its UTC
-    stamp; None when it won't read."""
+    stamp; None when it won't read. And the CPU reading taken with it (449), each None unless
+    well-formed, as an older factory's file has none: `load`, a finite number of 0 or more, as
+    `read_hold()` checks `cores`; `cores`, a whole number of 1 or more; `stalled`, a bool."""
     try:
         data = json.loads(text)
     except ValueError:
         return None
     if not isinstance(data, dict) or _run_time(data.get("at")) is None:
         return None
-    pressure = data.get("pressure")
-    return {"pressure": pressure if isinstance(pressure, bool) else None, "at": data["at"]}
+    pressure, load, cores, stalled = (data.get(k) for k in ("pressure", "load", "cores", "stalled"))
+    if isinstance(load, bool) or not isinstance(load, int | float) or not 0 <= load < 1e9:
+        load = None
+    return {
+        "pressure": pressure if isinstance(pressure, bool) else None,
+        "at": data["at"],
+        "load": load,
+        "cores": cores if _whole(cores) and cores >= 1 else None,
+        "stalled": stalled if isinstance(stalled, bool) else None,
+    }
 
 
 # The newest Claude Code release whose Bash rule matching was rechecked, and the record of the
