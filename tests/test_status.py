@@ -1,0 +1,126 @@
+"""`/sdlc:status` and `status --json` show the person's open instructions about the factory's
+queue (434 R8), read from the supervisor ledger in the git common dir through
+`factory_records.py`'s copies, writing nothing.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+sdlc = _load("sdlc_status_instructions", ROOT / "scripts" / "sdlc.py")
+
+INTENT = """\
+---
+id: {id}
+slug: {slug}
+tier: 1
+stage: build
+created: 2026-12-18
+updated: 2026-12-18
+---
+
+# {id} — {slug}
+
+## Problem
+
+Written.
+"""
+
+
+def _git(root: Path, *args: str) -> str:
+    out = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
+    )
+    return out.stdout.strip()
+
+
+def _line(ident: str, words: str, names: list[str], until: str = "said", points=()) -> dict:
+    return {"kind": "line", "id": ident, "at": "2026-12-18T01:00:00Z", "by": "person",
+            "words": words, "names": names, "until": until, "points": list(points)}  # fmt: skip
+
+
+def _repo(tmp_path: Path) -> Path:
+    """A repo on `main` with change 008 open, 290 closed, and a ledger of five lines: S1 open, S2
+    closed by the person, S3 closed by 290's landing, S4 open on a change that isn't, and S5 open
+    until 008 lands."""
+    root = tmp_path / "repo"
+    folder = root / ".sdlc" / "work" / "008-reopen-drafts"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        INTENT.format(id="008", slug="reopen-drafts"), encoding="utf-8", newline="\n"
+    )
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "Close 290-open-two")
+    rows = [
+        _line("S1", "land 008 alone first", ["008"], points=["after:2026-12-18-3"]),
+        _line("S2", "closed by the person", ["008"]),
+        {"kind": "close", "id": "S2", "at": "2026-12-18T02:00:00Z", "by": "person", "why": "said"},
+        _line("S3", "wait for 290", ["008"], "lands:290"),
+        _line("S4", "wait for a gone change", ["008"], "lands:777"),
+        _line("S5", "wait for 008", ["2026-12-18-3"], "lands:008"),
+    ]
+    ledger = root / ".git" / "sdlc-factory-supervisor.jsonl"
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8", newline="\n")
+    return root
+
+
+def _common(root: Path) -> dict[str, bytes]:
+    common = root / ".git"
+    return {p.name: p.read_bytes() for p in common.iterdir() if p.name.startswith("sdlc")}
+
+
+def _status(root: Path, capsys, monkeypatch, *flags: str) -> str:
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["sdlc.py", "status", *flags])
+    capsys.readouterr()
+    sdlc.main()
+    return capsys.readouterr().out
+
+
+def test_status_lists_the_open_instructions(tmp_path, capsys, monkeypatch) -> None:
+    """R8: *Your instructions* lists each open line with its id, words, names, condition and
+    pointers, after Next up and before the gate queue; a line closed by `--close` or by landing
+    is absent; and status writes nothing to the git common dir."""
+    root = _repo(tmp_path)
+    before = _common(root)
+    out = _status(root, capsys, monkeypatch)
+    assert "■ Your instructions: 3" in out, out
+    section = out.split("■ Your instructions", 1)[1].split("\n■ ", 1)[0]
+    assert "S1  land 008 alone first" in section and "names 008" in section, section
+    assert "until said" in section and "→ after:2026-12-18-3" in section, section
+    assert "S4" in section and "stale" in section, section
+    assert "S5" in section and "until lands:008" in section, section
+    assert "S2" not in section and "S3" not in section, section
+    assert _common(root) == before, "status writes nothing to the git common dir"
+
+
+def test_status_json_gives_the_same_list(tmp_path, capsys, monkeypatch) -> None:
+    """R8: `status --json`'s `instructions` is the open lines; empty with no ledger."""
+    root = _repo(tmp_path)
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    got = {i["id"]: i for i in data["instructions"]}
+    assert list(got) == ["S1", "S4", "S5"], got
+    assert got["S1"]["names"] == ["008"] and got["S1"]["points"] == ["after:2026-12-18-3"]
+    assert got["S4"]["stale"] is True and got["S1"]["stale"] is False
+    assert got["S5"]["stale"] is False, "008 is open"
+    (root / ".git" / "sdlc-factory-supervisor.jsonl").unlink()
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    assert data["instructions"] == []
+    out = _status(root, capsys, monkeypatch)
+    assert "Your instructions" not in out

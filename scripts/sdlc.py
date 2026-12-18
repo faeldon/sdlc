@@ -4169,6 +4169,44 @@ def gate_queue(home: Path) -> list[dict]:
     ]  # fmt: skip
 
 
+def instructions(
+    home: Path, trunk: str | None, open_names: list[str]
+) -> tuple[list[dict], list[str]]:
+    """The person's open instructions about the factory's queue (434 R8), as `status` and the
+    board show them: each open line of the supervisor ledger in the git common dir, its `id`,
+    `at`, `words`, `names`, `until`, `points` and `stale` (a `lands:` change neither among
+    `open_names` nor closed on `trunk`), read through `factory_records.py`'s copies; and the
+    problems of reading it. Read-only: no lock is opened and nothing is written. Empty outside
+    git or with no ledger."""
+    common = git_common_dir(home)
+    if not common:
+        return [], []
+    try:
+        text = (common / factory_records.SUPERVISOR_LEDGER).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], []
+    except (OSError, UnicodeDecodeError) as e:
+        return [], [f"couldn't read the supervisor ledger: {e}"]
+    rows, problems = factory_records.read_instructions(text)
+    closed = [r["name"] for r in closed_changes(home, None, trunk, read=False)]
+    keys = ("id", "at", "words", "names", "until", "points", "stale")
+    lines = [
+        {k: s[k] for k in keys}
+        for s in factory_records.instruction_state(rows, closed, open_names)
+        if s["open"]
+    ]
+    return lines, [f"the supervisor ledger: {p}" for p in problems]
+
+
+def instruction_line(line: dict) -> str:
+    """One open instruction as `status` prints it: id, words, what it names, its condition and
+    any pointer."""
+    points = "".join(f"  → {p}" for p in line["points"])
+    stale = "  (stale: its change is gone: instruct --close it)" if line["stale"] else ""
+    return (f"    {line['id']}  {line['words']}  · names {', '.join(line['names'])}"
+            f"  · until {line['until']}{points}{stale}")  # fmt: skip
+
+
 def machine_use(home: Path, trunk: str | None = None) -> dict:
     """The machine's pool as the board's band shows it (359 R7): `slots`, the pool's size from the
     base branch's `[machine]` (`_machine_at()`); `used`, the slots the live holds take, and
@@ -12915,6 +12953,15 @@ def print_status(a: dict) -> None:
         for w in nxt["warnings"]:
             print(f"    ⚠  {w}")
 
+    # The person's open instructions about the queue (434 R8): standing notes the supervisor
+    # keeps, never a step waiting on the person, so a section of their own, not Needs you.
+    if a.get("instructions") or a.get("instruction_problems"):
+        print(f"\n■ Your instructions: {len(a.get('instructions') or [])}")
+        for line in a.get("instructions") or []:
+            print(instruction_line(line))
+        for p in a.get("instruction_problems") or []:
+            print(f"    ⚠  {p}")
+
     # Nudges, not gates: one line each, only when it applies, and nothing runs. Never a problem:
     # `vet --strict` refuses on a problem, and a plugin update mustn't fail every host's.
     if a.get("setup"):
@@ -12955,6 +13002,13 @@ def print_status(a: dict) -> None:
         print(STATUS_TILDE)
 
 
+def _alive(a: dict, ready: list[dict]) -> list[str]:
+    """Every change still open by name: `analyze()`'s open ones and those in `ready` but dropped."""
+    return [f"{r['id']}-{r['slug']}" for r in a["open"]] + [
+        r["branch"] for r in ready if r["kind"] != "dropped"
+    ]
+
+
 @command(
     "status",
     "what's open, at what stage (the default)",
@@ -12962,7 +13016,7 @@ def print_status(a: dict) -> None:
     arg(
         "--json",
         action="store_true",
-        help="Next up's ranked items and each seed's standing (seeds) as JSON",
+        help="Next up's ranked items, each seed's standing and the open instructions as JSON",
     ),
 )
 def cli_status(root: Path, home: Path, args) -> int:
@@ -12981,10 +13035,13 @@ def cli_status(root: Path, home: Path, args) -> int:
         ]  # fmt: skip
         # And each seed's standing (294): its state, its `After:` seeds and the changes taking
         # them, which build's seed path and `/sdlc:intent <id>` read.
+        # And the person's open instructions about the queue (434 R8).
+        alive = _alive(a, ready_to_close(root) + held_by_rebase(home))
+        lines, _ = instructions(home, cfg["git"]["base"], alive)
         print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"],
                                       "seeds": found["seeds"]},
                           "direction": direction_open(home, cfg),
-                          "outcomes": outcomes}))  # fmt: skip
+                          "outcomes": outcomes, "instructions": lines}))  # fmt: skip
         return 0
     a["ready"] = ready_to_close(root) + held_by_rebase(home)
     # Unconfigured, status shows only a count, so the intents behind it aren't read.
@@ -13072,9 +13129,7 @@ def cli_status(root: Path, home: Path, args) -> int:
         rec["column"] = column(reading | {"needs": rec["needs"], "mode": None})
     # What each open change waits on to land (291), by the one rule the board reads too, and
     # whether a hold recorded it.
-    alive = [f"{r['id']}-{r['slug']}" for r in a["open"]] + [
-        r["branch"] for r in a["ready"] if r["kind"] != "dropped"
-    ]
+    alive = _alive(a, a["ready"])
     for rec in a["open"]:
         rec["waits_on"] = waiting_on(rec, alive)
         holding = rec["stage"] in ("plan", "design")
@@ -13100,6 +13155,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["update"] = updates.update_nudge(root)
     a["gate_queue"] = gate_queue(home)
     a["machine"] = machine_use(home, cfg["git"]["base"])
+    a["instructions"], a["instruction_problems"] = instructions(home, a["trunk"], alive)
     print_status(a)
     return 0
 

@@ -1,0 +1,6 @@
+VERDICT: PASS
+
+## Notes
+- NIT: docs/REFERENCE.md:543: the "say why" → "see" rewording of the update-hook sentence has nothing to do with this change. It reads fine, but it is unrelated churn. {docs S low}
+- Done well: the docs for `instruct` say the same thing in each place that mentions it. That covers the ledger file name `sdlc-factory-supervisor.jsonl`, the `--names`, `--until`, `--points`, `--close` and `--list` flags, the pointer forms, the refusal inside an agent's session, and the `status --json` key `instructions`. The AGENTS.md entries are short and point to the code. REFERENCE.md and the factory README carry the detail once, and FEATURES.md and PROCESS.md list the new command.
+- Read: AGENTS.md, README.md, docs/CONTRIBUTING.md, docs/REFERENCE.md and the diffs of docs/FEATURES.md, docs/PROCESS.md and plugins/factory/README.md. I spot-checked the code with grep (`SUPERVISOR_LEDGER`, `INSTRUCTION_FILE`, the pointer regex, the argparse flags, `instructions()` in `sdlc.py`, and the skills' `instruct` rules). I did not read the full diff of the code, so I did not check the behaviours the docs describe (a `lands:` line closing once the change's `Close` commit is on the base branch, `start` and `released` showing the lines).

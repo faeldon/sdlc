@@ -2262,6 +2262,7 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
     out: dict = {"change": None, "folder": None, "for": purpose, "tier": None, "stage": None}
     out.update(head=_git(root, "rev-parse", "--short", "HEAD"), **cfg, max_runs=max_runs(cfg))
     out.update(behind_base(root), warnings=warnings, refusals=[], question=None, preview=None)
+    out["instructions"] = []
     # A `claude` newer than the one whose rule matching was rechecked, as the last per-command
     # session found it (425): said once, never a refusal.
     where = _slot_dir(root)
@@ -2277,6 +2278,10 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
     stage = meta.get("stage") or None
     out.update(change=folder.name, folder=str(folder), worktree=str(root), tier=tier, stage=stage)
+    # The person's open instructions naming the change (434 R10): read, and never acted on.
+    lines, problems = open_instructions(root, out["base"])
+    out["instructions"] = instructions_naming(lines, folder.name)
+    out["warnings"] += problems
     # A Tier 2 at `plan` has no spec yet: the spec-writer drafts it before the run's gate.
     out["spec"] = purpose == "build" and (tier, stage) == (2, "plan")
     # A run upgraded to Tier 2 part way: the gate's question is asked in its upgraded form.
@@ -7340,6 +7345,312 @@ def cli_tell(root: Path, args) -> int:
     return cmd_tell(root, args.id, args.to)
 
 
+# ---------------------------------------------------------------- the supervisor ledger (434)
+#
+# The person's instructions about the queue, across changes or before a change exists (`hold B
+# until we've read A`, `land A alone first`): one append-only JSON line a row, in the git common
+# dir beside the train's state, so it never rides a change's branch. A `line` row holds the
+# person's words, read from `INSTRUCTION_FILE` alone, the ids it names, the condition that ends
+# it (`until`: `lands:<NNN>` or `said`) and its pointers at the mechanism that carries its effect;
+# a `close` row ends one when the person says so. A line's state is read, never stored
+# (`instruction_state()`), and nothing is rewritten. It records and reminds, and never acts:
+# `start`, the hold and the landing decide the same whatever it holds. `factory_records.py`'s
+# copies of `SUPERVISOR_LEDGER`, `read_instructions()` and `instruction_state()` are pinned.
+SUPERVISOR_LEDGER = "sdlc-factory-supervisor.jsonl"
+SUPERVISOR_LOCK = "sdlc-factory-supervisor.lock"
+SUPERVISOR_LOCK_WAIT = 30.0
+# Where the build skill puts the person's words for `instruct`, with `Write`, in the main
+# checkout: an instruction may name no change yet, and `.sdlc/reports/` ignores itself.
+INSTRUCTION_FILE = Path(".sdlc") / "reports" / "instruction.md"
+INSTRUCTION_UNTIL_RE = re.compile(r"^(?:lands:(\d+)|said)$")
+# A pointer at the mechanism that carries an instruction's effect.
+POINT_RE = re.compile(
+    r"^(?:(hold|depends_on):(\d+)|direction:(\d+)/(R\d+)|after:(\d{4}-\d{2}-\d{2}-\d+))$"
+)
+INSTRUCTION_LINE_KEYS = ("id", "at", "by", "words", "names", "until", "points")
+INSTRUCTION_ID_RE = re.compile(r"^S(\d+)$")
+
+
+def read_instructions(text: str) -> tuple[list[dict], list[str]]:
+    """The supervisor ledger's rows, in order, and a problem for each line that won't read: not
+    JSON, not an object, or a `line` or `close` row missing a field. Pure."""
+    rows, problems = [], []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            problems.append(f"line {n}: not JSON")
+            continue
+        kind = row.get("kind") if isinstance(row, dict) else None
+        need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why")}.get(kind)
+        if need is None or any(k not in row for k in need) or not (
+            isinstance(row["id"], str) and INSTRUCTION_ID_RE.match(row["id"])
+        ):  # fmt: skip
+            problems.append(f"line {n}: not a line or close row")
+            continue
+        rows.append(row)
+    return rows, problems
+
+
+def _names_closed(ident: str, names: list[str]) -> bool:
+    """Whether change number `ident` is one of `names`, change folders, by number."""
+    return any((m := re.match(r"^(\d+)-", n)) and int(m.group(1)) == int(ident) for n in names)
+
+
+def instruction_state(
+    rows: list[dict], closed_names: list[str], open_names: list[str] | None = None
+) -> list[dict]:
+    """Each `line` row in order, with its state: `open`, `why` (`said` for a `close` row, `landed`
+    once its `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an
+    open `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
+    given). Pure: the caller reads the closed and open changes."""
+    closes = {}
+    for row in rows:
+        if row["kind"] == "close":
+            closes.setdefault(row["id"], row)
+    out = []
+    for row in rows:
+        if row["kind"] != "line":
+            continue
+        line = {k: row[k] for k in INSTRUCTION_LINE_KEYS}
+        m = INSTRUCTION_UNTIL_RE.match(str(row["until"]))
+        lands = m.group(1) if m else None
+        landed = lands is not None and _names_closed(lands, closed_names)
+        close = closes.get(row["id"])
+        why = "said" if close else ("landed" if landed else None)
+        stale = (
+            not why and lands is not None and open_names is not None
+            and not _names_closed(lands, open_names)
+        )  # fmt: skip
+        out.append({**line, "open": why is None, "why": why,
+                    "closed_at": close["at"] if close else None, "stale": bool(stale)})  # fmt: skip
+    return out
+
+
+def _open_names(root: Path) -> list[str]:
+    """Every open change with a worktree, by folder name: not dropped."""
+    trees = holding._change_trees(root)
+    return [n for n, t in trees.items() if t["stage"] != "dropped"]
+
+
+def open_instructions(root: Path, base: str | None = None) -> tuple[list[dict], list[str]]:
+    """The open lines of the supervisor ledger, as `--list` prints them, and the problems of
+    reading it: none without a ledger, one when it can't be read. Reads only: no lock is taken."""
+    where = _slot_dir(root)
+    if where is None:
+        return [], []
+    try:
+        text = (where / SUPERVISOR_LEDGER).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], []
+    except (OSError, UnicodeDecodeError) as e:
+        return [], [f"couldn't read {SUPERVISOR_LEDGER}: {e}"]
+    rows, problems = read_instructions(text)
+    base = base or _base(root)
+    closed = list(closes(root, base)[0]) if base else []
+    keys = ("id", "at", "words", "names", "until", "points", "stale")
+    lines = [
+        {k: s[k] for k in keys}
+        for s in instruction_state(rows, closed, _open_names(root))
+        if s["open"]
+    ]
+    return lines, [f"{SUPERVISOR_LEDGER}: {p}" for p in problems]
+
+
+def instructions_naming(lines: list[dict], change: str | None, ids: list[str] = ()) -> list[dict]:
+    """The lines of `lines` naming change folder `change` (by `names_change()`) or any of `ids`."""
+    return [
+        line for line in lines
+        if any((change and names_change(change, n)) or n in ids for n in line["names"])
+    ]  # fmt: skip
+
+
+def append_instruction(root: Path, row: dict, refuse=None) -> dict:
+    """Append `row` to the supervisor ledger under `SUPERVISOR_LOCK`, waited for up to
+    `SUPERVISOR_LOCK_WAIT` seconds: a `line` row given the next `S<n>`, and each its `at` when it
+    has none. `refuse(rows)`, read under the lock, may name why not, raised as ValueError, writing
+    nothing. The row as written; OSError when the ledger can't take it."""
+    where = _slot_dir(root)
+    if where is None:
+        raise OSError("no git common dir to keep the supervisor ledger in")
+    fd = os.open(where / SUPERVISOR_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        start = time.monotonic()
+        while not _try_lock(fd):
+            if time.monotonic() - start >= SUPERVISOR_LOCK_WAIT:
+                raise OSError(f"{SUPERVISOR_LOCK} stayed locked for {SUPERVISOR_LOCK_WAIT:g}s")
+            time.sleep(0.05)
+            _git_forget()
+        try:
+            path = where / SUPERVISOR_LEDGER
+            try:
+                text = path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                text = ""
+            rows, _ = read_instructions(text)
+            if refuse and (why := refuse(rows)):
+                raise ValueError(why)
+            row = dict(row)
+            if row.get("kind") == "line":
+                row = {"kind": "line", "id": f"S{_highest_id(text) + 1}", **row}
+            row.setdefault("at", _stamp_of(_clock()))
+            lead = "" if not text or text.endswith("\n") else "\n"
+            _record_write(path, lead + json.dumps(row) + "\n", append=True)
+            return row
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def _highest_id(text: str) -> int:
+    """The highest `S<n>` any row of the ledger's `text` carries, one that won't read in full
+    included, so no id is handed out twice; 0 with none."""
+    found = 0
+    for raw in text.splitlines():
+        with suppress(ValueError):
+            row = json.loads(raw)
+            if isinstance(row, dict) and (m := INSTRUCTION_ID_RE.match(str(row.get("id")))):
+                found = max(found, int(m.group(1)))
+    return found
+
+
+def _agent_refusal(what: str) -> str | None:
+    if os.environ.get(AGENT_SESSION_ENV):
+        return f"{what} is the person's write, never an agent's: {AGENT_SESSION_ENV} is set"
+    return None
+
+
+def _point_refusal(root: Path, point: str) -> str | None:
+    """Why pointer `point` names no mechanism the script can find (434 R4), or None."""
+    m = POINT_RE.match(point)
+    if not m:
+        return (f"{point!r} isn't a pointer: hold:<NNN>, depends_on:<NNN>, "
+                "direction:<NNN>/R<n> or after:<seed id>")  # fmt: skip
+    if m.group(5):
+        return None
+    ident = m.group(2) or m.group(3)
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return f"{point}: {refusal}"
+    if m.group(1) == "hold":
+        return None if holding.held(folder) else f"{point}: {folder.name} has no runs/held.md hold"
+    if m.group(1) == "depends_on":
+        text = (folder / "intent.md").read_text(encoding="utf-8")
+        return None if depends_ids(text) else f"{point}: {folder.name}'s depends_on: is empty"
+    path = folder / "decisions.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    rid = m.group(4)
+    found = any(
+        (r := R_LINE_RE.match(line)) and f"R{r.group(1)}" == rid for line in text.splitlines()
+    )
+    return None if found else f"{point}: no {rid} line in {folder.name}'s decisions.md"
+
+
+@memo_call
+def cmd_instruct(root: Path, names: str, until: str, points: list[str]) -> int:
+    """Write the person's words from `INSTRUCTION_FILE`, in the main checkout, as a `line` row of
+    the supervisor ledger (434 R1): `names` (change numbers or seed ids, comma-separated), `until`
+    (`lands:<NNN>`, an open change, or `said`) and `points` (each found where it says, R4), then
+    remove the words file; its output gives the `id` and the `words`. Refused, writing nothing,
+    inside an agent's session (`AGENT_SESSION_ENV`, R3), with no words, words over more than one
+    line, a name that is no id, a condition it can't read or a pointer it can't find (R2). The
+    person's own write: it holds, starts and commits nothing (R12)."""
+    if why := _agent_refusal("instruct"):
+        return emit({"refusals": [why]}, 1)
+    words_path = main_checkout(root) / INSTRUCTION_FILE
+    shown = INSTRUCTION_FILE.as_posix()
+    try:
+        words = words_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return emit({"refusals": [f"there is no {shown} to read"]}, 1)
+    if not words:
+        return emit({"refusals": [f"{shown} is empty"]}, 1)
+    if "\n" in words:
+        return emit({"refusals": [f"{shown} runs over more than one line: give it as one"]}, 1)
+    named = [n.strip() for n in names.split(",") if n.strip()]
+    bad = [n for n in named if not (n.isdigit() or ENTRY_ID_RE.match(n))]
+    if not named or bad:
+        why = f"--names takes change numbers or seed ids: {', '.join(bad) or 'none given'}"
+        return emit({"refusals": [why]}, 1)
+    m = INSTRUCTION_UNTIL_RE.match(until)
+    if not m:
+        return emit({"refusals": [f"--until is lands:<NNN> or said, not {until!r}"]}, 1)
+    if m.group(1):
+        base = _base(root)
+        state = holding.dep_states(root, base, [m.group(1)])[0][1] if base else "unknown"
+        if state != "waits":
+            why = f"--until {until}: {m.group(1)} is {state}, not an open change"
+            return emit({"refusals": [why]}, 1)
+    refusals = [why for p in points if (why := _point_refusal(root, p))]
+    if refusals:
+        return emit({"refusals": refusals}, 1)
+    row = {"by": "person", "words": words, "names": named, "until": until, "points": points}
+    try:
+        row = append_instruction(root, {"kind": "line", **row})
+    except OSError as e:
+        return emit({"refusals": [f"the supervisor ledger couldn't take the line: {e}"]}, 1)
+    words_path.unlink()
+    return emit({"id": row["id"], "words": words, "names": named, "until": until,
+                 "points": points, "refusals": []})  # fmt: skip
+
+
+@memo_call
+def cmd_instruct_close(root: Path, ident: str) -> int:
+    """`instruct --close S<n>` (434 R5): append a `close` row, `why: said`, for an open line;
+    refused, writing nothing, in an agent's session, or for an id with no line or one closed."""
+    if why := _agent_refusal("instruct --close"):
+        return emit({"refusals": [why]}, 1)
+
+    def refuse(rows: list[dict]) -> str | None:
+        state = next((s for s in instruction_state(rows, []) if s["id"] == ident), None)
+        if state is None:
+            return f"{ident} is no line in the supervisor ledger"
+        return None if state["open"] else f"{ident} is closed already"
+
+    try:
+        append_instruction(root, {"kind": "close", "id": ident, "by": "person", "why": "said"},
+                           refuse)  # fmt: skip
+    except ValueError as e:
+        return emit({"refusals": [str(e)]}, 1)
+    except OSError as e:
+        return emit({"refusals": [f"the supervisor ledger couldn't take the close: {e}"]}, 1)
+    return emit({"closed": ident, "refusals": []})
+
+
+@memo_call
+def cmd_instruct_list(root: Path) -> int:
+    """`instruct --list` (434 R7): every open line, as JSON, and any problem reading the ledger.
+    Writes nothing and takes no lock."""
+    lines, problems = open_instructions(root)
+    return emit({"instructions": lines, "problems": problems})
+
+
+@command(
+    "instruct",
+    "record the person's instruction about the queue, from .sdlc/reports/instruction.md",
+    exclusive(
+        arg("--names", help="the change numbers or seed ids it names, comma-separated"),
+        arg("--close", metavar="S<n>", help="close an open line, as the person says"),
+        arg("--list", action="store_true", help="print the open lines, writing nothing"),
+        required=True,
+    ),
+    arg("--until", help="lands:<NNN> or said (with --names)"),
+    arg("--points", action="append", default=[], help="hold:<NNN>, depends_on:<NNN>, "
+        "direction:<NNN>/R<n> or after:<seed id>, repeatable (with --names)"),
+)  # fmt: skip
+def cli_instruct(root: Path, args) -> int:
+    if args.list:
+        return cmd_instruct_list(root)
+    if args.close:
+        return cmd_instruct_close(root, args.close)
+    if not args.until:
+        return emit({"refusals": ["--names needs --until: lands:<NNN> or said"]}, 1)
+    return cmd_instruct(root, args.names, args.until, args.points)
+
+
 @memo_call
 def cmd_restart(root: Path, ident: str, words: str | None) -> int:
     """Send an escalated change back to the factory, once the person said yes: the checks `start`
@@ -11665,6 +11976,10 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
                  "tier": tier, "slug": meta.get("slug") or None, "spec": tier == 2}  # fmt: skip
     out.update(**cfg, max_runs=max_runs(cfg), base=_base(main), warnings=warnings)
     out.update(refusals=[], question=None, preview=None, waits_on=[], hold=None)
+    # The person's open instructions naming the seed (434 R10): read, and never acted on.
+    lines, problems = open_instructions(main, out["base"])
+    out["instructions"] = instructions_naming(lines, None, [seed])
+    out["warnings"] += problems
     refusals = out["refusals"]
     spec_draft = folder / SPEC_DRAFT
     no_spec = f"no spec draft yet: run agent {seed} --task spec first"

@@ -1409,6 +1409,9 @@ RECORD_NAMES = {
     "ANSWER_TASKS", "idle_waits",
     # 421: the replies whose sessions couldn't run, shown as unrun on the board.
     "UNRUN", "UNRUN_FORGED", "UNRUN_CHANGED", "read_unrun", "ever_vouched_in",
+    # 434: the person's instructions about the queue, for status and the board.
+    "SUPERVISOR_LEDGER", "INSTRUCTION_UNTIL_RE", "INSTRUCTION_LINE_KEYS", "INSTRUCTION_ID_RE",
+    "read_instructions", "instruction_state", "_names_closed",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -1447,7 +1450,7 @@ RECORD_FILES = (
     "decision.md", "decisions.md", "stopped.md", "step.md", "verified.md", "costs.jsonl",
     "land-times.jsonl", "gate.md", "round-", ".sessions", "ejections.jsonl", "land-train.md",
     "land-accept.md", ".ask.md", "parked.md", "sdlc-factory-autopilot", "held.md",
-    "autopilot.md", "ready-waits.jsonl", "sdlc-factory-trains",
+    "autopilot.md", "ready-waits.jsonl", "sdlc-factory-trains", "sdlc-factory-supervisor",
 )  # fmt: skip
 
 
@@ -1723,6 +1726,41 @@ def test_ever_vouched_in_is_the_factorys(tmp_path, monkeypatch) -> None:
     ledger.unlink()
     assert not records.ever_vouched_in(ledger, folder.name, "runs/unrun")
     assert not factory.ever_vouched(tmp_path, folder, "runs/unrun")
+
+
+# 434 R13: ledger texts the two readers must agree on: a good line and close, a landed line, a
+# stale one, a garbled row, a row missing a field, and a close of a line it never names.
+INSTRUCTION_TEXTS = [
+    "",
+    "not json\n[1]\n" + json.dumps({"kind": "line", "id": "S1"}) + "\n",
+    "".join(json.dumps(r) + "\n" for r in [
+        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "w", "names": ["8"],
+         "until": "said", "points": ["hold:8"]},
+        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": ["9"],
+         "until": "lands:290", "points": []},
+        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "y", "names": ["9"],
+         "until": "lands:777", "points": []},
+        {"kind": "close", "id": "S1", "at": "b", "by": "person", "why": "said"},
+        {"kind": "close", "id": "S9", "at": "b", "by": "person", "why": "said"},
+        {"kind": "other", "id": "S4"},
+    ]),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("text", INSTRUCTION_TEXTS)
+def test_the_instruction_readers_are_the_factorys(text) -> None:
+    """434 R13: the module's reading of the supervisor ledger, and each line's state from the
+    closed and open changes, are `factory.py`'s, with or without the open names."""
+    records = _load("factory_records_instructions_pin", RECORDS_PY)
+    factory = _load("factory_instructions_pin_theirs", FACTORY_PY)
+    assert records.read_instructions(text) == factory.read_instructions(text)
+    rows, _ = records.read_instructions(text)
+    closed = ["290-open-two", "100-other"]
+    for opened in (None, ["008-reopen-drafts"], []):
+        theirs = factory.instruction_state(rows, closed, opened)
+        assert records.instruction_state(rows, closed, opened) == theirs, opened
+    assert {"SUPERVISOR_LEDGER", "INSTRUCTION_UNTIL_RE"} <= set(vars(records)) & set(vars(factory))
 
 
 def _comparable(value) -> bool:

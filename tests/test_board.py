@@ -4760,3 +4760,35 @@ def test_a_finding_is_neither_pending_nor_assumed_in_any_reader(tmp_path) -> Non
         assert found["findings"] == want, found
     assert problems == [] and records.reading(folder)["problems"] == []
     assert records.open_ledger(folder) == {"assumed": [], "blocking": [], "problems": []}
+
+
+def test_the_state_lists_the_persons_open_instructions(repo: Path) -> None:
+    """434 R9: `state()`'s `instructions` lists the supervisor ledger's open lines as `status`
+    does, and leaves out one the person closed and one its change's landing closed; the page
+    builds the band with `h()`, and the ledger is never written."""
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "changes")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "Close 290-open-two")
+
+    def line(ident: str, until: str) -> dict:
+        return {"kind": "line", "id": ident, "at": "2026-12-18T01:00:00Z", "by": "person",
+                "words": f"words {ident}", "names": ["002"], "until": until,
+                "points": []}  # fmt: skip
+
+    rows = [line("S1", "said"), line("S2", "said"), line("S3", "lands:290"),
+            line("S4", "lands:003"),
+            {"kind": "close", "id": "S2", "at": "2026-12-18T02:00:00Z", "by": "person",
+             "why": "said"}]  # fmt: skip
+    ledger = repo / ".git" / "sdlc-factory-supervisor.jsonl"
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    before = ledger.read_bytes()
+    st = board.state(repo)
+    assert [(i["id"], i["stale"]) for i in st["instructions"]] == [("S1", False), ("S4", False)]
+    assert st["instructions"][0]["words"] == "words S1"
+    assert ledger.read_bytes() == before
+    assert not (repo / ".git" / "sdlc-factory-supervisor.lock").exists()
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    band = page.split("function instructionsBand", 1)[1].split("\n}\n", 1)[0]
+    assert "h(" in band and "innerHTML" not in band
+    ledger.unlink()
+    assert board.state(repo)["instructions"] == []

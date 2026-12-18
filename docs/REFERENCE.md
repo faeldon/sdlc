@@ -540,7 +540,7 @@ changed under them, and drafts the changes you haven't made yourself, behind its
    `readiness`'s `uncommitted` (the paths setup owns with uncommitted changes).
 
 **How a release is noticed.** The plugin ships one hook, in `hooks/hooks.json`: the update
-check, this one. No hook runs before a shell call; *Output checks*, below, say why. At a session's
+check, this one. No hook runs before a shell call: see *Output checks*, below. At a session's
 `startup` it runs `sdlc.py update --hook`, which prints one line when a newer release is out,
 `sdlc 1.11.0 is out (this session runs 1.10.0): /sdlc:update`, or, when this session is current
 but an install here isn't, `sdlc 1.11.0 is out (sdlc-factory 1.10.0 at project scope):
@@ -811,6 +811,11 @@ commits can't be read, and triage offers none). `sdlc.py
 sync` marks a change's own `closes:` issues as soon as its intent names them, so a filer hears
 the change took the issue on, and sends one that left the line back to triage, with a comment saying
 so, unless another record holds it now.
+
+**Your instructions.** With `sdlc-factory`'s supervisor ledger holding open lines, `sdlc.py
+status` prints `■ Your instructions` after `■ Next up`: each line's id, the person's words, what it
+names, its condition and any pointer, a section of its own, never under *Needs you*
+(`plugins/factory/README.md`, *Your instructions about the queue*).
 
 **What comes next.** `sdlc.py status` ends with a `■ Next up` section: what to start once the open
 changes are done, from the main checkout's `.sdlc/work/inbox.md` and direction doc. A
@@ -2189,6 +2194,21 @@ in the change's `decisions.md`.
   chain and still stops it. `tell` refuses inside an agent's session (`SDLC_FACTORY_AGENT_SESSION`,
   given to every session the factory starts and to no host command), outside `stage: build`, and
   with no words or words over more than one line. The builder's next step carries the direction.
+- **Instructions about the queue.** What the person says about the queue rather than one
+  running change (*land 430 alone first*, *hold 431 until we've read 430*) is a line of the
+  supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git common dir, beside the train's
+  state and the records ledger, never in a tree. The supervisor writes the words to
+  `.sdlc/reports/instruction.md` in the main checkout, and `factory.py instruct --names <ids>
+  --until <lands:NNN|said>` appends `{"kind": "line", "id": "S<n>", "at", "by": "person",
+  "words", "names", "until", "points"}`, under its own lock; `--points` names the hold,
+  `depends_on:`, direction or `After:` line that carries its effect, each checked first. `instruct
+  --close S<n>` appends a `close` row, and a `lands:<NNN>` line reads closed once that change's
+  `Close` commit is on the base branch, never by a rewrite. `instruct --list` prints the open
+  lines. `/sdlc:status` lists them under *Your instructions* (and `status --json` as
+  `instructions`), the board in a band, each read through core's copies in
+  `scripts/factory_records.py` and never written; a `lands:` line whose change was dropped is
+  `stale`. The ledger records and never acts. `instruct` refuses inside an agent's session, as
+  `tell` does.
 - **Findings.** What an agent tells the person at once, asking nothing, is a `- FINDING: <text>`
   line in its reply. Any of the builder, a reviewer, the behaviour check or the arbiter may write
   one, and `decisions` files each once by its text as `- [ ] D<n> (<source>, finding): <text>`,

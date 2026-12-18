@@ -28,6 +28,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py amend *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py tell *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py ready *)'
   - 'Bash(git diff *)'
 disable-model-invocation: true
@@ -78,6 +79,12 @@ builds on it without a person reading it first, which plan mode would otherwise 
 start read-only `Explore` and `Plan` sub-agents of its own to read the code while it plans. That
 is the trade this layer makes, and the reviewers check the build against the plan as well as the
 spec.
+
+**What the person said about the queue is in the repo, not this session's memory.** After a
+context summary, and before a step on a change or seed, read the open lines of the supervisor
+ledger (*Words about the queue*, below) with `instruct --list`, and act on what they say: a hold
+through `hold`, never through the ledger itself. `start`'s `instructions` gives the lines naming
+the change it reads.
 
 **Given register ids rather than a change**, skip Steps 0 and 1: *A seed — opened and built behind
 the one question*, after Step 1, says what runs before the question.
@@ -935,6 +942,40 @@ contradicts a numbered requirement as a blocking decision, and at Tier 2 one tha
 requirement covers as a blocking decision offering `add a requirement: …`; each comes to the
 person as any `decide` does. A refusal from `tell` is reported, and nothing is written. At
 `stage: test` write none: point them to `/sdlc-factory:decide`, or to a restart's `yes, <words>`.
+
+### Words about the queue
+
+When the person tells you something about the queue rather than one running change (*hold 431
+until we've read 430's design*, *land 430 alone first*, *seed 2026-12-18-3 waits for 430*), it is
+an instruction, and it goes in the supervisor ledger, in the git common dir, where it outlives
+this session's context. Record the mechanism first where one carries its effect: a hold through
+`hold` (the hold path above), a direction through `tell`, a seed's wait as an `After:` line
+through the register's skills. Then `Write` their words, as they gave them, on one line, to
+`.sdlc/reports/instruction.md` in the main checkout, and run:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --names <ids> --until <condition> --points <pointer>
+```
+
+`--names` is the change numbers and seed ids it names, comma-separated; `--until` is
+`lands:<NNN>`, an open change whose landing ends it, or `said`, until the person says so;
+`--points` (repeatable, or left out) is the mechanism you recorded it by: `hold:<NNN>`,
+`depends_on:<NNN>`, `direction:<NNN>/R<n>` or `after:<seed id>`. It appends a line with the next
+`S<n>` and removes the words file. Say back the `id` and the `words` it reports, exactly. Never
+put the words on a command line, never write words they didn't give, and never edit the ledger.
+A refusal is reported, and nothing is written. When the person says a line is done:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --close <S<n>>
+```
+
+Read the open lines with:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --list
+```
+
+A `stale` line names a `lands:` change that was dropped: ask the person whether to close it.
 
 ## Step 4 — Report it ready to land
 

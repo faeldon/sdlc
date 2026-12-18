@@ -371,3 +371,15 @@ def test_tell_and_amend_are_on_both_maps() -> None:
     for term in ("tell", "amend"):
         assert term in entries, term
         assert term in calls, term
+
+
+def test_instruct_is_on_both_maps() -> None:
+    """434 R15: the person's write about the queue, `instruct`, has an entry in the feature map,
+    and a place on the process map among the calls of the build and land skills, which read it."""
+    entries = _entries()
+    assert "instruct" in entries
+    lines = _text(PROCESS).splitlines()
+    for skill in ('fbuild["/sdlc-factory:build', 'land["/sdlc-factory:land'):
+        [line] = [ln for ln in lines if skill in ln]
+        calls = line.split("calls: ", 1)[1].split("<br/>", 1)[0].split(", ")
+        assert "instruct" in calls, skill

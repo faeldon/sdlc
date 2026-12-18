@@ -1958,12 +1958,13 @@ def test_the_land_skill_passes_a_fixs_id_never_its_words() -> None:
 def test_land_runs_the_train_unattended() -> None:
     """147 R11, R12: after its question, the land skill runs each change's `accept` and `cases`
     behind the harness's prompt (named, never in a rule), begins the train, and starts
-    `train --run` in the background; its rules are cut to the four commands it runs itself, and it
-    no longer asks for a session of its own. The docs say how the loop works."""
+    `train --run` in the background; its rules are cut to the commands it runs itself (434: and
+    `instruct`, which only reads there), and it no longer asks for a session of its own. The
+    docs say how the loop works."""
     land = frontmatter.load(BY_ID["sdlc-factory:land"])
     prefix = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py '
     assert sorted(_bash_rules(BY_ID["sdlc-factory:land"])) == sorted(
-        f"{prefix}{cmd} *)" for cmd in ("config", "sdlc-path", "land-check", "train")
+        f"{prefix}{cmd} *)" for cmd in ("config", "sdlc-path", "land-check", "train", "instruct")
     )
     step3 = land.content.split("## Step 3")[1].split("## Step 4")[0]
     flat = " ".join(step3.split())

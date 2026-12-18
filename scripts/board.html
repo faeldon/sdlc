@@ -227,6 +227,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 </header>
 <div id="autopilot" class="autopilot-band" hidden></div>
 <div id="gate-queue" class="queue-strip" aria-label="Gate queue" hidden></div>
+<div id="instructions" class="queue-strip" aria-label="Your instructions" hidden></div>
 <main class="board" id="board"></main>
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden>
@@ -772,9 +773,19 @@ function gateQueue(q, m) {
       `${i + 1}. ${g.change} · ${g.kind} (${plural(g.weight, "slot")}) · ${g.level} · ${plural(g.dependents, "change")} waiting on it · waited ${dur(g.waited)} · ${CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown}`)));
 }
 
+// The person's open instructions about the queue (434 R9), from `st.instructions` alone: each
+// line's id, words, what it names, its condition and any pointer. Every node by h().
+function instructionsBand(lines) {
+  if (!lines || !lines.length) return null;
+  return h("div", { class: "queue-strip" }, h("strong", {}, `your instructions: ${lines.length}`),
+    ...lines.map((i) => h("span", {},
+      `${i.id} · ${i.words} · names ${i.names.join(", ")} · until ${i.until}${(i.points || []).map((p) => ` → ${p}`).join("")}${i.stale ? " · stale" : ""}`)));
+}
+
 let last = "";
 let lastBand = "";
 let lastQueue = "";
+let lastInstructions = "";
 let changes = [];
 let shown = null;
 function render(st) {
@@ -798,6 +809,13 @@ function render(st) {
     lastQueue = queued;
     $("gate-queue").replaceChildren(...(strip ? strip.childNodes : []));
     $("gate-queue").hidden = !strip;
+  }
+  const told = instructionsBand(st.instructions);
+  const toldSaid = told ? told.textContent : "";
+  if (toldSaid !== lastInstructions) {
+    lastInstructions = toldSaid;
+    $("instructions").replaceChildren(...(told ? told.childNodes : []));
+    $("instructions").hidden = !told;
   }
   // The register's count, and its view while it is open, follow every poll.
   const reg = st.register;

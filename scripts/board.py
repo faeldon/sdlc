@@ -39,7 +39,8 @@ the gates waiting for a slot, in the order a freed slot goes to them, as `status
 ranked again (`register()`), and `seed_drafts` each seed group `/sdlc-factory:build <register id>`
 is drafting before any change exists, read from its folder under `.sdlc/reports/seeds/` by
 `factory_records.seed_drafts()`: a card the page puts in Designing, never a change, and never a
-file `/file` serves.
+file `/file` serves. `instructions` is the person's open instructions about the queue, as `status`
+lists them (`sdlc.instructions()`, 434): the supervisor ledger read, never locked or written.
 `/state.json` names its repo by `repo_id`, a hash of the main checkout's path, never the path, so
 a second `board` on a taken port calls the board there its own only when the ids match; another
 repo's, or one too old to say, is a refusal.
@@ -167,7 +168,14 @@ def state(root: Path) -> dict:
         "register": register(root, home, cfg),
         "seed_drafts": sdlc.factory_records.seed_drafts(home, now),
         "gate_queue": queue, "machine": sdlc.machine_use(home, trunk),
+        # The person's open instructions about the queue (434 R9), as `status` reads them.
+        "instructions": sdlc.instructions(home, trunk, _open_names(changes))[0],
     }  # fmt: skip
+
+
+def _open_names(changes: list[dict]) -> list[str]:
+    """The cards' changes still open: every one but a dropped one."""
+    return [c["change"] for c in changes if c.get("stage") != "dropped"]
 
 
 def _mark_machine_waits(changes: list[dict], queue: list[dict]) -> None:

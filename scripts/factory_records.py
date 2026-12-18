@@ -374,6 +374,75 @@ def held_approves(folder: Path) -> str | None:
     return next((m.group(1) for m in map(APPROVES_RE.match, lines) if m), None)
 
 
+# ---------------------------------------------------------------- the supervisor ledger (434)
+#
+# The person's instructions about the factory's queue, append-only JSON lines in the git common
+# dir: `status` and the board read the open ones. Copies of `factory.py`'s, pinned.
+SUPERVISOR_LEDGER = "sdlc-factory-supervisor.jsonl"
+INSTRUCTION_UNTIL_RE = re.compile(r"^(?:lands:(\d+)|said)$")
+INSTRUCTION_LINE_KEYS = ("id", "at", "by", "words", "names", "until", "points")
+INSTRUCTION_ID_RE = re.compile(r"^S(\d+)$")
+
+
+def read_instructions(text: str) -> tuple[list[dict], list[str]]:
+    """The supervisor ledger's rows, in order, and a problem for each line that won't read: not
+    JSON, not an object, or a `line` or `close` row missing a field. A copy of `factory.py`'s,
+    pinned."""
+    rows, problems = [], []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            problems.append(f"line {n}: not JSON")
+            continue
+        kind = row.get("kind") if isinstance(row, dict) else None
+        need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why")}.get(kind)
+        if need is None or any(k not in row for k in need) or not (
+            isinstance(row["id"], str) and INSTRUCTION_ID_RE.match(row["id"])
+        ):  # fmt: skip
+            problems.append(f"line {n}: not a line or close row")
+            continue
+        rows.append(row)
+    return rows, problems
+
+
+def _names_closed(ident: str, names: list[str]) -> bool:
+    """Whether change number `ident` is one of `names`, change folders, by number."""
+    return any((m := re.match(r"^(\d+)-", n)) and int(m.group(1)) == int(ident) for n in names)
+
+
+def instruction_state(
+    rows: list[dict], closed_names: list[str], open_names: list[str] | None = None
+) -> list[dict]:
+    """Each `line` row in order, with its state: `open`, `why` (`said` for a `close` row, `landed`
+    once its `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an
+    open `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
+    given). A copy of `factory.py`'s, pinned: the caller reads the closed and open changes."""
+    closes = {}
+    for row in rows:
+        if row["kind"] == "close":
+            closes.setdefault(row["id"], row)
+    out = []
+    for row in rows:
+        if row["kind"] != "line":
+            continue
+        line = {k: row[k] for k in INSTRUCTION_LINE_KEYS}
+        m = INSTRUCTION_UNTIL_RE.match(str(row["until"]))
+        lands = m.group(1) if m else None
+        landed = lands is not None and _names_closed(lands, closed_names)
+        close = closes.get(row["id"])
+        why = "said" if close else ("landed" if landed else None)
+        stale = (
+            not why and lands is not None and open_names is not None
+            and not _names_closed(lands, open_names)
+        )  # fmt: skip
+        out.append({**line, "open": why is None, "why": why,
+                    "closed_at": close["at"] if close else None, "stale": bool(stale)})  # fmt: skip
+    return out
+
+
 def mending(folder: Path) -> dict | None:
     """The mend `factory.py agent --task mend` recorded in `runs/step.md` as it started (233):
     `role`, `round`, `since` and `deadline`, the agent's own timeout past `since`, as stamps. None

@@ -11,6 +11,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sdlc-path *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py land-check *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct *)'
 disable-model-invocation: true
 ---
 
@@ -48,8 +49,16 @@ included) until the harness says the loop has exited.
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py config && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sdlc-path && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train && \
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py land-check <NNN…>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py land-check <NNN…> && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --list
 ```
+
+`instruct --list` reads the person's open instructions about the queue (*land 430 alone first*),
+from the supervisor ledger in the git common dir: each line's `id`, `words`, the change numbers
+and seed ids it `names`, its `until` and its `points`. Run it again after a context summary, and
+before a step on a change or seed a line names, then act on what it shows: a line naming a change
+in the batch is shown with that change in Step 1, in the person's words. It records and never
+acts: a line that should stop a run does it through a hold, never through the ledger itself.
 
 `config` gives `land` as the base branch holds it: `auto`, whether a batch with no risk signal
 lands without asking, `batch`, the most changes one landing takes, and `land.moves`, the most times
@@ -408,7 +417,10 @@ Then each hold the landing released, from the loop's `released`, naming the chan
 change held on one that closed here, with nothing left to wait on. A plain hold (`approves`
 null): `/sdlc-factory:build NNN` asks. An approving hold whose `starts` is true: its run starts
 in the supervisor session waiting on it, or with `/sdlc-factory:build NNN` and no question. One
-whose `starts` is false: each of its `why`, and that `/sdlc-factory:build NNN` asks.
+whose `starts` is false: each of its `why`, and that `/sdlc-factory:build NNN` asks. When an
+item's `instructions` names a line, show its `id` and `words` with the released change before
+saying it may start: it is what the person said about that change. A `released_problem` is said
+as it is worded.
 
 ## Out of scope
 

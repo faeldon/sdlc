@@ -6002,14 +6002,16 @@ def test_a_close_reports_the_holds_it_released(tmp_path, capsys) -> None:
     assert (code, out["state"]) == (0, "committed"), out
     code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
     assert code == 0 and "merge" in out["done"], out
+    # 434 R11: each item names the person's open instructions about it, none here.
     assert out["released"] == [
-        {"change": "002-held", "approves": "build", "starts": True, "why": []},
-        {"change": "003-plain", "approves": None},
+        {"change": "002-held", "approves": "build", "starts": True, "why": [], "instructions": []},
+        {"change": "003-plain", "approves": None, "instructions": []},
         {
             "change": "006-dropwait",
             "approves": "build",
             "starts": False,
             "why": ["005 was dropped, not landed"],
+            "instructions": [],
         },
     ], out["released"]
 
@@ -7050,3 +7052,24 @@ def test_the_landing_shows_the_probe_and_its_clause() -> None:
         "main",
     )
     assert "cases approved as shown, its host probe's refusals approved as shown," in question
+
+
+@needs_uv
+@pytest.mark.parametrize("ledger", ["missing", "unreadable"])
+def test_land_close_reports_released_whatever_the_supervisor_ledger(
+    tmp_path, capsys, ledger
+) -> None:
+    """434 R11: `land --close` still reports `released` with no supervisor ledger, and with one it
+    can't read, then with a `released_problem` naming it: the change has landed."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "told", "told's one")
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    if ledger == "unreadable":
+        (common / factory.SUPERVISOR_LEDGER).mkdir()
+    _stack(root, tree, capsys, "person")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and out["released"] == [], out
+    if ledger == "missing":
+        assert "released_problem" not in out, out
+    else:
+        assert factory.SUPERVISOR_LEDGER in out["released_problem"], out

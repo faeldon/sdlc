@@ -1,0 +1,20 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Print *Your instructions* right after *Next up* (the register). Going ahead with that unless told otherwise. → settled by the approver: R8's order can't hold, because `status` prints the gate queue before Next up. The section goes after Next up, as the code does, and the code and test reviewers agreed.
+  - OPTION: after Next up — this is the register R8 names; the section lands after the gate queue, because status prints the gate queue before Next up
+  - OPTION: before the gate queue — keeps "before the gate queue", but puts it far from the register
+  - WHY: R8 asks for "after the register and before the gate queue", but status prints them in the other order, so both can't hold
+- [x] D2 (builder round 1, default): A missing ledger gives `instructions: []` and no `released_problem`; only an unreadable one adds the note. Going ahead with that unless told otherwise. → settled by the approver: R11 says "as an unreadable hold already gets", which points at the unreadable case. A missing ledger is the normal state, and `test_released_survives_a_missing_or_unreadable_ledger` covers it.
+  - OPTION: note only when unreadable — most repos have no ledger, so no noise on every landing
+  - OPTION: note when missing too — follows R11's wording literally; every landing in a repo that never used `instruct` would carry a note
+  - WHY: a missing ledger is the normal state; R11's "as an unreadable hold already gets" points at the unreadable case
+- [x] D3 (builder round 1, default): On the seed path, `start` matches lines naming the seed id it was given, not every id in the seed's group. Going ahead with that unless told otherwise. → settled by the approver: R10 says "the seed's id", and the seed-start test covers that form.
+  - OPTION: the given seed id only — what R10 says
+  - OPTION: every id in the group — would catch a line naming a later seed of the group
+  - WHY: R10 names "the seed's id"
+- [x] D4 (ux round 1, default): Show an unreadable instructions ledger on the board too? Assuming no for this change. → decided: the assumed default, confirmed
+  - OPTION: no — the board's strip stays simple, and `status` already prints the problem lines. The cost is that someone who only watches the board never learns their instructions can't be read.
+  - OPTION: yes — the board would show the same `instruction_problems` that `status` shows. The cost is more board code and one more state to test.
+  - WHY: R8 and R9 cover open lines, and the unreadable-ledger case is an edge. It is worth a follow-up, and it doesn't block this change.
+- [x] D5 (security round 1, finding): The change says "no agent session can write the ledger", but that only holds for the `instruct` command. Agent sessions run with `--permission-mode` from config, which can be `bypassPermissions`. In that mode a builder or resolver session can append a forged `{"kind":"line","by":"person",…}` row straight to `<git-common-dir>/sdlc-factory-supervisor.jsonl`. Nothing would detect it: `decisions.md` has `session_edits()` and `person_chain()` watching it, but this ledger has no equivalent. The build and land skills then tell the supervisor to "act on what they say", treating the line as the person's own words. So a builder that has been prompt-injected gets a channel into the supervisor session, presented as the person's authority. This is not High here, for three reasons: the ledger starts, holds and lands nothing; every write still goes through its WAIT; and a same-user process can already write the git common dir, which AGENTS.md already accepts for autopilot's marker. The person should still know that `by: person` is not something the script vouches for. → decided: seen
+- [x] D6 (approver round 1, look): `plugins/factory/scripts/factory.py: cmd_instruct()` and the ledger's `by: person` field — security's Medium finding. Nothing vouches for the field against a forged row from an agent session (D5). The change touches `landing.py`, a sensitive path, and closes issue 433. → decided: seen

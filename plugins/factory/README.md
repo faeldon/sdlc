@@ -742,6 +742,24 @@ direction the build followed, as your word and not a finding. A direction that c
 numbered requirement comes back to you as a blocking decision; nothing in the run edits the
 approved spec. Autopilot holds a change at `direct` for you.
 
+**Your instructions about the queue.** What you tell the supervisor about the queue rather than one
+running change (*hold 431 until we've read 430's design*, *land 430 alone first*, *seed X waits
+for Y*) is kept in the supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git common dir,
+beside the train's state, so it never rides a change's branch and outlives the session's context.
+The supervisor writes your words to `.sdlc/reports/instruction.md` in the main checkout, and
+`factory.py instruct --names <ids> --until <lands:NNN|said> [--points <pointer>]` appends a line
+`S<n>`: your words, the change numbers and seed ids it names, the condition that ends it and, where
+a mechanism carries its effect, a pointer at it (`hold:<NNN>`, `depends_on:<NNN>`,
+`direction:<NNN>/R<n>`, `after:<seed id>`), each checked before anything is written. `instruct
+--close S<n>` ends a line when you say so, and a `lands:<NNN>` line reads closed once that change's
+`Close` commit is on the base branch: read, never written, so the file only grows. `instruct
+--list` prints the open lines, writing nothing. `/sdlc:status` shows them under *Your
+instructions*, the board in a band of its own, `start` the lines naming its change or seed, and
+`land --close`'s `released` the lines naming each change it releases. The ledger records and
+reminds, and never acts: a line that should stop a run does it through `hold` or `depends_on:`.
+`instruct` refuses inside an agent's own session, as `tell` does, and never takes your words on
+its command line.
+
 **A direction that adds scope becomes a requirement.** At Tier 2, a direction that asks for what no
 numbered requirement covers is something the reviewers can't check. The builder raises it as a
 blocking decision whose first option is `add a requirement: <the requirement, worded to be
@@ -1283,6 +1301,9 @@ What a build waits on (`depends_on:` and the open changes that touch what it nam
 overlap's measure) and the hold (`runs/held.md`, `hold`, `hold --release` and `hold --wait`) live
 in `scripts/holding.py`, loaded and bound the same way. Its docstring is the hold's rules: change
 a rule there, not here.
+
+The person's writes mid-run, `tell` into a change's `decisions.md` and `instruct` into the
+supervisor ledger (`cmd_instruct()`), stay in `factory.py`, each refused in an agent's session.
 
 Every host command and agent session the factory starts (the check and the build, the worktree
 setup, the UI server, the screenshot command, the landing's probe, and `claude`) gets its environment from one helper,

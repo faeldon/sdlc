@@ -344,7 +344,9 @@ gate's own, and, at ship's yes alone, ticks a run's open
 defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
 the train's run lock, for the board and `status` (`train_run_held()`), the train log in the git
 common dir (`TRAIN_LOG`), for
-close's split of `ready_wait` by cause (`_ready_split()`, 308), autopilot's state and run lock in
+close's split of `ready_wait` by cause (`_ready_split()`, 308), the supervisor ledger in the git
+common dir (`SUPERVISOR_LEDGER`), for `status`'s and the board's *Your instructions*
+(`instructions()`, 434), autopilot's state and run lock in
 the git common dir (`AUTOPILOT_STATE`, `AUTOPILOT_RUN_LOCK`) and its run's report folder,
 `.sdlc/reports/autopilot/<id>/` (its costs,
 `escalations.md` and `summary.md`), for the board's band (`autopilot_band()`), a seed group's
@@ -393,7 +395,10 @@ requirement, only on the person's blocking answer starting `add a requirement:`,
 D<n>)` (`amend_spec()`), so no agent edits an approved spec; `tell` is the person's write of
 `decisions.md` mid-run (a direction, or a finding's answer), which records a person's-write row in
 the records ledger first, so `session_edits()` reads a change chaining through those rows as the
-person's, never the agent's, and refuses inside an agent's session (`AGENT_SESSION_ENV`); every
+person's, never the agent's, and refuses inside an agent's session (`AGENT_SESSION_ENV`);
+`instruct` is the person's write about the queue, their words from a file as a line of the
+supervisor ledger in the git common dir (`SUPERVISOR_LEDGER`, `cmd_instruct()`, 434), refused
+there too, a record that never acts and decides nothing, so no write before a WAIT; every
 heavy step (a gate, `check`, `precheck`, `accept`, or an agent's each Bash call, per command by
 default, through the `CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and
 `command-run`, a call's own timeout raised by its wait by a `PreToolUse` hook, `command-timeout`,

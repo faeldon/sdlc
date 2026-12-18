@@ -2561,11 +2561,14 @@ def _land_close_step(root: Path, ident: str) -> int:
                                  "moves": state["moves"]})  # fmt: skip
     if closed is not None and (not code or closed.get("done")):
         # Each hold this close released (303 R8): reported, never started, here.
+        problems: list[str] = []
         try:
-            closed["released"] = released_by(main, folder.name)
+            closed["released"] = released_by(main, folder.name, problems)
         except Exception as e:  # noqa: BLE001 - the change has landed: a report never fails it
             closed["released"] = []
-            closed["released_problem"] = f"couldn't read the holds it released: {e}"
+            problems.insert(0, f"couldn't read the holds it released: {e}")
+        if problems:
+            closed["released_problem"] = "; ".join(problems)
     if code and not (closed or {}).get("done") and folder.is_dir():
         plain = (closed or {}).get("refusals") or [
             f"sdlc.py close failed: run /sdlc:close {ident} by hand to see why"
@@ -2575,13 +2578,18 @@ def _land_close_step(root: Path, ident: str) -> int:
     return factory.emit(closed or {"refusals": [said.strip()[-500:]]}, code)
 
 
-def released_by(root: Path, closed: str) -> list[dict]:
+def released_by(root: Path, closed: str, problems: list[str] | None = None) -> list[dict]:
     """The holds closing change `closed` released (303 R8), for `land --close`: each open change,
     by name, whose `runs/held.md` names `closed` and has no id still waiting (`dep_states()`),
     as `change` and `approves` (None for a plain or spent hold), and, for an approving one,
-    `starts` and `why` from `release_state()` on `start`'s reading of it (`_start_out()`).
-    Reads only, and starts nothing: the supervisor waiting on the hold, or the person, starts it."""
+    `starts` and `why` from `release_state()` on `start`'s reading of it (`_start_out()`); and
+    `instructions`, the person's open lines in the supervisor ledger naming it (434 R11), each
+    problem reading that ledger added to `problems`. Reads only, and starts nothing: the
+    supervisor waiting on the hold, or the person, starts it."""
     base = factory._base(root)
+    lines, said = factory.open_instructions(root, base)
+    if problems is not None:
+        problems += said
     found = []
     for name, t in sorted(factory.holding._change_trees(root).items()):
         folder = t["tree"] / factory.work_rel(t["tree"]) / name
@@ -2594,7 +2602,8 @@ def released_by(root: Path, closed: str) -> list[dict]:
         if any(s == "waits" for _, s, _ in states):
             continue
         approves = factory.holding.held_approves(folder)
-        item: dict = {"change": name, "approves": approves}
+        item: dict = {"change": name, "approves": approves,
+                      "instructions": factory.instructions_naming(lines, name)}  # fmt: skip
         if approves:
             ident = factory.DIR_RE.match(name).group(1)
             start, _ = factory._start_out(t["tree"], ident, "build")
@@ -4087,7 +4096,7 @@ def _train_stop(main: Path, state: dict) -> int:
         # take the work off the branch, so only the base under it moved, and nothing is offered.
         moved = mine.get("moved") or {}
         undone = _back_to(mine) == moved.get("from")
-        committed = mine.get("pre") or _landing_commit(tree, name) is not None
+        committed = _landing_commit(tree, name) is not None
         if moved.get("undo") and moved.get("state") != "refused" and not undone and not committed:
             entry["moved_undo"] = moved["undo"]
         put_back.append(entry)
