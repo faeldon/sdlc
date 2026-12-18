@@ -43,3 +43,9 @@ Paths: plugins/factory/scripts/landing.py
 Cost: S
 Value: med
 Raised by: 452-train-questions-name-the-host-commands-a-batch-sets (contract)
+
+## [2026-12-19-2] [idea] Factory agents' effort by rule, and Fable only on the person's word
+
+Choose each factory agent's effort by rule, and put a change on Fable only when the person says so. Today every role's model is fixed ([models]) and factory.py never passes --effort, so every session runs at its model's default (medium on Opus 5.5 and Sonnet 5.5). Add an [effort] table on the base branch, by role and case: the spec-writer, the security reviewer, and the builder of a Tier 2 change touching [review] sensitive at high, the rest at the default, never max. A session's effort is set when it starts and kept for the run, since changing it on a resumed session clears its cache. Fable runs the spec-writer and builder only on the person's word: /sdlc-factory:build NNN --model fable, an instruction recorded by a person-only command, or yes, on Fable on a restart's question. The script recommends that answer when the approver wrote ## Reconsider the approach, the rounds ran out, the run stopped as stuck or untestable, or it is a second restart, and offers it without recommending it otherwise. Fable starts only with a new session. The run's question names each role's model and effort and that Fable draws on the plan's Fable share or usage credits, costs.jsonl records model and effort, and autopilot never picks Fable. Every factory session also gets CLAUDE_CODE_DISABLE_WORKFLOWS=1, so a person's ultracode setting can't fan out agents the factory doesn't see or count.
+Theme: factory
+Raised 2026-12-19.
