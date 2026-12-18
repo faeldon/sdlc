@@ -34,3 +34,11 @@ Paths: tests/test_prompt_paths.py
 Cost: S
 Value: low
 Raised by: 443-sweep-prompt-assertions-and-two-nits
+
+## [2026-12-18-14] [bug] Scratch-repo git calls in tests still fail intermittently with exit 128
+
+Scratch-repo git calls in tests still fail intermittently with exit 128 ("error: unable to create temporary file: No such file or directory", "failed to insert into database"), even after 420-scratch-repos-never-gc-and-git-failures-say-why. Round gates went red on it in 403, 414 (twice) and 421, the same test three times (tests/test_retro.py::test_the_architecture_block_stays_small_however_large_the_repo, which writes 200 files into a tmp_path repo) and once test_factory_seed.py::test_offered_nits_are_the_open_unclaimed_ones. Each red passed on its next attempt with no code change, and each costs a builder fix cycle and a full regate (~7½ min); at the landing gate the same flake bisects and can eject a change. It should never fail for a reason in the machine rather than the code. To see it: the FAIL attempts in those changes' build/round-*.gate.md in their commits.
+
+Severity: high
+Paths: tests/conftest.py, tests/test_git_harness.py, tests/test_retro.py
+Theme: tests
