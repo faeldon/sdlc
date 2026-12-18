@@ -66,18 +66,6 @@ set up by an early version.
 Theme: setup
 Priority: low
 
-## [2026-11-13-1] [idea] Approve-path cases for the skill evals
-
-053 landed the six stop-at-WAIT cases; the cases approved through a WAIT (its spec's R3, R5 and
-R6: intent and ship continuing a stop case's transcript with `yes`) are left. The native
-transcript is in a run kept with `run-cases --keep`, under its `config/projects/*/<session>.jsonl`,
-and ends at the WAIT as needed, but it carries the machine's absolute paths (the plugin root in
-every command), so it can't be committed or replayed elsewhere. The likely design: histories kept
-out of git, captured per machine before a run, and approve cases skipped while theirs is missing.
-See .sdlc/work/053-skill-evals/notes.md in 053's commit.
-Theme: tests
-Priority: low
-
 ## [2026-11-21-33] [idea] Autopilot levels 2–4: releases, retrospectives, direction
 
 Beyond building (level 1): level 2 plans and cuts releases and files new seeds from what the
