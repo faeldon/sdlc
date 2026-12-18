@@ -24,28 +24,18 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-18-24] [nit] the Copy assertion accepts either `Copied` or `Copy failed`, so it can't tell the failure branch from the success branch.
-
-Raised by the test review of 450-board-redesign, round 1: tests/test_board_browser.py:541: the Copy assertion accepts either `Copied` or `Copy failed`, so it can't tell the failure branch from the success branch. R10's "failed copy says so" has no test that forces a rejected `writeText`.
-
-Theme: tests
-Paths: tests/test_board_browser.py
-Cost: S
-Value: med
-Raised by: 450-board-redesign (correctness)
-
-## [2026-12-19-1] [nit] `_close_value()` lets Unicode format and separator characters through into the WAIT's text; escape categories Cf, Zl and Zp
-
-Raised by the security review of 452-train-questions-name-the-host-commands-a-batch-sets, round 1: plugins/factory/scripts/landing.py:956: `_close_value()` lets Unicode format and separator characters through into the WAIT's text; escape categories Cf, Zl and Zp
-
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 452-train-questions-name-the-host-commands-a-batch-sets (contract)
-
 ## [2026-12-19-2] [idea] Factory agents' effort by rule, and Fable only on the person's word
 
 Choose each factory agent's effort by rule, and put a change on Fable only when the person says so. Today every role's model is fixed ([models]) and factory.py never passes --effort, so every session runs at its model's default (medium on Opus 5.5 and Sonnet 5.5). Add an [effort] table on the base branch, by role and case: the spec-writer, the security reviewer, and the builder of a Tier 2 change touching [review] sensitive at high, the rest at the default, never max. A session's effort is set when it starts and kept for the run, since changing it on a resumed session clears its cache. Fable runs the spec-writer and builder only on the person's word: /sdlc-factory:build NNN --model fable, an instruction recorded by a person-only command, or yes, on Fable on a restart's question. The script recommends that answer when the approver wrote ## Reconsider the approach, the rounds ran out, the run stopped as stuck or untestable, or it is a second restart, and offers it without recommending it otherwise. Fable starts only with a new session. The run's question names each role's model and effort and that Fable draws on the plan's Fable share or usage credits, costs.jsonl records model and effort, and autopilot never picks Fable. Every factory session also gets CLAUDE_CODE_DISABLE_WORKFLOWS=1, so a person's ultracode setting can't fan out agents the factory doesn't see or count.
 Theme: factory
 Raised 2026-12-19.
+
+## [2026-12-19-3] [nit] `CLOSE_HIDDEN` leaves out category `Cc`.
+
+Raised by the security review of 453-close-values-escape-hidden-characters-and-the-copy-test-tells-failure, round 1: plugins/factory/scripts/landing.py:957: `CLOSE_HIDDEN` leaves out category `Cc`. `json.dumps(..., ensure_ascii=False)` escapes only characters below U+0020, so DEL (U+007F) and the C1 controls (U+0080–U+009F) still reach the question raw. U+0085 (NEL) is a line break to Python's `str.splitlines()` (`"a\x85b".splitlines() == ['a', 'b']`), the same break the change closes for Zl and Zp. U+009B is an 8-bit CSI to terminals that act on C1 controls. The fix is to add `"Cc"` to `CLOSE_HIDDEN` and a `\x85` case to `test_a_close_value_escapes_hidden_characters`. A plain value still renders byte for byte, because `json.dumps` has already escaped every Cc below U+0020
+
+Theme: robustness
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 453-close-values-escape-hidden-characters-and-the-copy-test-tells-failure (contract)
