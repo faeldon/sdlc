@@ -210,12 +210,24 @@ def prose_metrics(home: Path, cfg: dict) -> dict:
     }
 
 
-def _release_of(home: Path, cfg: dict, sha: str) -> str | None:
+def _release_of(home: Path, cfg: dict, sha: str, rec: dict | None = None) -> str | None:
     """The first release tag that holds a change's commit: when its users could have had it. None
-    while no release does."""
-    pattern = cfg["release"]["tag"].replace("{version}", "*")
-    tags = sdlc._git(home, "tag", "--contains", sha, "--list", pattern, "--sort=creatordate")
-    return (tags or "").splitlines()[0] if tags else None
+    while no release does. In a repo with release units, the first tag of a unit the change
+    belongs to, read from its diff when `rec` is given (`sdlc.change_paths()`), else any unit's;
+    a repo without units reads no diff."""
+    patterns = sdlc.release_tag_patterns(cfg)
+    globs = list(dict.fromkeys(p["glob"] for p in patterns))
+    tags = sdlc._git(home, "tag", "--contains", sha, "--list", *globs, "--sort=creatordate")
+    mine = None
+    units = sdlc.named_units(cfg)
+    if units and rec is not None:
+        paths = sdlc.change_paths(home, rec)
+        mine = {u["name"] for u in units if sdlc.risk_paths(paths, u["paths"])}
+    for tag in (tags or "").splitlines():
+        unit = sdlc._tag_unit(patterns, tag)
+        if unit is not False and (mine is None or unit in mine):
+            return tag
+    return None
 
 
 def _evidence(
@@ -537,9 +549,9 @@ def _work_mix(
 
 def _tag_times(home: Path, cfg: dict) -> dict[str, str]:
     """Each release tag's creation time, ISO 8601, from one `for-each-ref`."""
-    pattern = cfg["release"]["tag"].replace("{version}", "*")
+    globs = dict.fromkeys(p["glob"] for p in sdlc.release_tag_patterns(cfg))
     fmt = "--format=%(refname:short)%00%(creatordate:iso-strict)"
-    listed = sdlc._git(home, "for-each-ref", f"refs/tags/{pattern}", fmt) or ""
+    listed = sdlc._git(home, "for-each-ref", *(f"refs/tags/{g}" for g in globs), fmt) or ""
     return dict(line.split("\x00", 1) for line in listed.splitlines() if "\x00" in line)
 
 
@@ -552,7 +564,7 @@ def _time_to_users(home: Path, cfg: dict, since: dict | None, changes: list[dict
     gaps: list[float] = []
     why: Counter = Counter()
     for rec in changes:
-        tag = rec["release"] if "release" in rec else _release_of(home, cfg, rec["sha"])
+        tag = rec["release"] if "release" in rec else _release_of(home, cfg, rec["sha"], rec)
         if not tag:
             why["unreleased"] += 1
             continue
@@ -3669,7 +3681,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     # follows reads tags, kept since 438, and the working tree, which `sdlc._git()` never keeps,
     # a change's `release` first.
     for rec in changes:
-        rec["release"] = _release_of(home, cfg, rec["sha"])
+        rec["release"] = _release_of(home, cfg, rec["sha"], rec)
     value = value_band(home, cfg, since, changes, bases, paths)
     workarounds, unknown = _workarounds(home, cfg, since, changes, dropped, bases)
     subtraction = _subtraction(home, cfg, since, changes, rows, rework)
@@ -4512,7 +4524,10 @@ def _rework(
 # worded as a command's is counted as the command's.
 
 # A release's commit, as `cmd_release` words it.
-RELEASE_SUBJECT_RE = re.compile(r"^Release \d+\.\d+\.\d+$")
+# With release units, `Release <name> <v>, <name> <v>`.
+RELEASE_SUBJECT_RE = re.compile(
+    r"^Release (?:\d+\.\d+\.\d+|[A-Za-z0-9._-]+ \d+\.\d+\.\d+(?:, [A-Za-z0-9._-]+ \d+\.\d+\.\d+)*)$"
+)
 
 
 def _commands_commit(subject: str) -> bool:

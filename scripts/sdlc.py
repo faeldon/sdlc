@@ -325,6 +325,11 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # old. A major change is always due. 0 turns that rule off.
         "due_after_changes": 5,
         "due_after_days": 14,
+        # Release units, `[[release.unit]]`: each releases on its own version from the landed
+        # changes whose diff touches its `paths`, with its own tag and changelog section. A unit
+        # left without `tag`, `changelog`, `after_bump`, `prepare` or `publish` takes this
+        # section's. None: the repo is one unit, read from the keys above (`_resolve_units`).
+        "unit": [],
     },
     # When `status` says a retrospective is due. A major release always makes one due.
     "retro": {
@@ -438,6 +443,156 @@ BOOL_KEYS = ("transcripts", "attribution", "close_cleanup_runs")
 PUSH_POINTS = ("close", "release")
 # A `[cases]` table naming one command of its two, which reads as none (313 R2).
 CASES_HALF = "cases.scope and cases.run go together: neither is read"
+# What one `[[release.unit]]` may hold, each key's kind: a list of paths, or a string. The strings
+# but `name` are the ones it takes from `[release]` when it leaves them out (`UNIT_INHERITS`).
+UNIT_KEYS = {
+    "name": str, "paths": list, "version_files": list, "tag": str, "changelog": str,
+    "after_bump": str, "prepare": str, "publish": str,
+}  # fmt: skip
+UNIT_INHERITS = ("tag", "changelog", "after_bump", "prepare", "publish")
+UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+# The placeholders a unit's tag may hold, and the versions R3's overlap check renders each at.
+TAG_FIELDS = ("version", "name")
+TAG_SAMPLES = ("0.0.0", "10.20.30")
+
+
+def _unit_config(value: object) -> tuple[list[dict], list[str]]:
+    """`[[release.unit]]` as `_apply_config()` keeps it: each table's keys of the right kind, and a
+    warning naming the unit and the key for each other one."""
+    if not isinstance(value, list) or not all(isinstance(t, dict) for t in value):
+        return [], ["release.unit must be [[release.unit]] tables"]
+    kept, warnings = [], []
+    for n, table in enumerate(value, 1):
+        label = table["name"] if isinstance(table.get("name"), str) else f"unit {n}"
+        unit: dict = {}
+        for key, val in table.items():
+            kind = UNIT_KEYS.get(key)
+            if kind is None:
+                warnings.append(f"release.unit {label}: unknown key {key}")
+            elif kind is list and not (
+                isinstance(val, list) and all(isinstance(v, str) for v in val)
+            ):
+                warnings.append(f"release.unit {label}: {key} must be a list of paths")
+            elif kind is str and not isinstance(val, str):
+                warnings.append(f"release.unit {label}: {key} must be a string")
+            else:
+                unit[key] = val
+        kept.append(unit)
+    return kept, warnings
+
+
+def _resolve_units(cfg: dict) -> list[dict]:
+    """Each release unit with every key filled: a named unit's left-out `tag`, `changelog`,
+    `after_bump`, `prepare` and `publish` from `[release]`; with no `[[release.unit]]`, the one
+    implicit unit, `name` and `paths` None, read from today's keys, which takes every landed change
+    without reading a diff."""
+    rel = cfg["release"]
+    if not rel["unit"]:
+        return [
+            {"name": None, "paths": None, "version_files": rel["version_files"],
+             **{k: rel[k] for k in UNIT_INHERITS}}
+        ]  # fmt: skip
+    return [
+        {"name": u.get("name") or "", "paths": u.get("paths") or [],
+         "version_files": u.get("version_files") or [],
+         **{k: u[k] if k in u else rel[k] for k in UNIT_INHERITS}}
+        for u in rel["unit"]
+    ]  # fmt: skip
+
+
+def release_units(cfg: dict) -> list[dict]:
+    """The repo's release units as `load_config()` resolved them, or resolved now for a config
+    read without it (`_config_at()`)."""
+    return cfg["release"].get("units") or _resolve_units(cfg)
+
+
+def named_units(cfg: dict) -> list[dict]:
+    """The repo's named release units, none when it is one implicit unit."""
+    return [u for u in release_units(cfg) if u["name"] is not None]
+
+
+def _tag_regex(template: str, name: str | None) -> re.Pattern | None:
+    """A unit's tag template as an anchored pattern, `{name}` filled and `{version}` as X.Y.Z; None
+    when the template holds no `{version}` or a placeholder of its own."""
+    parts = re.split(r"(\{[^{}]*\})", template)
+    out = []
+    for part in parts:
+        if part == "{version}":
+            out.append(r"(\d+\.\d+\.\d+)")
+        elif part == "{name}" and name is not None:
+            out.append(re.escape(name))
+        elif part.startswith("{") and part.endswith("}"):
+            return None
+        else:
+            out.append(re.escape(part))
+    return re.compile("^" + "".join(out) + "$") if "{version}" in parts else None
+
+
+def release_tag_patterns(cfg: dict) -> list[dict]:
+    """Each release unit's tags: its `name`, its `glob` for `git tag --list` and its anchored
+    `regex`, `{version}` read as X.Y.Z. The one source every reader of release tags lists with,
+    so `v*` never takes another unit's `v-reader-…`. A template that names no version has a glob
+    and no regex: the glob alone, as before units."""
+    found = []
+    for u in release_units(cfg):
+        glob = u["tag"].replace("{version}", "*")
+        if u["name"] is not None:
+            glob = glob.replace("{name}", u["name"])
+        found.append({"name": u["name"], "glob": glob, "regex": _tag_regex(u["tag"], u["name"])})
+    return found
+
+
+def unit_problems(cfg: dict) -> list[str]:
+    """What's wrong with the repo's release units (R3), each naming the unit or units: none in a
+    repo without `[[release.unit]]`. A warning in `config`, and a refusal of `release` and
+    `publish`."""
+    units = named_units(cfg)
+    if not units:
+        return []
+    problems = []
+    if cfg["release"]["version_files"]:
+        problems.append("release.version_files is set beside [[release.unit]]: move it to a unit")
+    seen: set[str] = set()
+    owner: dict[str, str] = {}
+    for n, u in enumerate(units, 1):
+        name = u["name"]
+        if not name or not UNIT_NAME_RE.match(name):
+            problems.append(f"release.unit {name or n}: name must match [A-Za-z0-9._-]+")
+            continue
+        if name in seen:
+            problems.append(f"release.unit {name}: the name is used twice")
+        seen.add(name)
+        if not u["paths"]:
+            problems.append(f"release.unit {name}: no paths")
+        if not u["version_files"]:
+            problems.append(f"release.unit {name}: no version_files")
+        for f in u["version_files"]:
+            if f in owner and owner[f] != name:
+                problems.append(
+                    f"release.unit {owner[f]} and {name} both name the version file {f}"
+                )
+            owner.setdefault(f, name)
+        fields = re.findall(r"\{([^{}]*)\}", u["tag"])
+        if "version" not in fields or any(f not in TAG_FIELDS for f in fields):
+            problems.append(f"release.unit {name}: tag {u['tag']!r} must hold {{version}}, and "
+                            "no placeholder but {version} and {name}")  # fmt: skip
+    named = [u for u in units if u["name"] and UNIT_NAME_RE.match(u["name"])]
+
+    def claims(a: dict, b: dict) -> bool:
+        # Whether `a`'s anchored pattern matches a tag `b` renders.
+        ra = _tag_regex(a["tag"], a["name"])
+        return ra is not None and any(
+            (t := _release_tag(b, v)[0]) and ra.match(t) for v in TAG_SAMPLES
+        )
+
+    for i, a in enumerate(named):
+        for b in named[i + 1 :]:
+            if a["name"] != b["name"] and (claims(a, b) or claims(b, a)):
+                problems.append(
+                    f"release.unit {a['name']} and {b['name']}: their tag patterns match one "
+                    "another's tags"
+                )
+    return list(dict.fromkeys(problems))
 
 
 def load_config(root: Path) -> tuple[dict, list[str], bool]:
@@ -459,7 +614,8 @@ def load_config(root: Path) -> tuple[dict, list[str], bool]:
     if bool(cfg["cases"]["scope"]) != bool(cfg["cases"]["run"]):
         warnings.append(CASES_HALF)
     docs = data.get("docs")
-    return _resolve_docs(root, cfg, set(docs) if isinstance(docs, dict) else set()), warnings, True
+    cfg = _resolve_docs(root, cfg, set(docs) if isinstance(docs, dict) else set())
+    return cfg, warnings + unit_problems(cfg), True
 
 
 def _config_data(root: Path) -> tuple[dict | None, str | None]:
@@ -485,6 +641,9 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
         for key, value in values.items():
             if key not in CONFIG_KEYS[section]:
                 warnings.append(f"unknown key {section}.{key}")
+            elif (section, key) == ("release", "unit"):
+                cfg[section][key], said = _unit_config(value)
+                warnings += said
             elif key in LIST_KEYS:
                 if isinstance(value, list) and all(isinstance(v, str) for v in value):
                     cfg[section][key] = value
@@ -542,6 +701,7 @@ def _resolve_docs(root: Path, cfg: dict, chosen: set[str]) -> dict:
     cfg["git"]["base"], cfg["git"]["base_source"] = _resolve_trunk(root, cfg["git"]["base"])
     if cfg["git"]["push"] is None:
         cfg["git"]["push"] = list(PUSH_POINTS) if cfg["archive"]["target"] == "github" else []
+    cfg["release"]["units"] = _resolve_units(cfg)
     return cfg
 
 
@@ -7988,13 +8148,23 @@ PREPARED_LINES = 40
 PREPARED_CHARS = 4000
 
 
-def _host_command(rel: dict, key: str, version: str, tag: str) -> tuple[str | None, str | None]:
-    """`release.<key>` with `{version}` and `{tag}` filled in, shell-quoted, and None; or None and
-    why, when the text holds a brace that isn't one of them (`${VAR}`, `{ …; }`), which
-    `format()` would raise on."""
+def _host_command(
+    rel: dict, key: str, version: str, tag: str, name: str | None = None
+) -> tuple[str | None, str | None]:
+    """`release.<key>` (or a unit's) with `{version}` and `{tag}` filled in, and `{name}` for a
+    named unit, shell-quoted, and None; or None and why, when the text holds a brace that isn't
+    one of them (`${VAR}`, `{ …; }`), which `format()` would raise on."""
+    fields = {"version": shlex.quote(version), "tag": shlex.quote(tag)}
+    if name:
+        fields["name"] = shlex.quote(name)
     try:
-        return rel[key].format(version=shlex.quote(version), tag=shlex.quote(tag)), None
+        return rel[key].format(**fields), None
     except (KeyError, IndexError, ValueError):
+        if name:
+            return None, (
+                f"release.unit {name}: {key} may hold only {{version}}, {{tag}} and {{name}}: "
+                "write a brace the shell needs as {{ or }}"
+            )
         return None, (
             f"release.{key} may hold only {{version}} and {{tag}}: write a brace the shell needs "
             "as {{ or }}"
@@ -8045,15 +8215,18 @@ def _semver(version: str) -> tuple[int, int, int]:
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
 
 
-def read_versions(home: Path, cfg: dict) -> tuple[str | None, list[str]]:
-    """The version the configured files agree on, or None and why not. Read as bytes, so a
-    file's line endings are what `write_version` writes back."""
+def read_versions(
+    home: Path, cfg: dict, files: list[str] | None = None, label: str = "release.version_files"
+) -> tuple[str | None, list[str]]:
+    """The version the configured files agree on, or None and why not: `release.version_files`,
+    or a unit's `files`, named as `label`. Read as bytes, so a file's line endings are what
+    `write_version` writes back."""
     found: dict[str, str] = {}
     problems: list[str] = []
-    for rel in cfg["release"]["version_files"]:
+    for rel in cfg["release"]["version_files"] if files is None else files:
         path = home / rel
         if not path.is_file():
-            problems.append(f"release.version_files: {rel} doesn't exist")
+            problems.append(f"{label}: {rel} doesn't exist")
             continue
         hits = VERSION_RE.findall(path.read_bytes().decode("utf-8"))
         if len(hits) != 1:
@@ -8080,7 +8253,7 @@ def write_version(text: str, version: str) -> str:
 
 # What one `[[shim]]` in `release.deprecations` holds: the first three always, `test` when a
 # compatibility test covers it, so the test goes with the shim.
-SHIM_KEYS = ("name", "remove_in", "where", "test")
+SHIM_KEYS = ("name", "remove_in", "where", "test", "unit")
 SHIM_REQUIRED = SHIM_KEYS[:3]
 # How `status` names each kind of shim `unreleased()` lists, in the order it prints them.
 SHIM_STATES = {"overdue": " is overdue", "due": "", "unversioned": " (no version to compare)"}
@@ -8102,6 +8275,7 @@ def deprecations(home: Path, cfg: dict) -> dict:
         out["problems"].append(f"{rel} won't parse: {e}")
         return out
     entries = data.get("shim", [])
+    units = [u["name"] for u in named_units(cfg)]
     if set(data) - {"shim"} or not isinstance(entries, list):
         out["problems"].append(f"{rel} may hold only [[shim]] tables")
         return out
@@ -8120,6 +8294,13 @@ def deprecations(home: Path, cfg: dict) -> dict:
             wrong.append(f"remove_in {entry['remove_in']!r} isn't X.Y.Z")
         if isinstance(entry.get("name"), str) and entry["name"] in seen:
             wrong.append("its name is used twice")
+        # In a repo with units, each shim names the unit whose version removes it (R12).
+        if units and "unit" not in entry:
+            wrong.append(f"unit is missing: name one of {', '.join(units)}")
+        elif units and isinstance(entry["unit"], str) and entry["unit"] not in units:
+            wrong.append(f"unit {entry['unit']!r} isn't a release unit")
+        elif not units and "unit" in entry:
+            wrong.append("unit is set, but the repo has no [[release.unit]]")
         if wrong:
             out["problems"] += [f"{rel}: {label}: {w}" for w in dict.fromkeys(wrong)]
             continue
@@ -8273,11 +8454,18 @@ def dropped_changes(home: Path, since: str | None, trunk: str | None) -> list[di
 
 
 def _release_tag(rel: dict, version: str) -> tuple[str | None, str | None]:
-    """The tag `release.tag` names for `version`, or why it can't: a host's template is input,
-    and bad input is reported rather than raised."""
+    """The tag `release.tag` (or a unit's `tag`) names for `version`, or why it can't: a host's
+    template is input, and bad input is reported rather than raised. `{name}` is filled for a
+    named unit alone: the implicit one, and `[release]` itself, hold only `{version}`."""
+    name = rel.get("name")
     try:
+        if name:
+            return rel["tag"].format(version=version, name=name), None
         return rel["tag"].format(version=version), None
     except (KeyError, IndexError, ValueError):
+        if name:
+            why = f"release.unit {name}: tag {rel['tag']!r} may hold only {{version}} and {{name}}"
+            return None, why
         return None, f"release.tag {rel['tag']!r} may hold only {{version}}"
 
 
@@ -8288,11 +8476,94 @@ def _adoption_commit(home: Path) -> str | None:
     return out.splitlines()[-1] if out else None
 
 
+def change_paths(home: Path, rec: dict) -> list[str]:
+    """The paths a landed change's diff touches, which say the release units it belongs to (R4):
+    from where it started (`_change_base()`) to its own commit, or, with no start, its own commit
+    alone, as retro reads its rows. From git alone, never its frontmatter."""
+    base = _change_base(home, rec["name"], rec["sha"], rec.get("close_sha"))
+    if base:
+        out = _git(home, "diff", "--name-only", "--no-renames", "-z", base, rec["sha"])
+    else:
+        out = _git(
+            home, "diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r",
+            "-z", rec["sha"],
+        )  # fmt: skip
+    return [p for p in (out or "").split("\0") if p]
+
+
+def _landed(home: Path, since: str | None, trunk: str | None, read: bool) -> list[dict]:
+    """Every change closed on the base branch after `since`, then every change landed on it but
+    not closed: a close that stopped after its merge leaves the change's folder on main, shipped,
+    so it is in this release, though not yet closed. Its sha is the commit that shipped it."""
+    changes = closed_changes(home, since, trunk, read)
+    base = work_dir(home)
+    landed = sorted(base.iterdir(), key=lambda p: _number(p.name)) if base.is_dir() else []
+    for folder in landed:
+        intent = f"{work_rel(home)}/{folder.name}/intent.md"
+        if DIR_RE.match(folder.name) and _shipped(folder) and _git(home, "ls-files", intent):
+            sha = _git(home, "log", "-1", "--format=%h", "--", intent) or "?"
+            text = (folder / "intent.md").read_text(encoding="utf-8")
+            changes.append(_change_record(folder.name, text, sha, False, read))
+    return changes
+
+
+def _unit_head(home: Path, cfg: dict, unit: dict) -> dict:
+    """One release unit's version, its tag, its boundary (`since`) when the tag exists, else the
+    `missing` tag and the command that would make it, and what's wrong reading them."""
+    out: dict = {"version": None, "tag": None, "since": None, "missing": None, "configure": None}
+    out["problems"] = []
+    files = unit["version_files"]
+    if not files:
+        # A named unit with no version files is one of `unit_problems()` already.
+        out["configure"] = "release.version_files" if unit["name"] is None else None
+        return out
+    label = f"release.unit {unit['name']}: version_files" if unit["name"] else None
+    version, problems = read_versions(home, cfg, files, label or "release.version_files")
+    out["problems"] += problems
+    if not version:
+        return out
+    out["version"] = version
+    tag, problem = _release_tag(unit, version)
+    out["tag"] = tag
+    if problem:
+        out["problems"].append(problem)
+    elif _git(home, "rev-parse", "-q", "--verify", f"refs/tags/{tag}") is not None:
+        out["since"] = tag
+    else:
+        last = _git(home, "log", "-1", "--format=%h", "--", *files)
+        adopt = _adoption_commit(home)
+        at = last or adopt or "<the commit that released it>"
+        # A version older than the plugin's adoption would take every change closed since into
+        # the first release: tag where the repo took the plugin up instead.
+        later = last and adopt and last != adopt
+        if later and _git_err(home, "merge-base", "--is-ancestor", last, adopt) is None:
+            at = adopt
+        out["missing"] = {"tag": tag, "hint": f'git tag -a {tag} -m "{tag}" {at}'}
+    return out
+
+
+def _unit_plan(out: dict, changes: list[dict], rel: dict, shims: list[dict]) -> None:
+    """Fill a unit's `bump`, `next`, `nothing`, `due` and `deprecations` from its changes and its
+    shims: `next` only when nothing stands in the way of a release."""
+    if out["version"] and not out["missing"] and not out["problems"]:
+        out["bump"], out["next"] = next_version(out["version"], [c["impact"] for c in changes])
+        out["nothing"] = out["next"] is None
+        if out["next"]:
+            out["due"] = release_due(changes, rel, date.today())
+    overdue, due = shims_due(shims, out["version"], out["next"])
+    unversioned = [] if out["version"] else shims
+    out["deprecations"] = {"overdue": overdue, "due": due, "unversioned": unversioned}
+
+
 def unreleased(home: Path, cfg: dict, open_ids: list[str] | None = None, read: bool = True) -> dict:
     """Every change landed on main since the current version's tag, from history, with the bump
     they add up to. Read-only. `next` is set only when nothing stands in the way of a release.
     `open_ids`, when the caller has them, saves analyzing the changes twice; `read=False` lists
-    without reading intents, which is all `status` needs while nothing is configured."""
+    without reading intents, which is all `status` needs while nothing is configured.
+
+    In a repo with `[[release.unit]]`, the same for each unit under `units`, from the changes
+    whose diff touches its paths since its own tag, and the changes that touch none under
+    `untouched`; the top level keeps `changes`, `open` and the problems every unit shares."""
     rel = cfg["release"]
     out: dict = {
         "version": None,
@@ -8308,63 +8579,72 @@ def unreleased(home: Path, cfg: dict, open_ids: list[str] | None = None, read: b
         "nothing": False,
         "due": None,
     }
-    if not rel["version_files"]:
-        out["configure"] = "release.version_files"
-    else:
-        version, problems = read_versions(home, cfg)
-        out["problems"] += problems
-        if version:
-            out["version"] = version
-            tag, problem = _release_tag(rel, version)
-            out["tag"] = tag
-            if problem:
-                out["problems"].append(problem)
-            elif _git(home, "rev-parse", "-q", "--verify", f"refs/tags/{tag}") is not None:
-                out["since"] = tag
-            else:
-                last = _git(home, "log", "-1", "--format=%h", "--", *rel["version_files"])
-                adopt = _adoption_commit(home)
-                at = last or adopt or "<the commit that released it>"
-                # A version older than the plugin's adoption would take every change closed
-                # since into the first release: tag where the repo took the plugin up instead.
-                later = last and adopt and last != adopt
-                if later and _git_err(home, "merge-base", "--is-ancestor", last, adopt) is None:
-                    at = adopt
-                out["missing"] = {"tag": tag, "hint": f'git tag -a {tag} -m "{tag}" {at}'}
-
     trunk = cfg["git"]["base"]
-    if not trunk:
-        out["problems"].append(trunk_refusal(home, trunk))
-    out["changes"] = closed_changes(home, out["since"], trunk, read)
-    # A close that stopped after its merge leaves the change's folder on main, shipped: landed,
-    # so it is in this release, though not yet closed. Its sha is the commit that shipped it.
-    base = work_dir(home)
-    landed = sorted(base.iterdir(), key=lambda p: _number(p.name)) if base.is_dir() else []
-    for folder in landed:
-        intent = f"{work_rel(home)}/{folder.name}/intent.md"
-        if DIR_RE.match(folder.name) and _shipped(folder) and _git(home, "ls-files", intent):
-            sha = _git(home, "log", "-1", "--format=%h", "--", intent) or "?"
-            text = (folder / "intent.md").read_text(encoding="utf-8")
-            out["changes"].append(_change_record(folder.name, text, sha, False, read))
-    for rec in out["changes"]:
-        out["problems"] += rec.pop("problems")
     if open_ids is None:
         open_ids = [f"{r['id']}-{r['slug']}" for r in analyze(home)["open"]]
-    out["open"] = open_ids
     # A bad registry blocks the bump the way a bad intent does: release can't tell what is due.
     reg = deprecations(home, cfg)
-    out["problems"] += reg["problems"]
+    units = named_units(cfg)
+    if not units:
+        head = _unit_head(home, cfg, release_units(cfg)[0])
+        out.update(head)
+        if not trunk:
+            out["problems"].append(trunk_refusal(home, trunk))
+        out["changes"] = _landed(home, out["since"], trunk, read)
+        for rec in out["changes"]:
+            out["problems"] += rec.pop("problems")
+        out["open"] = open_ids
+        out["problems"] += reg["problems"]
+        _unit_plan(out, out["changes"], rel, reg["shims"])
+        return out
 
-    if out["version"] and not out["missing"] and not out["problems"]:
-        out["bump"], out["next"] = next_version(
-            out["version"], [c["impact"] for c in out["changes"]]
-        )
-        out["nothing"] = out["next"] is None
-        if out["next"]:
-            out["due"] = release_due(out["changes"], rel, date.today())
-    overdue, due = shims_due(reg["shims"], out["version"], out["next"])
-    unversioned = [] if out["version"] else reg["shims"]
-    out["deprecations"] = {"overdue": overdue, "due": due, "unversioned": unversioned}
+    shared = ([trunk_refusal(home, trunk)] if not trunk else []) + unit_problems(cfg)
+    shared += reg["problems"]
+    heads = [_unit_head(home, cfg, u) | {"name": u["name"], "paths": u["paths"]} for u in units]
+    sinces = [h["since"] for h in heads]
+    # One walk, from the oldest boundary: the tag every other unit's tag follows. A unit with no
+    # tag has no boundary, so the walk takes the whole history, and `missing` refuses that unit.
+    oldest = _git(home, "merge-base", "--octopus", *sinces) if all(sinces) else None
+    walk = _landed(home, oldest, trunk, read)
+    entries = []
+    for head, unit in zip(heads, units, strict=True):
+        entry = {"name": unit["name"], **{k: v for k, v in head.items() if k != "name"}}
+        entry.update(changes=[], bump=None, next=None, nothing=False, due=None)
+        entry["problems"] = head["problems"] + shared
+        entries.append(entry)
+    listed, untouched = [], []
+    for rec in walk:
+        problems = rec.pop("problems")
+        paths = change_paths(home, rec)
+        rec["units"] = []
+        touched = False
+        for entry in entries:
+            if not risk_paths(paths, entry["paths"]):
+                continue
+            touched = True
+            # Its tag already holds the change: released, on this unit's line.
+            at = rec.get("close_sha") or rec["sha"]
+            held = (
+                entry["since"]
+                and _git_err(home, "merge-base", "--is-ancestor", at, entry["since"]) is None
+            )
+            if not held:
+                rec["units"].append(entry["name"])
+                entry["changes"].append(rec)
+                entry["problems"] += problems
+        if not touched:
+            untouched.append(rec)
+        elif rec["units"]:
+            listed.append(rec)
+    for entry in entries:
+        entry["problems"] = list(dict.fromkeys(entry["problems"]))
+        shims = [s for s in reg["shims"] if s.get("unit") == entry["name"]]
+        _unit_plan(entry, entry["changes"], rel, shims)
+    out.update(changes=listed + untouched, open=open_ids, problems=shared)
+    out["deprecations"] = {
+        kind: [s for e in entries for s in e["deprecations"][kind]] for kind in SHIM_STATES
+    }
+    out["units"], out["untouched"] = entries, untouched
     return out
 
 
@@ -8516,24 +8796,150 @@ def _release_cases(home: Path) -> dict | None:
             "full_history": cases["full_history"]}  # fmt: skip
 
 
+def _plan_unit(
+    home: Path, unit: dict, entry: dict, version: str | None, shims: list[dict], github: bool
+) -> tuple[dict | None, list[str]]:
+    """One unit's part of a release: its pick (version, next, tag, notes and its commands as they
+    will run) and what refuses it. `entry` is its part of `unreleased()`: the whole of it for the
+    implicit unit."""
+    refusals: list[str] = []
+    if entry["configure"]:
+        refusals.append(
+            "set release.version_files in .sdlc/config.toml: the files that hold the version"
+        )
+    if entry["missing"]:
+        refusals.append(
+            f"no tag {entry['missing']['tag']} for the current version, so the release has no "
+            f"boundary. Tag the commit that released it: {entry['missing']['hint']}"
+        )
+    refusals += entry["problems"]
+    new = entry["next"]
+    if version is not None:
+        if not SEMVER_RE.match(version):
+            refusals.append(f"--version {version!r} isn't X.Y.Z")
+        elif entry["version"] and _semver(version) <= _semver(entry["version"]):
+            refusals.append(f"--version {version} isn't greater than {entry['version']}")
+        elif not entry["changes"]:
+            refusals.append(
+                f"nothing has landed since {entry['since']}: there is nothing to release"
+            )
+        else:
+            new = version
+    elif entry["nothing"]:
+        refusals.append(
+            f"nothing to release: no change since {entry['since']} has an impact other than none"
+        )
+    # Against the version this release cuts, so a --version past a shim's remove_in is caught too.
+    if new:
+        overdue, due = shims_due(shims, entry["version"], new)
+        for s in overdue + due:
+            test = f"; its test: {s['test']}" if s["test"] else ""
+            refusals.append(
+                f"shim {s['name']} is due by {new}: remove it first ({s['where']}{test})"
+            )
+    if not new or refusals:
+        return None, refusals
+    tag, _ = _release_tag(unit, new)  # a bad template is already one of `problems`
+    if tag and _git(home, "rev-parse", "-q", "--verify", f"refs/tags/{tag}") is not None:
+        refusals.append(f"tag {tag} already exists")
+    pick: dict = {"unit": unit, "name": unit["name"], "version": entry["version"], "next": new}
+    pick.update(bump=entry["bump"] if version is None else None, tag=tag)
+    pick.update(changes=entry["changes"], notes=release_notes(entry["changes"], github))
+    for key in ("after_bump", "prepare"):
+        if unit[key]:
+            pick[key], problem = _host_command(unit, key, new, tag, unit["name"])
+            if problem:
+                refusals.append(problem)
+    return pick, refusals
+
+
+def _pick_units(
+    home: Path, cfg: dict, u: dict, unit: str | None, version: str | None, github: bool
+) -> tuple[list[dict], list[str], list[str]]:
+    """The units a release with units makes, its refusals, each prefixed with its unit's name,
+    and the units it leaves out and why (`held`): the one `--unit` names, else every unit with
+    something to release. A unit held by its own problem is said, never a refusal of the others
+    (R5); only when no unit is left is the release refused."""
+    entries = {e["name"]: e for e in u["units"]}
+    units = {x["name"]: x for x in named_units(cfg)}
+    shims = deprecations(home, cfg)["shims"]
+    refusals = list(u["problems"])
+    if unit is not None and unit not in entries:
+        return [], [f"no release unit {unit}: the units are {', '.join(entries)}"], []
+    if unit is None and version is not None:
+        refusals.append("--version needs --unit: name the one unit it versions")
+    picks, held = [], []
+    for name in [unit] if unit is not None else list(entries):
+        entry = entries[name]
+        own = {**entry, "problems": [p for p in entry["problems"] if p not in u["problems"]]}
+        if unit is None and not own["next"] and not refusals:
+            # Left out: said in `held`, so the person sees each unit the release passes over.
+            _, why = _plan_unit(home, units[name], own, None, [], github)
+            held.append(f"{name}: {'; '.join(why) or 'nothing to release'}")
+            continue
+        mine = [s for s in shims if s.get("unit") == name]
+        pick, why = _plan_unit(home, units[name], own, version, mine, github)
+        refusals += [f"{name}: {w}" for w in why]
+        if pick:
+            picks.append(pick)
+    if not picks and not refusals:
+        refusals.append("nothing to release: " + " / ".join(held))
+    return picks, refusals, held
+
+
 def cmd_release(
-    root: Path, check_only: bool = False, version: str | None = None, metrics: bool = False
+    root: Path,
+    check_only: bool = False,
+    version: str | None = None,
+    metrics: bool = False,
+    unit: str | None = None,
 ) -> int:
     """Bump the version files, add the changelog section, commit `Release X.Y.Z` and tag it. All
     local: undone with `git tag -d` and `git reset --keep HEAD~1` until publish pushes it. Every
-    refusal is found before anything is written."""
+    refusal is found before anything is written. In a repo with units, every unit with something
+    to release (or the one `unit` names) is made in that one commit, `Release <name> <v>, …`,
+    each with its own tag."""
     home = main_root(root)
     cfg, _, parsed = load_config(home)
-    rel = cfg["release"]
+    named = named_units(cfg)
     u = unreleased(home, cfg)
+    github = ids_mode(home, cfg) == "github"
+    refusals = _release_refusals(root, home, cfg)
+    if not parsed:
+        refusals.append(f"{HOST_DIR}/config.toml won't parse")
+    held: list[str] = []
+    early = list(refusals)
+    if named:
+        picks, said, held = _pick_units(home, cfg, u, unit, version, github)
+        refusals += said
+    else:
+        if unit is not None:
+            refusals.append("--unit needs [[release.unit]] in .sdlc/config.toml")
+        implicit = release_units(cfg)[0]
+        pick, said = _plan_unit(
+            home, implicit, u, version, deprecations(home, cfg)["shims"], github
+        )
+        refusals += said
+        picks = [pick] if pick else []
+        # As before units: the plan is shown with a refusal found only once it was made (its tag
+        # exists, a command's brace), and not with one found before.
+        early += [r for r in said if pick is None]
+    # Every picked unit's version files, then the changelogs, each once; the implicit unit's
+    # even when refused, as before units.
+    shown = picks if named else [{"unit": release_units(cfg)[0]}]
+    files = list(dict.fromkeys(f for p in shown for f in p["unit"]["version_files"]))
+    files += list(dict.fromkeys(p["unit"]["changelog"] for p in shown if p["unit"]["changelog"]))
+    changes: list[dict] = []
+    for p in picks:
+        changes += [c for c in p["changes"] if c not in changes]
     report: dict = {
         "version": u["version"],
         "next": None,
         "tag": None,
-        "files": [*rel["version_files"], *([rel["changelog"]] if rel["changelog"] else [])],
-        "changes": _lean(u["changes"], metrics),
+        "files": files,
+        "changes": _lean(changes if named else u["changes"], metrics),
         "notes": "",
-        "refusals": _release_refusals(root, home, cfg),
+        "refusals": refusals,
         "done": [],
         "skipped": [],
         "undo": None,
@@ -8543,75 +8949,80 @@ def cmd_release(
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return code
 
-    refusals = report["refusals"]
-    if not parsed:
-        refusals.append(f"{HOST_DIR}/config.toml won't parse")
-    if u["configure"]:
-        refusals.append(
-            "set release.version_files in .sdlc/config.toml: the files that hold the version"
-        )
-    if u["missing"]:
-        refusals.append(
-            f"no tag {u['missing']['tag']} for the current version, so the release has no "
-            f"boundary. Tag the commit that released it: {u['missing']['hint']}"
-        )
-    refusals += u["problems"]
-    new = u["next"]
-    if version is not None:
-        if not SEMVER_RE.match(version):
-            refusals.append(f"--version {version!r} isn't X.Y.Z")
-        elif u["version"] and _semver(version) <= _semver(u["version"]):
-            refusals.append(f"--version {version} isn't greater than {u['version']}")
-        elif not u["changes"]:
-            refusals.append(f"nothing has landed since {u['since']}: there is nothing to release")
+    # Where each pick's `prepared` and `note_error` go: the report itself for the implicit unit,
+    # as before units, else the unit's own entry under `units`.
+    holders: list[dict] = []
+    if named:
+        report["units"] = []
+        for p in picks:
+            entry = {k: p[k] for k in ("name", "version", "next", "bump", "tag")}
+            entry["files"] = [
+                *p["unit"]["version_files"],
+                *([p["unit"]["changelog"]] if p["unit"]["changelog"] else []),
+            ]
+            entry["changes"] = [c["name"] for c in p["changes"]]
+            entry["notes"] = p["notes"]
+            entry.update({k: p[k] for k in ("after_bump", "prepare") if k in p})
+            report["units"].append(entry)
+            holders.append(entry)
+        report["held"] = held
+        report["untouched"] = [c["name"] for c in u["untouched"]]
+    else:
+        holders = [report] * len(picks)
+    if picks and not (refusals if named else early):
+        tags = [p["tag"] for p in picks]
+        report["undo"] = f"git tag -d {' '.join(tags)} && git reset --keep HEAD~1"
+        if named:
+            report["notes"] = "\n\n".join(f"{p['name']} {p['next']}:\n{p['notes']}" for p in picks)
         else:
-            new = version
-    elif u["nothing"]:
-        refusals.append(
-            f"nothing to release: no change since {u['since']} has an impact other than none"
-        )
-    # Against the version this release cuts, so a --version past a shim's remove_in is caught too.
-    if new:
-        overdue, due = shims_due(deprecations(home, cfg)["shims"], u["version"], new)
-        for s in overdue + due:
-            test = f"; its test: {s['test']}" if s["test"] else ""
-            refusals.append(
-                f"shim {s['name']} is due by {new}: remove it first ({s['where']}{test})"
-            )
-    if new and not refusals:
-        tag, _ = _release_tag(rel, new)  # a bad template is already one of `problems`
-        if tag and _git(home, "rev-parse", "-q", "--verify", f"refs/tags/{tag}") is not None:
-            refusals.append(f"tag {tag} already exists")
-        report.update(next=new, tag=tag, undo=f"git tag -d {tag} && git reset --keep HEAD~1")
-        report["notes"] = release_notes(u["changes"], ids_mode(home, cfg) == "github")
-        for key in ("after_bump", "prepare"):
-            if rel[key]:
-                report[key], problem = _host_command(rel, key, new, tag)
-                if problem:
-                    refusals.append(problem)
-        if rel["after_bump"]:
+            (p,) = picks
+            report.update(next=p["next"], tag=p["tag"], notes=p["notes"])
+            for key in ("after_bump", "prepare"):
+                if key in p:
+                    report[key] = p[key]
+        if any("after_bump" in p for p in picks):
             report["untracked"] = []
         report["push"] = closing._push_plan(home, cfg, "release")
-    if refusals:
+    if refusals or not picks:
         return emit(1)
 
-    tag, notes = report["tag"], report["notes"]
     created: list[str] = []  # files the release wrote that weren't there, which restore removes
+    made_tags: list[str] = []
 
-    def bump() -> str | None:
-        for rel_path in rel["version_files"]:
+    def label(p: dict, step: str) -> str:
+        return f"{p['name']}: {step}" if p["name"] else step
+
+    def key_name(p: dict, key: str) -> str:
+        return f"release.unit {p['name']}: {key}" if p["name"] else f"release.{key}"
+
+    def bump(p: dict):
+        def run() -> str | None:
+            for rel_path in p["unit"]["version_files"]:
+                path = home / rel_path
+                text = path.read_bytes().decode("utf-8")
+                path.write_bytes(write_version(text, p["next"]).encode("utf-8"))
+            return None
+
+        return run
+
+    def changelog(rel_path: str, mine: list[dict]):
+        # Several units naming one file each get their own section, named `<name> <version>`,
+        # in config order from the top: each goes right after the marker, so the last is first.
+        shared = sum(1 for x in release_units(cfg) if x["changelog"] == rel_path) > 1
+
+        def run() -> str | None:
             path = home / rel_path
-            path.write_bytes(write_version(path.read_bytes().decode("utf-8"), new).encode("utf-8"))
-        return None
+            if not path.is_file():
+                created.append(rel_path)
+            text = path.read_bytes().decode("utf-8") if path.is_file() else "# Changelog\n"
+            today = date.today().isoformat()
+            for p in reversed(mine):
+                heading = f"{p['name']} {p['next']}" if shared and p["name"] else p["next"]
+                text = with_changelog(text, changelog_section(home, heading, p["notes"], today))
+            path.write_bytes(text.encode())
+            return None
 
-    def changelog() -> str | None:
-        path = home / rel["changelog"]
-        if not path.is_file():
-            created.append(rel["changelog"])
-        text = path.read_bytes().decode("utf-8") if path.is_file() else "# Changelog\n"
-        section = changelog_section(home, new, notes, date.today().isoformat())
-        path.write_bytes(with_changelog(text, section).encode())
-        return None
+        return run
 
     def restore() -> None:
         # Put the files back, so a rerun finds main clean and the same release to make.
@@ -8625,98 +9036,145 @@ def cmd_release(
             left = {p for p in report["files"] if p in now}
             report["untracked"] = sorted(set(report["untracked"]) | left)
 
-    def after_bump() -> str | None:
-        # Main had no uncommitted tracked changes (`_release_refusals`), so every tracked file
-        # changed now beyond the release's own is the command's. New untracked files are listed,
-        # never committed: they may be anything the command leaves behind.
-        before = _untracked(home)
-        err = None
-        try:
-            ran = subprocess.run(
-                _sh(report["after_bump"]), cwd=home, capture_output=True, encoding="utf-8",
-                errors="replace", timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL,
-                env=host_env(),
-            )  # fmt: skip
-            if ran.returncode != 0:
-                why = ran.stderr.strip()[:500] or "no output"
-                err = f"release.after_bump exited {ran.returncode}: {why}"
-        except subprocess.TimeoutExpired:
-            err = f"release.after_bump timed out after {AFTER_BUMP_TIMEOUT}s"
-        except OSError as e:
-            err = f"release.after_bump didn't run: {e}"
-        # Against HEAD, so a file the command staged is seen as well as one it only changed.
-        changed = (_git(home, "diff", "--name-only", "-z", "HEAD") or "").split("\0")
-        report["files"] += [p for p in changed if p and p not in report["files"]]
-        if err:
-            restore()
-        # After restore, which leaves a new file the command staged untracked.
-        report["untracked"] = sorted(_untracked(home) - before)
-        return err
+    def after_bump(p: dict):
+        def run() -> str | None:
+            # Main had no uncommitted tracked changes (`_release_refusals`), so every tracked
+            # file changed now beyond the release's own is the command's. New untracked files are
+            # listed, never committed: they may be anything the command leaves behind.
+            before = _untracked(home)
+            what = key_name(p, "after_bump")
+            err = None
+            try:
+                ran = subprocess.run(
+                    _sh(p["after_bump"]), cwd=home, capture_output=True, encoding="utf-8",
+                    errors="replace", timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL,
+                    env=host_env(),
+                )  # fmt: skip
+                if ran.returncode != 0:
+                    why = ran.stderr.strip()[:500] or "no output"
+                    err = f"{what} exited {ran.returncode}: {why}"
+            except subprocess.TimeoutExpired:
+                err = f"{what} timed out after {AFTER_BUMP_TIMEOUT}s"
+            except OSError as e:
+                err = f"{what} didn't run: {e}"
+            # Against HEAD, so a file the command staged is seen as well as one it only changed.
+            changed = (_git(home, "diff", "--name-only", "-z", "HEAD") or "").split("\0")
+            report["files"] += [f for f in changed if f and f not in report["files"]]
+            if err:
+                restore()
+            # After restore, which leaves a new file the command staged untracked.
+            report["untracked"] = sorted(set(report["untracked"]) | (_untracked(home) - before))
+            return err
+
+        return run
 
     def tracked_changes() -> set[str]:
         return {p for p in (_git(home, "diff", "--name-only", "-z", "HEAD") or "").split("\0") if p}
 
-    def prepare() -> str | None:
-        # A build, never part of the release commit: every tracked file it changes is put back
-        # and refused, so the commit still holds only what the release meant.
-        before = tracked_changes()
-        # The release's own files are changed already, so a further edit shows only in their text.
-        held = {p: _read_bytes(home / p) for p in report["files"]}
-        err = None
-        try:
-            ran = subprocess.run(
-                _sh(report["prepare"]), cwd=home, capture_output=True, encoding="utf-8",
-                errors="replace", timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL,
-                env=host_env(),
-            )  # fmt: skip
-            if ran.returncode != 0:
-                why = ran.stderr.strip()[:500] or "no output"
-                err = f"release.prepare exited {ran.returncode}: {why}"
-            else:
-                report["prepared"] = _tail(ran.stdout)
-        except subprocess.TimeoutExpired:
-            err = f"release.prepare timed out after {AFTER_BUMP_TIMEOUT}s"
-        except OSError as e:
-            err = f"release.prepare didn't run: {e}"
-        others = tracked_changes() - before - set(report["files"])
-        touched = sorted(others | {p for p, b in held.items() if _read_bytes(home / p) != b})
-        if others:
-            _put_back(home, sorted(others))
-        if touched:
-            err = err or (
-                f"release.prepare changed tracked files: {', '.join(touched)}; build into an "
-                "untracked or ignored path"
+    def prepare(p: dict, holder: dict):
+        def run() -> str | None:
+            # A build, never part of the release commit: every tracked file it changes is put
+            # back and refused, so the commit still holds only what the release meant.
+            before = tracked_changes()
+            # The release's own files are changed already, so a further edit shows only in their
+            # text.
+            held_bytes = {f: _read_bytes(home / f) for f in report["files"]}
+            what = key_name(p, "prepare")
+            err = None
+            try:
+                ran = subprocess.run(
+                    _sh(p["prepare"]), cwd=home, capture_output=True, encoding="utf-8",
+                    errors="replace", timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL,
+                    env=host_env(),
+                )  # fmt: skip
+                if ran.returncode != 0:
+                    why = ran.stderr.strip()[:500] or "no output"
+                    err = f"{what} exited {ran.returncode}: {why}"
+                else:
+                    holder["prepared"] = _tail(ran.stdout)
+            except subprocess.TimeoutExpired:
+                err = f"{what} timed out after {AFTER_BUMP_TIMEOUT}s"
+            except OSError as e:
+                err = f"{what} didn't run: {e}"
+            others = tracked_changes() - before - set(report["files"])
+            touched = sorted(
+                others | {f for f, b in held_bytes.items() if _read_bytes(home / f) != b}
             )
-        if err:
-            report.pop("prepared", None)
-            restore()
-        return err
+            if others:
+                _put_back(home, sorted(others))
+            if touched:
+                err = err or (
+                    f"{what} changed tracked files: {', '.join(touched)}; build into an "
+                    "untracked or ignored path"
+                )
+            if err:
+                holder.pop("prepared", None)
+                restore()
+            return err
 
-    def note() -> str | None:
-        # The tag exists now, so a failure here can't stop a release that a rerun would refuse:
-        # it is said, and publish shows nothing prepared.
-        text = report.get("prepared") or "(no output)"
-        err = _git_err(home, "notes", "--ref", PREPARED_REF, "add", "-f", "-m", text, tag)
-        if err:
-            report["note_error"] = err
-        return None
+        return run
+
+    def note(p: dict, holder: dict):
+        def run() -> str | None:
+            # The tag exists now, so a failure here can't stop a release that a rerun would
+            # refuse: it is said, and publish shows nothing prepared.
+            text = holder.get("prepared") or "(no output)"
+            err = _git_err(home, "notes", "--ref", PREPARED_REF, "add", "-f", "-m", text, p["tag"])
+            if err:
+                holder["note_error"] = err
+            return None
+
+        return run
+
+    subject = (
+        "Release " + ", ".join(f"{p['name']} {p['next']}" for p in picks)
+        if named
+        else f"Release {picks[0]['next']}"
+    )
 
     def commit() -> str | None:
         err = _git_err(home, "add", "--", *report["files"]) or _git_err(
-            home, "commit", "-q", "-m", f"Release {new}", "-m", notes
+            home, "commit", "-q", "-m", subject, "-m", report["notes"]
         )
         if err:
             restore()
         return err
 
+    def tag(p: dict):
+        def run() -> str | None:
+            err = _git_err(home, "tag", "-a", p["tag"], "-m", p["tag"], "-m", p["notes"])
+            if err:
+                # No tag is left half made: the ones this run made go too, and the commit stays
+                # for `undo`.
+                for t in made_tags:
+                    _git_err(home, "tag", "-d", t)
+                made_tags.clear()
+                return err
+            made_tags.append(p["tag"])
+            return None
+
+        return run
+
+    logs: dict[str, list[dict]] = {}
+    for p in picks:
+        if p["unit"]["changelog"]:
+            logs.setdefault(p["unit"]["changelog"], []).append(p)
     steps = [
-        ("version files", bump),
-        *([("changelog", changelog)] if rel["changelog"] else []),
-        *([("after bump", after_bump)] if rel["after_bump"] else []),
-        *([("prepare", prepare)] if rel["prepare"] else []),
+        *((label(p, "version files"), bump(p)) for p in picks),
+        *(("changelog", changelog(f, mine)) for f, mine in logs.items()),
+        *((label(p, "after bump"), after_bump(p)) for p in picks if "after_bump" in p),
+        *(
+            (label(p, "prepare"), prepare(p, h))
+            for p, h in zip(picks, holders, strict=True)
+            if "prepare" in p
+        ),
         ("commit", commit),
-        ("tag", lambda: _git_err(home, "tag", "-a", tag, "-m", tag, "-m", notes)),
-        *([("note", note)] if rel["prepare"] else []),
+        *((label(p, "tag"), tag(p)) for p in picks),
+        *(
+            (label(p, "note"), note(p, h))
+            for p, h in zip(picks, holders, strict=True)
+            if "prepare" in p
+        ),
     ]
     # In this plugin's repo, what release's question says of the skills' cases: advice, never a
     # refusal.
@@ -8735,7 +9193,7 @@ def cmd_release(
     if report["push"]["on"]:
         # The release is made either way: a push that fails is said, and publish finishes it.
         trunk = cfg["git"]["base"]
-        for ref in (f"refs/heads/{trunk}", f"refs/tags/{tag}"):
+        for ref in (f"refs/heads/{trunk}", *(f"refs/tags/{p['tag']}" for p in picks)):
             if err := closing._push(home, report["push"]["remote"], ref):
                 report["push_failed"] = f"{err}; /sdlc:publish pushes it"
                 break
@@ -8751,10 +9209,11 @@ def cmd_release(
     "bump the version files, commit `Release X.Y.Z` and tag it, locally",
     arg("--check", action="store_true", help="the plan only, write nothing"),
     arg("--version", help="release as X.Y.Z instead of the computed version"),
+    arg("--unit", help="release this one release unit alone, in a repo with [[release.unit]]"),
     arg("--metrics", action="store_true", help=METRICS_HELP),
 )
 def cli_release(root: Path, home: Path, args) -> int:
-    return cmd_release(root, args.check, args.version, args.metrics)
+    return cmd_release(root, args.check, args.version, args.metrics, args.unit)
 
 
 def _remote_sha(home: Path, remote: str, ref: str) -> str | None:
@@ -8844,6 +9303,43 @@ def _nudge(home: Path, cfg: dict) -> dict | None:
     return found if found and found["changes"] >= n else None
 
 
+def _publish_unit(
+    home: Path, cfg: dict, unit: dict, trunk: str | None, remote: str, refusals: list[str]
+) -> dict | None:
+    """One release unit's part of a publish: its version, tag, `prepared` note and command as it
+    will run, adding to `refusals` what stands in the way. A unit tag the remote lacks may have
+    `Release …` commits after it, another unit's release (R11), and nothing else."""
+    name = unit["name"]
+    version, problems = read_versions(
+        home, cfg, unit["version_files"], f"release.unit {name}: version_files"
+    )
+    refusals += problems
+    if version is None:
+        return None
+    tag, problem = _release_tag(unit, version)
+    if problem:
+        refusals.append(problem)
+        return None
+    tag_ref = f"refs/tags/{tag}"
+    pub = {"name": name, "version": version, "tag": tag, "tag_ref": tag_ref, "command": None}
+    pub["prepared"] = _git(home, "notes", "--ref", PREPARED_REF, "show", tag)
+    tagged = _git(home, "rev-parse", "-q", "--verify", f"{tag_ref}^{{commit}}")
+    if tagged is None:
+        refusals.append(f"{name}: no tag {tag}: run /sdlc:release first")
+    elif trunk and not _pushed(home, remote, tag_ref):
+        after = _git(home, "log", "--format=%s", f"{tagged}..{trunk}") or ""
+        if any(not line.startswith("Release ") for line in after.splitlines()):
+            refusals.append(
+                f"{name}: {trunk} has moved past {tag}: publish a release before closing more "
+                "changes onto it, or release again"
+            )
+    if unit["publish"]:
+        pub["command"], problem = _host_command(unit, "publish", version, tag, name)
+        if problem:
+            refusals.append(problem)
+    return pub
+
+
 def cmd_publish(root: Path, check_only: bool = False) -> int:
     """Push the base branch (`git.base`) and the release tag, then run the host's publish command.
     Never forced, so a remote that has moved is refused. A rerun skips what the remote already has
@@ -8875,9 +9371,19 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
 
     # A repo that never versions has no tag or command to publish: the push of the base branch
     # is all there is, the push a release's tag being out leaves alone.
-    versioned = bool(rel["version_files"])
+    named = named_units(cfg)
+    versioned = bool(rel["version_files"]) or bool(named)
     tag = tag_ref = None
-    if versioned:
+    pubs: list[dict] = []  # each unit's tag and command, the implicit unit's alone before units
+    if named:
+        refusals += unit_problems(cfg)
+        report["units"] = []
+        for unit in named:
+            pub = _publish_unit(home, cfg, unit, trunk, remote, refusals)
+            if pub:
+                report["units"].append({k: v for k, v in pub.items() if k != "tag_ref"})
+                pubs.append(pub)
+    elif versioned:
         version, problems = read_versions(home, cfg)
         refusals += problems
         if version is None:
@@ -8902,33 +9408,43 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
             )
     if _git(home, "remote", "get-url", remote) is None:
         refusals.append(f"no remote {remote!r}: set release.remote")
-    if versioned and rel["publish"]:
+    if versioned and not named and rel["publish"]:
         report["command"], problem = _host_command(rel, "publish", version, tag)
         if problem:
             refusals.append(problem)
+    if versioned and not named:
+        pubs = [{"name": None, "tag": tag, "tag_ref": tag_ref, "command": report["command"]}]
+    commanded = any(p["command"] for p in pubs)
     if refusals:
         return emit(1)
     # Another clone may have published already: read its note before deciding the command runs.
-    if report["command"] and not check_only:
+    if commanded and not check_only:
         err = _fetch_notes(home, remote)
         if err:
             report["notes_fetch_failed"] = err
 
-    def published() -> bool:
+    def published(tag: str) -> bool:
         return "published" in (_git(home, "notes", "--ref", NOTES_REF, "show", tag) or "")
 
-    def run_command() -> str | None:
-        # No terminal and no stdin: the approval came before, so a command that asks fails now.
-        try:
-            ran = subprocess.run(
-                _sh(report["command"]), cwd=home, capture_output=True, encoding="utf-8",
-                errors="replace", stdin=subprocess.DEVNULL, env=host_env(),
-            )  # fmt: skip
-        except OSError as e:
-            return f"release.publish didn't run: {e}"
-        if ran.returncode != 0:
-            return f"release.publish exited {ran.returncode}: {ran.stderr.strip()}"
-        return _git_err(home, "notes", "--ref", NOTES_REF, "add", "-f", "-m", "published", tag)
+    def run_command(pub: dict):
+        def run() -> str | None:
+            # No terminal and no stdin: the approval came before, so a command that asks fails
+            # now.
+            what = f"release.unit {pub['name']}: publish" if pub["name"] else "release.publish"
+            try:
+                ran = subprocess.run(
+                    _sh(pub["command"]), cwd=home, capture_output=True, encoding="utf-8",
+                    errors="replace", stdin=subprocess.DEVNULL, env=host_env(),
+                )  # fmt: skip
+            except OSError as e:
+                return f"{what} didn't run: {e}"
+            if ran.returncode != 0:
+                return f"{what} exited {ran.returncode}: {ran.stderr.strip()}"
+            return _git_err(
+                home, "notes", "--ref", NOTES_REF, "add", "-f", "-m", "published", pub["tag"]
+            )
+
+        return run
 
     def push(ref: str):
         return lambda: closing._push(home, remote, ref)
@@ -8936,18 +9452,27 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
     trunk_ref = f"refs/heads/{trunk}"
     report["unpushed"] = _unpushed(home, cfg)
     steps = [(f"push {trunk}", lambda: _pushed(home, remote, trunk_ref), push(trunk_ref))]
-    if versioned:
-        steps += [
-            ("push tag", lambda: _pushed(home, remote, tag_ref), push(tag_ref)),
-            ("publish command", lambda: not report["command"] or published(), run_command),
-        ]
+    # The implicit unit's steps keep their names from before units; a unit's name its tag, and
+    # its command its unit.
+    for pub in pubs:
+        name = f"push tag {pub['tag']}" if pub["name"] else "push tag"
+        steps.append(
+            (name, lambda ref=pub["tag_ref"]: _pushed(home, remote, ref), push(pub["tag_ref"]))
+        )
+    for pub in pubs:
+        if pub["name"] and not pub["command"]:
+            continue
+        name = f"publish command {pub['name']}" if pub["name"] else "publish command"
+        steps.append(
+            (name, lambda p=pub: not p["command"] or published(p["tag"]), run_command(pub))
+        )
     if check_only:
         # What the remote already has, so the skill asks about what would run: everything, main
         # alone once the tag is out, or nothing at all.
         report["already"] = [name for name, done_already, _ in steps if done_already()]
         report["will_run"] = [name for name, _, _ in steps if name not in report["already"]]
         # The note's push is bookkeeping under the same yes: it goes when the command does.
-        if "publish command" in report["will_run"]:
+        if any(n.startswith("publish command") for n in report["will_run"]):
             report["will_run"].append("push notes")
         report["skipped"] = [f"{name} (--check)" for name in report["will_run"]]
         return emit(0)
@@ -8963,7 +9488,7 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
         report["done"].append(name)
     # So a second clone skips the upload. Not one of the steps: a refusal here leaves the release
     # published, so it is reported, never a failed publish.
-    if report["command"] and _git(home, "rev-parse", "-q", "--verify", NOTES_REF) is not None:
+    if commanded and _git(home, "rev-parse", "-q", "--verify", NOTES_REF) is not None:
         if _pushed(home, remote, NOTES_REF):
             report["skipped"].append("push notes (already done)")
         elif err := closing._push(home, remote, NOTES_REF):
@@ -9252,20 +9777,36 @@ def last_retrospective(home: Path, trunk: str | None) -> dict | None:
 
 
 def _release_tags(home: Path, cfg: dict, since: dict | None) -> list[dict]:
-    """The release tags on the base branch after the last retrospective, oldest first."""
+    """The release tags on the base branch after the last retrospective, oldest first, each with
+    its `unit` (None for the implicit one). A tag is a unit's only when its anchored pattern
+    matches it (`release_tag_patterns()`), so `v*` never takes another unit's `v-reader-…`."""
     trunk = cfg["git"]["base"]
     if not trunk:
         return []
-    pattern = cfg["release"]["tag"].replace("{version}", "*")
+    patterns = release_tag_patterns(cfg)
     fmt = "--format=%(refname:short)%00%(creatordate:short)"
-    listed = _git(home, "tag", "--merged", trunk, "--list", pattern, "--sort=creatordate", fmt)
+    globs = list(dict.fromkeys(p["glob"] for p in patterns))
+    listed = _git(home, "tag", "--merged", trunk, "--list", *globs, "--sort=creatordate", fmt)
     tags = []
     for line in (listed or "").splitlines():
         tag, _, when = line.partition("\x00")
+        unit = _tag_unit(patterns, tag)
+        if not tag or unit is False:
+            continue
         older = since and _git(home, "merge-base", "--is-ancestor", tag, since["sha"]) is not None
-        if tag and not older:
-            tags.append({"tag": tag, "date": when})
+        if not older:
+            tags.append({"tag": tag, "date": when, "unit": unit})
     return tags
+
+
+def _tag_unit(patterns: list[dict], tag: str) -> str | None | bool:
+    """The unit whose tag `tag` is (None for the implicit unit), or False when it is none's: a
+    named unit's anchored pattern decides; the implicit unit's glob, as before units."""
+    for p in patterns:
+        named = p["name"] is not None and p["regex"]
+        if p["regex"].match(tag) if named else fnmatch.fnmatchcase(tag, p["glob"]):
+            return p["name"]
+    return False
 
 
 # A goal is `- G1. …`, a milestone `### M1. …` and a proposed intent `- I1. …` (a title a
@@ -9929,12 +10470,11 @@ def retro_due(home: Path, cfg: dict) -> dict:
     since = last_retrospective(home, cfg["git"]["base"])
     every = _release_tags(home, cfg, None)
     in_range = _release_tags(home, cfg, since) if since else every
-    template = cfg["release"]["tag"]
-    pattern = re.escape(template).replace(re.escape("{version}"), r"(\d+\.\d+\.\d+)")
-    version_re = re.compile(rf"^{pattern}$") if "{version}" in template else None
+    regexes = {p["name"]: p["regex"] for p in release_tag_patterns(cfg)}
 
-    def major(tag: str) -> int | None:
+    def major(tag: str, unit: str | None) -> int | None:
         # A tag template without {version} names no version: no major rule, only the count.
+        version_re = regexes.get(unit)
         m = version_re.match(tag) if version_re else None
         return _semver(m.group(1))[0] if m else None
 
@@ -9944,11 +10484,13 @@ def retro_due(home: Path, cfg: dict) -> dict:
         names = ", ".join(t["tag"] for t in in_range)
         last = "the last retrospective" if since else "the start, with none yet"
         why.append(f"{len(in_range)} releases since {last} ({names})")
-    tags = [t["tag"] for t in every]
     for t in in_range:
-        i = tags.index(t["tag"])
-        before = major(tags[i - 1]) if i > 0 else None
-        now = major(t["tag"])
+        # Against the tag before it of the same unit: one unit's 2.x after another's 1.x is no
+        # major release.
+        own = [x["tag"] for x in every if x["unit"] == t["unit"]]
+        i = own.index(t["tag"])
+        before = major(own[i - 1], t["unit"]) if i > 0 else None
+        now = major(t["tag"], t["unit"])
         if before is not None and now is not None and now > before:
             why.append(f"major release {t['tag']}")
     return {"due": bool(why), "why": why, "releases": [t["tag"] for t in in_range]}
@@ -12835,6 +13377,32 @@ def _context_report(root: Path, base: str | None) -> dict | None:
     return out
 
 
+def _print_units(rel: dict, a: dict) -> None:
+    """Status's Unreleased line for each release unit: its plan, or what stands in its way."""
+    for problem in rel["problems"]:
+        print(f"    ⚠  {problem}")
+    width = max(len(u["name"]) for u in rel["units"])
+    for u in rel["units"]:
+        head = f"    {u['name']:<{width}}  "
+        shared = set(rel["problems"])
+        own = [p for p in u["problems"] if p not in shared]
+        if u["missing"]:
+            print(f"{head}no tag {u['missing']['tag']} for the current version: "
+                  f"{u['missing']['hint']}")  # fmt: skip
+        elif own:
+            for problem in own:
+                print(f"{head}⚠  {problem}")
+        elif shared:
+            print(f"{head}held by the problems above")
+        elif u["nothing"] or not u["next"]:
+            print(f"{head}nothing to release since {u['since']}")
+        else:
+            due = u.get("due") or {}
+            line = f"{head}since {u['since']} → {u['next']} ({u['bump']})"
+            tail = f"/sdlc:release {u['name']}" if due.get("due") else _not_due(due, a)
+            print(f"{line}  {tail}")
+
+
 def _not_due(due: dict, a: dict) -> str:
     """The Unreleased line's tail below the threshold: how far the batch is from due."""
     n, days = a.get("release_due_after", (0, 0))
@@ -12994,7 +13562,9 @@ def print_status(a: dict) -> None:
     shims = rel.get("deprecations", {}) if rel else {}
     if rel and (rel["changes"] or not rel["configure"] or any(shims.values())):
         print(f"\n■ Unreleased: {len(rel['changes'])}")
-        if rel["configure"]:
+        if "units" in rel:
+            _print_units(rel, a)
+        elif rel["configure"]:
             print("    set release.version_files in .sdlc/config.toml to release them")
         elif rel["missing"]:
             missing = rel["missing"]
@@ -13012,7 +13582,14 @@ def print_status(a: dict) -> None:
         for kind, state in SHIM_STATES.items():
             for s in shims.get(kind, []):
                 print(f"    ⚠  shim {s['name']}{state}: remove in {s['remove_in']} ({s['where']})")
-        for c in rel["changes"]:
+        untouched = rel.get("untouched") or []
+        for c in [c for c in rel["changes"] if c not in untouched]:
+            landed = "" if c["closed"] else "  (landed, not closed)"
+            units = f"  {', '.join(c['units'])}" if c.get("units") else ""
+            print(f"    {c['id']}  {c['slug']:<28} {c['impact'] or '?'}{units}{landed}")
+        if untouched:
+            print("    releases nothing:")
+        for c in untouched:
             landed = "" if c["closed"] else "  (landed, not closed)"
             print(f"    {c['id']}  {c['slug']:<28} {c['impact'] or '?'}{landed}")
 
@@ -13104,6 +13681,10 @@ def print_status(a: dict) -> None:
     rdue = (rel or {}).get("due")
     if rdue and rdue["due"]:
         print(f"\n■ Release due: {'; '.join(rdue['why'])}  /sdlc:release")
+    dues = [u for u in (rel or {}).get("units") or [] if (u.get("due") or {}).get("due")]
+    if dues:
+        why = "; ".join(f"{u['name']}: {', '.join(u['due']['why'])}" for u in dues)
+        print(f"\n■ Release due: {why}  /sdlc:release")
     due = a.get("retro_due")
     if due and due["due"]:
         print(f"\n■ Retro due: {'; '.join(due['why'])}  /sdlc:retro")
@@ -13303,7 +13884,8 @@ def cli_status(root: Path, home: Path, args) -> int:
         )
     a["all"] = getattr(args, "all", False)
     open_ids = [f"{r['id']}-{r['slug']}" for r in a["open"]]
-    a["release"] = unreleased(home, cfg, open_ids, read=bool(cfg["release"]["version_files"]))
+    versioned = bool(cfg["release"]["version_files"]) or bool(named_units(cfg))
+    a["release"] = unreleased(home, cfg, open_ids, read=versioned)
     rel_cfg = cfg["release"]
     a["release_due_after"] = (rel_cfg["due_after_changes"], rel_cfg["due_after_days"])
     a["retro_due"] = retro_due(home, cfg)

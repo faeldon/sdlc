@@ -294,7 +294,13 @@ def test_the_release_section_resolves_with_its_defaults(tmp_path: Path, capsys):
         "deprecations": ".sdlc/deprecations.toml",
         "due_after_changes": 5,
         "due_after_days": 14,
-    }
+        "unit": [],
+        # No [[release.unit]]: the one implicit unit, read from the keys above (437).
+        "units": [
+            {"name": None, "paths": None, "version_files": [], "tag": "v{version}",
+             "changelog": None, "after_bump": None, "prepare": None, "publish": None}
+        ],
+    }  # fmt: skip
     (tmp_path / ".sdlc").mkdir(exist_ok=True)
     (tmp_path / ".sdlc" / "config.toml").write_text(
         '[release]\nversion_files = ["pkg.json"]\npublish = "make upload V={version}"\n',

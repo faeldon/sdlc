@@ -67,6 +67,12 @@ deprecations = ".sdlc/deprecations.toml"    # the default: each shim and the ver
 due_after_changes = 5                       # the default: minor-or-higher changes before status says Release due; 0 = off
 due_after_days = 14                         # the default: days since the oldest unreleased close before it's due; 0 = off
 
+[[release.unit]]                            # optional, in place of version_files: a part of the repo released on its own version
+name = "reader"                             # [A-Za-z0-9._-]+, unique
+paths = ["reader/"]                         # a change belongs to the unit when its landed diff touches these: `dir/` prefixes or globs
+version_files = ["reader/package.json"]     # its own, shared with no other unit
+tag = "{name}/v{version}"                   # optional: else [release]'s; changelog, after_bump, prepare and publish too, each with {name}
+
 [retro]
 after_releases = 2                          # the default: releases before status says Retro due; 0 = only a major one
 evidence = ["./scripts/usage-summary.sh"]   # optional: what users did, printed for the product pass; only with a product doc
@@ -1491,6 +1497,47 @@ clone already made. A refused notes push (`notes_push_failed`) doesn't fail the 
 it succeeds, another clone may run the upload again. A failed fetch (`notes_fetch_failed`) leaves
 publish with this clone's notes alone. Without `release.publish`, no notes move.
 
+**Units: `[[release.unit]]`.** A repo holding several things released apart (libraries, skills)
+names each as a unit, with its `name`, its `paths` and its own `version_files`, in place of
+`release.version_files`:
+
+```toml
+[release]
+tag = "{name}/v{version}"           # every unit's, unless it names its own
+changelog = "CHANGELOG.md"
+
+[[release.unit]]
+name = "reader"
+paths = ["reader/"]
+version_files = ["reader/package.json"]
+
+[[release.unit]]
+name = "writer"
+paths = ["writer/", "shared/*.py"]
+version_files = ["writer/pyproject.toml"]
+publish = "uv publish --directory writer"
+```
+
+A unit that leaves out `tag`, `changelog`, `after_bump`, `prepare` or `publish` takes
+`[release]`'s, and each of them may hold `{name}` beside `{version}` (and `{tag}` in a command). A
+landed change belongs to every unit whose `paths` its diff touches (a `dir/` prefix or a glob, as
+`[review] sensitive` reads them), the diff from where the change started to its own commit, read
+from history: a change needs no new line, and its one `impact:` applies to each unit it touches.
+Each unit then has its own boundary (its newest tag), bump, due rule and changelog section.
+`status` gives each unit its own *Unreleased* line, and lists a change that touches no unit under
+`releases nothing:`, where it blocks nothing. `/sdlc:release` releases every unit with something
+to release in one commit, `Release reader 1.3.0, writer 0.4.1`, with one tag each, behind its one
+question, and `/sdlc:release <unit>` (`release --unit <name>`) releases one alone. `--version`
+needs a unit. A unit held by its own problem (a bad `impact:` among its changes, its tag missing)
+is named, and the others still release. In a changelog two units share, each unit's section is
+headed `<name> <version>`, in config order. `/sdlc:publish` pushes each unit's current tag and runs
+each unit's `publish`. A tag the remote lacks may have only `Release …` commits after it, another
+unit's release. `config` warns of a unit with no `name` or one used twice, no `paths` or
+`version_files`, a version file two units name, a `tag` without `{version}` or with a placeholder
+other than `{version}` and `{name}`, two units whose tags could match one another's, and
+`release.version_files` set beside units, and `release` and `publish` refuse until it is fixed.
+Without `[[release.unit]]`, the repo is one unit read from the keys above, as it always was.
+
 **Shims: `release.deprecations`.** A shim is code kept working for something older: an old key
 still read, an old name still accepted. Each one the repo keeps is a `[[shim]]` in
 `.sdlc/deprecations.toml`, with the release that drops it:
@@ -1509,7 +1556,9 @@ refuses to cut any version at or past a shim's `remove_in`, a `--version` includ
 and its test are gone and the entry with them. `/sdlc:status` shows the overdue and due ones under
 *Unreleased*; it never counts them as problems, so `vet --strict` still refuses only on the change
 in hand. A bad entry is reported, and blocks a release, rather than raised. Without the file nothing
-changes. A path kept for good (the no-manifest drift, and whatever reads what history holds,
+changes. In a repo with units, each shim names the unit whose version removes it, `unit =
+"reader"`, and is due against that unit's version alone; one with no `unit`, or naming no unit,
+is a problem that holds every unit, and `unit =` in a repo without units is a problem too. A path kept for good (the no-manifest drift, and whatever reads what history holds,
 which never migrates) is not a shim and has no entry.
 
 ## Retrospectives

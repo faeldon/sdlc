@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
+import re
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -208,11 +209,12 @@ def test_release_publish_and_measuring_never_read_the_register() -> None:
     change's cost is its own, whatever the inbox holds."""
     for skill in ("release", "publish"):
         text = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-        assert "nits" not in text and "inbox" not in text, skill
+        # From a word's start: release `units` are no nits (437).
+        assert not re.search(r"\b(nits|inbox)", text), skill
     for fn in (sdlc.cmd_release, sdlc.cmd_publish, sdlc.closing.measure_change):
         source = inspect.getsource(fn)
         for word in ("nits", "nit_", "inbox", "INBOX", "register_path"):
-            assert word not in source, (fn.__name__, word)
+            assert not re.search(rf"\b{word}", source), (fn.__name__, word)
 
 
 def test_nits_names_the_change_that_takes_each(tmp_path: Path, capsys) -> None:

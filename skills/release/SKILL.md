@@ -1,7 +1,7 @@
 ---
 name: release
 description: Cut a release from the changes closed since the last one — list them from git history with the impact each recorded at ship, propose the version they add up to, and after one approval bump the version files, add the notes to the changelog if one is set, commit "Release X.Y.Z" and tag it, then push main and the tag when git.push names release. Use from the main checkout after a batch of /sdlc:close runs, when it's time for users to get them. Not for a single change still open (ship and close it first), and never for running the host's publish command, which is /sdlc:publish.
-argument-hint: "[X.Y.Z — only for a version other than the computed one, e.g. 1.0.0]"
+argument-hint: "[<unit>] [X.Y.Z — a unit to release alone, in a repo with units; a version only for one other than the computed one, e.g. 1.0.0]"
 allowed-tools:
   - AskUserQuestion
   - Read
@@ -44,6 +44,14 @@ with its `bump`.
 `config`'s `git.base` is the branch changes land on and the release is cut from, `main` unless
 the repo's is another; where this skill says `main`, it means that branch.
 
+**Release units.** When `config`'s `release.unit` lists units (`[[release.unit]]`), the repo
+releases each on its own version, and `unreleased` adds `units`: per unit its `name`, `version`,
+`tag`, `since`, `missing`, `problems`, `changes`, `bump`, `next` and `due`, each read as below for
+that unit alone, and `untouched`, the landed changes whose diff touches no unit's `paths`, which
+release nothing and block nothing. Each change lists its `units`. The top-level `problems` hold
+every unit; a unit's own hold that unit alone, and the others still release. With an argument
+naming a unit, `<unit>`, that unit is the release.
+
 Three answers mean there is nothing to approve yet. Say which and stop:
 
 - **`configure` is set:** the repo hasn't said where its version lives. Name the key and suggest
@@ -60,7 +68,8 @@ Three answers mean there is nothing to approve yet. Say which and stop:
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py release --check
 ```
 
-Add `--version X.Y.Z` only when the human named a version, say a deliberate 1.0.0: below 1.0 a
+Add `--unit <unit>` when the human named a unit, and `--version X.Y.Z` only when the human named
+a version (with units, only beside `--unit`), say a deliberate 1.0.0: below 1.0 a
 `major` is released as `minor` on purpose, and only a person decides 1.0.0. The script refuses a
 version that isn't greater than the current one.
 
@@ -73,9 +82,12 @@ commit with them, and anything new it leaves untracked is listed, never committe
 ignored paths only (a tracked file it changes is put back and refused), and the end of what it
 prints is kept on the tag, for `/sdlc:publish` to show at its approval. When `push.on` is true,
 say `main` and the tag will be pushed to `push.remote`, with the commits in `push.unpushed.ahead`
-that go with them; when it is false, `push.off_because` says why nothing is pushed. If `refusals`
-is non-empty, show them and stop: each says what it needs (the main checkout, on `main`,
-committed; a tag that doesn't exist yet; something with an impact other than `none`).
+that go with them; when it is false, `push.off_because` says why nothing is pushed. With `units`
+in the output, show each unit's own plan the same way (its version and `next`, its bump, its
+changes, its `notes`, its `tag` and its `files`), then `held` (the units left out, and why) and
+`untouched` (the changes that release nothing). If `refusals` is non-empty, show them and stop:
+each says what it needs (the main checkout, on `main`, committed; a tag that doesn't exist yet;
+something with an impact other than `none`).
 
 When `cases` is in the output (only in this plugin's own repo), show when the skills' cases last
 ran in full (`last_full`: its run, whether it `passed`, any `failed`, and the Claude Code version
@@ -93,21 +105,31 @@ Ask literally:
 
 > `Release <next>: set it in <files>, commit "Release <next>" with these notes, and tag it <tag>? Nothing is pushed. (yes / release as another version / no)`
 
+With `units`, ask instead, one unit after another in the output's order:
+
+> `Release <unit> <next> (tag <tag>), <unit> <next> (tag <tag>): set them in <files>, commit "<subject>" with these notes, and tag each? Nothing is pushed. (yes / release one unit alone / no)`
+
+where `<subject>` is `Release <unit> <next>, <unit> <next>`. With one unit in it, the answers are
+`(yes / release as another version / no)`. `release one unit alone` is a new plan: ask which unit,
+then run Step 1 again with `--unit` and ask again.
+
 With `after_bump` set, say it after the files: `…set it in <files>, run <after_bump> and commit
 what it changes, commit "Release <next>"…`. With `prepare` set, say it after that: `…, run
 <prepare> to build what publish will upload, commit "Release <next>"…`. With `push.on`, end
 with `…and tag it <tag>, then push <git.base> and <tag> to <remote>?` in place of `Nothing is
-pushed.`: a pushed release reaches whoever installs from the remote. With `cases`, say where the
+pushed.`, with units `…and tag each, then push <git.base> and each tag to <remote>?`: a pushed
+release reaches whoever installs from the remote. With `cases`, say where the
 skills' cases stand before the options: `…with the skills' cases last run in full <date>, <passed
 or the cases that failed>` or `…with the skills' cases never run in full`.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the notes exactly as
-they will read, the files it changes and the tag as the `preview` of each yes option. A preview past
-40 lines keeps its approving part and ends "… <k> more lines in <path>", or "… <k> more lines, shown
-above" when no file holds them yet. Only a chosen `yes` (or `yes, …`), or a yes typed in Other,
-approves; dismissed, empty, timed out or refused is a no. If the tool is unavailable or refused, ask
-the same text, answers in parentheses, right after what the preview holds, and stop.
+they will read, the files it changes and the tag (with units, each unit's notes, files and tag) as
+the `preview` of each yes option. A preview past 40 lines keeps its approving part and ends "… <k>
+more lines in <path>", or "… <k> more lines, shown above" when no file holds them yet. Only a
+chosen `yes` (or `yes, …`), or a yes typed in Other, approves; dismissed, empty, timed out or
+refused is a no. If the tool is unavailable or refused, ask the same text, answers in parentheses,
+right after what the preview holds, and stop.
 
 **Do nothing more until the human says yes.** Approval is for this release only. Another version
 is a new plan: run Step 1 again with `--version` and ask again.
@@ -118,14 +140,14 @@ is a new plan: run Step 1 again with `--version` and ask again.
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py release
 ```
 
-With `--version X.Y.Z` exactly as approved, if one was. Exit 0 is `done`: the version files, the
-changelog when configured, the `after_bump` command when configured, the `prepare` command when
-configured, the commit, the tag, the `note` of what was prepared, and `push` when it pushed. A
-failed push never fails the release: `push_failed` says why, and the release stays made and local
-for `/sdlc:publish` to push. Exit 1 reports the step
-that failed and what it said, in `refusals`; the files are put back when the `after_bump` or
-`prepare` command or the commit fails, so a rerun finds `main` as it was, apart from any
-`untracked` file the command left, which the output lists.
+With `--unit <unit>` and `--version X.Y.Z` exactly as approved, if either was. Exit 0 is `done`:
+the version files, the changelog when configured, the `after_bump` command when configured, the
+`prepare` command when configured, the commit, the tag (one per unit, with units), the `note` of
+what was prepared, and `push` when it pushed. A failed push never fails the release:
+`push_failed` says why, and the release stays made and local for `/sdlc:publish` to push. Exit 1
+reports the step that failed and what it said, in `refusals`; the files are put back (every
+unit's, with units) when an `after_bump` or `prepare` command or the commit fails, so a rerun
+finds `main` as it was, apart from any `untracked` file the command left, which the output lists.
 
 ## Step 4 — Report and stop
 

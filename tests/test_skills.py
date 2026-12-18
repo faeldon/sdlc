@@ -139,9 +139,16 @@ READS_CONFIG = {
         "release.changelog",
         "release.after_bump",
         "release.prepare",
+        "release.unit",
         "git.base",
     ],
-    "sdlc:publish": ["release.remote", "release.publish", "release.prepare", "git.base"],
+    "sdlc:publish": [
+        "release.remote",
+        "release.publish",
+        "release.prepare",
+        "release.unit",
+        "git.base",
+    ],  # fmt: skip
     "sdlc:health": ["commands.scan", "docs.health"],
     "sdlc:bug": ["docs.process", "git.base", "work.register"],
     "sdlc:idea": ["git.base", "work.register"],

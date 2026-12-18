@@ -42,6 +42,7 @@
     "release.publish",
     "release.remote",
     "release.tag",
+    "release.unit",
     "release.version_files",
     "retro.after_releases",
     "retro.doc_paths",

@@ -348,3 +348,66 @@ def test_a_registry_that_isnt_utf8_is_a_problem_not_a_crash(tmp_path: Path) -> N
     reg = _read(root)
     assert any("won't parse" in p for p in reg["problems"]), reg["problems"]
     assert reg["shims"] == []
+
+
+# ---------------------------------------------------------------- 437 R12: shims per unit
+
+UNITS = """\
+[release]
+tag = "{name}/v{version}"
+
+[[release.unit]]
+name = "reader"
+paths = ["reader/"]
+version_files = ["reader/pkg.json"]
+
+[[release.unit]]
+name = "writer"
+paths = ["writer/"]
+version_files = ["writer/pkg.json"]
+"""
+
+
+def _units_repo(tmp_path: Path) -> Path:
+    root = tmp_path / "units"
+    for name in ("reader", "writer"):
+        (root / name).mkdir(parents=True)
+        (root / name / "pkg.json").write_text(PKG.replace("{v}", "1.0.0"), encoding="utf-8")
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "config.toml").write_text(UNITS, encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    for name in ("reader", "writer"):
+        _git(root, "tag", "-a", f"{name}/v1.0.0", "-m", name)
+        (root / name / "code.txt").write_text("x\n", encoding="utf-8")
+    _close(root, "002-both", "minor")
+    return root
+
+
+def test_shims_are_due_per_unit(tmp_path: Path, capsys) -> None:
+    """437 R12: a shim names its unit and is due against that unit's version alone; one with no
+    unit, or naming none of the units, is a problem for every unit; `unit` without units is a
+    problem."""
+    root = _units_repo(tmp_path)
+    _registry(root, SHIM.replace("{v}", "1.1.0") + 'unit = "writer"\n')
+    out = _unreleased(root)
+    writer = next(u for u in out["units"] if u["name"] == "writer")
+    reader = next(u for u in out["units"] if u["name"] == "reader")
+    assert [s["name"] for s in writer["deprecations"]["due"]] == ["old-flag"]
+    assert reader["deprecations"]["due"] == []
+    code, report = _release(capsys, root, check_only=True)
+    assert code == 1
+    assert any(r.startswith("writer: shim old-flag is due by 1.1.0") for r in report["refusals"])
+    assert not any(r.startswith("reader:") for r in report["refusals"])
+    code, report = _release(capsys, root, check_only=True, unit="reader")
+    assert code == 0, report["refusals"]
+
+    for bad, says in (("", "unit is missing"), ('unit = "printer"\n', "isn't a release unit")):
+        _registry(root, SHIM.replace("{v}", "9.0.0") + bad)
+        out = _unreleased(root)
+        assert all(any(says in p for p in u["problems"]) for u in out["units"]), out["units"]
+
+    plain = _repo(tmp_path)
+    _registry(plain, SHIM.replace("{v}", "9.0.0") + 'unit = "writer"\n')
+    assert any("the repo has no [[release.unit]]" in p for p in _read(plain)["problems"])

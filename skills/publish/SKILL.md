@@ -47,6 +47,10 @@ remote doesn't have yet (changes were closed after the release; release again so
 or no such remote. Once the tag is on the remote, `main` past it is landed work, pushed alone. With no
 `release.version_files` there is no version, tag or command (each null): `will_run` is at most
 `push <git.base>`, and the question is the push-only one below.
+With `config`'s `release.unit` listing units, `publish --check` gives `units`: each unit's
+`name`, `version`, `tag`, `command` and `prepared`. Its steps are `push tag <tag>` for each unit's
+tag and `publish command <unit>` for each unit's command, and a unit tag the remote lacks may have
+only `Release …` commits after it, another unit's release.
 `will_run` names the steps a yes would run, and `already` those the remote or the notes show done:
 `push <git.base>`, `push tag`, `publish command`, and `push notes` with the command. With
 `will_run` empty there is nothing to publish: say so and stop, with no question.
@@ -66,6 +70,10 @@ here** and say what each needs.
 Ask literally:
 
 > `Publish <tag>: push <git.base> and <tag> to <remote>, then run <command>? This can't be taken back. (no / yes)`
+
+With `units`, name every tag and command in `will_run` instead:
+
+> `Publish <tag>, <tag>: push <git.base> and <tag>, <tag> to <remote>, then run <unit>'s <command>, <unit>'s <command>? This can't be taken back. (no / yes)`
 
 Leave out `, then run <command>` when `publish command` isn't in `will_run`, and `and <tag>`
 when `push tag` isn't. When `prepared` is set, say `…, then run <command> to upload what was

@@ -60,7 +60,9 @@ flowchart TD
 ## The release loop
 
 `/sdlc:status` says a release is due from the changes closed since the last tag. The two WAITs
-keep what can be undone (the tag) apart from what can't (the push).
+keep what can be undone (the tag) apart from what can't (the push). With `[[release.unit]]`, the
+loop runs once per unit, from the changes whose diff touches its paths, and one release commit and
+its one question carry every unit, with a tag for each.
 
 ```mermaid
 flowchart TD

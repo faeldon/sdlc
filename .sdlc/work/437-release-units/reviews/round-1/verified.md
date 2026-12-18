@@ -1,0 +1,6 @@
+- KEPT: test: C1: tests/test_release_units.py: R11's push has no unit test. The loop at `sdlc.py:9065` pushes the base branch and then each unit's tag, and `test_push.py` covers one tag only. Add a test with `[git] push = ["release"]` and a bare remote that releases two units and checks the remote holds the base commit and both tags. A second assertion should show a repo without `release` in `git.push` pushes nothing.
+- KEPT: test: C2: tests/test_release_units.py: R17 requires every new test that needs no shebang fake to be marked `portable`. Only two tests (lines 147 and 170) carry the mark. Mark the others `portable`, or say in each docstring why one can't be.
+- KEPT: docs: C3: docs/REFERENCE.md:73-74: the `[[release.unit]]` sample was inserted before `due_after_changes` and `due_after_days`. In TOML those two `[release]` keys now read as the last unit's. Move the unit block after `due_after_days`, just before `[retro]`.
+
+## Notes
+I ran no tests. I read the diff, the spec's R11 and R17, `cmd_release`'s push loop, `test_push.py`, and the test file's markers. My first reply gave C3 a DROPPED line and then corrected it in prose. That caused the duplicate. This reply answers each change once.
