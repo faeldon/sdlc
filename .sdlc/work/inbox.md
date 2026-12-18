@@ -24,17 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-07-12] [idea] Split the factory's questions by stage and reason
-
-2026-11-22-42 asked for the factory's questions and its spurious stops to be read by stage and
-reason; 290-spurious-stops-by-cause takes the stops and retires that seed when it lands. The
-questions are left: `retro`'s `autonomy.asked` counts blocking, default and look questions per
-change (0.29 in the window to 2026-12-07, from 1.09) but not which stage or agent raised each, or
-why (a spec gap, a policy call, scope), so no one can tell which kind of question is worth keeping.
-Split `asked` by the raising role and round and by a reason the ledger line can carry.
-Theme: autonomy
-Raised 2026-12-07.
-
 ## [2026-12-17-7] [nit] the page quotes the strip and `waiting for …` messages as the code prints them today.
 
 Raised by the docs review of 417-machine-sharing-explained, round 1: plugins/factory/MACHINE.md: the page quotes the strip and `waiting for …` messages as the code prints them today. Change 411 is rewording the strip, so those quotes need checking when 411 lands.
@@ -44,16 +33,6 @@ Paths: plugins/factory/MACHINE.md
 Cost: S
 Value: med
 Raised by: 417-machine-sharing-explained (context)
-
-## [2026-12-18-8] [nit] `read_instructions()` should reject a row whose `names`/`points` aren't lists of str or whose `words` isn't a str, so one bad row can't crash status, start or the board
-
-Raised by the security review of 434-a-ledger-for-the-persons-queue-instructions, round 1: scripts/factory_records.py:397: `read_instructions()` should reject a row whose `names`/`points` aren't lists of str or whose `words` isn't a str, so one bad row can't crash status, start or the board
-
-Theme: robustness
-Paths: scripts/factory_records.py
-Cost: S
-Value: med
-Raised by: 434-a-ledger-for-the-persons-queue-instructions (contract)
 
 ## [2026-12-18-10] [nit] `_stalled_changes()` derives `mode` as "factory" whenever a `runs/` folder exists, but the non-JSON path takes `mode` from the reading.
 
