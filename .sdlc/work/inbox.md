@@ -183,3 +183,19 @@ Raised by: 428-output-checks-replace-the-user-only-guard
 Left undone by 429-escape-figures-read-fairly-and-records-read-once, carried forward when it landed: The 8 repeats a change left cross a read the classifier calls a write, which empties the memo: `_workarounds()`' `git -c core.quotePath=false log …` (its verb read as `-c`), `tag --contains`/`--merged`, `for-each-ref` and `grep`. Each is a read of refs or a tree; keeping them means changing `factory.py`'s `_git_class()` and core's pinned copy together (a `-c k=v` prefix skipped before the verb, `tag --list`/`--contains`/`--merged` and `for-each-ref` kept), and `_lookback()` rereading `_change_rows()` for changes the window already sized.
 See .sdlc/work/429-escape-figures-read-fairly-and-records-read-once/notes.md in its commit.
 Raised 2026-12-18.
+
+## [2026-12-18-4] [idea] Flag a factory change left idle at a supervisor step
+
+A factory supervisor runs every agent, gate and check in the background and takes the next step when one exits. When it misses an exit (the context is summarized around then, or it reads a decision and forgets the follow-up), the change sits at a step only the supervisor takes, with nothing running and nothing saying so. Seen: two changes waited at `gate` and `mend` for hours after their first build, and a READY change was never handed back to `stage: test`, so the next landing left it out; `/sdlc:status` showed each only as "touched N ago". Wanted: a sweep (`factory.py sweep`, or a field on `ready`/`status`) listing each open change at `stage: build` with its `next`, whether anything runs on it now, and since when it has been idle; a **Stalled** section in `/sdlc:status` and the board for a change whose `next` is a supervisor step with nothing running for more than a few minutes; and the build and land skills running the sweep after a context summary and starting any stalled step.
+Issue: #432
+Theme: factory
+Origin: host
+Raised 2026-12-18.
+
+## [2026-12-18-5] [idea] A durable home for the person's instructions about the factory's queue
+
+An instruction about one change has a home (its ledger: `tell`, a direction, `hold`), and a standing preference has the session's memory, but an instruction about the queue, across changes or before a change exists ("hold B until we've read A's design", "land A alone first", "seed X waits for Y"), lives only in the conversation, and survives a context summary only as well as the summary keeps it. Seen: a change held by word alone was released when its dependency landed, stopped only by an unrelated wait. Wanted: a supervisor ledger (such as `.sdlc/work/supervisor.md`), written by a script command and never by hand, each line the person's words, the ids it names and the condition that ends it; an instruction that maps onto a `hold`, a `depends_on:` or a direction recorded there instead, the line pointing at it; `/sdlc:status` and the board showing open lines; the build and land skills reading it after a context summary and before a step on a change it names; and each line closing when its condition is met, as a hold releases.
+Issue: #433
+Theme: factory
+Origin: host
+Raised 2026-12-18.
