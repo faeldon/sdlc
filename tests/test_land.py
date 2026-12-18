@@ -7073,3 +7073,44 @@ def test_land_close_reports_released_whatever_the_supervisor_ledger(
         assert "released_problem" not in out, out
     else:
         assert factory.SUPERVISOR_LEDGER in out["released_problem"], out
+
+
+# ---------------------------------------------------------------- the host's deploy (448)
+
+
+def _deploy_main(root: Path, command: str | None) -> None:
+    """Commit `.sdlc/config.toml` on the base branch, naming `land_deploy` when `command` is set."""
+    (root / ".sdlc").mkdir(exist_ok=True)
+    text = f"[commands]\nland_deploy = '{command}'\n" if command else ""
+    (root / ".sdlc" / "config.toml").write_text(text, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "config.toml")
+
+
+@needs_uv
+def test_a_deploy_is_a_signal_on_every_change_and_the_question_names_it(tmp_path, capsys) -> None:
+    """448 R12: with the base branch's `land_deploy` set, each change carries a `deploy` signal,
+    the batch is never clear, the question names the command, and `shown` names it with the
+    change's number; unset, the question and `shown` are as they were."""
+    root = _repo(tmp_path)
+    _ready(root, "one", "one's")
+    _ready(root, "two", "two's")
+    _deploy_main(root, None)
+    _, unset = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert all("deploy" not in c["signal_kinds"] and "deploy" not in c for c in unset["batch"])
+    assert "deploy" not in unset["question"] and "Deploy" not in unset["shown"]
+    _deploy_main(root, "! make deploy {id}")
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert out["clear"] is False
+    for c in out["batch"]:
+        number = c["change"].split("-")[0]
+        assert c["deploy"] == f"make deploy {number}"
+        said = f"its deploy runs after its close: make deploy {number}"
+        assert c["signal_kinds"][c["signals"].index(said)] == "deploy"
+        assert f"Deploy after its close: make deploy {number}" in out["shown"]
+    clause = (
+        "each change's deploy (make deploy {id}) run from the main checkout after its close, "
+        "in order, stopping at the first owed or failed"
+    )
+    assert clause in out["question"], out["question"]
+    assert out["question"].replace(f", {clause}", "") == unset["question"]

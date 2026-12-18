@@ -35,6 +35,12 @@ while `checks_clearance()` clears them: the file the person's yes covered, or ch
 `gate --land --build` (the base branch's `[commands] build`, once at the tip, `build_due()`).
 Before the yes, `land-check` (and `land --by auto`'s recheck) runs one more, the base branch's
 `[land] probe`, from a fresh base tree, read-only, its answer a signal alone (`run_probe()`, 365).
+The host's deploy, the base branch's `[commands] land_deploy`, is never one of the factory's: `land
+--close` runs it through `sdlc`'s close, which runs it once after the change lands (448). Here it
+is only named: a `deploy` signal on every change (`base_deploy()`), so no batch that deploys
+passes itself, the question's clause and `shown`'s line, and the loop's stop after a close whose
+deploy is owed or failed, the change landed (`_deploy_stop()`), with each close's deploy in the
+exit JSON's `deploys`.
 """
 
 from __future__ import annotations
@@ -787,6 +793,8 @@ def land_shown(batch: list[dict]) -> str:
             lines += _cases_shown(c["cases"])
         if c.get("probe"):
             lines.append(f"  Host's probe: {c['probe']}")
+        if c.get("deploy"):
+            lines.append(f"  Deploy after its close: {c['deploy']}")
         disposed = [
             f"{u['text']} → {u['shown']}" if "shown" in u
             else f"{u['text']} → seed: {u['seed']}" if "seed" in u
@@ -889,8 +897,17 @@ BEHIND_SAID = (
 SIGNAL_KINDS = (
     "sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open", "finding",
     "assumed", "settled", "resolved", "fixed", "kept", "unreviewed", "auto_off", "undone", "checks",
-    "person", "cases", "probe", "nits", "held", "unread",
+    "person", "cases", "probe", "deploy", "nits", "held", "unread",
 )  # fmt: skip
+
+
+def base_deploy(root: Path) -> str | None:
+    """The base branch's `[commands] land_deploy` (448 R12), its leading `!` dropped, `{id}` left
+    in; None when unset or there is no base branch. Run by `sdlc.py close`, never by the factory:
+    the landing only names it."""
+    base = factory._base(root)
+    command = factory._base_command(root, base, "land_deploy") if base else None
+    return re.sub(r"^!\s*", "", command) if command else None
 
 
 # A hold autopilot wrote in the change's `runs/autopilot.md` (`autopilot.hold()`, 265): `- <stamp>
@@ -1226,6 +1243,10 @@ def land_signals(
         state, said = got
         add("probe", f"the host's probe refuses it: {said}" if state == "refused"
             else f"the host's probe didn't read: {said}")  # fmt: skip
+    # Every change's deploy, which `sdlc.py close` runs after its close (448 R12): a signal, so a
+    # batch that deploys never passes itself.
+    if deploy := base_deploy(worktree):
+        add("deploy", f"its deploy runs after its close: {_deploy_for(deploy, folder.name)}")
     if n := len(parts["nits"]):
         past = sum(i["reason"] == factory.CAP_REASON for i in nit_findings(worktree, folder, cfg))
         add(
@@ -1260,8 +1281,17 @@ def _cases_signals(cases: dict) -> list[str]:
     return out
 
 
+def _deploy_for(command: str, change: str) -> str:
+    """The base branch's deploy command as close runs it for `change`: `{id}` its number."""
+    return command.replace("{id}", change.split("-")[0])
+
+
 def land_question(
-    batch: list[dict], base: str, moves: int | None = None, gated: bool = True
+    batch: list[dict],
+    base: str,
+    moves: int | None = None,
+    gated: bool = True,
+    deploy: str | None = None,
 ) -> str:
     """The batch's question, worded here so the skill never words its own: each change shipped
     with its approver's impact or the one the person gives; a clause for the checks
@@ -1280,7 +1310,9 @@ def land_question(
     (`land.moves`, the default's when none is given), a move of the register alone aside (270);
     and its four answers, `yes, with a change` (a fix, another impact, or both, 275 R2) among
     them. Without `gated` (a base branch naming no `[commands] check`), it says the tip is
-    not gated, and why, in place of the gate's clause (217 R7)."""
+    not gated, and why, in place of the gate's clause (217 R7). With `deploy` (the base branch's
+    `land_deploy`, `base_deploy()`), a clause names each change's deploy, run by its close (448
+    R12)."""
     if moves is None:
         moves = factory.DEFAULTS["land"]["moves"]
     n = len(batch)
@@ -1332,6 +1364,9 @@ def land_question(
         parts.append(f"its far-behind changes {BEHIND_SAID.replace('the base', base, 1)}")
     if any(c["recover"] for c in batch):
         parts.append("with how to recover shown")
+    if deploy:
+        parts.append(f"each change's deploy ({deploy}) run from the main checkout after its "
+                     "close, in order, stopping at the first owed or failed")  # fmt: skip
     resolved = "a conflict resolved by one landing agent and reviewed again"
     gate = (
         "gated once at the tip (a red tip bisected, the change at fault left out with why and "
@@ -1417,6 +1452,9 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
         # Only a change `train --begin` brings up to date carries the key (415).
         if "behind" in kinds:
             entry["behind"] = True
+        # Only with the base branch's `land_deploy` set (448 R12): the command its close runs.
+        if "deploy" in kinds:
+            entry["deploy"] = _deploy_for(base_deploy(worktree), r["change"])
         if excluded:
             left_out.append({**entry, "excluded": excluded})
         elif len(batch) >= cfg["land"]["batch"]:
@@ -1427,7 +1465,8 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
     trunk = factory._base(root)
     base = trunk or "the base branch"
     gated = bool(trunk) and factory._base_check(root, trunk) is not None
-    question = land_question(batch, base, cfg["land"]["moves"], gated) if batch else None
+    deploy = base_deploy(root)
+    question = land_question(batch, base, cfg["land"]["moves"], gated, deploy) if batch else None
     return factory.emit({
         "batch": batch, "excluded": left_out, "over_limit": over, "clear": clear,
         "question": question, "shown": land_shown(batch) if batch else None,
@@ -4360,15 +4399,44 @@ def _clearance_now(main: Path, reading: dict) -> dict:
     return checks_clearance(tree, tree / factory.work_rel(tree) / name, state["changes"][name])
 
 
+def _deploy_stop(name: str, nxt: str, out: dict) -> dict | None:
+    """The loop's stop after `land --close` of `name` (448 R13): its deploy owed or failed, its
+    push refused, or both, with the change landed; None when neither. `sdlc.py close` ran the
+    deploy and never runs it again, so the way on is the person's, then `deployed`."""
+    deploy, push = out.get("deploy") or {}, out.get("push_failed")
+    state = deploy.get("state")
+    if state not in ("owed", "failed") and not push:
+        return None
+    number = name.split("-")[0]
+    reasons, ways = [], []
+    if push:
+        reasons.append("its push was refused")
+        ways.append(push)
+    if state == "owed":
+        reasons.append(f"its deploy is owed: {deploy.get('command')}")
+        ways.append(f"run {deploy.get('command')}")
+    elif state == "failed":
+        code = f" (exit {deploy['exit']})" if deploy.get("exit") is not None else ""
+        reasons.append(f"its deploy failed{code}: {deploy.get('line')}")
+        ways.append("fix its deploy and run it by hand")
+    if state in ("owed", "failed"):
+        ways += [f"then sdlc.py deployed {number}", f"then {RERUN}"]
+    return {
+        "next": nxt, "change": name, "cause": None,
+        "reason": f"{name} landed, but {' and '.join(reasons)}", "way_on": "; ".join(ways),
+    }  # fmt: skip
+
+
 def _run_end(
     main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
-    released: list[dict] | None = None,
+    released: list[dict] | None = None, deploys: list[dict] | None = None,
 ) -> int:  # fmt: skip
     """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`,
     `register_moves`, `gates`,
     `ungated`, `ejected` with each one's `reason` and `cause`), the undo of each ejection it
-    made, `released`, each hold its closes released (303 R8), as `land --close` gave them, and
-    `done` or `stopped`. A stop that names a change is recorded in its
+    made, `released`, each hold its closes released (303 R8), as `land --close` gave them,
+    `deploys`, each close's deploy as it reported it (448 R13), and `done` or `stopped`. A stop
+    that names a change is recorded in its
     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
     recorded its own."""
     state = factory.read_train(main)
@@ -4384,7 +4452,7 @@ def _run_end(
     else:
         keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
         summary = {k: reading.get(k) for k in keys}
-    out = {**summary, "undos": undos, "released": released or []}
+    out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or []}
     if stopped is None:
         return factory.emit({**out, "done": True})
     record = stopped.pop("record", False)
@@ -4444,11 +4512,12 @@ def _run_steps(main: Path) -> int:
         cancel.unlink(missing_ok=True)  # one no loop read: the loop it was for is gone
     undos: list[dict] = []
     released: dict[str, dict] = {}
+    deploys: list[dict] = []
     reading: dict = {}
     last = None
 
     def end(stopped: dict | None = None) -> int:
-        return _run_end(main, reading, undos, stopped, list(released.values()))
+        return _run_end(main, reading, undos, stopped, list(released.values()), deploys)
 
     while True:
         if cancel is not None and cancel.is_file():
@@ -4491,12 +4560,12 @@ def _run_steps(main: Path) -> int:
                 out = result["out"] or {}
                 if result["argv"][-1] == "--close":
                     released |= {r["change"]: r for r in out.get("released") or []}
-                if result["argv"][-1] == "--close" and out.get("push_failed"):
-                    return end({
-                        "next": nxt, "change": name, "cause": None,
-                        "reason": f"{name} landed, but its push was refused",
-                        "way_on": out["push_failed"],
-                    })  # fmt: skip
+                if result["argv"][-1] == "--close" and out.get("deploy"):
+                    deploys.append({"change": name, **out["deploy"]})
+                # Landed, but its push was refused or its deploy is owed or failed: a stop, never
+                # an ejection or an undo; the next close would refuse anyway (448 R13).
+                if result["argv"][-1] == "--close" and (held := _deploy_stop(name, nxt, out)):
+                    return end(held)
                 # A red gate or a failed check is the next reading's to read (R3); a refusal
                 # still stops the loop.
                 failed = result["code"] and result["argv"][0] not in ("gate", "accept")

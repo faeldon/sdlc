@@ -659,6 +659,16 @@ function seedCard(d) {
     d.problems.length ? fold(`seed ${d.seed}`, plural(d.problems.length, "problem"), d.problems) : null);
 }
 
+// A landed change's open deploy (448 R11): the person runs what it says, then `sdlc.py deployed`.
+// Never a change card: it has no column of its own and nothing to open.
+function deployCard(d) {
+  return h("div", { class: "card deploy", "data-deploy": d.change },
+    h("div", { class: "card-top" },
+      h("span", { class: "num" }, d.change),
+      h("span", { class: "badge" }, `deploy ${d.state}`)),
+    h("div", { class: "state" }, d.said));
+}
+
 // One seed in the register's view: what `status --all` prints of it and the lines it carries.
 // The one `status` recommends next is marked, in its text and for assistive tech.
 function seedRow(r, next) {
@@ -829,7 +839,8 @@ function render(st) {
   // A seed card's elapsed time, from `since` and the state's `at`, as the step track's is.
   const drafts = (st.seed_drafts || []).map((d) => ({ ...d,
     elapsed: d.since === null || d.since === undefined ? null : Math.max(Math.round(st.at - d.since), 0) }));
-  const key = JSON.stringify([NARROW.matches, st.changes, drafts, reg], shownAs);
+  const deploys = st.deploys || [];
+  const key = JSON.stringify([NARROW.matches, st.changes, drafts, reg, deploys], shownAs);
   if (key === last) return;
   last = key;
   if (open && open.seeds) paintSeeds();
@@ -844,11 +855,12 @@ function render(st) {
   const cols = columnOrder().map((col) => {
     const cards = st.changes.filter((c) => c.column === col.key);
     const seeds = col.key === "designing" ? drafts : [];
-    const n = cards.length + seeds.length;
+    const owed = col.key === "needs-you" ? deploys : [];
+    const n = cards.length + seeds.length + owed.length;
     return h("section", { class: `col ${col.key}`, "aria-label": col.label },
       h("div", { class: "col-head" }, h("h2", {}, col.label), h("span", { class: "who" }, col.who),
         h("span", { class: "count" }, n || "")),
-      n ? [...seeds.map(seedCard), ...cards.map(card)] : h("div", { class: "empty" }, "nothing waiting here"));
+      n ? [...owed.map(deployCard), ...seeds.map(seedCard), ...cards.map(card)] : h("div", { class: "empty" }, "nothing waiting here"));
   });
   $("board").replaceChildren(...cols);
   for (const d of $("board").querySelectorAll("details.fold")) d.open = unfolded.has(d.dataset.fold);

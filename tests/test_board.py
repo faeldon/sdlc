@@ -2201,8 +2201,8 @@ def test_the_render_key_holds_what_is_shown() -> None:
     the key holds seconds as the page renders them, never raw."""
     _, script = _page_parts()
     keys = re.findall(r"JSON\.stringify\(([^)]*\]?[^)]*)\)", script)
-    # 287: the seed cards and the register are in the one key too.
-    assert keys == ["[NARROW.matches, st.changes, drafts, reg], shownAs"], keys
+    # 287: the seed cards and the register are in the one key too; 448: and the open deploys.
+    assert keys == ["[NARROW.matches, st.changes, drafts, reg, deploys], shownAs"], keys
     shown = re.search(r"function shownAs\(k, v\) \{(.*?)\n\}", script, re.S)
     assert shown, "the replacer"
     body = shown.group(1)
@@ -4794,3 +4794,27 @@ def test_the_state_lists_the_persons_open_instructions(repo: Path) -> None:
     assert "h(" in band and "innerHTML" not in band
     ledger.unlink()
     assert board.state(repo)["instructions"] == []
+
+
+def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
+    """448 R11: `state()`'s `deploys` is `status`'s, read from the deploy record without writing
+    it; the page builds a card for each under Needs you with `h()`, apart from the change cards,
+    so no deploy enters `column()` or `needs_of()`."""
+    assert board.state(repo)["deploys"] == []
+    record = repo / ".git" / sdlc.DEPLOY_RECORD
+    record.write_text(
+        json.dumps({"290-open-two": {"state": "owed", "command": "./admin.sh 290", "at": "t"}}),
+        encoding="utf-8",
+    )
+    before = record.read_bytes()
+    st = board.state(repo)
+    [d] = st["deploys"]
+    assert (d["change"], d["state"], d["command"]) == ("290-open-two", "owed", "./admin.sh 290")
+    assert "sdlc.py deployed 290" in d["said"]
+    assert record.read_bytes() == before
+    assert all(c["change"] != "290-open-two" for c in st["changes"])
+    _, script = _page_parts()
+    card = re.search(r"function deployCard\(d\) \{(.*?)\n\}", script, re.S)
+    assert card, "the deploy card's builder"
+    assert "h(" in card.group(1) and "innerHTML" not in card.group(1)
+    assert "st.deploys" in script and 'col.key === "needs-you"' in script

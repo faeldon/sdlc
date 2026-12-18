@@ -362,6 +362,13 @@ UNTESTABLE_RE = re.compile(r"^\s*- UNTESTABLE:\s*(?!\s*(?i:none|n/?a)\.?\s*$)(.+
 # run nowhere, and the landing shows it for the person to run or confirm (`person_steps()`). An
 # empty answer is no step, as for `UNTESTABLE_RE`.
 PERSON_RE = re.compile(r"^\s*- PERSON:\s*(?!\s*(?i:none|n/?a)\.?\s*$)(.+?)\s*$")
+# A person's step the slow gate needs done first (448 R15): `[before build]` right after
+# `- PERSON:`, any case, any run of spaces inside, in one pair of backticks or none. Filed as a
+# blocking ledger line, `BEFORE_BUILD_TEXT` and the step, that autopilot never answers (R16, R17).
+BEFORE_BUILD_RE = re.compile(r"^`?\[\s*before\s+build\s*\]`?\s*", re.I)
+BEFORE_BUILD_TEXT = "Before the slow gate: "
+# The person's answers that take a before-build step off the landing's list (R18).
+BEFORE_BUILD_SETTLED_RE = re.compile(r"^\s*(done|not needed)\b", re.I)
 DROPPED_RE = re.compile(r"^\s*- DROPPED:\s*([a-z]+):\s*(.+?)\s*$")
 DROP_WHY = " — "
 # An answer may open with its change's id, `C<n>`, as the arbitrate prompt numbers them
@@ -2887,23 +2894,69 @@ def build_round(folder: Path) -> int:
     return max((int(n) for n in names if n.isdigit()), default=0)
 
 
-def person_steps(folder: Path) -> list[str]:
-    """The person's steps the current run's builder reports name (`PERSON_RE`), each once by its
-    whitespace collapsed, in round then line order: from `build/round-<N>.md` alone, N from the
-    run's first round (the newer of the newest restart's and the upgrade's, as
-    `_rounds_at_depth()` reads them) to the newest; an earlier run's were sent back with its code,
-    and a gate's or a landing's record is no builder report (250 R2)."""
+def person_step(line: str) -> tuple[str, bool] | None:
+    """A `- PERSON:` line's step, its whitespace collapsed and its `[before build]` marker
+    (`BEFORE_BUILD_RE`) dropped, and whether it had one (448 R15); None for no step."""
+    m = PERSON_RE.match(line)
+    if not m:
+        return None
+    text = m.group(1)
+    marked = BEFORE_BUILD_RE.match(text)
+    step = " ".join(text[marked.end() :].split()) if marked else " ".join(text.split())
+    return (step, bool(marked)) if step else None
+
+
+def person_lines(folder: Path) -> list[tuple[int, str, bool]]:
+    """Each person's step the current run's builder reports name, once, as (the round that first
+    names it, its step, whether it is marked before build), in round then line order: from
+    `build/round-<N>.md` alone, N from the run's first round (the newer of the newest restart's
+    and the upgrade's, as `_rounds_at_depth()` reads them) to the newest; an earlier run's were
+    sent back with its code, and a gate's or a landing's record is no builder report (250 R2)."""
     restarts, upgrade = read_restarts(folder)[0], read_upgrade(folder)[0]
     first = max([1] + [r["round"] for r in restarts[-1:]] + ([upgrade["round"]] if upgrade else []))
-    steps: list[str] = []
+    found: list[tuple[int, str, bool]] = []
     for n in range(first, build_round(folder) + 1):
         path = folder / "build" / f"round-{n}.md"
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-        for m in filter(None, map(PERSON_RE.match, lines)):
-            step = " ".join(m.group(1).split())
-            if step not in steps:
-                steps.append(step)
-    return steps
+        for step, before in filter(None, map(person_step, lines)):
+            if all(step != s for _, s, _ in found):
+                found.append((n, step, before))
+    return found
+
+
+def person_steps(folder: Path) -> list[str]:
+    """The person's steps the current run's builder reports name (`person_lines()`), each once,
+    a before-build step's marker dropped (448 R15), leaving out a before-build step whose ledger
+    line the person decided `done` or `not needed` (R18): it was done, or needed by nothing, before
+    the slow gate, so the landing never names it again."""
+    settled = {
+        d["text"]
+        for d in read_ledger(folder)
+        if d["kind"] == "blocking" and d.get("decided_by") == "person"
+        and BEFORE_BUILD_SETTLED_RE.match(d.get("answer") or "")
+    }  # fmt: skip
+    return [s for _, s, before in person_lines(folder)
+            if not (before and BEFORE_BUILD_TEXT + s in settled)]  # fmt: skip
+
+
+def before_build_raises(
+    folder: Path,
+) -> list[tuple[str, str, str, list[dict], str | None, str, str | None]]:
+    """Each before-build step of the current run's builder reports (448 R16) as a raise in
+    `raised_decisions()`'s shape: a blocking line, `BEFORE_BUILD_TEXT` and the step, from the
+    builder's round that first names it, its options `done` and `not needed`. Its why names the
+    step, so no two steps read as one raise (`reraise_of()`, `cmd_decisions()`'s `by_alts`)."""
+    options = [
+        {"option": "done", "notes": "you did it: the build goes on to its slow gate"},
+        {"option": "not needed", "notes": "the slow gate doesn't need it: the build goes on"},
+    ]
+    found = []
+    for n, step, before in person_lines(folder):
+        if before:
+            text = BEFORE_BUILD_TEXT + step
+            why = f"the builder marked `{step}` as needed before the slow gate runs"
+            found.append((f"builder round {n}", "blocking", text, options, why, text, None))
+    return found
 
 
 NO_DECISION = (
@@ -3340,7 +3393,7 @@ def raised_decisions(
                 text, rest = " ".join([m.group(3), *more]), lines[i + 1 + taken :]
                 found.append((source, m.group(1), text, *sub_lines(rest), m.group(3),
                               normal_reason(m.group(2))))  # fmt: skip
-    return found
+    return found + before_build_raises(folder)
 
 
 def _reply_sources(folder: Path) -> list[tuple[Path, str]]:
@@ -3932,6 +3985,8 @@ AUTOPILOT_FINDINGS = "a finding is the person's to read: autopilot never answers
 
 AUTOPILOT_AMENDS = "adding a requirement to the spec is the person's"
 
+AUTOPILOT_PERSON = "a step before the slow gate is the person's to do: autopilot never answers one"
+
 
 def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
     """What autopilot answers an open ledger line with, and why it can't: a default its assumed
@@ -3944,6 +3999,9 @@ def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
         return LOOK_SEEN, None
     if entry["kind"] == "finding":
         return None, AUTOPILOT_FINDINGS
+    if entry["text"].startswith(BEFORE_BUILD_TEXT):
+        # Ticking `done` would say a step nobody ran was run (448 R17).
+        return None, AUTOPILOT_PERSON
     if not entry["options"]:
         return None, f"{entry['id']} is blocking with no option recommended: it is the person's"
     answer = entry["options"][0]["option"]

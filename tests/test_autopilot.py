@@ -268,6 +268,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(L, "nit_findings", lambda root, folder, cfg: [])
     monkeypatch.setattr(L, "read_impact", lambda folder: "major")
     monkeypatch.setattr(L, "run_probe", lambda tree, command: ("refused", '"table empty"'))
+    monkeypatch.setattr(L, "base_deploy", lambda tree: "make deploy {id}")  # 448 R12
     _ledger(
         folder,
         DEFAULT_LINE,
@@ -3246,3 +3247,111 @@ def test_autopilots_replies_are_filed_redacted(tmp_path, capsys, monkeypatch, ta
         assert filed == "Planned: <redacted> first, then <redacted>.\n"
     else:
         assert filed == factory._placeholders(reply, root)
+
+
+# ---------------------------------------------------------------- 448. the host's deploy
+
+
+def test_the_preview_question_names_the_deploy(tmp_path, capsys, fake_sdlc, no_env) -> None:
+    """448 R14: with the base branch's `land_deploy` set, the question names the command its yes
+    approves; unset, it is as it was."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    _, unset = _run(capsys, ap.cmd_autopilot, root, "preview", None, ["drafts"], 20.0, 6.0, 1)
+    assert "deploy" not in unset["question"]
+    _on_main(root, "[commands]\nland_deploy = '! make deploy {id}'\n", "config.toml")
+    _, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, ["drafts"], 20.0, 6.0, 1)
+    clause = (
+        ", each landed change's deploy (make deploy {id}) run from the main checkout after its "
+        "close, the run ending at the first owed or failed"
+    )
+    assert clause in out["question"], out["question"]
+    assert out["question"].replace(clause, "") == unset["question"]
+
+
+def test_land_batch_reads_a_deploy_stop(tmp_path, monkeypatch) -> None:
+    """448 R14: a train stopped on a landed change's owed or failed deploy is a `deploy_stop`
+    naming the change and the command or line, which `apply_landing()` keeps in the state; a
+    stop on anything else is none."""
+    name = "008-one"
+    state = {"changes": {name: {"worktree": str(tmp_path)}}}
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    batch = [{"change": name, "signal_kinds": ["deploy"], "signals": ["x"]}]
+    stopped = {"next": "close", "change": name, "reason": "008-one landed, but its deploy is owed"}
+    deploys = [{"change": name, "state": "owed", "command": "./admin.sh 8"}]
+    outs = {"land-check": {"batch": batch},
+            "train": {"landed": [name], "stopped": stopped, "deploys": deploys}}  # fmt: skip
+
+    def step(main, argv, cwd):
+        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, [name])
+    assert got["landed"] == [name] and "./admin.sh 8" in got["deploy_stop"], got
+    assert name in got["deploy_stop"]
+    ap.apply_landing(tmp_path, state, got)
+    assert state["deploy_stop"] == got["deploy_stop"]
+    assert ap.end_reason(state).endswith(got["deploy_stop"]) and "deploy" in ap.end_reason(state)
+    outs["train"] = {"landed": [name], "deploys": [{"change": name, "state": "done"}]}
+    assert "deploy_stop" not in ap.land_batch(tmp_path, state, [name])
+
+
+def test_a_deploy_stop_ends_the_run_and_begins_no_train_after(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """448 R14: a landing whose train stopped on a deploy ends the run once the steps in flight
+    are done, its reason naming the deploy, and no train begins after it."""
+    root, _ = _own_repo(tmp_path, monkeypatch)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+    real_reply = steps.reply
+
+    def reply(argv, cwd):
+        if argv[:2] == ["train", "--run"]:
+            [name] = steps.batch
+            _git(root, "commit", "-q", "--allow-empty", "-m", f"Close {name}")
+            return {
+                "landed": [name],
+                "ejected": [],
+                "stopped": {"next": "close", "change": name, "reason": "deploy owed"},
+                "deploys": [{"change": name, "state": "owed", "command": "./admin.sh"}],
+            }
+        return real_reply(argv, cwd)
+
+    steps.reply = reply
+    _begin(root, capsys)
+    code, out = _loop(root, capsys)
+    assert "deploy" in out["reason"] and "./admin.sh" in out["reason"], out
+    runs = [i for i, (_, a) in enumerate(steps.log) if a[:2] == ["train", "--run"]]
+    assert len(runs) == 1, steps.log
+    after = [a for _, a in steps.log[runs[0] + 1 :]]
+    assert not any(a[:2] == ["train", "--begin"] for a in after), after
+
+
+def test_autopilot_never_answers_a_before_build_step(tmp_path, capsys, monkeypatch) -> None:
+    """448 R17: a blocking line filed for a before-build step is the person's: `autopilot_answer()`
+    gives `AUTOPILOT_PERSON`, `answer --by autopilot` refuses it and writes nothing, and the loop
+    holds the change."""
+    line = (
+        "- [ ] D1 (builder round 1, blocking): Before the slow gate: R4: create the tables, the "
+        "admin\n  - OPTION: done — you did it\n  - OPTION: not needed — nothing needs it\n"
+    )
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    path = folder / "decisions.md"
+    path.write_text("# Decisions\n\n" + line, encoding="utf-8")
+    [entry] = factory.read_ledger(folder)
+    assert factory.autopilot_answer(entry) == (None, factory.AUTOPILOT_PERSON)
+    before = path.read_bytes()
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    code, out = _run(capsys, factory.cmd_answer, root, "008", "D1", "autopilot")
+    assert code == 1 and out["refusals"] == [factory.AUTOPILOT_PERSON], out
+    assert path.read_bytes() == before
+    root, steps = _one_change(
+        tmp_path / "loop", capsys, monkeypatch, ["build", {"next": "decide", "pending": ["D1"]}]
+    )
+    steps.hooks["decisions"] = _writes_ledger(line)
+    _loop(root, capsys)
+    _, mine, folder = _only(root)
+    assert mine["place"] == "held" and factory.AUTOPILOT_PERSON in mine["why"], mine
+    assert "- [ ] D1" in (folder / "decisions.md").read_text(encoding="utf-8")

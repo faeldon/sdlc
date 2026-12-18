@@ -72,6 +72,13 @@ filled in, and `runs`: whether close runs it as its last step, after the push, w
 whatever `close_list` found. `runs` is read from the base branch's config before the merge, so a
 change can't turn on its own; `because` says why it is false when that config can't be read.
 
+The JSON's `deploy`, when the repo sets `commands.land_deploy` and the change is shipped, is the
+command with `{id}` filled in: close runs it once from the main checkout after the push (or the
+nudge) and before the cleanup. Like the cleanup, it is read from the base branch's config before
+the merge, so a change never turns on its own deploy. A dropped change has none. While another
+change's deploy is pending, owed or failed, close refuses, naming that change and `sdlc.py
+deployed <NNN>`, the person's word that it is done.
+
 The JSON's `deletes`, for a shipped change not yet merged, is what the fast-forward deletes from
 the main checkout's disk: `ignored`, tracked paths the change stopped tracking and its branch now
 ignores (usually data meant to stay local), and `other`, every other tracked path it removes. A
@@ -108,7 +115,10 @@ out `archive it to <where>, ` (and `and close it as not planned`). When `push.on
 with `…delete its branch, then push <git.base> to <remote>?`: the yes covers the push and every
 commit shown, and they can't be taken back once pushed. When `cleanup.runs` is true, end with
 `…, then run <cleanup.command>?`, after the push when there is one, the command word for word:
-the yes covers it, for this change only, and what it deletes isn't in git.
+the yes covers it, for this change only, and what it deletes isn't in git. When the JSON has
+`deploy`, put `, then run its deploy <deploy.command> from the main checkout` after the push and
+before the cleanup's clause, the command word for word: the yes covers it once, for this change,
+and what a deploy does is outside the repo.
 
 When `deletes` lists any path, follow `fast-forward <git.base> to it` with `, deleting from the
 main checkout <ignored paths> (now ignored) and <other paths>`: up to five paths in all,
@@ -167,6 +177,13 @@ failed), which never stops a close. With `fixes`, name each bug the `Close` comm
 fixed, from its `Sdlc-Fixes:` line. When the report has `ran`, say which code ran the close:
 `main's code` (the session's own copy of the plugin wasn't the main checkout's) or `merged code`
 (the change brought the plugin's scripts, so its own code ran the steps after the merge). With
+`deploy` in `done` (`deploy.state` `done`), say the deploy ran and exited 0. With `deploy.state`
+`owed`, say the change has landed and a person's step is owed: show `deploy.command` for the human
+to run (and `deploy.why` when set: a refused push never ran the deploy), then `sdlc.py deployed
+<NNN>` once it is done; no other change closes until then. With `deploy.state` `failed`, say the
+deploy failed (`deploy.exit`, `deploy.line`), the change has landed all the same and close never
+runs it again: the human fixes and runs it, then `sdlc.py deployed <NNN>`. With
+`deploy_record_failed`, say the record couldn't be written, so the deploy didn't run. With
 `cleanup` in `done`, say close ran `cleanup.command` and it exited 0. With `cleanup_failed`, say
 why, that the change has landed all the same, and end with `! <cleanup.command>` for the human
 to run once the cause is fixed: close won't run it again, since the change is gone. With

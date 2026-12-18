@@ -36,6 +36,7 @@ worktree_setup = "make setup {worktree}"    # after /sdlc:intent or /sdlc-factor
 close_list = "ls /tmp/cache-{suffix}"       # read-only: what a closed change left outside git
 close_cleanup = "! make drop {id}"          # handed to the human by /sdlc:close; never run by a skill
 close_cleanup_runs = false                  # true: close runs close_cleanup itself, last, behind its question
+land_deploy = "make deploy {id}"            # unset by default: close runs it from the main checkout after a change lands
 
 [docs]
 process = ".sdlc/SDLC.md"                   # the default: your answers to the plugin's process guide
@@ -125,7 +126,8 @@ The placeholders:
 
 The commands `sdlc.py` runs itself (`release.after_bump`, `release.prepare`, `release.publish`,
 `retro.evidence`, `retro.indicators`, `retro.test_times`, a project field's `command` lookup,
-`archive.command`, `commands.close_cleanup` under `close_cleanup_runs`, each acceptance check, and
+`archive.command`, `commands.close_cleanup` under `close_cleanup_runs`, `commands.land_deploy`,
+each acceptance check, and
 `cases.scope` and `cases.run`, from a checkout of the base branch) run as `sh -c "<command>"` from
 the repo root on every platform: `/bin/sh` on macOS and Linux, and on Windows the `sh` on `PATH`,
 Git for Windows', never `cmd.exe`. So one config means the same thing in every session, whichever
@@ -141,6 +143,34 @@ the worktree's and branch's removal and the push, for a shipped or a dropped cha
 it was before the merge, so a change that turns the switch on, or edits the command, takes effect
 from the next close. A cleanup that fails or times out is reported as `cleanup_failed` and handed to
 the human; the close has landed all the same, and won't run it again.
+
+`commands.land_deploy` names a landed change's deploy, `{id}` its number. Unset by default, and
+then close does nothing new. When the base branch's config from before the merge names it (so a
+change that adds or edits it takes effect from the next close, as the cleanup's keys do), `sdlc.py
+close` runs it once for a shipped change, from the main checkout, after the push (or the nudge)
+and before the cleanup, with thirty minutes to finish, and `/sdlc:close`'s question names it. A
+dropped change lands nothing, so it deploys nothing. The deploy's own output says what it means:
+
+- exit 0 is `done`, and close reports `deploy: {state: done}`;
+- a last non-empty stdout line `SDLC-OWED: <command>`, whatever the exit, is `owed`: a step only a
+  person can take, such as an admin-only migration. Close reports the command for the person to
+  run, and never runs it itself;
+- any other exit, a timeout or a command that can't start is `failed`, with its exit and its last
+  line.
+
+Either way the change has landed and close exits 0. Close never retries a deploy, a rerun of close
+included: a deploy has effects outside the repo. A refused push never runs the deploy: it is
+`owed`, its command the deploy itself, and `why` says the push was refused.
+
+Close keeps each deploy that isn't done in `sdlc-deploy.json` in the git common dir, state like the
+caches, in no checkout. It writes `pending` with the `Close` commit, under the same lock, so a close
+that stops before its deploy still leaves it seen, and runs the deploy only while that entry is
+`pending`. A `done` deploy leaves no entry; an `owed` or `failed` one keeps its command or line.
+While any entry is there for another change, in any state, close refuses the next change (and
+`--check` says so), naming what to run, then `sdlc.py deployed <NNN>`: the person's word that the
+deploy is done, which removes the entry and runs nothing. `status` and the board show each entry
+under Needs you until then. The factory's landing train stops after a close whose deploy is owed
+or failed, with that change landed (*The factory*, `plugins/factory/README.md`).
 
 A version line is `"version": "1.2.0"` (JSON) or `version = "1.2.0"` (TOML). A file with none,
 or more than one, is refused rather than guessed at.

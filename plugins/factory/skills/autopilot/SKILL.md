@@ -119,6 +119,11 @@ Ask `--preview`'s `question` literally, as printed; never word your own. Its for
 
 > `Run autopilot toward <goal.arg> "<goal.title>" (<goal.source>) until $<usd> or <hours> hours are spent, review debt reaches <debt> or change risk <risk>, or you turn it off: it plans seeds from the register toward that goal within these bounds, opens their intents, drafts and copies their specs unseen, builds them, answers every escalated call on its default (recorded as autopilot's, never yours), holds what touches a guard or a contract, and lands the rest in batches as by=autopilot, pushed as git.push says? (yes / no)`
 
+When the base branch names `[commands] land_deploy`, `--preview`'s question adds `, each landed
+change's deploy (<command>) run from the main checkout after its close, the run ending at the
+first owed or failed` after `by=autopilot`: ask it as printed. A landing whose deploy is owed or
+failed ends the run, and its end reason names the change and what the person runs.
+
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and `autopilot --preview`'s
 `shown`, exactly as printed, as the `preview` of each yes option. A preview past 40 lines keeps its

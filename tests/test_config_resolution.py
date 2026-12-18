@@ -201,6 +201,19 @@ def test_metrics_reads_transcripts_by_default_and_a_host_can_turn_it_off(tmp_pat
     assert "metrics.idle_minutes must be a whole number, 1 or more" in out["warnings"]
 
 
+def test_land_deploy_is_a_known_key_unset_by_default(tmp_path: Path, capsys):
+    """448 R1: `[commands] land_deploy`, the deploy close runs after a change lands, is null until a
+    host names it, and naming it draws no unknown-key warning."""
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["land_deploy"] is None
+    host = tmp_path / ".sdlc"
+    host.mkdir()
+    (host / "config.toml").write_text('[commands]\nland_deploy = "make deploy {id}"\n')
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["land_deploy"] == "make deploy {id}"
+    assert not any("land_deploy" in w for w in out["warnings"])
+
+
 def test_a_review_in_work_is_read_in_the_checkout_it_runs_in(tmp_path: Path, capsys):
     """.sdlc/work/ is committed, so a review kept there (the default until it moved to docs/) is in
     every checkout, and a worktree reads its own copy, at a path relative to it."""

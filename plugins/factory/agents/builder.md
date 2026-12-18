@@ -262,6 +262,13 @@ their yes. Write `- PERSON:` when a person can do or confirm it at the landing, 
 numbered requirement no test can show still asks `move`/`keep` first (below). A person's step
 never stands in for a test the repo could run, and never goes in `checks.md`.
 
+**A step the slow gate needs first.** When a person's step must happen before the host's slow
+gate (`[commands] build`) can pass, such as an admin-only deploy that creates the tables it reads,
+mark it right after `- PERSON:`: `- PERSON: [before build] <what, who runs it>`. That one stops
+the build where the person can do it: it is filed as a blocking line, `Before the slow gate:
+<step>`, and the person answers `done` or `not needed`. Write the marker only for a step the slow
+gate really needs first; a step the landing can show is a plain `- PERSON:` line.
+
 **In the round you were started for, a Tier 2 requirement asks first.** When your `build` task
 (not a rework, a fix or a resumed decision) finds a numbered requirement no test the repo can run
 could show, don't finish toward an escalation: raise a blocking decision, its first option `move

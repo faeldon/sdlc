@@ -865,7 +865,11 @@ running, the person's, or still within its minutes is left as it is.
      reconsidered; only an ESCALATE with a `## Reconsider the approach` section passes the next
      call. When `verdicts` lists `person`, the person's steps the builder named (`- PERSON:`),
      the approver is told of them, to judge the rest as if each is done at the landing; they stop
-     nothing, and the landing shows them to the person.
+     nothing, and the landing shows them to the person. A step the builder marked `- PERSON:
+     [before build]`, one the slow gate needs done first, is the exception: `decisions` files it
+     as a blocking line, `Before the slow gate: <step>`, with the options `done` and `not
+     needed`, so `verdicts` names `decide` and the person answers it now, as any blocking line;
+     one they answer `done` or `not needed` leaves `person`.
 
      ```bash
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py carry <NNN> && \

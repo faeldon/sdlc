@@ -148,7 +148,12 @@ through `LOCK_HELD_ENV`), so no `File` commit comes between the two, and refuses
 another change's commits (`_carries_others()`), which a stopped train leaves. The host's
 `close_cleanup` is read from the base branch's config as it was before the merge (`_config_at()`),
 so a change can't turn on its own, and it is the one thing close deletes beyond the change's own
-folder, worktree and branch, only behind the question's yes. In this repo, close hands itself to
+folder, worktree and branch, only behind the question's yes. The host's `land_deploy`, read the
+same way, is the one host command close runs for a landed change (`_step_deploy()`), once, after
+the push and before the cleanup, never retried: owed (`SDLC-OWED:`) or failed is a report key,
+never a failed close. Its record, `DEPLOY_RECORD` in the git common dir, holds it `pending` from
+the `Close` commit, under the same lock, until it is done or the person's `deployed`, and close
+refuses another change while it holds one (`_open_deploys()`). In this repo, close hands itself to
 `main`'s script and then to the merged one (`_handoff()`), and the commands ship runs from a
 change's worktree to the change's own script (`_own_script()`): CONTRIBUTING.md, *When a change
 lands*.
@@ -385,7 +390,9 @@ starts the base branch's `[ui] serve` and runs its `[ui] shoot` for a UI reviewe
 a fresh base tree, read-only and with no prompt, reading its `SDLC-PROBE:` last line into a
 `probe` signal, never an exclusion (`run_probe()`, 365). Landing, in `scripts/landing.py`, is the
 one place it commits,
-through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`): a batch lands as a train
+through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`), so `land --close` runs
+the host's deploy through `sdlc`'s close, never a deploy of its own, and the loop stops after a
+close whose deploy is owed or failed (`_deploy_stop()`): a batch lands as a train
 (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
 committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own
 rebase (`resolve --onto`), the gate run once at the tip and a red tip bisected by prefix, the change

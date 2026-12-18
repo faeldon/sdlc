@@ -139,8 +139,8 @@ HELP_ORDER = (
     "status", "new", "vet", "ship", "next", "undone", "bugs", "inbox-commit", "intake",
     "closes", "preflight", "mark-triaged", "needs-info", "next-entry", "nits", "groups", "checks",
     "findings", "accept", "gate", "cases", "run-cases", "drop", "upgrade", "base", "resolve",
-    "close", "sync", "lookup", "config", "readiness", "drift", "record", "setup-commit", "reset",
-    "update",
+    "close", "deployed", "sync", "lookup", "config", "readiness", "drift", "record",
+    "setup-commit", "reset", "update",
     "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "board",
 )  # fmt: skip
 
@@ -262,6 +262,10 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # run by close itself as its last step, behind its question. Never run by a skill.
         "close_cleanup": None,
         "close_cleanup_runs": False,
+        # A landed change's deploy; {id}. Run by close from the main checkout after the push and
+        # before the cleanup, behind its question; its last line `SDLC-OWED: <command>` is a
+        # person's step owed (448).
+        "land_deploy": None,
     },
     # The process's own docs live in .sdlc/ beside its config, leaving docs/ to the host.
     "docs": {
@@ -4724,6 +4728,109 @@ def _refused(why: str) -> int:
 def _ledger_dir(root: Path) -> Path | None:
     """The git common dir, where the factory's records ledger lives; None outside a repo."""
     return git_common_dir(root)
+
+
+# A landed change's deploy until it is done (448): `{<change>: {state, command?, line?, exit?,
+# why?, at}}` in the git common dir, state like the caches, never in a tree. Close writes
+# `pending` under `_main_lock()` with its `Close` commit and rewrites it after the deploy; the
+# person's `deployed` removes it. `state` is `pending`, `owed` or `failed`; a done deploy has none.
+DEPLOY_RECORD = "sdlc-deploy.json"
+
+
+def deploy_record(home: Path) -> dict[str, dict]:
+    """Every open deploy, by change folder name; {} when there is none or it won't read. Writes
+    nothing, so `status` and the board read it freely."""
+    where = git_common_dir(home)
+    try:
+        data = json.loads((where / DEPLOY_RECORD).read_text(encoding="utf-8")) if where else {}
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict) and isinstance(k, str)}
+
+
+def _write_deploy_record(home: Path, change: str, entry: dict | None) -> str | None:
+    """Set `change`'s entry, or remove it with `entry` None; why not, or None. The caller holds
+    `_main_lock()`, so no two writes interleave. The file goes once it holds nothing."""
+    where = git_common_dir(home)
+    if where is None:
+        return "no git common dir to keep it in"
+    data = deploy_record(home)
+    if entry is None:
+        data.pop(change, None)
+    else:
+        data[change] = entry
+    path = where / DEPLOY_RECORD
+    try:
+        if not data:
+            path.unlink(missing_ok=True)
+            return None
+        tmp = path.with_name(f"{DEPLOY_RECORD}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        return str(e)
+    return None
+
+
+def deploy_line(change: str, entry: dict) -> str:
+    """One open deploy as close's refusal and `status` say it: the change, its state, what the
+    person runs or reads, and `sdlc.py deployed <NNN>`, the way on."""
+    number = change.split("-")[0]
+    done = f"then sdlc.py deployed {number}"
+    state = entry.get("state")
+    if state == "owed":
+        why = f" ({entry['why']})" if entry.get("why") else ""
+        return f"{change}'s deploy is owed{why}: run {entry.get('command')}, {done}"
+    if state == "failed":
+        code = f" (exit {entry['exit']})" if entry.get("exit") is not None else ""
+        said = entry.get("line")
+        return f"{change}'s deploy failed{code}: {said}; fix it and run it by hand, {done}"
+    return (
+        f"{change}'s deploy is pending: its close stopped before its deploy ran; rerun /sdlc:close "
+        f"{number}, or run {entry.get('command')} by hand, {done}"
+    )
+
+
+def deploys_of(home: Path) -> list[dict]:
+    """Every open deploy as `status` and the board show it (448 R11): `change`, its entry's
+    fields but its time, and `line`'s wording as `said`, sorted by change. Writes nothing."""
+    found = deploy_record(home)
+    return [
+        {"change": name, **{k: v for k, v in entry.items() if k != "at"},
+         "said": deploy_line(name, entry)}
+        for name, entry in sorted(found.items())
+    ]  # fmt: skip
+
+
+def cmd_deployed(root: Path, ident: str) -> int:
+    """The person's word that a change's owed or failed deploy is done (448 R10): remove its
+    entry from `DEPLOY_RECORD`, under `_main_lock()` so it never races a close's write. It never
+    runs the deploy. No entry is a refusal, and nothing is written."""
+    main = main_root(root)
+    with closing._main_lock(main):
+        found = [k for k in deploy_record(main) if names_change(k, ident)]
+        if len(found) != 1:
+            return _refused(
+                f"{ident!r} names {len(found) or 'no'} recorded deploy(s)"
+                + (f": {', '.join(found)}" if found else "")
+            )
+        entry = deploy_record(main)[found[0]]
+        if err := _write_deploy_record(main, found[0], None):
+            return _refused(f"the deploy record couldn't be written: {err}")
+    print(json.dumps({"removed": found[0], "was": entry}, indent=2, ensure_ascii=False))
+    return 0
+
+
+@command(
+    "deployed",
+    "the person's word that a landed change's owed or failed deploy is done: remove its entry "
+    "from the deploy record, so the next close goes ahead; runs nothing",
+    arg("id", help="the change, e.g. 023"),
+)
+def cli_deployed(root: Path, home: Path, args) -> int:
+    return cmd_deployed(root, args.id)
 
 
 def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
@@ -13848,9 +13955,13 @@ def print_status(a: dict) -> None:
 
     # Last, so the answer to "what needs me?" is the line the eye ends on: the board's last state.
     recs, closing = states["needs-you"]
-    print(f"\n■ Needs you: {len(recs) + len(closing)}")
-    if not recs and not closing:
+    # A landed change's open deploy (448 R11) is the person's too: no change, just its line.
+    deploys = a.get("deploys") or []
+    print(f"\n■ Needs you: {len(recs) + len(closing) + len(deploys)}")
+    if not recs and not closing and not deploys:
         print("    nothing")
+    for d in deploys:
+        print(f"  ⧗ {d['said']}")
     indent = " " * 30
     for rec in recs + closing:
         lines = _change_lines(rec, a) if rec in recs else [_close_line(rec, a)]
@@ -13923,9 +14034,11 @@ def cli_status(root: Path, home: Path, args) -> int:
                                       "seeds": found["seeds"]},
                           "direction": direction_open(home, cfg),
                           "outcomes": outcomes, "instructions": lines,
-                          "changes": _stalled_changes(root, home, a)}))  # fmt: skip
+                          "changes": _stalled_changes(root, home, a),
+                          "deploys": deploys_of(home)}))  # fmt: skip
         return 0
     a["ready"] = ready_to_close(root) + held_by_rebase(home)
+    a["deploys"] = deploys_of(home)
     # Unconfigured, status shows only a count, so the intents behind it aren't read.
     cfg = load_config(home)[0]
     a["trunk"] = cfg["git"]["base"]

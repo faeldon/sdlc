@@ -1003,6 +1003,57 @@ def _cleanup_plan(cfg: dict | None, fallback: dict, number: str) -> dict | None:
     return plan
 
 
+DEPLOY_TIMEOUT = 1800  # seconds for the host's deploy; a hung one is failed, never run again
+DEPLOY_OWED_RE = re.compile(r"^SDLC-OWED:(.*)$")
+DEPLOY_LINE = 300  # characters of a failed deploy's last line the record keeps
+
+
+def deploy_outcome(code: int, stdout: str, stderr: str) -> dict:
+    """What a deploy's run means (448 R4, R5), pure: `owed` with the command the person types
+    when stdout's last non-empty line, trailing whitespace and `\\r` dropped, is `SDLC-OWED:
+    <command>`, whatever the exit; else `done` on exit 0; else `failed` with the exit and the last
+    non-empty line of stderr, else stdout, cut to `DEPLOY_LINE`. A marker with nothing after it is
+    a failure, and its own line is said."""
+    lines = [ln.rstrip() for ln in stdout.splitlines() if ln.strip()]
+    if lines and (m := DEPLOY_OWED_RE.match(lines[-1])):
+        if command := m.group(1).strip():
+            return {"state": "owed", "command": command}
+        return {"state": "failed", "exit": code, "line": lines[-1]}
+    if code == 0:
+        return {"state": "done"}
+    said = [ln.strip() for ln in stderr.splitlines() if ln.strip()] or lines
+    return {
+        "state": "failed",
+        "exit": code,
+        "line": (said[-1].strip() if said else "no output")[:DEPLOY_LINE],
+    }
+
+
+def _deploy_plan(cfg: dict | None, fallback: dict, number: str) -> dict | None:
+    """What close's deploy runs: `land_deploy` with `{id}` filled and a leading `!` dropped, as
+    `_cleanup_plan()` does, from `cfg`, the base branch's config from before the merge. With that
+    unreadable (None), the command comes from `fallback` with `because`: it isn't run, and is
+    owed. None when no deploy is set."""
+    command = (cfg or fallback)["commands"]["land_deploy"]
+    if not command:
+        return None
+    plan = {"command": re.sub(r"^!\s*", "", command.replace("{id}", number))}
+    if cfg is None:
+        plan["because"] = "the base branch's config from before the merge can't be read"
+    return plan
+
+
+def _open_deploys(c: _Close) -> list[str]:
+    """Close's refusals for another change's open deploy (448 R9): one for each entry in the
+    deploy record that isn't this change's, in any state."""
+    found = sdlc.deploy_record(c.main)
+    return [
+        f"{sdlc.deploy_line(name, entry)}; no other change closes until then"
+        for name, entry in sorted(found.items())
+        if name != c.branch
+    ]
+
+
 def _carries_others(main: Path, branch: str, trunk: str) -> list[str]:
     """The other changes whose folders a commit in `<trunk>..<branch>` adds or changes: a branch
     stacked on another change's commit by a landing train that didn't finish."""
@@ -1047,6 +1098,8 @@ class _Close:
         self.start = ""  # the start ref, `BASE_REF` + the branch
         self.plan: dict = {}  # the push plan
         self.wipe: dict | None = None  # the cleanup plan
+        self.deploy: dict | None = None  # the deploy plan (448)
+        self.unrecorded: str | None = None  # why its `pending` entry couldn't be written
         self.kept: dict = {}  # a drop's `reached` and `reason`
         self.captured: list[str] = []  # the measure step's trailers
 
@@ -1110,6 +1163,7 @@ def cmd_close(root: Path, ident: str | None, check_only: bool = False) -> int:
     steps = _close_steps(c)
     if check_only:
         names = [name for name, _ in steps] + (["push"] if c.plan["on"] else [])
+        names += ["deploy"] if c.deploy else []
         names += ["cleanup"] if c.wipe and c.wipe["runs"] else []
         c.report["skipped"] = [f"{name} (--check)" for name in names]
         return _emit(c.report, 0)
@@ -1220,6 +1274,9 @@ def _close_refusals(c: _Close) -> bool:
     # before its merge: once merged, it is on the base branch already, and a rerun finishes.
     if kind == "shipped" and not landed:
         report["refusals"] += _output_refusals(c)
+        # Another change's deploy still open holds every merge (448 R9), checked again under the
+        # lock before the merge (`_step_merge()`). A drop lands nothing, so it is never held.
+        report["refusals"] += _open_deploys(c)
     # What the `Close` commit does to the register, checked before anything is written: against
     # the base's register now, and again under the lock when it is written.
     if kind == "shipped" and not (
@@ -1275,6 +1332,9 @@ def _close_preview(c: _Close) -> None:
         at = sdlc._config_at(main, start)
     if wipe := _cleanup_plan(at, cfg, branch.split("-")[0]):
         report["cleanup"] = c.wipe = wipe
+    # The deploy's config is the same `at`: a change never turns on its own (448 R3).
+    if kind == "shipped" and (deploy := _deploy_plan(at, cfg, branch.split("-")[0])):
+        report["deploy"] = c.deploy = deploy
     # What the fast-forward deletes from the main checkout, for the question to name: a file the
     # change stopped tracking goes from disk there too, whatever the ignore rules now say.
     if kind == "shipped" and not landed:
@@ -1358,12 +1418,18 @@ def _run_close_steps(c: _Close, steps: list[tuple[str, object]]) -> int:
         _step_push(c)
     elif nudge := sdlc._nudge(main, c.cfg):
         report["unpushed"] = nudge
+    if c.deploy:
+        _step_deploy(c)
     if c.wipe and c.wipe["runs"]:
         _step_cleanup(c)
     return _emit(report, 0)
 
 
 def _step_merge(c: _Close) -> str | None:
+    # Under `_main_lock()`: a deploy another close recorded since `_close_refusals()` read it
+    # still holds this merge (448 R9), since each close writes its `pending` under the same lock.
+    if not c.landed and (held := _open_deploys(c)):
+        return "; ".join(held)
     return sdlc._git_err(c.main, "merge", "--ff-only", "-q", c.branch)
 
 
@@ -1424,7 +1490,17 @@ def _step_remove_folder(c: _Close) -> str | None:
     at = sdlc._git(c.main, "rev-parse", "--verify", "-q", c.start)
     based = [f"{sdlc.BASE_KEY}: {at}"] if at else []
     trailers = c.captured + based + fixes + origin_trailer(c.main, c.branch)
-    return _close_commit(c.main, c.branch, c.sha, where, trailers, closes, c.report)
+    folder = f"{sdlc.work_rel(c.main)}/{c.branch}"
+    tracked = bool(sdlc._git(c.main, "ls-files", folder))
+    err = _close_commit(c.main, c.branch, c.sha, where, trailers, closes, c.report)
+    if err is None and tracked and c.deploy:
+        # This run made the `Close` commit: the deploy is owed from now, inside the same hold of
+        # `_main_lock()`, so a close that stops before it runs still leaves it seen (448 R8).
+        entry = {"state": "pending", "command": c.deploy["command"], "at": sdlc._checked_now()}
+        c.unrecorded = sdlc._write_deploy_record(c.main, c.branch, entry)
+        if c.unrecorded:
+            c.report["deploy_record_failed"] = c.unrecorded
+    return err
 
 
 def _step_tell_issues(c: _Close) -> None:
@@ -1483,6 +1559,54 @@ def _step_push(c: _Close) -> None:
         return
     c.plan["closed"] = sent["closes"] if sent else []
     c.report["done"].append("push")
+
+
+def _step_deploy(c: _Close) -> None:
+    # Never a refusal, like the push and the cleanup: the change has landed. Run only while its
+    # record says `pending`, so no rerun of close runs it twice (448 R5, R8); never after a push
+    # that was refused (R6), nor with no `pending` entry written, both then owed.
+    plan, report = c.deploy, c.report
+    entry = sdlc.deploy_record(c.main).get(c.branch)
+    owed = None
+    if c.unrecorded:
+        owed = "the deploy record couldn't be written"
+    elif "push_failed" in report:
+        owed = "the push was refused"
+    elif plan.get("because"):
+        owed = plan["because"]
+    if owed:
+        outcome = {"state": "owed", "command": plan["command"], "why": owed}
+    elif not entry or entry.get("state") != "pending":
+        # Done, or owed or failed, in an earlier close: never run again.
+        report["deploy"] = {**plan, "ran": False, "why": "its record holds no pending deploy"}
+        return
+    else:
+        outcome = _run_deploy(c.main, plan["command"])
+    report["deploy"] = outcome
+    if outcome["state"] == "done":
+        report["done"].append("deploy")
+    if c.unrecorded:
+        return
+    with _main_lock(c.main):
+        kept = None if outcome["state"] == "done" else {**outcome, "at": sdlc._checked_now()}
+        if err := sdlc._write_deploy_record(c.main, c.branch, kept):
+            report["deploy_record_failed"] = err
+
+
+def _run_deploy(main: Path, command: str) -> dict:
+    """Run the host's deploy once from the main checkout and read its outcome
+    (`deploy_outcome()`); a timeout or a command that can't start is `failed`."""
+    try:
+        ran = subprocess.run(
+            sdlc._sh(command), cwd=main, capture_output=True, encoding="utf-8",
+            errors="replace", timeout=DEPLOY_TIMEOUT, stdin=subprocess.DEVNULL,
+            env=sdlc.host_env(),
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return {"state": "failed", "exit": None, "line": f"timed out after {DEPLOY_TIMEOUT}s"}
+    except OSError as e:
+        return {"state": "failed", "exit": None, "line": f"didn't run: {e}"[:DEPLOY_LINE]}
+    return deploy_outcome(ran.returncode, ran.stdout or "", ran.stderr or "")
 
 
 def _step_cleanup(c: _Close) -> None:

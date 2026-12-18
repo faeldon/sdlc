@@ -127,6 +127,7 @@ READS_CONFIG = {
         "commands.close_list",
         "commands.close_cleanup",
         "commands.close_cleanup_runs",
+        "commands.land_deploy",
         "archive.target",
         "git.base",
     ],

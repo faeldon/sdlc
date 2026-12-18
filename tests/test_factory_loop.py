@@ -2666,3 +2666,102 @@ def test_amend_refuses_autopilots_line_and_tier_1(tmp_path, capsys) -> None:
     intent.write_text(intent.read_text(encoding="utf-8").replace("tier: 2", "tier: 1"), "utf-8")
     code, out = _amend(root, capsys)
     assert code == 1 and "Tier 2" in out["refusals"][0], out
+
+
+# ---------------------------------------------------------------- a step before the slow gate (448)
+
+
+@pytest.mark.parametrize(
+    ("line", "step", "before"),
+    [
+        ("- PERSON: [before build] run the admin deploy, the maintainer",
+         "run the admin deploy, the maintainer", True),
+        ("- PERSON: [Before Build] R4: create the tables, the admin",
+         "R4: create the tables, the admin", True),
+        ("- PERSON: [ before   build ] make the tables, the admin",
+         "make the tables, the admin", True),
+        ("- PERSON: `[before build]` R4: make the tables, the admin",
+         "R4: make the tables, the admin", True),
+        ("- PERSON: [BEFORE BUILD]  upload the key, the person",
+         "upload the key, the person", True),
+        ("- PERSON: R4: make the tables [before build], the admin",
+         "R4: make the tables [before build], the admin", False),
+        ("- PERSON: R4: upload the logo, the person", "R4: upload the logo, the person", False),
+    ],
+)  # fmt: skip
+def test_the_before_build_marker_is_read_right_after_person(line, step, before) -> None:
+    """448 R15: `[before build]` right after `- PERSON:`, any case, any run of spaces inside, with
+    or without one pair of backticks, marks the step; anywhere else it is the step's own text."""
+    assert factory.person_step(line) == (step, before)
+
+
+def test_person_steps_list_a_marked_step_without_its_marker(tmp_path) -> None:
+    """448 R15: `person_steps()` keeps listing a before-build step, its marker dropped."""
+    root = _change(tmp_path)
+    _build_report(
+        root, 1, "- PERSON: [before build] R4: create the tables, the admin\n",
+        "- PERSON: upload the logo, the person\n",
+    )  # fmt: skip
+    folder = root / ".sdlc" / "work" / NAME
+    assert factory.person_steps(folder) == [
+        "R4: create the tables, the admin", "upload the logo, the person",
+    ]  # fmt: skip
+
+
+def test_a_before_build_step_is_filed_once_as_a_blocking_line(tmp_path, capsys) -> None:
+    """448 R16: `decisions` files each before-build step once as an open blocking line, its text
+    `Before the slow gate: <step>`, from the builder's round, its options `done` then `not
+    needed`; `verdicts` then names `decide`, and a rerun, or a later round repeating it, adds
+    nothing."""
+    root = _change(tmp_path)
+    _build_report(
+        root, 1, "- PERSON: [before build] R4: create the tables, the admin\n",
+        "- PERSON: [before build] load the seed rows, the admin\n",
+        "- PERSON: upload the logo, the person\n",
+    )  # fmt: skip
+    _round(root, 1)
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["added"] == ["D1", "D2"], out
+    folder = root / ".sdlc" / "work" / NAME
+    ledger = factory.read_ledger(folder)
+    assert [d["text"] for d in ledger] == [
+        "Before the slow gate: R4: create the tables, the admin",
+        "Before the slow gate: load the seed rows, the admin",
+    ]
+    for d in ledger:
+        assert (d["kind"], d["source"], d["open"]) == ("blocking", "builder round 1", True)
+        assert [o["option"] for o in d["options"]] == ["done", "not needed"]
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["pending"]) == ("decide", ["D1", "D2"]), out
+    before = (folder / "decisions.md").read_text(encoding="utf-8")
+    _run(capsys, factory.cmd_decisions, root, "008")
+    assert (folder / "decisions.md").read_text(encoding="utf-8") == before
+    _build_report(root, 2, "- PERSON: [before build] R4: create the tables, the admin\n")
+    _run(capsys, factory.cmd_decisions, root, "008")
+    assert (folder / "decisions.md").read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(
+    ("answer", "listed"),
+    [("done", False), ("not needed: the gate reads none", False), ("later", True), (None, True)],
+)
+def test_a_decided_before_build_step_leaves_the_persons_steps(tmp_path, capsys, answer, listed):
+    """448 R18: a before-build step the person decided `done` or `not needed` leaves
+    `person_steps()`, so the landing never names it again; open, or answered otherwise, it
+    stays."""
+    root = _change(tmp_path)
+    _build_report(root, 1, "- PERSON: [before build] R4: create the tables, the admin\n")
+    _run(capsys, factory.cmd_decisions, root, "008")
+    folder = root / ".sdlc" / "work" / NAME
+    path = folder / "decisions.md"
+    if answer is not None:
+        text = path.read_text(encoding="utf-8")
+        line = (
+            "- [ ] D1 (builder round 1, blocking): Before the slow gate: R4: create the tables, "
+            "the admin"
+        )
+        assert line in text, text
+        ticked = line.replace("- [ ]", "- [x]") + f"{factory.DECIDED}{answer}"
+        path.write_text(text.replace(line, ticked), encoding="utf-8")
+    want = ["R4: create the tables, the admin"] if listed else []
+    assert factory.person_steps(folder) == want

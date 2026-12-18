@@ -188,7 +188,13 @@ reviewing, and deciding whether to escalate.
   base commit with the same changes in the same order (its build record says `build: reused from
   land-<n>`, and the loop's output says so), and stops only where you're needed (any other ejection, a train stop, a red
   build, checks changed since your yes that the script's read-only list and the approver haven't
-  both cleared, a refused push, a command or agent that fails), naming why and the way on. A
+  both cleared, a refused push, a deploy owed or failed, a command or agent that fails), naming
+  why and the way on. When the base branch names `[commands] land_deploy`, each change's
+  `sdlc.py close` runs its deploy after its close (the factory runs none of its own), every
+  change carries a `deploy` signal so the batch never passes itself, and the question names the
+  command. A deploy that is owed (its last line `SDLC-OWED: <command>`) or failed stops the train
+  with that change landed, never an ejection or an undo: run what the stop says, then `sdlc.py
+  deployed <NNN>`, then `/sdlc-factory:land` again. Autopilot ends its run there. A
   step that fails on git's lock (another git process holding `index.lock`) is tried again after a
   short wait, a few times, before it stops, and that stop names the lock and never ejects; rerun
   `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
@@ -578,7 +584,12 @@ spec.
   stops nothing.
 - **A step only a person can take waits for the landing.** An upload, a value typed in by hand, an
   approval on a canvas or a paid eval is the builder's `- PERSON: <what, who runs it>` line, not
-  `- UNTESTABLE:`, in any round, `none` or `n/a` naming none. It stops nothing: a round with kept
+  `- UNTESTABLE:`, in any round, `none` or `n/a` naming none. One the slow gate (`[commands]
+  build`) needs done before it runs, such as an admin-only deploy that makes the tables it reads,
+  is marked `- PERSON: [before build] <step>`: `decisions` files it as a blocking line,
+  `Before the slow gate: <step>`, its options `done` and `not needed`, so the build stops at
+  `decide` and asks you then, not the train at its tip; autopilot never answers it, and a step you
+  answer `done` or `not needed` leaves the landing's list. Any other step stops nothing: a round with kept
   changes and rounds left reworks, `verdicts` lists the run's steps as `person` (its builder
   reports since its restart or upgrade, each once), and the approver is told of them. `land-check`
   shows each change's steps as `person`, under `Person's steps` right after its acceptance checks,

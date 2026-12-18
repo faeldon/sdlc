@@ -1337,9 +1337,26 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
         for name in batch:
             if name not in landed and name not in held:
                 held[name] = f"the train stopped at {stopped.get('next')}: {stopped.get('reason')}"
-    return {"held": held, "landed": landed, "results": results, "kinds": kinds,
-            "stacked": len(batch) > 1,
-            "cancelled": (stopped or {}).get("next") == "cancel"}  # fmt: skip
+    got = {"held": held, "landed": landed, "results": results, "kinds": kinds,
+           "stacked": len(batch) > 1,
+           "cancelled": (stopped or {}).get("next") == "cancel"}  # fmt: skip
+    # A landed change's deploy owed or failed (448 R14) ends the run: `sdlc.py close` refuses
+    # every later close until the person says `deployed`, so no train after it could land.
+    if stopped and (why := deploy_stop(run_out.get("deploys") or [], landed)):
+        got["deploy_stop"] = why
+    return got
+
+
+def deploy_stop(deploys: list[dict], landed: list[str]) -> str | None:
+    """The first landed change's deploy that is owed or failed, as the run's end names it: the
+    change and the command the person types, or the failure's line; None when there is none."""
+    for d in deploys:
+        if d.get("change") not in landed or d.get("state") not in ("owed", "failed"):
+            continue
+        if d["state"] == "owed":
+            return f"{d['change']}'s deploy is owed: {d.get('command')}"
+        return f"{d['change']}'s deploy failed: {d.get('line')}"
+    return None
 
 
 def pushed(main: Path, name: str) -> bool:
@@ -1513,6 +1530,8 @@ def apply_landing(main: Path, state: dict, got: dict) -> None:
                     stacked=bool(got.get("stacked")), pushed=pushed(main, name))  # fmt: skip
     if got.get("cancelled"):
         state["cancel"] = True
+    if got.get("deploy_stop") and not state.get("deploy_stop"):
+        state["deploy_stop"] = got["deploy_stop"]
 
 
 def starts(main: Path, state: dict, running: dict, items: list[dict]) -> list[tuple[str, object]]:
@@ -1597,7 +1616,8 @@ def _run_loop(main: Path) -> int:
             write_state(main, state)
             if not state.get("code_changed") and (moved := code_changed(state)):
                 state["code_changed"] = moved
-            if (cancelled(main) or state.get("code_changed")) and not state["cancel"]:
+            ends = cancelled(main) or state.get("code_changed") or state.get("deploy_stop")
+            if ends and not state["cancel"]:
                 state["cancel"] = True
                 if "train" in running:
                     run_step(main, list(TRAIN_COMMANDS["cancel"]), main)
@@ -1624,6 +1644,8 @@ def _run_loop(main: Path) -> int:
 def end_reason(state: dict) -> str:
     if moved := state.get("code_changed"):
         return f"{CODE_CHANGED}: {', '.join(moved[:5])}"
+    if why := state.get("deploy_stop"):
+        return f"{DEPLOY_STOPPED}: {why}"
     if state.get("cancel"):
         return "cancelled by autopilot --cancel"
     if state.get("stops"):
@@ -1806,9 +1828,20 @@ def write_summary(main: Path, state: dict) -> Path:
 # ---------------------------------------------------------------- the command
 
 
-def preview_question(goal: dict, bounds: dict, cfg: dict) -> str:
-    """The WAIT's question, naming the goal its yes approves with the caps (231 R5). The skill
+# The run's end when a landing's deploy is owed or failed (448 R14).
+DEPLOY_STOPPED = "a landing's deploy stopped the run"
+
+
+def preview_question(goal: dict, bounds: dict, cfg: dict, deploy: str | None = None) -> str:
+    """The WAIT's question, naming the goal its yes approves with the caps (231 R5), and with
+    `deploy` (the base branch's `land_deploy`, 448 R14) the deploy each landing runs. The skill
     quotes it with its values as `<…>` marks (`test_the_skill_quotes_the_preview_question`)."""
+    deploying = (
+        f", each landed change's deploy ({deploy}) run from the main checkout after its close, "
+        "the run ending at the first owed or failed"
+        if deploy
+        else ""
+    )
     return (
         f'Run autopilot toward {goal["arg"]} "{goal["title"]}" ({goal["source"]}) until '
         f"${bounds['usd']} or {bounds['hours']} hours are spent, review debt "
@@ -1816,8 +1849,8 @@ def preview_question(goal: dict, bounds: dict, cfg: dict) -> str:
         "seeds from the register toward that goal within these bounds, opens their intents, "
         "drafts and copies their specs unseen, builds them, answers every escalated call on its "
         "default (recorded as autopilot's, never yours), holds what touches a guard or a "
-        "contract, and lands the rest in batches as by=autopilot, pushed as git.push says? "
-        "(yes / no)"
+        f"contract, and lands the rest in batches as by=autopilot{deploying}, pushed as git.push "
+        "says? (yes / no)"
     )
 
 
@@ -1854,7 +1887,8 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         warnings.append(NO_GOAL)
     elif not found:
         warnings.append(f"the goal {goal['arg']} has no candidate within the bounds")
-    question = None if goal is None else preview_question(goal, bounds, cfg)
+    deploy = factory.landing.base_deploy(main)
+    question = None if goal is None else preview_question(goal, bounds, cfg, deploy)
     if goal is None:
         said = ["- none: no milestone or theme has a candidate within the bounds"]
     else:

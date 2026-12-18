@@ -41,6 +41,8 @@ is drafting before any change exists, read from its folder under `.sdlc/reports/
 `factory_records.seed_drafts()`: a card the page puts in Designing, never a change, and never a
 file `/file` serves. `instructions` is the person's open instructions about the queue, as `status`
 lists them (`sdlc.instructions()`, 434): the supervisor ledger read, never locked or written.
+`deploys` is each landed change's open deploy, as `status` lists them (`sdlc.deploys_of()`, 448):
+the deploy record read, never written, each a card the page puts under Needs you, never a change.
 `/state.json` names its repo by `repo_id`, a hash of the main checkout's path, never the path, so
 a second `board` on a taken port calls the board there its own only when the ids match; another
 repo's, or one too old to say, is a refusal.
@@ -173,6 +175,9 @@ def state(root: Path) -> dict:
         "gate_queue": queue, "machine": sdlc.machine_use(home, trunk),
         # The person's open instructions about the queue (434 R9), as `status` reads them.
         "instructions": sdlc.instructions(home, trunk, _open_names(changes))[0],
+        # Each landed change's open deploy (448 R11), as `status` lists them: a card under Needs
+        # you, never a change, so it enters neither `column()` nor `needs_of()`.
+        "deploys": sdlc.deploys_of(home),
     }  # fmt: skip
 
 

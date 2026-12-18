@@ -124,3 +124,36 @@ def test_status_json_gives_the_same_list(tmp_path, capsys, monkeypatch) -> None:
     assert data["instructions"] == []
     out = _status(root, capsys, monkeypatch)
     assert "Your instructions" not in out
+
+
+def _deploys(root: Path) -> None:
+    """Two open deploys in the record: 290's owed, 291's failed."""
+    record = {
+        "290-open-two": {"state": "owed", "command": "./admin.sh 290", "at": "t"},
+        "291-open-three": {"state": "failed", "exit": 2, "line": "it broke", "at": "t"},
+    }
+    path = root / ".git" / sdlc.DEPLOY_RECORD
+    path.write_text(json.dumps(record), encoding="utf-8", newline="\n")
+
+
+def test_status_shows_each_open_deploy_under_needs_you(tmp_path, capsys, monkeypatch) -> None:
+    """448 R11: each entry in the deploy record is a Needs you line with its change, its state,
+    the command or the line, and the way on; `--json` carries them as `deploys`, [] with none."""
+    root = _repo(tmp_path)
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    assert data["deploys"] == []
+    _deploys(root)
+    before = _common(root)
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    got = {d["change"]: d for d in data["deploys"]}
+    assert list(got) == ["290-open-two", "291-open-three"]
+    assert got["290-open-two"]["state"] == "owed"
+    assert got["290-open-two"]["command"] == "./admin.sh 290"
+    assert got["291-open-three"]["line"] == "it broke"
+    out = _status(root, capsys, monkeypatch)
+    needs = out.split("■ Needs you", 1)[1]
+    owed = next(ln for ln in needs.splitlines() if "290-open-two" in ln)
+    assert "owed" in owed and "./admin.sh 290" in owed and "sdlc.py deployed 290" in owed
+    failed = next(ln for ln in needs.splitlines() if "291-open-three" in ln)
+    assert "failed" in failed and "it broke" in failed and "sdlc.py deployed 291" in failed
+    assert _common(root) == before, "status writes nothing to the git common dir"

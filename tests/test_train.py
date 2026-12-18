@@ -5300,3 +5300,53 @@ def test_a_carried_fix_already_made_is_done_with(tmp_path, capsys, monkeypatch) 
     for commit in (own, close):
         listed = _git(root, "ls-tree", "-r", "--name-only", commit).splitlines()
         assert rel not in listed, f"{rel} in {commit[:12]}'s tree"
+
+
+# ---------------------------------------------------------------- the host's deploy (448)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("deploy", "said", "way"),
+    [
+        ({"state": "owed", "command": "./admin.sh 2"}, "its deploy is owed: ./admin.sh 2",
+         "run ./admin.sh 2"),
+        ({"state": "failed", "exit": 4, "line": "it broke"}, "its deploy failed (exit 4): it broke",
+         "fix its deploy and run it by hand"),
+    ],
+)  # fmt: skip
+def test_train_run_stops_after_a_close_whose_deploy_is_open(
+    tmp_path, capsys, monkeypatch, deploy, said, way
+) -> None:
+    """448 R13: a `land --close` whose `deploy` is owed or failed stops the loop with the change
+    landed; the stop names the change and the command or the line, its way on is the command,
+    `sdlc.py deployed`, then the landing again; and the exit JSON lists each close's deploy."""
+    result = {"out": {"done": ["merge"], "deploy": deploy}}
+    code, out, ran = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
+    assert code == 1 and len(ran) == 1, out
+    stopped = out["stopped"]
+    assert (stopped["next"], stopped["change"]) == ("close", "002-bb"), stopped
+    assert "002-bb landed" in stopped["reason"] and said in stopped["reason"], stopped
+    assert way in stopped["way_on"] and "sdlc.py deployed 002" in stopped["way_on"], stopped
+    assert stopped["way_on"].endswith(factory.landing.RERUN), stopped
+    assert out["deploys"] == [{"change": "002-bb", **deploy}]
+
+
+@pytest.mark.portable
+def test_a_refused_push_and_an_owed_deploy_are_both_named(tmp_path, capsys, monkeypatch) -> None:
+    """448 R13: with the push refused too, the stop names both."""
+    deploy = {"state": "owed", "command": "make deploy 002", "why": "the push was refused"}
+    result = {"out": {"done": ["merge"], "push_failed": "rejected", "deploy": deploy}}
+    code, out, _ = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
+    stopped = out["stopped"]
+    assert code == 1 and "push was refused" in stopped["reason"], stopped
+    assert "make deploy 002" in stopped["reason"], stopped
+    assert "rejected" in stopped["way_on"] and "sdlc.py deployed 002" in stopped["way_on"]
+
+
+@pytest.mark.portable
+def test_a_done_deploy_never_stops_the_train(tmp_path, capsys, monkeypatch) -> None:
+    result = {"out": {"done": ["merge", "deploy"], "deploy": {"state": "done"}}}
+    code, out, _ = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
+    assert code == 0 and out["done"] is True, out
+    assert out["deploys"] == [{"change": "002-bb", "state": "done"}]
