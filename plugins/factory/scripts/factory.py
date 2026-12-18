@@ -548,8 +548,19 @@ CONFIG_FILE = Path(".sdlc") / "factory.toml"
 _GIT_MEMO: dict | None = None
 # The git verbs whose answer depends on refs and objects alone, which a reading keeps
 # (`_git_class()`); and those that read the working tree or the index, which it never keeps.
-_GIT_KEPT = frozenset({"rev-parse", "show", "log", "merge-base", "rev-list", "cat-file", "ls-tree"})
+_GIT_KEPT = frozenset(
+    {"rev-parse", "show", "log", "merge-base", "rev-list", "cat-file", "ls-tree", "for-each-ref"}
+)
 _GIT_PASSED = frozenset({"status", "ls-files", "check-ignore"})
+# What a `tag` that only lists may carry (438): the flags that put it in list mode, those of them
+# that take a commit (as the next argument or after `=`), and those it reads beside them.
+_TAG_LISTING = frozenset({"--list", "-l", "--contains", "--merged", "--no-merged", "--points-at"})
+_TAG_VALUED = frozenset({"--contains", "--merged", "--no-merged", "--points-at"})
+_TAG_SHAPING = ("--sort=", "--format=")
+# The flags a kept `grep` may carry, none taking a value but `-e`'s pattern (438); another flag
+# (`--cached`, `--untracked`, `--no-index`, one taking a value) leaves it a `pass`.
+_GREP_FLAGS = frozenset({"-I", "-c", "--count", "-l", "--name-only", "-n", "-h", "-H", "-i", "-w",
+                         "-z", "-E", "-F", "-q", "--full-name"})  # fmt: skip
 
 
 def _main_thread() -> bool:
@@ -628,12 +639,18 @@ def git_memo_off():
 def _git_class(args: tuple[str, ...] | list[str]) -> str:
     """How the memo treats a git command's `args` (310): `keep`, a read of refs and objects
     (`_GIT_KEPT`, `diff` naming two revisions, `branch --show-current`, `worktree list
-    --porcelain`); `pass`, a read of the working tree or the index (an index path, `:<path>`,
-    included), run every time; `write`,
-    anything else, an argv not recognised included, which empties the memo before it runs."""
+    --porcelain`, a `tag` that only lists, a `grep` naming a revision); `pass`, a read of the
+    working tree or the index (an index path, `:<path>`, included), run every time; `write`,
+    anything else, an argv not recognised included, which empties the memo before it runs. A
+    leading `-c <key>=<value>` is read past (438), so the verb after it decides."""
+    args = list(args)
+    while args[:1] == ["-c"]:
+        if len(args) < 2 or "=" not in args[1]:
+            return "write"
+        args = args[2:]
     if not args:
         return "write"
-    verb, rest = args[0], list(args[1:])
+    verb, rest = args[0], args[1:]
     if verb in ("show", "rev-parse", "cat-file") and any(a.startswith(":") for a in rest):
         return "pass"  # `:<path>` and `:<n>:<path>` name the index's entry
     if verb in _GIT_KEPT:
@@ -647,7 +664,54 @@ def _git_class(args: tuple[str, ...] | list[str]) -> str:
         return "keep" if two and "--cached" not in named else "pass"
     if (verb, *rest) in (("branch", "--show-current"), ("worktree", "list", "--porcelain")):
         return "keep"
+    if verb == "tag":
+        return "keep" if _tag_lists(rest) else "write"
+    if verb == "grep":
+        return "keep" if _grep_names_a_revision(rest) else "pass"
     return "write"
+
+
+def _tag_lists(rest: list[str]) -> bool:
+    """Whether `git tag <rest>` only lists (438): a list-mode flag among its arguments, and every
+    argument one of `_TAG_LISTING`, a `--sort=`/`--format=`, the commit one of `_TAG_VALUED`
+    takes, or a pattern. In list mode git reads every other argument as a pattern; a flag not
+    named here (`-d`, `-f`, `-a`) or no list-mode flag at all makes it a write."""
+    listing, i = False, 0
+    while i < len(rest):
+        arg = rest[i]
+        flag = arg.split("=", 1)[0]
+        if flag in _TAG_VALUED and "=" not in arg:
+            if i + 1 >= len(rest) or rest[i + 1].startswith("-"):
+                return False
+            i += 1
+        elif flag not in _TAG_LISTING and arg.startswith("-"):
+            if not arg.startswith(_TAG_SHAPING):
+                return False
+        listing = listing or flag in _TAG_LISTING
+        i += 1
+    return listing
+
+
+def _grep_names_a_revision(rest: list[str]) -> bool:
+    """Whether `git grep <rest>` reads a revision's tree, not the working tree or the index (438):
+    only `_GREP_FLAGS` and `-e <pattern>` before `--`, and a revision after the pattern (the
+    first other argument, unless `-e` gave it). A path given without `--` would read as one,
+    which the scripts' own calls never give."""
+    named = rest[: rest.index("--")] if "--" in rest else rest
+    plain, given, i = [], False, 0
+    while i < len(named):
+        arg = named[i]
+        if arg == "-e":
+            if i + 1 >= len(named):
+                return False
+            given, i = True, i + 2
+            continue
+        if arg.startswith("-") and arg not in _GREP_FLAGS:
+            return False
+        if not arg.startswith("-"):
+            plain.append(arg)
+        i += 1
+    return len(plain) > (0 if given else 1)
 
 
 def _git_forget() -> None:
@@ -7457,7 +7521,8 @@ def cmd_tell(root: Path, ident: str, to: str) -> int:
     except OSError as e:
         return emit({**out, "refusals": [f"the records ledger couldn't take the write: {e}"]}, 1)
     path.write_text(text, encoding="utf-8", newline="\n")
-    words_path.unlink()
+    with suppress(OSError):  # written: a file left behind is no reason to send it twice (438)
+        words_path.unlink()
     return emit({**out, "words": words, "refusals": []})
 
 
@@ -7718,7 +7783,8 @@ def cmd_instruct(root: Path, names: str, until: str, points: list[str]) -> int:
         row = append_instruction(root, {"kind": "line", **row})
     except OSError as e:
         return emit({"refusals": [f"the supervisor ledger couldn't take the line: {e}"]}, 1)
-    words_path.unlink()
+    with suppress(OSError):  # written: a file left behind is no reason to send it twice (438)
+        words_path.unlink()
     return emit({"id": row["id"], "words": words, "names": named, "until": until,
                  "points": points, "refusals": []})  # fmt: skip
 

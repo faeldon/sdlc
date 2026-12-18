@@ -7447,6 +7447,46 @@ def test_git_reads_grow_by_at_most_the_bound_per_change(tmp_path: Path, monkeypa
     assert (counts[1] - counts[0]) / 3 <= GIT_PER_CHANGE, counts
 
 
+def test_a_retrospective_repeats_no_kept_read(tmp_path: Path, monkeypatch) -> None:
+    """438: over a window with a release, `retro()` asks git each read the memo keeps once: no
+    read of refs between them (`-c k=v log`, `tag --contains`, `for-each-ref`, `grep <rev>`)
+    empties it, and `_lookback()` takes the window's own rows."""
+    root = _repo(tmp_path)
+    _memo_window(root, 3)
+    _git(root, "tag", "v1.0.0", "HEAD~1")
+    ran = _git_runs(monkeypatch)
+    _retro(root)
+    kept = [argv[2:] for argv in ran if sdlc._git_class(argv[3:]) == "keep"]
+    repeats = sorted(argv[1:] for argv, n in Counter(kept).items() if n > 1)
+    assert repeats == []
+    writes = sorted({argv[3] for argv in ran if sdlc._git_class(argv[3:]) == "write"})
+    assert writes == [], "no read between them is classed as a write"
+
+
+def test_lookback_reads_only_the_changes_the_window_did_not_size(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """438: `_lookback()` takes a change's rows from the window's own reading, and reads
+    `_change_rows()` only for a change the window didn't size; `retro()` gives it the window's."""
+    root = _repo(tmp_path)
+    _memo_window(root, 3)
+    read: list[str] = []
+    real = sdlc.retro._change_rows
+
+    def spy(home, rec):
+        read.append(rec["name"])
+        return real(home, rec)
+
+    monkeypatch.setattr(sdlc.retro, "_change_rows", spy)
+    given = {"001-draft-part0": [("src/given.py", 1, 0)]}
+    _, rows, _ = sdlc.retro._lookback(root, "main", given)
+    assert dict(rows)["001-draft-part0"] == [("src/given.py", 1, 0)]
+    assert "001-draft-part0" not in read and "002-draft-part1" in read
+    read.clear()
+    _retro(root)
+    assert sorted(read) == sorted(set(read)), "each change sized once"
+
+
 # ---------------------------------------------------------------- what a change could remove (430)
 
 

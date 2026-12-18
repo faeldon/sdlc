@@ -218,6 +218,25 @@ def _tell(root: Path, capsys, words: str) -> None:
 
 @pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
+def test_tell_keeps_its_row_when_the_words_file_cannot_be_removed(tmp_path, capsys, monkeypatch):
+    """438 (nit 2026-12-18-7): the direction is written, so a words file that can't be removed
+    after it is left behind, never a crash that would have the person send it twice."""
+    root = _change(tmp_path, stage="build")
+    real = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == "tell.md":
+            raise PermissionError("held open")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    _tell(root, capsys, "Keep the screen.")
+    text = (_folder(root) / "decisions.md").read_text(encoding="utf-8")
+    assert "R1 (person, direction): Keep the screen." in text
+
+
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.portable
 def test_a_persons_write_row_vouches_no_record(tmp_path, capsys):
     """378 R2: `tell` appends a row with `from` and `sha256` for `decisions.md`, before its write;
     the row vouches for no record, the ledger as written included, and reads as no closes."""

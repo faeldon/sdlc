@@ -78,6 +78,26 @@ def test_instruct_writes_a_line_from_the_words_file(tmp_path, capsys) -> None:
     assert code == 0 and out["id"] == "S2" and out["words"] == "and another", out
 
 
+def test_instruct_keeps_its_line_when_the_words_file_cannot_be_removed(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """438 (nit 2026-12-18-7): the line is written, so a words file that can't be removed after
+    it is left behind, never a crash that would have the person send it twice."""
+    root, tree = _scene(tmp_path)
+    path = _words(root)
+    real = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == path.name:
+            raise PermissionError("held open")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    code, out = _instruct(capsys, tree)
+    assert code == 0 and out["id"] == "S1", out
+    assert [r["words"] for r in _rows(root)] == [WORDS]
+
+
 def test_no_flag_takes_the_persons_words() -> None:
     """R2: the parser has no option that takes the words: only ids, a condition, pointers and the
     list and close forms."""

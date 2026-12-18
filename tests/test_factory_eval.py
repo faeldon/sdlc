@@ -158,6 +158,57 @@ def test_on_paths_is_sdlc_s_own(evidence: str, paths: list[str] | None) -> None:
     assert factory.on_paths(evidence, paths) is sdlc.retro._on_paths(evidence, paths)
 
 
+# Each read of refs 438 keeps, and the forms beside them that must stay a write or a pass.
+REF_READS = [
+    (("-c", "core.quotePath=false", "log", "--first-parent", "main"), "keep"),
+    (("-c", "a.b=1", "-c", "core.quotePath=false", "rev-parse", "HEAD"), "keep"),
+    (("-c", "core.quotePath=false", "diff", "--name-only", "HEAD"), "pass"),
+    (("-c", "core.quotePath=false", "ls-files", "--others"), "pass"),
+    (("-c", "core.quotePath=false", "show", ":docs/a.md"), "pass"),
+    (("-c", "core.quotePath=false", "commit", "-m", "x"), "write"),
+    (("-c", "core.quotePath=false", "tag", "v1"), "write"),
+    (("-c", "core.quotePath", "log"), "write"),
+    (("-c",), "write"),
+    (("-c", "a=b"), "write"),
+    (("for-each-ref", "refs/tags/v*", "--format=%(refname:short)"), "keep"),
+    (("tag", "--contains", "abc", "--list", "v*", "--sort=creatordate"), "keep"),
+    (("tag", "--merged", "main", "--list", "v*", "--format=%(refname)"), "keep"),
+    (("tag", "--no-merged", "main"), "keep"),
+    (("tag", "--points-at", "HEAD"), "keep"),
+    (("tag", "--contains=abc"), "keep"),
+    (("tag", "-l", "v*"), "keep"),
+    (("tag", "--list"), "keep"),
+    (("tag",), "write"),
+    (("tag", "v1"), "write"),
+    (("tag", "v1", "abc"), "write"),
+    (("tag", "--sort=creatordate", "v1"), "write"),
+    (("tag", "-d", "v1"), "write"),
+    (("tag", "-f", "v1", "abc"), "write"),
+    (("tag", "-a", "-m", "x", "v1"), "write"),
+    (("tag", "--list", "-d", "v1"), "write"),
+    (("tag", "--contains"), "write"),
+    (("tag", "--contains", "-d", "v1"), "write"),
+    (("grep", "-I", "-c", "", "main"), "keep"),
+    (("grep", "-I", "-c", "", "abc", "--", "a.py", "b.py"), "keep"),
+    (("grep", "-n", "-e", "x", "main"), "keep"),
+    (("grep", "-I", "-c", ""), "pass"),
+    (("grep", "-n", "x", "--", "a.py"), "pass"),
+    (("grep", "-e", "x"), "pass"),
+    (("grep", "--cached", "x", "main"), "pass"),
+    (("grep", "--no-index", "x", "main"), "pass"),
+    (("grep", "--untracked", "x", "main"), "pass"),
+    (("grep", "-A", "3", "x"), "pass"),
+    (("grep",), "pass"),
+]
+
+
+@pytest.mark.parametrize(("args", "cls"), REF_READS)
+def test_git_class_of_each_ref_read(args: tuple[str, ...], cls: str) -> None:
+    """438: a leading `-c k=v` is read past, a `tag` listing, `for-each-ref` and a `grep` naming
+    a revision are kept, and every form that could write stays a write."""
+    assert factory._git_class(args) == cls
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -190,6 +241,7 @@ def test_on_paths_is_sdlc_s_own(evidence: str, paths: list[str] | None) -> None:
         ("commit", "-m", "x"),
         ("for-each-ref",),
         ("config", "--get", "x"),
+        *(args for args, _ in REF_READS),
     ],
 )
 def test_core_s_git_class_is_the_factory_s(args: tuple[str, ...]) -> None:

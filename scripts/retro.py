@@ -3666,8 +3666,8 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     cost = _cost(home, changes, dropped)
     pipeline = _pipeline(home, changes, previous)
     # The passes above read each change's records, once under `retro()`'s memo (429); what
-    # follows reads tags and the working tree, which `sdlc._git()` can't keep and which empties
-    # the memo, so it comes after them, a change's `release` first.
+    # follows reads tags, kept since 438, and the working tree, which `sdlc._git()` never keeps,
+    # a change's `release` first.
     for rec in changes:
         rec["release"] = _release_of(home, cfg, rec["sha"])
     value = value_band(home, cfg, since, changes, bases, paths)
@@ -4862,7 +4862,7 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
     product = (
         None if doc is None else _product(home, cfg, doc, changes, a["open"], direction, bases)
     )
-    lookback = _lookback(home, trunk) if trunk else None
+    lookback = _lookback(home, trunk, f["rows"]) if trunk else None
     process = f["process"]
     return {
         "since": since,
@@ -5083,12 +5083,19 @@ def _skip(home: Path):
     return lambda path: path.startswith(sdlc.CHANGE_FOLDERS) or path == register
 
 
-def _lookback(home: Path, trunk: str) -> tuple[list[dict], list[tuple[str, list]], set | None]:
+def _lookback(
+    home: Path, trunk: str, sized: dict[str, list] | None = None
+) -> tuple[list[dict], list[tuple[str, list]], set | None]:
     """The last `ARCH_LOOKBACK` closed changes, past the boundary, oldest first; each one's name
     and numstat rows; and every path on the base branch, None when the listing fails. Read once,
-    for the architecture pass and the pruning pass both."""
+    for the architecture pass and the pruning pass both. A change in `sized`, the window's own
+    rows by name, takes them from there; only the rest are read (438)."""
+    sized = sized or {}
     recent = sdlc.closed_changes(home, None, trunk, read=False)[-ARCH_LOOKBACK:]
-    rows = [(rec["name"], _change_rows(home, rec)[1]) for rec in recent]
+    rows = [
+        (rec["name"], sized[rec["name"]] if rec["name"] in sized else _change_rows(home, rec)[1])
+        for rec in recent
+    ]
     # Quoted as numstat quotes its paths (git's default), so the two compare.
     listed = sdlc._git(home, "ls-tree", "-r", "--name-only", trunk)
     return recent, rows, None if listed is None else set(listed.splitlines())
