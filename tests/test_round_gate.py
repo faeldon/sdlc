@@ -1,0 +1,249 @@
+"""445: a factory build round's gate, `./check.sh --round`, leaves out the `tmp_path` tests of the
+files `round_gate.TRIGGERS` names unless the round's changed paths (`SDLC_CHANGED`) hold one of
+that file's triggers. `./check.sh` run plainly, and every gate but a build round's, runs them all.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import round_gate
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = ROOT / "tests"
+# Where a loaded script's own modules live, by the name the tests give the script.
+SCRIPT_DIRS = {"sdlc": ROOT / "scripts", "factory": ROOT / "plugins" / "factory" / "scripts"}
+
+
+def _item(path: str, *fixtures: str) -> SimpleNamespace:
+    """A stand-in collected test: its file and the fixtures it takes."""
+    return SimpleNamespace(path=ROOT / path, fixturenames=list(fixtures), name=path)
+
+
+def test_left_out_with_no_changed_paths_given_is_nothing() -> None:
+    """Outcome 2: with no `SDLC_CHANGED` at all, nothing is left out."""
+    assert round_gate.left_out(None) == []
+
+
+def test_left_out_is_every_file_none_of_whose_triggers_changed() -> None:
+    """Outcome 2: a round touching none of the triggers leaves out every file's tests, and a
+    trigger brings back its own file's tests and no other's."""
+    every = sorted(round_gate.TRIGGERS)
+    assert every == ["tests/test_land.py", "tests/test_retro.py", "tests/test_train.py"]
+    assert round_gate.left_out("README.md\ndocs/CONTRIBUTING.md") == every
+    assert round_gate.left_out("") == every, "a round that changed nothing"
+    assert round_gate.left_out("README.md\nscripts/retro.py") == [
+        "tests/test_land.py",
+        "tests/test_train.py",
+    ]
+    assert round_gate.left_out("tests/test_retro.py") == [
+        "tests/test_land.py",
+        "tests/test_train.py",
+    ]
+    for shared in (
+        "plugins/factory/scripts/landing.py",
+        "tests/in_process.py",
+        "tests/train_driver.py",
+    ):
+        assert round_gate.left_out(shared) == ["tests/test_retro.py"], shared
+    assert round_gate.left_out("tests/test_train.py") == [
+        "tests/test_land.py",
+        "tests/test_retro.py",
+    ]
+    assert round_gate.left_out("tests/test_land.py") == [
+        "tests/test_retro.py",
+        "tests/test_train.py",
+    ]
+
+
+def test_left_out_matches_whole_paths_only() -> None:
+    """A path that only holds a trigger's name is no trigger: `SDLC_CHANGED` is one path a line."""
+    every = sorted(round_gate.TRIGGERS)
+    assert round_gate.left_out("other/scripts/retro.py\nscripts/retro.py.bak") == every
+
+
+def test_deselect_drops_only_the_tmp_path_tests_of_a_left_out_file() -> None:
+    """Outcome 2: only a left-out file's tests that take `tmp_path` go; its other tests, and
+    every other file's, stay, in their order."""
+    items = [
+        _item("tests/test_train.py", "tmp_path", "capsys"),
+        _item("tests/test_train.py", "capsys"),
+        _item("tests/test_retro.py", "monkeypatch", "tmp_path"),
+        _item("tests/test_sdlc.py", "tmp_path"),
+        _item("tests/test_land.py", "tmp_path"),
+    ]
+    kept, dropped = round_gate.deselect(items, "plugins/factory/scripts/landing.py", ROOT)
+    assert [i.name for i in kept] == [
+        "tests/test_train.py",
+        "tests/test_train.py",
+        "tests/test_sdlc.py",
+        "tests/test_land.py",
+    ]
+    assert dropped == [items[2]]
+    kept, dropped = round_gate.deselect(items, "README.md", ROOT)
+    assert dropped == [items[0], items[2], items[4]]
+    assert kept == [items[1], items[3]]
+    assert round_gate.deselect(items, None, ROOT) == (items, [])
+
+
+def _collected(*args: str, changed: str | None) -> set[str]:
+    """The test ids a real `pytest --co` of `tests/test_retro.py` collects, given `args` and
+    `SDLC_CHANGED` set to `changed` (unset for None), in a process of its own."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env.pop("SDLC_CHANGED", None)
+    if changed is not None:
+        env["SDLC_CHANGED"] = changed
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "--co", "-q", "-p", "no:cacheprovider", *args,
+         "tests/test_retro.py"],
+        cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", check=True,
+    )  # fmt: skip
+    return {line for line in run.stdout.splitlines() if "::" in line}
+
+
+def test_a_round_collects_a_files_tests_only_when_its_trigger_changed() -> None:
+    """Outcome 5, end to end: `pytest --round` with no trigger in `SDLC_CHANGED` leaves out
+    `test_retro.py`'s `tmp_path` tests and keeps the rest; with `scripts/retro.py` there it
+    collects every one. Outcome 4: without `--round`, `SDLC_CHANGED` changes nothing."""
+    every = _collected(changed="README.md")
+    assert every == _collected("--round", changed="scripts/retro.py")
+    assert every == _collected("--round", changed=None)
+    narrowed = _collected("--round", changed="README.md")
+    assert narrowed < every and narrowed, "some left out, some kept"
+    tree = ast.parse((TESTS / "test_retro.py").read_text(encoding="utf-8"))
+    takes = {
+        n.name
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef) and "tmp_path" in [a.arg for a in n.args.args]
+    }
+    named = {t: t.split("::")[1].split("[")[0] for t in every}
+    assert {t for t in every if named[t] in takes} <= every - narrowed, "each tmp_path test goes"
+    assert not [t for t in narrowed if named[t] in takes], "and no kept test takes tmp_path"
+
+
+def test_check_refuses_an_unknown_argument() -> None:
+    """`./check.sh` knows `--round` alone: anything else is refused before a step runs, so a
+    mistyped flag never passes for a gate."""
+    run = subprocess.run(
+        ["bash", str(ROOT / "check.sh"), "--rounds"],
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )  # fmt: skip
+    assert run.returncode == 2 and "usage" in run.stderr, run
+
+
+def test_every_trigger_path_exists() -> None:
+    """Outcome 3: the map names no path that no longer exists, so a moved file can't leave its
+    tests out for good."""
+    named = {*round_gate.TRIGGERS, *round_gate.UNTRIGGERED}
+    named |= {p for paths in round_gate.TRIGGERS.values() for p in paths}
+    assert sorted(p for p in named if not (ROOT / p).is_file()) == []
+    for path, paths in round_gate.TRIGGERS.items():
+        assert path in paths, f"{path} brings its own tests back"
+
+
+def _local(name: str, tests: Path) -> Path | None:
+    """The test helper module `name` imports, when it is one of `tests`."""
+    found = tests / f"{name}.py"
+    return found if found.is_file() else None
+
+
+def _paths_named(node: ast.AST) -> list[str]:
+    """The string parts of a `/` chain (`ROOT / "scripts" / "sdlc.py"`), joined."""
+    parts: list[str] = []
+    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        if isinstance(node.right, ast.Constant) and isinstance(node.right.value, str):
+            parts.insert(0, node.right.value)
+        node = node.left
+    return ["/".join(parts)] if parts else []
+
+
+def loads(path: Path, follow: tuple[str, ...] = (), tests: Path = TESTS) -> set[str]:
+    """The repo's Python files `path` imports or loads, by its repo path: each test helper it
+    imports from `tests/`, each `.py` it names by a `/` chain from the repo root, and each module
+    of a loaded script it reaches as `sdlc.<module>` or `factory.<module>`; and the same of each
+    helper in `follow`, the file's triggers. A helper it never follows is shared code, and what
+    that helper loads is shared with it."""
+    found: set[str] = set()
+    todo, done = [path], set()
+    while todo:
+        here = todo.pop()
+        if here in done:
+            continue
+        done.add(here)
+        tree = ast.parse(here.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names = [node.module]
+            for name in names:
+                helper = _local(name, tests)
+                if helper:
+                    rel = f"tests/{helper.name}"
+                    found.add(rel)
+                    if rel in follow:
+                        todo.append(helper)
+            if isinstance(node, ast.BinOp):
+                for joined in _paths_named(node):
+                    if joined.endswith(".py") and (ROOT / joined).is_file():
+                        found.add(joined)
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in SCRIPT_DIRS
+                and (SCRIPT_DIRS[node.value.id] / f"{node.attr}.py").is_file()
+            ):
+                found.add(
+                    (SCRIPT_DIRS[node.value.id] / f"{node.attr}.py").relative_to(ROOT).as_posix()
+                )
+    return found
+
+
+def test_every_load_of_a_left_out_file_is_named() -> None:
+    """Outcome 3: whatever repo code a left-out file's tests import or load is either one of its
+    triggers or named in `UNTRIGGERED` with its reason, so a new dependency is a choice made here,
+    never a change that slips past a round."""
+    unnamed = {
+        path: sorted(
+            p
+            for p in loads(ROOT / path, triggers)
+            if p not in triggers and p not in round_gate.UNTRIGGERED
+        )
+        for path, triggers in round_gate.TRIGGERS.items()
+    }
+    assert unnamed == {path: [] for path in round_gate.TRIGGERS}
+    assert "scripts/retro.py" in loads(ROOT / "tests/test_retro.py")
+    assert "plugins/factory/scripts/landing.py" in loads(ROOT / "tests/test_train.py")
+    assert "tests/train_driver.py" in loads(ROOT / "tests/test_land.py")
+
+
+def test_the_load_scan_can_fail(tmp_path) -> None:
+    """The scan above finds each kind of load: a helper imported from `tests/` (and what a
+    followed one imports, never an unfollowed one's), a script named by its path, and a script's
+    module reached by attribute."""
+    (tmp_path / "helper_a.py").write_text("from helper_b import x\nfactory.parking\n", "utf-8")
+    (tmp_path / "helper_b.py").write_text("sdlc.metrics\n", encoding="utf-8")
+    sample = tmp_path / "test_sample.py"
+    sample.write_text(
+        "import helper_a\n"
+        'mod = _load("x", ROOT / "plugins" / "factory" / "scripts" / "factory.py")\n'
+        "def test_x():\n"
+        "    sdlc.closing.cmd_close\n",
+        encoding="utf-8",
+    )
+    assert loads(sample, ("tests/helper_a.py",), tmp_path) == {
+        "tests/helper_a.py",
+        "tests/helper_b.py",
+        "plugins/factory/scripts/factory.py",
+        "scripts/closing.py",
+        "plugins/factory/scripts/parking.py",
+    }
+    assert "scripts/metrics.py" in loads(
+        sample, ("tests/helper_a.py", "tests/helper_b.py"), tmp_path
+    )

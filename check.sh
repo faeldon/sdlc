@@ -4,6 +4,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# `--round` is a factory build round's gate, this repo's `[commands] round_check` (445): the same
+# steps, with pytest told `--round`, which leaves out the slow scratch-repo tests
+# `tests/round_gate.py` names unless the round's changed paths (`SDLC_CHANGED`) hold one of their
+# triggers. Run plainly, as CI, the landing and ship run it, nothing is left out. Any other
+# argument is refused before a step runs.
+round=()
+case "$#:${1-}" in
+  0:) ;;
+  1:--round) round=(--round) ;;
+  *) echo "usage: ./check.sh [--round]" >&2; exit 2 ;;
+esac
+
 uv run --quiet --group dev ruff check .
 uv run --quiet --group dev ruff format --check .
 # No tolerance for pytest's exit 5 ("no tests collected"): discovery breaking is a red gate. The
@@ -12,7 +24,7 @@ uv run --quiet --group dev ruff format --check .
 # worker that runs out takes queued tests from a busy one. The summary's `skipped` count is
 # expected: the pairs of board states that can't overlap, and the `browser` tests on a machine
 # without Chromium (docs/CONTRIBUTING.md, *The gate*). `pytest -rs` names each reason.
-uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal
+uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal ${round[@]+"${round[@]}"}
 # The sdlc plugin and the marketplace live in one folder here, so one validate covers both. The
 # optional factory is a plugin of its own.
 claude plugin validate --strict .

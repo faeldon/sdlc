@@ -1267,9 +1267,13 @@ def test_the_hand_gates_reading_follows_the_suites_switch(monkeypatch) -> None:
 @pytest.mark.portable
 def test_check_sh_takes_the_share() -> None:
     """237 R13: this repo's check runs pytest across the share a gate gives it, and across every
-    core when run by hand; 387: with worksteal, so no worker sits idle at the end."""
+    core when run by hand; 387: with worksteal, so no worker sits idle at the end; 445: told
+    `--round` only when `./check.sh --round` runs, a build round's gate."""
     text = (ROOT / "check.sh").read_text(encoding="utf-8")
-    line = 'uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal'
+    line = (
+        'uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal'
+        ' ${round[@]+"${round[@]}"}'
+    )
     assert any(row.strip() == line for row in text.splitlines()), text
 
 

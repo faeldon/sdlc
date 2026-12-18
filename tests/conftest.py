@@ -86,6 +86,30 @@ def _install(platform: str, environ) -> None:
 _install(sys.platform, os.environ)
 
 
+def pytest_addoption(parser) -> None:
+    """`--round`, which `./check.sh --round` passes, a factory build round's gate (445)."""
+    parser.addoption(
+        "--round",
+        action="store_true",
+        help="a build round's gate: leave out the slow tests round_gate.py names unless "
+        "SDLC_CHANGED holds one of their triggers",
+    )
+
+
+def pytest_collection_modifyitems(config, items) -> None:
+    """Under `--round`, the tests `round_gate.deselect()` leaves out for the round's changed paths
+    in `SDLC_CHANGED` are deselected, and counted as pytest counts any; without it, every test
+    runs, whatever `SDLC_CHANGED` holds."""
+    if not config.getoption("round"):
+        return
+    import round_gate
+
+    kept, dropped = round_gate.deselect(items, os.environ.get("SDLC_CHANGED"), config.rootpath)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
+
 @pytest.fixture(scope="session", autouse=True)
 def git_identity(tmp_path_factory):
     """`close` commits on main, so the git it runs needs an author, as a host's git has one. And

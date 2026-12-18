@@ -5,6 +5,10 @@
 # The whole gate: ruff, the formatter check, pytest (test_adoption's bare-repo run and
 # test_archive's fake `gh` included, so it stays offline) and `claude plugin validate --strict`.
 check = "./check.sh"
+# A factory build round's gate: the same steps, leaving out the slow scratch-repo tests of
+# test_train.py, test_land.py and test_retro.py unless the round touches their code
+# (tests/round_gate.py). The landing still runs `check`, so nothing lands less checked.
+round_check = "./check.sh --round"
 
 [docs]
 # The invariants live in AGENTS.md under "Invariants the tests enforce". The root CLAUDE.md only

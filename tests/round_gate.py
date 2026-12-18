@@ -1,0 +1,66 @@
+"""445: what a factory build round's gate leaves out, and what brings it back.
+
+`./check.sh --round`, this repo's `[commands] round_check`, runs every step `./check.sh` runs,
+passing pytest `--round` (`conftest.py`). Under it the `tmp_path` tests of each file in `TRIGGERS`
+are left out unless the round's changed paths, one a line in `SDLC_CHANGED`, hold one of that
+file's triggers. They build scratch repos and run real trains and retrospectives: about 160 s of a
+404 s gate, for code most rounds never touch. The landing gate runs `./check.sh` plainly, which
+leaves nothing out, so a fault they find is found later, never missed.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+_LANDING = (
+    "plugins/factory/scripts/landing.py",
+    "tests/in_process.py",
+    "tests/train_driver.py",
+)
+# Each file whose `tmp_path` tests a round leaves out, and the paths that bring them back: the
+# file itself and the code its slow tests cover.
+TRIGGERS: dict[str, tuple[str, ...]] = {
+    "tests/test_train.py": ("tests/test_train.py", *_LANDING),
+    "tests/test_land.py": ("tests/test_land.py", *_LANDING),
+    "tests/test_retro.py": ("tests/test_retro.py", "scripts/retro.py"),
+}
+# What those files import or load that brings none of their tests back, and why. Each is shared
+# with test files that always run, which catch most of a change to it there, and the landing's
+# full gate catches the rest. `test_round_gate.py` fails on a load named in neither list.
+UNTRIGGERED: dict[str, str] = {
+    "scripts/sdlc.py": "loaded by nearly every test file",
+    "plugins/factory/scripts/factory.py": "loaded by every factory test file",
+    "tests/factory_helpers.py": "the factory tests' shared helpers",
+    "tests/intents.py": "intent text shared by the factory tests",
+    "tests/uv_run.py": "the `uv run --script` helper shared by the suite",
+    "scripts/closing.py": "close's own, tested by the close and push tests",
+    "scripts/factory_records.py": "core's copies of the factory's records, pinned by test_modules",
+    "scripts/metrics.py": "tested by test_metrics.py",
+    "scripts/retro.py": "test_retro.py's trigger; test_land.py only empties a cache of it",
+    "plugins/factory/scripts/evidence.py": "tested by test_evidence.py",
+    "plugins/factory/scripts/holding.py": "tested by test_holding.py",
+    "plugins/factory/scripts/parking.py": "tested by test_factory_park.py",
+    "tests/test_nothing_local.py": "test_land.py borrows its scan; it runs every round itself",
+}
+
+
+def left_out(changed: str | None) -> list[str]:
+    """The files in `TRIGGERS` none of whose triggers is a line of `changed`, sorted: every one
+    when nothing changed, and none when `changed` is None, no `SDLC_CHANGED` at all."""
+    if changed is None:
+        return []
+    paths = set(changed.splitlines())
+    return sorted(path for path, triggers in TRIGGERS.items() if paths.isdisjoint(triggers))
+
+
+def deselect(items: list, changed: str | None, root: Path) -> tuple[list, list]:
+    """`items` split into those a round keeps and those it leaves out, each in its order: a test
+    is left out when it takes `tmp_path` and its file, relative to `root`, is `left_out()`."""
+    out = set(left_out(changed))
+    kept, dropped = [], []
+    for item in items:
+        path = Path(item.path)
+        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else None
+        gone = rel in out and "tmp_path" in item.fixturenames
+        (dropped if gone else kept).append(item)
+    return kept, dropped

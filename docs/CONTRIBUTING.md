@@ -77,6 +77,7 @@ hand. Skill text has no handoff: `/reload-plugins` it.
 
 ```bash
 ./check.sh                                    # ruff, the formatter check, pytest -n "${SDLC_CPUS:-auto}" --dist worksteal, claude plugin validate --strict
+./check.sh --round                            # a factory build round's gate: the same, less the slow tests its paths don't touch
 uv run --group dev pytest -q -n auto --dist worksteal   # tests only, across the machine's cores
 uv run --group dev pytest tests/test_sdlc.py::test_name -q   # one test
 uv run --group dev ruff format .              # fix formatting
@@ -119,6 +120,19 @@ kill or a cancel from another process), carries `@pytest.mark.real_processes` an
 `REAL_PROCESS_TESTS`; `uv run --group dev pytest -q -m real_processes` runs that set alone. A new
 module-level cache in a script is emptied there too (`RESET`), or the test that reads the scripts
 fails.
+
+A factory build round in this repo gates on `./check.sh --round`, its `[commands] round_check`
+(445): the same steps, with pytest told `--round`, under which `tests/conftest.py` leaves out the
+`tmp_path` tests of `tests/test_train.py`, `tests/test_land.py` and `tests/test_retro.py`. They
+build scratch repos and run real trains and retrospectives, about 800 tests and 160 s of a 400 s
+gate, for code most rounds never touch. A file's tests come back when the round's changed paths
+(`SDLC_CHANGED`) hold one of its triggers, the file itself and the code its slow tests cover:
+`TRIGGERS` in `tests/round_gate.py`, the one list. With no `SDLC_CHANGED` nothing is left out, and
+`./check.sh` run plainly (CI, the landing's gate, ship, the hand gate, `factory.py check`) leaves
+nothing out, so a fault only those tests find is found at the landing, never missed.
+`tests/test_round_gate.py` fails when a trigger path no longer exists, or when one of those files
+comes to import or load repo code that is neither its trigger nor in `UNTRIGGERED`, where each is
+named with why a change to it needn't bring the tests back.
 
 The tests marked `browser` drive the board's page in Chromium through Playwright, which is in the
 `dev` group and nowhere else: no plugin script declares or imports it, so it never reaches a host.
