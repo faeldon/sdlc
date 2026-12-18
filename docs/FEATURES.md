@@ -82,6 +82,7 @@ graph LR
 - **`amend`**: the second fixed edit of an approved Tier 2 spec, beside moving a requirement to Verification: one numbered requirement added, marked `(added by D<n>)`, by `factory.py amend`, only on the person's blocking answer starting `add a requirement:`. Never an agent's or autopilot's. Specified: `plugins/factory/README.md`. Depends on: `factory`, `Tier 2`.
 - **`command-run`**: the wrapper each factory session's `CLAUDE_CODE_SHELL_PREFIX` hands every shell command to, since agents hold per command by default: a Bash call, a heredoc or a `<` redirect included, holds an agent's slot of the machine's pool for as long as it runs, its output and exit passed through unchanged, and past its wait never runs; anything else runs unheld. Where it can't be relied on, the session holds its slot whole, as before. Specified: `plugins/factory/README.md`. Depends on: `factory`.
 - **`command-timeout`**: the `PreToolUse` hook a per-command session is given, which raises a Bash call's own `timeout` by its wait for a slot, changing nothing else and deciding no permission. Specified: `plugins/factory/README.md`. Depends on: `command-run`.
+- **`sweep`**: `factory.py sweep`, the read-only reading of each factory change at `stage: build`: the step its supervisor would take now, whose step that is, whether an `agent`, `gate`, `check` or `precheck` is running on it (its busy lock), and since when it has been idle (`runs/owed.md`, which each factory command writes as it ends); stalled when the step is the supervisor's, nothing runs and it has been idle more than ten minutes. The build skill reads it after a context summary. Specified: `plugins/factory/README.md`. Depends on: `factory`.
 
 ## Skills
 
@@ -164,6 +165,7 @@ graph LR
 - **`Building`**: code, by hand or in a factory's rounds. Specified: `scripts/board.html`. Depends on: `stage: build`.
 - **`Ready`**: built and checked, not yet committed. Specified: `scripts/board.html`. Depends on: `stage: test`.
 - **`Landing`**: committed, on its way to the base branch. Specified: `scripts/board.html`. Depends on: `stage: shipped`.
+- **`Stalled`**: a factory change idle at a step only its supervisor takes, nothing running on it for more than ten minutes, naming the step and `/sdlc-factory:build NNN`, which takes it. Specified: `scripts/board.html`. Depends on: `sweep`, `stage: build`.
 - **`Needs you`**: a change waiting on the person, each card saying for what. Specified: `scripts/board.html`. Depends on: `WAIT`.
 - **`card`**: one change in its column: tier, stage, next command and what it needs. Specified: `scripts/board.py`. Depends on: `change`.
 - **`step track`**: a factory run's round as a row of its steps, the current one timed. Specified: `scripts/board.html`. Depends on: `factory`.

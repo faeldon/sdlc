@@ -913,7 +913,22 @@ Ready` and `■ Landing`, each with its count, and one with nothing under it pri
 lists each shipped or dropped change waiting on close, a stopped rebase's included, on a `→
 /sdlc:close NNN` line, and a factory landing in flight on its change's line.
 
-`status` ends with `■ Needs you`, the board's sixth column: each change waiting on the person, its
+`■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
+change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at
+<step> since HH:MM UTC: /sdlc-factory:build NNN`, the command that reads the run again and takes
+the step. A change is stalled when the last factory command to end on it (`runs/owed.md`, which
+each `agent`, `gate`, `check`, `precheck`, `tell`, `move`, `amend`, `upgrade`, `restart`, `park`
+and `verdicts --record` writes as it ends) named a step that is the supervisor's (never a decision,
+a written spec awaiting its yes, a park, or a stop already recorded for the person), no `agent`,
+`gate`, `check` or `precheck` holds its busy lock in the git common dir, and more than ten minutes
+have passed since that record. A READY decision never handed back is stalled at `handback`. A live
+step is never stalled: what can't be told (no git common dir) is left under Building. A change
+autopilot opened is its loop's while that loop runs, and never stalled then. `status --json` gives
+every open change, under `changes`, its `change`, `stage` and `stalled`: an object (`step`,
+`round`, `since`, `by`, `command`) or null. `status` reads the record and tries the locks
+read-only, writing nothing and running no `factory.py`.
+
+`status` ends with `■ Needs you`, the board's last column: each change waiting on the person, its
 line, and under it a `needs you:` line saying what it waits for, or `nothing` when none is. The
 texts are the board's (below), read by the same rules: `fix:` and
 each problem, at any stage; at `build`, a stop's way on in plain words (`stopped: fix its cause and
@@ -955,7 +970,10 @@ being written, by hand or in the factory's rounds), **Ready** (built and checked
 a factory change the approver called READY or whose escalation is answered, or a change built by
 hand whose review is written or whose gate is green), **Landing** (being shipped by hand, or
 committed and on its way to the base branch: shipped or dropped and waiting on close, or a factory
-landing or train in flight), and **Needs you** for one with a file that won't read, at any stage, or
+landing or train in flight), **Stalled** (a factory change at `build` idle more than ten minutes at
+a step its supervisor owes, with nothing running on it, its card naming the step and
+`/sdlc-factory:build NNN`, by the rule `■ Stalled` reads, above), and **Needs you** for one with a
+file that won't read, at any stage, or
 whatever else it needs from the person, each card naming it on a `needs you:` line (the texts
 `/sdlc:status`'s `■ Needs you` gives, above): a run that stopped or a blocking decision at `build`,
 an ESCALATE at `test` while its ledger holds an unticked line, a look is unacknowledged (its

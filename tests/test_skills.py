@@ -1964,7 +1964,9 @@ def test_land_runs_the_train_unattended() -> None:
     land = frontmatter.load(BY_ID["sdlc-factory:land"])
     prefix = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py '
     assert sorted(_bash_rules(BY_ID["sdlc-factory:land"])) == sorted(
-        f"{prefix}{cmd} *)" for cmd in ("config", "sdlc-path", "land-check", "train", "instruct")
+        # 435 R13: and `sweep`, read after a context summary.
+        f"{prefix}{cmd} *)"
+        for cmd in ("config", "sdlc-path", "land-check", "train", "instruct", "sweep")
     )
     step3 = land.content.split("## Step 3")[1].split("## Step 4")[0]
     flat = " ".join(step3.split())

@@ -154,10 +154,13 @@ def state(root: Path) -> dict:
     now = datetime.now(UTC).timestamp()
     history = typical_times(home, trunk)
     rebasing = sdlc.rebasing_branches(home)
+    # Autopilot's run lock tried once a state read, at the first change it opened (435 R10).
+    stall = sdlc._stall_reading(home)
     changes = [
-        _entry(root, home, f, trunk, issues, now, history, rebasing=f.name in rebasing)
+        _entry(root, home, f, trunk, issues, now, history, rebasing=f.name in rebasing,
+               stall=stall)
         for f in _on_board(root, rebasing)
-    ]
+    ]  # fmt: skip
     _mark_loops(home, changes)
     _mark_waits(changes)
     queue = sdlc.gate_queue(home)
@@ -420,8 +423,10 @@ def _entry(
     now: float,
     history: dict | None = None,
     rebasing: bool = False,
+    stall=None,
 ) -> dict:
-    """One change's card. A file that can't be read is a `problems` line, never a crash."""
+    """One change's card. A file that can't be read is a `problems` line, never a crash. `stall`
+    is the state read's `sdlc._stall_reading()`, one of its own when none is given."""
     problems: list[str] = []
 
     def read(what: str, fn, default):
@@ -542,6 +547,16 @@ def _entry(
     entry["held_approves"] = sdlc.factory_records.held_approves(folder) if entry["held"] else None
     entry["problems"] = problems
     entry["spec_filled"] = "spec.md" in entry["artifacts"] and "spec.md" not in entry["unfilled"]
+    # A step its supervisor owes, with nothing running on it (435 R11), as `status` reads it.
+    if entry["mode"] == "factory":
+        entry["now"] = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fields = read(
+        sdlc.factory_records.OWED.as_posix(),
+        lambda: (stall or sdlc._stall_reading(home))(folder, entry),
+        {"owed": None, "live": None, "autopilot_held": False},
+    )
+    entry.update(fields)
+    entry["stalled"] = sdlc.stalled_of(entry)
     # What it needs from the person, by the rules `status` reads too, and whether an escalation
     # is answered: read from its files on every request, never stamped.
     entry["needs"] = sdlc.needs_of(entry)

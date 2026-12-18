@@ -2158,7 +2158,8 @@ def test_status_records_only_gain_keys(repo, monkeypatch, capsys) -> None:
     dispatch = {"behind", "touched_ago", "quiet", "stopped", "mending", "parked", "gate",
                 "shipping", "waits_on", "held", "held_approves"}  # fmt: skip
     for rec in a["open"]:
-        gained = {"needs", "answered", "column", "mend_running"}
+        # 435 R11: whether it is stalled at a step its supervisor owes.
+        gained = {"needs", "answered", "column", "mend_running", "stalled"}
         assert set(rec) == before[rec["dir"]] | dispatch | gained, rec["dir"]
         assert isinstance(rec["needs"], list) and isinstance(rec["answered"], bool)
 
@@ -3206,12 +3207,13 @@ def test_a_hand_change_is_ready_by_review_or_a_green_gate_never_a_red_one(repo, 
 
 @pytest.mark.portable
 def test_the_columns_name_the_state_of_the_work() -> None:
-    """145 R17: the page's columns, keyed as `column()` returns them."""
+    """145 R17: the page's columns, keyed as `column()` returns them; 435 R11 adds Stalled."""
     html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     found = re.findall(r'\{ key: "([a-z-]+)", label: "([^"]+)"', html)
     assert found == [
         ("planned", "Planned"), ("designing", "Designing"), ("building", "Building"),
-        ("ready", "Ready"), ("landing", "Landing"), ("needs-you", "Needs you"),
+        ("ready", "Ready"), ("landing", "Landing"), ("stalled", "Stalled"),
+        ("needs-you", "Needs you"),
     ]  # fmt: skip
 
 

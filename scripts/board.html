@@ -251,6 +251,7 @@ const COLUMNS = [
   { key: "building", label: "Building", who: "code, by hand or in rounds" },
   { key: "ready", label: "Ready", who: "built and checked, not committed" },
   { key: "landing", label: "Landing", who: "being shipped, or committed and on its way to the base" },
+  { key: "stalled", label: "Stalled", who: "a factory step its supervisor owes, with nothing running" },
   { key: "needs-you", label: "Needs you", who: "what each card says it needs" },
 ];
 const $ = (id) => document.getElementById(id);
@@ -626,6 +627,9 @@ function card(c) {
     state ? h("div", { class: "state" }, state) : null,
     flags,
     needs.length ? h("div", { class: "needs" }, `needs you: ${needs.join(" · ")}`) : null,
+    // A step its supervisor owes, with nothing running on it (435): the step and its command.
+    c.stalled ? h("div", { class: "needs" }, `stalled at ${c.stalled.step} since ${c.stalled.since.slice(11, 16)} UTC: `,
+      h("code", {}, c.stalled.command)) : null,
     h("div", { class: "next" }, "next: ", h("code", {}, c.next)));
   const folds = [
     folded.length ? fold(c.change, plural(folded.length, "problem"), folded) : null,

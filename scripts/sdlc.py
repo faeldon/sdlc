@@ -4095,6 +4095,49 @@ def _loop_reading(home: Path):
     return idle
 
 
+def busy_held(home: Path, change: str) -> bool | None:
+    """Whether another process holds a busy lock for `change` now (435 R9): each
+    `factory_records.BUSY_GLOB` match in the git common dir, an `agent`, `gate`, `check` or
+    `precheck` running on it, tried as `_ticket_alive()` tries a lock: opened read-only, never
+    created or removed. None outside git, where none can be tried."""
+    common = git_common_dir(home)
+    if common is None:
+        return None
+    return any(_ticket_alive(p) for p in common.glob(factory_records.BUSY_GLOB.format(change)))
+
+
+def autopilot_run_held(home: Path) -> bool:
+    """Whether another process holds autopilot's run lock now (`factory_records.AUTOPILOT_RUN_LOCK`,
+    an `autopilot --run`'s for its whole life), tried as `train_run_held()` tries the train's."""
+    common = git_common_dir(home)
+    return common is not None and _ticket_alive(common / factory_records.AUTOPILOT_RUN_LOCK)
+
+
+def _stall_reading(home: Path):
+    """`(folder, reading) -> dict` for one reading of `status` or the board (435 R9, R10): the
+    fields `stalled_of()` reads, `owed` (`factory_records.owed()`, only for a factory run at
+    `build`), `live` (`busy_held()`, tried only when the record says the step is the
+    supervisor's) and `autopilot_held` (autopilot's run lock, tried once a reading, when the first
+    change autopilot opened is met)."""
+    held: list[bool] = []
+
+    def fields(folder: Path, reading: dict) -> dict:
+        out = {"owed": None, "live": None, "autopilot_held": False}
+        if reading.get("stage") != "build" or reading.get("mode") != "factory":
+            return out
+        out["owed"] = factory_records.owed(folder)
+        if not out["owed"] or out["owed"]["owed"] != "supervisor":
+            return out
+        out["live"] = busy_held(home, reading["change"])
+        if reading.get("opened_by") == "autopilot":
+            if not held:
+                held.append(autopilot_run_held(home))
+            out["autopilot_held"] = held[0]
+        return out
+
+    return fields
+
+
 def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
     """`factory.py`'s `_drop_pair()`: a ticket's or a hold's `content` first, then its `lock` let
     go (`fd`, when this process holds it) and removed, each step on its own."""
@@ -7249,6 +7292,32 @@ def needs_of(rec: dict) -> list[str]:
     return needs
 
 
+def stalled_of(rec: dict) -> dict | None:
+    """A factory change left idle at a step only its supervisor takes (435 R9), from fields
+    already read: `stage`, `mode`, `id`, `owed` (`factory_records.owed()`), `live`
+    (`busy_held()`), `opened_by`, `autopilot_held` and `now` (the caller's clock, as a stamp).
+    `{step, round, since, by, command}` only at `build`, for a factory run whose owed record says
+    the step is the supervisor's, with nothing running on it (`live` false, never unknown), past
+    `STALL_MINUTES` since the record's `AT:`, and not a change autopilot opened while its loop runs
+    (R10); else None. It reads nothing itself, the clock included."""
+    owed = rec.get("owed")
+    if rec.get("stage") != "build" or rec.get("mode") != "factory" or not owed:
+        return None
+    if owed.get("owed") != "supervisor" or rec.get("live") is not False:
+        return None
+    if rec.get("opened_by") == "autopilot" and rec.get("autopilot_held"):
+        return None
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    try:
+        idle = datetime.strptime(rec["now"], fmt) - datetime.strptime(owed["at"], fmt)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if idle.total_seconds() <= factory_records.STALL_MINUTES * 60:
+        return None
+    return {"step": owed["next"], "round": owed.get("round"), "since": owed["at"],
+            "by": owed.get("by"), "command": f"/sdlc-factory:build {rec.get('id')}"}  # fmt: skip
+
+
 def waiting_on(rec: dict, open_changes: list[str]) -> list[str]:
     """The numbers on a change's `depends_on` (`rec["depends_on"]`, as ints or text) that name a
     change in `open_changes` (the names of `status`'s open and ready-to-close changes, the dropped
@@ -7313,10 +7382,11 @@ def column(entry: dict) -> str:
     """The board's column, by the state of the work, checked in this order: Needs you for a file
     that won't read, at any stage, or anything `needs_of()` names (a stop or a blocking decision
     at `build`, an escalation not yet cleared at `test`, a stopped landing, a written spec whose
-    stage never moved), since a factory signal counts only at the stage it belongs to; Landing for
-    a change committed and on its way (shipped or dropped and waiting on close, whatever the
-    factory's files still say, or a factory landing in flight at `test`, `in_flight` from
-    `factory_records.landing()`), or being shipped by hand (`shipping`, `shipping_of()`); Ready
+    stage never moved), since a factory signal counts only at the stage it belongs to; Stalled
+    for a factory change idle at a step its supervisor owes (`stalled`, `stalled_of()`, 435);
+    Landing for a change committed and on its way (shipped or dropped and waiting on close,
+    whatever the factory's files still say, or a factory landing in flight at `test`, `in_flight`
+    from `factory_records.landing()`), or being shipped by hand (`shipping`, `shipping_of()`); Ready
     for a factory change at `test` the approver called READY, or whose escalation is answered,
     and a change built by hand whose review is written or whose gate is green (`seen_stage()`);
     else by how far it has got: Planned, Designing or Building (a
@@ -7326,6 +7396,8 @@ def column(entry: dict) -> str:
     stage = entry["stage"]
     if entry["problems"] or entry.get("needs"):
         return "needs-you"
+    if entry.get("stalled"):
+        return "stalled"
     if stage in ("shipped", "dropped") or entry.get("in_flight") or entry.get("shipping"):
         return "landing"
     if stage == "test" and entry["mode"] == "factory":
@@ -12739,7 +12811,7 @@ def _by_state(a: dict) -> dict[str, tuple[list[dict], list[dict]]]:
     `analyze()`'s order. A record read without one (a caller printing `analyze()` alone) sits
     where `column()` places it with nothing more to read than its stage and its errors."""
     shown: dict[str, tuple[list[dict], list[dict]]] = {
-        key: ([], []) for key in (*(k for k, _ in STATUS_STATES), "needs-you")
+        key: ([], []) for key in (*(k for k, _ in STATUS_STATES), "stalled", "needs-you")
     }
     for rec in a["open"]:
         key = rec.get("column") or column(
@@ -12985,7 +13057,20 @@ def print_status(a: dict) -> None:
     for pr in a["problems"]:
         print(f"    ⚠  {pr['dir']}: {pr['detail']}")
 
-    # Last, so the answer to "what needs me?" is the line the eye ends on: the board's sixth state.
+    # A factory change idle at a step its supervisor owes (435 R11): left out with none, which is
+    # most of the time, and just above Needs you, since the person may have to take it.
+    if stalled := states["stalled"][0]:
+        print(f"\n■ Stalled: {len(stalled)}")
+        indent = " " * 30
+        for rec in stalled:
+            for line in _change_lines(rec, a):
+                print(line)
+            st = rec["stalled"]
+            print(
+                f"{indent}stalled at {st['step']} since {st['since'][11:16]} UTC: {st['command']}"
+            )
+
+    # Last, so the answer to "what needs me?" is the line the eye ends on: the board's last state.
     recs, closing = states["needs-you"]
     print(f"\n■ Needs you: {len(recs) + len(closing)}")
     if not recs and not closing:
@@ -13007,6 +13092,22 @@ def _alive(a: dict, ready: list[dict]) -> list[str]:
     return [f"{r['id']}-{r['slug']}" for r in a["open"]] + [
         r["branch"] for r in ready if r["kind"] != "dropped"
     ]
+
+
+def _stalled_changes(root: Path, home: Path, a: dict) -> list[dict]:
+    """Each open change in `analyze()`'s order, its `change`, `stage` and `stalled` (435 R11), read
+    as the text `status` reads it: no other field of its reading."""
+    stall = _stall_reading(home)
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = []
+    for rec in a["open"]:
+        folder = Path(root, rec["dir"])
+        mode = "factory" if (folder / "runs").is_dir() else "manual"
+        reading = rec | {"mode": mode, "change": f"{rec['id']}-{rec['slug']}", "now": now}
+        reading |= stall(folder, reading)
+        out.append({"change": reading["change"], "stage": rec["stage"],
+                    "stalled": stalled_of(reading)})  # fmt: skip
+    return out
 
 
 @command(
@@ -13038,10 +13139,12 @@ def cli_status(root: Path, home: Path, args) -> int:
         # And the person's open instructions about the queue (434 R8).
         alive = _alive(a, ready_to_close(root) + held_by_rebase(home))
         lines, _ = instructions(home, cfg["git"]["base"], alive)
+        # And each open change with its `stalled` (435 R11), `stalled_of()`'s, or null.
         print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"],
                                       "seeds": found["seeds"]},
                           "direction": direction_open(home, cfg),
-                          "outcomes": outcomes, "instructions": lines}))  # fmt: skip
+                          "outcomes": outcomes, "instructions": lines,
+                          "changes": _stalled_changes(root, home, a)}))  # fmt: skip
         return 0
     a["ready"] = ready_to_close(root) + held_by_rebase(home)
     # Unconfigured, status shows only a count, so the intents behind it aren't read.
@@ -13064,6 +13167,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     # Read once, not per change: each read is a `git show` of the base branch.
     deadline = _park_deadline_at(home, a["trunk"])
     loop_idle = _loop_reading(home)
+    stall = _stall_reading(home)
     for rec in a["open"]:
         touched = last_touched(root, rec, a["trunk"])
         rec["touched_ago"] = None if touched is None else now - touched
@@ -13103,6 +13207,9 @@ def cli_status(root: Path, home: Path, args) -> int:
         reading["problems"] += [problem] if problem else []
         # A train landing whose loop isn't running (401), as the board reads it.
         reading["loop_idle"] = loop_idle(folder, rec["stage"])
+        # A step its supervisor owes, with nothing running on it (435), as the board reads it.
+        reading |= stall(folder, reading)
+        rec["stalled"] = reading["stalled"] = stalled_of(reading)
         # A ship by hand under way (245), read as the board reads it.
         rec["shipping"] = reading["shipping"] = shipping_of(
             home, reading["change"], rec["stage"], now

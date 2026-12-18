@@ -1,0 +1,199 @@
+"""Core's reading of a factory change left idle at a supervisor step (435 R9–R12): the owed record
+and the busy locks, read through `factory_records.py`'s copies; `stalled_of()`, the rule beside
+`needs_of()`; the Stalled column `column()` gives, `status`'s section and `--json` field, and the
+board's card. The factory's side is `tests/test_factory_sweep.py`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+from factory_helpers import NAME, _build_report, _change, _gate_config, _git, factory, sdlc
+from test_factory_sweep import HOLD_LOCK, SCRIPTS, _age, _args, _folder
+
+# Years back, so a rule that read the real clock would call every case stalled.
+NOW = "2020-01-01T12:00:00Z"
+
+
+def _stamp(minutes_ago: float, now: str = NOW) -> str:
+    when = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(minutes=minutes_ago)
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _rec(**over) -> dict:
+    """A reading `stalled_of()` calls stalled: a factory change at `build`, its gate owed to the
+    supervisor half an hour ago, nothing running on it."""
+    rec = {
+        "id": "008", "stage": "build", "mode": "factory", "now": NOW, "live": False,
+        "owed": {"next": "gate", "round": 1, "owed": "supervisor", "by": "agent build",
+                 "at": _stamp(30)},
+        "opened_by": None, "autopilot_held": False,
+    }  # fmt: skip
+    return rec | over
+
+
+# ---------------------------------------------------------------- R9: `stalled_of()`
+
+
+def test_stalled_of_names_the_step_and_its_command() -> None:
+    assert sdlc.stalled_of(_rec()) == {
+        "step": "gate", "round": 1, "since": _stamp(30), "by": "agent build",
+        "command": "/sdlc-factory:build 008",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("stage", ["plan", "design", "test", "shipped"])
+def test_stalled_of_only_at_build(stage) -> None:
+    assert sdlc.stalled_of(_rec(stage=stage)) is None
+
+
+def test_stalled_of_only_a_factory_run() -> None:
+    assert sdlc.stalled_of(_rec(mode="manual")) is None
+
+
+def test_stalled_of_needs_an_owed_record() -> None:
+    assert sdlc.stalled_of(_rec(owed=None)) is None
+
+
+@pytest.mark.parametrize("owed", ["person", "wait"])
+def test_stalled_of_only_the_supervisors_step(owed) -> None:
+    assert sdlc.stalled_of(_rec(owed=_rec()["owed"] | {"owed": owed})) is None
+
+
+@pytest.mark.parametrize("live", [True, None])
+def test_stalled_of_never_a_live_or_unknown_step(live) -> None:
+    assert sdlc.stalled_of(_rec(live=live)) is None
+
+
+def test_stalled_of_only_past_the_minutes() -> None:
+    minutes = sdlc.factory_records.STALL_MINUTES
+    inside = _rec()["owed"] | {"at": _stamp(minutes)}
+    assert sdlc.stalled_of(_rec(owed=inside)) is None
+    past = _rec()["owed"] | {"at": _stamp(minutes + 1)}
+    assert sdlc.stalled_of(_rec(owed=past))["step"] == "gate"
+    assert sdlc.stalled_of(_rec(now=None)) is None
+
+
+# ---------------------------------------------------------------- R10: autopilot's own changes
+
+
+def test_autopilot_changes_are_not_stalled_while_its_loop_runs(tmp_path) -> None:
+    """435 R10: a change autopilot opened is its loop's while the loop's run lock is held; once
+    it is free, it is stalled as any. The lock is tried read-only, never created."""
+    assert sdlc.stalled_of(_rec(opened_by="autopilot", autopilot_held=True)) is None
+    assert sdlc.stalled_of(_rec(opened_by="autopilot", autopilot_held=False)) is not None
+    assert sdlc.stalled_of(_rec(autopilot_held=True)) is not None, "not autopilot's"
+    root = _change(tmp_path)
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    lock = common / sdlc.factory_records.AUTOPILOT_RUN_LOCK
+    assert sdlc.autopilot_run_held(root) is False and not lock.exists()
+    holder = _holding(lock)
+    try:
+        assert sdlc.autopilot_run_held(root) is True
+    finally:
+        holder.communicate("", timeout=30)
+    assert sdlc.autopilot_run_held(root) is False
+
+
+def _holding(lock: Path) -> subprocess.Popen:
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLD_LOCK, str(SCRIPTS / "factory.py"), str(lock)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
+    )  # fmt: skip
+    assert holder.stdout.readline().strip() == "held"
+    return holder
+
+
+# ---------------------------------------------------------------- R11: the column, status, board
+
+
+def test_column_puts_a_stalled_change_in_stalled() -> None:
+    entry = {"stage": "build", "mode": "factory", "problems": [], "needs": [], "stalled": {}}
+    assert sdlc.column(entry | {"stalled": {"step": "gate"}}) == "stalled"
+    assert sdlc.column(entry | {"stalled": None}) == "building"
+    needs = entry | {"stalled": {"step": "gate"}, "needs": ["decide D1"]}
+    assert sdlc.column(needs) == "needs-you", "Needs you first"
+    problems = entry | {"stalled": {"step": "gate"}, "problems": ["x"]}
+    assert sdlc.column(problems) == "needs-you"
+
+
+def _stalled_repo(tmp_path: Path, capsys) -> Path:
+    """Change 008 at `stage: build`, its builder done, the gate owed for half an hour."""
+    root = _change(tmp_path, tier=1, stage="build")
+    _gate_config(root, "true")
+    _build_report(root, 1)
+    factory.run_command(root, _args("agent", "008", "--task", "approve"))
+    capsys.readouterr()
+    _age(root, 30)
+    return root
+
+
+def test_status_prints_a_stalled_section(tmp_path, capsys) -> None:
+    root = _stalled_repo(tmp_path, capsys)
+    assert sdlc.cli_status(root, root, argparse.Namespace(all=False)) == 0
+    out = capsys.readouterr().out
+    section = out.split("■ Stalled: 1", 1)
+    assert len(section) == 2, out
+    body = section[1].split("\n■ ", 1)[0]
+    assert "reopen-drafts" in body and "stalled at gate since" in body, body
+    assert "/sdlc-factory:build 008" in body
+    assert "■ Building: 0" in out
+
+
+def test_status_json_has_stalled(tmp_path, capsys) -> None:
+    root = _stalled_repo(tmp_path, capsys)
+    assert sdlc.cli_status(root, root, argparse.Namespace(json=True, all=False)) == 0
+    changes = json.loads(capsys.readouterr().out)["changes"]
+    assert [c["change"] for c in changes] == [NAME]
+    assert changes[0]["stalled"]["step"] == "gate", changes
+    (_folder(root) / factory.OWED).unlink()
+    assert sdlc.cli_status(root, root, argparse.Namespace(json=True, all=False)) == 0
+    assert json.loads(capsys.readouterr().out)["changes"][0]["stalled"] is None
+
+
+def test_board_state_carries_stalled(tmp_path, capsys) -> None:
+    root = _stalled_repo(tmp_path, capsys)
+    board = sdlc._load_board()
+    card = {c["change"]: c for c in board.state(root)["changes"]}[NAME]
+    assert card["stalled"]["step"] == "gate" and card["column"] == "stalled", card
+    page = (Path(sdlc.__file__).parent / "board.html").read_text(encoding="utf-8")
+    assert '{ key: "stalled", label: "Stalled"' in page
+    assert "c.stalled" in page
+
+
+# ---------------------------------------------------------------- R12: read-only and cheap
+
+
+def _tree(*dirs: Path) -> dict[str, tuple[bytes, int]]:
+    found = {}
+    for top in dirs:
+        for where, _, names in os.walk(top):
+            for name in names:
+                path = Path(where, name)
+                found[str(path)] = (path.read_bytes(), path.stat().st_mtime_ns)
+    return found
+
+
+def test_status_reading_writes_nothing(tmp_path, capsys) -> None:
+    """435 R12: `status --json` with a held busy lock and a stale owed record writes, creates and
+    removes nothing, and finds the change live, never stalled."""
+    root = _stalled_repo(tmp_path, capsys)
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    holder = _holding(common / factory.BUSY_NAME.format(NAME, "held"))
+    try:
+        _git(root, "status", "--porcelain")
+        before = _tree(root, common)
+        assert sdlc.cli_status(root, root, argparse.Namespace(json=True, all=False)) == 0
+        assert json.loads(capsys.readouterr().out)["changes"][0]["stalled"] is None
+        assert _tree(root, common) == before
+    finally:
+        holder.communicate("", timeout=30)
+    assert sdlc.busy_held(root, NAME) is False
+    assert sdlc.busy_held(tmp_path / "nowhere", NAME) is None

@@ -228,7 +228,8 @@ HELP_ORDER = (
     "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "hold",
     "urgent", "restart", "upgrade", "move", "precheck",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
-    "cases", "land-fix", "ready", "escapes", "report-dir", "score", "slice", "answer", "autopilot",
+    "cases", "land-fix", "ready", "sweep", "escapes", "report-dir", "score", "slice", "answer",
+    "autopilot",
 )  # fmt: skip
 
 
@@ -4046,6 +4047,79 @@ def _unrecord_mend(folder: Path, before: str | None) -> None:
         path.write_text(before, encoding="utf-8", newline="\n")
 
 
+def owed_by(out: dict, stopped: str | None) -> str:
+    """Whose step a `verdicts` reading names (435 R3): `person` for a decision, a written spec
+    awaiting the yes, and a stop whose way isn't `mend` once `runs/stopped.md` records that way
+    (`stopped`, the way it holds, or None); `wait` for a park and a run that is done; every
+    other step, a `mend` stop and a stop not yet recorded among them, `supervisor`."""
+    step = out["next"]
+    if step in PERSON_STEPS or (step == "spec" and out.get("written")):
+        return "person"
+    if step in WAIT_STEPS:
+        return "wait"
+    if step == "stop" and out.get("way") != "mend" and stopped == out.get("way"):
+        return "person"
+    return "supervisor"
+
+
+def owed_text(out: dict, owed: str, by: str, at: str) -> str:
+    """`runs/owed.md`'s text for one reading (R2)."""
+    step = "mend" if out["next"] == "stop" and out.get("way") == "mend" else out["next"]
+    rnd = "" if out.get("round") is None else str(out["round"])
+    lines = [f"NEXT: {step}", f"ROUND: {rnd}", f"OWED: {owed}", f"BY: {by}", f"AT: {at}"]
+    return "\n".join(line.rstrip() for line in lines) + "\n"
+
+
+def read_owed(text: str) -> dict | None:
+    """`runs/owed.md`'s fields, or None unless it opens with `NEXT:` and holds `OWED:` and `AT:`.
+    `sdlc`'s `factory_records.py` keeps a copy, pinned."""
+    lines = text.splitlines()
+    step = NEXT_RE.match(lines[0]) if lines else None
+
+    def field(regex: re.Pattern) -> str | None:
+        found = [m.group(1) for m in map(regex.match, lines) if m]
+        return found[0] if found else None
+
+    owed, at, rnd = field(OWED_RE), field(OWED_AT_RE), field(ROUND_RE)
+    if not step or not owed or not at:
+        return None
+    return {"next": step.group(1), "round": int(rnd) if rnd else None, "owed": owed,
+            "by": field(OWED_BY_RE), "at": at}  # fmt: skip
+
+
+def _stopped_way(folder: Path) -> str | None:
+    """The way `runs/stopped.md` records, or None without one that reads."""
+    try:
+        first = (folder / STOPPED).read_text(encoding="utf-8", errors="replace").partition("\n")[0]
+    except OSError:
+        return None
+    found = STOPPED_RE.match(first)
+    return found.group(1) if found else None
+
+
+def _record_owed(root: Path, ident: str, by: str) -> None:
+    """Write `runs/owed.md` for change `ident` as a command ends (R2), only while its `stage:`
+    reads `build`, from a fresh `loop_state()` reading with no `--head`. Advisory: a failure to
+    read or write is swallowed, so it never turns a step's result into another."""
+    try:
+        folder, refusal = find_change(root, ident)
+        if refusal:
+            return
+        if frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage") != "build":
+            return
+        # The command may have moved what git answered before it ran.
+        _git_forget()
+        out, refusal = run_state.loop_state(root, ident, None)
+        if refusal:
+            return
+        text = owed_text(out, owed_by(out, _stopped_way(folder)), by, _utc_now())
+        path = folder / OWED
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    except Exception:
+        return
+
+
 def read_land_step(text: str) -> dict | None:
     """`runs/land-step.md`'s fields, or None when it doesn't open with a `STEP:` line."""
     lines = text.splitlines()
@@ -5948,6 +6022,58 @@ def gate_queue_at(where: Path, mine: str | None = None) -> list[dict]:
     except (OSError, UnicodeDecodeError):
         urgent = set()
     return queue_order(_live_tickets(where, mine), urgent, time.time())
+
+
+# Whether anything the factory started is running on a change (435 R1): each `agent` about a
+# change, `gate`, `check` and `precheck` (`BUSY_STEPS`) holds a lock of its own, named for the
+# change and a token, in the git common dir for its whole life, on an open descriptor the OS frees
+# however the process ends, taken before any wait for slots. The dot keeps one change's glob from
+# matching another's longer slug (a slug holds no dot). `sweep` and `sdlc.py` (`busy_held()`,
+# through `factory_records.py`'s copies, pinned) try each read-only and never remove one; a holder
+# removes its own file on its way out, and a dead one of its change older than `BUSY_STALE`.
+BUSY_NAME = "sdlc-factory-busy-{}.{}.lock"
+BUSY_GLOB = "sdlc-factory-busy-{}.*.lock"
+BUSY_STEPS = ("agent", "gate", "check", "precheck")
+# A dead busy file younger than this is never removed: its holder may be between creating it and
+# taking its lock. Seconds.
+BUSY_STALE = 60
+# How long a new holder tries its own lock, in seconds, while a reader's probe holds it a moment.
+BUSY_TAKE = 5.0
+
+
+@contextmanager
+def _busy(root: Path, ident: str) -> Iterator[None]:
+    """Hold change `ident`'s busy lock for the `with` block (R1): none outside git or for an id
+    that names no change, the block running all the same. Its file is removed on the way out."""
+    folder, refusal = find_change(root, ident)
+    where = _slot_dir(root)
+    if refusal or where is None:
+        yield
+        return
+    for path in where.glob(BUSY_GLOB.format(folder.name)):
+        with suppress(OSError):
+            if time.time() - path.stat().st_mtime > BUSY_STALE and not _ticket_alive(path):
+                path.unlink()
+    lock = where / BUSY_NAME.format(folder.name, uuid.uuid4().hex[:12])
+    try:
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        yield
+        return
+    held = False
+    try:
+        end = time.monotonic() + BUSY_TAKE
+        while not (held := _try_lock(fd, forget=False)) and time.monotonic() < end:
+            time.sleep(0.01)
+            _git_forget()
+        yield
+    finally:
+        with suppress(OSError):
+            if held:
+                _unlock(fd)
+        os.close(fd)
+        with suppress(OSError):
+            lock.unlink()
 
 
 # Autopilot's run lock (216 R1), in the git common dir, held by `autopilot --run` for its whole
@@ -7858,6 +7984,26 @@ STEPS = (
     "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "move",
     "amend", "upgrade", "spec", "parked", "direct", "precheck", "handback", "done", "stop",
 )  # fmt: skip
+# What the supervisor owes a change, and since when (435 R2): written by each command in
+# `OWED_WRITERS` (and `verdicts --record`) as it ends on a change at `stage: build`, from a fresh
+# `loop_state()` reading with no `--head` (`_record_owed()`), never by the loop's own reading and
+# never read back by it (R4): advisory, so never vouched. `NEXT:` is the step (`mend` for a stop
+# whose way is `mend`), `OWED:` whose it is (`owed_by()`), `BY:` the command that wrote it, `AT:`
+# when. `sweep` and `sdlc.py`'s status and board read it (`factory_records.py`'s copies, pinned).
+OWED = Path("runs") / "owed.md"
+OWED_RE = re.compile(r"^OWED: (supervisor|person|wait)\s*$")
+OWED_BY_RE = re.compile(r"^BY: (.+?)\s*$")
+OWED_AT_RE = re.compile(r"^AT: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
+OWED_WRITERS = (
+    "agent", "gate", "check", "precheck", "tell", "move", "amend", "upgrade", "restart", "park",
+)  # fmt: skip
+# Minutes a step the supervisor owes may sit with nothing running before `sweep`, `status` and
+# the board call the change stalled (R5): fixed, as `sdlc.py`'s `QUIET_HOURS` is.
+STALL_MINUTES = 10
+# The steps the person takes, and those that wait on the clock or are done: every other is the
+# supervisor's (R3).
+PERSON_STEPS = ("decide",)
+WAIT_STEPS = ("parked", "done")
 # The run's own token counts, as `runs/costs.jsonl` names them, from the result's `usage`.
 USAGE_FIELDS = {
     "in": "input_tokens", "out": "output_tokens",
@@ -10272,6 +10418,68 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
 )
 def cli_ready(root: Path, args) -> int:
     return parking.cmd_ready(root)
+
+
+def busy_live(root: Path, change: str) -> bool | None:
+    """Whether another process holds a busy lock for `change` now (435 R1, R5): each tried
+    read-only, never created or removed (`_ticket_alive()`); None outside git, where none can be
+    tried."""
+    where = _slot_dir(root)
+    if where is None:
+        return None
+    return any(_ticket_alive(p) for p in where.glob(BUSY_GLOB.format(change)))
+
+
+def stalled(owed: str, live: bool | None, since: str | None, now: datetime) -> bool | None:
+    """Whether a change is stalled (R5): its step the supervisor's, nothing running on it, and
+    idle more than `STALL_MINUTES` since `since`; None when liveness or the time can't be read."""
+    if live is None or since is None:
+        return None
+    idle = (now - _stamp_time(since)).total_seconds() > STALL_MINUTES * 60
+    return owed == "supervisor" and not live and idle
+
+
+@memo_call
+def cmd_sweep(root: Path, now: datetime | None = None) -> int:
+    """Each open change at `stage: build`, in every checkout of the repo, as the supervisor would
+    find it now (435 R5): `next` and `round` from a fresh `loop_state()` reading with no
+    `--head`, `owed` (`owed_by()`), `live` (`busy_live()`), `idle_since` (the owed record's
+    `AT:`, None without one) and `stalled` (`stalled()`). Read-only: it writes, creates and
+    removes nothing (R8), and takes no step; a change listed stalled is taken by reading
+    `verdicts` for it, as the build skill's Step 0 does."""
+    now = now or _clock()
+    found = []
+    for path, branch in worktrees(root):
+        folder = path / work_rel(path) / branch
+        if not DIR_RE.match(branch) or not (folder / "intent.md").is_file():
+            continue
+        if frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage") != "build":
+            continue
+        out, refusal = run_state.loop_state(path, branch, None, now)
+        if refusal:
+            found.append({"change": branch, "refusals": [refusal]})
+            continue
+        owed = owed_by(out, _stopped_way(folder))
+        try:
+            record = read_owed((folder / OWED).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            record = None
+        since = record["at"] if record else None
+        live = busy_live(path, branch)
+        step = "mend" if out["next"] == "stop" and out.get("way") == "mend" else out["next"]
+        found.append({
+            "change": branch, "next": step, "round": out.get("round"), "owed": owed,
+            "live": live, "idle_since": since, "stalled": stalled(owed, live, since, now),
+        })  # fmt: skip
+    return emit({"changes": found})
+
+
+@command(
+    "sweep",
+    "each change at stage: build, what its supervisor owes it and whether it is stalled",
+)
+def cli_sweep(root: Path, args) -> int:
+    return cmd_sweep(root)
 
 
 # ---------------------------------------------------------------- landing, through sdlc's own code
@@ -13005,9 +13213,28 @@ def main() -> int:
         if isinstance(ident := getattr(args, "id", None), str) and ident:
             root = change_root(root, ident)
         try:
-            return COMMANDS[args.cmd].run(root, args)
+            return run_command(root, args)
         except UsageError as e:
             ap.error(str(e))
+
+
+def run_command(root: Path, args) -> int:
+    """Run the parsed command, as `main()` does once it has the checkout (435): a step in
+    `BUSY_STEPS` about a change holds its busy lock for its whole run (`_busy()`), so every real
+    process does, the supervisor's, a train's and autopilot's children alike, and a test calling
+    a `cmd_*` in-process takes none; and a command in `OWED_WRITERS`, or `verdicts --record`,
+    writes the owed record as it ends, refused or failed included (`_record_owed()`), before the
+    lock is let go, so no reading finds the lock free and the record older than the step."""
+    ident = getattr(args, "id", None)
+    about = isinstance(ident, str) and bool(ident) and not ENTRY_ID_RE.match(ident)
+    owes = args.cmd in OWED_WRITERS or (args.cmd == "verdicts" and getattr(args, "record", False))
+    with _busy(root, ident) if about and args.cmd in BUSY_STEPS else nullcontext():
+        try:
+            return COMMANDS[args.cmd].run(root, args)
+        finally:
+            if about and owes:
+                by = [args.cmd, getattr(args, "task", None), getattr(args, "role", None)]
+                _record_owed(root, ident, " ".join(w for w in by if w))
 
 
 if __name__ == "__main__":

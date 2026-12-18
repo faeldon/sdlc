@@ -56,7 +56,11 @@ board's columns by the same rule, so a change is under the heading its card is i
 the shipped or dropped changes waiting on close, each a `→ /sdlc:close NNN` line, and a factory
 landing in flight.
 
-**`■ Needs you` is the last section**, the board's sixth state: each change waiting on the person,
+**`■ Stalled`, when it shows, sits just above it**: each factory change left idle at a step its
+supervisor owes, with nothing running on it, and under it `stalled at <step> since HH:MM UTC:
+/sdlc-factory:build NNN`, the command that takes the step. Quote it as it is.
+
+**`■ Needs you` is the last section**, the board's last state: each change waiting on the person,
 its line and under it a `needs you:` line saying what it waits for (`decide D2, confirm 3
 defaults`, `stopped: fix its cause and rerun`, `approve its spec`, `read the escalation`, `fix: …`),
 or `nothing`. It is the answer to "what needs me?": quote it, never re-derive it from the lines

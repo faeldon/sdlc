@@ -207,6 +207,18 @@ LAND_STEPS = (
 # The lock a `train --run` holds in the git common dir for its whole life (`landing.py`'s, pinned
 # by a test): held by another process, a train in flight is being landed; free, no loop runs it.
 TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
+# What the supervisor owes a change at `stage: build`, and since when (435): `runs/owed.md`, which
+# each factory command writes as it ends (`factory.py`'s `_record_owed()`), never read by the loop;
+# and the busy lock each `agent`, `gate`, `check` and `precheck` holds in the git common dir for its
+# life, which `sdlc.py`'s `busy_held()` tries read-only. A change whose step is the supervisor's,
+# with nothing running on it for more than `STALL_MINUTES`, is stalled (`sdlc.py`'s `stalled_of()`).
+OWED = Path("runs") / "owed.md"
+OWED_RE = re.compile(r"^OWED: (supervisor|person|wait)\s*$")
+OWED_BY_RE = re.compile(r"^BY: (.+?)\s*$")
+OWED_AT_RE = re.compile(r"^AT: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
+BUSY_NAME = "sdlc-factory-busy-{}.{}.lock"
+BUSY_GLOB = "sdlc-factory-busy-{}.*.lock"
+STALL_MINUTES = 10
 # A name a record from before the verifier became the arbiter holds, read as its name now: a role
 # (`costs.jsonl`'s `role`, `runs/<role>.sessions`), a build step or a landing step. `factory.py`'s.
 RENAMED = {"verifier": "arbiter", "verify": "arbitrate", "land-verify": "land-arbitrate"}
@@ -460,6 +472,32 @@ def mending(folder: Path) -> dict | None:
         "role": rec["role"], "round": rec["round"], "since": rec["since"],
         "deadline": deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }  # fmt: skip
+
+
+def read_owed(text: str) -> dict | None:
+    """`runs/owed.md`'s fields, or None unless it opens with `NEXT:` and holds `OWED:` and `AT:`:
+    `factory.py`'s `read_owed()`, pinned."""
+    lines = text.splitlines()
+    step = NEXT_RE.match(lines[0]) if lines else None
+
+    def field(regex: re.Pattern) -> str | None:
+        found = [m.group(1) for m in map(regex.match, lines) if m]
+        return found[0] if found else None
+
+    owed, at, rnd = field(OWED_RE), field(OWED_AT_RE), field(ROUND_RE)
+    if not step or not owed or not at:
+        return None
+    return {"next": step.group(1), "round": int(rnd) if rnd else None, "owed": owed,
+            "by": field(OWED_BY_RE), "at": at}  # fmt: skip
+
+
+def owed(folder: Path) -> dict | None:
+    """The owed record in `folder`, read by `read_owed()`; None without one that reads. Never
+    raises."""
+    try:
+        return read_owed((folder / OWED).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
 
 
 def read_land_stop(folder: Path) -> dict | None:

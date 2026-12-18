@@ -30,6 +30,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py tell *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py ready *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sweep *)'
   - 'Bash(git diff *)'
 disable-model-invocation: true
 ---
@@ -626,6 +627,19 @@ stands. Never run a reask `start` didn't show. Every `factory.py agent` call bel
 `run_in_background`; when it exits, read its JSON (`to`, the file it wrote, or `problem`) and take
 the next step for that change. A `note` in it is said to the person once, in its one line, and
 stops nothing. A `problem` is a stop, reported for that change alone.
+
+**After a context summary, and before answering "what's next",** read the sweep: an exit you
+were woken for may have been summarised away, and nothing else would take its step.
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sweep
+```
+
+It lists each change at `stage: build` with the step its supervisor owes (`next`), whose step
+it is (`owed`), whether an agent, gate, check or precheck is running on it (`live`) and since when
+it has been idle (`idle_since`), and writes nothing. For each change it lists `stalled: true`,
+read `verdicts` for it (step 2), and take the step `verdicts` names; a change whose step is
+running, the person's, or still within its minutes is left as it is.
 
 1. **Build.**
 

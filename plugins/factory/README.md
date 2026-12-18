@@ -936,7 +936,21 @@ round.
                                 track, the depth it reviews at (DEPTH: full or light), and
                                 - STUCK: and - UNTESTABLE: lines when the run stopped early;
                                 STEP: mend and its ROLE: while agent --task mend runs
+  runs/owed.md                  what the supervisor owes the change at stage: build: NEXT: the
+                                step, ROUND:, OWED: supervisor, person or wait, BY: the command
+                                that wrote it and AT: when, from a fresh reading written by each
+                                agent, gate, check, precheck, tell, move, amend, upgrade,
+                                restart, park and verdicts --record as it ends; advisory, never
+                                vouched and never read by the loop, only by sweep, /sdlc:status
+                                and the board, which call the change Stalled past ten minutes
+                                idle at a supervisor's step with nothing running on it
 ```
+
+Beside them, in the git common dir and never in a tree, each `agent` about a change, `gate`,
+`check` and `precheck` holds a busy lock, `sdlc-factory-busy-<change>.<token>.lock`, for its whole
+life, on an open descriptor the OS frees however the process ends: what tells a running step from
+one whose exit was missed. Each removes its own file as it exits; `sweep`, `/sdlc:status` and the
+board only try them, read-only.
 
 Before a seed's yes, its drafts live in the main checkout, never in a change's folder, ignored by
 git, and `open-seed` moves what the change keeps into it:
@@ -1261,7 +1275,10 @@ change opened from it after (`open-seed`, through `sdlc`'s own `new` and `sync`)
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
 (`agent`, the one place it runs `claude`); an approved spec draft copied into `spec.md` byte for
 byte (`write-spec`); the screenshots a UI review reads, from `[ui]`'s own commands (`shots`, which
-`agent` runs first); the changes ready to land and their order (`ready`); the landing's batch, its
+`agent` runs first); the changes ready to land and their order (`ready`); each change at `stage:
+build`, the step its supervisor owes it, whether anything runs on it and whether it is stalled
+(`sweep`, read-only, from `runs/owed.md` and the busy locks, which the build skill reads after a
+context summary); the landing's batch, its
 signals and its question (`land-check`, whose `sdlc.py preflight` runs a host's `[cases] scope`, offline
 and free by the host's contract, inside `sdlc.py`, never `factory.py`), the train and its next step (`train`, with `--begin`, its
 `--fix`, once for each change, `--eject` and `--stop`; `train --run`, the loop that takes each step,

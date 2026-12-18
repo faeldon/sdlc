@@ -1378,6 +1378,9 @@ RECORD_NAMES = {
     # 222: a change parked on a host resource.
     "PARKED", "PARKED_RE", "RESOURCE_RE", "HOLDER_RE", "RETRY_RE", "DEADLINE_RE", "ATTEMPTS_RE",
     "NOTE_RE", "read_park", "park", "CONTROL_RE",
+    # 435: what the supervisor owes a change, and whether anything runs on it.
+    "OWED", "OWED_RE", "OWED_BY_RE", "OWED_AT_RE", "BUSY_NAME", "BUSY_GLOB", "STALL_MINUTES",
+    "read_owed", "owed",
     # 229: the park's deadline cut as `verdicts` cuts it.
     "capped_park",
     # 233: a mend under way, on the step record.
@@ -1451,6 +1454,7 @@ RECORD_FILES = (
     "land-times.jsonl", "gate.md", "round-", ".sessions", "ejections.jsonl", "land-train.md",
     "land-accept.md", ".ask.md", "parked.md", "sdlc-factory-autopilot", "held.md",
     "autopilot.md", "ready-waits.jsonl", "sdlc-factory-trains", "sdlc-factory-supervisor",
+    "owed.md", "sdlc-factory-busy",
 )  # fmt: skip
 
 
@@ -1832,6 +1836,36 @@ def test_the_hold_records_names_stay_pinned() -> None:
     }
     hold = {"HELD", "HELD_RE", "APPROVES_RE", "RELEASED_RE"}
     assert hold <= shared, f"no longer pinned: {sorted(hold - shared)}"
+
+
+def test_the_stall_records_names_stay_pinned() -> None:
+    """435 R9: the owed record's and the busy lock's names stay among those
+    `test_every_shared_name_is_the_factorys` compares, and core's `read_owed()` reads each record
+    as the factory's does."""
+    records = _load("factory_records_stall_pins", RECORDS_PY)
+    factory = _load("factory_stall_pins_theirs", FACTORY_PY)
+    shared = {
+        name
+        for name in set(vars(records)) & set(vars(factory))
+        if not name.startswith("__") and _comparable(getattr(records, name))
+    }
+    stall = {"OWED", "OWED_RE", "OWED_BY_RE", "OWED_AT_RE", "BUSY_NAME", "BUSY_GLOB",
+             "STALL_MINUTES", "NEXT_RE", "ROUND_RE"}  # fmt: skip
+    assert stall <= shared, f"no longer pinned: {sorted(stall - shared)}"
+    at = "2026-12-18T02:00:00Z"
+    texts = [
+        factory.owed_text({"next": n, "round": r, "way": w}, o, "agent build", at)
+        for n, r, w, o in (("gate", 1, None, "supervisor"), ("stop", 2, "mend", "supervisor"),
+                           ("stop", None, "rerun", "person"), ("parked", 3, None, "wait"))
+    ]  # fmt: skip
+    texts += [
+        "",
+        "NEXT: gate\n",
+        "OWED: person\nAT: x\n",
+        f"NEXT: decide\nOWED: person\nAT: {at}\n",
+    ]
+    for text in texts:
+        assert records.read_owed(text) == factory.read_owed(text), text
 
 
 def test_the_machine_records_names_stay_pinned(tmp_path) -> None:

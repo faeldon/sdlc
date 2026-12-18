@@ -12,6 +12,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py land-check *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sweep *)'
 disable-model-invocation: true
 ---
 
@@ -398,6 +399,19 @@ for, and this skill runs that one command, then the loop again in the background
 - anything else: the loop takes it.
 
 Then `train --run` with `run_in_background`, as above.
+
+**After a context summary, and before answering "what's next",** read the train again (Step 0's
+`train`) and the sweep: the loop's exit may have been summarised away. A train under way whose
+loop isn't running (`running` false) is resumed as above.
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sweep
+```
+
+It lists each change still at `stage: build`, never a landing's, and writes nothing. For each
+change it lists `stalled: true`, its build's supervisor owes the step it names: say so, and that
+`/sdlc-factory:build <NNN>` reads `verdicts` for it and takes the step `verdicts` names. This
+skill takes no build step.
 
 ## Step 4 — Report and stop
 

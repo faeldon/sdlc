@@ -339,6 +339,9 @@ urgent marks, for the hand gate, `status` and the board (`gate_queue()`), and th
 steps holding slots and the last memory reading (`HOLD_NAME`, `MACHINE_READING`), for the board's
 strip and `status`'s `Machine` line (`machine_use()`, 359, 366), and the `claude` version the
 newest per-command session ran under (`CLAUDE_SEEN`), for `status`'s newer-`claude` note (425),
+and the owed record each factory command leaves as it ends (`runs/owed.md`) and the busy locks
+each `agent`, `gate`, `check` and `precheck` holds there for its life (`BUSY_GLOB`, tried
+read-only), for `status`'s and the board's Stalled (`stalled_of()`, `busy_held()`, 435),
 never removing one but the hand
 gate's own, and, at ship's yes alone, ticks a run's open
 defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
