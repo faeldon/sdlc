@@ -24,12 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-18-20] [idea] Let a handing-off close release the parent's `_main_lock()` once the child has made its `Close` commit
-
-Left undone by 448-run-a-hosts-deploys-after-each-landing, carried forward when it landed: In the plugin's own repo, a close that hands off after its merge (`_handoff()`, "merged") runs the child under the parent's hold of `_main_lock()`, so the child's push, cleanup and now its deploy run while the lock is held, up to `DEPLOY_TIMEOUT`. That was already so for the push and the cleanup; a host's close never hands off. Letting the parent's hold go once the child has made its `Close` commit would need the child to say so.
-See .sdlc/work/448-run-a-hosts-deploys-after-each-landing/notes.md in its commit.
-Raised 2026-12-18.
-
 ## [2026-12-18-21] [idea] Make a train's questions name host commands that an earlier change in the batch sets (close_cleanup, land_deploy)
 
 Left undone by 448-run-a-hosts-deploys-after-each-landing, carried forward when it landed: pre-existing: scripts/closing.py:1330: `close_cleanup`/`close_cleanup_runs`, read per change from the base branch before that change's merge, can be set by an earlier change in the same train or autopilot run, and the later close then runs it with no question naming the new command. Any key a later close runs from the landed config has the same gap.
