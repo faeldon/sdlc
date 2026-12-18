@@ -7134,6 +7134,23 @@ def _sets(tree: Path, text: str) -> None:
     _resnap(tree)
 
 
+def test_a_close_value_escapes_hidden_characters() -> None:
+    """453: a close key's value shows each Unicode format, line or paragraph separator character
+    as its escape, so the question names what close runs; other values render as `json.dumps`
+    does, non-ASCII letters raw."""
+    hidden = "make \u202edeploy\u200b {id}\u2028make other \U000e0001"
+    got = factory.landing._close_value(
+        {"commands": {"land_deploy": hidden}}, "commands", "land_deploy"
+    )
+    assert got == '"make \\u202edeploy\\u200b {id}\\u2028make other \\U000e0001"', got
+    assert not any(c in got for c in "\u202e\u200b\u2028\U000e0001")
+    para = factory.landing._close_value({"git": {"push": ["a\u2029b"]}}, "git", "push")
+    assert para == '["a\\u2029b"]', para
+    plain = {"release": {"remote": "ürsprung — 起源"}}
+    assert factory.landing._close_value(plain, "release", "remote") == '"ürsprung — 起源"'
+    assert factory.landing._close_value(plain, "git", "push") == factory.landing.CLOSE_UNSET
+
+
 @needs_uv
 def test_a_change_that_sets_a_close_key_carries_a_signal(tmp_path, capsys) -> None:
     """452 R1, R6: a change whose own config sets `land_deploy` and `git.push` carries one

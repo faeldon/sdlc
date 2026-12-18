@@ -536,10 +536,54 @@ def test_the_seeds_drawer_filters_from_the_left(board_url, chromium) -> None:
 
     box = page.locator("#d-doc .next-box")
     assert st["register"]["next"]["command"] in box.inner_text()
-    box.locator("button.copy").click()
-    page.wait_for_function(
-        "() => /Cop(ied|y failed)/.test(document.querySelector('.copy').textContent)"
-    )
+    assert box.locator("button.copy").inner_text() == "Copy"
+
+
+# A rejecting `writeText`, set before the board's own script reads `navigator.clipboard`.
+REJECT_COPY = (
+    "navigator.clipboard.writeText = () => Promise.reject(new DOMException('denied', "
+    "'NotAllowedError'));"
+)
+
+
+def _copy_says(
+    chromium, url: str, permissions: list[str], init: str | None
+) -> tuple[str, str | None, str]:
+    """The register drawer's Next up Copy button, clicked in a context granted `permissions` and
+    running `init` before the page: its text once it no longer says `Copy`, what the clipboard
+    then holds (`None` unless it said `Copied`), and the next seed's command it copies."""
+    context = chromium.new_context(viewport={"width": 1280, "height": 900}, permissions=permissions)
+    if init:
+        context.add_init_script(init)
+    page = context.new_page()
+    st = _loaded(page, url)
+    page.locator("#seeds").click()
+    button = page.locator("#d-doc .next-box button.copy")
+    assert button.inner_text() == "Copy"
+    button.click()
+    page.wait_for_function("() => document.querySelector('.next-box .copy').textContent !== 'Copy'")
+    said = button.inner_text()
+    held = page.evaluate("() => navigator.clipboard.readText()") if said == "Copied" else None
+    return said, held, st["register"]["next"]["command"]
+
+
+@pytest.mark.browser
+def test_the_next_seeds_copy_says_copied(board_url, chromium) -> None:
+    """450 R10: with the clipboard granted, Copy puts the next seed's command on it and says
+    `Copied`, never `Copy failed`."""
+    _, url = board_url
+    said, held, command = _copy_says(chromium, url, ["clipboard-read", "clipboard-write"], None)
+    assert said == "Copied", said
+    assert held == command, (held, command)
+
+
+@pytest.mark.browser
+def test_the_next_seeds_copy_says_when_it_failed(board_url, chromium) -> None:
+    """450 R10: a clipboard that rejects the write makes Copy say `Copy failed`, never
+    `Copied`."""
+    _, url = board_url
+    said, _, _ = _copy_says(chromium, url, ["clipboard-read", "clipboard-write"], REJECT_COPY)
+    assert said == "Copy failed", said
 
 
 @pytest.mark.browser

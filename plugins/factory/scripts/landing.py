@@ -56,6 +56,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import unicodedata
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
@@ -953,13 +954,25 @@ CLOSE_UNSET = "unset"
 CLOSE_SAID = "sets what a close runs: "
 
 
+CLOSE_HIDDEN = ("Cf", "Zl", "Zp")
+
+
 def _close_value(data: dict, section: str, key: str) -> str:
     """A close key's raw value in a parsed config, rendered as JSON, or `unset` when absent: never
-    resolved through `sdlc.py`'s defaults, so only what a file says is compared."""
+    resolved through `sdlc.py`'s defaults, so only what a file says is compared. A Unicode format,
+    line or paragraph separator character (`CLOSE_HIDDEN`), which `json.dumps` lets through, is
+    shown as its `\\uXXXX` escape (`\\UXXXXXXXX` past the BMP), so the question names what close
+    runs (453); a value holding none renders as `json.dumps` writes it."""
     table = data.get(section)
     if not isinstance(table, dict) or key not in table:
         return CLOSE_UNSET
-    return json.dumps(table[key], ensure_ascii=False, default=str)
+    text = json.dumps(table[key], ensure_ascii=False, default=str)
+    return "".join(
+        (f"\\u{ord(c):04x}" if ord(c) <= 0xFFFF else f"\\U{ord(c):08x}")
+        if unicodedata.category(c) in CLOSE_HIDDEN
+        else c
+        for c in text
+    )
 
 
 def close_keys_set(worktree: Path) -> tuple[list[dict], str | None]:
