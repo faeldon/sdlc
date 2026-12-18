@@ -1017,6 +1017,111 @@ def reviewed(folder: Path, n: int) -> int:
     return count
 
 
+# ---------------------------------------------------------------- the board's run and file notes
+#
+# What the board's card and drawer show of a run beyond its rounds (450): when the run started
+# and ended, and a note for each file of its folder, each read by the module's own parsers.
+
+# A reply in a review round or a landing round: `reviews/round-<n>/<role>.md` or
+# `reviews/land-<n>/<role>.md`, `verified.md` among them.
+REPLY_RE = re.compile(r"^reviews/(?:round|land)-\d+/([^/]+\.md)$")
+# A gate or acceptance record: `factory.py`'s `gate_path()` and `land_gate_path()`, `HAND_GATE`
+# and `LAND_ACCEPT`, pinned by `tests/test_modules.py`.
+GATE_RECORD_RE = re.compile(r"^build/(?:(?:round|land)-\d+\.gate|gate|land-accept)\.md$")
+# A verdict's tone on the page: a word, never the colour alone.
+TONES = {"PASS": "pass", "CHANGES": "changes", "FAIL": "stop", "READY": "pass", "ESCALATE": "stop"}
+
+
+def gate_record(rel: str) -> bool:
+    """Whether `rel`, a path in a change's folder, is a gate or acceptance record."""
+    return bool(GATE_RECORD_RE.match(rel))
+
+
+def run_span(folder: Path, stage: str | None, decided: bool) -> dict | None:
+    """A factory run's `{"started", "ended"}`, as stamps, or None with neither source (450 R1).
+    `started` is the earliest start among `COSTS`' timed rows (`timed_rows()`), else
+    `builder_started()`. `ended` is set only once `decided` at `test` or past it: the latest end of
+    an `approver` row that began before the run's first landing step (`land_sinces()`), the mark
+    close's lead time takes as `ready`; else None. It reads no clock."""
+    rows = timed_rows(_text_or_empty(folder / COSTS))
+    started = min(r[0] for r in rows).timestamp() if rows else builder_started(folder)
+    if started is None:
+        return None
+    ended = None
+    if decided and stage in ("test", "shipped", "dropped"):
+        sinces = land_sinces(_text_or_empty(folder / LAND_TIMES))
+        landing = min(sinces) if sinces else None
+        done = [r[1] for r in rows if r[2] == "approver" and (landing is None or r[0] < landing)]
+        ended = max(done).timestamp() if done else None
+    return {"started": started, "ended": ended}
+
+
+def _reply_note(lines: list[str], rel: str, unrun: dict[str, str]) -> dict:
+    """A review reply's note: its verdict word, `CHANGES` with its count, `UNRUN` for one the
+    `UNRUN` note lists, or `no verdict`, as `card_reading()` reads each."""
+    if rel in unrun:
+        return {"note": "UNRUN", "tone": None}
+    answer = opening(lines, VERDICT_RE)
+    if not answer:
+        return {"note": "no verdict", "tone": "stop"}
+    at, m = answer
+    word = m.group(1)
+    if word == "CHANGES":
+        word = f"CHANGES {sum(1 for line in lines[at + 1 :] if CHANGE_RE.match(line))}"
+    return {"note": word, "tone": TONES[m.group(1)]}
+
+
+def _file_note(folder: Path, rel: str, unrun: dict[str, str], ledger: Path | None) -> dict | None:
+    """One file's note, or None for a file that says nothing the board shows."""
+    reply = REPLY_RE.match(rel)
+    if not (reply or rel in (DECISION_FILE, LEDGER_FILE) or gate_record(rel)):
+        return None
+    text = _text_or_empty(folder / rel)
+    lines = text.splitlines()
+    if reply and reply.group(1) == VERIFIED:
+        kept = sum(1 for line in lines if KEPT_RE.match(line))
+        dropped = sum(1 for line in lines if DROPPED_RE.match(line))
+        return {"note": f"kept {kept} · dropped {dropped}", "tone": None}
+    if reply:
+        return _reply_note(lines, rel, unrun)
+    if rel == DECISION_FILE:
+        answer = opening(lines, DECISION_RE)
+        if not answer:
+            return {"note": "no decision", "tone": "stop"}
+        return {"note": answer[1].group(1), "tone": TONES[answer[1].group(1)]}
+    if rel == LEDGER_FILE:
+        open_lines = sum(1 for m in map(LEDGER_RE.match, lines) if m and m.group(1) == " ")
+        return {"note": f"{open_lines} open", "tone": None} if open_lines else None
+    if ledger is None or not vouched_in(ledger, folder.name, rel, text):
+        return {"note": "unvouched", "tone": "stop"}
+    verdicts = [a["verdict"] for a in read_gate_attempts(text)]
+    if not verdicts:
+        return {"note": "no attempt", "tone": None}
+    return {"note": "→".join(v or "no verdict" for v in verdicts), "tone": TONES.get(verdicts[-1])}
+
+
+def file_notes(folder: Path, files: list[str], ledger: Path | None) -> dict[str, dict]:
+    """`{path: {"note", "tone"}}` for each of `files`, paths in change `folder`, that is a run's
+    record the board notes (450 R2): a review reply its verdict, `verified.md` its kept and dropped
+    counts, `decision.md` its word, `decisions.md` its open lines while any is left, and a gate or
+    acceptance record its attempts' verdicts joined by `→` while the records ledger at `ledger`
+    vouches for it (`vouched_in()`), else `unvouched`. `tone` is `pass`, `changes`, `stop` or None.
+    A file that won't read is `unreadable`. Any other file gets no entry."""
+    try:
+        unrun = read_unrun(_text_or_empty(folder / UNRUN))
+    except OSError:
+        unrun = {}
+    notes = {}
+    for rel in files:
+        try:
+            note = _file_note(folder, rel, unrun, ledger)
+        except OSError:
+            note = {"note": "unreadable", "tone": "stop"}
+        if note:
+            notes[rel] = note
+    return notes
+
+
 def read_step(text: str) -> dict | None:
     """`runs/step.md`'s fields, as `factory.py`'s `read_step()` reads them (a test pins the two),
     or None when it doesn't open with a `STEP:` line."""

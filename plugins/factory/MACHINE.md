@@ -94,8 +94,10 @@ exactly.
 
 ## Reading what you see
 
-**The board's strip** (from `machine_use()` and `gate_queue()` in `scripts/sdlc.py`, drawn by
-`scripts/board.html`) shows a line like:
+**The board's Machine strip** (from `machine_use()` and `gate_queue()` in `scripts/sdlc.py`,
+drawn by `scripts/board.html`) is one row under the page's header, in three parts. The first,
+Machine, is a meter of the pool's slots, one cell a slot, each booked cell coloured by the kind of
+step holding it, and beside it a line like:
 
 ```text
 1 of 10 slots in use (agent 1); slots by measured fit 1, by fixed weight 0 · memory: no pressure at …
@@ -108,16 +110,20 @@ exactly.
   admitted.
 - `memory: …` is the last memory reading a waiting step took, and when it was taken. Before the
   first reading it says `no memory reading yet`.
-- `cpu 11.7/10` follows it while that reading has a CPU figure: the 1-minute load average over
-  the usable cores, as the step last read them (as it entered, or as its last wait for cores
-  decided), and `, stalled` when Linux's CPU PSI said so. Only a step admitted by measured fit
-  reads the CPU, so after one admitted by its fixed weight, or on Windows, it is left out.
-  `status`'s `Machine` line ends the same way.
+- `cpu 11.7/10` follows the memory words only when the last reading holds the load and the cores:
+  the load average against the cores, and `, stalled` after it when the reading marks it stalled.
+  A step admitted by measured fit reads the CPU, as it entered or as its last wait for cores
+  decided; one admitted by its fixed weight, or on Windows, reads none. `status`'s `Machine` line
+  ends the same way. With either figure missing the strip shows no `cpu` text at all, never a stand-in.
 
-Under that line comes `gate queue: N` and one entry per waiting step, in the order freed slots
-go to them: its kind and weight, its level, the open changes waiting on it, how long it has
-waited, and why it waits. A waiting change's card shows the same as `waiting for the machine:
-place … · … · … · <cause>`.
+The second part, `Gate queue · N`, has one row per waiting step, in the order freed slots go to
+them: its place, its change, its kind, why it waits and how long it has waited. Its weight, level
+and the open changes waiting on it are on the row's hover. With nothing waiting it says so. A
+waiting change's card shows the same as `waiting for the machine: place … · … · … · <cause>`.
+
+The third part, `Waiting on others · N`, is there only while a change waits on another: one row
+per such change, `018 waits on 005`, and `held` when its build is held until those land. Its next
+step is on the row's hover.
 
 **`sdlc.py status`** prints the same two things: a `Gate queue` section while anything waits,
 and a `Machine` line while any step holds slots:

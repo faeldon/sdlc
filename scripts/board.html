@@ -10,41 +10,98 @@
   so nothing a change folder holds can become markup.
 -->
 <style>
+/* The theme (450 R9): the system's light or dark, unless the person chose one, which the switch
+   sets as `data-theme` on the root and the page remembers in localStorage. */
 :root {
-  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673; --line: #dde1e6;
-  --accent: #2f5fd0; --pass: #1f7a4a; --pass-bg: #e3f4ea; --changes: #a1520f; --changes-bg: #fcefdf;
-  --stop: #b3261e; --stop-bg: #fbe5e3; --ready-bg: #e6eefc; --chip: #eef0f3;
+  color-scheme: light;
+  --bg: #f4f5f7; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673; --line: #dde1e6;
+  --accent: #2f5fd0; --accent-ink: #ffffff; --pass: #1f7a4a; --pass-bg: #e3f4ea;
+  --changes: #a1520f; --changes-bg: #fcefdf; --stop: #b3261e; --stop-bg: #fbe5e3;
+  --ready-bg: #e6eefc; --chip: #eef0f3; --stall: #6e4300; --stall-bg: #ffe9bf;
+  --land: #0f5f5a; --land-bg: #ddf2f0; --wait: #6e4300; --wait-bg: #fff4dc;
+  --slot-gate: #0f7a72; --slot-agent: #2f5fd0; --slot-accept: #a1520f; --slot-ui: #6b4fbb;
   --shadow: 0 1px 2px rgba(16, 24, 40, .06);
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #111418; --panel: #1a1e24; --ink: #e6e9ee; --muted: #9aa4b2; --line: #2c323b;
-    --accent: #7aa2ff; --pass: #6fd39b; --pass-bg: #163325; --changes: #f2b36b; --changes-bg: #3a2a16;
-    --stop: #ff8a80; --stop-bg: #3d1b19; --ready-bg: #1b2a47; --chip: #252b33;
+    --accent: #7aa2ff; --accent-ink: #0d1117; --pass: #6fd39b; --pass-bg: #163325;
+    --changes: #f2b36b; --changes-bg: #3a2a16; --stop: #ff8a80; --stop-bg: #3d1b19;
+    --ready-bg: #1b2a47; --chip: #252b33; --stall: #f7c66b; --stall-bg: #3a2c10;
+    --land: #6ed8cf; --land-bg: #12332f; --wait: #f2c27a; --wait-bg: #33280f;
+    --slot-gate: #2ba89e; --slot-agent: #5b86f0; --slot-accept: #f2b36b; --slot-ui: #b49cff;
     --shadow: none;
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111418; --panel: #1a1e24; --ink: #e6e9ee; --muted: #9aa4b2; --line: #2c323b;
+  --accent: #7aa2ff; --accent-ink: #0d1117; --pass: #6fd39b; --pass-bg: #163325;
+  --changes: #f2b36b; --changes-bg: #3a2a16; --stop: #ff8a80; --stop-bg: #3d1b19;
+  --ready-bg: #1b2a47; --chip: #252b33; --stall: #f7c66b; --stall-bg: #3a2c10;
+  --land: #6ed8cf; --land-bg: #12332f; --wait: #f2c27a; --wait-bg: #33280f;
+  --slot-gate: #2ba89e; --slot-agent: #5b86f0; --slot-accept: #f2b36b; --slot-ui: #b49cff;
+  --shadow: none;
 }
 * { box-sizing: border-box; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+/* The header (450 R5): the Seeds button, the repo over its counts and the live dot, a link per
+   state with its count, then the collapse and theme switches. */
 header {
-  display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
-  padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
+  display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap;
+  padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
   position: sticky; top: 0; z-index: 2;
 }
-h1 { margin: 0; font-size: 17px; }
-.status { color: var(--muted); font-size: 13px; }
+.where { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.where-line { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+h1 { margin: 0; font-size: 13px; font-weight: 700; line-height: 1.2; }
+.status { color: var(--muted); font-size: 12px; }
 .status.down { color: var(--stop); }
-main.board {
-  display: grid; grid-template-columns: repeat(6, minmax(168px, 1fr)); gap: 12px;
-  padding: 16px; overflow-x: auto; align-items: start;
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); flex: none; }
+.live-dot.on { background: var(--pass); }
+.live-dot.down { background: var(--stop); }
+.states { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.state-link {
+  display: inline-flex; gap: 6px; align-items: center; height: 26px; padding: 0 10px;
+  border-radius: 999px; font-size: 12px; font-weight: 500; text-decoration: none;
+  color: var(--muted); background: var(--chip);
+}
+.state-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.state-link .n { font-variant-numeric: tabular-nums; font-weight: 600; }
+.state-link[data-col="needs-you"] { color: var(--stop); background: var(--stop-bg); font-weight: 600; }
+.state-link[data-col="stalled"] { color: var(--stall); background: var(--stall-bg); font-weight: 600; }
+.state-link[data-col="ready"] { color: var(--accent); background: var(--ready-bg); }
+.state-link[data-col="landing"] { color: var(--land); background: var(--land-bg); }
+.switch {
+  font: inherit; font-size: 15px; line-height: 1; width: 30px; height: 30px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--chip); color: var(--muted); cursor: pointer;
+}
+.switch:hover, .switch:focus-visible { border-color: var(--accent); outline: none; }
+.switch[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+/* The attention band, Needs you and Stalled side by side, over a labelled divider and the five
+   columns of the flow (450 R6), stacked when narrow: the DOM is the order at every width. */
+main.board { display: flex; flex-direction: column; gap: 18px; padding: 16px; }
+.attention { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.divider {
+  display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 11px;
+  font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+}
+.divider::before, .divider::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+@media (max-width: 1100px) {
+  .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-  main.board { grid-template-columns: 1fr; overflow-x: visible; }
+  .attention, .flow { grid-template-columns: 1fr; }
 }
-.col { min-width: 0; }
+.col { min-width: 0; scroll-margin-top: 96px; }
+.cards { display: grid; gap: 8px; align-items: start; }
+.cards > * { margin: 0; }
+.col.needs-you .cards { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 /* Two rows: the heading and its count, then the subtitle under the heading, at every width. */
 .col-head {
   display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 6px;
@@ -54,7 +111,9 @@ main.board {
 .col-head .who { grid-column: 1 / -1; grid-row: 2; color: var(--muted); font-size: 12px; }
 .col-head .count { grid-column: 2; grid-row: 1; color: var(--muted); font-size: 12px; }
 .col.needs-you .col-head h2 { color: var(--stop); }
-.col.ready .col-head h2, .col.landing .col-head h2 { color: var(--accent); }
+.col.stalled .col-head h2 { color: var(--stall); }
+.col.ready .col-head h2 { color: var(--accent); }
+.col.landing .col-head h2 { color: var(--land); }
 .empty { color: var(--muted); padding: 8px 2px; }
 .card {
   display: block; width: 100%; text-align: left; font: inherit; color: inherit;
@@ -63,7 +122,9 @@ main.board {
 }
 .card:hover, .card:focus-visible { border-color: var(--accent); outline: none; }
 .card.needs-you { border-left: 3px solid var(--stop); }
+.card.stalled { border-left: 3px solid var(--stall); }
 .card.ready { border-left: 3px solid var(--accent); background: var(--ready-bg); }
+.card.landing { border-left: 3px solid var(--land); }
 .card-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .num { font-weight: 600; font-variant-numeric: tabular-nums; }
 .badge {
@@ -85,21 +146,84 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .autopilot-band strong { color: var(--stop); }
 .autopilot-band.quiet { color: var(--muted); }
 .autopilot-band a { color: var(--accent); }
-/* The gates waiting for a slot (309), in the order a freed slot goes to them. */
+/* The person's instructions about the queue (434). */
 .queue-strip { display: flex; flex-wrap: wrap; gap: 12px; padding: 6px 16px; color: var(--muted); }
 .queue-strip strong { color: inherit; }
+/* The Machine strip (450 R7), in one row: the pool's meter and words, the gate queue in the order
+   a freed slot goes to its steps (309), and what waits on other changes. */
+.strip {
+  display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 1.6fr) minmax(0, 1.4fr);
+  gap: 8px 20px; align-items: start; padding: 10px 16px; font-size: 12px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  .strip { grid-template-columns: 1fr; }
+}
+.m-part { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.m-head {
+  margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--muted);
+}
+.m-words { color: var(--muted); overflow-wrap: anywhere; }
+.meter { display: flex; gap: 2px; }
+.meter .cell { flex: 1 1 0; max-width: 28px; height: 8px; border-radius: 2px; background: var(--chip); }
+.meter .cell[class*="k-"] { background: var(--accent); }
+.meter .cell.k-gate { background: var(--slot-gate); }
+.meter .cell.k-agent { background: var(--slot-agent); }
+.meter .cell.k-accept { background: var(--slot-accept); }
+.meter .cell.k-ui-agent { background: var(--slot-ui); }
+.rows { margin: 0; padding: 0; list-style: none; }
+.rows .row {
+  display: flex; gap: 6px; align-items: baseline; padding: 3px 0; border-bottom: 1px solid var(--line);
+  min-width: 0; overflow-wrap: anywhere;
+}
+.rows .row .waited { margin-left: auto; color: var(--wait); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rows .row .why, .rows .row .wait-kind { color: var(--muted); }
+.strip .empty { padding: 2px 0; }
 .title { margin: 4px 0 6px; overflow-wrap: anywhere; }
 .meta { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .next { margin-top: 6px; font-size: 12px; }
 .next code { font-size: 12px; overflow-wrap: anywhere; }
-.needs { margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--stop); overflow-wrap: anywhere; }
+.needs {
+  margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--stop); overflow-wrap: anywhere;
+  background: var(--stop-bg); border-radius: 6px; padding: 5px 8px;
+}
 .flag { font-size: 12px; color: var(--stop); margin-top: 6px; overflow-wrap: anywhere; }
 /* A run's state that asks nothing of the person (260), such as a mend under way: never red. */
 .state { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
-/* A card with problems to fold (260): the card's button, and under it, as its foot, the fold. A
-   <details> can't sit inside the button, so the two sit in one wrapper. */
-.card-wrap { margin: 0 0 8px; }
-.card-wrap > .card { margin: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+/* A step waiting for the machine (359): an amber box, its words saying why. */
+.machine-wait { margin-top: 6px; background: var(--wait-bg); color: var(--wait); border-radius: 6px; padding: 5px 8px; }
+/* The card's foot (450 R8): its next command, then the run's clock and its cost. */
+.foot {
+  display: flex; gap: 4px 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+  margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line);
+}
+.foot .next { margin-top: 0; min-width: 0; }
+.foot-end { display: inline-flex; gap: 10px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* A collapsed card (450 R8): one line, its needs, live step or first badge as a pill, then its
+   clock and cost. Never drawn in the stop colour: the card's one red line is its needs. */
+.card-line { display: flex; gap: 8px; align-items: center; min-width: 0; margin-top: 2px; }
+.card-line .pill { flex: none; max-width: 60%; }
+.card-line .foot-end {
+  margin-left: auto; flex: 0 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pill {
+  font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--chip); color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.pill.pill-needs { background: var(--stop-bg); }
+.pill.pill-stall { background: var(--stall-bg); }
+/* A card is its button and, beside it, its chevron, then under it as its foot any fold: neither a
+   <details> nor a second button can sit inside the card's button, so they share one wrapper. */
+.card-wrap { position: relative; margin: 0 0 8px; min-width: 0; }
+.card-wrap > .card { margin: 0; padding-right: 36px; }
+.card-wrap:has(> .fold:not([hidden])) > .card { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.chev {
+  position: absolute; top: 7px; right: 6px; width: 26px; height: 24px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 13px; line-height: 1; cursor: pointer;
+}
+.chev:hover, .chev:focus-visible { background: var(--chip); color: var(--ink); outline: 2px solid var(--accent); outline-offset: 0; }
 .fold {
   font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line);
   border-top: 0; border-radius: 0 0 8px 8px; padding: 4px 12px 6px; box-shadow: var(--shadow);
@@ -141,21 +265,48 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(880px, 100%); z-index: 4;
   background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, .18);
 }
-.d-head { display: flex; gap: 10px; align-items: baseline; padding: 14px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+/* The register opens from the left (450 R10), a change from the right. */
+.drawer.left {
+  left: 0; right: auto; width: min(620px, 100%); border-left: 0; border-right: 1px solid var(--line);
+  box-shadow: 12px 0 32px rgba(0, 0, 0, .18);
+}
+.d-head { display: flex; gap: 6px 10px; align-items: baseline; padding: 14px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .d-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; flex: 1 1 240px; }
 .d-head a { color: var(--accent); }
+/* The change's head (450 R11): its id, mode, decision, tier, stage, rounds, clock and cost over
+   its title, and under them what it needs and its next command. */
+.d-meta { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; color: var(--muted); }
+.d-needs { flex: 1 1 100%; font-size: 12px; overflow-wrap: anywhere; }
+.d-needs .d-need { color: var(--stop); font-weight: 600; margin-bottom: 2px; }
+.d-needs code { font-size: 12px; overflow-wrap: anywhere; }
 .d-close {
   font: inherit; font-size: 20px; line-height: 1; background: none; border: 0; color: var(--muted);
   cursor: pointer; padding: 2px 6px;
 }
 .d-body { display: flex; min-height: 0; flex: 1; }
-.files { width: 220px; flex: none; overflow-y: auto; border-right: 1px solid var(--line); padding: 8px 0; }
-.files button {
-  display: block; width: 100%; text-align: left; font: 12px/1.4 ui-monospace, Menlo, monospace;
-  background: none; border: 0; color: var(--ink); padding: 4px 12px; cursor: pointer; overflow-wrap: anywhere;
+.files { width: 240px; flex: none; overflow-y: auto; border-right: 1px solid var(--line); padding: 4px 0 8px; }
+.files h5, .files .fold-files {
+  margin: 8px 0 2px; padding: 0 12px; font-size: 11px; font-weight: 700; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--muted);
 }
+.files button {
+  display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; width: 100%; text-align: left;
+  font: 12px/1.4 ui-monospace, Menlo, monospace; background: none; border: 0; color: var(--ink);
+  padding: 4px 12px; cursor: pointer; overflow-wrap: anywhere;
+}
+.files button.fold-files { font-family: inherit; }
 .files button[aria-current="true"] { background: var(--chip); color: var(--accent); }
+.files .fname { min-width: 0; flex: 1 1 auto; }
+.files .fnote { margin-left: auto; font-size: 11px; color: var(--muted); }
+.files .fnote.pass { color: var(--pass); }
+.files .fnote.changes { color: var(--changes); }
+.files .fnote.stop { color: var(--stop); }
+.files .tone { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--line); align-self: center; }
+.files .tone.pass { background: var(--pass); }
+.files .tone.changes { background: var(--changes); }
+.files .tone.stop { background: var(--stop); }
 .doc { flex: 1; overflow: auto; padding: 12px 16px; margin: 0; }
 .doc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .doc pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 ui-monospace, Menlo, monospace; }
@@ -201,10 +352,26 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 /* The register (287): its count in the header, its view in the drawer, and a seed being drafted
    as a card of its own in Designing, which opens nothing. */
 .seeds-btn {
-  font: inherit; font-size: 13px; background: var(--chip); color: var(--ink); border: 1px solid var(--line);
-  border-radius: 99px; padding: 1px 10px; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; background: var(--accent); color: var(--accent-ink);
+  border: 0; border-radius: 8px; height: 32px; padding: 0 6px 0 12px; cursor: pointer;
+  display: inline-flex; gap: 8px; align-items: center; box-shadow: 0 1px 2px rgba(16, 24, 40, .2);
 }
-.seeds-btn:hover, .seeds-btn:focus-visible { border-color: var(--accent); outline: none; }
+.seeds-btn:hover, .seeds-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.seeds-btn .n { background: rgba(255, 255, 255, .22); border-radius: 6px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.pill-btn {
+  font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--chip); color: var(--ink);
+}
+.pill-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.pill-btn:focus-visible, .copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.next-box { border: 1px solid var(--accent); background: var(--ready-bg); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; }
+.next-box p { margin: 0 0 4px; }
+.copy {
+  font: inherit; font-size: 11px; padding: 1px 8px; border-radius: 4px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+}
+.kind { font-size: 11px; padding: 0 6px; border-radius: 99px; background: var(--chip); color: var(--muted); }
 .card.seed { cursor: default; border-style: dashed; }
 .card.seed:hover { border-color: var(--line); }
 .badge.seed { color: var(--accent); }
@@ -219,23 +386,33 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 </head>
 <body>
 <header>
-  <h1 id="repo">Change board</h1>
-  <span class="status" id="status" aria-live="polite">connecting…</span>
-  <span class="status" id="polled"></span>
-  <span class="status" id="totals"></span>
   <button class="seeds-btn" id="seeds" type="button" aria-haspopup="dialog" hidden></button>
+  <div class="where">
+    <h1 id="repo">Change board</h1>
+    <div class="where-line">
+      <span class="status" id="totals"></span>
+      <span class="live-dot" id="dot" aria-hidden="true"></span>
+      <span class="status" id="status" aria-live="polite">connecting…</span>
+      <span class="status" id="polled"></span>
+    </div>
+  </div>
+  <nav class="states" id="states" aria-label="States"></nav>
+  <button class="switch" id="collapse-all" type="button" aria-pressed="false" aria-label="Collapse all cards" title="Collapse all cards">☰</button>
+  <button class="switch" id="theme" type="button" aria-pressed="false" aria-label="Dark theme" title="Dark theme">☾</button>
 </header>
 <div id="autopilot" class="autopilot-band" hidden></div>
-<div id="gate-queue" class="queue-strip" aria-label="Gate queue" hidden></div>
+<div id="gate-queue" class="strip" role="region" aria-label="Machine" hidden></div>
 <div id="instructions" class="queue-strip" aria-label="Your instructions" hidden></div>
 <main class="board" id="board"></main>
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden>
   <div class="d-head">
+    <div class="d-meta" id="d-meta"></div>
     <h3 id="d-title"></h3>
     <span id="d-links"></span>
     <button class="d-raw" id="d-raw" type="button" aria-pressed="false" hidden>Raw</button>
     <button class="d-close" id="d-close" aria-label="Close">×</button>
+    <div class="d-needs" id="d-needs"></div>
   </div>
   <div class="d-body">
     <nav class="files" id="d-files" aria-label="Files"></nav>
@@ -255,15 +432,14 @@ const COLUMNS = [
   { key: "needs-you", label: "Needs you", who: "what each card says it needs" },
 ];
 const $ = (id) => document.getElementById(id);
-// The width the CSS stacks the columns at.
-const NARROW = window.matchMedia("(max-width: 760px)");
+// The two columns that wait on the person or on a supervisor's step, the attention band (450 R6).
+const ATTENTION = ["needs-you", "stalled"];
 
-// Stacked, the column that waits on the person leads, in the DOM as on screen, so Tab and a
-// screen reader meet it first too; the desktop grid keeps stage order.
+// At every width, Needs you and Stalled lead, then the flow in stage order: the DOM is the order
+// on screen, so Tab and a screen reader meet them first too, as the eye does.
 function columnOrder() {
-  return NARROW.matches
-    ? [...COLUMNS.filter((c) => c.key === "needs-you"), ...COLUMNS.filter((c) => c.key !== "needs-you")]
-    : COLUMNS;
+  return [...ATTENTION.map((key) => COLUMNS.find((c) => c.key === key)),
+    ...COLUMNS.filter((c) => !ATTENTION.includes(c.key))];
 }
 
 // Every node is made here, its text set with textContent: nothing from the state is parsed as HTML.
@@ -445,6 +621,8 @@ function renderMarkdown(text, ctx) {
 }
 // ---- end markdown
 
+// ---- cards: what the page builds from the state, each node by h(), none reading the page.
+
 function ago(seconds) {
   if (seconds === null || seconds === undefined) return "never touched";
   const m = Math.max(Math.floor(seconds / 60), 0);
@@ -567,8 +745,12 @@ function card(c) {
     have.join(" ") || "(empty)",
     c.open_questions ? `${c.open_questions} open question(s)` : null,
     c.undone.length ? `${c.undone.length} undone` : null,
-    Object.keys(c.findings).length
-      ? "findings " + Object.entries(c.findings).map(([k, n]) => `${n} ${k}`).join(", ") : null,
+    // A factory card's findings are its open finding lines (378); one built by hand's, its
+    // review's findings counted by disposition (450 R4).
+    Array.isArray(c.findings)
+      ? c.findings.length ? plural(c.findings.length, "open finding") : null
+      : Object.keys(c.findings).length
+        ? "findings " + Object.entries(c.findings).map(([k, n]) => `${n} ${k}`).join(", ") : null,
     c.checks ? (c.accept ? `acceptance: ${c.checks}, ${c.accept === "PASS" ? "passed" : "failed"}` : `acceptance: ${c.checks}`) : null,
     c.behind ? `behind by ${c.behind}` : null,
     ago(c.touched_ago),
@@ -597,45 +779,69 @@ function card(c) {
   // A signal flags the card only at the stage it belongs to, as its column does (board.py).
   for (const d of c.stage === "build" ? c.pending || [] : []) flags.push(h("div", { class: "flag" }, `${d.id} waits on you: ${d.text}`));
   if (c.stage === "test" && c.decision === "ESCALATE" && !c.answered) flags.push(h("div", { class: "flag" }, "the approver escalated it to you"));
-  // The approver's word is live only at `test`; past it (shipped, dropped) it is history.
-  const chip = !c.decision ? null
-    : c.stage === "test" ? c.decision
-    : c.stage === "shipped" || c.stage === "dropped" ? `was ${c.decision}` : null;
-  const button = h("button", { class: `card ${c.column}`, type: "button", "data-change": c.change },
-    h("div", { class: "card-top" },
-      h("span", { class: "num" }, c.id),
-      h("span", { class: `badge ${c.mode}` }, factory ? "factory" : "by hand"),
-      c.gate && c.gate.current ? h("span", { class: c.gate.verdict === "PASS" ? "badge gate-green" : "badge gate-red" },
-        c.gate.verdict === "PASS" ? "gate green" : "gate red") : null,
-      // What the gate ran and how it ended, so the badge never claims the gate is only tests.
-      c.gate && c.gate.current && c.gate.command ? h("span", { class: "gate-ran" },
-        `${c.gate.command}: ${c.gate.summary ? c.gate.summary + ", " : ""}exit ${c.gate.exit}`) : null,
-      c.rebasing ? h("span", { class: "badge rebasing" }, "rebasing") : null,
-      c.answered ? h("span", { class: "badge answered" }, "escalated: answered") : null,
-      c.opened_by === "autopilot" ? h("span", { class: "badge autopilot" }, "autopilot") : null,
-      chip ? h("span", { class: "badge" }, chip) : null),
-    h("div", { class: "title" }, c.title.replace(/^\d+\s*—\s*/, "") || c.slug),
+  const chip = decisionWord(c);
+  const badges = [
+    c.gate && c.gate.current ? h("span", { class: c.gate.verdict === "PASS" ? "badge gate-green" : "badge gate-red" },
+      c.gate.verdict === "PASS" ? "gate green" : "gate red") : null,
+    c.rebasing ? h("span", { class: "badge rebasing" }, "rebasing") : null,
+    c.answered ? h("span", { class: "badge answered" }, "escalated: answered") : null,
+    c.opened_by === "autopilot" ? h("span", { class: "badge autopilot" }, "autopilot") : null,
+    chip ? h("span", { class: "badge" }, chip) : null,
+  ].filter(Boolean);
+  // The run's clock and cost (450 R8), in the foot and on a collapsed card's line alike.
+  const clock = () => c.run ? h("span", { class: "clock", title: "the run's time" }, `run ${dur(c.run.elapsed)}`) : null;
+  const cost = () => factory ? h("span", { class: "cost" }, money(c.cost)) : null;
+  // A collapsed card's pill: the first it has of its needs, its live step and its first badge.
+  const live = factory && c.progress ? c.progress.steps.find((s) => s.state !== "done" && s.state !== "todo") : null;
+  const pill = needs.length ? h("span", { class: "pill pill-needs" }, needs.join(" · "))
+    : c.stalled ? h("span", { class: "pill pill-stall" }, `stalled at ${c.stalled.step}`)
+    : live ? h("span", { class: "pill" }, `${STEP_WORDS[live.state] || ""}${live.label}`)
+    : badges.length ? h("span", { class: "pill" }, badges[0].textContent) : null;
+  const body = h("div", { class: "card-body" },
     h("div", { class: "meta" }, meta),
     // A ship run by hand under way (245), only from its marker's reading.
     c.shipping ? h("div", { class: "meta" }, `shipping: ${c.shipping.step}`) : null,
+    factory && c.progress ? progressRow(c.progress) : null,
+    factory && c.rounds.length ? h("div", { class: "rounds" }, c.rounds.map(roundRow)) : null,
+    factory && c.assumed.length ? h("div", { class: "meta" }, `${c.assumed.length} default(s) assumed`) : null,
     // A step of the change waiting for the machine's slots (359 R8), by either tool.
     machineWait(c.machine_wait),
-    factory && c.rounds.length ? h("div", { class: "rounds" }, c.rounds.map(roundRow)) : null,
-    factory && c.progress ? progressRow(c.progress) : null,
-    factory && c.assumed.length ? h("div", { class: "meta" }, `${c.assumed.length} default(s) assumed`) : null,
-    factory ? h("div", { class: "meta" }, money(c.cost)) : null,
     state ? h("div", { class: "state" }, state) : null,
     flags,
     needs.length ? h("div", { class: "needs" }, `needs you: ${needs.join(" · ")}`) : null,
     // A step its supervisor owes, with nothing running on it (435): the step and its command.
     c.stalled ? h("div", { class: "needs" }, `stalled at ${c.stalled.step} since ${c.stalled.since.slice(11, 16)} UTC: `,
       h("code", {}, c.stalled.command)) : null,
-    h("div", { class: "next" }, "next: ", h("code", {}, c.next)));
+    h("div", { class: "foot" },
+      h("div", { class: "next" }, "next: ", h("code", {}, c.next)),
+      h("span", { class: "foot-end" }, clock(), cost())));
+  const button = h("button", { class: `card ${c.column}`, type: "button", "data-change": c.change },
+    h("div", { class: "card-top" },
+      h("span", { class: "num" }, c.id),
+      h("span", { class: `badge ${c.mode}` }, factory ? "factory" : "by hand"),
+      badges,
+      // What the gate ran and how it ended, so the badge never claims the gate is only tests.
+      c.gate && c.gate.current && c.gate.command ? h("span", { class: "gate-ran" },
+        `${c.gate.command}: ${c.gate.summary ? c.gate.summary + ", " : ""}exit ${c.gate.exit}`) : null),
+    h("div", { class: "title" }, c.title.replace(/^\d+\s*—\s*/, "") || c.slug),
+    h("div", { class: "card-line", hidden: true }, pill, h("span", { class: "foot-end" }, clock(), cost())),
+    body);
   const folds = [
     folded.length ? fold(c.change, plural(folded.length, "problem"), folded) : null,
     reasons.length > 1 ? fold(`${c.change} early`, `${plural(reasons.length, "reason")} it stopped early`, reasons) : null,
   ].filter(Boolean);
-  return folds.length ? h("div", { class: "card-wrap" }, button, folds) : button;
+  // The chevron sits beside the card's button, never in it: a button holds no other (450 R8).
+  const chevron = h("button", { class: "chev", type: "button", "data-toggle": c.change,
+    "aria-expanded": "true", "aria-label": `Details of ${c.change}` }, "▾");
+  return h("div", { class: "card-wrap", "data-wrap": c.change }, button, chevron, folds);
+}
+
+// The approver's word, as the card and the drawer show it: live only at `test`; past it
+// (shipped, dropped) it is history.
+function decisionWord(c) {
+  return !c.decision ? null
+    : c.stage === "test" ? c.decision
+    : c.stage === "shipped" || c.stage === "dropped" ? `was ${c.decision}` : null;
 }
 
 // A seed being drafted by `/sdlc-factory:build <register id>` (287), before any change exists:
@@ -674,7 +880,6 @@ function deployCard(d) {
 function seedRow(r, next) {
   const marked = Boolean(next && r.id && r.id === next.id);
   const facts = [
-    r.kind,
     r.severity ? `severity ${r.severity}` : r.cost ? `cost ${r.cost}` : null,
     r.priority ? `priority ${r.priority}` : null,
     r.age_days !== null && r.age_days !== undefined ? `${r.age_days}d old` : null,
@@ -683,28 +888,46 @@ function seedRow(r, next) {
   ].filter(Boolean);
   return h("li", { class: marked ? "seed-row next-up" : "seed-row", "aria-current": marked ? "true" : null },
     marked ? h("strong", {}, "next: ") : null,
-    h("span", { class: "num" }, r.id), " ", r.title,
+    h("span", { class: "num" }, r.id), " ", h("span", { class: "kind" }, r.kind), " ", r.title,
     h("div", { class: "meta" }, facts.map((f) => h("span", {}, f))),
     r.command ? h("div", { class: "next" }, h("code", {}, r.command)) : null);
 }
 
-// The register as `status` ranks it, from `st.register` alone: what it recommends next, then each
-// theme's seeds, the command that takes the theme as one change, and the seeds still waiting.
+// The register's filters (450 R10), by `status`'s two groups: a row's `group`, a nit's `ready`.
+const SEED_FILTERS = [["all", "All"], ["ready", "Ready to build"], ["decide", "Needs a decision"]];
+// The filter the person chose, held across polls.
+let seedFilter = "all";
+
+// The register as `status` ranks it, from `st.register` alone: the filters, what it recommends
+// next with a button that copies its command, then each theme's seeds under the filter and the
+// command that takes the theme as one change, then, under All, the seeds still waiting.
 function seedsView(reg) {
   if (reg.problem) return [h("p", { class: "flag" }, reg.problem)];
   const next = reg.next;
-  const out = [next
-    ? h("p", {}, "Next, as status ranks it: ", h("strong", {}, next.id ? `${next.id} ${next.title}` : next.title),
-      " ", h("code", {}, next.command))
-    : h("p", {}, "Nothing ready to start next.")];
-  if (!reg.groups.length) out.push(h("p", { class: "empty" }, "no open seeds"));
-  for (const g of reg.groups) {
+  const shows = (r, key) => key === "all" || r.group === key;
+  const out = [h("div", { class: "pills", role: "group", "aria-label": "Show seeds" },
+    SEED_FILTERS.map(([key, label]) => h("button", { type: "button", class: "pill-btn", "data-filter": key,
+      "aria-pressed": String(seedFilter === key) },
+      `${label} ${reg.groups.reduce((n, g) => n + g.items.filter((r) => shows(r, key)).length, 0)}`)))];
+  out.push(next
+    ? h("div", { class: "next-box" },
+      h("p", {}, "Next up, as status ranks it: ", h("strong", {}, next.id ? `${next.id} ${next.title}` : next.title)),
+      h("div", { class: "next" }, h("code", {}, next.command), " ",
+        h("button", { type: "button", class: "copy", "data-copy": next.command }, "Copy")))
+    : h("p", {}, "Nothing ready to start next."));
+  const groups = reg.groups.map((g) => ({ ...g, shown: g.items.filter((r) => shows(r, seedFilter)) }))
+    .filter((g) => g.shown.length);
+  if (!groups.length) out.push(h("p", { class: "empty" }, "no open seeds"));
+  for (const g of groups) {
     out.push(h("section", { class: "seed-group" },
       h("h4", {}, g.theme),
-      g.items.length ? h("ul", {}, g.items.map((r) => seedRow(r, next))) : null,
-      g.command ? h("div", { class: "next" }, "as one change: ", h("code", {}, g.command)) : null,
-      g.waiting.length ? h("h5", {}, "waiting") : null,
-      g.waiting.length ? h("ul", {}, g.waiting.map((r) => seedRow(r, null))) : null));
+      h("ul", {}, g.shown.map((r) => seedRow(r, next))),
+      g.command ? h("div", { class: "next" }, "as one change: ", h("code", {}, g.command)) : null));
+  }
+  const waiting = reg.groups.flatMap((g) => g.waiting);
+  if (seedFilter === "all" && waiting.length) {
+    out.push(h("section", { class: "seed-waiting" }, h("h4", {}, "Waiting"),
+      h("ul", {}, waiting.map((r) => seedRow(r, null)))));
   }
   return out;
 }
@@ -759,35 +982,64 @@ function machineWait(w) {
     `waiting for the machine: place ${w.place} · ${w.kind} · ${dur(w.waited)} · ${CAUSE_WORDS[w.cause] || CAUSE_WORDS.unknown}`);
 }
 
-// The band's line (359 R8), from `st.machine` alone: the slots the live holds take out of the
-// pool, by kind of step and by how each was admitted (366 R13), and the last memory reading a
-// wait decided on, with when it was taken, and the CPU load over the usable cores read with it,
-// only while the reading has both (449).
+// The strip's pool (359 R8, 450 R7), from `st.machine` alone: a meter of its slots, each filled
+// by the kind of step holding it; then in words the slots the live holds take out of the pool, by
+// kind and by how each was admitted (366 R13), the last memory reading a wait decided on, with
+// when it was taken, and the CPU load only when the reading has it, never a stand-in figure.
 function machineLine(m) {
   if (!m) return null;
   const kinds = Object.entries(m.by_kind || {}).map(([k, n]) => `${k} ${n}`).join(", ");
   const r = m.reading;
   const memory = !r ? "no memory reading yet"
     : `memory: ${r.pressure === true ? "under pressure" : r.pressure === false ? "no pressure" : "no reading"} at ${r.at}`;
-  const cpu = r && typeof r.load === "number" && typeof r.cores === "number"
-    ? ` · cpu ${r.load.toFixed(1)}/${r.cores}${r.stalled === true ? ", stalled" : ""}` : "";
   const by = m.by_admission;
   const admitted = by && m.used ? `; slots by measured fit ${by.fit}, by fixed weight ${by.weight}` : "";
-  return h("span", {}, `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""}${admitted} · ${memory}${cpu}`);
+  const cpu = r && Number.isFinite(r.load) && Number.isFinite(r.cores)
+    ? ` · cpu ${r.load.toFixed(1)}/${r.cores}${r.stalled === true ? ", stalled" : ""}` : "";
+  const cells = [];
+  for (const [k, n] of Object.entries(m.by_kind || {})) {
+    for (let i = 0; i < n && cells.length < m.slots; i++) cells.push(h("span", { class: `cell k-${k}` }));
+  }
+  while (cells.length < m.slots) cells.push(h("span", { class: "cell" }));
+  return h("div", { class: "m-part" },
+    h("h2", { class: "m-head" }, "Machine"),
+    // Its meaning is the words under it.
+    h("div", { class: "meter", "aria-hidden": "true" }, cells),
+    h("span", { class: "m-words" },
+      `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""}${admitted} · ${memory}${cpu}`));
 }
 
-// The gate queue's strip (309, 355), from `st.gate_queue` and `st.machine` alone: the pool in use
-// (359), while any of it is or any step waits, then each step waiting for the machine's slots in
-// the order freed slots go to it, its kind and weight, its level, the open changes waiting on it,
-// its wait and why. Every node by h().
+// The Machine strip (309, 355, 450 R7), from `st.gate_queue` and `st.machine` alone: the pool,
+// then each step waiting for the machine's slots in the order freed slots go to it, one row each,
+// its place, change, kind, why and wait, its weight, level and the open changes waiting on it in
+// the row's title. Every node by h().
 function gateQueue(q, m) {
-  const waiting = Boolean(q && q.length);
-  const line = m && (m.used || waiting) ? machineLine(m) : null;
-  if (!waiting && !line) return null;
-  return h("div", { class: "queue-strip" }, line,
-    waiting ? h("strong", {}, `gate queue: ${q.length}`) : null,
-    ...(q || []).map((g, i) => h("span", {},
-      `${i + 1}. ${g.change} · ${g.kind} (${plural(g.weight, "slot")}) · ${g.level} · ${plural(g.dependents, "change")} waiting on it · waited ${dur(g.waited)} · ${CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown}`)));
+  const waiting = q || [];
+  if (!m && !waiting.length) return null;
+  const rows = waiting.map((g, i) => h("li", { class: "row",
+    title: `${plural(g.weight, "slot")} · ${g.level} · ${plural(g.dependents, "change")} waiting on it` },
+    h("span", { class: "place" }, `${i + 1}.`), " ", h("code", {}, g.change), " ", h("strong", {}, `${g.kind}`), " ",
+    h("span", { class: "why" }, CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown), " ",
+    h("span", { class: "waited" }, `waited ${dur(g.waited)}`)));
+  return h("div", { class: "strip" }, machineLine(m),
+    h("div", { class: "m-part" },
+      h("h2", { class: "m-head", title: "the order a freed slot goes to: landings, then urgent, then the most waited on" },
+        `Gate queue · ${waiting.length}`),
+      rows.length ? h("ol", { class: "rows" }, rows) : h("div", { class: "empty" }, "no step waits for a slot")));
+}
+
+// What waits on other changes (450 R7), from each card's `waits_on` and `held` alone: one row
+// each, the change and what it waits on, then whether a hold or its `depends_on` keeps it, its
+// next step in the row's title. None while nothing waits.
+function waitingRows(changes) {
+  const waits = changes.filter((c) => (c.waits_on && c.waits_on.length) || (c.held && c.held.length));
+  if (!waits.length) return null;
+  return h("div", { class: "m-part" },
+    h("h2", { class: "m-head" }, `Waiting on others · ${waits.length}`),
+    h("ul", { class: "rows" }, waits.map((c) => h("li", { class: "row", title: `next: ${c.next}` },
+      h("code", {}, c.id), " waits on ",
+      h("code", {}, (c.waits_on && c.waits_on.length ? c.waits_on : c.held).join(", ")), " ",
+      h("span", { class: "wait-kind" }, c.held && c.held.length ? "held" : "depends_on")))));
 }
 
 // The person's open instructions about the queue (434 R9), from `st.instructions` alone: each
@@ -798,6 +1050,7 @@ function instructionsBand(lines) {
     ...lines.map((i) => h("span", {},
       `${i.id} · ${i.words} · names ${i.names.join(", ")} · until ${i.until}${(i.points || []).map((p) => ` → ${p}`).join("")}${i.stale ? " · stale" : ""}`)));
 }
+// ---- end cards
 
 let last = "";
 let lastBand = "";
@@ -807,8 +1060,13 @@ let changes = [];
 let shown = null;
 function render(st) {
   shown = st;
-  $("repo").textContent = `${st.repo} — open changes`;
+  $("repo").textContent = st.repo;
   document.title = `${st.repo} · board`;
+  // The collapse switch is this repo's, read once its id is known.
+  if (collapseKey === null) {
+    collapseKey = `${COLLAPSE_KEY}${st.repo_id || ""}`;
+    collapsedAll = stored(collapseKey) === "1";
+  }
   const a = st.autopilot;
   document.body.classList.toggle("autopilot", Boolean(a && a.running));
   // Rebuilt only when what it says changes, so a link in it keeps focus between polls.
@@ -820,12 +1078,15 @@ function render(st) {
     $("autopilot").className = band ? band.className : "autopilot-band";
     $("autopilot").hidden = !band;
   }
+  // The Machine strip (450 R7): the pool and the gate queue, then what waits on other changes.
   const strip = gateQueue(st.gate_queue, st.machine);
-  const queued = strip ? strip.textContent : "";
+  const waits = waitingRows(st.changes);
+  const parts = [...(strip ? strip.childNodes : []), ...(waits ? [waits] : [])];
+  const queued = parts.map(saying).join("|");
   if (queued !== lastQueue) {
     lastQueue = queued;
-    $("gate-queue").replaceChildren(...(strip ? strip.childNodes : []));
-    $("gate-queue").hidden = !strip;
+    $("gate-queue").replaceChildren(...parts);
+    $("gate-queue").hidden = !parts.length;
   }
   const told = instructionsBand(st.instructions);
   const toldSaid = told ? told.textContent : "";
@@ -834,39 +1095,62 @@ function render(st) {
     $("instructions").replaceChildren(...(told ? told.childNodes : []));
     $("instructions").hidden = !told;
   }
-  // The register's count, and its view while it is open, follow every poll.
+  // The register's count, and its view while it is open, follow every poll: the button says
+  // `Seeds` and the count, and is named by the count in words (450 R5).
   const reg = st.register;
   const count = !reg ? "" : reg.problem ? "register: can't read" : plural(reg.count, "open seed");
-  if ($("seeds").textContent !== count) $("seeds").textContent = count;
+  if ($("seeds").getAttribute("aria-label") !== count) {
+    $("seeds").setAttribute("aria-label", count);
+    $("seeds").replaceChildren("Seeds", h("span", { class: "n", "aria-hidden": "true" },
+      reg && !reg.problem ? reg.count : "!"));
+  }
   $("seeds").hidden = !reg;
+  // A shipped or dropped change waits on close: no longer open, though its card stays.
+  const openCount = st.changes.filter((c) => c.stage !== "shipped" && c.stage !== "dropped").length;
+  const totals = `${openCount} open${st.trunk ? ` · base ${st.trunk}` : ""}`;
+  if ($("totals").textContent !== totals) $("totals").textContent = totals;
   // A seed card's elapsed time, from `since` and the state's `at`, as the step track's is.
   const drafts = (st.seed_drafts || []).map((d) => ({ ...d,
     elapsed: d.since === null || d.since === undefined ? null : Math.max(Math.round(st.at - d.since), 0) }));
   const deploys = st.deploys || [];
-  const key = JSON.stringify([NARROW.matches, st.changes, drafts, reg, deploys], shownAs);
+  const key = JSON.stringify([st.changes, drafts, reg, deploys], shownAs);
   if (key === last) return;
   last = key;
   if (open && open.seeds) paintSeeds();
-  // The card that has focus gets it back once the cards are new nodes.
+  // The card that has focus gets it back once the cards are new nodes, as does its chevron.
   const held = document.activeElement && document.activeElement.dataset
     ? document.activeElement.dataset.change : null;
+  const heldToggle = document.activeElement && document.activeElement.dataset
+    ? document.activeElement.dataset.toggle : null;
   // A fold the person opened stays open, and its summary keeps focus (260).
   const unfolded = new Set([...document.querySelectorAll("details.fold[open]")].map((d) => d.dataset.fold));
   const heldFold = document.activeElement && document.activeElement.closest
     ? document.activeElement.closest("details.fold") : null;
   changes = st.changes;
+  // Each column's cards; Designing's begin with the seeds being drafted.
+  const inColumn = (key) => [...(key === "designing" ? drafts : []), ...(key === "needs-you" ? deploys : []), ...st.changes.filter((c) => c.column === key)];
   const cols = columnOrder().map((col) => {
     const cards = st.changes.filter((c) => c.column === col.key);
     const seeds = col.key === "designing" ? drafts : [];
     const owed = col.key === "needs-you" ? deploys : [];
     const n = cards.length + seeds.length + owed.length;
-    return h("section", { class: `col ${col.key}`, "aria-label": col.label },
+    return h("section", { class: `col ${col.key}`, id: `col-${col.key}`, "aria-label": col.label },
       h("div", { class: "col-head" }, h("h2", {}, col.label), h("span", { class: "who" }, col.who),
         h("span", { class: "count" }, n || "")),
-      n ? [...owed.map(deployCard), ...seeds.map(seedCard), ...cards.map(card)] : h("div", { class: "empty" }, "nothing waiting here"));
+      n ? h("div", { class: "cards" }, [...owed.map(deployCard), ...seeds.map(seedCard), ...cards.map(card)])
+        : h("div", { class: "empty" }, "nothing waiting here"));
   });
-  $("board").replaceChildren(...cols);
+  // The attention band, a divider counting the flow, then the flow's five columns (450 R6).
+  const inFlow = columnOrder().slice(ATTENTION.length).reduce((n, col) => n + inColumn(col.key).length, 0);
+  $("board").replaceChildren(
+    h("div", { class: "attention" }, cols.slice(0, ATTENTION.length)),
+    h("div", { class: "divider" }, `Workflow · ${inFlow} in flow`),
+    h("div", { class: "flow" }, cols.slice(ATTENTION.length)));
+  // A link per state in the header, with its count, to its column (450 R5).
+  $("states").replaceChildren(...columnOrder().map((col) => h("a", { class: "state-link",
+    href: `#col-${col.key}`, "data-col": col.key }, col.label, " ", h("span", { class: "n" }, inColumn(col.key).length))));
   for (const d of $("board").querySelectorAll("details.fold")) d.open = unfolded.has(d.dataset.fold);
+  applyCollapse();
   if (heldFold && !open) {
     const back = document.querySelector(`details.fold[data-fold="${CSS.escape(heldFold.dataset.fold)}"] summary`);
     if (back) back.focus();
@@ -875,19 +1159,68 @@ function render(st) {
     const back = document.querySelector(`[data-change="${CSS.escape(held)}"]`);
     if (back) back.focus();
   }
-  const factory = st.changes.filter((c) => c.mode === "factory");
-  const usd = factory.reduce((s, c) => s + (c.cost ? c.cost.usd : 0), 0);
-  // A shipped or dropped change waits on close: no longer open, though its card stays.
-  const openCount = st.changes.filter((c) => c.stage !== "shipped" && c.stage !== "dropped").length;
-  $("totals").textContent = `${openCount} open · ${factory.length} by the factory` +
-    (factory.length ? ` · $${usd.toFixed(2)} API-equivalent` : "");
+  if (heldToggle && !open) {
+    const back = document.querySelector(`[data-toggle="${CSS.escape(heldToggle)}"]`);
+    if (back) back.focus();
+  }
 }
+
+// What a strip part says, its titles included, so a poll that changes neither keeps its nodes.
+function saying(node) {
+  return node.textContent + [...node.querySelectorAll("[title]")].map((n) => n.title).join("|");
+}
+
+// ---- collapse and theme: the two switches the browser keeps (450 R8, R9). Each localStorage
+// call sits in a try: storage that throws leaves the default in place.
+const THEME_KEY = "sdlc-board-theme";
+const COLLAPSE_KEY = "sdlc-board-collapsed:";
+const DARK = window.matchMedia("(prefers-color-scheme: dark)");
+function stored(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+function store(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* kept for this page alone */ }
+}
+
+// Whether every card is collapsed (kept per repo, by its id), and the cards whose own chevron
+// says otherwise, in memory only until the switch next changes.
+let collapsedAll = false;
+let collapseKey = null;
+const overrides = new Map();
+
+// Each card's parts as its state says: a collapsed card shows its top, title and one line.
+function applyCollapse() {
+  for (const wrap of $("board").querySelectorAll(".card-wrap")) {
+    const name = wrap.dataset.wrap;
+    const closed = overrides.has(name) ? overrides.get(name) : collapsedAll;
+    for (const n of wrap.querySelectorAll(".card-body, :scope > .fold")) n.hidden = closed;
+    wrap.querySelector(".card-line").hidden = !closed;
+    const chevron = wrap.querySelector(".chev");
+    chevron.setAttribute("aria-expanded", String(!closed));
+    chevron.textContent = closed ? "▸" : "▾";
+  }
+  $("collapse-all").setAttribute("aria-pressed", String(collapsedAll));
+}
+
+function themeNow() {
+  return document.documentElement.getAttribute("data-theme") || (DARK.matches ? "dark" : "light");
+}
+function paintTheme() {
+  const dark = themeNow() === "dark";
+  $("theme").setAttribute("aria-pressed", String(dark));
+  $("theme").textContent = dark ? "☀" : "☾";
+}
+const chosen = stored(THEME_KEY);
+if (chosen === "light" || chosen === "dark") document.documentElement.setAttribute("data-theme", chosen);
+paintTheme();
+// ---- end collapse and theme
 
 // The status line is the page's one live region: its words change only when the board connects,
 // drops, or its Needs you count moves, so a screen reader hears that and nothing each poll.
 function say(text, down) {
   if ($("status").textContent !== text) $("status").textContent = text;
   $("status").className = down ? "status down" : "status";
+  $("dot").className = down ? "live-dot down" : "live-dot on";
 }
 
 async function poll() {
@@ -929,7 +1262,10 @@ function paint() {
 }
 
 async function show(change, path) {
-  for (const b of $("d-files").children) b.setAttribute("aria-current", String(b.dataset.path === path));
+  // The file list's buttons, among its group headings and the earlier rounds' fold.
+  for (const b of $("d-files").children) {
+    if (b.dataset.path !== undefined) b.setAttribute("aria-current", String(b.dataset.path === path));
+  }
   const ask = ++asking;
   doc = null;
   paint();
@@ -947,15 +1283,83 @@ async function show(change, path) {
   paint();
 }
 
+// The change drawer's head (450 R11): its id, mode, the decision as its card shows it, tier,
+// stage, rounds, clock and cost; a change built by hand has no decision or rounds.
+function drawerMeta(c) {
+  const factory = c.mode === "factory";
+  const word = factory ? decisionWord(c) : null;
+  return [
+    h("span", { class: "num" }, c.id),
+    h("span", { class: `badge ${c.mode}` }, factory ? "factory" : "by hand"),
+    word ? h("span", { class: "badge" }, word) : null,
+    h("span", {}, c.tier ? `T${c.tier}` : "T?"),
+    h("span", {}, `stage: ${c.stage || "?"}`),
+    factory ? h("span", {}, plural(c.rounds.length, "round")) : null,
+    c.run ? h("span", {}, `run ${dur(c.run.elapsed)}`) : null,
+    factory ? h("span", {}, money(c.cost)) : null,
+  ];
+}
+
+// The drawer's groups of a change's files (450 R11), in order: its documents, its build rounds and
+// their gates, the newest review round, the earlier rounds (folded), its landing, its runs, and
+// anything else. Each as `[heading, files, label]`, `label` a file's name within the group.
+function fileGroups(files) {
+  const round = (f) => { const m = f.match(/^reviews\/round-(\d+)\//); return m ? Number(m[1]) : null; };
+  const rounds = files.map(round).filter((n) => n !== null);
+  const newest = rounds.length ? Math.max(...rounds) : null;
+  const tail = (f) => f.slice(f.indexOf("/") + 1);
+  const groups = [
+    ["Documents", [], (f) => f], ["Build", [], tail], [`Review round ${newest}`, [], (f) => f.split("/").pop()],
+    ["Earlier rounds", [], tail], ["Landing", [], (f) => f], ["Runs", [], tail], ["Other", [], (f) => f],
+  ];
+  for (const f of files) {
+    const at = !f.includes("/") ? 0
+      : /^(reviews|build)\/land-/.test(f) ? 4
+      : f.startsWith("build/") ? 1
+      : round(f) !== null ? (round(f) === newest ? 2 : 3)
+      : f.startsWith("runs/") ? 5 : 6;
+    groups[at][1].push(f);
+  }
+  return groups;
+}
+
+// The file list, flat so each button is the list's own child: a heading per group, and the
+// earlier rounds behind one button that shows or hides them. Each file says its note in words,
+// beside a dot that only repeats it.
+function fileList(c) {
+  const out = [];
+  for (const [i, [heading, files, label]] of fileGroups(c.files).entries()) {
+    if (!files.length) continue;
+    const early = i === 3;
+    out.push(early
+      ? h("button", { type: "button", class: "fold-files", "data-fold-files": "", "aria-expanded": "false" },
+        h("span", { "aria-hidden": "true" }, "▸ "), `${heading} (${files.length})`)
+      : h("h5", {}, heading));
+    for (const f of files) {
+      const note = (c.file_notes || {})[f];
+      out.push(h("button", { type: "button", "data-path": f, "aria-current": "false", title: f,
+        "data-early": early ? "" : null, hidden: early },
+        h("span", { class: `tone${note && note.tone ? ` ${note.tone}` : ""}`, "aria-hidden": "true" }),
+        h("span", { class: "fname" }, label(f)),
+        note ? h("span", { class: `fnote${note.tone ? ` ${note.tone}` : ""}` }, note.note) : null));
+    }
+  }
+  return out;
+}
+
 function openDrawer(name) {
   const c = changes.find((x) => x.change === name);
   if (!c) return;
   open = c;
+  $("drawer").classList.remove("left");
   $("d-files").hidden = false;
+  $("d-meta").replaceChildren(...drawerMeta(c).filter(Boolean));
   $("d-title").textContent = c.title || c.change;
   $("d-links").replaceChildren(c.issue ? h("a", { href: c.issue, target: "_blank", rel: "noopener" }, "issue") : "");
-  $("d-files").replaceChildren(...c.files.map((f) =>
-    h("button", { type: "button", "data-path": f, "aria-current": "false" }, f)));
+  $("d-needs").replaceChildren(
+    (c.needs || []).length ? h("div", { class: "d-need" }, `needs you: ${c.needs.join(" · ")}`) : "",
+    h("div", {}, "next: ", h("code", {}, c.next)));
+  $("d-files").replaceChildren(...fileList(c));
   $("scrim").hidden = $("drawer").hidden = false;
   const first = c.files.includes("intent.md") ? "intent.md" : c.files[0];
   if (first) show(c.change, first);
@@ -963,11 +1367,15 @@ function openDrawer(name) {
   $("d-close").focus();
 }
 
-// The register's view, in the drawer (287): no file list and no Raw toggle, only the view.
+// The register's view, in the drawer from the left (287, 450 R10): no file list and no Raw
+// toggle, only the view.
 function openSeeds() {
   if (!shown || !shown.register) return;
   open = { seeds: true, change: null, files: [] };
   asking++;
+  $("drawer").classList.add("left");
+  $("d-meta").replaceChildren();
+  $("d-needs").replaceChildren();
   $("d-title").textContent = "The register";
   $("d-links").replaceChildren("");
   $("d-files").hidden = true;
@@ -990,16 +1398,61 @@ function closeDrawer() {
 }
 
 $("board").addEventListener("click", (e) => {
+  // A card's chevron collapses or expands that card alone, until the switch next changes.
+  const toggle = e.target.closest("[data-toggle]");
+  if (toggle) {
+    const name = toggle.dataset.toggle;
+    overrides.set(name, !(overrides.has(name) ? overrides.get(name) : collapsedAll));
+    applyCollapse();
+    return;
+  }
   const b = e.target.closest(".card");
   if (b && b.dataset.change) openDrawer(b.dataset.change);
 });
 $("seeds").addEventListener("click", openSeeds);
+$("collapse-all").addEventListener("click", () => {
+  collapsedAll = !collapsedAll;
+  overrides.clear();
+  if (collapseKey !== null) store(collapseKey, collapsedAll ? "1" : "0");
+  applyCollapse();
+});
+$("theme").addEventListener("click", () => {
+  const next = themeNow() === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  store(THEME_KEY, next);
+  paintTheme();
+});
+DARK.addEventListener("change", paintTheme);
 $("d-files").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
+  const fold = e.target.closest("[data-fold-files]");
+  if (fold) {
+    const opening = fold.getAttribute("aria-expanded") !== "true";
+    fold.setAttribute("aria-expanded", String(opening));
+    fold.firstChild.textContent = opening ? "▾ " : "▸ ";
+    for (const b of $("d-files").querySelectorAll("[data-early]")) b.hidden = !opening;
+    return;
+  }
+  const b = e.target.closest("button[data-path]");
   if (b && open) show(open.change, b.dataset.path);
 });
-// A rendered link to another file of the change opens it here, and focus goes to the pane.
+// A rendered link to another file of the change opens it here, and focus goes to the pane. In
+// the register's view, a filter shows its seeds, and Copy copies the next seed's command.
 $("d-doc").addEventListener("click", (e) => {
+  const filter = e.target.closest("[data-filter]");
+  if (filter) {
+    seedFilter = filter.dataset.filter;
+    paintSeeds();
+    const back = $("d-doc").querySelector(`[data-filter="${CSS.escape(seedFilter)}"]`);
+    if (back) back.focus();
+    return;
+  }
+  const copy = e.target.closest("[data-copy]");
+  if (copy) {
+    const said = (words) => { copy.textContent = words; };
+    (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copy) : Promise.reject(new Error("no clipboard")))
+      .then(() => said("Copied"), () => said("Copy failed"));
+    return;
+  }
   const a = e.target.closest("a[data-path]");
   if (!a) return;
   e.preventDefault();
@@ -1024,7 +1477,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeDrawer();
   else if (e.key === "Tab") trapTab(e);
 });
-NARROW.addEventListener("change", () => { if (shown) render(shown); });
 poll();
 </script>
 </body>

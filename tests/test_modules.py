@@ -1716,6 +1716,28 @@ def test_read_unrun_is_the_factorys(text) -> None:
 
 
 @pytest.mark.portable
+def test_the_gate_records_file_notes_reads_are_the_factorys(tmp_path) -> None:
+    """450 R2: the gate and acceptance records the board's file notes read, `gate_record()`, are
+    the paths `factory.py` writes them at: a round's and a landing round's gate, the hand gate and
+    the landing's acceptance; a round's report and a landing's review are none of them."""
+    records = _load("factory_records_gate_paths", RECORDS_PY)
+    factory = _load("factory_gate_paths_theirs", FACTORY_PY)
+    folder = tmp_path / "008-reopen-drafts"
+    theirs = [
+        factory.gate_path(folder, 1).relative_to(folder),
+        factory.gate_path(folder, 12).relative_to(folder),
+        factory.land_gate_path(folder, 3).relative_to(folder),
+        factory.HAND_GATE,
+        factory.LAND_ACCEPT,
+    ]
+    for path in theirs:
+        assert records.gate_record(path.as_posix()), path
+    for rel in ("build/round-1.md", "reviews/land-1/test.md", "build/round-1.evidence.md",
+                "build/land-1.build.md", "notes.md", "xbuild/gate.md"):  # fmt: skip
+        assert not records.gate_record(rel), rel
+
+
+@pytest.mark.portable
 def test_ever_vouched_in_is_the_factorys(tmp_path, monkeypatch) -> None:
     """421: the module's reading of whether the records ledger ever vouched for a record agrees
     with `factory.py`'s `ever_vouched()`: a script's row counts, a person's-write row (`from`), a

@@ -275,8 +275,11 @@ def test_the_register_count_opens_the_seeds_view(board_url, chromium) -> None:
     page.set_default_timeout(PATIENT)
     page.goto(url)
     count = page.locator("#seeds")
-    page.wait_for_function("() => /open seed/.test(document.getElementById('seeds').textContent)")
-    assert count.inner_text() == "4 open seeds"
+    # 450 R5: the button says `Seeds` and the count, and is named by the count in words.
+    page.wait_for_function(
+        "() => /open seed/.test(document.getElementById('seeds').getAttribute('aria-label'))"
+    )
+    assert count.get_attribute("aria-label") == "4 open seeds"
 
     seed = page.locator('section.designing .card.seed[data-seed="2026-11-20-1"]')
     assert seed.locator(".state").inner_text().startswith("the spec-writer is running")
@@ -328,3 +331,246 @@ def test_a_machine_wait_shows_on_its_card(board_url, chromium) -> None:
         assert "memory pressure" in strip.inner_text()
     finally:
         factory._drop_ticket(common, token, fd)
+
+
+# ---------------------------------------------------------------- 450: the redesign
+
+STATE = "() => fetch('/state.json').then((r) => r.json())"
+LINKS = """() => [...document.querySelectorAll('#states a')]
+  .map((a) => [a.textContent, a.getAttribute('href')])"""
+SECTIONS = """() => [...document.querySelectorAll('#board section.col')]
+  .map((s) => [s.getAttribute('aria-label'), s.id])"""
+HEADS = """() => [...document.querySelectorAll('#d-files h5, #d-files .fold-files')]
+  .map((n) => n.textContent)"""
+ORDER = ["Needs you", "Stalled", "Planned", "Designing", "Building", "Ready", "Landing"]
+KEYS = ["needs-you", "stalled", "planned", "designing", "building", "ready", "landing"]
+
+
+def _loaded(page, url: str) -> dict:
+    """`url` opened in `page` once its first poll has drawn the board and the register's count;
+    the state it drew from."""
+    page.set_default_timeout(PATIENT)
+    page.goto(url)
+    page.locator("#col-needs-you").wait_for()
+    page.wait_for_function("() => document.getElementById('seeds').getAttribute('aria-label')")
+    return page.evaluate(STATE)
+
+
+def _counts(st: dict) -> dict[str, int]:
+    """Each column's cards in `st`, seed drafts counted under Designing as the column shows them."""
+    counts = {key: sum(c["column"] == key for c in st["changes"]) for key in KEYS}
+    counts["designing"] += len(st["seed_drafts"])
+    return counts
+
+
+@pytest.mark.browser
+def test_the_header_reads_in_order(board_url, chromium) -> None:
+    """450 R5: the header's Seeds button first, named by its count; the repo over its open count
+    and base; a link per state, Needs you first, each with its column's count and its anchor;
+    then the collapse and theme switches."""
+    root, url = board_url
+    page = chromium.new_page()
+    st = _loaded(page, url)
+    kids = page.evaluate(
+        "() => [...document.querySelector('header').children].map((n) => n.id || n.className)"
+    )
+    assert kids == ["seeds", "where", "states", "collapse-all", "theme"], kids
+    assert page.get_by_role("button", name="4 open seeds").count() == 1
+    assert page.locator("#seeds").inner_text().split() == ["Seeds", "4"]
+    open_count = sum(c["stage"] not in ("shipped", "dropped") for c in st["changes"])
+    assert page.locator("#totals").inner_text() == f"{open_count} open · base main"
+    counts = _counts(st)
+    want = [
+        [f"{label} {counts[key]}", f"#col-{key}"] for label, key in zip(ORDER, KEYS, strict=True)
+    ]
+    assert page.evaluate(LINKS) == want
+    assert all(counts[key] for key in ("needs-you", "stalled")), counts
+
+
+@pytest.mark.browser
+def test_the_attention_band_leads_the_flow(board_url, chromium) -> None:
+    """450 R6: at a desktop's width and a phone's, Needs you and Stalled lead the board's columns
+    in the DOM, side by side on the desktop and stacked on the phone, over a divider counting the
+    flow, then the flow's five columns, in one row on the desktop."""
+    root, url = board_url
+    for width in (1280, 600):
+        page = chromium.new_page(viewport={"width": width, "height": 900})
+        st = _loaded(page, url)
+        sections = page.evaluate(SECTIONS)
+        assert sections == [[label, f"col-{key}"] for label, key in zip(ORDER, KEYS, strict=True)]
+        flow = sum(n for key, n in _counts(st).items() if key not in ("needs-you", "stalled"))
+        assert page.locator("#board .divider").inner_text().upper() == f"WORKFLOW · {flow} IN FLOW"
+        boxes = {key: page.locator(f"#col-{key}").bounding_box() for key in KEYS}
+        needs, stalled = boxes["needs-you"], boxes["stalled"]
+        if width == 1280:
+            assert needs["y"] == stalled["y"] and stalled["x"] > needs["x"], (needs, stalled)
+            tops = {boxes[key]["y"] for key in KEYS[2:]}
+            assert len(tops) == 1, f"the flow in one row: {tops}"
+        else:
+            assert stalled["y"] > needs["y"] and stalled["x"] == needs["x"], (needs, stalled)
+        page.close()
+
+
+@pytest.mark.browser
+def test_the_strip_names_what_waits_on_others(board_url, chromium) -> None:
+    """450 R7: the Machine strip is one row of the pool, the gate queue and, for the fixture's held
+    change, a Waiting on others row naming what it waits on and why."""
+    root, url = board_url
+    page = chromium.new_page(viewport={"width": 1280, "height": 900})
+    _loaded(page, url)
+    strip = page.locator("#gate-queue")
+    assert re.search(r"\d+ of \d+ slots in use", strip.inner_text()), strip.inner_text()
+    row = strip.locator(".m-part", has_text="Waiting on others").locator("li")
+    assert row.count() == 1 and row.inner_text().split() == ["018", "waits", "on", "005", "held"]
+    assert row.get_attribute("title").startswith("next: waits on 005 to land")
+    parts = strip.locator(":scope > .m-part")
+    tops = {parts.nth(i).bounding_box()["y"] for i in range(parts.count())}
+    assert parts.count() == 3 and len(tops) == 1, "one row"
+
+
+@pytest.mark.browser
+def test_cards_collapse_and_expand(board_url, chromium) -> None:
+    """450 R8: cards render expanded; the switch collapses every card to one line, folds too; one
+    chevron expands its card alone, opening no drawer; the switch's next change clears that."""
+    root, url = board_url
+    page = chromium.new_page()
+    _loaded(page, url)
+    cards = page.locator(".card-wrap")
+    n = cards.count()
+    assert n and page.locator(".card-body[hidden]").count() == 0, "expanded on a fresh page"
+    assert page.locator(".card-line:not([hidden])").count() == 0
+    assert page.locator("#collapse-all").get_attribute("aria-pressed") == "false"
+
+    page.locator("#collapse-all").click()
+    assert page.locator("#collapse-all").get_attribute("aria-pressed") == "true"
+    assert page.locator(".card-body[hidden]").count() == n
+    assert page.locator(".card-wrap > details.fold:not([hidden])").count() == 0
+    lines = page.locator(".card-line")
+    # A card with no needs, step, badge, clock or cost has an empty line: its top and title say it.
+    assert lines.count() == n and page.locator(".card-line[hidden]").count() == 0
+    heights = [(lines.nth(i).bounding_box() or {"height": 0})["height"] for i in range(n)]
+    assert max(heights) < 30, f"one line each: {heights}"
+    pill = page.locator('.card[data-change="006-draft-purge"] .card-line .pill')
+    assert pill.inner_text().startswith("stopped: "), pill.inner_text()
+
+    name = "014-draft-notify"
+    chevron = page.locator(f'.chev[data-toggle="{name}"]')
+    assert chevron.get_attribute("aria-expanded") == "false"
+    assert chevron.get_attribute("aria-label") == f"Details of {name}"
+    chevron.click()
+    assert page.evaluate("() => document.getElementById('drawer').hidden"), "no drawer"
+    assert chevron.get_attribute("aria-expanded") == "true"
+    assert page.locator(f'.card[data-change="{name}"] .card-body').is_visible()
+    assert page.locator(".card-body[hidden]").count() == n - 1, "that card alone"
+
+    page.locator("#collapse-all").click()
+    assert page.locator(".card-body[hidden]").count() == 0, "expand all"
+    page.locator("#collapse-all").click()
+    assert page.locator(".card-body[hidden]").count() == n, "the override was cleared"
+
+
+THEME = """() => [document.documentElement.getAttribute('data-theme'),
+  getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()]"""
+
+
+@pytest.mark.browser
+def test_the_theme_switch_is_remembered(board_url, chromium) -> None:
+    """450 R9: with nothing stored the page follows the system; the switch sets the root's theme
+    and stores it, a reload keeps it; storage that throws leaves the system's choice, no error."""
+    root, url = board_url
+    page = chromium.new_page(color_scheme="light")
+    _loaded(page, url)
+    assert page.evaluate(THEME) == [None, "#f4f5f7"]
+    switch = page.locator("#theme")
+    assert switch.get_attribute("aria-pressed") == "false" and switch.get_attribute("aria-label")
+    switch.click()
+    assert page.evaluate(THEME) == ["dark", "#111418"]
+    assert page.evaluate("() => localStorage.getItem('sdlc-board-theme')") == "dark"
+    assert switch.get_attribute("aria-pressed") == "true"
+    page.reload()
+    page.locator("#col-needs-you").wait_for()
+    assert page.evaluate(THEME) == ["dark", "#111418"]
+
+    denied = chromium.new_page(color_scheme="dark")
+    errors: list[str] = []
+    denied.on("pageerror", lambda e: errors.append(str(e)))
+    denied.add_init_script(
+        "Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } });"
+    )
+    _loaded(denied, url)
+    assert denied.evaluate(THEME) == [None, "#111418"], "the system's choice"
+    denied.locator("#theme").click()
+    assert denied.evaluate(THEME) == ["light", "#f4f5f7"] and errors == [], errors
+
+
+@pytest.mark.browser
+def test_the_seeds_drawer_filters_from_the_left(board_url, chromium) -> None:
+    """450 R10: the register opens from the left; its pills show every seed, those ready to build
+    or those needing a decision, by `status`'s groups, the waiting seeds under All alone, and the
+    pill chosen holds across a poll; Next up is boxed with a Copy button."""
+    root, url = board_url
+    page = chromium.new_page(viewport={"width": 1280, "height": 900})
+    st = _loaded(page, url)
+    page.locator("#seeds").click()
+    drawer = page.locator("#drawer")
+    assert "left" in drawer.get_attribute("class").split()
+    assert drawer.bounding_box()["x"] == 0
+    rows = [r for g in st["register"]["groups"] for r in g["items"]]
+    for key in ("ready", "decide", "all"):
+        page.locator(f'[data-filter="{key}"]').click()
+        assert page.locator(f'[data-filter="{key}"]').get_attribute("aria-pressed") == "true"
+        want = [r["id"] for r in rows if key == "all" or r["group"] == key]
+        assert want, key
+        got = page.locator("#d-doc .seed-group .seed-row .num").all_inner_texts()
+        assert got == want, (key, got)
+        assert page.locator("#d-doc .seed-waiting").count() == (key == "all"), key
+    assert 'After: "Reopen saved drafts"' in page.locator("#d-doc .seed-waiting").inner_text()
+
+    page.locator('[data-filter="decide"]').click()
+    old = page.locator('[data-filter="decide"]').element_handle()
+    name = "006-draft-purge"
+    folder = next(root.glob(f".claude/worktrees/{name}/.sdlc/work/{name}"))
+    (folder / "notes.md").write_text("# Notes\n", encoding="utf-8", newline="\n")
+    page.wait_for_function("(el) => !el.isConnected", arg=old)
+    assert page.locator('[data-filter="decide"]').get_attribute("aria-pressed") == "true"
+
+    box = page.locator("#d-doc .next-box")
+    assert st["register"]["next"]["command"] in box.inner_text()
+    box.locator("button.copy").click()
+    page.wait_for_function(
+        "() => /Cop(ied|y failed)/.test(document.querySelector('.copy').textContent)"
+    )
+
+
+@pytest.mark.browser
+def test_the_change_drawer_groups_its_files(board_url, chromium) -> None:
+    """450 R11: a change's drawer heads with its id, mode, tier, stage, rounds and next step, and
+    groups its files, the earlier review rounds folded behind one button, each file saying its
+    note in words."""
+    root, url = board_url
+    page = chromium.new_page(viewport={"width": 1280, "height": 900})
+    _loaded(page, url)
+    name = "014-draft-notify"
+    page.locator(f'.card[data-change="{name}"]').click()
+    meta = page.locator("#d-meta").inner_text()
+    for word in ("014", "factory", "T1", "stage: build", "2 rounds"):
+        assert word in meta, (word, meta)
+    assert "next:" in page.locator("#d-needs").inner_text()
+    heads = page.evaluate(HEADS)
+    assert heads == ["Documents", "Build", "Review round 2", "▸ Earlier rounds (2)", "Runs"], heads
+    early = page.locator('#d-files button[data-path="reviews/round-1/code.md"]')
+    assert early.is_hidden()
+    fold = page.locator("#d-files .fold-files")
+    assert fold.get_attribute("aria-expanded") == "false"
+    fold.click()
+    assert early.is_visible() and fold.get_attribute("aria-expanded") == "true"
+    assert "CHANGES 1" in early.inner_text()
+    gate = page.locator('#d-files button[data-path="build/round-1.gate.md"]')
+    assert "FAIL→PASS" in gate.inner_text()
+    assert (
+        page.locator("#d-files .tone[aria-hidden='true']").count()
+        == page.locator("#d-files button[data-path]").count()
+    )
+    gate.click()
+    assert gate.get_attribute("aria-current") == "true"
+    assert early.get_attribute("aria-current") == "false"

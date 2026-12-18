@@ -139,6 +139,8 @@ MIN_CHANGES = 3
 AUTOPILOT_ENDED_SHOWN = 24 * 3600
 # An autopilot run's id, as `--begin` stamps it: the only one whose report folder is served.
 RUN_ID_RE = re.compile(r"^\d{8}T\d{6}Z$")
+# The change's notes, whose undone items `sdlc.open_items()` reads: its note in the drawer.
+NOTES = "notes.md"
 _HISTORY: dict[tuple[str, str], tuple[str, dict]] = {}
 _HISTORY_LOCK = threading.Lock()
 
@@ -213,15 +215,23 @@ def register(root: Path, home: Path, cfg: dict) -> dict:
     """The register as `status` ranks it (287): one `next_up()` call on the open changes `status`
     passes it, reshaped and never re-ranked. `count` is its themes' counts summed (every ready or
     waiting idea and bug no open change builds, and every open nit), `groups` its `all`, in order,
-    and `next` its first item, or None. A register that won't read is a `problem`, never a 500."""
+    each nit row given the `ready` group, and `next` its first item, or None. A register that
+    won't read is a `problem`, never a 500."""
     try:
         a = sdlc.analyze(root)
         found = sdlc.next_up(home, cfg, a["open"], date.fromisoformat(a["today"]))
     except Exception as e:
         return {"problem": f"the register couldn't be read: {e}"}
+    # Every nit row is ready, as `status` counts nits under `READY_RULES` (450 R3): copied, so
+    # `next_up()`'s own rows are never changed, and in its order.
+    groups = [
+        {**g, "items": [{**r, "group": "ready"} if r["kind"] == "nit" else {**r}
+                        for r in g["items"]]}
+        for g in found["all"]
+    ]  # fmt: skip
     return {
         "count": sum(sum(t["counts"].values()) for t in found["themes"]),
-        "groups": found["all"],
+        "groups": groups,
         "next": found["items"][0] if found["items"] else None,
     }
 
@@ -484,10 +494,11 @@ def _entry(
             None,
         )
         problems += (entry["gate"] or {}).get("problems", [])
+    # The records ledger vouches for the note of replies that couldn't run (421), and for each
+    # gate record a file's note reads (450 R2).
+    where = sdlc._ledger_dir(home)
+    ledger = where / sdlc.factory_records.RECORDS_LEDGER if where else None
     if entry["mode"] == "factory":
-        # The records ledger vouches for the note of replies that couldn't run (421).
-        where = sdlc._ledger_dir(home)
-        ledger = where / sdlc.factory_records.RECORDS_LEDGER if where else None
         entry.update(sdlc.factory_records.card_reading(folder, problems, ledger))
         # A stopped run sits at `build`; past it the record is history, and read past.
         entry["stopped"] = (
@@ -521,6 +532,24 @@ def _entry(
             entry["progress"]["plan"] = read(
                 "plan.md", lambda: _plan_hint(entry, folder, home, trunk), None
             )
+    # The run's clock (450 R1): a factory run's start and end, counted to the state's clock
+    # while it runs; a change built by hand has no run to time.
+    span = (
+        read("its run's times", lambda: sdlc.factory_records.run_span(
+            folder, rec["stage"], bool(entry.get("decision"))), None)
+        if entry["mode"] == "factory"
+        else None
+    )  # fmt: skip
+    entry["run"] = (
+        {**span, "elapsed": max(0, round((span["ended"] or now) - span["started"]))}
+        if span
+        else None
+    )
+    # Each file's note for the drawer (450 R2): the run's records by the module's parsers, and
+    # `notes.md` and `findings.md` from what this card already read.
+    entry["file_notes"] = read(
+        "its files' notes", lambda: _file_notes(entry, folder, ledger, counts), {}
+    )
     # A ship by hand under way (245), from its marker, as `status` reads it.
     entry["shipping"] = read(
         "its ship marker", lambda: sdlc.shipping_of(home, name, rec["stage"], now), None
@@ -604,6 +633,19 @@ def _plan_hint(entry: dict, folder: Path, home: Path, trunk: str | None) -> dict
         n for n in named if n in paths or n.endswith("/") and any(p.startswith(n) for p in paths)
     ]
     return {"named": len(named), "touched": len(hit)}
+
+
+def _file_notes(entry: dict, folder: Path, ledger: Path | None, counts: dict) -> dict:
+    """The card's `file_notes` (450 R2): `factory_records.file_notes()` for the run's records,
+    then `notes.md`'s undone items and `findings.md`'s findings by disposition, each only while
+    it has any, from the card's own reading."""
+    notes = sdlc.factory_records.file_notes(folder, entry["files"], ledger)
+    if NOTES in entry["files"] and entry["undone"]:
+        notes[NOTES] = {"note": f"{len(entry['undone'])} undone", "tone": None}
+    if sdlc.FINDINGS in entry["files"] and counts:
+        said = ", ".join(f"{n} {k}" for k, n in counts.items())
+        notes[sdlc.FINDINGS] = {"note": said, "tone": None}
+    return notes
 
 
 def _files(folder: Path) -> list[str]:

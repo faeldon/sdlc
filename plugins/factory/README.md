@@ -470,18 +470,19 @@ spec.
   admitted by fit waits in line at its fit weight; a reading that fails rewrites its ticket to its
   fixed weight. The order is never changed: a step reads the cores where it reads memory.
   `sdlc.py status` lists the line under `Gate queue`, each step's kind, weight and cause with it,
-  and the board shows it as a strip, and on each waiting change's card.
+  and the board shows it in the Gate queue part of its Machine strip, a row a step, and on each
+  waiting change's card.
   Once a step holds its slots it keeps a hold beside them (`sdlc-factory-gate-hold-<token>.json`
   and its lock, held as a ticket's is) until it ends, and each memory reading is kept in
   `sdlc-factory-machine-reading.json`, both in the git common dir, with, from a step admitted by
-  measured fit, the CPU reading it last took (as it entered, or as its last wait for cores
-  decided): the 1-minute `load`, the usable `cores` and whether CPU PSI said `stalled`, a record
-  of a reading already taken, never a new one; a step admitted by its fixed weight reads no CPU,
-  and keeps none: the board's strip shows from
-  them how many of the pool's slots are in use, by kind of step and by measured fit or fixed
-  weight (each hold says how it was admitted, and the cores it declares; `sdlc.py status` prints
-  the same as its `Machine` line while any step holds slots), and the last reading, ending
-  `cpu <load>/<cores>` (and `stalled`) while it has a CPU figure. Only the
+  measured fit, the CPU reading it last took (the 1-minute `load`, the usable `cores` and whether
+  CPU PSI said `stalled`; a step admitted by its fixed weight reads and keeps none): the Machine part of the board's
+  strip shows from them a meter of the pool's slots, each booked cell coloured by the kind of step
+  holding it, and how many are in use, by kind of step and by measured fit or fixed weight (each
+  hold says how it was admitted, and the cores it declares; `sdlc.py status` prints the same as
+  its `Machine` line while any step holds slots), and the last reading, its `cpu <load>/<cores>`
+  only when the reading holds both. Its third part, Waiting on others, lists each change that waits
+  on another (`018 waits on 005`, `held` for a held build). Only the
   factory removes a dead hold. A step that waited (a gate, a `check`, a `precheck`, an `accept`,
   an agent session or, per command, an agent's command, a UI review's screenshots), in a change
   whose folder has `runs/`, adds a row to the change's `runs/machine-waits.jsonl`: its step and kind, when it began and ended, its seconds waiting for

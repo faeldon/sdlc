@@ -975,7 +975,8 @@ every open change, under `changes`, its `change`, `stage` and `stalled`: an obje
 `round`, `since`, `by`, `command`) or null. `status` reads the record and tries the locks
 read-only, writing nothing and running no `factory.py`.
 
-`status` ends with `■ Needs you`, the board's last column: each change waiting on the person, its
+`status` ends with `■ Needs you`, which on the board leads the attention band at the top of the
+page: each change waiting on the person, its
 line, and under it a `needs you:` line saying what it waits for, or `nothing` when none is. The
 texts are the board's (below), read by the same rules: `fix:` and
 each problem, at any stage; at `build`, a stop's way on in plain words (`stopped: fix its cause and
@@ -1029,6 +1030,15 @@ finding at `build` or `test` (`read finding D<n>`), a READY change's included, w
 Needs you rather than Ready until the person ticks it, a landing that stopped, before its commit
 or after, and a written spec waiting on its approval. Each card's
 `next:` line names its own tool's command.
+Needs you and Stalled lead the page at every width, as its attention band, above a
+`Workflow · N in flow` divider and the five columns of the flow. The header holds, in order, a
+Seeds button counting the register's open seeds (below), the repo with its open changes, its base
+branch and the live status line, a link per state, each with its count, that jumps to its column,
+and two switches. The collapse switch folds every card to its top row, its title and one line: a
+pill (what it needs, else its live step, else its first badge), then its run's clock and cost. A
+card's own chevron, beside it, opens or folds that card alone until the switch next changes. Cards
+start expanded. The theme switch picks light or dark, which otherwise follows the system. The
+browser keeps both choices (`localStorage`), the collapse switch's for each repo.
 An escalation whose every reason is cleared (each ledger line ticked, each look acknowledged in
 `/sdlc-factory:decide`, each gate reason by a current green hand gate) moves to Ready, badged
 `escalated: answered`, its `decision.md` never rewritten: the landing still asks, and shows how
@@ -1068,7 +1078,9 @@ the board as in `/sdlc:status`.
 Each card gives the change's tier,
 artifacts, open questions, undone notes, findings, how far behind `main` it is, when it was last
 touched, and the command to run next; a change the factory ran on (its folder holds `runs/`) adds
-each round's verdicts, the arbiter's answers, its decisions and what its agents cost, each build
+its run's clock (`run 2h 14m`: from its first agent session to the approver's decision before its
+landing, or to now while it runs), each round's verdicts, the arbiter's answers, its decisions and
+what its agents cost, each build
 round labelled `B<n>` (a landing's `L<n>`), and a step
 track of the round under way (build, gate, reviews *n/m*, arbitrate, rework, approve) read from the
 `runs/step.md` its supervisor's `verdicts --record` writes (and `agent --task mend` as it starts:
@@ -1119,13 +1131,15 @@ linked to the run's `escalations.md`. It is read from autopilot's state and run 
 common dir, opened read-only and never created, the lock tried only when the state exists. Once
 the run ends, the band says when and why, with a link to its `summary.md`, for a day; a run whose
 loop died says it was interrupted. A card autopilot opened carries an `autopilot` mark. The
-header counts the register's open seeds (every ready or waiting idea and bug no open change
-builds, and every open nit, the total of the themes `/sdlc:status` prints), and a click on the
-count opens the register in the drawer as `status --all` ranks and groups it, never ranked
-again: each theme's seeds with their kind, severity or cost, priority, age, `Issue:` and `After:`
-lines and the command that starts each, the command that takes a theme as one change, and
-the seeds still waiting on another, each under its theme; the one `status` recommends next is
-marked, and named at the top. A seed group `/sdlc-factory:build <register id>` is drafting before
+header's Seeds button counts the register's open seeds (every ready or waiting idea and bug no
+open change builds, and every open nit, the total of the themes `/sdlc:status` prints), and a click
+on it opens the register in a drawer from the left as `status --all` ranks and groups it, never
+ranked again. Its filters, `All`, `Ready to build` and `Needs a decision`, each with its count,
+show the seeds of that group, a nit counted ready; the one `status` recommends next is named at
+the top with a Copy button for its command. Under them come each theme's seeds with their kind,
+severity or cost, priority, age, `Issue:` and `After:` lines and the command that starts each,
+the one recommended marked, and the command that takes a theme as one change; under `All`, a
+`Waiting` section lists the seeds still waiting on another. A seed group `/sdlc-factory:build <register id>` is drafting before
 any change exists (its folder under `.sdlc/reports/seeds/`) is a card of its own in Designing, by
 its ids and title, saying whether it is drafting its intent, its spec-writer is running (and for
 how long, until the agent's 3-hour timeout), its draft waits for your yes, or a Tier 2 has no
@@ -1139,7 +1153,13 @@ next step, on the card and as `/sdlc:status`'s `→` line, is `waits on 288, 290
 whose yes approved the run (its record's `APPROVES:` line, not yet released) reads `waits on 288,
 290 to land, then builds on its approved run`, and then `/sdlc-factory:build NNN starts its
 approved run, with no question`. A
-click opens
+click on a card opens its drawer, headed by the change's id, mode, tier, stage, rounds, run's
+clock and cost, then what it needs and its next step. Its files are grouped: Documents, Build,
+the latest review round, earlier rounds folded under `Earlier rounds (N)`, Landing, Runs. Each
+file carries a note read from it, a dot coloured by its tone: a review's verdict (`PASS`,
+`CHANGES 2`, `UNRUN`), the arbiter's `kept 1 · dropped 0`, a decision's `READY` or `ESCALATE`, a
+gate record's attempts (`FAIL→PASS`, or `unvouched` for one the records ledger doesn't vouch for),
+the open decisions, the undone notes and the findings by disposition. A click opens
 any file in the change's folder, a markdown file rendered (its text never parsed as HTML; a link
 followed only to the web, in a new tab, or to another file of the change) with a `Raw` toggle for
 its exact text. It writes nothing, answers only `GET` for the page, `/state.json`,
@@ -1202,13 +1222,15 @@ whole line under `Gate queue`, each step's kind and weight with it, and why it w
 full`, `memory pressure`, `cores busy`, or `cause unknown` for a step that doesn't say), while
 any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
 slots, `status` also prints `Machine: <used> of <slots> slots in use (…); slots by measured fit <n>,
-by fixed weight <n>`, ending `· cpu <load>/<cores>` (`, stalled` when Linux's CPU PSI said so)
-while the last reading has a CPU figure. The board shows the same line as a
-strip above its columns, headed by the pool in use: `8 of 10 slots in use (gate 7, agent 1);
-slots by measured fit 0, by fixed weight 8 · memory: no pressure at <time> · cpu 11.7/10`, from the holds the running steps keep, a hand gate's among them, and the memory
-reading the last wait decided on, with the 1-minute load and the usable cores of the CPU reading
-that step last took, when it was admitted by measured fit. Where it took none (admitted by its
-fixed weight, on Windows, or with `SDLC_NO_CPU_READING=1`), neither says `cpu`. A card whose change has a step in the line says `waiting for
+by fixed weight <n>`. The board's Machine strip, one row under its header, shows three parts.
+Machine is a meter of the pool's slots, each filled by the kind of step holding it, beside the
+same words, `8 of 10 slots in use (gate 7, agent 1); slots by measured fit 0, by fixed weight 8 ·
+memory: no pressure at <time>`, from the holds the running steps keep, a hand gate's among them,
+and the memory reading the last wait decided on, with `cpu <load>/<cores>` only when that reading
+holds both: a step admitted by its fixed weight, on Windows, or with `SDLC_NO_CPU_READING=1` takes
+none, so neither says `cpu`. Gate queue is one row per waiting step: its place, change, kind, cause and wait, its
+weight, level and dependents on hover. Waiting on others, shown only while a change waits on
+another, is one row per such change: `018 waits on 005`, and `held` for a held build. A card whose change has a step in the line says `waiting for
 the machine: place 2 · agent · 3m · slots full`. The board and `status` only read the queue, the
 holds and the reading: they make, take or remove none.
 

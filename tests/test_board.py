@@ -6,6 +6,7 @@ The board reads every open change as `status` does, and a factory run's files wi
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
@@ -1357,24 +1358,18 @@ def _page_parts() -> tuple[str, str]:
 
 
 @pytest.mark.portable
-def test_needs_you_comes_first_at_phone_width_and_nowhere_else() -> None:
-    """099 (2026-11-17-24): below 760px the columns stack, and the one waiting on the person
-    leads them in the DOM, so Tab and a screen reader meet it first, as the eye does; the desktop
-    grid keeps stage order, and no CSS `order` sets a look the DOM doesn't follow."""
+def test_needs_you_and_stalled_lead_at_every_width() -> None:
+    """099 (2026-11-17-24), 450 R6: Needs you, then Stalled, lead the columns in the DOM at every
+    width, so Tab and a screen reader meet them first, as the eye does; no width is tested for
+    the order, and no CSS `order` sets a look the DOM doesn't follow."""
     css, script = _page_parts()
-    assert re.search(r"@media \(max-width: 760px\) \{\s*main\.board \{[^}]*1fr", css)
-    assert 'window.matchMedia("(max-width: 760px)")' in script, "the same width as the CSS"
     order = re.search(r"function columnOrder\(\) \{(.*?)\n\}", script, re.S)
     assert order, "one place says the order"
+    assert 'const ATTENTION = ["needs-you", "stalled"];' in script, "Needs you, then Stalled"
     body = order.group(1)
-    assert re.search(r"NARROW\.matches\s*\?\s*\[", body), "reordered only when narrow"
-    assert re.search(r":\s*COLUMNS;", body), "stage order otherwise"
-    assert body.index('=== "needs-you"') < body.index('!== "needs-you"'), "Needs you first"
+    assert "ATTENTION.map(" in body and "!ATTENTION.includes(c.key)" in body, body
+    assert "matchMedia" not in body and "NARROW" not in script, "no width decides the order"
     assert "columnOrder().map(" in script and "COLUMNS.map(" not in script
-    assert re.search(
-        r"JSON\.stringify\(\[NARROW\.matches, st\.changes[^\]]*\], shownAs\)", script
-    ), "a width change is a change to render"
-    assert re.search(r'NARROW\.addEventListener\("change", [^\n]*render\(', script)
     assert not re.search(r"(?<![\w-])order:", css), "the DOM is the order"
 
 
@@ -1924,7 +1919,18 @@ def test_the_board_fixture_shows_every_card_state(tmp_path: Path, monkeypatch) -
     assert any(g["waiting"] for g in st["register"]["groups"]), "a waiting seed"
     assert [(d["seed"], d["state"]) for d in st["seed_drafts"]] == [("2026-11-20-1", "specifying")]
     columns = {c["column"] for c in cards.values()}
-    assert columns == {"planned", "designing", "building", "ready", "landing", "needs-you"}, columns
+    assert columns == {"planned", "designing", "building", "ready", "landing", "stalled",
+                       "needs-you"}, columns  # fmt: skip
+    # 450 R15: what the redesign draws, so the UI review's shots show it: a wait on an open
+    # change and a hold, a plan's files touched, a round gate that failed and then passed, the
+    # reviews' notes, and a run's clock.
+    assert any(c["waits_on"] for c in cards.values()), "a change waiting on another"
+    assert any(c.get("held") for c in cards.values()), "a held change"
+    assert any((c.get("progress") or {}).get("plan") for c in cards.values()), "a plan"
+    notes = [n["note"] for c in cards.values() for n in c["file_notes"].values()]
+    assert "FAIL→PASS" in notes and "PASS" in notes, notes
+    assert any(re.fullmatch(r"CHANGES \d+", n) for n in notes), notes
+    assert any(c["mode"] == "factory" and c["run"] for c in cards.values()), "a run's clock"
     factory_cards = [c for c in cards.values() if c["mode"] == "factory"]
     assert any(c.get("progress") and c["progress"]["steps"] for c in factory_cards), "a step track"
     # 319: a card under Designing whose spec-writer runs, and one whose draft waits on the person.
@@ -2202,7 +2208,7 @@ def test_the_render_key_holds_what_is_shown() -> None:
     _, script = _page_parts()
     keys = re.findall(r"JSON\.stringify\(([^)]*\]?[^)]*)\)", script)
     # 287: the seed cards and the register are in the one key too; 448: and the open deploys.
-    assert keys == ["[NARROW.matches, st.changes, drafts, reg, deploys], shownAs"], keys
+    assert keys == ["[st.changes, drafts, reg, deploys], shownAs"], keys
     shown = re.search(r"function shownAs\(k, v\) \{(.*?)\n\}", script, re.S)
     assert shown, "the replacer"
     body = shown.group(1)
@@ -4333,7 +4339,12 @@ def test_the_register_is_status_s_ranking(repo, monkeypatch) -> None:
     reg = board.state(repo)["register"]
     found = _status_next(repo)
     assert reg["count"] == sum(sum(t["counts"].values()) for t in found["themes"]) == 5
-    assert reg["groups"] == found["all"] and [g["theme"] for g in reg["groups"]][:2] == [
+    # 450 R3: the same groups, but for each nit row's `group`, which `status` counts as ready.
+    nits_ready = [
+        {**g, "items": [{**r, "group": "ready"} if r["kind"] == "nit" else r for r in g["items"]]}
+        for g in found["all"]
+    ]
+    assert reg["groups"] == nits_ready and [g["theme"] for g in reg["groups"]][:2] == [
         "drafts", "docs"
     ]  # fmt: skip
     assert reg["next"] == found["items"][0] and reg["next"]["id"] == "2026-11-02-1"
@@ -4769,7 +4780,7 @@ def test_the_strip_says_the_cpu_reading_beside_memory(repo, figures, said) -> No
         path.write_text(json.dumps(reading), encoding="utf-8")
         got = board.state(repo)["machine"]
     assert _machine_line(got) == (
-        "1 of 10 slots in use (agent 1); slots by measured fit 0, by fixed weight 1"
+        "Machine1 of 10 slots in use (agent 1); slots by measured fit 0, by fixed weight 1"
         f" · memory: no pressure at 2026-12-18T12:07:00Z{said}"
     )
 
@@ -4871,3 +4882,287 @@ def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
     assert card, "the deploy card's builder"
     assert "h(" in card.group(1) and "innerHTML" not in card.group(1)
     assert "st.deploys" in script and 'col.key === "needs-you"' in script
+
+
+# ---------------------------------------------------------------- 450: the redesign's fields
+
+
+def _epoch(text: str) -> float:
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+
+
+def _cost_row(role: str, started: str, ended: str) -> str:
+    row = {"session": f"s-{role}-{started}", "role": role, "model": "m", "cost_usd": 0.5,
+           "started": started, "ended": ended}  # fmt: skip
+    return json.dumps(row) + "\n"
+
+
+@pytest.mark.portable
+def test_a_factory_card_times_its_run(repo) -> None:
+    """450 R1: a factory card's `run` starts at its first timed costs row, else at the builder's
+    first session; ends, once decided at `test`, at the last approver row that began before the
+    landing did; and counts `elapsed` to the end, or to the state's clock while it runs. A card
+    built by hand, and a run with neither source, has none."""
+    records = sdlc.factory_records
+    folder = repo / ".sdlc" / "work" / "003-draft-export"
+    bare = repo / "bare"
+    bare.mkdir()
+    assert records.run_span(bare, "build", False) is None, "no rows, no session: no run"
+
+    (folder / "runs" / "builder.sessions").unlink()
+    _write(folder / records.COSTS, _cost_row("builder", "2026-11-17T10:30:00Z",
+                                             "2026-11-17T10:50:00Z")
+           + _cost_row("builder", "2026-11-17T10:00:00Z", "2026-11-17T10:20:00Z"))  # fmt: skip
+    assert records.run_span(folder, "build", False) == {
+        "started": _epoch("2026-11-17T10:00:00Z"), "ended": None,
+    }, "rows only: the earliest start, no end"  # fmt: skip
+    assert records.run_span(folder, "test", False)["ended"] is None, "no decision: no end"
+
+    rows = (folder / records.COSTS).read_text(encoding="utf-8")
+    _write(folder / records.COSTS, rows
+           + _cost_row("approver", "2026-11-17T11:00:00Z", "2026-11-17T11:05:00Z"))  # fmt: skip
+    decided = records.run_span(folder, "test", True)
+    assert decided == {"started": _epoch("2026-11-17T10:00:00Z"),
+                       "ended": _epoch("2026-11-17T11:05:00Z")}, decided  # fmt: skip
+    assert records.run_span(folder, "build", True)["ended"] is None, "only at test or past it"
+
+    _write(folder / records.LAND_TIMES, json.dumps(
+        {"step": "ship", "round": 1, "since": "2026-11-17T11:30:00Z"}) + "\n")  # fmt: skip
+    _write(folder / records.COSTS, (folder / records.COSTS).read_text(encoding="utf-8")
+           + _cost_row("approver", "2026-11-17T11:40:00Z", "2026-11-17T11:45:00Z"))  # fmt: skip
+    assert records.run_span(folder, "shipped", True)["ended"] == _epoch("2026-11-17T11:05:00Z"), (
+        "a landing's approver row is the landing's, not the run's"
+    )
+
+    cards = _cards(repo)
+    run = cards["003-draft-export"]["run"]
+    assert run == {"started": _epoch("2026-11-17T10:00:00Z"),
+                   "ended": _epoch("2026-11-17T11:05:00Z"), "elapsed": 3900}, run  # fmt: skip
+    assert cards["001-reopen-drafts"]["run"] is None, "a change built by hand has no run"
+    four = cards["004-draft-purge"]["run"]
+    session = repo / ".sdlc" / "work" / "004-draft-purge" / records.BUILDER_SESSIONS
+    assert four["started"] == session.stat().st_mtime and four["ended"] is None, four
+    assert four["elapsed"] >= 0 and isinstance(four["elapsed"], int), "counted to the clock"
+
+
+@pytest.mark.portable
+def test_each_file_gets_its_note(repo) -> None:
+    """450 R2: every card maps each file in its folder that says something to a note and a tone:
+    a reply its verdict, the arbiter's file its counts, the decision its word, the ledger its
+    open lines, a gate or acceptance record its attempts while the records ledger vouches for it,
+    `notes.md` its undone items and `findings.md` its dispositions; any other file none."""
+    records = sdlc.factory_records
+    folder = repo / ".sdlc" / "work" / "003-draft-export"
+    _write(folder / "reviews" / "round-2" / "test.md", "VERDICT: PASS\n")
+    _write(folder / "reviews" / "round-2" / "ui.md", "It reads well.\n")
+    _write(folder / "reviews" / "land-1" / "behaviour.md", "VERDICT: CHANGES\n- CHANGE: a: b\n")
+    _write(folder / "decision.md", "DECISION: ESCALATE\n\n- ESCALATED: look: it reads oddly\n")
+    _write(folder / "notes.md", "# Notes\n\n- [ ] say why\n- [ ] and how\n- [x] done\n")
+    _write(folder / "findings.md", "# Findings\n\n> The note.\n\n"
+           "## F1. [important] [correctness] A second save keeps two drafts\n\n"
+           "The list holds both after a save.\n\nEvidence: drafts/store.py:42\n"
+           "Class: a write that never checks\nDisposition: fixed\n")  # fmt: skip
+    ledger = repo / ".git" / records.RECORDS_LEDGER
+    vouched = []
+
+    def gate(rel: str, verdicts: list[str], vouch: bool = True) -> None:
+        text = "".join(f"## Attempt {i}\n\nVerdict: {v}\nExit: 0\n\n"
+                       for i, v in enumerate(verdicts, 1))  # fmt: skip
+        _write(folder / rel, text)
+        if vouch:
+            vouched.append(records.ledger_line(folder.name, rel, text))
+
+    gate("build/round-1.gate.md", ["FAIL", "PASS"])
+    gate("build/land-1.gate.md", ["FAIL"])
+    gate("build/land-accept.md", ["PASS"], vouch=False)
+    unrun = "reviews/round-2/test.md: its commands were refused\n"
+    _write(folder / records.UNRUN, unrun)
+    vouched.append(records.ledger_line(folder.name, records.UNRUN.as_posix(), unrun))
+    ledger.write_text("".join(vouched), encoding="utf-8", newline="\n")
+
+    card = _cards(repo)["003-draft-export"]
+    assert card["file_notes"] == {
+        "reviews/round-1/code.md": {"note": "CHANGES 2", "tone": "changes"},
+        "reviews/round-1/test.md": {"note": "PASS", "tone": "pass"},
+        "reviews/round-1/verified.md": {"note": "kept 1 · dropped 1", "tone": None},
+        "reviews/round-2/code.md": {"note": "PASS", "tone": "pass"},
+        "reviews/round-2/test.md": {"note": "UNRUN", "tone": None},
+        "reviews/round-2/ui.md": {"note": "no verdict", "tone": "stop"},
+        "reviews/land-1/behaviour.md": {"note": "CHANGES 1", "tone": "changes"},
+        "decision.md": {"note": "ESCALATE", "tone": "stop"},
+        "decisions.md": {"note": "1 open", "tone": None},
+        "build/round-1.gate.md": {"note": "FAIL→PASS", "tone": "pass"},
+        "build/land-1.gate.md": {"note": "FAIL", "tone": "stop"},
+        "build/land-accept.md": {"note": "unvouched", "tone": "stop"},
+        "notes.md": {"note": "2 undone", "tone": None},
+        "findings.md": {"note": "1 fixed", "tone": None},
+    }, card["file_notes"]
+    assert sorted(card["file_notes"]) == sorted(set(card["file_notes"]) & set(card["files"]))
+    assert "intent.md" in card["files"] and "runs/unrun" in card["files"], "files keep their shape"
+    assert card["files"] == sorted(card["files"]) and all(isinstance(f, str) for f in card["files"])
+    one = _cards(repo)["001-reopen-drafts"]
+    assert one["file_notes"] == {"notes.md": {"note": "1 undone", "tone": None}}, one
+
+
+@pytest.mark.portable
+def test_the_register_gives_nits_the_ready_group(repo, monkeypatch) -> None:
+    """450 R3: `register()` gives each nit row `group: "ready"`, as `status` counts nits ready,
+    and changes nothing else: the same rows in `next_up()`'s order, its own rows untouched."""
+    _write(repo / ".sdlc" / "work" / "inbox.md", "# Ideas\n\n"
+           "## [2026-11-01-1] [idea] Reopen saved drafts\n\nWhy it's worth doing: lost.\n"
+           "Theme: drafts\n\n"
+           "## [2026-11-04-1] [nit] Name the draft helper\n\nTheme: drafts\n"
+           "Paths: `scripts/drafts.py`\nCost: S\nValue: low\nRaised by: 003-draft-export "
+           "(correctness)\n")  # fmt: skip
+    found: list[dict] = []
+    real = sdlc.next_up
+
+    def keep(*a, **k):
+        found.append(real(*a, **k))
+        return found[-1]
+
+    monkeypatch.setattr(sdlc, "next_up", keep)
+    reg = board.state(repo)["register"]
+    [got] = found
+    rows = [r for g in reg["groups"] for r in g["items"]]
+    theirs = [r for g in got["all"] for r in g["items"]]
+    assert [r["id"] for r in rows] == [r["id"] for r in theirs], "next_up()'s order"
+    nits = [r for r in rows if r["kind"] == "nit"]
+    assert nits and all(r["group"] == "ready" for r in nits), nits
+    for mine, row in zip(rows, theirs, strict=True):
+        assert mine == {**row, **({"group": "ready"} if row["kind"] == "nit" else {})}, mine
+    assert all("group" not in r for r in theirs if r["kind"] == "nit"), "its own rows untouched"
+    for mine, group in zip(reg["groups"], got["all"], strict=True):
+        assert {**mine, "items": None} == {**group, "items": None}, "no other field changes"
+
+
+@pytest.mark.portable
+def test_status_json_carries_no_board_fields(repo, capsys) -> None:
+    """450 R14: the board's new fields are its own: `status --json`'s changes carry neither."""
+    assert sdlc.cli_status(repo, repo, argparse.Namespace(json=True, all=False)) == 0
+    changes = json.loads(capsys.readouterr().out)["changes"]
+    assert changes and all("run" not in c and "file_notes" not in c for c in changes), changes
+
+
+# ---------------------------------------------------------------- 450: the redesign's page
+
+# The stand-in DOM's text read back, as a browser's `textContent` reads it.
+_CARDS_DOM = r"""
+Object.defineProperty(El.prototype, "textContent", {
+  get() { return this.kids.map((k) => (k instanceof El ? k.textContent : k.text)).join(""); },
+  set(v) { this.kids = [new Text(v)]; },
+});
+"""
+
+
+def _run_cards(call: str, given: object) -> object:
+    """`call`, an expression over the page's `// ---- cards` section and `input` (`given`), run
+    under node over the stand-in DOM, its result read back as JSON."""
+    _, script = _page_parts()
+    helper = re.search(r"^function h\(tag, attrs, \.\.\.children\) \{.*?^\}$", script, re.S | re.M)
+    section = re.search(r"^// ---- cards\b.*?^// ---- end cards$", script, re.S | re.M)
+    assert helper and section, "h() and the page's cards section"
+    program = "\n".join([
+        '"use strict";', _FAKE_DOM, _CARDS_DOM, helper.group(0), section.group(0),
+        "const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));",
+        f"process.stdout.write(JSON.stringify({call}));",
+    ])  # fmt: skip
+    out = subprocess.run(
+        ["node", "-e", program], input=json.dumps(given), capture_output=True,
+        encoding="utf-8", check=True,
+    )  # fmt: skip
+    return json.loads(out.stdout)
+
+
+CARD = {
+    "change": "008-reopen-drafts", "id": "008", "slug": "reopen-drafts",
+    "title": "008 — Reopen drafts", "tier": 1, "stage": "build", "column": "building",
+    "mode": "factory", "artifacts": ["intent.md"], "unfilled": [], "open_questions": 0,
+    "undone": [], "checks": 0, "accept": None, "behind": None, "touched_ago": 60, "problems": [],
+    "needs": [], "pending": [], "rounds": [], "assumed": [], "cost": None, "progress": None,
+    "next": "/sdlc-factory:build 008", "run": None, "gate": None, "stalled": None, "findings": [],
+}  # fmt: skip
+
+
+@needs_node
+def test_a_cards_findings_never_print_an_object() -> None:
+    """450 R4: a factory card's findings, its open finding lines, read as a count of them; a card
+    built by hand keeps its findings by disposition; neither prints `[object Object]`."""
+    lines = [{"id": "D1", "by": "builder round 1", "text": "The scope is wrong."},
+             {"id": "D2", "by": "code round 1", "text": "R4 names no table."}]  # fmt: skip
+    cards = [
+        {**CARD, "findings": lines},
+        {**CARD, "findings": lines[:1]},
+        {**CARD, "findings": []},
+        {**CARD, "mode": "manual", "findings": {"fixed": 2, "open": 1}},
+        {**CARD, "mode": "manual", "findings": {}},
+    ]
+    texts = [_text(t) for t in _run_cards("input.map(card)", cards)]
+    assert all("[object Object]" not in t for t in texts), texts
+    assert "2 open findings" in texts[0] and "1 open finding" in texts[1], texts[:2]
+    assert "finding" not in texts[2] and "finding" not in texts[4], (texts[2], texts[4])
+    assert "findings 2 fixed, 1 open" in texts[3], texts[3]
+
+
+MACHINE = {"slots": 10, "used": 8, "by_kind": {"gate": 7, "agent": 1},
+           "by_admission": {"fit": 0, "weight": 8},
+           "reading": {"pressure": False, "at": "2026-12-18T10:00:00Z"}}  # fmt: skip
+QUEUED = [{"change": "003-draft-export", "kind": "gate", "weight": 3, "level": "land",
+           "dependents": 1, "waited": 125, "cause": "memory"}]  # fmt: skip
+
+
+@needs_node
+def test_the_strip_says_cpu_only_when_read() -> None:
+    """450 R7: the strip's pool is a meter of its slots, filled by kind, and its words; the CPU
+    load shows only when the reading has both its figures, never a stand-in; each queued step is
+    one row, its weight, level and dependents in the row's title."""
+    loaded = {**MACHINE, "reading": {**MACHINE["reading"], "load": 11.66, "cores": 10,
+                                     "stalled": True}}  # fmt: skip
+    half = {**MACHINE, "reading": {**MACHINE["reading"], "load": 11.66}}
+    empty = {"slots": 0, "used": 0, "by_kind": {}, "by_admission": {"fit": 0, "weight": 0},
+             "reading": None}  # fmt: skip
+    got = _run_cards("input.map(machineLine)", [loaded, MACHINE, half, empty])
+    texts = [_text(t) for t in got]
+    assert texts[0].endswith(" · cpu 11.7/10, stalled"), texts[0]
+    assert texts[1] == (
+        "Machine8 of 10 slots in use (gate 7, agent 1); slots by measured fit 0, "
+        "by fixed weight 8 · memory: no pressure at 2026-12-18T10:00:00Z"
+    ), texts[1]
+    assert "cpu" not in texts[1] and "cpu" not in texts[2], texts[1:3]
+    assert texts[3] == "Machine0 of 0 slots in use · no memory reading yet", texts[3]
+    cells = [n["attrs"]["class"] for n in _nodes(got[1], "span") if "cell" in n["attrs"]["class"]]
+    assert cells == ["cell k-gate"] * 7 + ["cell k-agent"] + ["cell"] * 2, cells
+    assert not [n for n in _nodes(got[3], "span") if "cell" in n["attrs"].get("class", "")]
+    meter = [n for n in _nodes(got[1], "div") if n["attrs"].get("class") == "meter"]
+    assert meter and meter[0]["attrs"]["aria-hidden"] == "true", "its words say what it shows"
+
+    strip = _run_cards("[gateQueue(input.q, input.m), gateQueue([], input.m), gateQueue([], null)]",
+                       {"q": QUEUED, "m": MACHINE})  # fmt: skip
+    [row] = _nodes(strip[0], "li")
+    assert _text(row) == "1. 003-draft-export gate memory pressure waited 2m", _text(row)
+    assert row["attrs"]["title"] == "3 slots · land · 1 change waiting on it", row["attrs"]
+    assert "Gate queue · 1" in _text(strip[0]) and "Gate queue · 0" in _text(strip[1])
+    assert "no step waits for a slot" in _text(strip[1]) and strip[2] is None
+
+    waits = _run_cards("[waitingRows(input), waitingRows([input[2]])]", [
+        {**CARD, "id": "018", "waits_on": ["005"], "held": ["005"], "next": "waits on 005"},
+        {**CARD, "id": "019", "waits_on": ["005", "007"], "held": None, "next": "plan mode"},
+        {**CARD, "id": "020", "waits_on": [], "held": None},
+    ])  # fmt: skip
+    rows = _nodes(waits[0], "li")
+    assert [_text(r) for r in rows] == ["018 waits on 005 held", "019 waits on 005, 007 depends_on"]
+    assert rows[0]["attrs"]["title"] == "next: waits on 005", rows[0]["attrs"]
+    assert "Waiting on others · 2" in _text(waits[0]) and waits[1] is None, "absent when none"
+
+
+@pytest.mark.portable
+def test_the_bands_keep_their_place() -> None:
+    """450 R13: under the header, the autopilot band, then the Machine strip, then the person's
+    instructions, then the board, each in the page's own markup."""
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    body = page[page.index("<body>") : page.index("<script>")]
+    at = [
+        body.index(f'id="{name}"') for name in ("autopilot", "gate-queue", "instructions", "board")
+    ]
+    assert body.index("</header>") < at[0] and at == sorted(at), at
+    assert re.search(r"body\.autopilot \{[^}]*border[^}]*\}", page), "the run's border"
