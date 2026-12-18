@@ -448,7 +448,7 @@ def _reanswered(root: Path, folder: Path, ledger: list[dict], built: int) -> lis
     told = set(factory.read_directed(folder, built) or [])
     told = told if told and factory.vouched(root, folder, record) else set()
     source, found = f"builder round {built}", {}
-    for where, kind, text, options, why, first in factory.raised_decisions(folder):
+    for where, kind, text, options, why, first, _ in factory.raised_decisions(folder):
         if where != source:
             continue
         named = factory.SUPERSEDES_RE.match(text) if kind == "default" else None

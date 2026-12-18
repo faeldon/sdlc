@@ -1423,6 +1423,8 @@ RECORD_NAMES = {
     # 434: the person's instructions about the queue, for status and the board.
     "SUPERVISOR_LEDGER", "INSTRUCTION_UNTIL_RE", "INSTRUCTION_LINE_KEYS", "INSTRUCTION_ID_RE",
     "read_instructions", "instruction_state", "_names_closed",
+    # 442: why a question was asked, filed under its ledger line.
+    "QUESTION_REASONS", "QUESTION_REASON_RE",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.
@@ -1755,6 +1757,21 @@ INSTRUCTION_TEXTS = [
         {"kind": "close", "id": "S1", "at": "b", "by": "person", "why": "said"},
         {"kind": "close", "id": "S9", "at": "b", "by": "person", "why": "said"},
         {"kind": "other", "id": "S4"},
+    ]),
+    # 442 R13: `line` rows with every field, of the wrong type.
+    "".join(json.dumps(r) + "\n" for r in [
+        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "w", "names": ["8"],
+         "until": "said", "points": []},
+        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": 3, "names": ["8"],
+         "until": "said", "points": []},
+        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "w", "names": "8",
+         "until": "said", "points": []},
+        {"kind": "line", "id": "S4", "at": "a", "by": "person", "words": "w", "names": [8],
+         "until": "said", "points": []},
+        {"kind": "line", "id": "S5", "at": "a", "by": "person", "words": "w", "names": ["8"],
+         "until": "said", "points": None},
+        {"kind": "line", "id": "S6", "at": "a", "by": "person", "words": "w", "names": ["8"],
+         "until": "said", "points": ["x", 1]},
     ]),
 ]  # fmt: skip
 

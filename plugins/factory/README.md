@@ -689,6 +689,13 @@ agent chose its own:
 They're gathered into the change's ledger, `.sdlc/work/NNN-slug/decisions.md`, each with an id
 (`D1`, `D2`, …), its alternatives kept under its line.
 
+An agent may say why it asks inside the brackets, `[blocking: spec]` or `[default: policy]`: one
+of `spec`, `policy`, `scope` or `version`, any other word filed as `other`. `decisions` files it as
+an indented `- REASON: <word>` line, the last under the ledger line. A reason decides nothing (no
+stop, hold or landing signal reads it). It is for the retrospective, which splits the questions you
+answered by reason, beside the role and round the ledger line already names. A line with none
+counts as `unknown`, as every line filed before reasons were kept does.
+
 - **Blocking**: the run pauses, and the session running it, the only one that can talk to you,
   asks you. Your answer is written into the ledger (`- [x] D1 ... → decided: ...`) and the agent is
   resumed with it. Three answers change the change before the agent resumes: `upgrade to Tier 2`

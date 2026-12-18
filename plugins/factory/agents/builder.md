@@ -156,6 +156,18 @@ fig-v12`) approved that version of something kept outside the repo: build from t
 name the one you built from in your report, one line each, `- VERSION: D<n>: <version>`. Your
 prompt lists every version approved in the run.
 
+**Why you ask.** You may name the reason inside the brackets, `[blocking: spec]` or
+`[default: policy]`, one of four words:
+
+- `spec`: the spec is silent on it, or has it wrong;
+- `policy`: a rule or trade-off only the person sets;
+- `scope`: whether it belongs in this change at all;
+- `version`: a version of something kept outside the repo, to approve.
+
+A reason is optional and decides nothing: `factory.py decisions` files it as a `- REASON:` line
+under the ledger line, for the retrospective's count of why questions are asked, any other word
+as `other`.
+
 A default that replaces one already in the ledger (yours or a reviewer's, a call you made
 differently later) names it with `(supersedes D<n>)` after `[default]`, so the two never stand side
 by side as if both held:

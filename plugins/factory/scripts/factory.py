@@ -86,9 +86,12 @@ is unanswered, and the session running the build, the only one that can talk to 
 them. A default one lets the run go on, recorded as assumed until the person confirms it. Each
 can continue its question in lines indented under it, folded into its ledger line, and carry its
 alternatives, indented `- OPTION:` lines and a `- WHY:` after them, which `decisions` files under
-that line. The approver weighs every open default: one it settles from the spec,
-the code or a round (`- SETTLED: D<n>: <reason>`) `decisions` ticks `→ settled by the approver:`,
-its own mark and never the person's; one it carries to the landing (`- CONFIRM: D<n>: <reason>`)
+that line. It may give why it asks inside the brackets, `[blocking: spec]` (`QUESTION_REASONS`,
+any other word `other`), filed once, with its line, as an indented `- REASON:` line after the
+alternatives: for the retrospective alone, read by no stop, hold or signal (442). The approver
+weighs every open default: one it settles from the spec, the code or a round
+(`- SETTLED: D<n>: <reason>`) `decisions` ticks `→ settled by the approver:`, its own mark and
+never the person's; one it carries to the landing (`- CONFIRM: D<n>: <reason>`)
 stays open, for the landing's yes to confirm, and lets the decision be READY, unless the diff
 touches a sensitive path or the change `closes:` an issue (`no_confirm_why()`); one it escalates
 stays open, and the change with it. A READY resting on an open default it may not carry is a stop
@@ -438,7 +441,15 @@ WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
 TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
 # A decision an agent can't make: a person's call. `blocking` stops the run until they answer;
 # `default` goes ahead on the agent's stated default, recorded as assumed until they confirm it.
-RAISED_RE = re.compile(r"^\s*- DECISION:\s*\[(blocking|default)\]\s*(.+?)\s*$")
+# Its reason, why it asks (442), is optional inside the brackets, `[blocking: spec]`: group 2, the
+# text before any `]`, so no shape of reason loses the question, which is group 3.
+RAISED_RE = re.compile(r"^\s*- DECISION:\s*\[(blocking|default)(?:\s*:\s*([^\]]*))?\]\s*(.+?)\s*$")
+# The reasons a question can give (442 R2): a gap in the spec, a policy call, the change's scope,
+# a version to approve. Any other word is filed as `other`. For the retrospective alone: no stop,
+# hold, depth or signal reads one. Filed as an indented `- REASON:` line, the last under its
+# ledger line, which no reader of the ledger's lines matches.
+QUESTION_REASONS = ("spec", "policy", "scope", "version")
+QUESTION_REASON_RE = re.compile(r"^\s+- REASON:\s*(\S+)\s*$")
 # The ledger, `decisions.md`: one line each, ticked once a person has decided it.
 # A third kind, `look`, is an approver's reason only the person can clear by acknowledging it
 # (`escalation_reasons()`), filed by `decisions`, never raised by an agent. A fourth, `finding`,
@@ -3304,14 +3315,21 @@ def question_lines(line: str, lines: list[str]) -> tuple[list[str], int]:
     return found, taken
 
 
+def normal_reason(raw: str | None) -> str | None:
+    """A raised decision's reason as filed (442 R2): a `QUESTION_REASONS` word as itself, case and
+    spaces aside, any other word `other`, and None for none or an empty one."""
+    word = (raw or "").strip().lower()
+    return None if not word else word if word in QUESTION_REASONS else "other"
+
+
 def raised_decisions(
     folder: Path,
-) -> list[tuple[str, str, str, list[dict], str | None, str]]:
+) -> list[tuple[str, str, str, list[dict], str | None, str, str | None]]:
     """Every `- DECISION:` line an agent's reply holds, oldest first, as (source, kind, text,
-    options, why, first): its text is the line's with the lines it continues in folded in, one
-    space between (`question_lines()`), `first` the line's text alone, and its alternatives the
-    `sub_lines()` straight after them: the builder's reports in `build/round-<N>.md`, and the
-    reviews in `reviews/round-<N>/<role>.md`."""
+    options, why, first, reason): its text is the line's with the lines it continues in folded
+    in, one space between (`question_lines()`), `first` the line's text alone, its alternatives
+    the `sub_lines()` straight after them, and its reason `normal_reason()`'s: the builder's
+    reports in `build/round-<N>.md`, and the reviews in `reviews/round-<N>/<role>.md`."""
     found = []
     for path, source in _reply_sources(folder):
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -3319,8 +3337,9 @@ def raised_decisions(
             m = RAISED_RE.match(line)
             if m:
                 more, taken = question_lines(line, lines[i + 1 :])
-                text, rest = " ".join([m.group(2), *more]), lines[i + 1 + taken :]
-                found.append((source, m.group(1), text, *sub_lines(rest), m.group(2)))
+                text, rest = " ".join([m.group(3), *more]), lines[i + 1 + taken :]
+                found.append((source, m.group(1), text, *sub_lines(rest), m.group(3),
+                              normal_reason(m.group(2))))  # fmt: skip
     return found
 
 
@@ -3611,7 +3630,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
     # and why could stand under two different decisions (nit 2026-11-20-8).
     by_alts = {alternatives(d["source"], d["kind"], d["options"], d["why"]): d
                for d in ledger if d["kind"] in asks and len(d["options"]) >= 2}  # fmt: skip
-    for source, kind, raised, options, why, first in raised_decisions(folder):
+    for source, kind, raised, options, why, first, reason in raised_decisions(folder):
         named = SUPERSEDES_RE.match(raised) if kind == "default" else None
         text = named.group(2) if named else raised
         # A ledger written before a question's continuation was read holds its first line alone.
@@ -3640,6 +3659,8 @@ def cmd_decisions(root: Path, ident: str) -> int:
             by_alts[alternatives(source, kind, options, why)] = ledger[-1]
         new_lines.append(f"- [ ] {added[-1]} ({source}, {kind}): {text}\n")
         new_lines += sub_text(options, why)
+        # Its reason, last under it (442 R3): `fill()` inserts straight after the line, above it.
+        new_lines += [f"  - REASON: {reason}\n"] if reason else []
         if named:
             refused = _supersede_refusal(ledger, named.group(1), added[-1])
             if refused:
@@ -7567,7 +7588,8 @@ INSTRUCTION_ID_RE = re.compile(r"^S(\d+)$")
 
 def read_instructions(text: str) -> tuple[list[dict], list[str]]:
     """The supervisor ledger's rows, in order, and a problem for each line that won't read: not
-    JSON, not an object, or a `line` or `close` row missing a field. Pure."""
+    JSON, not an object, a `line` or `close` row missing a field, or a `line` row whose `words`
+    isn't text or whose `names` or `points` isn't a list of text (442 R13). Pure."""
     rows, problems = [], []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():
@@ -7581,6 +7603,10 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
         need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why")}.get(kind)
         if need is None or any(k not in row for k in need) or not (
             isinstance(row["id"], str) and INSTRUCTION_ID_RE.match(row["id"])
+        ) or kind == "line" and not (
+            isinstance(row["words"], str)
+            and all(isinstance(row[k], list) and all(isinstance(x, str) for x in row[k])
+                    for k in ("names", "points"))
         ):  # fmt: skip
             problems.append(f"line {n}: not a line or close row")
             continue

@@ -274,6 +274,24 @@ def test_a_malformed_row_is_skipped_and_counted() -> None:
     assert [r["id"] for r in rows] == ["S2"] and len(problems) == 2, (rows, problems)
 
 
+# 442 R13 (nit 2026-12-18-8): a `line` row with every field, of the wrong type.
+GOOD_ROW = {"kind": "line", "id": "S1", "at": "2026-12-18T00:00:00Z", "by": "person",
+            "words": "w", "names": ["8"], "until": "said", "points": ["hold:8"]}  # fmt: skip
+WRONG_TYPES = [{"words": 3}, {"names": "8"}, {"names": [8]}, {"points": None},
+               {"points": ["x", 1]}]  # fmt: skip
+
+
+def test_a_row_of_the_wrong_types_is_a_problem() -> None:
+    """442 R13: a `line` row whose `words` isn't text, or whose `names` or `points` isn't a list of
+    text, is a problem and no row, so nothing that reads the rows meets it."""
+    for n, wrong in enumerate(WRONG_TYPES, 2):
+        text = json.dumps(GOOD_ROW) + "\n" + json.dumps(GOOD_ROW | wrong | {"id": f"S{n}"}) + "\n"
+        rows, problems = factory.read_instructions(text)
+        assert [r["id"] for r in rows] == ["S1"], (wrong, rows)
+        assert problems == ["line 2: not a line or close row"], (wrong, problems)
+        assert factory.instruction_state(rows, [], None)[0]["id"] == "S1"
+
+
 def test_list_prints_open_lines_and_writes_nothing(tmp_path, capsys) -> None:
     """R7: `--list` gives each open line's fields, leaves closed ones out, and leaves the ledger's
     bytes and mtime as they were."""

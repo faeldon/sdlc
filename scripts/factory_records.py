@@ -28,7 +28,8 @@ Two readers of the ledger sit side by side, as they were before they moved: `rea
 `status` and `needs_of()` read, and `card_reading()`, a board card's. Merging them would change a
 card's fields; that is for a change that means to. A third, `open_ledger()`, is ship's: the same
 rule over open lines, with each default's alternatives and line number, which ship shows, asks
-about and ticks (254).
+about and ticks (254). A fourth, `ledger_reasons()`, is core's own and no copy: the reason a
+question gives (442), read for the retrospective alone, which `factory.py` files and never reads.
 
 A rework run's spend is shared by what sent the build back (`rework_causes()`, 344), from the
 records alone: a `rework` run by its round's KEPT lines, counted by reviewer role; a later round's
@@ -85,6 +86,10 @@ CHANGE_RE = re.compile(r"^\s*- CHANGE:\s*(.+?)\s*$")
 LEDGER_RE = re.compile(
     r"^- \[( |x)\] (D\d+) \(([^,)]+), (blocking|default|look|finding)\): (.+?)\s*$"
 )
+# Why a ledger line's question was asked (442): the indented `- REASON:` line under it, one of
+# `QUESTION_REASONS` or `other`, for the retrospective alone. Copies of `factory.py`'s, pinned.
+QUESTION_REASONS = ("spec", "policy", "scope", "version")
+QUESTION_REASON_RE = re.compile(r"^\s+- REASON:\s*(\S+)\s*$")
 # The approver's reasons beyond the ledger, `- ESCALATED: gate: …` or `look: …` (any other word
 # but `D<n>` a look), and the source `decisions` files a look line under; with the factory's
 # `newest_round()`, what tells a current look line from history.
@@ -398,8 +403,9 @@ INSTRUCTION_ID_RE = re.compile(r"^S(\d+)$")
 
 def read_instructions(text: str) -> tuple[list[dict], list[str]]:
     """The supervisor ledger's rows, in order, and a problem for each line that won't read: not
-    JSON, not an object, or a `line` or `close` row missing a field. A copy of `factory.py`'s,
-    pinned."""
+    JSON, not an object, a `line` or `close` row missing a field, or a `line` row whose `words`
+    isn't text or whose `names` or `points` isn't a list of text (442 R13). A copy of
+    `factory.py`'s, pinned."""
     rows, problems = [], []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():
@@ -413,6 +419,10 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
         need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why")}.get(kind)
         if need is None or any(k not in row for k in need) or not (
             isinstance(row["id"], str) and INSTRUCTION_ID_RE.match(row["id"])
+        ) or kind == "line" and not (
+            isinstance(row["words"], str)
+            and all(isinstance(row[k], list) and all(isinstance(x, str) for x in row[k])
+                    for k in ("names", "points"))
         ):  # fmt: skip
             problems.append(f"line {n}: not a line or close row")
             continue
@@ -1189,7 +1199,11 @@ def autonomy_counts(show, listing) -> dict | None:
     from before has, `other` for a token no cause is), and by `roles` (`RENAMED` applied). A
     reask counts in neither. A decision file whose answer `opening()` can't read is listed in
     `unread` and never counted. `autopilot_calls`, autopilot's calls by whether the person
-    overturned them (`_autopilot_calls()`, 307). None for a change built by hand (no
+    overturned them (`_autopilot_calls()`, 307). `asked_roles`, `asked_rounds` and
+    `asked_reasons` split exactly the questions the retrospective's `asked` sums (blocking lines
+    answered, defaults kept or changed, looks seen or checked) by the role of the source (`RENAMED`
+    applied), its round (`first` or `later`) and the line's reason (`ledger_reasons()`, `look` for a
+    look), each `unknown` where the line doesn't say (442). None for a change built by hand (no
     `decision.md`). Never raises."""
     decision = show(DECISION_FILE)
     if decision is None:
@@ -1212,7 +1226,20 @@ def autonomy_counts(show, listing) -> dict | None:
     blocking = {"answered": 0, "open": 0, "autopilot": 0}
     looks = {"seen": 0, "checked": 0, "open": 0, "autopilot": 0}
     by_id = {}
-    for e in filter(None, map(LEDGER_RE.match, (show(LEDGER_FILE) or "").splitlines())):
+    ledger_lines = (show(LEDGER_FILE) or "").splitlines()
+    said_reasons = ledger_reasons(ledger_lines)
+    splits: dict[str, dict[str, int]] = {"roles": {}, "rounds": {}, "reasons": {}}
+
+    def asked(e: re.Match) -> None:
+        """Count a question the person answered by its raiser's role, round and reason (442)."""
+        m = re.fullmatch(r"(\S+) round (\d+)", e.group(3))
+        role = RENAMED.get(m.group(1), m.group(1)) if m else "unknown"
+        rnd = "unknown" if not m else "first" if int(m.group(2)) == 1 else "later"
+        reason = "look" if e.group(4) == "look" else said_reasons.get(e.group(2), "unknown")
+        for split, name in (("roles", role), ("rounds", rnd), ("reasons", reason)):
+            splits[split][name] = splits[split].get(name, 0) + 1
+
+    for e in filter(None, map(LEDGER_RE.match, ledger_lines)):
         by_id[e.group(2)] = e
         kind, text = e.group(4), e.group(5)
         if kind == "finding":
@@ -1235,10 +1262,15 @@ def autonomy_counts(show, listing) -> dict | None:
             )  # fmt: skip
             defaults[mark] += 1
         elif kind == "blocking":
-            blocking["open" if e.group(1) == " " else "answered"] += 1
+            mark = "open" if e.group(1) == " " else "answered"
+            blocking[mark] += 1
         else:
             mark = "open" if e.group(1) == " " else "seen" if answer == LOOK_SEEN else "checked"
             looks[mark] += 1
+        # Exactly the marks `asked` sums: blocking answered, defaults kept or changed, looks
+        # seen or checked.
+        if mark in ("answered", "kept", "changed", "seen", "checked"):
+            asked(e)
     mends = {"build": 0, "landing": 0}
     said = {}
     for line in (show(MEND_CAUSES.as_posix()) or "").splitlines():
@@ -1266,7 +1298,26 @@ def autonomy_counts(show, listing) -> dict | None:
         "escalations": escalations, "unread": unread, "blocking": blocking,
         "defaults": defaults, "looks": looks, "mends": mends, "causes": causes, "roles": roles,
         "autopilot_calls": _autopilot_calls(show(AUTOPILOT_NOTES.as_posix()) or "", by_id),
+        "asked_roles": splits["roles"], "asked_rounds": splits["rounds"],
+        "asked_reasons": splits["reasons"],
     }  # fmt: skip
+
+
+def ledger_reasons(lines: list[str]) -> dict[str, str]:
+    """Each ledger line's reason (442), by id: the first `QUESTION_REASON_RE` match among the
+    indented lines straight under it, a word not in `QUESTION_REASONS` as `other`. A line with
+    none is left out. Core's own reader, not a copy: `factory.py` never reads a reason back."""
+    found: dict[str, str] = {}
+    owner = None
+    for line in lines:
+        if m := LEDGER_RE.match(line):
+            owner = m.group(2)
+        elif not line[:1].isspace() or owner is None:
+            owner = None
+        elif (r := QUESTION_REASON_RE.match(line)) and owner not in found:
+            word = r.group(1).lower()
+            found[owner] = word if word in QUESTION_REASONS else "other"
+    return found
 
 
 def _autopilot_calls(notes: str, by_id: dict) -> dict:

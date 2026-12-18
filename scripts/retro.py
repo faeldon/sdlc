@@ -1227,9 +1227,14 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     # Autopilot's calls the person overturned (307): over the calls that stood or were.
     called = get("autopilot_calls", "stood") + get("autopilot_calls", "overturned")
     causes, roles = Counter(), Counter()
+    # The questions by who raised them, in which round and why (442), over `asked`'s questions.
+    asked_by = {"roles": Counter(), "rounds": Counter(), "reasons": Counter()}
     for _, c in found:
         causes.update(c.get("causes") or {})
         roles.update(c.get("roles") or {})
+        for split, counts in asked_by.items():
+            counts.update(c.get(f"asked_{split}") or {})
+    reasons = (*sdlc.factory_records.QUESTION_REASONS, "other", "look")
     return {
         "factory": n,
         "by_hand": len(changes) - n,
@@ -1247,6 +1252,10 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
             "n": n,
             # A hand-built change asks the person nothing the records count (189 R11).
             "missing_because": {"built by hand": len(changes) - n} if len(changes) > n else {},
+            "questions": asked,
+            "by_role": _stop_order(asked_by["roles"]),
+            "by_round": _stop_order(asked_by["rounds"], ("first", "later")),
+            "by_reason": _stop_order(asked_by["reasons"], reasons),
         },
         "kept_default": {
             "kept": get("defaults", "kept"),
@@ -3055,6 +3064,7 @@ def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
         f"({_num(esc['per_change'])} per change).",
         f"- Questions answered: blocking {asked['blocking']}, defaults {asked['default']}, looks "
         f"{asked['look']} ({_num(asked['per_change'])} per change, over {asked['n']}).",
+        *_asked_by(asked),
         f"- Defaults kept: {kept['kept']} of {kept['n']} (rate {_num(kept['rate'])}); changed "
         f"{kept['changed']}, confirmed {kept['confirmed']}, settled {kept['settled']}.",
         f"- Auto-landed: {auto['auto']} of {auto['n']} (share {_num(auto['share'])}); by the "
@@ -3079,6 +3089,22 @@ def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
         )
         lines.append(f"- Extra stops by kind, over {extra['recorded']} recorded changes: {kinds}.")
     return head + "\n\n" + "\n".join(lines)
+
+
+def _asked_by(asked: dict) -> list[str]:
+    """The questions' line by role, round and reason (442 R10), as `asked` orders them; none with
+    no question, or for a report from before they were split."""
+    if not asked.get("questions") or "by_role" not in asked:
+        return []
+
+    def listed(counts: dict) -> str:
+        return ", ".join(f"{k} {v}" for k, v in counts.items())
+
+    return [
+        f"- Questions by role: {listed(asked['by_role'])}; by round: "
+        f"{listed(asked['by_round'])}; by reason: {listed(asked['by_reason'])} (over "
+        f"{asked['questions']} questions)."
+    ]
 
 
 def _stops_by(stops: dict) -> str:

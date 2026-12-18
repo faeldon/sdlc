@@ -99,6 +99,12 @@ it. The ledger keeps them under the line, and the approver and the person weigh 
   - WHY: the spec keeps personal data out of the logs
 ```
 
+Name why you ask inside the brackets when you can, `[blocking: spec]` or `[default: policy]`:
+`spec` (the spec is silent on it, or has it wrong), `policy` (a rule or trade-off only the person
+sets), `scope` (whether it belongs in this change at all) or `version` (a version of something
+kept outside the repo, to approve). A reason is optional and decides nothing: `decisions` files it
+as a `- REASON:` line under the ledger line, for the retrospective, any other word as `other`.
+
 Something the person should know now, that stops nothing and asks them nothing (the spec's scope
 is wrong, a premise in it doesn't hold), is neither a CHANGE nor a decision: write it as one line,
 `- FINDING: <what you found, and why it matters>`. The supervisor tells the person at once, and the

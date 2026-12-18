@@ -1857,7 +1857,12 @@ count it is over, and a rate or per-change figure is null when `n` is 0. `escala
 `DECISION: ESCALATE`s, current and archived (`total`), the changes with any, and `per_change`; a
 decision file no answer reads leaves its change out of `n` and is a problem naming the change and
 the file. `asked`: the questions the person answered, `blocking` decisions, `default`s they kept
-or changed and `look`s they cleared, and `per_change`. `kept_default`: `rate` is kept over kept
+or changed and `look`s they cleared, and `per_change`; `questions`, their sum, split three ways,
+each summing to it, commonest first: `by_role`, the agent that raised each, from its ledger
+line's source; `by_round`, `first` for round 1 and `later` after it; and `by_reason`, the word an
+agent gave inside its line's brackets (`spec`, `policy`, `scope`, `version`, or `other`), `look`
+for a look, and `unknown` for a line with none, as every line filed before reasons were kept has.
+`kept_default`: `rate` is kept over kept
 and changed; `confirmed`, the defaults the landing's one yes confirmed, and `settled`, those the
 approver settled, sit beside it and never enter it. `auto_landed`: from each change's own
 `Sdlc-Landed`, `auto` (the landing's WAIT approved itself), `person`, `autopilot` (the factory's

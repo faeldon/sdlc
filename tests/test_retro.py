@@ -3855,6 +3855,98 @@ def test_autonomy_counts_read_each_mend_cause() -> None:
     assert fr.MEND_CAUSES.as_posix() == "runs/mend-causes" and "unknown" not in fr.MEND_CAUSE_NAMES
 
 
+# The questions the person answered by role, round and reason (442), beside every line that is
+# none: open, autopilot's, settled, superseded, confirmed, and findings.
+SPLIT_LEDGER = """\
+# Decisions
+
+- [x] D1 (builder round 1, default): Page at 50? → decided: the assumed default, confirmed
+  - OPTION: 50 — one screen
+  - OPTION: 100 — fewer pages
+  - WHY: the spec
+  - REASON: spec
+- [x] D2 (builder round 2, blocking): Keep 30 days? → decided: 30 days
+  - REASON: policy
+- [x] D3 (code round 1, default): Log it? → decided: no, never
+  - REASON: scope
+- [x] D4 (security round 2, blocking): Which figure? → decided: fig-v3 @ fig-v3
+  - REASON: version
+- [x] D5 (code round 2, blocking): Rename it? → decided: yes
+  - REASON: made-up
+- [x] D6 (builder round 1, blocking): Forever? → decided: no
+- [x] D7 (approver round 1, look): the screenshot → decided: seen
+- [x] D8 (approver round 2, look): the copy → decided: read every label
+- [x] D9 (verifier round 1, default): Keep the badge? → decided: drop it
+- [x] D10 (supervisor, blocking): Go on? → decided: yes
+  - REASON: spec
+- [ ] D11 (builder round 1, blocking): Upgrade?
+  - REASON: scope
+- [x] D12 (builder round 1, default): Sort? → decided by autopilot: the assumed default, confirmed
+  - REASON: spec
+- [x] D13 (builder round 1, default): Badge? → settled by the approver: the spec's R3 says so
+  - REASON: spec
+- [x] D14 (builder round 1, default): Old? → superseded by D15
+  - REASON: spec
+- [x] D15 (builder round 2, default): New? → decided: the assumed default, confirmed when landing
+  - REASON: spec
+- [ ] D16 (approver round 2, look): the colours
+- [x] D17 (code round 1, finding): R2 assumes one draft → decided: seen
+  - REASON: spec
+"""  # noqa: E501
+
+
+def test_autonomy_counts_split_the_questions_by_role_round_and_reason() -> None:
+    """442 R7: each question `asked` counts (blocking answered, defaults kept or changed, looks
+    seen or checked) is split by its raiser's role (`RENAMED` applied, `unknown` for a source of
+    no `<role> round <N>` shape), by round (`first` or `later`) and by reason (a listed word, an
+    unlisted one as `other`, `look` for a look, `unknown` for none); no other line counts."""
+    fr = sdlc.factory_records
+    counts = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": SPLIT_LEDGER}))
+    questions = counts["blocking"]["answered"] + counts["defaults"]["kept"]
+    questions += counts["defaults"]["changed"] + counts["looks"]["seen"]
+    questions += counts["looks"]["checked"]
+    assert questions == 10
+    assert counts["asked_roles"] == {
+        "builder": 3, "code": 2, "security": 1, "approver": 2, "arbiter": 1, "unknown": 1
+    }  # fmt: skip
+    assert counts["asked_rounds"] == {"first": 5, "later": 4, "unknown": 1}
+    assert counts["asked_reasons"] == {
+        "spec": 2, "policy": 1, "scope": 1, "version": 1, "other": 1, "look": 2, "unknown": 2
+    }  # fmt: skip
+    for split in ("asked_roles", "asked_rounds", "asked_reasons"):
+        assert sum(counts[split].values()) == questions, split
+    assert fr.QUESTION_REASONS == ("spec", "policy", "scope", "version")
+
+
+def test_autonomy_counts_read_an_old_ledger_as_before() -> None:
+    """442 R8: a ledger with no reason line gives every existing key as before, and each of its
+    questions counts under reason `unknown` (a look under `look`)."""
+    fr = sdlc.factory_records
+    # AUTOPILOT_LEDGER: D2 answered, D3 and D6 changed; LEDGER: D7 answered, D1 kept, D3
+    # changed, D9 seen, D10 checked (`test_autonomy_counts_read_each_ledger_answer_by_its_mark`).
+    for ledger, reasons, existing in (
+        (AUTOPILOT_LEDGER, {"unknown": 3},
+         {"blocking": {"answered": 1, "open": 0, "autopilot": 0},
+          "defaults": {"kept": 0, "changed": 2, "confirmed": 0, "settled": 0, "superseded": 1,
+                       "open": 0, "autopilot": 1}}),
+        (LEDGER, {"look": 2, "unknown": 3},
+         {"blocking": {"answered": 1, "open": 1, "autopilot": 0},
+          "looks": {"seen": 1, "checked": 1, "open": 1, "autopilot": 0}}),
+    ):  # fmt: skip
+        counts = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": ledger}))
+        assert {k: counts[k] for k in existing} == existing
+        assert counts["asked_reasons"] == reasons
+    old = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": LEDGER}))
+    new = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": LEDGER.replace(
+        "- [x] D7 (builder round 1, blocking): Forever or 30 days? → decided: 30 days\n",
+        "- [x] D7 (builder round 1, blocking): Forever or 30 days? → decided: 30 days\n"
+        "  - REASON: policy\n")}))  # fmt: skip
+    split = ("asked_roles", "asked_rounds", "asked_reasons")
+    assert {k: v for k, v in old.items() if k not in split} == {
+        k: v for k, v in new.items() if k not in split
+    }
+
+
 # ---------------------------------------------------------------- where specs fail (240)
 
 SPEC_DRAFT = "# Spec\n\n## Requirements\n\nR1. One.\n\nR7. A paid eval run passes.\n"
@@ -4178,7 +4270,9 @@ def test_retro_autonomy_counts_auto_landed_from_the_change_commit(tmp_path: Path
         "by_cause": {"unknown": 2}, "by_role": {"builder": 1, "code": 1},
     }  # fmt: skip
     assert out["asked"] == {"blocking": 1, "default": 2, "look": 2, "per_change": 1.67, "n": 3,
-                            "missing_because": {"built by hand": 1}}  # fmt: skip
+                            "missing_because": {"built by hand": 1}, "questions": 5,
+                            "by_role": {"builder": 3, "approver": 2}, "by_round": {"first": 5},
+                            "by_reason": {"look": 2, "unknown": 3}}  # fmt: skip
     assert out["looks"] == {"seen": 1, "checked": 1, "open": 1, "seen_share": 0.5, "n": 2}
 
 
@@ -4230,6 +4324,75 @@ def test_autonomy_text_names_stops_by_cause() -> None:
     assert "by cause" not in line and "by role" not in line and line.endswith("change)."), line
     old = {k: v for k, v in stops.items() if not k.startswith("by_")}
     sdlc.retro._autonomy_text({**autonomy, "spurious_stops": old}, None)  # a report from before
+
+
+def test_retro_autonomy_splits_the_questions(tmp_path: Path) -> None:
+    """442 R9: `asked` sums each factory change's split by role, round and reason over the
+    window, each summing to `questions` (`blocking + default + look`), commonest first with
+    `unknown` last; its other keys are as before, and with no factory change each split is
+    empty, `questions` 0 and `per_change` null."""
+    root = _repo(tmp_path)
+    _factory(root, "001-keep-one-draft", {"decision.md": READY, "decisions.md": SPLIT_LEDGER})
+    _factory(root, "002-draft-titles", {"decision.md": READY, "decisions.md": LEDGER})
+    _close(root, "003-by-hand")
+    asked = _autonomy(root)["asked"]
+    assert (asked["blocking"], asked["default"], asked["look"], asked["n"]) == (6, 5, 4, 2)
+    assert asked["per_change"] == 7.5 and asked["missing_because"] == {"built by hand": 1}
+    assert asked["questions"] == 15
+    assert list(asked["by_role"].items()) == [
+        ("builder", 6), ("approver", 4), ("code", 2), ("arbiter", 1), ("security", 1),
+        ("unknown", 1),
+    ]  # fmt: skip
+    assert list(asked["by_round"].items()) == [("first", 10), ("later", 4), ("unknown", 1)]
+    assert list(asked["by_reason"].items()) == [
+        ("look", 4), ("spec", 2), ("policy", 1), ("scope", 1), ("version", 1), ("other", 1),
+        ("unknown", 5),
+    ]  # fmt: skip
+    for split in ("by_role", "by_round", "by_reason"):
+        assert sum(asked[split].values()) == asked["questions"], split
+
+    (tmp_path / "b").mkdir()
+    hand = _repo(tmp_path / "b")
+    _close(hand, "001-keep-one-draft")
+    none = _autonomy(hand)["asked"]
+    assert (none["questions"], none["by_role"], none["by_round"], none["by_reason"]) == (
+        0, {}, {}, {}
+    )  # fmt: skip
+    assert none["per_change"] is None
+
+
+def test_autonomy_text_names_questions_by_role_and_reason() -> None:
+    """442 R10: *Autonomy* says the questions by role, round and reason right after *Questions
+    answered*, over `questions`; no line with none, or for a report from before the split."""
+    zero = {"total": 0, "changes": 0, "per_change": None, "n": 0}
+    asked = {"blocking": 2, "default": 1, "look": 1, "per_change": 2.0, "n": 2, "questions": 4,
+             "by_role": {"builder": 3, "approver": 1}, "by_round": {"first": 3, "later": 1},
+             "by_reason": {"spec": 2, "look": 1, "unknown": 1}}  # fmt: skip
+    autonomy = {
+        "factory": 2, "by_hand": 0, "escalations": zero, "asked": asked,
+        "kept_default": {"kept": 0, "changed": 0, "rate": None, "n": 0, "confirmed": 0,
+                         "settled": 0},
+        "auto_landed": {"auto": 0, "person": 0, "autopilot": 0, "shipped": 2, "share": 0.0,
+                        "n": 2},
+        "spurious_stops": {"build": 0, "landing": 0, "changes": 0, "per_change": None, "n": 2},
+        "looks": {"seen": 1, "checked": 0, "open": 0, "seen_share": 1.0, "n": 1},
+    }  # fmt: skip
+
+    def lines(a: dict) -> list[str]:
+        return sdlc.retro._autonomy_text(a, None).splitlines()
+
+    shown = lines(autonomy)
+    at = next(i for i, x in enumerate(shown) if x.startswith("- Questions answered:"))
+    assert shown[at + 1] == (
+        "- Questions by role: builder 3, approver 1; by round: first 3, later 1; by reason: "
+        "spec 2, look 1, unknown 1 (over 4 questions)."
+    )
+    empty = {**asked, "blocking": 0, "default": 0, "look": 0, "questions": 0, "by_role": {},
+             "by_round": {}, "by_reason": {}}  # fmt: skip
+    old = {k: v for k, v in asked.items()
+           if k not in ("questions", "by_role", "by_round", "by_reason")}  # fmt: skip
+    for a in (empty, old):
+        assert not [x for x in lines({**autonomy, "asked": a}) if "Questions by role" in x]
 
 
 def test_retro_autonomy_rates_kept_defaults_without_the_landings_yes(tmp_path: Path) -> None:

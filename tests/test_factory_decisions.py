@@ -375,6 +375,271 @@ def test_options_fill_a_bare_line_once(tmp_path, capsys) -> None:
     assert _ledger_text(root) == "# Decisions\n\n" + PAGING_LEDGER, "a rerun changes nothing"
 
 
+# ---------------------------------------------------------------- a question's reason (442)
+
+
+@pytest.mark.parametrize(
+    "head, kind, reason",
+    [
+        ("[blocking]", "blocking", None),
+        ("[blocking: spec]", "blocking", "spec"),
+        ("[blocking:spec]", "blocking", "spec"),
+        ("[blocking :  Spec ]", "blocking", "spec"),
+        ("[blocking: spec gap]", "blocking", "other"),
+        ("[blocking: ]", "blocking", None),
+        ("[default: POLICY]", "default", "policy"),
+        ("[default] (supersedes D1)", "default", None),
+        ("[default: scope] (supersedes D1)", "default", "scope"),
+        ("[default:version] (supersedes D1)", "default", "version"),
+        ("[default: spec gap] (supersedes D1)", "default", "other"),
+        ("[default: ] (supersedes D1)", "default", None),
+    ],
+)
+def test_a_raised_decision_reads_its_reason_in_every_shape(
+    tmp_path, capsys, head, kind, reason
+) -> None:
+    """442 R1, R2: each shape of reason files one ledger line, of the bare form's kind and text,
+    and the reason normalised: a listed word as itself, any other word `other`, none for empty."""
+    root = _change(tmp_path)
+    _build_report(root, 1, "- DECISION: [default] Page at 50.\n")
+    _run(capsys, factory.cmd_decisions, root, "008")
+    _build_report(root, 2, f"- DECISION: {head} Page at 25.\n")
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["added"] == ["D2"], out
+    lines = _ledger(root)
+    at = lines.index(f"- [ ] D2 (builder round 2, {kind}): Page at 25.")
+    assert lines[at + 1 :] == ([f"  - REASON: {reason}"] if reason else []), lines
+    text = ("(supersedes D1) " if "supersedes" in head else "") + "Page at 25."
+    raised = factory.raised_decisions(root / ".sdlc" / "work" / NAME)[-1]
+    assert (raised[1], raised[2], raised[5], raised[6]) == (kind, text, text, reason)
+    assert factory.normal_reason(None) is None and factory.normal_reason("  ") is None
+
+
+REASONLESS = (
+    "- DECISION: [blocking] Keep drafts 30 days or forever?\n"
+    "  - OPTION: 30 days — within the limit\n"
+    "  - OPTION: forever — nothing lost\n"
+    "  - WHY: the spec's storage limit\n"
+    "- DECISION: [default] Log the draft id? Assuming no.\n"
+)
+
+
+def test_a_reasonless_raise_files_the_ledger_it_did(tmp_path, capsys) -> None:
+    """442 R3: a reply with no reason files exactly the bytes it filed before reasons were kept."""
+    root = _change(tmp_path)
+    _build_report(root, 1, REASONLESS, PAGING)
+    _run(capsys, factory.cmd_decisions, root, "008")
+    assert _ledger_text(root) == (
+        "# Decisions\n\n"
+        "- [ ] D1 (builder round 1, blocking): Keep drafts 30 days or forever?\n"
+        "  - OPTION: 30 days — within the limit\n"
+        "  - OPTION: forever — nothing lost\n"
+        "  - WHY: the spec's storage limit\n"
+        "- [ ] D2 (builder round 1, default): Log the draft id? Assuming no.\n"
+        "- [ ] D3 (builder round 1, default): Page the drafts list at 50?\n"
+        "  - OPTION: 50 — one screen's worth; long lists need a second page\n"
+        "  - OPTION: 100 — fewer pages; a slower first paint\n"
+        "  - WHY: the spec's list view shows 50\n"
+    )
+
+
+def test_a_reason_is_filed_last_under_its_line(tmp_path, capsys) -> None:
+    """442 R3: a reason is one indented `- REASON:` line, after the line's OPTION and WHY run."""
+    root = _change(tmp_path)
+    _build_report(root, 1, PAGING.replace("[default]", "[default: spec]"))
+    _run(capsys, factory.cmd_decisions, root, "008")
+    assert _ledger_text(root) == "# Decisions\n\n" + PAGING_LEDGER + "  - REASON: spec\n"
+    assert factory.QUESTION_REASON_RE.match("  - REASON: spec").group(1) == "spec"
+
+
+def test_a_reason_is_filed_once_and_options_fill_above_it(tmp_path, capsys) -> None:
+    """442 R4: a later raise already filed, a re-raise of an answered line and a rerun add, change
+    or remove no reason line; options that fill a bare line go above its reason."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, "- DECISION: [default: spec] Page the drafts list at 50?\n",
+                  "- DECISION: [blocking: policy] Keep drafts forever?\n")  # fmt: skip
+    _run(capsys, factory.cmd_decisions, root, "008")
+    _build_report(root, 2, PAGING.replace("[default]", "[default: scope]"))
+    out = _run(capsys, factory.cmd_decisions, root, "008")[1]
+    assert out["added"] == [] and out["bare"] == [], out
+    filled = (
+        "# Decisions\n\n" + PAGING_LEDGER + "  - REASON: spec\n"
+        "- [ ] D2 (builder round 1, blocking): Keep drafts forever?\n"
+        "  - REASON: policy\n"
+    )
+    assert _ledger_text(root) == filled
+    [d1, _] = factory.read_ledger(folder)
+    assert len(d1["options"]) == 2 and d1["why"] == "the spec's list view shows 50"
+    _run(capsys, factory.cmd_decisions, root, "008")
+    assert _ledger_text(root) == filled, "a rerun changes nothing"
+    answered = filled.replace("- [ ] D2", "- [x] D2").replace(
+        "forever?\n", "forever? → decided: no\n"
+    )
+    (folder / "decisions.md").write_text(answered, encoding="utf-8")
+    _build_report(root, 3, "- DECISION: [blocking: scope] Keep drafts forever?\n")
+    out = _run(capsys, factory.cmd_decisions, root, "008")[1]
+    assert out["added"] == [] and out["reraised"] == [{"id": "D2", "source": "builder round 3"}]
+    assert _ledger_text(root) == answered
+
+
+REASONED_LEDGER = (
+    "# Decisions\n\n"
+    "- [ ] D1 (builder round 1, default): Page at 50?\n"
+    "  - OPTION: 50 — one screen\n"
+    "  - OPTION: 100 — fewer pages\n"
+    "  - WHY: the spec\n"
+    "  - REASON: spec\n"
+    "- [x] D2 (code round 2, blocking): Keep 30 days? → decided: 30 days\n"
+    "  - REASON: policy\n"
+    "- [x] D3 (builder round 1, default): Name it? → decided: the assumed default, confirmed when "
+    "landing\n"
+    "  - REASON: other\n"
+    "- [ ] D4 (builder round 1, blocking): Upgrade?\n"
+    "  - REASON: scope\n"
+    "- [ ] D5 (security round 1, default): Log it?\n"
+    "  - REASON: version\n"
+    "- [ ] D6 (approver round 1, look): the screenshot\n"
+)
+
+
+def _reasonless(text: str) -> str:
+    return "".join(x for x in text.splitlines(keepends=True) if "- REASON:" not in x)
+
+
+def _files(folder: Path):
+    """`show` and `listing` over `folder`, as the retrospective reads a change's commit."""
+
+    def show(rel: str) -> str | None:
+        path = folder / rel
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    return show, lambda rel: ""
+
+
+def _open_by_text(folder: Path) -> dict:
+    """`open_ledger()` with each line number, in a field or a problem, given as the text there,
+    which a reason line moves."""
+    lines = (folder / "decisions.md").read_text(encoding="utf-8").splitlines()
+    found = sdlc.factory_records.open_ledger(folder)
+    problems = [re.sub(r"decisions\.md:(\d+)", lambda m: lines[int(m.group(1)) - 1], p)
+                for p in found["problems"]]  # fmt: skip
+    return {k: [d | {"line": lines[d["line"] - 1]} for d in v] for k, v in found.items()
+            if k != "problems"} | {"problems": problems}  # fmt: skip
+
+
+LEDGER_READERS = {
+    "read_ledger": lambda folder: factory.read_ledger(folder),
+    "factory sub_lines": lambda folder: [
+        factory.sub_lines(lines[i + 1 :])
+        for lines in [(folder / "decisions.md").read_text("utf-8").splitlines()]
+        for i in range(len(lines))
+        if factory.LEDGER_RE.match(lines[i])
+    ],  # fmt: skip
+    "records sub_lines": lambda folder: [
+        sdlc.factory_records.sub_lines(lines[i + 1 :])
+        for lines in [(folder / "decisions.md").read_text("utf-8").splitlines()]
+        for i in range(len(lines))
+        if sdlc.factory_records.LEDGER_RE.match(lines[i])
+    ],  # fmt: skip
+    "open_ledger": _open_by_text,
+    "confirmed_defaults": lambda folder: sdlc.factory_records.confirmed_defaults(folder),
+    "run_counts": lambda folder: sdlc.factory_records.run_counts(*_files(folder)),
+    "autonomy_counts": lambda folder: {
+        k: v
+        for k, v in sdlc.factory_records.autonomy_counts(*_files(folder)).items()
+        if k != "asked_reasons"
+    },  # fmt: skip
+}
+
+
+@pytest.mark.parametrize("reader", sorted(LEDGER_READERS))
+def test_every_ledger_reader_ignores_a_reason_line(tmp_path, reader) -> None:
+    """442 R5: each reader of the ledger reads one holding `- REASON:` lines as it reads the same
+    ledger without them (the reason split itself aside, which is R7's)."""
+    seen = []
+    for name, text in (("with", REASONED_LEDGER), ("without", _reasonless(REASONED_LEDGER))):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "decisions.md").write_text(text, encoding="utf-8")
+        (folder / "decision.md").write_text("DECISION: READY\n\nFine.\n", encoding="utf-8")
+        seen.append(LEDGER_READERS[reader](folder))
+    assert seen[0] == seen[1]
+
+
+def _under(text: str) -> list[tuple[str, str]]:
+    """Each indented line of a ledger with the id of the `D` line it sits under."""
+    found, owner = [], None
+    for line in text.splitlines():
+        if m := factory.LEDGER_RE.match(line):
+            owner = m.group(2)
+        elif line.startswith("  "):
+            found.append((owner, line))
+    return found
+
+
+def test_a_tick_keeps_the_reason_under_its_line(tmp_path, capsys, monkeypatch) -> None:
+    """442 R5: `answer` (autopilot's), `decisions`' supersede and settle marks and ship's
+    `--confirmed` tick rewrite the `D` line alone, each reason line staying under its own."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    path = folder / "decisions.md"
+    path.write_text(REASONED_LEDGER, encoding="utf-8")
+    before = _under(REASONED_LEDGER)
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    assert _run(capsys, factory.cmd_answer, root, "008", "D1", "autopilot")[0] == 0
+    assert _under(path.read_text("utf-8")) == before
+    assert "- [x] D1 (builder round 1, default): Page at 50? → decided by autopilot:" in (
+        path.read_text("utf-8")
+    )
+    path.write_text(REASONED_LEDGER, encoding="utf-8")
+    _build_report(root, 2, "- DECISION: [default: scope] (supersedes D5) Log it at debug?\n")
+    _decision(root, "- SETTLED: D1: the spec's R4\n", head="DECISION: READY")
+    out = _run(capsys, factory.cmd_decisions, root, "008")[1]
+    assert (out["superseded"], out["settled"]) == (["D5"], ["D1"]), out
+    text = path.read_text("utf-8")
+    assert "D5 (security round 1, default): Log it? → superseded by D7" in text
+    assert _under(text) == [*before, ("D7", "  - REASON: scope")]
+    path.write_text(REASONED_LEDGER, encoding="utf-8")
+    sdlc._tick_confirmed(folder, sdlc.factory_records.open_ledger(folder), ["D1", "D5"])
+    text = path.read_text("utf-8")
+    assert _under(text) == before and text.count(" → decided: the assumed default") == 3
+
+
+def _reasoned_run(root: Path, reasons: bool) -> None:
+    """A run's replies, from a builder and two reviewers, with or without reasons."""
+
+    def raised(head: str, reason: str) -> str:
+        return head.replace("]", f": {reason}]", 1) if reasons else head
+
+    _build_report(root, 1, raised(PAGING, "spec"),
+                  raised("- DECISION: [blocking] Keep drafts forever?\n", "policy"))  # fmt: skip
+    _round(root, 1)
+    code_md = root / ".sdlc" / "work" / NAME / "reviews" / "round-1" / "code.md"
+    code_md.write_text(code_md.read_text() + raised("- DECISION: [default] Log it?\n", "scope"))
+
+
+def test_a_reason_changes_no_stop_hold_or_signal(tmp_path, capsys, monkeypatch) -> None:
+    """442 R6: a run whose replies carry reasons and the same run without them give equal
+    `decisions` JSON, `verdicts` and landing signals."""
+    monkeypatch.setattr(factory, "_sdlc", lambda args, cwd, **kw: (0, {}, ""))
+    keys = ("added", "pending", "assumed", "bare", "reraised", "superseded", "decisions")
+    seen = []
+    for name, reasons in (("with", True), ("without", False)):
+        root = _change(tmp_path / name)
+        _reasoned_run(root, reasons)
+        out = _run(capsys, factory.cmd_decisions, root, "008")[1]
+        # The two repos' commits differ by the second they were made in, so `head` is left out.
+        verdicts = {k: v for k, v in _verdicts(root, capsys).items() if k != "head"}
+        folder = root / ".sdlc" / "work" / NAME
+        cfg = factory.load_config(root)[0]
+        signals = factory.landing.land_signals(folder, root, "READY", cfg)
+        seen.append(([out[k] for k in keys], verdicts, signals))
+    assert "  - REASON: spec" in _ledger_text(tmp_path / "with" / "repo")
+    assert "- REASON:" not in _ledger_text(tmp_path / "without" / "repo")
+    assert seen[0] == seen[1]
+
+
 # ---------------------------------------------------------------- the approver weighs defaults
 
 
