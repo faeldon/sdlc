@@ -24,13 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-11-21-47] [idea] Let autopilot take `next_up`'s cheap-nits lines
-
-Left undone by 216-autopilot, carried forward when it landed: `next_up`'s cheap-nits lines (`rule: nits`) carry no seed id, so autopilot never takes them, though `READY_RULES` lists them.
-See .sdlc/work/216-autopilot/notes.md in its commit.
-Raised 2026-11-21.
-Theme: autonomy
-
 ## [2026-12-07-12] [idea] Split the factory's questions by stage and reason
 
 2026-11-22-42 asked for the factory's questions and its spurious stops to be read by stage and
