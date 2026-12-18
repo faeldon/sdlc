@@ -45,12 +45,6 @@ Cost: S
 Value: med
 Raised by: 417-machine-sharing-explained (context)
 
-## [2026-12-17-10] [idea] Redact autopilot's own replies and the seed path's spec draft with the host's evidence patterns
-
-Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forward when it landed: Autopilot's own replies (`waves/`, `intents/` under `.sdlc/reports/autopilot/`) and the seed path's spec draft are filed through `_placeholders()` alone, not `_host_redacted()`; they owe no evidence record, so 414 left them as they were.
-See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
-Raised 2026-12-17.
-
 ## [2026-12-18-1] [idea] Setup commits what it wrote behind its one yes
 
 I often keep forgetting to commit after a setup run where the setup has changed some files. Can we change the rule such that when the setup has run, it will ask to make those changes at the same time and also commit it to the repository? So just one yes and I don't have to type git commit when a setup is done.
