@@ -5,7 +5,8 @@ the `Close` commit, the register's entries filed and retired in it, the measure 
 cleanup, the handoff to the merged script), run as named steps (`_step_merge()` …
 `_step_cleanup()`, each taking the `_Close` that holds what they share, listed by `_close_steps()`
 and run under the lock by `_run_close_steps()`), `_main_lock()` and its family (`_lock_path()`,
-`_lock_depth()`, `_inherit_lock()`, `LOCK_HELD_ENV`), and `_push()` with `_push_plan()`. This
+`_lock_depth()`, `_inherit_lock()`, `LOCK_HELD_ENV`, `LOCK_RELEASE_ENV`, `_hand_back()`), and
+`_push()` with `_push_plan()`. This
 repo lists the file in `[review] sensitive`, read from the base branch, so a change touching it is
 reviewed at full depth with the security reviewer, while a change elsewhere in `sdlc.py` can stay
 light.
@@ -27,7 +28,9 @@ at load (a default argument, a module-level statement) may read it.
 What it keeps: `_push()` is the core's one git push, never forced, called only by `cmd_publish`,
 and by `cmd_close` and `cmd_release` through `_push_plan()`; close holds `_main_lock()` from its
 merge to its `Close` commit, reentrant within a thread and inherited by a handed-off close through
-`LOCK_HELD_ENV`; `fcntl` and `msvcrt` are imported only inside the functions that need them.
+`LOCK_HELD_ENV` until that child's `Close` commit, when, asked by `LOCK_RELEASE_ENV`, it says so
+and the parent lets its own lock go; `fcntl` and `msvcrt` are imported only inside the functions
+that need them.
 The measure step reads a factory run's files on the change's branch through
 `sdlc.factory_records` (`scripts/factory_records.py`): the git reads are here (`_branch_files()`),
 the parsing is the module's.
@@ -39,6 +42,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -111,11 +115,19 @@ def _lock_path(home: Path) -> Path:
 # How deep each thread holds each lock file: only the outermost hold takes the OS lock, so a
 # hold can nest (`_close_commit()` inside close's) and never waits on itself, while another thread
 # or process still waits. A close handed off (`_handoff()`) tells its child the parent holds it,
-# through `LOCK_HELD_ENV`, naming the lock file; the child takes none for that file.
+# through `LOCK_HELD_ENV`, naming the lock file; the child takes none for that file until its
+# `Close` commit is made, when, asked by `LOCK_RELEASE_ENV`, it stops counting the hold and says
+# so (`_hand_back()`), and the parent lets its own OS lock go. A hold inherited is kept apart
+# (`_inherited()`), so a process never asks a child to end a hold it didn't take itself.
 _LOCK_DEPTH = threading.local()
 
 
 LOCK_HELD_ENV = "SDLC_LOCK_HELD"
+# Set beside `LOCK_HELD_ENV` by a parent that took the lock itself, to a token of its own: the
+# child writes `RELEASE_LINE` and the token, one line on its stderr, once its `Close` commit is
+# made, and the parent lets go when it reads it (451).
+LOCK_RELEASE_ENV = "SDLC_LOCK_RELEASE"
+RELEASE_LINE = "SDLC-LOCK-RELEASED "
 
 
 def _lock_depth() -> dict[str, int]:
@@ -123,6 +135,15 @@ def _lock_depth() -> dict[str, int]:
     if held is None:
         held = _LOCK_DEPTH.held = {}
     return held
+
+
+def _inherited() -> dict[str, str]:
+    """This thread's holds `_inherit_lock()` recorded, each lock file with the token its parent
+    asked to be told on (empty when it asked nothing): a hold this process never took itself."""
+    kept = getattr(_LOCK_DEPTH, "inherited", None)
+    if kept is None:
+        kept = _LOCK_DEPTH.inherited = {}
+    return kept
 
 
 @contextmanager
@@ -155,18 +176,41 @@ def _main_lock(home: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def _inherit_lock(home: Path, held: str | None) -> bool:
+def _inherit_lock(home: Path, held: str | None, release: str | None = None) -> bool:
     """The hold a parent process passed down: with `held` naming this repo's lock file (the
     value of `LOCK_HELD_ENV`, popped by the caller before any other process starts), every
     `_main_lock()` of this thread nests on it and takes no OS lock, since the parent holds it and
-    waits on this process, for the life of the process: a handed-off close is a process of its
-    own. Anything else is no hold. True when inherited."""
+    waits on this process: a handed-off close is a process of its own. It stands until
+    `_hand_back()` ends it, which it does only when `release` (the value of `LOCK_RELEASE_ENV`,
+    popped beside it) names a token; with none, as an older parent passes it, it stands for the
+    life of the process. Anything else is no hold. True when inherited."""
     key = str(_lock_path(home))
     if held != key:
         return False
     depth = _lock_depth()
     depth[key] = max(depth.get(key, 0), 1)
+    _inherited()[key] = release or ""
     return True
+
+
+def _hand_back(home: Path) -> None:
+    """End the hold `_inherit_lock()` recorded for this repo's lock file, when its parent asked to
+    be told: the depth goes to 0 first, so every later `_main_lock()` of this thread takes the OS
+    lock, then one line, `RELEASE_LINE` and the parent's token, goes to stderr, on which the
+    parent lets its own lock go (`_handoff()`). Called by close once its `Close` (or `Drop`)
+    commit is made and its own hold closed. With no token, or a depth other than 1 (a hold of
+    this thread's still open), it does nothing, and the parent's hold stands until this process
+    ends. Once only: the token is taken out."""
+    key = str(_lock_path(home))
+    token = _inherited().get(key)
+    if not token:
+        return
+    depth = _lock_depth()
+    if depth.get(key) != 1:
+        return
+    depth[key] = 0
+    del _inherited()[key]
+    print(f"{RELEASE_LINE}{token}", file=sys.stderr, flush=True)
 
 
 def _without_entry(lines: list[str], start: int) -> list[str]:
@@ -947,32 +991,72 @@ HANDOFF_ENV = "SDLC_CLOSE_RAN"
 RAN = {"home": "main's code", "merged": "merged code"}
 
 
-def _handoff(main: Path, argv: list[str], ran: str, report: dict) -> int:
+def _handoff(main: Path, argv: list[str], ran: str, report: dict, release=None) -> int:
     """Run this close again with the main checkout's `scripts/sdlc.py`, as the skills run it, and
     give its report and exit code as this one's. A close is safe to rerun at any step, so the
     second one finds what this one did and carries on. If it prints no report (it didn't start),
-    say so in `report` and stop: never carry on with the code this process loaded."""
+    say so in `report` and stop: never carry on with the code this process loaded.
+
+    Holding `_main_lock()` (after the merge, `_run_close_steps()`), it tells the child so in
+    `LOCK_HELD_ENV`, and the child takes none of its own, or the two would deadlock on the one
+    file. With `release` given (what lets this hold go), and the hold this thread's own OS lock at
+    depth 1, never one it inherited or nests in, it asks the child to say when its `Close` commit
+    is made (`LOCK_RELEASE_ENV`, a fresh token), reads the child's stderr as it comes, and calls
+    `release` once on the first line that is exactly `RELEASE_LINE` and that token: from then the
+    lock is free while the child finishes. A child that never says so holds it until it exits, as
+    before. Any exception while it waits, an interrupt included, kills the child and waits for
+    it before going on, so no child runs on under a hold no process holds."""
     script = main / "scripts" / "sdlc.py"
-    # After the merge this process holds `_main_lock()` (`cmd_close()`), and waits here: the
-    # child is told so, and takes none of its own, or the two would deadlock on the one file.
     lock = str(_lock_path(main))
-    passed = {LOCK_HELD_ENV: lock} if _lock_depth().get(lock) else {}
-    made = subprocess.run(
+    depth = _lock_depth().get(lock, 0)
+    passed = {LOCK_HELD_ENV: lock} if depth else {}
+    token = None
+    if release is not None and depth == 1 and lock not in _inherited():
+        token = secrets.token_hex(8)
+        passed[LOCK_RELEASE_ENV] = token
+    child = subprocess.Popen(
         [*sdlc._script_cmd(), str(script), "close", *argv],
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         encoding="utf-8",
+        # Read as it comes: a byte that isn't UTF-8 must never stop the wait, killing the child.
+        errors="replace",
         env={**sdlc.host_env(), HANDOFF_ENV: ran, **passed},
     )
+    printed: list[str] = []
+    reader = threading.Thread(target=lambda: printed.append(child.stdout.read()), daemon=True)
+    said: list[str] = []
+    released = False
     try:
-        out = json.loads(made.stdout)
+        reader.start()
+        # On the thread that holds the lock, so `release` lets it go where it was taken. The
+        # line is never the child's last word: a child that fails after it says why before it.
+        for line in child.stderr:
+            if token and line == f"{RELEASE_LINE}{token}\n":
+                if not released:
+                    released = True
+                    release()
+                continue
+            if line.strip():
+                said.append(line)
+        reader.join()
+        code = child.wait()
+    except BaseException:
+        child.kill()
+        child.wait()
+        raise
+    finally:
+        child.stderr.close()
+    child.stdout.close()
+    try:
+        out = json.loads("".join(printed))
     except ValueError:
         out = None
     if isinstance(out, dict):
         out.setdefault("ran", RAN[ran])  # the innermost close says what ran it
         print(json.dumps(out, indent=2, ensure_ascii=False))
-        return made.returncode
-    said = [ln for ln in made.stderr.splitlines() if ln.strip()]
-    why = said[-1].strip() if said else f"exited {made.returncode}"
+        return code
+    why = said[-1].strip() if said else f"exited {code}"
     if ran == "home":
         report["refusals"].append(f"main's sdlc.py didn't run: {why}")
     else:
@@ -1141,16 +1225,20 @@ def cmd_close(root: Path, ident: str | None, check_only: bool = False) -> int:
     the push and the cleanup: no `File` commit can come between the change's commit and its
     `Close`, where `closed_changes()` reads the `Close`'s first parent as the change. A rerun that
     finds the change merged takes it before its `remove folder` step. A close handed off after
-    its merge runs under the parent's hold (`_inherit_lock()`), told by `LOCK_HELD_ENV`, which
-    is cleared here before any other process starts.
+    its merge runs under the parent's hold (`_inherit_lock()`), told by `LOCK_HELD_ENV`, until
+    its own `Close` commit is made: asked by `LOCK_RELEASE_ENV`, it then stops counting the hold
+    and says so, and the parent lets go (`_hand_back()`, `_handoff()`), so the rest of it runs
+    with the lock free, as a close that isn't handed off does. Both variables are cleared here
+    before any other process starts.
 
     A branch carrying another change's commits (`_carries_others()`: a train that stopped part
     way leaves one stacked) is refused before anything is written: its fast-forward would put the
     other change on the base branch with no `Close`."""
-    # Before `main_root()`'s own git: no process this close starts carries the variable.
+    # Before `main_root()`'s own git: no process this close starts carries either variable.
     held = os.environ.pop(LOCK_HELD_ENV, None)
+    token = os.environ.pop(LOCK_RELEASE_ENV, None)
     main = sdlc.main_root(root)
-    _inherit_lock(main, held)
+    _inherit_lock(main, held, release=token)
     own = sdlc._own_repo(main)
     if own and sdlc.PLUGIN_DIR.resolve() != main.resolve() and not os.environ.get(HANDOFF_ENV):
         argv = [*([ident] if ident else []), *(["--check"] if check_only else [])]
@@ -1379,19 +1467,23 @@ def _run_close_steps(c: _Close, steps: list[tuple[str, object]]) -> int:
     """Run the steps in order, under `_main_lock()` from the first until the `Close` or `Drop`
     commit; then the push, or the nudge, and the cleanup. A step that fails stops the close with
     what's left skipped (exit 1), a close run from inside the worktree stops before removing it
-    (exit 3), and a merge that brings new scripts hands the rest to them (`_handoff()`)."""
+    (exit 3), and a merge that brings new scripts hands the rest to them (`_handoff()`), its hold
+    let go when the child says its `Close` commit is made (`LOCK_RELEASE_ENV`), or when it exits.
+    A close that was handed off says so itself once its own hold is closed (`_hand_back()`)."""
     main, tree, branch, trunk, report = c.main, c.tree, c.branch, c.trunk, c.report
     inside = Path.cwd().resolve().is_relative_to(tree.resolve())
     before = sdlc._git(main, "rev-parse", trunk)
     # The lock, from the first landing step (the merge) until the `Close` or `Drop` commit is
     # made: let go once the folder is removed, before the worktree, the push and the cleanup. A
-    # handoff after the merge runs inside it, so the child's commit is still under this hold.
+    # handoff after the merge runs inside it, so the child's commit is still under this hold,
+    # which goes once the child says so (`_hand_back()` there, `release` here).
     with ExitStack() as hold:
         for i, (name, step) in enumerate(steps):
             if i == 0:
                 hold.enter_context(_main_lock(main))
             if name == "remove worktree":
                 hold.close()
+                _hand_back(main)
             if name == "remove worktree" and inside:
                 report["skipped"] = [n for n, _ in steps[i:]]
                 report["refusals"].append(
@@ -1409,11 +1501,13 @@ def _run_close_steps(c: _Close, steps: list[tuple[str, object]]) -> int:
             report["done"].append(name)
             if name == "remove folder":
                 hold.close()
+                _hand_back(main)
                 _step_tell_issues(c)
             if name == "merge" and c.own_repo and _merged_scripts(main, before, trunk):
-                # The rest runs as the code this merge brought.
+                # The rest runs as the code this merge brought, which says when its `Close`
+                # commit is made, and this hold is let go then (`_hand_back()`).
                 report["skipped"] = [n for n, _ in steps[i + 1 :]]
-                return _handoff(main, [branch], "merged", report)
+                return _handoff(main, [branch], "merged", report, release=hold.close)
     if c.plan["on"]:
         _step_push(c)
     elif nudge := sdlc._nudge(main, c.cfg):

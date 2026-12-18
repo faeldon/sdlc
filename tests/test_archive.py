@@ -347,7 +347,7 @@ def handoffs(monkeypatch):
     """Every handoff close asks for, stubbed: the calls, as (argv, ran)."""
     calls: list[tuple[list[str], str]] = []
 
-    def record(main, argv, ran, report):
+    def record(main, argv, ran, report, release=None):
         calls.append((argv, ran))
         return 0
 

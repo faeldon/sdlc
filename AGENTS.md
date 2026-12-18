@@ -144,8 +144,10 @@ step stopped. A refused push is `push_failed` and a failed cleanup
 and, in the same commit, files and retires the change's register entries (`_close_commit()`,
 `register_plan()`), so its first parent is still the change's commit. Close holds `_main_lock()`
 from its merge to that commit (reentrant within a thread, `_lock_depth()`; a handoff inherits it
-through `LOCK_HELD_ENV`), so no `File` commit comes between the two, and refuses a branch carrying
-another change's commits (`_carries_others()`), which a stopped train leaves. The host's
+through `LOCK_HELD_ENV` until the child's `Close` commit, when the child, asked by
+`LOCK_RELEASE_ENV`, says so and the parent lets go, `_hand_back()`), so no `File` commit comes
+between the two, and refuses a branch carrying another change's commits (`_carries_others()`),
+which a stopped train leaves. The host's
 `close_cleanup` is read from the base branch's config as it was before the merge (`_config_at()`),
 so a change can't turn on its own, and it is the one thing close deletes beyond the change's own
 folder, worktree and branch, only behind the question's yes. The host's `land_deploy`, read the
