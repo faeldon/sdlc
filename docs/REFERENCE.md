@@ -1413,7 +1413,8 @@ With a product doc, an open change's intent says what it serves: `serves: [O1]`,
 `serves: none` for a change that serves no outcome on purpose (a refactor, process work).
 `sdlc.py vet` reports an id the doc doesn't have; a change with no line reads as serving no
 outcome, as the factory's build question words it, and `retro` counts it apart from `none`, in
-`unlinked`. Each change is held to the product doc on its own branch, so a line on a change opened
+`unlinked`. An empty `serves: []`, or a bare `serves:`, is read as no line everywhere, never as
+`none`: ship, sync and close still refuse it as missing. Each change is held to the product doc on its own branch, so a line on a change opened
 before the doc landed is checked against it only once the change rebases onto it. `/sdlc:intent` proposes the line in its draft, from the open outcomes only, and
 names them in its question, so the yes is the person's choice. Each one served gets a line in the
 intent's Outcome saying what should change for users if it works:

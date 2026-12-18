@@ -574,6 +574,7 @@ def test_seed_question_names_tier_serving_origin_issue_and_spend() -> None:
     assert q.endswith("(yes / edit the intent / change the tier / no)")
     assert factory.serving_clause("none", OUTCOMES) == "serving no outcome"
     assert factory.serving_clause("", OUTCOMES) == "serving no outcome", "410 R4: no line is none"
+    assert factory.serving_clause("[]", OUTCOMES) == "serving no outcome", "447: nor is []"
     assert factory.serving_clause("[O1, O3]", OUTCOMES) == (
         "serving O1 (First closed change) and O3 (Few stops)"
     )

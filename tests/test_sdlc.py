@@ -2389,7 +2389,8 @@ def test_test_times_must_be_a_list_of_commands(tmp_path: Path) -> None:
     [
         (None, "plan", None),  # 410 R1: no line reads as serving no outcome
         (None, "dropped", None),
-        ("[]", "plan", "serves: empty"),
+        ("[]", "plan", None),  # 447: an empty list reads as no line
+        ("", "plan", None),  # 447: so does a bare `serves:`
         ("[O9]", "plan", "serves: 'O9' isn't an outcome in the product doc"),
         ("[none, O1]", "plan", "serves: none can't be mixed with outcomes"),
         ("none", "plan", None),
@@ -2437,9 +2438,31 @@ def test_a_missing_serves_line_is_no_need_at_build(tmp_path: Path) -> None:
     assert sdlc.column(entry) != "needs-you", rec["errors"]
 
 
+@pytest.mark.parametrize("serves", ["[]", ""])
+def test_an_empty_serves_line_is_no_line_at_build(tmp_path: Path, serves: str) -> None:
+    """447: `serves: []` or a bare `serves:` on a building change reads as no line: no `serves`
+    need, and the change stays out of Needs you."""
+    _product(tmp_path)
+    folder = _change(tmp_path, "001-x", _fm(stage="build", serves=serves))
+    rec = sdlc.load_change(folder, tmp_path)
+    assert rec["serves"] is None and rec["errors"] == [], rec["errors"]
+    needs = sdlc.needs_of(_rec(problems=rec["errors"]))
+    assert not [n for n in needs if "serves" in n], needs
+    entry = {"stage": "build", "problems": rec["errors"], "needs": needs, "mode": "hand"}
+    assert sdlc.column(entry) != "needs-you", rec["errors"]
+
+
 def test_serves_with_no_product_doc_is_an_error(tmp_path: Path) -> None:
     _change(tmp_path, "001-x", _fm(serves="[O1]"))
     assert "serves: set, but there is no product doc" in _details(tmp_path)
+
+
+@pytest.mark.parametrize("serves", ["[]", ""])
+def test_an_empty_serves_line_with_no_product_doc_is_no_error(tmp_path: Path, serves: str) -> None:
+    """447: it names nothing, so it isn't `set`."""
+    folder = _change(tmp_path, "001-x", _fm(serves=serves))
+    assert not [d for d in _details(tmp_path) if d.startswith("serves:")]
+    assert sdlc.load_change(folder, tmp_path)["serves"] is None
 
 
 def test_serves_is_read_as_text(tmp_path: Path) -> None:

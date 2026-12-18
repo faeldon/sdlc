@@ -165,6 +165,19 @@ def test_no_product_doc_asks_no_serves_line(tmp_path: Path) -> None:
 
 
 @pytest.mark.portable
+@pytest.mark.parametrize("empty", ["serves: []\n", "serves:\n"])
+def test_an_empty_serves_line_is_the_missing_lines_gap(tmp_path: Path, empty: str) -> None:
+    """447: `[]` or a bare `serves:` is no answer, so it owes what a missing line owes, and is
+    never taken for `none`."""
+    folder = _change(tmp_path, 1)
+    _edit(folder, "intent.md", "serves: [O1]\n", empty)
+    assert _gaps(folder) == [("serves", "serves: missing, and the repo has a product doc")]
+    bare = _change(tmp_path / "bare", 1, product=False)
+    _edit(bare, "intent.md", "serves: [O1]\n", empty)
+    assert _gaps(bare) == []
+
+
+@pytest.mark.portable
 def test_a_prose_line_opening_with_a_bracket_is_no_gap(tmp_path: Path) -> None:
     folder = _change(tmp_path, 1)
     _edit(folder, "intent.md", "Drafts vanish", "<Ctrl-W> closes it and drafts vanish")

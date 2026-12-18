@@ -1548,7 +1548,7 @@ def load_change(
     if product is _READ:
         checkout = checkout_of(path)
         product = product_doc(checkout, load_config(checkout)[0])
-    rec["serves"] = frontmatter_list(text, "serves")
+    rec["serves"] = serves_of(text)
     rec["errors"] += serves_errors(rec["serves"], product)
     # Where its finding came from: one of `ORIGINS`, or unknown with no line.
     origin = frontmatter_list(text, "origin") or []
@@ -1589,18 +1589,23 @@ def load_change(
     return rec
 
 
+def serves_of(text: str) -> list[str] | None:
+    """The outcomes an intent's `serves:` line names, or None when it names nothing: no line, an
+    empty list (`serves: []`) or a bare `serves:` (447). The one reader of the line, so every
+    caller sees one shape; `none` alone records the person's "no outcome"."""
+    return frontmatter_list(text, "serves") or None
+
+
 def serves_errors(serves: list[str] | None, product: dict | None) -> list[str]:
-    """What's wrong with an intent's `serves:` line. With a product doc, a line names the outcomes
-    the change serves, or `none`; a change with no line reads as serving no outcome, as the
-    factory's build question words it (410), and `retro` keeps it apart, in `unlinked`. An
-    outcome the doc has struck isn't one: a retrospective on main can strike what an open change
-    still serves, and `retro` lists those instead."""
+    """What's wrong with an intent's `serves:` line, as `serves_of()` reads it. With a product
+    doc, a line names the outcomes the change serves, or `none`; a change with no line reads as
+    serving no outcome, as the factory's build question words it (410), and `retro` keeps it
+    apart, in `unlinked`. An outcome the doc has struck isn't one: a retrospective on main can
+    strike what an open change still serves, and `retro` lists those instead."""
     if product is None:
         return ["serves: set, but there is no product doc"] if serves is not None else []
     if serves is None:
         return []
-    if not serves:
-        return ["serves: empty; name the outcomes this serves from the product doc, or none"]
     if "none" in serves:
         return ["serves: none can't be mixed with outcomes"] if len(serves) > 1 else []
     known = {i["id"] for i in product["items"]}
@@ -1701,7 +1706,7 @@ def artifact_gaps(path: Path, home: Path, at: str) -> list[dict]:
         detail = f"origin: must be one of {'|'.join(ORIGINS)}, got {', '.join(origin)!r}"
         gaps.append(_gap("intent.md", "origin", detail))
     product = product_doc(checkout, load_config(checkout)[0])
-    serves = frontmatter_list(text, "serves")
+    serves = serves_of(text)
     if product is not None and serves is None:
         gaps.append(_gap("intent.md", "serves", "serves: missing, and the repo has a product doc"))
     for err in serves_errors(serves, product):
@@ -8377,7 +8382,7 @@ def _change_record(name: str, text: str | None, sha: str, closed: bool, read: bo
             rec["title"] = TITLE_ID_RE.sub("", line[2:].strip())
             break
     rec["problem"] = first_paragraph(post.content or "", "Problem")
-    rec["serves"] = frontmatter_list(text, "serves")
+    rec["serves"] = serves_of(text or "")
     rec["moves"] = [
         {"ids": re.split(r",\s*", m[1]), "text": m[2].strip()}
         for m in MOVES_RE.finditer(_section(post.content or "", "Outcome"))

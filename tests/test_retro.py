@@ -1639,6 +1639,16 @@ def test_each_change_says_what_it_serves_and_what_should_move(tmp_path: Path) ->
     assert product["next_ids"] == {"O": "O4"}
 
 
+def test_an_empty_serves_line_counts_as_unlinked(tmp_path: Path) -> None:
+    """447: `serves: []` and a bare `serves:` name no outcome, as no line, and are never `none`."""
+    root = _repo(tmp_path)
+    _product(root)
+    _close(root, "001-a", intent=_serving("001-a", "[]"))
+    _close(root, "002-b", intent=_serving("002-b", ""))
+    product = _retro(root)["product"]
+    assert product["unlinked"] == ["001-a", "002-b"] and product["none"] == []
+
+
 def test_an_outcome_nothing_serves_is_unserved(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _product(root)
