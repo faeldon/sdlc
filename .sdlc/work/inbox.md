@@ -69,12 +69,6 @@ Cost: S
 Value: med
 Raised by: 434-a-ledger-for-the-persons-queue-instructions (contract)
 
-## [2026-12-18-9] [idea] Release units, each with its own paths and version
-
-A repo that holds several libraries or Claude skills, each released on its own version, can't use /sdlc:release today: it keeps one version per repo (`release.version_files` must agree), one `tag` pattern, and adds up every change closed since that one tag into a single bump. Let `[release]` optionally hold a list of units, each with a `name`, `paths`, `version_files`, `tag` (such as `{name}/v{version}`) and `changelog`. A change belongs to every unit whose paths its landed diff touches, read from history so no new frontmatter is needed, and its one `impact:` applies to each (a per-unit override can come later if it's needed). Each unit has its own boundary tag, its own release-due rule and changelog; `status` names the due units, and `/sdlc:release` bumps the due ones in one commit with a tag each, or `/sdlc:release <unit>` one alone. Today's single version is one unit with `paths = ["."]`, so existing hosts see no change. Setup should refuse tag patterns that match each other's tags, a change touching no unit releases nothing and says so, and shims in `.sdlc/deprecations.toml` gain a `unit =`.
-Theme: release
-Raised 2026-12-18.
-
 ## [2026-12-18-10] [nit] `_stalled_changes()` derives `mode` as "factory" whenever a `runs/` folder exists, but the non-JSON path takes `mode` from the reading.
 
 Raised by the code review of 435-flag-a-factory-change-idle-at-a-supervisor-step, round 1: scripts/sdlc.py:13043: `_stalled_changes()` derives `mode` as "factory" whenever a `runs/` folder exists, but the non-JSON path takes `mode` from the reading. A change with a `runs/` folder is not always read as a factory change, so the two outputs could disagree. A shared helper would remove the gap
