@@ -182,12 +182,6 @@ Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forw
 See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
 Raised 2026-12-17.
 
-## [2026-12-17-20] [idea] Replace the user-only guard with output checks and a plain-request consent
-
-Replace the user-only guard with output checks and a plain-request consent. (1) Every script step that publishes or commits (sync, ship, close, inbox-commit) checks the artifact it handles against the fields its skill requires (an intent's serves: when a product doc exists, origin:, filled sections, no scaffold left), and refuses with what is missing and the skill step that supplies it, so a model that wrote it by hand is steered to fix it or hand back to the skill. (2) A plain request is consent: guide/process.md's "a user-only skill's steps are never run by hand" becomes "the script checks what is written", as the factory and autopilot already treat one yes as covering many writes. (3) Close's measure records which stages ran outside their skill (a trailer such as Sdlc-By-Hand: intent, read from the transcript as approvals already are), and the retro counts hand runs and their defects against skill runs. (4) Retire scripts/guard.py and its PreToolUse hook, and their docs and tests. (5) Optionally, setup writes one Claude Code ask rule on sdlc.py new, so a public issue never opens unasked; a test on Claude Code 2.1.351 showed an ask rule holds even inside a skill whose allowed-tools grants the command, so it adds one prompt after intent's yes. Why: the guard enforces process by parsing shell, a race it can't finish (a flock … bash -c wrapper already slips past), costs four changes in three days, and has fired almost only on mentions; the incident it was built for (issue #236, serves: skipped) is a missing-field defect that output checks catch on any path. Tier 2: it changes the process contract and the hooks.
-Theme: permissions
-Raised 2026-12-17.
-
 ## [2026-12-17-21] [nit] Drop the redundant `pre` half of `_train_stop()`'s `committed`
 
 Left undone by 426-tell-tests-run-in-a-session-stop-test-pinned-real-reply-reviews, filed as a nit when it landed: `_train_stop()`'s `committed = mine.get("pre") or _landing_commit(tree, name) is not None` (`plugins/factory/scripts/landing.py`): the `pre` half is redundant. A change with `pre` set is put back to `pre` (`_back_to()`), which is its landing commit, so `_landing_commit()` is already true there; no test can fail on deleting it. Drop it to `_landing_commit(...) is not None` alone, in a change that may touch production code (426 touched none).
@@ -206,3 +200,14 @@ I often keep forgetting to commit after a setup run where the setup has changed 
 Today `/sdlc:setup` writes after its one yes but never commits ("the pipeline can't ship its own setup, because it needs the setup first"): it ends by printing `git add <the paths> && git commit -m "Set the repo up for the sdlc plugin"` (or "Refresh the sdlc setup for <version>") for the person to run, and a forgotten one leaves the main checkout dirty, which `inbox-commit`, `release` and other steps then refuse. The question would name the commit, and the yes would write and commit exactly the paths setup wrote (`.sdlc/setup.json` among them), nothing else in the checkout.
 Theme: setup
 Raised 2026-12-18.
+
+## [2026-12-18-2] [nit] reword "*Output checks*, below, say why" to "see *Output checks*, below"
+
+Left undone by 428-output-checks-replace-the-user-only-guard, filed as a nit when it landed: pre-existing: [context] docs/REFERENCE.md:~550: the added sentence "No hook runs before a shell call; *Output checks*, below, say why" is loose. The section below explains why checks replace a hook only by implication. This is wording from this change, not a false statement, so I raised no CHANGE.
+See .sdlc/work/428-output-checks-replace-the-user-only-guard/notes.md in its commit.
+
+Theme: docs
+Paths: docs/REFERENCE.md
+Cost: S
+Value: low
+Raised by: 428-output-checks-replace-the-user-only-guard
