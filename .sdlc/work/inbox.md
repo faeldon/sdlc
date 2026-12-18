@@ -24,28 +24,13 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-17-7] [nit] the page quotes the strip and `waiting for …` messages as the code prints them today.
+## [2026-12-18-13] [nit] Widen the exposed-guard scan to prompts held under other names
 
-Raised by the docs review of 417-machine-sharing-explained, round 1: plugins/factory/MACHINE.md: the page quotes the strip and `waiting for …` messages as the code prints them today. Change 411 is rewording the strip, so those quotes need checking when 411 lands.
+Left undone by 443-sweep-prompt-assertions-and-two-nits, filed as a nit when it landed: `test_no_prompt_assertion_guards_a_word_a_slug_can_hold` reads only a prompt a test names `prompt`, `prompts` or `told`. `seen` and `sent` also hold prompts in a few tests, but name other things in `test_machine.py` and `test_push.py`. Today no `seen`/`sent` prompt guard holds a word a slug could hold.
+See .sdlc/work/443-sweep-prompt-assertions-and-two-nits/notes.md in its commit.
 
-Theme: docs
-Paths: plugins/factory/MACHINE.md
+Theme: tests
+Paths: tests/test_prompt_paths.py
 Cost: S
-Value: med
-Raised by: 417-machine-sharing-explained (context)
-
-## [2026-12-18-10] [nit] `_stalled_changes()` derives `mode` as "factory" whenever a `runs/` folder exists, but the non-JSON path takes `mode` from the reading.
-
-Raised by the code review of 435-flag-a-factory-change-idle-at-a-supervisor-step, round 1: scripts/sdlc.py:13043: `_stalled_changes()` derives `mode` as "factory" whenever a `runs/` folder exists, but the non-JSON path takes `mode` from the reading. A change with a `runs/` folder is not always read as a factory change, so the two outputs could disagree. A shared helper would remove the gap
-
-Theme: refactor
-Paths: scripts/sdlc.py
-Cost: S
-Value: med
-Raised by: 435-flag-a-factory-change-idle-at-a-supervisor-step (correctness)
-
-## [2026-12-18-12] [idea] Sweep `not in prompt` test assertions for worktree-name fragility. Any later change whose slug contains the asserted word would fail the gate, so it is kept as a seed and not a nit.
-
-Left undone by 441-a-home-cd-citation-matches-a-call-that-moves-later, carried forward when it landed: Tests that assert a short word is absent from a builder prompt can fail on the worktree's own name, because the prompt carries the script's path (`check_line()`). In round 1, `test_rework_hands_the_builder_its_cheap_nits` matched `later` in `…-moves-later`. Other `not in prompt` assertions could be swept for the same fragility.
-See .sdlc/work/441-a-home-cd-citation-matches-a-call-that-moves-later/notes.md in its commit.
-Raised 2026-12-18.
+Value: low
+Raised by: 443-sweep-prompt-assertions-and-two-nits
