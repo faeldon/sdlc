@@ -3213,3 +3213,36 @@ def test_autopilot_holds_its_own_amendment_answer(tmp_path) -> None:
     assert "a requirement only the person adds: D2" in causes, causes
     path.write_text(f"# Decisions\n\n{line.format('')}\n", encoding="utf-8")
     assert not any("requirement" in c for c in ap.hold_causes(root, root, folder, {"guards": []}))
+
+
+# ---------------------------------------------------------------- 440: autopilot's replies redacted
+
+HOST_PATTERN = r"(?i)\bwidget-\d+\b"
+REDACTS = f"[evidence]\nredact = ['{HOST_PATTERN}']\n"
+
+
+@pytest.mark.parametrize("task", ["wave", "intent"])
+@pytest.mark.parametrize("redact", [True, False])
+def test_autopilots_replies_are_filed_redacted(tmp_path, capsys, monkeypatch, task, redact) -> None:
+    """440: with the base branch's `[evidence] redact` set, the planner's `waves/wave-<n>.md` and
+    the intent-writer's `intents/<seed>.md` hold no match of it, each written `<redacted>` as a
+    change's reply is; with none set, the reply is filed as `_placeholders()` alone leaves it."""
+    root = _repo(tmp_path, ENABLED + (REDACTS if redact else ""))
+    reply = "Planned: Widget-7 first, then widget-42.\n"
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [reply], None, None))
+    (_common(root) / factory.AUTOPILOT_STATE).write_text('{"id": "run-1"}', encoding="utf-8")
+    run = root / factory.REPORTS / "autopilot" / "run-1"
+    (run / "briefs").mkdir(parents=True)
+    brief = "wave.md" if task == "wave" else f"intent-{S1}.md"
+    (run / "briefs" / brief).write_text("Do it.\n", encoding="utf-8")
+    with _under_lock(root, monkeypatch) as held:
+        assert held
+        seed = None if task == "wave" else S1
+        code, out = _run(capsys, factory.cmd_autopilot_agent, root, task, seed)
+    assert code == 0, out
+    filed = (root / out["to"]).read_text(encoding="utf-8")
+    if redact:
+        assert not re.search(HOST_PATTERN, filed), filed
+        assert filed == "Planned: <redacted> first, then <redacted>.\n"
+    else:
+        assert filed == factory._placeholders(reply, root)

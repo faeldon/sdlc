@@ -5397,7 +5397,10 @@ def _defused(text: str, root: Path | None = None) -> str:
 def _host_redacted(text: str, root: Path) -> str:
     """`text` with each match of the base branch's `[evidence] redact` (`evidence_redact()`)
     written as `evidence.REDACTED`, as the evidence record writes it (414): a filed reply and its
-    record never disagree. `text` as it is when none matches or none is set."""
+    record never disagree. Autopilot's planner and intent-writer replies
+    (`cmd_autopilot_agent()`) and a seed's spec draft (`cmd_seed_spec()`, which `open-seed` and
+    `write-spec` commit with the change) are filed through it too, though they owe no record
+    (440). `text` as it is when none matches or none is set."""
     for shape in evidence_redact(root):
         text = shape.sub(evidence.REDACTED, text)
     return text
@@ -10471,7 +10474,7 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
     if problem:
         return emit({**out, "problem": problem}, 1)
     reply = next((r for r in reversed(replies) if holds(role, r, task)), replies[-1])
-    reply = _placeholders(reply, main)
+    reply = _host_redacted(_placeholders(reply, main), main)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(reply if reply.endswith("\n") else reply + "\n", encoding="utf-8",
                       newline="\n")  # fmt: skip
@@ -12045,7 +12048,8 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
     if problem:
         return emit({**out, "problem": problem}, 1)
     reply = next((r for r in reversed(replies) if holds(role, r)), replies[-1])
-    return emit({**out, **_file_draft(main, folder, _placeholders(reply, main))})
+    reply = _host_redacted(_placeholders(reply, main), main)
+    return emit({**out, **_file_draft(main, folder, reply)})
 
 
 OUTCOME_ID_RE = re.compile(r"\bO\d+\b")

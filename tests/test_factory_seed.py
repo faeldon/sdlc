@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from datetime import date
@@ -457,6 +458,33 @@ def test_seed_spec_runs_in_the_main_checkout_and_files_in_the_seed_folder(
     code, out = _run(capsys, factory.cmd_seed_spec, root, FILED, None, False)
     assert code == 1 and "seed " + FILED in out["refusals"][0], out
     assert len(session.calls) == calls, "a refusal runs no agent"
+
+
+HOST_PATTERN = r"(?i)\bwidget-\d+\b"
+
+
+@needs_uv
+@pytest.mark.parametrize("redact", [True, False])
+def test_a_seed_spec_draft_is_filed_redacted(tmp_path, capsys, monkeypatch, redact) -> None:
+    """440: with the base branch's `[evidence] redact` set, the seed's `runs/spec-draft.md`, the
+    draft `open-seed` moves into the change and `write-spec` copies to `spec.md`, holds no match
+    of it, each written `<redacted>`; with none set, it is filed as `_placeholders()` leaves it."""
+    config = f"[evidence]\nredact = ['{HOST_PATTERN}']\n" if redact else ""
+    root, folder = _seeded(tmp_path, capsys)
+    if config:
+        (root / ".sdlc" / "factory.toml").write_text(config, encoding="utf-8", newline="\n")
+        _git(root, "add", ".sdlc/factory.toml")
+        _git(root, "commit", "-q", "-m", "redact")
+    reply = SPEC_REPLY.replace("One table.", "One table, as Widget-42 keeps it.")
+    monkeypatch.setattr(factory, "_claude", Session(reply))
+    code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, False)
+    assert code == 0, out
+    draft = (folder / "runs" / "spec-draft.md").read_text(encoding="utf-8")
+    if redact:
+        assert not re.search(HOST_PATTERN, draft), draft
+        assert "One table, as <redacted> keeps it." in draft
+    else:
+        assert "One table, as Widget-42 keeps it." in draft
 
 
 @needs_uv

@@ -1101,8 +1101,10 @@ builder that greps for that pattern would otherwise leave it in its evidence rec
 change commits and no one may edit, and the landing's gate would go red on it. A citation of the
 command as it ran still matches its redacted run. A pattern that isn't a regular expression, or
 that matches the empty string, is a warning naming it in `config` and `start`, and is left out.
-The reply the record sits beside is filed with each match written the same way, and `defuse`
-rewrites one filed before the rule.
+The reply the record sits beside is filed with each match written the same way, as are
+autopilot's planner and intent-writer replies and a seed's spec draft, which owe no record (the
+draft is committed with the change and copied into its `spec.md`), and `defuse` rewrites a
+change's reply filed before the rule.
 
 `serve`, `shoot` and `paths` must all be set for a UI review; the screenshot command is yours, so
 any tool that writes a PNG to `{out}` will do, and Playwright's CLI is one (`npx playwright
