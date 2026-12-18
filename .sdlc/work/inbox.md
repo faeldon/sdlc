@@ -24,15 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-18-16] [bug] An empty serves: [] list reads as a problem and puts a building change under Needs you
-
-An intent whose serves: line is an empty list (serves: []) is read as a problem ("serves: empty; name the outcomes…"), so vet reports it and the board and status put a change that is only building under Needs you. Agents drafting an intent by hand write [] to mean no outcome. serves: [] should read as a missing line (unlinked): no problem while building, and ship and close still ask for the outcome before landing. To see it: an intent with serves: [] in a repo with a product doc; sdlc.py vet and the board.
-
-Severity: med
-Paths: scripts/sdlc.py
-Theme: intake
-Origin: host
-
 ## [2026-12-18-17] [idea] Run a host's deploys after each landing, and stop a build for a person's deploy its slow gate needs
 
 A host wants a landed change's deploys run from the main checkout after its close and before the next change's close, through a `[commands] land_deploy` command (with `{id}`): exit 0 goes on, an exit the host marks as "a person's step is owed" stops the train with that change landed and shows the command the person types, in the landing's report and on the board until done, and any other failure stops with its line, never retried. Today no such key exists (`sdlc.py config` warns it is unknown), so owed deploys are forgotten until something downstream fails. Second half: a builder's `- PERSON:` step that must run before the slow gate (a deploy whose tables `[commands] build` reads) only shows at the landing's question, so the change reaches READY and the train stops at `build` on the tip; such a step should stop the build at that point and ask the person instead.
