@@ -132,13 +132,6 @@ turns it into an adopt once every host's snapshot shows the built-in. The first 
 Theme: retro
 Raised 2026-12-07.
 
-## [2026-12-15-19] [idea] Ask what a change could remove, not only what it adds
-
-Nothing in the loop asks "what could we remove?". The intent has no prompt for whether removing or changing something underneath would do instead of adding a rule, field, check or special case; the spec's Alternatives rejected weighs a subtraction only by chance; and retro's passes all lean toward adding (review bullets, skill rules, tighter review). Proposed: one intent-template prompt (what this adds or patches, and whether a removal does it instead); the spec names the subtraction option when the intent names an addition; one retro Process question from countable figures — repeat patches (a run of changes editing the same rule, file or theme, disposition a "rethink <X>" seed) and added-against-removed (review bullets, required fields, start refusals and host rules at both ends of the window, naming each rule that caused stops); and the principle stated once in `guide/process.md`, which a host's SDLC.md may add hotspots to without restating.
-
-Issue: #390
-Theme: retro
-
 ## [2026-12-17-7] [nit] the page quotes the strip and `waiting for …` messages as the code prints them today.
 
 Raised by the docs review of 417-machine-sharing-explained, round 1: plugins/factory/MACHINE.md: the page quotes the strip and `waiting for …` messages as the code prints them today. Change 411 is rewording the strip, so those quotes need checking when 411 lands.
