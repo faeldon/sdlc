@@ -45,12 +45,6 @@ Cost: S
 Value: med
 Raised by: 417-machine-sharing-explained (context)
 
-## [2026-12-18-6] [idea] Fetch host repos from GitHub before the retro scan
-
-When the retrospective scans the repos in `.sdlc/hosts.local`, it should first bring each one up to date from GitHub, so the host figures come from the latest landed changes rather than whatever the local checkout last pulled. Fetch rather than pull: a `git fetch` updates only the host's remote-tracking refs and never touches its working tree or a branch someone is using, and the scan then reads the host's `origin/<base>`. Because a fetch writes the host's refs and reaches the network, which today's "git reads alone" scan never does, it needs its own approval, for instance a `--fetch` on `sdlc.py hosts` that the person runs, or a clause in the retro's question, rather than happening silently. A host with no remote, or one that can't be reached, falls back to its local copy, marked with a fixed word such as `unfetched`, and never stops the retro.
-Theme: retro
-Raised 2026-12-18.
-
 ## [2026-12-18-8] [nit] `read_instructions()` should reject a row whose `names`/`points` aren't lists of str or whose `words` isn't a str, so one bad row can't crash status, start or the board
 
 Raised by the security review of 434-a-ledger-for-the-persons-queue-instructions, round 1: scripts/factory_records.py:397: `read_instructions()` should reject a row whose `names`/`points` aren't lists of str or whose `words` isn't a str, so one bad row can't crash status, start or the board
