@@ -30,12 +30,6 @@ Rebuild scripts/board.html's layout to the agreed design; the board stays read-o
 Theme: board
 Raised 2026-12-18.
 
-## [2026-12-18-19] [idea] The machine reading carries the CPU load
-
-A step admitted by measured fit waits while the cores in use plus its fit exceed the usable cores (366: the 1-minute load average, and on Linux CPU PSI some avg10 ≥ 50 as a veto), but sdlc-factory-machine-reading.json holds only memory pressure, so status and the board can say "cores busy" on a ticket without ever showing the load behind it. Have the factory write the load average, the usable cores and the PSI stall flag (when it reads one) into the reading beside pressure, extend factory_records.read_reading()'s pinned copy to read them, and show them in status's Machine line and the board's Machine strip as "cpu <load>/<cores>", with none shown where there is no reading (Windows, NO_CPU_READING).
-Theme: factory
-Raised 2026-12-18.
-
 ## [2026-12-18-20] [idea] Let a handing-off close release the parent's `_main_lock()` once the child has made its `Close` commit
 
 Left undone by 448-run-a-hosts-deploys-after-each-landing, carried forward when it landed: In the plugin's own repo, a close that hands off after its merge (`_handoff()`, "merged") runs the child under the parent's hold of `_main_lock()`, so the child's push, cleanup and now its deploy run while the lock is held, up to `DEPLOY_TIMEOUT`. That was already so for the push and the cleanup; a host's close never hands off. Letting the parent's hold go once the child has made its `Close` commit would need the child to say so.
