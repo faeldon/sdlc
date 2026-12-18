@@ -45,14 +45,6 @@ Cost: S
 Value: med
 Raised by: 417-machine-sharing-explained (context)
 
-## [2026-12-18-1] [idea] Setup commits what it wrote behind its one yes
-
-I often keep forgetting to commit after a setup run where the setup has changed some files. Can we change the rule such that when the setup has run, it will ask to make those changes at the same time and also commit it to the repository? So just one yes and I don't have to type git commit when a setup is done.
-
-Today `/sdlc:setup` writes after its one yes but never commits ("the pipeline can't ship its own setup, because it needs the setup first"): it ends by printing `git add <the paths> && git commit -m "Set the repo up for the sdlc plugin"` (or "Refresh the sdlc setup for <version>") for the person to run, and a forgotten one leaves the main checkout dirty, which `inbox-commit`, `release` and other steps then refuse. The question would name the commit, and the yes would write and commit exactly the paths setup wrote (`.sdlc/setup.json` among them), nothing else in the checkout.
-Theme: setup
-Raised 2026-12-18.
-
 ## [2026-12-18-6] [idea] Fetch host repos from GitHub before the retro scan
 
 When the retrospective scans the repos in `.sdlc/hosts.local`, it should first bring each one up to date from GitHub, so the host figures come from the latest landed changes rather than whatever the local checkout last pulled. Fetch rather than pull: a `git fetch` updates only the host's remote-tracking refs and never touches its working tree or a branch someone is using, and the scan then reads the host's `origin/<base>`. Because a fetch writes the host's refs and reaches the network, which today's "git reads alone" scan never does, it needs its own approval, for instance a `--fetch` on `sdlc.py hosts` that the person runs, or a clause in the retro's question, rather than happening silently. A host with no remote, or one that can't be reached, falls back to its local copy, marked with a fixed word such as `unfetched`, and never stops the retro.
