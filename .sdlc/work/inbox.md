@@ -123,17 +123,6 @@ Left undone by 414-evidence-splits-blank-lines-and-redacts-replies, carried forw
 See .sdlc/work/414-evidence-splits-blank-lines-and-redacts-replies/notes.md in its commit.
 Raised 2026-12-17.
 
-## [2026-12-17-21] [nit] Drop the redundant `pre` half of `_train_stop()`'s `committed`
-
-Left undone by 426-tell-tests-run-in-a-session-stop-test-pinned-real-reply-reviews, filed as a nit when it landed: `_train_stop()`'s `committed = mine.get("pre") or _landing_commit(tree, name) is not None` (`plugins/factory/scripts/landing.py`): the `pre` half is redundant. A change with `pre` set is put back to `pre` (`_back_to()`), which is its landing commit, so `_landing_commit()` is already true there; no test can fail on deleting it. Drop it to `_landing_commit(...) is not None` alone, in a change that may touch production code (426 touched none).
-See .sdlc/work/426-tell-tests-run-in-a-session-stop-test-pinned-real-reply-reviews/notes.md in its commit.
-
-Theme: simplify
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: low
-Raised by: 426-tell-tests-run-in-a-session-stop-test-pinned-real-reply-reviews
-
 ## [2026-12-18-1] [idea] Setup commits what it wrote behind its one yes
 
 I often keep forgetting to commit after a setup run where the setup has changed some files. Can we change the rule such that when the setup has run, it will ask to make those changes at the same time and also commit it to the repository? So just one yes and I don't have to type git commit when a setup is done.
@@ -141,17 +130,6 @@ I often keep forgetting to commit after a setup run where the setup has changed 
 Today `/sdlc:setup` writes after its one yes but never commits ("the pipeline can't ship its own setup, because it needs the setup first"): it ends by printing `git add <the paths> && git commit -m "Set the repo up for the sdlc plugin"` (or "Refresh the sdlc setup for <version>") for the person to run, and a forgotten one leaves the main checkout dirty, which `inbox-commit`, `release` and other steps then refuse. The question would name the commit, and the yes would write and commit exactly the paths setup wrote (`.sdlc/setup.json` among them), nothing else in the checkout.
 Theme: setup
 Raised 2026-12-18.
-
-## [2026-12-18-2] [nit] reword "*Output checks*, below, say why" to "see *Output checks*, below"
-
-Left undone by 428-output-checks-replace-the-user-only-guard, filed as a nit when it landed: pre-existing: [context] docs/REFERENCE.md:~550: the added sentence "No hook runs before a shell call; *Output checks*, below, say why" is loose. The section below explains why checks replace a hook only by implication. This is wording from this change, not a false statement, so I raised no CHANGE.
-See .sdlc/work/428-output-checks-replace-the-user-only-guard/notes.md in its commit.
-
-Theme: docs
-Paths: docs/REFERENCE.md
-Cost: S
-Value: low
-Raised by: 428-output-checks-replace-the-user-only-guard
 
 ## [2026-12-18-3] [idea] Keep the retro memo across `-c k=v`, `tag` and `for-each-ref` reads, in the factory's and core's pinned classifier together
 
@@ -167,16 +145,28 @@ Theme: factory
 Origin: host
 Raised 2026-12-18.
 
-## [2026-12-18-5] [idea] A durable home for the person's instructions about the factory's queue
-
-An instruction about one change has a home (its ledger: `tell`, a direction, `hold`), and a standing preference has the session's memory, but an instruction about the queue, across changes or before a change exists ("hold B until we've read A's design", "land A alone first", "seed X waits for Y"), lives only in the conversation, and survives a context summary only as well as the summary keeps it. Seen: a change held by word alone was released when its dependency landed, stopped only by an unrelated wait. Wanted: a supervisor ledger (such as `.sdlc/work/supervisor.md`), written by a script command and never by hand, each line the person's words, the ids it names and the condition that ends it; an instruction that maps onto a `hold`, a `depends_on:` or a direction recorded there instead, the line pointing at it; `/sdlc:status` and the board showing open lines; the build and land skills reading it after a context summary and before a step on a change it names; and each line closing when its condition is met, as a hold releases.
-Issue: #433
-Theme: factory
-Origin: host
-Raised 2026-12-18.
-
 ## [2026-12-18-6] [idea] Fetch host repos from GitHub before the retro scan
 
 When the retrospective scans the repos in `.sdlc/hosts.local`, it should first bring each one up to date from GitHub, so the host figures come from the latest landed changes rather than whatever the local checkout last pulled. Fetch rather than pull: a `git fetch` updates only the host's remote-tracking refs and never touches its working tree or a branch someone is using, and the scan then reads the host's `origin/<base>`. Because a fetch writes the host's refs and reaches the network, which today's "git reads alone" scan never does, it needs its own approval, for instance a `--fetch` on `sdlc.py hosts` that the person runs, or a clause in the retro's question, rather than happening silently. A host with no remote, or one that can't be reached, falls back to its local copy, marked with a fixed word such as `unfetched`, and never stops the retro.
 Theme: retro
 Raised 2026-12-18.
+
+## [2026-12-18-7] [nit] `words_path.unlink()` runs after the row is written.
+
+Raised by the code review of 434-a-ledger-for-the-persons-queue-instructions, round 1: plugins/factory/scripts/factory.py:7512: `words_path.unlink()` runs after the row is written. If it raises, the command crashes and the line is already recorded, so the person resends and gets a duplicate. Wrap it in `suppress(OSError)`, which the spec's own "second line the person can close" trade-off already accepts.
+
+Theme: robustness
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: med
+Raised by: 434-a-ledger-for-the-persons-queue-instructions (correctness)
+
+## [2026-12-18-8] [nit] `read_instructions()` should reject a row whose `names`/`points` aren't lists of str or whose `words` isn't a str, so one bad row can't crash status, start or the board
+
+Raised by the security review of 434-a-ledger-for-the-persons-queue-instructions, round 1: scripts/factory_records.py:397: `read_instructions()` should reject a row whose `names`/`points` aren't lists of str or whose `words` isn't a str, so one bad row can't crash status, start or the board
+
+Theme: robustness
+Paths: scripts/factory_records.py
+Cost: S
+Value: med
+Raised by: 434-a-ledger-for-the-persons-queue-instructions (contract)
