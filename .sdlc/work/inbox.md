@@ -104,14 +104,6 @@ Cost: S
 Value: low
 Raised by: 455-board-reads-at-a-glance
 
-## [2026-12-19-18] [idea] A change holds for another only on depends_on, and a same-code overlap is a signal
-
-Today `waits_on()` (plugins/factory/scripts/holding.py) puts the hold first for a `depends_on` wait and for an `edits` wait in the same code: a function or heading the new change's intent or spec names, whose span the open change's diff reaches. The landing train already absorbs overlaps routinely: about 61 changes carry a `runs/land-resolved` record and about 40 a resolver session, against 28 ever held, so proceeding and resolving at the landing is usually cheaper than waiting. The same-code test is also coarse, since the new change has no diff yet: a spec naming many functions, or two edits in different parts of one long function, reads as the same code. And `release_state()` voids an approved hold's yes on any new wait the yes didn't weigh, a file-only overlap included, which `start` itself would never hold for.
-
-It should hold by default for `depends_on` alone, showing a same-code overlap as a signal under the question with `yes` first and the hold left to type, and void a released hold's yes only for a new `depends_on` wait. A hold still pays where one change builds on code the other adds, or where two changes give one function different meanings; the first is what `depends_on` says, the second the supervisor raises in words.
-Theme: factory
-Raised 2026-12-19.
-
 ## [2026-12-19-19] [bug] amend numbers an added requirement with a number the spec already uses
 
 When a Tier 2 spec's Requirements hold items that aren't in the `R<n>.` shape (a nit's requirement written `**R21**`, `R21:` or `- R21 (nit …).`), an `add a requirement:` answer is numbered one past the highest `R<n>.` item only, so `factory.py amend` writes `R21. … (added by D7)` beside the R21 already there, and `move` then refuses that number. It should number the new requirement one past the highest R<n> anywhere in `## Requirements`. To see it, call `amend_spec()` on a spec whose last requirement is `- **R3** (nit …): …` and it returns R3.
