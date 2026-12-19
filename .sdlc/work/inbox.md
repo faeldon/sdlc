@@ -190,3 +190,17 @@ Paths: scripts/board.html
 Cost: S
 Value: low
 Raised by: 455-board-reads-at-a-glance
+
+## [2026-12-19-15] [bug] A gate that times out leaves its host command's children running
+
+`_run_check()` in plugins/factory/scripts/factory.py runs the check with
+`subprocess.run(timeout=GATE_TIMEOUT)`, which kills only the `sh -c` it started: uv, pytest and
+every xdist worker survive, reparented to launchd, and keep their memory and CPU. It should start
+the check in its own session and kill the whole process group on timeout, for every `_run_check`
+caller that can time out. Seen: 456's landing gate timed out at 1800 s and left 8 pytest
+processes (~2.6 GB) running 46 minutes later; stopping them took the macOS memory-pressure level
+from 2 to 1. Each leaked run adds the pressure that makes the next gate wait, so it compounds.
+
+Severity: high
+Paths: plugins/factory/scripts/factory.py
+Theme: factory
