@@ -12102,7 +12102,8 @@ def cmd_agent(
     # change parks for the round `verdicts` named, writing nothing else.
     if task in TASK_STEP and outside_pressure(_agent_reading(root)):
         out = {"change": folder.name, "task": task, "role": role, "round": state["round"]}
-        return parking._agent_busy(root, folder, state["round"], cfg, out)
+        mine = role if task == "review" else None
+        return parking._agent_busy(root, folder, state["round"], cfg, out, mine)
     # The session's weight in the machine's pool (355 R4), taken once nothing that needs no hold
     # is left to refuse it, before the screenshots and anything the run records, and held until
     # the session ends; past the wait, a problem, the folder as it was but for the wait's row
@@ -12203,8 +12204,9 @@ def cmd_agent(
         # The person's writes so far, so words told during the session and removed by it are seen.
         rows_before = len(person_rows(root, folder)) if watched is not None else None
         started = _utc_now()
-        # The session starts, so the park in front of its step is done (468 R9).
-        parking.drop_agent_park(folder)
+        # The session starts, so the park in front of its step is done (468 R9), but a sibling
+        # reviewer's (478).
+        parking.drop_agent_park(folder, task, role, rnd)
         # A fresh review after a reply unrun by memory held outside the factory is recorded as
         # it starts, once a role a round, never a mend (468 R13).
         rerun = task == "review" and _outside_rerun_due(root, folder, target, role, rnd)

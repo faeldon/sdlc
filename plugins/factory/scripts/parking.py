@@ -41,7 +41,9 @@ and the board name it. `verdicts` reads an agent park in front of any step that 
 for its round (`run_state._read_agent_park()`): `parked` until the retry, the step from then on,
 and a stop whose way is `parked` past the deadline; in front of any other step, or for another
 round, it is stale. `agent` removes it as its session starts (`drop_agent_park()`), and never a
-gate's park. A landing, a patch round, a spec draft, a mend, a reask and `decided` never park.
+gate's park. A reviewer's park names its `ROLE:` (478), since reviewers start together: a sibling
+reviewer's session of the same round leaves it, and the parked reviewer's re-park counts on from
+its `ATTEMPTS`. A landing, a patch round, a spec draft, a mend, a reask and `decided` never park.
 
 `ready` lists the changes ready to land (`ready()`, `cmd_ready()`): each open worktree's change at
 `stage: test`, or `shipped` with its worktree still open (a landing stopped after its commit), with
@@ -175,9 +177,11 @@ def park_fields(
 
 
 def park_text(fields: dict, notes: list[str]) -> str:
-    """`runs/parked.md`'s text: its key lines in order, then a `- NOTE:` line each."""
+    """`runs/parked.md`'s text: its key lines in order, a reviewer's agent park its `ROLE:` after
+    `ROUND:` (478), then a `- NOTE:` line each."""
     lines = [
         f"PARKED: {fields['step']}", f"ROUND: {fields['round']}",
+        *([f"ROLE: {fields['role']}"] if fields.get("role") else []),
         f"RESOURCE: {fields['resource']}", f"HOLDER: {fields['holder']}",
         f"SINCE: {fields['since']}", f"RETRY: {fields['retry']}",
         f"DEADLINE: {fields['deadline']}", f"ATTEMPTS: {fields['attempts']}",
@@ -276,19 +280,24 @@ def _gate_busy(root: Path, folder: Path, n: int, busy: dict, cfg: dict, land: bo
     return factory.emit(out, 1)
 
 
-def _agent_busy(root: Path, folder: Path, n: int, cfg: dict, out: dict) -> int:
+def _agent_busy(
+    root: Path, folder: Path, n: int, cfg: dict, out: dict, role: str | None = None
+) -> int:
     """An agent step under memory pressure from outside the factory (468 R6), the twin of
     `_gate_busy()`: no session starts, and the change parks in `runs/parked.md` as `PARKED:
     agent` for round `n`, on `OUTSIDE_BUSY`, its retry and deadline the base branch's `[park]`,
-    keeping those of an agent park already on this round, vouched before it is written and
-    written atomically. `out` is what `agent` prints, given `parked`. Exit 0: a park is no
-    failed step."""
+    keeping those of an agent park already on this round and counting on from its attempts,
+    vouched before it is written and written atomically. A reviewer's park names its `role`
+    (478), so a sibling reviewer's session leaves it (`drop_agent_park()`). `out` is what `agent`
+    prints, given `parked`. Exit 0: a park is no failed step."""
     path = folder / factory.PARKED
     old = None
     if path.is_file() and factory.vouched(root, folder, path):
         old = read_park(path.read_text(encoding="utf-8"))
     busy = dict(factory.OUTSIDE_BUSY)
     fields, notes = park_fields(old, busy, cfg, factory._clock(), "agent", n)
+    if role:
+        fields["role"] = role
     text = park_text(fields, notes)
     try:
         factory._vouch(root, folder, path, text)
@@ -303,16 +312,23 @@ def _agent_busy(root: Path, folder: Path, n: int, cfg: dict, out: dict) -> int:
     return factory.emit(out)
 
 
-def drop_agent_park(folder: Path) -> None:
+def drop_agent_park(folder: Path, task: str, role: str | None, rnd: int | None) -> None:
     """Remove an `agent` park as its step's session starts (468 R9); a gate's park, or a record
-    that won't read, is left as it is."""
+    that won't read, is left as it is. Reviewers start together, so a `review` session of round
+    `rnd` leaves a park another reviewer of that round wrote, its `ROLE:` not `role` (478): that
+    reviewer's own session removes it, or `verdicts --record` once it is stale."""
     path = folder / factory.PARKED
     try:
-        park = read_park(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return
-    if park is not None and park["step"] == "agent":
-        path.unlink(missing_ok=True)
+    park = read_park(text)
+    if park is None or park["step"] != "agent":
+        return
+    owner = next((m.group(1) for m in map(factory.ROLE_RE.match, text.splitlines()) if m), None)
+    if task == "review" and owner and owner != role and park["round"] == rnd:
+        return
+    path.unlink(missing_ok=True)
 
 
 def _pause(seconds: float) -> None:

@@ -3280,6 +3280,30 @@ def test_autopilot_holds_a_change_at_direct(tmp_path, monkeypatch) -> None:
     assert [c[0] for c in calls] == ["decisions", "verdicts"], calls
 
 
+@pytest.mark.parametrize("nxt", ["build", "fix", "rework"])
+def test_a_parked_build_step_takes_no_snapshot(tmp_path, monkeypatch, nxt) -> None:
+    """478: an `agent` step that parks under outside pressure is followed by no `snapshot`, so
+    `build/round-<N>.files` is written only after a builder session that ran; one that ran is
+    snapshotted as before."""
+    for parked in (True, False):
+        calls: list[list[str]] = []
+        agent = {"parked": {"step": "agent", "round": 2}} if parked else {"to": "build/round-2.md"}
+        readings = {"decisions": {}, "verdicts": {"next": nxt, "round": 2}, "agent": agent}
+
+        def step(main, argv, cwd, calls=calls, readings=readings):
+            calls.append(list(argv))
+            return {"argv": list(argv), "code": 0, "out": readings.get(argv[0], {}), "said": ""}
+
+        monkeypatch.setattr(ap, "run_step", step)
+        got = ap.build_step(tmp_path, NAME, {"head": "abc"}, tmp_path, "008")
+        assert "hold" not in got, got
+        ran = [c[0] for c in calls]
+        if parked:
+            assert ran == ["decisions", "verdicts", "agent"], calls
+        else:
+            assert ran == ["decisions", "verdicts", "agent", "snapshot"], calls
+
+
 @pytest.mark.portable
 def test_child_env_strips_the_agent_session_marker(monkeypatch) -> None:
     """378 R4: no host command the factory starts is given `AGENT_SESSION_ENV`, even while it is

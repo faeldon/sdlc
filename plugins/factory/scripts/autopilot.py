@@ -797,6 +797,9 @@ def build_step(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
         results.append(run_step(main, argv, tree))
         if _failed(results[-1]):
             break
+        # An agent that parked started no session (468), so its round has nothing to snapshot.
+        if argv[0] == "agent" and (results[-1]["out"] or {}).get("parked"):
+            break
     out["results"] += results
     return out
 

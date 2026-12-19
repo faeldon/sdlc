@@ -755,6 +755,53 @@ def test_agent_removes_its_own_park_as_a_session_starts(tmp_path, capsys, monkey
     assert not _parked(root).exists(), "a session that started left its park"
 
 
+def test_a_sibling_reviewer_leaves_the_park_and_it_counts_on(tmp_path, capsys, monkeypatch):
+    """478: reviewers start together, so one whose session starts leaves the park a sibling of
+    the same round wrote; that reviewer's re-park counts on from it, and its own session removes
+    it."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    started = []
+
+    def claude(argv, cwd):
+        started.append(argv)
+        return 0, ["VERDICT: PASS"], None, None, []
+
+    monkeypatch.setattr(factory, "_claude", claude)
+    cfg = factory.load_config(root)[0]
+    closes = factory.record_closes
+
+    def attempts() -> int:
+        return factory.parking.read_park(_parked(root).read_text(encoding="utf-8"))["attempts"]
+
+    def code_parks_meanwhile(*args) -> None:
+        # The code reviewer, started beside the test reviewer, parks after the test reviewer's
+        # `verdicts` check and before its session starts.
+        factory.parking._agent_busy(root, folder, 1, cfg, {}, "code")
+        capsys.readouterr()
+        closes(*args)
+
+    _at(monkeypatch, T0)
+    _memory(monkeypatch, False)
+    monkeypatch.setattr(factory, "record_closes", code_parks_meanwhile)
+    code, out = _agent(root, capsys, "review", "test")
+    monkeypatch.setattr(factory, "record_closes", closes)
+    assert len(started) == 1 and "parked" not in out, out
+    assert "\nROLE: code\n" in _parked(root).read_text(encoding="utf-8")
+    assert attempts() == 1, "the test reviewer's session removed the code reviewer's park"
+    _at(monkeypatch, T0 + timedelta(minutes=6))
+    _memory(monkeypatch, True)
+    code, out = _agent(root, capsys, "review", "code")
+    again = out["parked"]
+    assert code == 0 and again["role"] == "code", out
+    assert again["attempts"] == attempts() == 2 and again["since"] == _stamp(T0), again
+    _at(monkeypatch, T0 + timedelta(minutes=12))
+    _memory(monkeypatch, False)
+    code, out = _agent(root, capsys, "review", "code")
+    assert len(started) == 2 and not _parked(root).exists(), out
+
+
 def test_agent_never_removes_a_gate_park(tmp_path, capsys, monkeypatch) -> None:
     """468 R9: a gate's park (here a stale one, another round's) is the gate's to remove."""
     root = _change(tmp_path, stage="build")
