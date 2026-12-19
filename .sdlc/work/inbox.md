@@ -24,25 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-19-23] [nit] rename the `.flag` rule to `.reg-problem`
-
-Left undone by 457-one-action-row-and-drawer-head, filed as a nit when it landed: `board.html`'s `.flag` rule now styles one line, the register view's `register: can't read` problem (`seedsView()`); its name says a card's flag line, which 457 removed. Rename it to what it is (`.reg-problem`) in a change of its own.
-See .sdlc/work/457-one-action-row-and-drawer-head/notes.md in its commit.
-
-Theme: board
-Paths: scripts/board.html
-Cost: S
-Value: low
-Raised by: 457-one-action-row-and-drawer-head
-
-## [2026-12-19-27] [bug] Under memory pressure it didn't cause, the factory starts agent sessions that time out
-
-When the kernel reports memory pressure, each heavy step and each agent's Bash command waits up to 300 seconds for it to clear, then exits 75; a reviewer whose commands all exit 75 replies UNRUN, and the run spends its one mend redoing it. When the pressure comes from outside the factory (on 2026-12-19 `fseventsd` held 8 GB while each factory session held about 150 MB), nothing the factory waits on frees it, so 463's whole first round of five reviewers ran and reviewed nothing. It should tell that the pressure isn't its own and park the change, starting no session, until the reading clears, as a host's busy answer parks one; and `status` and the board should name the largest process outside the factory while the pressure holds, so the person sees the cause rather than a stall. It builds on 464's memory figures.
-Severity: med
-Paths: plugins/factory/scripts/factory.py, scripts/sdlc.py, scripts/board.html
-After: 2026-12-19-22
-Theme: factory
-
 ## [2026-12-19-28] [bug] The landing track can't show the slow gate, and shows a train's step only on its tip
 
 The base branch's slow gate (`gate <NNN> --land --build`) records the landing step `gate`, the
@@ -136,3 +117,26 @@ Paths: plugins/factory/scripts/evidence.py
 Issue: #474
 Theme: factory
 Origin: host
+
+## [2026-12-19-33] [idea] Skip autopilot's snapshot after a parked agent step
+
+Left undone by 468-park-under-outside-memory-pressure, carried forward when it landed: After an `agent` that parked, autopilot's `build`/`fix`/`rework` steps still run their `snapshot` (`AUTOPILOT_STEPS`), which writes `build/round-<N>.files` for a round nothing built yet. It is harmless, since the next real build snapshots over it, but it is a write a parked step needn't make; `autopilot.py` is left unchanged here, as the spec says (R17).
+See .sdlc/work/468-park-under-outside-memory-pressure/notes.md in its commit.
+Raised 2026-12-19.
+
+## [2026-12-19-34] [nit] Check for a gate park before `_gate_step()` removes `runs/parked.md`
+
+Left undone by 468-park-under-outside-memory-pressure, filed as a nit when it landed: A gate attempt that isn't busy removes `runs/parked.md` whatever its step (`_gate_step()`), so it would also remove an agent park. They can't both be live, since an agent park stands only in front of a step that starts a session, but the gate could check `PARKED: gate` first.
+See .sdlc/work/468-park-under-outside-memory-pressure/notes.md in its commit.
+
+Theme: robustness
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: low
+Raised by: 468-park-under-outside-memory-pressure
+
+## [2026-12-19-35] [idea] Keep an agent park's ATTEMPTS when reviewers start together
+
+Left undone by 468-park-under-outside-memory-pressure, carried forward when it landed: Reviewers start together: one that reads no outside pressure removes the agent park a sibling just wrote (`drop_agent_park()`). The next `verdicts` names `review` with that role missing, and its `agent` reads memory again, so nothing is lost, but the park's `ATTEMPTS` restarts at 1.
+See .sdlc/work/468-park-under-outside-memory-pressure/notes.md in its commit.
+Raised 2026-12-19.
