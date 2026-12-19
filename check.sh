@@ -16,6 +16,19 @@ case "$#:${1-}" in
   *) echo "usage: ./check.sh [--round]" >&2; exit 2 ;;
 esac
 
+# `SDLC_SCRATCH`, this repo's own and optional, names a folder for the suite's temp files (466):
+# `TMPDIR` points there, so pytest's numbered `pytest-of-<user>/pytest-N` folders, one a run, go
+# under it rather than the system's temp folder (docs/CONTRIBUTING.md, *A scratch folder for the
+# suite*). Unset or empty, nothing changes. Set but not a folder that can be written, it is
+# refused before a step runs, never run somewhere else unseen.
+if [ -n "${SDLC_SCRATCH:-}" ]; then
+  if [ ! -d "$SDLC_SCRATCH" ] || [ ! -w "$SDLC_SCRATCH" ]; then
+    echo "SDLC_SCRATCH is not a folder that can be written: $SDLC_SCRATCH" >&2
+    exit 2
+  fi
+  export TMPDIR="$SDLC_SCRATCH"
+fi
+
 uv run --quiet --group dev ruff check .
 uv run --quiet --group dev ruff format --check .
 # No tolerance for pytest's exit 5 ("no tests collected"): discovery breaking is a red gate. The

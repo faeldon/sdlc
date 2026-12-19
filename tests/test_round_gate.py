@@ -136,6 +136,72 @@ def test_check_refuses_an_unknown_argument() -> None:
     assert run.returncode == 2 and "usage" in run.stderr, run
 
 
+# 466: a stand-in `uv` that logs each step's arguments and the temp folder Python gives under the
+# environment the step got, the root pytest's `tmp_path_factory` numbers its folders under.
+STUB_UV = """#!/bin/sh
+temp=$("$STUB_PYTHON" -c 'import tempfile; print(tempfile.gettempdir())')
+printf '%s|%s\\n' "$*" "$temp" >> "$STUB_LOG"
+"""
+
+
+def _scratch_run(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """`check.sh`, copied into `tmp_path`, run with stand-in `uv` and `claude` on `PATH` and
+    `env` over the caller's TMPDIR, `tmp_path / "sys"`; with the steps the stand-in `uv` logged."""
+    gate, stubs, system = tmp_path / "gate", tmp_path / "bin", tmp_path / "sys"
+    for folder in (gate, stubs, system):
+        folder.mkdir(parents=True)
+    (gate / "check.sh").write_text((ROOT / "check.sh").read_text(encoding="utf-8"), newline="\n")
+    for name, body in (("uv", STUB_UV), ("claude", "#!/bin/sh\n")):
+        (stubs / name).write_text(body, newline="\n")
+        (stubs / name).chmod(0o755)
+    log = tmp_path / "steps.log"
+    base = {k: v for k, v in os.environ.items() if k not in ("SDLC_SCRATCH", "TMPDIR")}
+    base |= {"PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(system)}
+    base |= {"STUB_PYTHON": sys.executable, "STUB_LOG": str(log)}
+    run = subprocess.run(
+        ["bash", str(gate / "check.sh")], env=base | env,
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )  # fmt: skip
+    return run, log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def _pytest_temp(steps: list[str]) -> Path:
+    """The temp folder the logged pytest step ran under."""
+    [line] = [s for s in steps if " pytest " in s]
+    return Path(line.rsplit("|", 1)[1]).resolve()
+
+
+def test_check_puts_the_suite_temp_files_under_sdlc_scratch(tmp_path: Path) -> None:
+    """466: with `SDLC_SCRATCH` naming a folder, the pytest step's temp files go under it, as
+    pytest's own numbered folders, so gates side by side never share one."""
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    run, steps = _scratch_run(tmp_path, SDLC_SCRATCH=str(scratch))
+    assert run.returncode == 0, run
+    assert _pytest_temp(steps) == scratch.resolve()
+
+
+def test_check_leaves_the_temp_folder_alone_without_sdlc_scratch(tmp_path: Path) -> None:
+    """466: unset or empty, `SDLC_SCRATCH` changes nothing: the pytest step runs under the
+    caller's own temp folder."""
+    for name, env in (("unset", {}), ("empty", {"SDLC_SCRATCH": ""})):
+        run, steps = _scratch_run(tmp_path / name, **env)
+        assert run.returncode == 0, run
+        assert _pytest_temp(steps) == (tmp_path / name / "sys").resolve()
+
+
+def test_check_refuses_an_sdlc_scratch_that_is_no_folder(tmp_path: Path) -> None:
+    """466: an `SDLC_SCRATCH` that isn't a writable folder is refused before any step runs,
+    naming the variable and the path, never run somewhere else unseen."""
+    a_file = tmp_path / "a-file"
+    a_file.write_text("", newline="\n")
+    for bad in (tmp_path / "missing", a_file):
+        run, steps = _scratch_run(tmp_path / f"run-{bad.name}", SDLC_SCRATCH=str(bad))
+        assert run.returncode == 2, run
+        assert "SDLC_SCRATCH" in run.stderr and str(bad) in run.stderr, run.stderr
+        assert steps == [], "no step ran"
+
+
 def test_every_trigger_path_exists() -> None:
     """Outcome 3: the map names no path that no longer exists, so a moved file can't leave its
     tests out for good."""

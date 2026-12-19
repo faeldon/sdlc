@@ -146,6 +146,32 @@ here). It runs on every branch push, which close, release and `/sdlc:publish` ma
 pushed after, or by hand on a branch you pushed:
 `gh workflow run check.yml --ref <branch>`.
 
+### A scratch folder for the suite
+
+One run of the suite writes about 350,000 temp files, most of them the scratch git repos its
+fixtures build, and deletes them again; the factory runs a gate per round per change and one at
+each landing, often several at once. In the system's temp folder that churn costs the machine: on
+macOS every file event goes through `fseventsd`, which can grow to gigabytes and stall the
+machine; a Linux `/tmp` on tmpfs holds the suite's files in RAM; on Windows Defender scans each
+file as it is made.
+
+`SDLC_SCRATCH` moves it. Set it to an existing folder in the environment the gate runs in, and
+`check.sh` points `TMPDIR` there, so pytest's own numbered `pytest-of-<user>/pytest-N` folders go
+under it, one a run, and gates side by side never share or wipe one another's. Every gate that
+runs `check.sh` passes it through, the factory's and `sdlc.py gate` included. Unset or empty,
+nothing changes, as in CI. Set to a path that isn't a folder that can be written, `check.sh`
+refuses before any step runs. The variable is this repo's own gate's, never a host's.
+
+- **macOS:** an APFS volume of its own, made once (Disk Utility, or `diskutil apfs addVolume
+  <container> APFS Scratch`, the container `diskutil list` shows), with its file events and
+  Spotlight off: an empty `.fseventsd/no_log` at its root (`mkdir /Volumes/Scratch/.fseventsd &&
+  touch /Volumes/Scratch/.fseventsd/no_log`, then unmount and mount it again) and
+  `sudo mdutil -i off /Volumes/Scratch`. Then `export SDLC_SCRATCH=/Volumes/Scratch`.
+- **Linux:** a folder on disk, when `/tmp` is a tmpfs (`findmnt /tmp` says so):
+  `mkdir -p <path> && export SDLC_SCRATCH=<path>`.
+- **Windows:** a Dev Drive (Settings → System → Storage → Disks & volumes), which Defender scans
+  in its performance mode, and `SDLC_SCRATCH` set to a folder on it.
+
 ## The skills' cases
 
 The gate never runs a model, so it can't see a skill that writes before its WAIT or words a
