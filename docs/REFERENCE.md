@@ -379,7 +379,9 @@ steps, reading the load average (and on Linux CPU pressure) with no subprocess. 
 by fit takes no turn, so two gates whose cores fit together run at once; a gate on its fixed
 weight still holds one of the first `gate_jobs` slots, its turn. With no history, no reading or a
 reading that fails, it falls back to its fixed weight. `[machine] slots` stays
-the bound, and no key is added. A step admitted by fit is still told its fixed weight's share in
+the bound, and no key is added. Each reading also records memory wanted and has, in bytes, for
+the board and `status` alone: nothing waits on them, since a step waits on memory only while the
+kernel reports pressure. A step admitted by fit is still told its fixed weight's share in
 `SDLC_CPUS`, below: its share never shrinks with what it measured.
 
 The host's check and build as the factory runs them (the gate's `[commands] check`, or
@@ -1279,18 +1281,25 @@ whole line under `Gate queue`, each step's kind and weight with it, and why it w
 full`, `memory pressure`, `cores busy`, or `cause unknown` for a step that doesn't say), while
 any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
 slots, `status` also prints `Machine: <used> of <slots> slots in use (…); slots by measured fit <n>,
-by fixed weight <n>`. The board's Machine strip, one row under its header, shows three parts.
-Machine is headed `Machine cpu 11.7/10 mem ok`: the load against the cores, in the wait colour
-while it passes them, and `mem ok`, `mem pressure` or `mem –` (no reading yet), from the memory
-reading the last wait decided on, its age after it (`mem ok · 3m ago`) and its time on hover;
-past five minutes old both words read `stale`, muted, with no load bar, and `status` says the
-same age after its `cpu` figure. `cpu` shows only when that reading holds
-both figures: a step admitted by its fixed weight, on Windows, or with `SDLC_NO_CPU_READING=1`
-takes none, so neither says `cpu`. Under it, a meter of the pool's slots, each filled by the kind
-of step holding it, from the holds the running steps keep, a hand gate's among them, read as
-`8 of 10 slots used`, the split by measured fit and fixed weight on hover; a bar of the load
-against the cores, only with both figures; and a legend of the kinds holding slots (`gate 7`,
-`agent 1`). Gate queue is one line per waiting step, `1. 003 gate · memory pressure · waited 2m`:
+by fixed weight <n>`, ending with the last reading's figures, each only when read, then its age:
+`· cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32) · 3m ago`, with `, stalled`,
+`, pressure` or `, critical` inside the brackets while the reading says so. The board's Machine
+strip, one row under its header, shows three parts. Machine is one heading line, `Machine cpu
+1.2× · mem 1.1×`, each figure wanted over has: the load average over the cores, and memory wanted
+(on macOS wired, anonymous and compressed pages plus swap used; on Linux what's not available
+plus swap; on Windows the commit charge) over the memory the machine has, `mem –` with no
+figures. Each is muted at or under 1× and in the wait colour past it, memory's also while the
+kernel reports pressure and in the stop colour at its critical level; each hover gives its units
+and parts (`42.7 threads runnable on 10 cores`, `36.0 GB wanted of 32: 16.5 in use, 19.3
+compressed into 10.5, 0.2 swapped`) and when it was read. A fresh reading shows no age; past five
+minutes old the figures read `cpu stale · mem stale · 2h 0m ago`, muted, with no ratio and no
+bar. `cpu` shows only when the reading holds both its figures: a step admitted by its fixed
+weight, on Windows, or with `SDLC_NO_CPU_READING=1` takes none. Under it, a meter of the pool's
+slots, each filled by the kind of step holding it, from the holds the running steps keep, a hand
+gate's among them, read as `8 of 10 slots used`, the split by measured fit and fixed weight on
+hover; one bar exactly as wide as the meter, filled to the higher ratio and coloured by the
+resource that binds, its hover saying the meter is what the factory handed out and the bar what
+the machine carries; and a legend of the kinds holding slots (`gate 7`, `agent 1`). Gate queue is one line per waiting step, `1. 003 gate · memory pressure · waited 2m`:
 its place, change number, kind, cause and wait, its weight, level, dependents and folder on hover.
 Waiting on others, shown only while a change waits on another, is one row per such change: `018
 waits on 005`, then why in plain words (`paused · starts when they land` for a build held on an

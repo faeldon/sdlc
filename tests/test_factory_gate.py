@@ -1395,6 +1395,134 @@ def test_the_variable_turns_the_reading_off(monkeypatch) -> None:
     assert factory.memory_pressure() is None
 
 
+# ---------------------------------------------------------------- 464: memory wanted and has
+
+GiB = 2**30
+# The intent's macOS reading: 16 KiB pages, wired 340000 and anonymous 741000 (16.5 GB in use),
+# 1265000 stored in the compressor (19.3 GB) in 688000 of its own (10.5 GB), 204.80M swapped.
+VM_STAT = """\
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                5000.
+Pages active:                            300000.
+Pages inactive:                          290000.
+Pages speculative:                         2000.
+Pages throttled:                              0.
+Pages wired down:                        340000.
+Pages purgeable:                           1000.
+"Translation faults":                 123456789.
+Pages copy-on-write:                    1234567.
+File-backed pages:                       200000.
+Anonymous pages:                         741000.
+Pages stored in compressor:             1265000.
+Pages occupied by compressor:            688000.
+Decompressions:                          999999.
+Swapins:                                      0.
+"""
+SYSCTL = "34359738368\ntotal = 2048.00M  used = 204.80M  free = 1843.20M  (encrypted)\n2\n"
+MEMINFO = """\
+MemTotal:       16384000 kB
+MemFree:          500000 kB
+MemAvailable:    4096000 kB
+Buffers:          100000 kB
+SwapTotal:       2097152 kB
+SwapFree:        1048576 kB
+"""
+SWAPPED = round(204.80 * 2**20)
+MACOS = {
+    "wanted": (340000 + 741000 + 1265000) * 16384 + SWAPPED, "has": 32 * GiB,
+    "parts": {"in_use": (340000 + 741000) * 16384, "compressed": 1265000 * 16384,
+              "compressor": 688000 * 16384, "swapped": SWAPPED},
+    "critical": False,
+}  # fmt: skip
+FIGURE_SAMPLES = [
+    ("darwin", (VM_STAT, SYSCTL), MACOS),
+    # A swapusage in G, and the kernel's critical level.
+    ("darwin", (VM_STAT, "34359738368\ntotal = 4.00G  used = 1.50G  free = 2.50G\n4\n"),
+     {**MACOS, "wanted": MACOS["wanted"] - SWAPPED + 3 * GiB // 2, "critical": True,
+      "parts": {**MACOS["parts"], "swapped": 3 * GiB // 2}}),
+    ("linux", (MEMINFO,), {
+        "wanted": (16384000 - 4096000 + 2097152 - 1048576) * 1024, "has": 16384000 * 1024,
+        "parts": {"in_use": (16384000 - 4096000) * 1024, "swapped": (2097152 - 1048576) * 1024},
+        "critical": None,
+    }),
+    ("win32", ("25769803776 8589934592 17179869184",),
+     {"wanted": 16 * GiB, "has": 16 * GiB, "parts": {}, "critical": None}),
+    # Text that won't parse, a has of 0, and any other system: no figures.
+    ("linux", (MEMINFO.replace("MemAvailable", "Cached"),), None),
+    ("linux", ("nonsense",), None),
+    ("darwin", ("garbage", SYSCTL), None),
+    ("darwin", (VM_STAT, "garbage"), None),
+    ("darwin", (VM_STAT, SYSCTL.replace("34359738368", "0")), None),
+    ("darwin", (VM_STAT.replace("Anonymous pages", "Other pages"), SYSCTL), None),
+    ("win32", ("a b c",), None),
+    ("win32", ("1 0",), None),
+    ("win32", ("25769803776 8589934592 0",), None),
+    ("sunos5", (MEMINFO,), None),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("system", "texts", "figures"), FIGURE_SAMPLES)
+def test_memory_figures_parse_each_platforms_text(system, texts, figures) -> None:
+    """464 R1: `figures_of()` gives memory wanted and has, in whole bytes, and the parts of
+    wanted, from each platform's raw text; None for text that won't parse, a has of 0, or any
+    other system. The intent's macOS reading is 36.0 GB wanted of 32."""
+    got = factory.figures_of(system, *texts)
+    assert got == figures, got
+    if figures is MACOS:
+        shown = [f"{got[k] / GiB:.1f}" for k in ("wanted", "has")]
+        parts = [f"{got['parts'][k] / GiB:.1f}" for k in got["parts"]]
+        assert (shown, parts) == (["36.0", "32.0"], ["16.5", "19.3", "10.5", "0.2"])
+
+
+@pytest.mark.real_memory
+@pytest.mark.portable
+def test_memory_figures_never_fail_a_reading(monkeypatch) -> None:
+    """464 R2: a reading that raises, times out or exits non-zero gives no figures and raises
+    nothing, as does a platform with none, and the suite's switch, even where the machine would
+    answer."""
+
+    def raises(*a, **k):
+        raise OSError("no vm_stat here")
+
+    def times_out(*a, **k):
+        raise subprocess.TimeoutExpired(a[0], 5)
+
+    def answers(code: int):
+        def run(cmd, *a, **k):
+            assert k.get("encoding") == "utf-8" and k.get("timeout") == factory.FIGURES_TIMEOUT
+            assert k.get("stdin") is subprocess.DEVNULL and not k.get("shell")
+            out = VM_STAT if cmd[0] == "vm_stat" else SYSCTL
+            return subprocess.CompletedProcess(cmd, code, out, "")
+
+        return run
+
+    monkeypatch.delenv(factory.NO_MEMORY_READING, raising=False)
+    monkeypatch.setattr(factory.sys, "platform", "darwin")
+    monkeypatch.setattr(factory.subprocess, "run", answers(0))
+    assert factory.memory_figures() == MACOS, "the stand-in answers"
+    for run in (raises, times_out, answers(1)):
+        monkeypatch.setattr(factory.subprocess, "run", run)
+        assert factory.memory_figures() is None, run
+    monkeypatch.setattr(factory.subprocess, "run", answers(0))
+    monkeypatch.setenv(factory.NO_MEMORY_READING, "1")
+    assert factory.memory_figures() is None, "the switch is set"
+    monkeypatch.delenv(factory.NO_MEMORY_READING)
+    monkeypatch.setattr(factory.sys, "platform", "sunos5")
+    assert factory.memory_figures() is None, "no reading on this platform"
+
+
+@pytest.mark.real_memory
+@pytest.mark.portable
+def test_this_machine_gives_memory_figures() -> None:
+    """464 R2: on macOS, Linux or Windows, this machine's figures have a has above 0 and a wanted
+    of 0 or more."""
+    if not sys.platform.startswith(("darwin", "linux", "win32")):
+        pytest.skip("no figures on this platform")
+    got = factory.memory_figures()
+    assert got is not None and got["has"] > 0 and got["wanted"] >= 0, got
+
+
 # A `factory.py gate` started as a child, whose machine always says pressure: `pressure_of()`
 # stands in for every platform's reading, and its waits are cut short.
 PRESSED = """\

@@ -482,6 +482,73 @@ def test_memory_pressure_holds_every_kind(tmp_path, monkeypatch, capsys, kind) -
     assert not isinstance(e.value, factory.MemoryWaitExpired) and not reads
 
 
+def _figures(ratio: float) -> dict:
+    """Memory figures at `ratio`, wanted over has, as `figures_of()` gives them on macOS."""
+    has = 32 * 2**30
+    return {"wanted": round(has * ratio), "has": has, "critical": False,
+            "parts": {"in_use": 1, "compressed": 2, "compressor": 3, "swapped": 4}}  # fmt: skip
+
+
+def _kept(root: Path) -> dict:
+    return json.loads((_common(root) / factory.MACHINE_READING).read_text(encoding="utf-8"))
+
+
+def test_the_reading_keeps_the_memory_figures(tmp_path, monkeypatch) -> None:
+    """464 R3: `_read_memory()` keeps the figures beside `pressure` and `at`, as given."""
+    root = _repo(tmp_path)
+    given = _figures(1.17)
+    monkeypatch.setattr(factory, "memory_figures", lambda: given)
+    assert factory._read_memory(_common(root)) is False
+    kept = _kept(root)
+    assert {k: kept[k] for k in ("mem_wanted", "mem_has", "mem_parts", "mem_critical")} == {
+        "mem_wanted": given["wanted"], "mem_has": given["has"], "mem_parts": given["parts"],
+        "mem_critical": False,
+    }, kept  # fmt: skip
+    # A platform that names no level keeps no `mem_critical`.
+    monkeypatch.setattr(factory, "memory_figures", lambda: {**given, "critical": None})
+    factory._read_memory(_common(root))
+    assert "mem_critical" not in _kept(root) and "mem_wanted" in _kept(root)
+
+
+def test_a_failed_figure_reading_leaves_the_rest(tmp_path, monkeypatch) -> None:
+    """464 R3: figures that raise, or none, leave every `mem_` key out and the rest of the reading
+    as before; the step is still admitted."""
+
+    def raises():
+        raise OSError("no vm_stat")
+
+    root = _repo(tmp_path)
+    for stand_in in (raises, lambda: None):
+        monkeypatch.setattr(factory, "memory_figures", stand_in)
+        with factory.machine_slots(root, factory.machine_of(4), "008-x", "gate") as (_, waited):
+            assert waited == 0.0
+        kept = _kept(root)
+        assert "pressure" in kept and "at" in kept, kept
+        assert not [k for k in kept if k.startswith("mem_")], kept
+
+
+@pytest.mark.parametrize(("ratio", "pressure"), [(5.0, None), (5.0, False), (0.5, True)])
+def test_the_memory_ratio_never_admits_or_holds(tmp_path, monkeypatch, ratio, pressure) -> None:
+    """464 R3: the kernel's pressure alone decides a memory wait: figures at 5× with no pressure
+    admit a step at once, and at 0.5× under pressure it waits for memory."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(factory, "memory_figures", lambda: _figures(ratio))
+    monkeypatch.setattr(factory, "memory_pressure", lambda: pressure)
+    machine = factory.machine_of(4)
+    if pressure:
+        with (
+            pytest.raises(factory.MemoryWaitExpired),
+            factory.machine_slots(root, machine, "008-x"),
+        ):
+            raise AssertionError("it ran under memory pressure")
+    else:
+        with factory.machine_slots(root, machine, "008-x") as (_, waited):
+            assert waited == 0.0, "the ratio held a step"
+    assert _kept(root)["mem_wanted"] == _figures(ratio)["wanted"], "the figures were read"
+
+
 def test_a_gate_with_no_turn_free_never_reads_memory(tmp_path, monkeypatch, capsys) -> None:
     """R10: a second gate, while the first holds the only turn, finds slots free that it can't
     take; it waits on the slot and gives up on it (`SlotWaitExpired`), never reading memory."""

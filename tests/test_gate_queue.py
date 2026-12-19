@@ -992,11 +992,22 @@ def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypat
     assert "slots in use (agent 1); slots by measured fit 1, by fixed weight 0 · memory" not in page
     board = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     flat_page = " ".join(page.split())
+    # 464 R11: the heading line's ratios and the bar's title, from the pieces the page builds.
+    said = board[board.index("const MACHINE_BAR_SAYS = ") :].split('"')[1]
     for quoted, built in (
-        ("`Machine cpu 11.7/10 mem ok`", ("\"Machine\"", "` cpu ${r.load.toFixed(1)}/${r.cores}`",
-                                          "` mem ${mem}`", '"pressure" : "ok"')),
-        ("`mem pressure`", ('"pressure" : "ok"',)),
-        ("`mem –`", ('? "–"',)),
+        ("`Machine cpu 1.2× · mem 1.1×`", ("\"Machine\"", "`cpu ${ratio(cpu)}`",
+                                           '"–" : ratio(mem)}`', 'cpuSpan ? " · " : null',
+                                           "return `${r.toFixed(1)}×`;")),
+        (f"`memory binds at 1.1×: {said}`", ("binds at ${ratio(high)}: ${MACHINE_BAR_SAYS}`",
+                                              '"mem" ? "memory" : "cpu"')),
+        ("`cpu stale · mem stale · 2h 0m ago`", ('"cpu stale"', '"mem stale"',
+                                                  "` · ${dur(age)} ago`")),
+        ("`36.0 GB wanted of 32: 16.5 in use, 19.3 compressed into 10.5, 0.2 swapped`",
+         ("GB wanted of ${gb(r.mem_has, true)}", "`${gb(p.in_use)} in use`",
+          "`${gb(p.compressed)} compressed into ${gb(p.compressor)}`",
+          "`${gb(p.swapped)} swapped`")),
+        ("`42.7 threads runnable on 10 cores`", ("threads runnable on ${r.cores} cores",)),
+        ("`mem –`", ('"–" : ratio(mem)',)),
         ("`8 of 10 slots used`", ("`${m.used} of ${m.slots} slots used`",)),
         ("`gate 7`", ("`${k} ${n}`",)),
         ("`1. 003 gate · memory pressure · waited 2m`",
@@ -1005,6 +1016,14 @@ def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypat
         assert quoted in flat_page, quoted
         for piece in built:
             assert piece in board, piece
+    # 464 R10: `status`'s line with both figures, as its printer builds it.
+    shown = " · cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32) · 3m ago"
+    assert f"\n{line}{shown}\n" in page, "the status line with its figures"
+    sdlc_source = (ROOT / "scripts" / "sdlc.py").read_text(encoding="utf-8")
+    for piece in ('f" · cpu {load / cores:.1f}× ({load:.1f} on {cores} cores{stalled})"',
+                  'f" · mem {wanted / has:.1f}× ({_gb(wanted)} GB of {_gb(has, True)}{note})"',
+                  'f" · {_ago(time.time() - taken.timestamp())} ago"'):  # fmt: skip
+        assert piece in sdlc_source, piece
     gate = f"waiting for {factory._slots_text('gate', 7)} ({factory._use_text('gate', [0], 10, 1)})"
     free = list(range(6))  # the agents' room, 6 to 9, full: 4 of the pool in use
     agent = (
@@ -1052,28 +1071,78 @@ def test_the_reading_gives_its_cpu_figures_when_well_formed(written, got) -> Non
     well-formed (a finite number of 0 or more; a whole number of 1 or more; a bool), each None
     otherwise, and an older factory's file, with none of them, still reads."""
     text = json.dumps({"pressure": False, "at": AT, **written})
-    assert records.read_reading(text) == {"pressure": False, "at": AT, **got}
+    assert records.read_reading(text) == {"pressure": False, "at": AT, **got, **NO_MEM}
     nan = text.replace(json.dumps(written.get("load")), "NaN", 1) if written == CPU else None
     if nan:
         assert records.read_reading(nan)["load"] is None, "NaN is no load"
 
 
+# 464: a reading with no memory figures, as an older factory's reads.
+NO_MEM = {"mem_wanted": None, "mem_has": None, "mem_parts": None, "mem_critical": None}
+PARTS = {"in_use": 17711104000, "compressed": 20725760000, "compressor": 11272192000,
+         "swapped": 214748365}  # fmt: skip
+MEM = {"mem_wanted": 38651612365, "mem_has": 34359738368, "mem_parts": PARTS,
+       "mem_critical": False}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("written", "got"),
+    [
+        (MEM, MEM),
+        ({**MEM, "mem_wanted": 0, "mem_has": 1, "mem_critical": True},
+         {**MEM, "mem_wanted": 0, "mem_has": 1, "mem_critical": True}),
+        # An older factory's reading: none of the keys, still read.
+        ({}, NO_MEM),
+        # Each figure checked alone: whole numbers, never a bool, a float or text.
+        ({**MEM, "mem_wanted": -1}, {**MEM, "mem_wanted": None}),
+        ({**MEM, "mem_wanted": True}, {**MEM, "mem_wanted": None}),
+        ({**MEM, "mem_wanted": 1.5}, {**MEM, "mem_wanted": None}),
+        ({**MEM, "mem_wanted": "38651612365"}, {**MEM, "mem_wanted": None}),
+        ({**MEM, "mem_has": 0}, {**MEM, "mem_has": None}),
+        ({**MEM, "mem_has": True}, {**MEM, "mem_has": None}),
+        ({**MEM, "mem_has": 32.0}, {**MEM, "mem_has": None}),
+        ({**MEM, "mem_parts": [1, 2]}, {**MEM, "mem_parts": None}),
+        # Only the four names are kept, each a whole number of 0 or more.
+        ({**MEM, "mem_parts": {**PARTS, "other": 5}}, MEM),
+        ({**MEM, "mem_parts": {"in_use": 3, "swapped": -1, "compressed": True,
+                               "compressor": "9"}},
+         {**MEM, "mem_parts": {"in_use": 3}}),
+        ({**MEM, "mem_critical": "yes"}, {**MEM, "mem_critical": None}),
+        ({**MEM, "mem_critical": 1}, {**MEM, "mem_critical": None}),
+    ],
+)  # fmt: skip
+def test_the_reading_gives_its_memory_figures_when_well_formed(written, got) -> None:
+    """464 R4: `read_reading()` gives `mem_wanted` (a whole number of 0 or more), `mem_has` (1 or
+    more), `mem_parts` (an object of the four names, each a whole number of 0 or more) and
+    `mem_critical` (a bool) as written when well formed, each None otherwise, a bool never a
+    number; an older factory's reading, with none of them, still reads."""
+    text = json.dumps({"pressure": True, "at": AT, **written})
+    want = {"pressure": True, "at": AT, "load": None, "cores": None, "stalled": None, **got}
+    assert records.read_reading(text) == want
+
+
 @pytest.mark.parametrize(
     ("written", "said"),
     [
-        (CPU, " · cpu 11.7/10 · 3m ago"),
-        ({"load": 3, "cores": 8, "stalled": True}, " · cpu 3.0/8, stalled · 3m ago"),
+        ({**CPU, **MEM}, " · cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32) · 3m ago"),
+        ({"load": 3, "cores": 8, "stalled": True},
+         " · cpu 0.4× (3.0 on 8 cores, stalled) · 3m ago"),
+        ({**MEM, "pressure": True}, " · mem 1.1× (36.0 GB of 32, pressure) · 3m ago"),
+        ({**CPU, **MEM, "pressure": True, "mem_critical": True},
+         " · cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32, critical) · 3m ago"),
         ({}, ""),
+        ({"pressure": True}, ""),
         ({"load": 11.7, "cores": 0, "stalled": False}, ""),
     ],
-)
+)  # fmt: skip
 def test_status_says_the_cpu_reading_beside_the_slots(
     tmp_path, capsys, monkeypatch, written, said
 ) -> None:
-    """449: `machine_use()` passes the reading's CPU figures through, and `status`'s `Machine`
-    line ends with `cpu <load>/<cores>`, the load to one decimal, and `stalled` when PSI said so,
-    then the reading's age (459); with no figures (an older factory's reading, or one that won't
-    read), no `cpu` words."""
+    """449, 464 R10: `machine_use()` passes the reading's figures through, and `status`'s
+    `Machine` line ends with `cpu <r>× (<load> on <cores> cores)`, `, stalled` when PSI said so,
+    and `mem <r>× (<wanted> GB of <has>)`, `, pressure` or `, critical` while the reading says
+    so, each only when read, then the reading's age (459); with neither (an older factory's
+    reading, or one that won't read), no words and no age."""
     root = _change(tmp_path)
     # 459: read 3 minutes and a few seconds ago, so the age reads `3m` however slow the run.
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 185))

@@ -1330,16 +1330,19 @@ def test_the_plan_hint_counts_named_files_the_branch_touched(repo) -> None:
 
 @pytest.mark.portable
 def test_the_bar_is_drawn_from_the_capped_fraction() -> None:
-    """R13, 455 R5, R18: the only widths the page sets from data are `progress.fraction`'s and the
-    CPU-load bar's, capped at the cores, and the step's time reads against its typical time, its
-    basis in the title, never `estimate`."""
+    """R13, 455 R5, R18, 464 R8, R9: the only widths the page sets from data are
+    `progress.fraction`'s and the machine bar's, capped at full, and the only other style the
+    gauge's `--slots`, a whole number checked first; the step's time reads against its typical
+    time, its basis in the title, never `estimate`."""
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     script = re.search(r"<script>(.*?)</script>", page, re.S).group(1)
     widths = re.findall(r"width:\s*\$\{(.*?)\}%", script)
     assert sorted(widths) == sorted([
-        "Math.round(p.fraction * 100)", "Math.round(Math.min(r.load / r.cores, 1) * 100)",
+        "Math.round(p.fraction * 100)", "Math.round(Math.min(high, 1) * 100)",
     ]), widths  # fmt: skip
+    assert "const slots = Number.isInteger(m.slots) && m.slots >= 0 ? m.slots : 0;" in script
     rest = re.sub(r"style: `width: \$\{.*?\}%`", "", script)
+    rest = rest.replace("style: `--slots: ${slots}`", "", 1)
     assert "style" not in rest, "no other style is set"
     assert "typical" in script and "files touched" in script and "estimate" not in script
     assert "function progressNotes(" in script and "progressNotes(p)" in script
@@ -4839,7 +4842,7 @@ def test_the_machine_lines_are_built_as_text() -> None:
     assert re.search(r"function machineWait\(w\) \{", script)
     assert re.search(r"function machineLine\(m, now\) \{", script)
     assert "waiting for the machine: place " in script
-    for words in ("slots full", "memory pressure", "cause unknown", " mem ${mem}", "slots used"):
+    for words in ("slots full", "memory pressure", "cause unknown", "`mem ${", "slots used"):
         assert words in script, words
     assert "slots in use" not in script, "the pool sentence is gone"
     body = re.search(r"function machineWait\(w\) \{(.*?)\n\}", script, re.S).group(1)
@@ -4860,16 +4863,16 @@ def _machine_line(machine: dict, now: float) -> str:
 @pytest.mark.parametrize(
     ("figures", "said"),
     [
-        ({"load": 11.7, "cores": 10, "stalled": False}, " cpu 11.7/10"),
-        ({"load": 3, "cores": 8, "stalled": True}, " cpu 3.0/8"),
+        ({"load": 11.7, "cores": 10, "stalled": False}, "cpu 1.2× · "),
+        ({"load": 3, "cores": 8, "stalled": True}, "cpu 0.4× · "),
         ({}, ""),
         ({"load": 11.7, "cores": 0}, ""),
     ],
 )
 def test_the_strip_says_the_cpu_reading_beside_memory(repo, figures, said) -> None:
-    """449, 455 R4: the board's strip shows `cpu <load>/<cores>` before its memory word, from
-    `/state.json`'s `machine.reading` as `machine_use()` reads it; with no figures, no `cpu`
-    words."""
+    """449, 455 R4, 464 R5: the board's strip shows `cpu <r>×` before its memory figure, from
+    `/state.json`'s `machine.reading` as `machine_use()` reads it; with no CPU figures, no `cpu`
+    words, and with no memory figures, `mem –`."""
     machine = _pool_of(repo, 10)
     reading = {"pressure": False, "at": "2026-12-18T12:07:00Z", **figures}
     with factory.machine_slots(repo, machine, "001-reopen-drafts", "agent", step="agent"):
@@ -4877,10 +4880,10 @@ def test_the_strip_says_the_cpu_reading_beside_memory(repo, figures, said) -> No
         path = _common(repo) / factory.MACHINE_READING
         path.write_text(json.dumps(reading), encoding="utf-8")
         st = board.state(repo)
-    # 455 R4: the heading line says the cpu reading, then the memory word, then the legend; 459:
-    # the memory word says the reading's age against the state's served time, `at`.
+    # 455 R4: the heading line says the cpu reading, then the memory figure, then the legend;
+    # 464 R6: a fresh reading, 3 minutes old by the state's served time, `at`, shows no age.
     served = datetime(2026, 12, 18, 12, 10, tzinfo=UTC).timestamp()
-    assert _machine_line(st["machine"], served) == f"Machine{said} mem ok · 3m agoagent 1"
+    assert _machine_line(st["machine"], served) == f"Machine{said}mem –agent 1"
     assert isinstance(st["at"], float), "the state says when it was served"
 
 
@@ -5220,77 +5223,240 @@ QUEUED = [{"change": "003-draft-export", "kind": "gate", "weight": 3, "level": "
 READ_AT = datetime(2026, 12, 18, 10, tzinfo=UTC).timestamp()
 
 
+# 464: the intent's macOS reading, 36.0 GB wanted of 32, in bytes, and its parts.
+GiB = 2**30
+PARTS = {"in_use": 17711104000, "compressed": 20725760000, "compressor": 11272192000,
+         "swapped": 214748365}  # fmt: skip
+MEM = {"mem_wanted": 38651612365, "mem_has": 32 * GiB, "mem_parts": PARTS}
+
+
+def _mem(ratio: float, **more: object) -> dict:
+    """A reading's memory figures at `ratio`, wanted over a has of 32 GB, with no parts."""
+    return {"mem_wanted": round(32 * GiB * ratio), "mem_has": 32 * GiB, "mem_parts": {}, **more}
+
+
+def _cpu(ratio: float) -> dict:
+    return {"load": 10 * ratio, "cores": 10, "stalled": False}
+
+
+def _strips(readings: list[dict | None], now: float = READ_AT + 180) -> list:
+    """`machineLine()` on `MACHINE` with each of `readings` (each over `MACHINE`'s own, None for
+    no reading at all), served at `now`."""
+    machines = [{**MACHINE, "reading": None if r is None else {**MACHINE["reading"], **r}}
+                for r in readings]  # fmt: skip
+    return _run_cards(f"input.map(m => machineLine(m, {now}))", machines)
+
+
+def _figs(tree, cls: str = "") -> list[dict]:
+    """The heading line's figure spans (`m-cpu`, `m-mem`), each node, those starting `cls`."""
+    return [n for n in _nodes(tree, "span")
+            if n["attrs"].get("class", "").startswith(("m-cpu", "m-mem"))
+            and n["attrs"]["class"].startswith(cls)]  # fmt: skip
+
+
+def _headline(tree) -> str:
+    [line] = [n for n in _nodes(tree, "div") if n["attrs"].get("class") == "m-headline"]
+    return _text(line)
+
+
+def _bars(tree) -> list[dict]:
+    """The machine bar's fill, as `{"class", "style", "title"}`, one per bar (none or one)."""
+    return [{**n["kids"][0]["attrs"], "title": n["attrs"].get("title")}
+            for n in _nodes(tree, "div") if n["attrs"].get("class") == "machine-bar"]  # fmt: skip
+
+
+BAR_SAYS = ("the meter is what the factory handed out to its steps, by weight; this bar is what "
+            "the machine carries, every process included")  # fmt: skip
+
+
 @needs_node
 def test_the_strip_says_its_reading_age_and_stale_past_the_bound() -> None:
-    """459: the strip says the reading's age beside its memory label, counted from the served
-    time; past `MACHINE_STALE_SECONDS` both labels read `stale` in their own muted style, never
-    `ok` or `over`, with no CPU bar, the exact `read at` still their title."""
+    """459, 464 R6: a fresh reading shows its ratios and no age; past `MACHINE_STALE_SECONDS`
+    the words read `cpu stale` and `mem stale`, then the age, muted and slanted in their own
+    style, with no ratio and no bar, their hovers kept."""
     _, script = _page_parts()
     bound = re.search(r"^const MACHINE_STALE_SECONDS = (\d+);", script, re.M)
     assert bound, "a named staleness bound"
     bound = int(bound.group(1))
     loaded = {**MACHINE, "reading": {**MACHINE["reading"], "load": 11.66, "cores": 10,
-                                     "pressure": True}}  # fmt: skip
+                                     "pressure": True, **MEM}}  # fmt: skip
     got = _run_cards(
         "input.ages.map(a => machineLine(input.m, input.at + a))",
         {"m": loaded, "at": READ_AT, "ages": [bound, bound + 1, 7200]},
     )
-    texts = [_text(t) for t in got]
-    assert texts == ["Machine cpu 11.7/10 mem pressure · 5m agogate 7agent 1",
-                     "Machine cpu stale mem stale · 5m agogate 7agent 1",
-                     "Machine cpu stale mem stale · 2h 0m agogate 7agent 1"], texts  # fmt: skip
-
-    def spans(tree) -> list[dict]:
-        return [n["attrs"] for n in _nodes(tree, "span")
-                if n["attrs"].get("class", "").startswith(("m-cpu", "m-mem"))]  # fmt: skip
-
-    def bars(tree) -> list[dict]:
-        return [n for n in _nodes(tree, "div") if n["attrs"].get("class") == "cpu-bar"]
-
-    assert [s["class"] for s in spans(got[0])] == ["m-cpu over", "m-mem over"], "fresh: as usual"
-    assert bars(got[0]), "fresh: the bar"
+    assert [_headline(t) for t in got] == [
+        "Machinecpu 1.2× · mem 1.1×",
+        "Machinecpu stale · mem stale · 5m ago",
+        "Machinecpu stale · mem stale · 2h 0m ago",
+    ]
+    assert [s["attrs"]["class"] for s in _figs(got[0])] == ["m-cpu over", "m-mem over"]
+    assert _bars(got[0]), "fresh: the bar"
     for stale in got[1:]:
-        assert [s["class"] for s in spans(stale)] == ["m-cpu stale", "m-mem stale"]
-        assert [s["title"] for s in spans(stale)] == ["read at 2026-12-18T10:00:00Z"] * 2
-        assert not bars(stale), "no bar for a stale reading"
+        assert [s["attrs"]["class"] for s in _figs(stale)] == ["m-cpu stale", "m-mem stale"]
+        assert [s["attrs"]["title"] for s in _figs(stale)] == [
+            s["attrs"]["title"] for s in _figs(got[0])
+        ], "the hovers stay"
+        assert not _bars(stale), "no bar for a stale reading"
+        assert "×" not in _headline(stale), "no ratio for a stale reading"
+    # A stale reading with no CPU figures says `mem stale` alone.
+    [old] = _strips([{"pressure": False}], READ_AT + 7200)
+    assert _headline(old) == "Machinemem stale · 2h 0m ago"
     css = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    assert re.search(r"\.m-cpu\.stale, \.m-mem\.stale \{[^}]*var\(--muted\)", css)
+    assert re.search(r"\.m-cpu\.stale, \.m-mem\.stale \{[^}]*var\(--muted\)[^}]*italic", css)
 
 
 @needs_node
-def test_the_strip_says_cpu_only_when_read() -> None:
-    """450 R7, 455 R4-R7: the strip's heading line says `cpu <load>/<cores>` only when the reading
-    holds both, in the wait colour while load passes the cores, and `mem ok`, `mem pressure` or
-    `mem –`, each titled with the reading's time and `stalled`; the meter is labelled by the slots
-    used, the fit/weight split its title; a CPU-load bar only with both figures, capped at 100%;
-    a legend of the kinds holding slots; each queued step one line by change number."""
-    loaded = {**MACHINE, "reading": {**MACHINE["reading"], "load": 11.66, "cores": 10,
-                                     "stalled": True}}  # fmt: skip
-    under = {**MACHINE, "reading": {**MACHINE["reading"], "load": 5, "cores": 10,
-                                    "pressure": True}}  # fmt: skip
-    half = {**MACHINE, "reading": {**MACHINE["reading"], "load": 11.66}}
-    empty = {"slots": 0, "used": 0, "by_kind": {}, "by_admission": {"fit": 0, "weight": 0},
-             "reading": None}  # fmt: skip
-    got = _run_cards(f"input.map(m => machineLine(m, {READ_AT + 180}))",
-                     [loaded, under, half, empty])  # fmt: skip
-    texts = [_text(t) for t in got]
-    assert texts == ["Machine cpu 11.7/10 mem ok · 3m agogate 7agent 1",
-                     "Machine cpu 5.0/10 mem pressure · 3m agogate 7agent 1",
-                     "Machine mem ok · 3m agogate 7agent 1", "Machine mem –"], texts  # fmt: skip
+def test_the_strip_reads_cpu_and_memory_alike() -> None:
+    """464 R5: the heading line says `cpu <r>×` (while the reading holds the CPU figures) and
+    `mem <r>×` (`mem –` with no memory figures), joined by ` · `: the cpu span `m-cpu`, `over`
+    past 1×; the memory span `m-mem`, `over` past 1× or under pressure, `critical` while the
+    kernel says so. `mem ok` and `mem pressure` are gone."""
+    got = _strips(
+        [
+            {**_cpu(0.5), **_mem(0.5)},
+            {**_cpu(1.0), **_mem(1.0)},
+            {**_cpu(1.17), **_mem(1.17)},
+            {**_cpu(1.17), **_mem(0.5), "pressure": True},
+            {**_mem(0.5), "pressure": True, "mem_critical": True},
+            {"pressure": False},
+            {"pressure": True},
+        ]
+    )
+    assert [_headline(t) for t in got] == [
+        "Machinecpu 0.5× · mem 0.5×",
+        "Machinecpu 1.0× · mem 1.0×",
+        "Machinecpu 1.2× · mem 1.2×",
+        "Machinecpu 1.2× · mem 0.5×",
+        "Machinemem 0.5×",
+        "Machinemem –",
+        "Machinemem –",
+    ]
+    classes = [[s["attrs"]["class"] for s in _figs(t)] for t in got]
+    assert classes == [
+        ["m-cpu", "m-mem"],
+        ["m-cpu", "m-mem"],
+        ["m-cpu over", "m-mem over"],
+        ["m-cpu over", "m-mem over"],
+        ["m-mem critical"],
+        ["m-mem"],
+        ["m-mem over"],
+    ], classes
+    _, script = _page_parts()
+    assert "mem ok" not in script and '"pressure" : "ok"' not in script
+    css = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    assert re.search(r"\.m-mem\.critical \{[^}]*var\(--stop\)", css)
 
-    def spans(tree, cls: str) -> list[dict]:
-        return [n for n in _nodes(tree, "span") if n["attrs"].get("class", "").startswith(cls)]
 
-    [cpu] = spans(got[0], "m-cpu")
-    assert cpu["attrs"] == {
-        "class": "m-cpu over",
-        "title": "read at 2026-12-18T10:00:00Z · stalled",
-    }
-    assert spans(got[1], "m-cpu")[0]["attrs"]["class"] == "m-cpu", "under the cores"
-    assert spans(got[1], "m-mem")[0]["attrs"]["class"] == "m-mem over", "under pressure"
-    assert spans(got[2], "m-mem")[0]["attrs"]["title"] == "read at 2026-12-18T10:00:00Z"
-    assert spans(got[3], "m-mem")[0]["attrs"]["title"] == "no memory reading yet"
-    assert not spans(got[2], "m-cpu") and not spans(got[3], "m-cpu"), "no stand-in figure"
+@needs_node
+def test_each_figure_hovers_its_units_and_parts() -> None:
+    """464 R7: the cpu figure's hover is `<load> threads runnable on <cores> cores · read at
+    <at>`, ` · stalled` after; memory's is `<wanted> GB wanted of <has>`, `: ` and each recorded
+    part, then ` · read at <at>`, and the kernel's pressure while it says so; with no figures,
+    `read at <at>`; with no reading, `no memory reading yet`."""
+    at = MACHINE["reading"]["at"]
+    got = _strips(
+        [
+            {"load": 42.7, "cores": 10, "stalled": True, **MEM},
+            {**MEM, "mem_parts": {"in_use": 3 * GiB, "swapped": GiB // 2}, "pressure": True},
+            {**_mem(0.5), "pressure": True, "mem_critical": True},
+            {"pressure": True},
+            {"pressure": None},
+            None,
+        ]
+    )
+    titles = [[s["attrs"]["title"] for s in _figs(t)] for t in got]
+    assert titles == [
+        [f"42.7 threads runnable on 10 cores · read at {at} · stalled",
+         "36.0 GB wanted of 32: 16.5 in use, 19.3 compressed into 10.5, 0.2 swapped"
+         f" · read at {at}"],
+        [f"36.0 GB wanted of 32: 3.0 in use, 0.5 swapped · read at {at}"
+         " · the kernel reports memory pressure"],
+        [f"16.0 GB wanted of 32 · read at {at} · the kernel reports critical memory pressure"],
+        [f"read at {at} · the kernel reports memory pressure"],
+        [f"read at {at}"],
+        ["no memory reading yet"],
+    ], titles  # fmt: skip
+    assert _headline(got[5]) == "Machinemem –"
+
+
+@needs_node
+def test_one_bar_fills_to_what_binds() -> None:
+    """464 R8: one thin bar under the meter, `machine-bar`, only while the reading is fresh and
+    holds a ratio: filled to the higher ratio, capped at full, classed and titled by the resource
+    that binds, memory on a tie."""
+    got = _strips(
+        [
+            {**_cpu(1.17), **_mem(0.5)},
+            {**_cpu(0.5), **_mem(0.8)},
+            {**_cpu(0.5), **_mem(0.5)},
+            _cpu(0.5),
+            {"pressure": True},
+        ]
+    )
+    assert [_bars(t) for t in got] == [
+        [{"class": "fill cpu", "style": "width: 100%", "title": f"cpu binds at 1.2×: {BAR_SAYS}"}],
+        [{"class": "fill mem", "style": "width: 80%",
+          "title": f"memory binds at 0.8×: {BAR_SAYS}"}],
+        [{"class": "fill mem", "style": "width: 50%",
+          "title": f"memory binds at 0.5×: {BAR_SAYS}"}],
+        [{"class": "fill cpu", "style": "width: 50%", "title": f"cpu binds at 0.5×: {BAR_SAYS}"}],
+        [],
+    ]  # fmt: skip
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    assert "cpu-bar" not in page, "the old bar is gone"
+    themes = re.findall(r"--slot-gate:[^\n]*\n[^}]*?--bar-cpu: #\w+; --bar-mem: #\w+;", page)
+    assert len(themes) == 3, "each theme block colours both fills"
+    for fill in ("cpu", "mem"):
+        assert re.search(rf"\.machine-bar \.fill\.{fill} \{{[^}}]*var\(--bar-{fill}\)", page)
+
+
+def _rule(css: str, selector: str) -> str:
+    """The body of `selector`'s one rule in the page's CSS."""
+    [body] = re.findall(rf"^{re.escape(selector)} \{{([^}}]*)\}}", css, re.M)
+    return body
+
+
+@needs_node
+@pytest.mark.parametrize(("slots", "cap"), [(10, 298), (18, 538)])
+def test_the_bar_and_the_meter_end_together(slots, cap) -> None:
+    """464 R9 (2026-12-19-21): the heading line, the meter and the bar sit in one `m-gauge`
+    styled `--slots: <n>`, whose CSS cap is n cells of 28px and their gaps; the meter and the bar
+    are each its full width, and neither they nor a cell carry a cap of their own, so they end
+    together at any slot count."""
+    reading = {**_cpu(0.5), **_mem(0.8)}
+    machines = [{**MACHINE, "slots": slots, "reading": {**MACHINE["reading"], **reading}},
+                {**MACHINE, "slots": "18; color: red", "reading": None}]  # fmt: skip
+    got, odd = _run_cards(f"input.map(m => machineLine(m, {READ_AT + 180}))", machines)
+    [gauge] = [n for n in _nodes(got, "div") if n["attrs"].get("class") == "m-gauge"]
+    assert gauge["attrs"]["style"] == f"--slots: {slots}"
+    kids = [k["attrs"].get("class") for k in gauge["kids"] if isinstance(k, dict)]
+    assert kids == ["m-headline", "meter", "machine-bar"], kids
+    [odd_gauge] = [n for n in _nodes(odd, "div") if n["attrs"].get("class") == "m-gauge"]
+    assert odd_gauge["attrs"]["style"] == "--slots: 0", "only a whole number styles the gauge"
+    css = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    gauge_css = _rule(css, ".m-gauge")
+    size = re.search(r"max-width: calc\(var\(--slots\) \* (\d+)px - (\d+)px\)", gauge_css)
+    assert size and "min-width: max-content" in gauge_css, gauge_css
+    width = slots * int(size.group(1)) - int(size.group(2))
+    assert width == cap, width
+    gap = int(re.search(r"gap: (\d+)px", _rule(css, ".meter")).group(1))
+    assert (width - (slots - 1) * gap) / slots == 28, "each cell is 28px at the cap"
+    for selector in (".meter", ".machine-bar"):
+        body = _rule(css, selector)
+        assert "width: 100%" in body and "max-width" not in body, (selector, body)
+    cell = _rule(css, ".meter .cell")
+    assert "flex: 1 1 0" in cell and "max-width" not in cell, cell
+    assert "max-width: 286px" not in css
+
+
+@needs_node
+def test_the_strip_draws_its_meter_legend_and_queue() -> None:
+    """450 R7, 455 R4-R7: the meter is labelled by the slots used, the fit/weight split its
+    title; a legend of the kinds holding slots; each queued step one line by change number."""
+    got = _strips([{**_cpu(1.17), **MEM}, None])
+    got = [*got, _run_cards(f"machineLine(input, {READ_AT})", {
+        "slots": 0, "used": 0, "by_kind": {}, "by_admission": {"fit": 0, "weight": 0},
+        "reading": None})]  # fmt: skip
     [meter] = [n for n in _nodes(got[0], "div") if n["attrs"].get("class") == "meter"]
     assert "aria-hidden" not in meter["attrs"], meter["attrs"]
     assert (meter["attrs"]["role"], meter["attrs"]["aria-label"], meter["attrs"]["title"]) == (
@@ -5298,25 +5464,19 @@ def test_the_strip_says_cpu_only_when_read() -> None:
     )  # fmt: skip
     cells = [n["attrs"]["class"] for n in _nodes(got[0], "span") if "cell" in n["attrs"]["class"]]
     assert cells == ["cell k-gate"] * 7 + ["cell k-agent"] + ["cell"] * 2, cells
-    assert not [n for n in _nodes(got[3], "span") if "cell" in n["attrs"].get("class", "")]
-
-    def bar(tree) -> list[str]:
-        return [n["kids"][0]["attrs"]["style"] for n in _nodes(tree, "div")
-                if n["attrs"].get("class") == "cpu-bar"]  # fmt: skip
-
-    assert bar(got[0]) == ["width: 100%"] and bar(got[1]) == ["width: 50%"], (
-        bar(got[0]),
-        bar(got[1]),
-    )
-    assert bar(got[2]) == [] and bar(got[3]) == [], "no bar without both figures"
+    assert not [n for n in _nodes(got[2], "span") if "cell" in n["attrs"].get("class", "")]
+    assert _bars(got[0]) and not _bars(got[1]) and not _bars(got[2]), "a bar only with a ratio"
     legend = [(n["attrs"]["class"], _text(n)) for n in _nodes(got[0], "li")]
     assert legend == [("k-gate", "gate 7"), ("k-agent", "agent 1")], legend
-    assert not _nodes(got[3], "ul"), "no legend with no holds"
+    assert not _nodes(got[2], "ul"), "no legend with no holds"
+    # The legend follows the gauge, beside it in the part, never inside it.
+    [part] = [n for n in _nodes(got[0], "div") if n["attrs"].get("class") == "m-part"]
+    assert [k["tag"] for k in part["kids"]] == ["div", "ul"], part["kids"]
 
     strip = _run_cards("[gateQueue(input.q, input.m, input.now), gateQueue([], input.m, input.now),"
                        " gateQueue([], null, input.now)]",
-                       {"q": QUEUED, "m": MACHINE, "now": READ_AT + 180})  # fmt: skip
-    assert "mem ok · 3m ago" in _text(strip[0]), "the strip is given the served time"
+                       {"q": QUEUED, "m": MACHINE, "now": READ_AT + 7200})  # fmt: skip
+    assert "mem stale · 2h 0m ago" in _text(strip[0]), "the strip is given the served time"
     [row] = [n for n in _nodes(strip[0], "li") if n["attrs"].get("class") == "row"]
     assert _text(row) == "1. 003 gate · memory pressure · waited 2m", _text(row)
     assert row["attrs"]["title"] == "3 slots · land · 1 change waiting on it · 003-draft-export"

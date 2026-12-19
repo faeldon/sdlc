@@ -4496,7 +4496,8 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     base branch's `[machine]` (`_machine_at()`); `used`, the slots the live holds take, and
     `by_kind`, those slots by kind of step, and `by_admission`, by how each was admitted (`fit`
     or `weight`, 366 R13; a hold with no `admitted` is an older writer's, by weight); and
-    `reading`, the last memory reading, with the CPU figures read beside it (449)
+    `reading`, the last memory reading, with the CPU figures read beside it (449) and memory
+    wanted and has, its parts and whether the kernel said critical (464)
     (`factory_records.read_reading()`), or None; and `rules`, the note for a `claude` newer than
     the one whose Bash rule matching was rechecked, as the newest per-command session recorded it
     (`factory_records.seen_note()`, 425), or None. Read-only: each hold's lock is opened read-only
@@ -6832,6 +6833,13 @@ def _ago(seconds: float) -> str:
     if minutes < 60:
         return f"{minutes}m"
     return f"{minutes // 60}h" if minutes < 24 * 60 else f"{minutes // (24 * 60)}d"
+
+
+def _gb(size: int, whole: bool = False) -> str:
+    """`size` bytes in GB of 2³⁰ to one decimal (464 R10), as the board's `gb()` says it; with
+    `whole`, a trailing `.0` dropped, as a memory's has reads (`of 32`)."""
+    said = f"{size / 2**30:.1f}"
+    return said.removesuffix(".0") if whole else said
 
 
 def cmd_base(root: Path, ident: str | None) -> int:
@@ -13889,18 +13897,25 @@ def print_status(a: dict) -> None:
 
     # The slots live holds take, by kind, and how they were admitted (366 R13), and a newer
     # `claude`'s rule matching (425): left out while nothing holds any and the note is unset,
-    # which is most of the time. The last reading's CPU load over the usable cores ends it
-    # (449), only while the reading has both, then how long ago it was taken (459), so an old
-    # reading never reads as current.
+    # which is most of the time. The last reading's figures end it (449, 464 R10), each only
+    # while read: the CPU load over the usable cores, and memory wanted over has, each as a ratio
+    # with its parts, then how long ago it was taken (459), so an old reading never reads as
+    # current.
     if (m := a.get("machine")) and (m["used"] or m.get("rules")):
         kinds = ", ".join(f"{k} {n}" for k, n in m["by_kind"].items())
         by = m["by_admission"]
         r = m.get("reading") or {}
         cpu = ""
         if r.get("load") is not None and r.get("cores") is not None:
-            cpu = f" · cpu {r['load']:.1f}/{r['cores']}{', stalled' if r.get('stalled') else ''}"
-            if taken := factory_records._run_time(r.get("at")):
-                cpu += f" · {_ago(time.time() - taken.timestamp())} ago"
+            load, cores, stalled = r["load"], r["cores"], ", stalled" if r.get("stalled") else ""
+            cpu = f" · cpu {load / cores:.1f}× ({load:.1f} on {cores} cores{stalled})"
+        if r.get("mem_wanted") is not None and r.get("mem_has") is not None:
+            wanted, has = r["mem_wanted"], r["mem_has"]
+            note = ", pressure" if r.get("pressure") else ""
+            note = ", critical" if r.get("mem_critical") else note
+            cpu += f" · mem {wanted / has:.1f}× ({_gb(wanted)} GB of {_gb(has, True)}{note})"
+        if cpu and (taken := factory_records._run_time(r.get("at"))):
+            cpu += f" · {_ago(time.time() - taken.timestamp())} ago"
         print(
             f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
             f"slots by measured fit {by['fit']}, by fixed weight {by['weight']}{cpu}"

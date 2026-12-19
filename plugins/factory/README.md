@@ -483,12 +483,16 @@ spec.
   and its lock, held as a ticket's is) until it ends, and each memory reading is kept in
   `sdlc-factory-machine-reading.json`, both in the git common dir, with, from a step admitted by
   measured fit, the CPU reading it last took (the 1-minute `load`, the usable `cores` and whether
-  CPU PSI said `stalled`; a step admitted by its fixed weight reads and keeps none): the Machine part of the board's
+  CPU PSI said `stalled`; a step admitted by its fixed weight reads and keeps none), and memory
+  wanted and has, in bytes, with their parts (`mem_wanted`, `mem_has`, `mem_parts`, and on macOS
+  `mem_critical`), which nothing waits on: the Machine part of the board's
   strip shows from them a meter of the pool's slots, each booked cell coloured by the kind of step
   holding it, and how many are in use, by kind of step and by measured fit or fixed weight (each
   hold says how it was admitted, and the cores it declares; `sdlc.py status` prints the same as
-  its `Machine` line while any step holds slots), and the last reading, its `cpu <load>/<cores>`
-  only when the reading holds both. Its third part, Waiting on others, lists each change that waits
+  its `Machine` line while any step holds slots), and the last reading as two ratios on one line,
+  `cpu <r>× · mem <r>×`, each wanted over has and each only when read, with one bar under the
+  meter, as wide as it, filled by whichever binds (`MACHINE.md`, *Reading what you see*). Its
+  third part, Waiting on others, lists each change that waits
   on another (`018 waits on 005`, then why: `paused · starts when they land` for a build held on
   an approving yes, `paused · asks when they land` for any other hold, `lands after` for a
   `depends_on:` alone). Only the

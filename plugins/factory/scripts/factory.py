@@ -6565,12 +6565,23 @@ def _read_memory(where: Path, cpu: dict | None = None) -> bool:
     with `cpu`, the last CPU reading the step took (`_read_cpu()`'s, as it entered or as it last
     polled), its 1-minute `load`, the usable `cores` and whether PSI said `stalled` (449): a
     record of a reading already taken, never a new one, nor an input to admission; with none, the
-    memory reading alone."""
+    memory reading alone. And memory wanted and has (464 R3), `memory_figures()`'s, as
+    `mem_wanted`, `mem_has`, `mem_parts` and, where the platform names a level, `mem_critical`:
+    a record too, left out when they won't read, and never passed back, so no ratio of them ever
+    admits or holds a step."""
     _READING.clear()
     short = _short_of_memory()
     kept: dict = {"pressure": _READING.pop("pressure", short), "at": _utc_now()}
     if cpu is not None:
         kept.update(load=cpu["load"], cores=usable_cores(), stalled=cpu["stalled"])
+    figures = None
+    with suppress(Exception):  # figures that won't read are left out, never a failed step
+        figures = memory_figures()
+    if isinstance(figures, dict):
+        kept.update(mem_wanted=figures.get("wanted"), mem_has=figures.get("has"),
+                    mem_parts=figures.get("parts"))  # fmt: skip
+        if figures.get("critical") is not None:
+            kept["mem_critical"] = figures["critical"]
     with suppress(OSError):
         _record_write(where / MACHINE_READING, json.dumps(kept))
     return short
@@ -7434,6 +7445,119 @@ def memory_pressure() -> bool | None:
                 return None
             return pressure_of("win32", str(status.dwMemoryLoad))
     except Exception:  # any failure to read is no reading, never a failed gate
+        return None
+    return None
+
+
+# Memory wanted and has (464), a record beside the pressure reading, never a wait's input: the
+# wait stays the kernel's pressure level (`memory_pressure()`). macOS's figures come from
+# `vm_stat` and one `sysctl` (its memory, swap and pressure level), each given
+# `FIGURES_TIMEOUT` seconds; Linux's from `/proc/meminfo`; Windows' from `GlobalMemoryStatusEx`.
+MACOS_VM_STAT = ("vm_stat",)
+MACOS_FIGURES = (
+    "sysctl", "-n", "hw.memsize", "vm.swapusage", "kern.memorystatus_vm_pressure_level",
+)  # fmt: skip
+FIGURES_TIMEOUT = 5
+# macOS's kernel pressure level at which it is critical, not only warn.
+MACOS_CRITICAL = 4
+_SWAP_UNITS = {"K": 2**10, "M": 2**20, "G": 2**30}
+
+
+def figures_of(system: str, *texts: str) -> dict | None:
+    """Memory `wanted` and `has`, in whole bytes, the `parts` of wanted and whether the kernel says
+    `critical` (None where it names no level), from a platform's raw text (464 R1): `darwin`,
+    `vm_stat`'s output and `MACOS_FIGURES`' (memory, swap and the pressure level), wanted the
+    wired, anonymous and compressed pages plus swap used, over `hw.memsize`; `linux`,
+    `/proc/meminfo`, `MemTotal − MemAvailable` plus swap used, over `MemTotal`; `win32`,
+    `<ullTotalPageFile> <ullAvailPageFile> <ullTotalPhys>`, the commit charge over physical memory.
+    None for text that won't parse, a has of 0, and any other `system`. Pure."""
+    try:
+        if system == "darwin":
+            vm, sysctl = texts
+            page = int(re.search(r"page size of (\d+) bytes", vm).group(1))
+            counts = {}
+            for line in vm.splitlines():
+                name, _, rest = line.partition(":")
+                if rest.strip():
+                    counts[name.strip()] = rest.strip().rstrip(".")
+            wired, anon, stored, occupied = (
+                int(counts[k]) * page for k in (
+                    "Pages wired down", "Anonymous pages", "Pages stored in compressor",
+                    "Pages occupied by compressor",
+                )
+            )  # fmt: skip
+            memsize, swap, level = sysctl.strip().splitlines()
+            used = re.search(r"used = ([\d.]+)([KMG])", swap)
+            swapped = round(float(used.group(1)) * _SWAP_UNITS[used.group(2)])
+            has = int(memsize.strip())
+            parts = {"in_use": wired + anon, "compressed": stored, "compressor": occupied,
+                     "swapped": swapped}  # fmt: skip
+            figures = {"wanted": wired + anon + stored + swapped, "has": has, "parts": parts,
+                       "critical": int(level.strip()) >= MACOS_CRITICAL}  # fmt: skip
+        elif system == "linux":
+            (text,) = texts
+            kb = {}
+            for line in text.splitlines():
+                name, _, rest = line.partition(":")
+                if rest.split():
+                    kb[name.strip()] = int(rest.split()[0])
+            total, free = kb["MemTotal"], kb["MemAvailable"]
+            in_use = max(0, total - free) * 1024
+            swapped = max(0, kb.get("SwapTotal", 0) - kb.get("SwapFree", 0)) * 1024
+            parts = {"in_use": in_use, "swapped": swapped}
+            figures = {"wanted": in_use + swapped, "has": total * 1024, "parts": parts,
+                       "critical": None}  # fmt: skip
+        elif system == "win32":
+            (text,) = texts
+            page_total, page_free, phys = (int(v) for v in text.split())
+            figures = {"wanted": max(0, page_total - page_free), "has": phys, "parts": {},
+                       "critical": None}  # fmt: skip
+        else:
+            return None
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return None
+    return figures if figures["has"] > 0 and figures["wanted"] >= 0 else None
+
+
+def memory_figures() -> dict | None:
+    """This machine's memory wanted and has (`figures_of()`, 464 R2): None where it has no
+    reading, on any failure (a raise, a timeout, a non-zero exit), and while `NO_MEMORY_READING` is
+    `1`, the test suite's switch. Never raises. Each platform's means is opened or imported here
+    alone, `ctypes` only on Windows, and each subprocess runs with no shell and no stdin."""
+    try:
+        if os.environ.get(NO_MEMORY_READING) == "1":
+            return None
+        if sys.platform == "darwin":
+            texts = []
+            for cmd in (MACOS_VM_STAT, MACOS_FIGURES):
+                done = subprocess.run(
+                    list(cmd), capture_output=True, encoding="utf-8", errors="replace",
+                    stdin=subprocess.DEVNULL, timeout=FIGURES_TIMEOUT,
+                )  # fmt: skip
+                if done.returncode != 0:
+                    return None
+                texts.append(done.stdout)
+            return figures_of("darwin", *texts)
+        if sys.platform.startswith("linux"):
+            return figures_of("linux", Path("/proc/meminfo").read_text(encoding="utf-8"))
+        if sys.platform == "win32":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                    (name, ctypes.c_ulonglong) for name in (
+                        "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                        "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual",
+                    )
+                ]  # fmt: skip
+
+            status = Status()
+            status.dwLength = ctypes.sizeof(Status)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            text = f"{status.ullTotalPageFile} {status.ullAvailPageFile} {status.ullTotalPhys}"
+            return figures_of("win32", text)
+    except Exception:  # any failure to read is no figures, never a failed step
         return None
     return None
 

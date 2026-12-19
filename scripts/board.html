@@ -20,6 +20,7 @@
   --ready-bg: #e6eefc; --chip: #eef0f3; --stall: #6e4300; --stall-bg: #ffe9bf;
   --land: #0f5f5a; --land-bg: #ddf2f0; --wait: #6e4300; --wait-bg: #fff4dc;
   --slot-gate: #0f7a72; --slot-agent: #2f5fd0; --slot-accept: #a1520f; --slot-ui: #6b4fbb;
+  --bar-cpu: #4a6a86; --bar-mem: #8a4fa3;
   --kind-bug: #9f1239; --kind-bug-bg: #ffe4e6; --kind-idea: #6d28d9; --kind-idea-bg: #ede9fe;
   --kind-nit: #0f5e66; --kind-nit-bg: #dff1f2;
   --shadow: 0 1px 2px rgba(16, 24, 40, .06);
@@ -33,6 +34,7 @@
     --ready-bg: #1b2a47; --chip: #252b33; --stall: #f7c66b; --stall-bg: #3a2c10;
     --land: #6ed8cf; --land-bg: #12332f; --wait: #f2c27a; --wait-bg: #33280f;
     --slot-gate: #2ba89e; --slot-agent: #5b86f0; --slot-accept: #f2b36b; --slot-ui: #b49cff;
+    --bar-cpu: #8fb3d1; --bar-mem: #d0a2e6;
     --kind-bug: #fda4af; --kind-bug-bg: #3b1520; --kind-idea: #c4b5fd; --kind-idea-bg: #2a1f4a;
     --kind-nit: #7fd3d8; --kind-nit-bg: #12302f;
     --shadow: none;
@@ -46,6 +48,7 @@
   --ready-bg: #1b2a47; --chip: #252b33; --stall: #f7c66b; --stall-bg: #3a2c10;
   --land: #6ed8cf; --land-bg: #12332f; --wait: #f2c27a; --wait-bg: #33280f;
   --slot-gate: #2ba89e; --slot-agent: #5b86f0; --slot-accept: #f2b36b; --slot-ui: #b49cff;
+  --bar-cpu: #8fb3d1; --bar-mem: #d0a2e6;
   --kind-bug: #fda4af; --kind-bug-bg: #3b1520; --kind-idea: #c4b5fd; --kind-idea-bg: #2a1f4a;
   --kind-nit: #7fd3d8; --kind-nit-bg: #12302f;
   --shadow: none;
@@ -175,13 +178,27 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
   margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   color: var(--muted);
 }
-.m-headline { display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; }
+/* The gauge (464 R9): the heading line, the meter and the bar, as wide as `--slots` cells of 28px
+   and their 2px gaps, so the meter and the bar, each its full width, end together at any count. */
+.m-gauge {
+  display: flex; flex-direction: column; gap: 4px;
+  max-width: calc(var(--slots) * 30px - 2px); min-width: max-content;
+}
+.m-headline {
+  display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: nowrap;
+  justify-content: space-between; white-space: nowrap;
+}
 .m-cpu, .m-mem { color: var(--muted); font-variant-numeric: tabular-nums; }
 .m-cpu.over, .m-mem.over { color: var(--wait); font-weight: 600; }
+.m-mem.critical { color: var(--stop); font-weight: 700; }
 /* A reading past MACHINE_STALE_SECONDS (459): muted and slanted, its words saying `stale`. */
 .m-cpu.stale, .m-mem.stale { color: var(--muted); font-style: italic; }
-.cpu-bar { height: 3px; border-radius: 2px; background: var(--chip); overflow: hidden; max-width: 286px; }
-.cpu-bar .fill { height: 100%; background: var(--muted); }
+.machine-bar {
+  width: 100%; height: 3px; border-radius: 2px; background: var(--chip); overflow: hidden;
+}
+.machine-bar .fill { height: 100%; }
+.machine-bar .fill.cpu { background: var(--bar-cpu); }
+.machine-bar .fill.mem { background: var(--bar-mem); }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; padding: 0; list-style: none; color: var(--muted); }
 .legend li { display: inline-flex; gap: 4px; align-items: center; }
 .legend li::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
@@ -189,8 +206,8 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .legend li.k-agent::before { background: var(--slot-agent); }
 .legend li.k-accept::before { background: var(--slot-accept); }
 .legend li.k-ui-agent::before { background: var(--slot-ui); }
-.meter { display: flex; gap: 2px; }
-.meter .cell { flex: 1 1 0; max-width: 28px; height: 8px; border-radius: 2px; background: var(--chip); }
+.meter { display: flex; gap: 2px; width: 100%; }
+.meter .cell { flex: 1 1 0; height: 8px; border-radius: 2px; background: var(--chip); }
 .meter .cell[class*="k-"] { background: var(--accent); }
 .meter .cell.k-gate { background: var(--slot-gate); }
 .meter .cell.k-agent { background: var(--slot-agent); }
@@ -1304,25 +1321,65 @@ function machineWait(w) {
 // five minutes says too little of the machine now to be drawn as current.
 const MACHINE_STALE_SECONDS = 300;
 
-// The strip's pool (359 R8, 450 R7, 455 R4, R5), from `st.machine` alone: a heading line, `cpu
-// <load>/<cores>` only when the reading holds both, never a stand-in figure, in the wait colour
-// while load passes the cores, and `mem ok`, `mem pressure` or `mem –`, each titled with when the
-// reading was taken; a meter of the slots, each filled by the kind of step holding it, labelled
-// by the slots used, its title the split by how each was admitted (366 R13); a CPU-load bar only
-// with both figures; and a legend of the kinds holding slots, in their meter colours. 459: the
-// memory word ends with the reading's age, ` · 3m ago`, counted from `now`, the time the state
-// was served (`st.at`); past `MACHINE_STALE_SECONDS` both words read `stale`, muted, never `ok`
-// or the wait colour, and the bar is left out, so an old reading never passes for a live one.
+// Bytes as GB of 2³⁰, to one decimal (464 R7), as `status`'s `_gb()` says them; `whole` drops a
+// trailing `.0`, as a memory's has reads (`of 32`).
+function gb(bytes, whole) {
+  const said = (bytes / 2 ** 30).toFixed(1);
+  return whole ? said.replace(/\.0$/, "") : said;
+}
+
+// A ratio, wanted over has, as the strip says it (464 R5): `1.2×`.
+function ratio(r) {
+  return `${r.toFixed(1)}×`;
+}
+
+// What the strip's bar says of itself (464 R8), after the resource that binds.
+const MACHINE_BAR_SAYS = "the meter is what the factory handed out to its steps, by weight; this bar is what the machine carries, every process included";
+
+// A memory figure's hover (464 R7): `<wanted> GB wanted of <has>: <parts> · read at <at>`, each
+// recorded part in its words, and what the kernel says of pressure; with no figures, when it was
+// read; with no reading, `no memory reading yet`.
+function memoryTitle(r, figures) {
+  if (!r) return "no memory reading yet";
+  const p = (figures && r.mem_parts) || {};
+  const parts = [];
+  if (Number.isFinite(p.in_use)) parts.push(`${gb(p.in_use)} in use`);
+  if (Number.isFinite(p.compressed) && Number.isFinite(p.compressor)) parts.push(`${gb(p.compressed)} compressed into ${gb(p.compressor)}`);
+  if (Number.isFinite(p.swapped)) parts.push(`${gb(p.swapped)} swapped`);
+  const said = figures ? `${gb(r.mem_wanted)} GB wanted of ${gb(r.mem_has, true)}${parts.length ? `: ${parts.join(", ")}` : ""} · ` : "";
+  const kernel = r.mem_critical === true ? " · the kernel reports critical memory pressure"
+    : r.pressure === true ? " · the kernel reports memory pressure" : "";
+  return `${said}read at ${r.at}${kernel}`;
+}
+
+// The strip's pool (359 R8, 450 R7, 455 R4, R5, 464), from `st.machine` alone, in one gauge as
+// wide as its slots (`--slots`, R9): a heading line, `Machine` on the left and, at the meter's
+// right edge, `cpu <r>×`, the load over the cores, only while the reading holds both, never a
+// stand-in, and `mem <r>×`, memory wanted over has (`mem –` with none), joined by ` · `, each in
+// the wait colour past 1×, memory's also under the kernel's pressure and the stop colour at its
+// critical level, each hover its units, parts and when it was read (R5, R7); a meter of the
+// slots, each filled by the kind of step holding it, labelled by the slots used, its title the
+// split by how each was admitted (366 R13); one bar, filled to the higher ratio and coloured by
+// the resource that binds (R8); then a legend of the kinds holding slots. 459, R6: a reading older
+// than `MACHINE_STALE_SECONDS` by `now`, the time the state was served (`st.at`), reads `cpu
+// stale · mem stale · <age> ago`, muted, with no ratio and no bar; a fresh one shows no age.
 function machineLine(m, now) {
   if (!m) return null;
   const r = m.reading;
   const age = r ? Math.max(Math.round(now - Date.parse(r.at) / 1000), 0) : NaN;
   const stale = age > MACHINE_STALE_SECONDS;
-  const ago = Number.isFinite(age) ? ` · ${dur(age)} ago` : null;
-  const both = Boolean(r && Number.isFinite(r.load) && Number.isFinite(r.cores) && r.cores > 0);
-  const when = !r ? "no memory reading yet" : `read at ${r.at}${r.stalled === true ? " · stalled" : ""}`;
-  const mem = stale ? "stale"
-    : !r || (r.pressure !== true && r.pressure !== false) ? "–" : r.pressure ? "pressure" : "ok";
+  const cpu = r && Number.isFinite(r.load) && Number.isFinite(r.cores) && r.cores > 0 ? r.load / r.cores : null;
+  const figures = Boolean(r && Number.isFinite(r.mem_wanted) && Number.isFinite(r.mem_has) && r.mem_has > 0);
+  const mem = figures ? r.mem_wanted / r.mem_has : null;
+  const cpuTitle = cpu === null ? null
+    : `${r.load.toFixed(1)} threads runnable on ${r.cores} cores · read at ${r.at}${r.stalled === true ? " · stalled" : ""}`;
+  const memClass = stale ? "m-mem stale" : r && r.mem_critical === true ? "m-mem critical"
+    : (mem !== null && mem > 1) || (r && r.pressure === true) ? "m-mem over" : "m-mem";
+  const cpuSpan = cpu === null ? null
+    : h("span", { class: stale ? "m-cpu stale" : cpu > 1 ? "m-cpu over" : "m-cpu", title: cpuTitle },
+      stale ? "cpu stale" : `cpu ${ratio(cpu)}`);
+  const memSpan = h("span", { class: memClass, title: memoryTitle(r, figures) },
+    stale ? "mem stale" : `mem ${mem === null ? "–" : ratio(mem)}`, stale ? ` · ${dur(age)} ago` : null);
   const cells = [];
   for (const [k, n] of Object.entries(m.by_kind || {})) {
     for (let i = 0; i < n && cells.length < m.slots; i++) cells.push(h("span", { class: `cell k-${k}` }));
@@ -1330,15 +1387,20 @@ function machineLine(m, now) {
   while (cells.length < m.slots) cells.push(h("span", { class: "cell" }));
   const by = m.by_admission;
   const kinds = Object.entries(m.by_kind || {});
+  // The bar binds on the higher ratio, memory on a tie, only while the reading is fresh.
+  const binds = stale || (cpu === null && mem === null) ? null
+    : mem !== null && (cpu === null || mem >= cpu) ? "mem" : "cpu";
+  const high = binds === "mem" ? mem : cpu;
+  const slots = Number.isInteger(m.slots) && m.slots >= 0 ? m.slots : 0;
   return h("div", { class: "m-part" },
-    h("div", { class: "m-headline" }, h("h2", { class: "m-head" }, "Machine"),
-      both && stale ? h("span", { class: "m-cpu stale", title: when }, " cpu stale")
-        : both ? h("span", { class: r.load > r.cores ? "m-cpu over" : "m-cpu", title: when }, ` cpu ${r.load.toFixed(1)}/${r.cores}`) : null,
-      h("span", { class: stale ? "m-mem stale" : mem === "pressure" ? "m-mem over" : "m-mem", title: when }, ` mem ${mem}`, ago)),
-    h("div", { class: "meter", role: "img", "aria-label": `${m.used} of ${m.slots} slots used`,
-      title: by ? `slots by measured fit ${by.fit}, by fixed weight ${by.weight}` : null }, cells),
-    both && !stale ? h("div", { class: "cpu-bar", "aria-hidden": "true" },
-      h("div", { class: "fill", style: `width: ${Math.round(Math.min(r.load / r.cores, 1) * 100)}%` })) : null,
+    h("div", { class: "m-gauge", style: `--slots: ${slots}` },
+      h("div", { class: "m-headline" }, h("h2", { class: "m-head" }, "Machine"),
+        h("span", { class: "m-figs" }, cpuSpan, cpuSpan ? " · " : null, memSpan)),
+      h("div", { class: "meter", role: "img", "aria-label": `${m.used} of ${m.slots} slots used`,
+        title: by ? `slots by measured fit ${by.fit}, by fixed weight ${by.weight}` : null }, cells),
+      binds ? h("div", { class: "machine-bar", "aria-hidden": "true",
+        title: `${binds === "mem" ? "memory" : "cpu"} binds at ${ratio(high)}: ${MACHINE_BAR_SAYS}` },
+        h("div", { class: `fill ${binds}`, style: `width: ${Math.round(Math.min(high, 1) * 100)}%` })) : null),
     kinds.length ? h("ul", { class: "legend", "aria-label": "slots by kind" },
       kinds.map(([k, n]) => h("li", { class: `k-${k}` }, `${k} ${n}`))) : null);
 }

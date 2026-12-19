@@ -934,9 +934,11 @@ def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
 FACTORY_SCRIPTS = [
     FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
 ]  # fmt: skip
-# `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365).
+# `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365);
+# `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464).
 OWN_ENV = {
-    "memory_pressure", "_stop", "_sdlc", "run_step", "_run_one", "_run_group", "_kill_group",
+    "memory_pressure", "memory_figures", "_stop", "_sdlc", "run_step", "_run_one", "_run_group",
+    "_kill_group",
 }  # fmt: skip
 # The host's commands and `claude`, each of which must take `child_env()`: the check, the build
 # and `claude` with a step's share of `[machine] slots` (one argument), the setup and the UI
