@@ -24,12 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-19-24] [idea] An approver's ESCALATE carries only choices: information moves to the landing's yes, and each actionable look shows its risk and offers what to do
-
-Across the last 80 factory changes the approver escalated 14, 5 of them for looks alone, and every one of the 16 looks was answered `seen` and changed nothing, yet they were not alike: six only informed (a question's wording, a reading's source, a test that leans on the session), three were open findings (security Mediums, a code review's Important) that `seen` filed nowhere, so one is still a loose follow-up, three were departures from the spec that the person accepted without being offered "accept as built", two were person-only checks and two were "reconsider the approach". The person types `seen` for each in `/sdlc-factory:decide`, and nothing on a look says how risky it is or what they could do about it. An ESCALATE should mean a choice to make, never something to read: a look that only informs is no reason to escalate, and the approver lists it under the READY's things shown at landing, which the landing's question shows and its yes counts as seen, as defaults carried to the landing are confirmed today; a look that needs action says what breaks if it is wrong and how bad (the finding's severity), and offers choices instead of `seen`: accept as built, file it as a bug or seed so it can't be lost, or send it back with a fix; a person-only check is a person's step, and reconsidering the approach is a restart's choice, neither a look. What stays escalated is unchanged: an open Critical or High finding, a destructive operation, a secret, or a published interface the person hasn't approved, each now with its options.
-Theme: factory
-Raised 2026-12-19.
-
 ## [2026-12-19-23] [nit] rename the `.flag` rule to `.reg-problem`
 
 Left undone by 457-one-action-row-and-drawer-head, filed as a nit when it landed: `board.html`'s `.flag` rule now styles one line, the register view's `register: can't read` problem (`seedsView()`); its name says a card's flag line, which 457 removed. Rename it to what it is (`.reg-problem`) in a change of its own.
