@@ -475,7 +475,9 @@ refused for the machine's room, never counted and mended under a whole-session h
 round records (`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the clock only
 for a park (`now`, which its caller may give): a host's check exiting the base branch's
 `[park] exit` parks the change on the resource it names until a retry,
-with a deadline from the base branch alone, past which it stops, by the rules
+with a deadline from the base branch alone, past which it stops, and an agent step parks it the
+same way (`PARKED: agent`, 468) rather than start a session into memory pressure from outside
+the factory (`outside_pressure()`, the reading's one rule), by the rules
 `plugins/factory/scripts/parking.py`'s docstring states, loaded and bound as `landing.py` is, with
 `ready`'s list; what a build waits on and the hold (`runs/held.md`, `hold`) live in
 `plugins/factory/scripts/holding.py`, its docstring their rules, loaded and bound the same way;

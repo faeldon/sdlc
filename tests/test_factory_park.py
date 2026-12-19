@@ -626,3 +626,193 @@ def test_a_landing_gate_past_its_memory_wait_names_memory(tmp_path, capfd, monke
     out = json.loads(capfd.readouterr().out)
     assert code == 1 and "memory" in out["problem"], out
     assert not _parked(root).exists()
+
+
+# ---------------------------------------------------------------- 468: the agent park (R6–R9)
+
+
+GB = 2**30
+FIGURES = {"wanted": 18 * GB, "has": 16 * GB, "parts": {}, "critical": False}
+# Outside pressure: 8 GB in one process outside, the factory's own (pid 400) 1 GB.
+OUTSIDE_PROCS = [
+    {"pid": 300, "ppid": 1, "bytes": 8 * GB, "name": "examplecached"},
+    {"pid": 400, "ppid": 1, "bytes": GB, "name": "python3"},
+]
+# The factory's own: its steps hold 10 GB, the largest outside 1 GB.
+OWN_PROCS = [
+    {"pid": 300, "ppid": 1, "bytes": GB, "name": "examplecached"},
+    {"pid": 400, "ppid": 1, "bytes": 10 * GB, "name": "python3"},
+]
+
+
+def _memory(monkeypatch, pressure, procs=OUTSIDE_PROCS) -> None:
+    """The agent's one reading: `pressure` the first time memory is read, then none, so a
+    session that starts isn't held by a stand-in that never clears."""
+    answers = iter([pressure])
+    monkeypatch.setattr(factory, "memory_pressure", lambda: next(answers, None))
+    monkeypatch.setattr(factory, "memory_figures", lambda: dict(FIGURES))
+    monkeypatch.setattr(factory, "process_list", lambda: [dict(p) for p in procs])
+    monkeypatch.setattr(factory, "_factory_roots", lambda where: {400})
+
+
+def _sessions(monkeypatch) -> list[list[str]]:
+    """A stand-in `_claude()` whose builder reply passes, recording each argv it was given."""
+    started = []
+
+    def claude(argv, cwd):
+        started.append(argv)
+        reply = "Built it.\n\n## Evidence\n\n```\n$ ./check.sh\n```\n"
+        return 0, [reply], None, None, [{"command": "./check.sh", "exit": 0, "why": None,
+                                         "output": ""}]  # fmt: skip
+
+    monkeypatch.setattr(factory, "_claude", claude)
+    return started
+
+
+def _agent(root, capsys, task="build", role=None) -> tuple[int, dict]:
+    return _run(capsys, factory.cmd_agent, root, "008", task, role, None)
+
+
+def test_agent_parks_under_outside_pressure(tmp_path, capsys, monkeypatch) -> None:
+    """468 R6: under outside pressure `agent --task build` starts no session and writes nothing
+    but the park: `PARKED: agent`, round 1, `OUTSIDE_BUSY`, vouched, the base branch's retry and
+    deadline; it prints `parked` and exits 0."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    _at(monkeypatch, T0)
+    _memory(monkeypatch, True)
+    started = _sessions(monkeypatch)
+    monkeypatch.setattr(factory, "record_closes", lambda *a: (_ for _ in ()).throw(AssertionError))
+    code, out = _agent(root, capsys)
+    assert code == 0 and started == [], out
+    park = out["parked"]
+    assert (park["step"], park["round"]) == ("agent", 1), park
+    assert (park["resource"], park["holder"]) == (
+        factory.OUTSIDE_BUSY["resource"], factory.OUTSIDE_BUSY["holder"],
+    ) == ("memory", "a process outside the factory")  # fmt: skip
+    assert park["retry"] == _stamp(T0 + timedelta(minutes=5)), park
+    assert park["deadline"] == _stamp(T0 + timedelta(minutes=60)), park
+    path = _parked(root)
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("PARKED: agent\nROUND: 1\n") and factory.vouched(root, folder, path)
+    assert "examplecached" not in text, "the process's name stays out of the record"
+    for written in ("runs/builder.sessions", "runs/costs.jsonl", "runs/mended", "build/round-1.md"):
+        assert not (folder / written).exists(), written
+
+
+def test_a_re_park_keeps_its_since_and_deadline(tmp_path, capsys, monkeypatch) -> None:
+    """468 R6: a second agent park of the same round keeps the first's `SINCE` and deadline and
+    counts the attempt."""
+    root = _change(tmp_path, stage="build")
+    _sessions(monkeypatch)
+    _at(monkeypatch, T0)
+    _memory(monkeypatch, True)
+    first = _agent(root, capsys)[1]["parked"]
+    _at(monkeypatch, T0 + timedelta(minutes=7))
+    _memory(monkeypatch, True)
+    again = _agent(root, capsys)[1]["parked"]
+    assert (again["since"], again["deadline"]) == (first["since"], first["deadline"]), again
+    assert again["attempts"] == 2 and again["retry"] == _stamp(T0 + timedelta(minutes=12))
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["own", "none", "unread", "no-git", "spec"],
+)
+def test_agent_starts_as_today_otherwise(tmp_path, capsys, monkeypatch, case) -> None:
+    """468 R7: pressure the factory's own steps account for, no pressure, no reading, no git
+    common dir, or a task outside `TASK_STEP`: the session starts, and no park is written."""
+    root = _change(tmp_path, stage="build" if case != "spec" else "design")
+    started = _sessions(monkeypatch)
+    if case == "own":
+        _memory(monkeypatch, True, OWN_PROCS)
+    elif case == "none":
+        _memory(monkeypatch, False)
+    elif case == "unread":
+        _memory(monkeypatch, None)
+    else:
+        _memory(monkeypatch, True)
+    if case == "no-git":
+        monkeypatch.setattr(factory, "_slot_dir", lambda root: None)
+    task = "spec" if case == "spec" else "build"
+    _agent(root, capsys, task)
+    assert len(started) == 1, f"{case}: no session started"
+    assert not _parked(root).exists(), case
+
+
+def test_agent_removes_its_own_park_as_a_session_starts(tmp_path, capsys, monkeypatch) -> None:
+    """468 R9: the session that starts once the pressure clears removes the agent park."""
+    root = _change(tmp_path, stage="build")
+    started = _sessions(monkeypatch)
+    _at(monkeypatch, T0)
+    _memory(monkeypatch, True)
+    _agent(root, capsys)
+    assert _parked(root).is_file()
+    _at(monkeypatch, T0 + timedelta(minutes=6))
+    _memory(monkeypatch, False)
+    code, out = _agent(root, capsys)
+    assert code == 0 and len(started) == 1, out
+    assert not _parked(root).exists(), "a session that started left its park"
+
+
+def test_agent_never_removes_a_gate_park(tmp_path, capsys, monkeypatch) -> None:
+    """468 R9: a gate's park (here a stale one, another round's) is the gate's to remove."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    started = _sessions(monkeypatch)
+    _at(monkeypatch, T0)
+    cfg = factory.load_config(root)[0]
+    busy = dict(factory.MEMORY_BUSY)
+    factory.parking._gate_busy(root, folder, 5, busy, cfg, False)
+    capsys.readouterr()
+    _memory(monkeypatch, False)
+    code, out = _agent(root, capsys)
+    assert code == 0 and len(started) == 1, out
+    assert _parked(root).read_text(encoding="utf-8").startswith("PARKED: gate\n")
+
+
+def test_verdicts_reads_an_agent_park_until_its_retry(tmp_path, capsys, monkeypatch) -> None:
+    """468 R8: in front of round 1's build, the park names `parked` until its retry, then the
+    build; past its deadline a stop whose way is `parked`."""
+    root = _change(tmp_path, stage="build")
+    _sessions(monkeypatch)
+    _at(monkeypatch, T0)
+    _memory(monkeypatch, True)
+    _agent(root, capsys)
+    out = _verdicts(root, capsys, T0 + timedelta(minutes=2))
+    assert (out["next"], out["round"]) == ("parked", 1), out
+    assert out["parked"]["step"] == "agent" and not out["park_stale"], out
+    out = _verdicts(root, capsys, T0 + timedelta(minutes=5))
+    assert (out["next"], out["round"]) == ("build", 1), out
+    out = _verdicts(root, capsys, T0 + timedelta(minutes=61))
+    assert (out["next"], out["way"]) == ("stop", "parked"), out
+    assert any("parked past its deadline" in p for p in out["problems"]), out
+
+
+def test_an_agent_park_for_another_round_is_stale(tmp_path, capsys, monkeypatch) -> None:
+    """468 R8: an agent park for another round, or in front of a step that starts no session, is
+    passed over, and `verdicts --record` removes it."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    _sessions(monkeypatch)
+    _at(monkeypatch, T0)
+    _memory(monkeypatch, True)
+    _agent(root, capsys)
+    text = _parked(root).read_text(encoding="utf-8").replace("ROUND: 1\n", "ROUND: 3\n")
+    factory._vouch(root, folder, _parked(root), text)
+    _parked(root).write_text(text, encoding="utf-8")
+    out = _verdicts(root, capsys, T0 + timedelta(minutes=1))
+    assert (out["next"], out["park_stale"]) == ("build", True), out
+    # In front of the gate, which starts no session, round 1's park is stale too.
+    _build_report(root, 1)
+    _gate_config(root, "true")
+    text = text.replace("ROUND: 3\n", "ROUND: 1\n")
+    factory._vouch(root, folder, _parked(root), text)
+    _parked(root).write_text(text, encoding="utf-8")
+    out = _verdicts(root, capsys, T0 + timedelta(minutes=1), _head(root), record=True)
+    assert (out["next"], out["park_stale"]) == ("gate", True), out
+    assert not _parked(root).exists(), "verdicts --record left a stale agent park"
+
+
+def _head(root: Path) -> str:
+    return _git(root, "rev-parse", "--short", "HEAD")

@@ -7,13 +7,16 @@ rework is handed (`cheap_nits()`), whether the approver's reply disagrees with i
 (`decision_preamble()`), the open defaults a READY may not carry to the landing (`uncarried()`),
 an ESCALATE with no reason the script reads (`unreasoned()`), and the gate as it stands
 (`_gate_state()`, `read_gate()`) and the park in front of it (`_park_state()`), read with
-`parking.py`'s reader. What a round changed (`reworked()`) and a round only answers wrote
-(`answer_round()`) are `factory.py`'s, since it reads them too. It decides from the rounds alone,
-reading no state file but `runs/mended`, the vouched `runs/parked.md`, the vouched
-`runs/edited.md` (an agent's edit of `decisions.md` or
-`spec.md`, a stop), the vouched `runs/unrun` (a reviewer reply whose session couldn't run its
-commands for the machine's room, never counted, 419), the vouched `build/land-accept.md` and
-whether `checks.md` exists (whether
+`parking.py`'s reader, and an agent step's park under memory held outside the factory (`PARKED:
+agent`, 468), read once the step is chosen, in front of it (`_agent_park()`,
+`_read_agent_park()`). A reviewer reply unrun by memory held outside the factory gets one fresh
+`review`, recorded as `<role> <round> outside` in `runs/mended`, before it spends its mend. What
+a round changed (`reworked()`) and a round only answers wrote (`answer_round()`) are
+`factory.py`'s, since it reads them too. It decides from the rounds alone, reading no state file
+but `runs/mended`, the vouched `runs/parked.md`, the vouched `runs/edited.md` (an agent's edit of
+`decisions.md` or `spec.md`, a stop), the vouched `runs/unrun` (a reviewer reply whose session
+couldn't run its commands for the machine's room, never counted, 419), the vouched
+`build/land-accept.md` and whether `checks.md` exists (whether
 `precheck` has recorded an attempt on the build as it stands, `prechecked()`, 308), the vouched
 answered records (`build/round-<N>.answered.md`) and the vouched
 directed records (`build/round-<N>.directed.md`, each direction of the person's and each answer a
@@ -307,11 +310,19 @@ def loop_state(
     # A last-round reply whose session couldn't run its commands for the machine's room (419 R8),
     # or with no verdict read, its lines disagreeing or none at all (301), or a CHANGES with no
     # change (419 R1).
+    # A reply unrun by memory held outside the factory gets one fresh review instead of its mend
+    # (468 R13): no problem, so the round reads `review` with the role missing.
+    reruns = factory.outside_reruns(folder)
     for role in factory.REVIEWERS if last else ():
         rel = f"reviews/round-{last['round']}/{role}.md"
         reply = folder / rel
         if rel in run["unrun"] and reply.is_file():
             problem = factory.unrun_problem(rel, run["unrun"][rel])
+            if factory.outside_unrun(run["unrun"][rel]) and (role, last["round"]) not in reruns:
+                # `read_rounds()` gave it as a problem: the fresh review answers it instead.
+                while problem in problems:
+                    problems.remove(problem)
+                continue
             mendable.setdefault(role, []).append(problem)
         elif factory.verdict_unread(reply):
             problem = factory.unread_problem(last["round"], role, "round", reply)
@@ -438,6 +449,9 @@ def loop_state(
         out["next"], out["round"] = "direct", last["round"]
     else:
         out["next"], out["round"], out["exhausted"] = "approve", last["round"], exhausted
+    # An agent's park stands in front of the step just chosen, never a gate (468 R8).
+    if agent_park := _agent_park(root, folder, cfg):
+        _read_agent_park(out, agent_park, problems, now)
     # The round's reading as an answer's round, at a review alone (257).
     out["answered"] = run["answered"].get(out["round"]) if out["next"] == "review" else None
     # The cheap nits a rework is handed, the round's own (`cheap_nits()`), and the ones the round
@@ -553,11 +567,47 @@ def _park_state(
         park = None
     if park is None or not factory.vouched(root, folder, path):
         return None, f"{rel} isn't a park record the script wrote: remove it, then rerun", False
+    if park["step"] == "agent":
+        # An agent's park (468) stands in front of the step `loop_state()` names, read once that
+        # step is known (`_agent_park()`), never in front of a gate.
+        return None, None, False
     if park["round"] != built or not waiting:
         return None, None, True
     park = factory.parking.capped_park(park, cfg)
     park["expired"] = now >= factory._stamp_time(park["deadline"])
     return park, park_problem(park) if park["expired"] else None, False
+
+
+def _agent_park(root: Path, folder: Path, cfg: dict) -> dict | None:
+    """The vouched `agent` park in the folder (468 R8), its deadline cut to the base branch's
+    (`factory.parking.capped_park()`), or None: none, a gate's, or one `_park_state()` already
+    gives as a problem."""
+    path = folder / factory.PARKED
+    try:
+        park = factory.parking.read_park(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    if park is None or park["step"] != "agent" or not factory.vouched(root, folder, path):
+        return None
+    return factory.parking.capped_park(park, cfg)
+
+
+def _read_agent_park(out: dict, park: dict, problems: list[str], now: datetime) -> None:
+    """Fold an agent park into the step `loop_state()` chose (468 R8): in front of a step that
+    starts a session (`factory.TASK_STEP`'s) for its own round, `parked` until its retry and the
+    step itself from then, and past its deadline a stop whose way is `parked`; in front of any
+    other step but a stop, or for another round, stale. A stop already chosen leaves it be."""
+    if out["next"] == "stop":
+        return
+    if out["next"] not in factory.TASK_STEP.values() or out["round"] != park["round"]:
+        out["park_stale"] = True
+        return
+    park["expired"] = now >= factory._stamp_time(park["deadline"])
+    if park["expired"]:
+        problems.append(park_problem(park))
+        out.update(next="stop", way="parked", parked=park)
+    elif now < factory._stamp_time(park["retry"]):
+        out.update(next="parked", parked=park)
 
 
 def early_stop(folder: Path, rounds: list[dict], first: int) -> tuple[list[str], list[str]]:

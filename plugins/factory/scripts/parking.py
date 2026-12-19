@@ -30,6 +30,19 @@ that waited out the machine's memory on `MEMORY_BUSY`, with or without `[park] e
 busy gate writes nothing and gives a `problem` naming what is held, which stops the train rather
 than ejecting or parking.
 
+An agent step parks too (468): `agent`, for a task `TASK_STEP` names, reads memory once before
+its hold, and when `outside_pressure()` reads that as memory held outside the factory (more
+wanted than the machine has even with every factory step's memory freed, and one process outside
+holding more than the whole factory) it starts no session and writes `PARKED: agent` for the
+round `verdicts` named, on `OUTSIDE_BUSY` (`_agent_busy()`), by the same fields, deadline and
+vouching as a gate's park, written atomically, and exits 0 with `parked`. The process's name is
+never in the record, which reaches history with the change: only the machine's reading, `status`
+and the board name it. `verdicts` reads an agent park in front of any step that starts a session
+for its round (`run_state._read_agent_park()`): `parked` until the retry, the step from then on,
+and a stop whose way is `parked` past the deadline; in front of any other step, or for another
+round, it is stale. `agent` removes it as its session starts (`drop_agent_park()`), and never a
+gate's park. A landing, a patch round, a spec draft, a mend, a reask and `decided` never park.
+
 `ready` lists the changes ready to land (`ready()`, `cmd_ready()`): each open worktree's change at
 `stage: test`, or `shipped` with its worktree still open (a landing stopped after its commit), with
 a decision, its `depends_on:`, what its agent runs cost and the other ready changes its diff shares
@@ -261,6 +274,45 @@ def _gate_busy(root: Path, folder: Path, n: int, busy: dict, cfg: dict, land: bo
           f"{fields['deadline']}", file=sys.stderr, flush=True)  # fmt: skip
     out.update(parked=fields | {"notes": notes}, to=path.relative_to(root).as_posix())
     return factory.emit(out, 1)
+
+
+def _agent_busy(root: Path, folder: Path, n: int, cfg: dict, out: dict) -> int:
+    """An agent step under memory pressure from outside the factory (468 R6), the twin of
+    `_gate_busy()`: no session starts, and the change parks in `runs/parked.md` as `PARKED:
+    agent` for round `n`, on `OUTSIDE_BUSY`, its retry and deadline the base branch's `[park]`,
+    keeping those of an agent park already on this round, vouched before it is written and
+    written atomically. `out` is what `agent` prints, given `parked`. Exit 0: a park is no
+    failed step."""
+    path = folder / factory.PARKED
+    old = None
+    if path.is_file() and factory.vouched(root, folder, path):
+        old = read_park(path.read_text(encoding="utf-8"))
+    busy = dict(factory.OUTSIDE_BUSY)
+    fields, notes = park_fields(old, busy, cfg, factory._clock(), "agent", n)
+    text = park_text(fields, notes)
+    try:
+        factory._vouch(root, folder, path, text)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        factory._write_atomic(path, text)
+    except OSError as e:
+        why = f"couldn't vouch for or write {factory.PARKED.as_posix()}, so no park: {e}"
+        return factory.emit({**out, "refusals": [why]}, 1)
+    print(f"{folder.name}: {busy_line(busy)}: parked until {fields['retry']}, deadline "
+          f"{fields['deadline']}, no session started", file=sys.stderr, flush=True)  # fmt: skip
+    out.update(parked=fields | {"notes": notes}, to=path.relative_to(root).as_posix())
+    return factory.emit(out)
+
+
+def drop_agent_park(folder: Path) -> None:
+    """Remove an `agent` park as its step's session starts (468 R9); a gate's park, or a record
+    that won't read, is left as it is."""
+    path = folder / factory.PARKED
+    try:
+        park = read_park(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return
+    if park is not None and park["step"] == "agent":
+        path.unlink(missing_ok=True)
 
 
 def _pause(seconds: float) -> None:

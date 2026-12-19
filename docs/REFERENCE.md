@@ -971,7 +971,9 @@ factory run parked on a host resource (`runs/parked.md`, the factory's `[park]`,
 Building with a `⏸ parked on
 <resource>, held by <holder>;` line and, under it, its next retry and its deadline. A gate parked
 because its own wait for the machine ran out says so apart, `⏸ waited past the limit for the
-machine: slots;` (or `memory;`), the same on the board's card.
+machine: slots;` (or `memory;`), the same on the board's card. An agent step that finds the
+machine short of memory because of a process outside the factory parks the same way and says
+`memory held outside the factory`, with the retry and deadline.
 
 `status` groups the open changes by the board's columns (below), in its order, by the same rule
 (`column()` in `sdlc.py`, which the board calls): `■ Planned`, `■ Designing`, `■ Building`, `■
@@ -1291,7 +1293,12 @@ any step waits (`plugins/factory/README.md`, *The gate queue*). While any step h
 slots, `status` also prints `Machine: <used> of <slots> slots in use (…); slots by measured fit <n>,
 by fixed weight <n>`, ending with the last reading's figures, each only when read, then its age:
 `· cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32) · 3m ago`, with `, stalled`,
-`, pressure` or `, critical` inside the brackets while the reading says so. The board's Machine
+`, pressure` or `, critical` inside the brackets while the reading says so. While the last reading
+says pressure and names the largest process outside the factory, `status` prints `Machine`, its
+age included, even with no slot held, and under it `memory held by <name>, <x> GB; the factory's
+own steps hold <y> GB`; the board's strip says the same on a line of its own under the meter and
+bar, muted once the reading is stale (`plugins/factory/README.md`, *Parked under memory held
+outside the factory*). The board's Machine
 strip, one row under its header, shows three parts. Machine is one heading line, `Machine cpu
 1.2× · mem 1.1×`, each figure wanted over has: the load average over the cores, and memory wanted
 (on macOS wired, anonymous and compressed pages plus swap used; on Linux what's not available

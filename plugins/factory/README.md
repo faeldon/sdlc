@@ -550,6 +550,17 @@ spec.
   they are locked stay the host's: the plugin learns only "busy, until". A host that never sets
   `[park] exit` sees no change. The retry, the deadline, what ends a park and a busy landing gate
   are `scripts/parking.py`'s docstring.
+- **Parked under memory held outside the factory.** When the kernel reports memory pressure, the
+  machine's reading also records what the factory's own steps hold and the largest process
+  outside them. If freeing everything the factory holds would still leave more wanted than the
+  machine has, and that one process holds more than the whole factory, a build step's `agent`
+  starts no session: it parks the change (`PARKED: agent`, on `memory held outside the factory`)
+  with the base branch's `[park]` retry and deadline, prints `parked` and exits 0, and the run
+  resumes through the same `park --wait` and `verdicts`. Pressure the factory's own steps account
+  for keeps today's waits. A reviewer whose commands were all refused for memory held outside
+  gets one fresh review (`<role> <round> outside` in `runs/mended`) instead of spending its mend.
+  `/sdlc:status`'s Machine section and the board's strip name the process and its size while the
+  pressure holds; the name stays in the git common dir's reading, never in a committed file.
 - **Agents leave the whole suite to the gate.** The builder runs each slice's tests by name, and
   the reviewers read the gate's record rather than run the suite again. A full run an agent still
   wants goes through `factory.py check NNN`, which its prompt names: the base branch's `[commands]
@@ -975,7 +986,9 @@ sets a session's effort.
                                 landing gate, build and accept record is
   runs/parked.md                PARKED: gate, then what is held, by whom, since, the retry, the
                                 deadline and the attempts: a busy host's park, vouched as a gate
-                                record is, removed by the next attempt that isn't busy
+                                record is, removed by the next attempt that isn't busy; or
+                                PARKED: agent, an agent step's under memory held outside the
+                                factory, removed as its session starts
   runs/held.md                  HELD: the changes a hold waits on, then SINCE: when; for a hold
                                 whose yes approved the run, APPROVES: build or spec, RUN: its
                                 digest and SEEN: every overlap the yes was told the train

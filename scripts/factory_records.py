@@ -180,7 +180,7 @@ AGENT_TIMEOUT = 3 * 3600
 # its key lines then `- NOTE:` lines. Copies of `factory.py`'s, pinned by name and over a table of
 # cases (`tests/test_modules.py`): `status` and the board show it, and never vouch for it.
 PARKED = Path("runs") / "parked.md"
-PARKED_RE = re.compile(r"^PARKED: (gate)\s*$")
+PARKED_RE = re.compile(r"^PARKED: (gate|agent)\s*$")
 RESOURCE_RE = re.compile(r"^RESOURCE: (.+?)\s*$")
 HOLDER_RE = re.compile(r"^HOLDER: (.+?)\s*$")
 RETRY_RE = re.compile(r"^RETRY: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
@@ -2748,7 +2748,8 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
 # `gate_queue()` tries a ticket's, never removing one), the last memory reading
 # (`MACHINE_READING`), and each wait a change's steps made, in its folder (`MACHINE_WAITS`), with
 # what each step used once it held its slots (`MACHINE_USE`, 360). A park on the machine is a park
-# on `SLOT_BUSY` or `MEMORY_BUSY`.
+# on `SLOT_BUSY` or `MEMORY_BUSY`, and an agent step's park under memory pressure from outside the
+# factory a park on `OUTSIDE_BUSY` (468).
 HOLD_NAME = "sdlc-factory-gate-hold-{}.json"
 HOLD_LOCK = "sdlc-factory-gate-hold-{}.lock"
 HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
@@ -2759,6 +2760,7 @@ MACHINE_USE = Path("runs") / "machine-use.jsonl"
 ADMISSIONS = ("fit", "weight")
 SLOT_BUSY = {"resource": "gate slot", "holder": "another gate", "until": None}
 MEMORY_BUSY = {"resource": "memory", "holder": "other processes", "until": None}
+OUTSIDE_BUSY = {"resource": "memory", "holder": "a process outside the factory", "until": None}
 # Why a wait went on, as `machine_waits()` gives a row's seconds: the pool's slots, memory, or a
 # row that names neither.
 WAIT_CAUSES = ("pool", "memory", "unknown")
@@ -2813,7 +2815,10 @@ def read_reading(text: str) -> dict | None:
     memory wanted and has (464 R4), each None unless well formed, as an older factory's file has
     none: `mem_wanted`, a whole number of 0 or more; `mem_has`, of 1 or more; `mem_parts`, an
     object of which only `MEMORY_PARTS` are kept, each a whole number of 0 or more; and
-    `mem_critical`, a bool."""
+    `mem_critical`, a bool. And whose memory it is (468 R14), each None unless well formed:
+    `mem_own`, a whole number of 0 or more; `mem_outside`, `{name, bytes}`, its name a non-empty
+    string once its C0 and C1 control characters are dropped, cut to `PROCESS_NAME_CUT`, its
+    bytes a whole number of 0 or more."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -2838,7 +2843,24 @@ def read_reading(text: str) -> dict | None:
         "mem_has": has if _whole(has) and has >= 1 else None,
         "mem_parts": parts if isinstance(parts, dict) else None,
         "mem_critical": critical if isinstance(critical, bool) else None,
+        "mem_own": own if _whole(own := data.get("mem_own")) and own >= 0 else None,
+        "mem_outside": _outside_of(data.get("mem_outside")),
     }
+
+
+# The longest process name a reading keeps (468): `factory.py`'s `PROCESS_NAME_CUT`.
+PROCESS_NAME_CUT = 64
+
+
+def _outside_of(value: object) -> dict | None:
+    """A reading's `mem_outside`, cleaned (468 R14), or None for one that won't read."""
+    if not isinstance(value, dict) or not isinstance(value.get("name"), str):
+        return None
+    name = CONTROL_RE.sub("", value["name"])[:PROCESS_NAME_CUT]
+    size = value.get("bytes")
+    if not name or not _whole(size) or size < 0:
+        return None
+    return {"name": name, "bytes": size}
 
 
 # The parts of memory wanted a reading may name (464 R4), as `factory.py`'s `figures_of()` names

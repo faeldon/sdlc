@@ -66,6 +66,7 @@ EXEMPT = {
     "_LOCK_DEPTH": "checked: a call is refused while it shows `_main_lock()` held",
     "RETIRED_KEYS": "a constant table no code writes",
     "_READING": "cleared by `_read_memory()` before each memory reading it keeps",
+    "_LAST_READING": "rewritten by `_read_memory()` with each reading, before any reader takes it",
     "factory": "a binding, set to `factory.py`'s globals as the module loads",
     "sdlc": "a binding, set to `sdlc.py`'s globals as the module loads",
 }

@@ -437,3 +437,151 @@ def test_the_board_shows_an_unrun_reply_as_unrun(tmp_path, capsys, monkeypatch) 
     problems = []
     records.card_reading(other / FOLDER, problems, ledger)
     assert problems == [records.UNRUN_FORGED], problems
+
+
+# ---------------------------------------------------------------- 468: memory held outside
+
+
+OUTSIDE = (
+    f"{NAME}: memory held outside the factory stayed short for 300s, so the command didn't run"
+)
+OUTSIDE_CALL = ("uv run pytest -q", f"Exit code 75\n{OUTSIDE}", True)
+GB = 2**30
+OUTSIDE_READING = {
+    "pressure": True, "mem_wanted": 18 * GB, "mem_has": 16 * GB, "mem_own": GB,
+    "mem_outside": {"name": "examplecached", "bytes": 8 * GB},
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "reading, what",
+    [
+        (OUTSIDE_READING, "memory held outside the factory"),
+        ({**OUTSIDE_READING, "mem_own": 10 * GB}, "memory"),
+        (None, "memory"),
+    ],
+)
+def test_command_run_names_memory_held_outside(tmp_path, capfd, monkeypatch, reading, what) -> None:
+    """468 R11: a memory wait that runs out with its last reading outside the factory's own names
+    it, `ROOM_WHAT`'s third value; otherwise `memory`, as before. The exit stays 75 and
+    `ROOM_RE` reads every one."""
+    root = _change(tmp_path)
+
+    @contextmanager
+    def full(*a, **k):
+        raise factory.MemoryWaitExpired(300, reading)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(factory, "machine_slots", full)
+    script = "eval 'true' < /dev/null && pwd -P >| /dev/null"
+    code = factory.cmd_command_run(root, NAME, "normal", None, script)
+    assert code == factory.COMMAND_BUSY_EXIT
+    err = capfd.readouterr().err.strip()
+    assert err == f"{NAME}: {what} stayed short for 300s, so the command didn't run", err
+    assert factory.ROOM_RE.search(err) and factory._refused_for_room({"exit": 75, "output": err})
+    assert factory.ROOM_WHAT == ("the machine's slots", "memory", "memory held outside the factory")
+
+
+def test_the_wait_keeps_its_last_reading_for_the_line(tmp_path, monkeypatch) -> None:
+    """468 R11: `machine_slots()`' memory wait gives up carrying the last reading it took."""
+    root = _change(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.2)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(factory, "memory_pressure", lambda: True)
+    monkeypatch.setattr(
+        factory,
+        "memory_figures",
+        lambda: {"wanted": 18 * GB, "has": 16 * GB, "parts": {}, "critical": False},
+    )
+    monkeypatch.setattr(
+        factory,
+        "process_list",
+        lambda: [{"pid": 300, "ppid": 1, "bytes": 8 * GB, "name": "examplecached"}],
+    )
+    with (
+        pytest.raises(factory.MemoryWaitExpired) as e,
+        factory.machine_slots(root, factory.machine_of(4), NAME, "agent"),
+    ):
+        raise AssertionError("it ran under memory pressure")
+    assert e.value.reading["mem_outside"]["name"] == "examplecached", e.value.reading
+    assert factory.outside_pressure(e.value.reading)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "results, marked",
+    [
+        ([OUTSIDE_CALL, OUTSIDE_CALL], True),
+        ([OUTSIDE_CALL, REFUSED], False),
+        ([OUTSIDE_CALL, STARVED], False),
+        # A 75 with no line is no refusal: no reason at all, so no mark.
+        ([BARE_75], None),
+    ],
+)
+def test_unrun_reply_marks_memory_held_outside(results, marked) -> None:
+    """468 R12: every call refused for room carrying the outside line marks the reason
+    (`OUTSIDE_MARK`); any other mix is today's reason, word for word."""
+    got = factory.unrun_reply(_calls(*results), "UNRUN: tests\n")
+    want = f"{len(results)} of {len(results)} commands refused for room"
+    if marked is None:
+        assert got is None, got
+    else:
+        assert got == (f"{want}, {factory.OUTSIDE_MARK}" if marked else want), got
+    assert factory.OUTSIDE_MARK == "memory held outside the factory"
+
+
+def test_an_outside_unrun_reply_gets_one_fresh_review(tmp_path, capsys, monkeypatch) -> None:
+    """468 R13: a reviewer unrun by memory held outside spends no mend: `verdicts` names `review`
+    with the role missing, the review appends `<role> 1 outside` to `runs/mended` and files its
+    reply over the unrun one; a second outside-unrun reply is today's mend. No reader counts the
+    line as a mend or a reask."""
+    root = _change(tmp_path)
+    folder = root / FOLDER
+    _build_report(root, 1)
+    _review_all(root, capsys, monkeypatch, PASS, RAN, roles=FULL[1:])
+    _session(monkeypatch, PASS, OUTSIDE_CALL)
+    assert _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)[0] == 0
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["missing"]) == ("review", 1, ["code"]), out["problems"]
+    assert out["problems"] == [] and out["mend"] == [], out
+    # The fresh review is unrun by the same pressure again: the line is there, and it is a mend.
+    _session(monkeypatch, PASS, OUTSIDE_CALL)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
+    assert code == 0, out
+    mended = folder / factory.MENDED
+    assert mended.read_text(encoding="utf-8") == "code 1 outside\n"
+    assert factory.mended(folder) == set() and factory.reasked(folder) == set()
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["code"]), out
+    # The mend runs: its commands run, and the round reads.
+    _session(monkeypatch, PASS, RAN)
+    assert _run(capsys, factory.cmd_agent, root, "008", "mend", "code", None)[0] == 0
+    assert mended.read_text(encoding="utf-8") == "code 1 outside\ncode 1\n"
+    assert _verdicts(root, capsys)["next"] == "approve"
+
+
+def test_a_failed_fresh_review_takes_its_line_back(tmp_path, capsys, monkeypatch) -> None:
+    """468 R13: a fresh review whose session fails removes its `outside` line again, so the rerun
+    is still owed."""
+    root = _change(tmp_path)
+    folder = root / FOLDER
+    _build_report(root, 1)
+    _review_all(root, capsys, monkeypatch, PASS, RAN, roles=FULL[1:])
+    _session(monkeypatch, PASS, OUTSIDE_CALL)
+    _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (1, [], "claude exited 1", None))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
+    assert code == 1, out
+    assert (folder / factory.MENDED).read_text(encoding="utf-8") == ""
+    assert _verdicts(root, capsys)["missing"] == ["code"]
+
+
+def test_an_unrun_reply_not_outside_is_still_a_mend(tmp_path, capsys, monkeypatch) -> None:
+    """468 R13: a reply unrun for slots, or for memory the factory holds, is today's mend."""
+    root = _change(tmp_path)
+    _build_report(root, 1)
+    _review_all(root, capsys, monkeypatch, PASS, RAN, roles=FULL[1:])
+    _session(monkeypatch, PASS, OUTSIDE_CALL, REFUSED)
+    _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["code"]), out

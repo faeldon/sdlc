@@ -6614,7 +6614,11 @@ def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
 # in `HOLD_NAME` (change, kind, step, weight, the slots held, since) and its liveness in
 # `HOLD_LOCK`, held on an open descriptor and taken before the content is written, as a ticket's
 # is (R4); only `machine_slots()` removes a dead one (`_clear_dead_holds()`). Each memory reading
-# is kept in `MACHINE_READING` (R5), and a step that waited appends its wait to its change's
+# is kept in `MACHINE_READING` (R5), under pressure with whose memory it is (468): the bytes the
+# factory's own steps hold (`mem_own`) and the largest process outside the factory by name
+# (`mem_outside`), a name that stays in the git common dir, never in a tree. `outside_pressure()`
+# reads it before an agent session starts, which parks rather than start into pressure it can't
+# free (`PARKED: agent`). A step that waited appends its wait to its change's
 # `MACHINE_WAITS` (R10), and, once it held its block, what it used in `MACHINE_USE` (360 R1).
 # `sdlc`'s `factory_records.py` keeps copies of these names, pinned by `tests/test_modules.py`;
 # `sdlc.py`'s `machine_use()` reads them for the board.
@@ -6713,6 +6717,9 @@ def _note_ticket(where: Path, token: str, **fields: object) -> None:
 # The raw reading `_short_of_memory()` made last (True, False or None), for `MACHINE_READING`; a
 # stand-in for it sets none, and its answer is kept instead.
 _READING: dict[str, bool | None] = {}
+# The last reading `_read_memory()` kept, as it wrote it (468), for `outside_pressure()` alone:
+# `agent`'s start and `command-run`'s give-up line read it, admission never.
+_LAST_READING: dict[str, dict] = {}
 
 
 def _read_memory(where: Path, cpu: dict | None = None) -> bool:
@@ -6723,7 +6730,10 @@ def _read_memory(where: Path, cpu: dict | None = None) -> bool:
     memory reading alone. And memory wanted and has (464 R3), `memory_figures()`'s, as
     `mem_wanted`, `mem_has`, `mem_parts` and, where the platform names a level, `mem_critical`:
     a record too, left out when they won't read, and never passed back, so no ratio of them ever
-    admits or holds a step."""
+    admits or holds a step. Under pressure alone, `mem_own`, the bytes the factory's own steps
+    hold, and `mem_outside`, the largest process outside them by name and bytes (468 R4), left
+    out when the process list won't read; the dict kept is left in `_LAST_READING` for
+    `outside_pressure()`, the one rule that reads it, never for admission."""
     _READING.clear()
     short = _short_of_memory()
     kept: dict = {"pressure": _READING.pop("pressure", short), "at": _utc_now()}
@@ -6737,6 +6747,16 @@ def _read_memory(where: Path, cpu: dict | None = None) -> bool:
                     mem_parts=figures.get("parts"))  # fmt: skip
         if figures.get("critical") is not None:
             kept["mem_critical"] = figures["critical"]
+    # Under pressure alone, whose memory it is (468 R4): the factory's own share and the largest
+    # process outside it, left out when the list won't read.
+    if kept["pressure"] is True:
+        procs = None
+        with suppress(Exception):
+            procs = process_list()
+        if procs:
+            split = memory_split(procs, _factory_roots(where))
+            kept.update(mem_own=split["own"], mem_outside=split["outside"])
+    _LAST_READING["reading"] = kept
     with suppress(OSError):
         _record_write(where / MACHINE_READING, json.dumps(kept))
     return short
@@ -6947,7 +6967,8 @@ BUSY_TAKE = 5.0
 @contextmanager
 def _busy(root: Path, ident: str) -> Iterator[None]:
     """Hold change `ident`'s busy lock for the `with` block (R1): none outside git or for an id
-    that names no change, the block running all the same. Its file is removed on the way out."""
+    that names no change, the block running all the same. Once held, its file holds this
+    process's pid (468 R3). Its file is removed on the way out."""
     folder, refusal = find_change(root, ident)
     where = _slot_dir(root)
     if refusal or where is None:
@@ -6969,6 +6990,11 @@ def _busy(root: Path, ident: str) -> Iterator[None]:
         while not (held := _try_lock(fd, forget=False)) and time.monotonic() < end:
             time.sleep(0.01)
             _git_forget()
+        if held:
+            # Its own pid, a root of the factory's own memory (468 R3); a write that fails
+            # leaves the lock held as it was.
+            with suppress(OSError):
+                os.write(fd, str(os.getpid()).encode("ascii"))
         yield
     finally:
         with suppress(OSError):
@@ -7061,11 +7087,13 @@ class SlotWaitExpired(Exception):
 class MemoryWaitExpired(SlotWaitExpired):
     """`machine_slots()` found its weight free but the machine still short of memory at
     `SLOT_WAIT` (237 R9): a `SlotWaitExpired`, so every handler of one catches it, naming
-    memory."""
+    memory. `reading` is the last reading the wait took (`_LAST_READING`'s, 468 R11), or None,
+    for `command-run`'s line alone."""
 
-    def __init__(self, waited: float) -> None:
+    def __init__(self, waited: float, reading: dict | None = None) -> None:
         super().__init__(waited)
         self.args = (f"no memory came free in {waited:g}s",)
+        self.reading = reading
 
 
 def _short_of_memory() -> bool:
@@ -7254,7 +7282,8 @@ def machine_slots(
                 if time.monotonic() - start >= limit:
                     charge(None)
                     row(False)
-                    raise MemoryWaitExpired(round(time.monotonic() - start, 1))
+                    waited = round(time.monotonic() - start, 1)
+                    raise MemoryWaitExpired(waited, _LAST_READING.get("reading"))
                 time.sleep(MEMORY_POLL)
                 _git_forget()
                 continue
@@ -7717,6 +7746,113 @@ def memory_figures() -> dict | None:
     return None
 
 
+# Whose memory it is (468): under pressure alone, one `ps` lists every process, and the processes
+# of the factory's live steps (`_factory_roots()`) and everything under them are its own share;
+# the largest of the rest is named, a name that stays in the git common dir's reading, `status`
+# and the board, never in a committed file. `outside_pressure()` is the one rule that reads it.
+PROCESS_LIST = ("ps", "-A", "-o", "pid=,ppid=,rss=,comm=")
+PROCESS_NAME_CUT = 64
+
+
+def processes_of(text: str) -> list[dict] | None:
+    """`PROCESS_LIST`'s output as `{pid, ppid, bytes, name}` a process (468 R1): `bytes` its rss
+    KiB × 1024, `name` the last path part of `comm` (which may hold spaces), its C0 and C1
+    control characters dropped, cut to `PROCESS_NAME_CUT`. A line that won't parse is skipped;
+    None when none parses. Pure."""
+    found = []
+    # Split on `\n` alone: `splitlines()` would also break a name at a C1 `\x85`.
+    for line in text.split("\n"):
+        parts = line.split(None, 3)
+        if len(parts) != 4 or not all(p.isdigit() for p in parts[:3]):
+            continue
+        name = CONTROL_RE.sub("", parts[3].strip().rsplit("/", 1)[-1])[:PROCESS_NAME_CUT]
+        if name:
+            found.append({"pid": int(parts[0]), "ppid": int(parts[1]),
+                          "bytes": int(parts[2]) * 1024, "name": name})  # fmt: skip
+    return found or None
+
+
+def memory_split(processes: list[dict], roots: set[int]) -> dict:
+    """The factory's own share and the largest process outside it (468 R2): `own`, the bytes of
+    every root and every process under one by `ppid`; `outside`, `{name, bytes}` of the process
+    with the most bytes that is neither own nor pid 0, the lowest pid on a tie, or None. A root
+    not listed adds nothing, and a `ppid` cycle still ends. Pure."""
+    children: dict[int, list[int]] = {}
+    for p in processes:
+        children.setdefault(p["ppid"], []).append(p["pid"])
+    own, todo = set(), list(roots)
+    while todo:
+        pid = todo.pop()
+        if pid not in own:
+            own.add(pid)
+            todo.extend(children.get(pid, []))
+    rest = [p for p in processes if p["pid"] not in own and p["pid"] != 0]
+    top = min(rest, key=lambda p: (-p["bytes"], p["pid"]), default=None)
+    return {
+        "own": sum(p["bytes"] for p in processes if p["pid"] in own),
+        "outside": {"name": top["name"], "bytes": top["bytes"]} if top else None,
+    }
+
+
+def outside_pressure(reading: dict | None) -> bool:
+    """Whether a reading's memory pressure is outside the factory's own (468 R5): the one rule by
+    which the reading decides anything, read only as `agent` starts a session and as
+    `command-run` gives up; `machine_slots()`' admission never reads it. True only under
+    `pressure`, with `mem_wanted`, `mem_has`, `mem_own` and `mem_outside` all read, freeing all
+    the factory holds still leaving more wanted than the machine has, and one process outside
+    holding more than the whole factory. Any figure missing is False, today's behaviour. Pure."""
+    if not isinstance(reading, dict) or reading.get("pressure") is not True:
+        return False
+    wanted, has, own = (reading.get(k) for k in ("mem_wanted", "mem_has", "mem_own"))
+    outside = reading.get("mem_outside")
+    size = outside.get("bytes") if isinstance(outside, dict) else None
+    if not all(_whole(v) for v in (wanted, has, own, size)):
+        return False
+    return wanted - own > has and size > own
+
+
+def process_list() -> list[dict] | None:
+    """Every process now (`processes_of()` of one `PROCESS_LIST`, 468 R4), on macOS and Linux
+    alone, with no shell and no stdin, in `FIGURES_TIMEOUT`: None on Windows and while
+    `NO_MEMORY_READING` is `1`, running nothing, and None on any failure. Never raises."""
+    try:
+        if os.environ.get(NO_MEMORY_READING) == "1":
+            return None
+        if sys.platform != "darwin" and not sys.platform.startswith("linux"):
+            return None
+        done = subprocess.run(
+            list(PROCESS_LIST), capture_output=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=FIGURES_TIMEOUT,
+        )  # fmt: skip
+        return processes_of(done.stdout) if done.returncode == 0 else None
+    except Exception:  # any failure to read is no list, never a failed step
+        return None
+
+
+def _factory_roots(where: Path) -> set[int]:
+    """The pids of the factory's live steps (468 R3), each read only while its lock is held
+    (`_ticket_alive()`): every live hold's token, `<pid>-<hex>`, and every live busy lock's
+    content, the pid `_busy()` writes once it holds it. A dead one, or one that won't read, adds
+    none."""
+    roots = set()
+    head, tail = HOLD_NAME.split("{}")
+    with suppress(OSError):
+        for path in where.glob(HOLD_GLOB):
+            token = path.name[len(head) : -len(tail)]
+            pid = token.split("-", 1)[0]
+            if pid.isdigit() and _ticket_alive(where / HOLD_LOCK.format(token)):
+                roots.add(int(pid))
+    with suppress(OSError):
+        for path in where.glob(BUSY_GLOB.format("*")):
+            if not _ticket_alive(path):
+                continue
+            with suppress(OSError, UnicodeDecodeError):
+                text = path.read_text(encoding="utf-8").strip()
+                if text.isdigit():
+                    roots.add(int(text))
+    return roots
+
+
 # The CPU a step admitted by fit reads (366 R3): the 1-minute load average, the one figure every
 # POSIX platform gives with no subprocess, and on Linux, where it reads, whether CPU PSI's `some
 # avg10` is `CPU_PSI` or more (`stalled`), a veto: PSI is stall time, never cores. A step whose
@@ -7897,7 +8033,9 @@ def _run_check(
 # `sdlc`'s `factory_records.py` keeps copies of these and of `parking.read_park()`, pinned by tests.
 # The park's rules are `parking.py`'s docstring.
 PARKED = Path("runs") / "parked.md"
-PARKED_RE = re.compile(r"^PARKED: (gate)\s*$")
+# The step a park stands in front of: a gate's, or an agent session's under memory pressure from
+# outside the factory (468), which `agent` writes (`parking._agent_busy()`).
+PARKED_RE = re.compile(r"^PARKED: (gate|agent)\s*$")
 RESOURCE_RE = re.compile(r"^RESOURCE: (.+?)\s*$")
 HOLDER_RE = re.compile(r"^HOLDER: (.+?)\s*$")
 RETRY_RE = re.compile(r"^RETRY: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
@@ -7915,8 +8053,13 @@ STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # What a slot wait past `SLOT_WAIT` parks on, with or without `[park] exit` (R12).
 SLOT_BUSY = {"resource": "gate slot", "holder": "another gate", "until": None}
 # What a memory wait past `SLOT_WAIT` parks on, which a landing's gate names in its `problem`
-# (237 R9).
+# (237 R9). A gate parks on it after its wait, whoever holds the memory; an agent session doesn't
+# start into pressure from outside the factory, and parks on `OUTSIDE_BUSY` instead (468).
 MEMORY_BUSY = {"resource": "memory", "holder": "other processes", "until": None}
+# What an agent step parks on when `outside_pressure()` reads its one reading as pressure from
+# outside the factory (468 R6): fixed words, since `runs/parked.md` reaches history with the
+# change, so the process's own name stays in the reading, `status` and the board.
+OUTSIDE_BUSY = {"resource": "memory", "holder": "a process outside the factory", "until": None}
 
 
 def _clock() -> datetime:
@@ -10083,6 +10226,53 @@ def reasked(folder: Path) -> set[tuple[str, int]]:
     return found
 
 
+# A reviewer's fresh review after a reply unrun by memory held outside the factory (468 R13),
+# `<role> <round> outside` in `runs/mended`: once a role a round, never a mend nor a reask, which
+# every reader of the file skips (`mended()`, `reasked()`, `factory_records.autonomy_counts()`).
+OUTSIDE = "outside"
+
+
+def outside_unrun(why: str | None) -> bool:
+    """Whether an unrun reply's reason (`unrun_reply()`) carries `OUTSIDE_MARK` (468 R12)."""
+    return bool(why) and why.endswith(f", {OUTSIDE_MARK}")
+
+
+def outside_reruns(folder: Path) -> set[tuple[str, int]]:
+    """(role, round) for each fresh review `agent` started after an outside-unrun reply (468 R13),
+    from `runs/mended`'s `<role> <round> outside` lines."""
+    path = folder / MENDED
+    found = set()
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        parts = line.split()
+        if len(parts) == 3 and parts[1].isdigit() and parts[2] == OUTSIDE:
+            found.add((RENAMED.get(parts[0], parts[0]), int(parts[1])))
+    return found
+
+
+def _outside_rerun_due(root: Path, folder: Path, target: Path, role: str, rnd: int) -> bool:
+    """Whether a `review` of `role` in round `rnd` is the one fresh review its outside-unrun
+    reply at `target` is owed (468 R13): `runs/unrun` lists the reply with `OUTSIDE_MARK`, and
+    `runs/mended` has no `<role> <rnd> outside` line yet."""
+    rel = target.relative_to(folder).as_posix()
+    why = unrun_replies(root, folder)[0].get(rel)
+    return outside_unrun(why) and (role, rnd) not in outside_reruns(folder)
+
+
+def _append_line(path: Path, line: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(line + "\n")
+
+
+def _drop_line(path: Path, line: str) -> None:
+    """Remove the last `line` from `path`, every other line as it was."""
+    with suppress(OSError):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if line in lines:
+            del lines[len(lines) - 1 - lines[::-1].index(line)]
+            path.write_text("".join(f"{x}\n" for x in lines), encoding="utf-8", newline="\n")
+
+
 def verdict_mend(folder: Path, state: dict, role: str | None) -> bool:
     """Whether `mend` for `role` resumes that agent's own session to answer in its shape: a
     reviewer whose reply in the last round holds no verdict the script reads (`verdict_unread()`)
@@ -10356,13 +10546,17 @@ COMMAND_BUSY_EXIT = 75
 # The one line `command-run` prints on stderr past that wait (R7), `what` one of `ROOM_WHAT`, and
 # the regex that reads it back out of a session's stream (419 R6): built from the line itself, so
 # the writer and the reader can't drift. Named apart from parking's `BUSY_RE`, a host's own line.
+# Its third `what` names memory held outside the factory (468 R11), when the wait's last reading
+# is `outside_pressure()`: a running session can't be parked, but its reply can say why, and
+# `unrun_reply()` marks it with `OUTSIDE_MARK`, the same words.
 ROOM_LINE = "{change}: {what} stayed short for {waited}s, so the command didn't run"
-ROOM_WHAT = ("the machine's slots", "memory")
+OUTSIDE_MARK = "memory held outside the factory"
+ROOM_WHAT = ("the machine's slots", "memory", OUTSIDE_MARK)
 ROOM_RE = re.compile(
     "^"
     + re.escape(ROOM_LINE)
     .replace(re.escape("{change}"), r"\S+")
-    .replace(re.escape("{what}"), "(?:" + "|".join(map(re.escape, ROOM_WHAT)) + ")")
+    .replace(re.escape("{what}"), "(?P<what>" + "|".join(map(re.escape, ROOM_WHAT)) + ")")
     .replace(re.escape("{waited}"), r"[0-9.e+-]+")
     + r"[ \t\r]*$",
     re.M,
@@ -10734,6 +10928,18 @@ def agent_hold(
             AGENT_HOLD["weight"] = 0
 
 
+def _agent_reading(root: Path) -> dict | None:
+    """The one memory reading `agent` takes before its hold (468 R6), as `_read_memory()` kept
+    it, or None outside a git repo, where there is no pool, or when it won't read."""
+    where = _slot_dir(root)
+    if where is None:
+        return None
+    _LAST_READING.clear()
+    with suppress(Exception):  # a reading that fails is none: the session starts as today
+        _read_memory(where)
+    return _LAST_READING.get("reading")
+
+
 def _agent_wait_problem(e: SlotWaitExpired) -> str:
     """What an agent past the machine's wait reports (355 R8): the slots or the memory."""
     what = "memory" if isinstance(e, MemoryWaitExpired) else "the machine's slots"
@@ -10821,7 +11027,9 @@ def cmd_command_run(
                 print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
                 return 127
     except SlotWaitExpired as e:
-        what = ROOM_WHAT[1] if isinstance(e, MemoryWaitExpired) else ROOM_WHAT[0]
+        what = ROOM_WHAT[0]
+        if isinstance(e, MemoryWaitExpired):
+            what = ROOM_WHAT[2] if outside_pressure(e.reading) else ROOM_WHAT[1]
         print(ROOM_LINE.format(change=change, what=what, waited=f"{e.waited:g}"),
               file=sys.stderr, flush=True)  # fmt: skip
         return COMMAND_BUSY_EXIT
@@ -10896,7 +11104,19 @@ def unrun_reply(calls: list[dict] | None, reply: str) -> str | None:
     refused = [c for c in started if _refused_for_room(c)]
     if not refused or (len(refused) < len(started) and not unrun_said(reply)):
         return None
-    return f"{len(refused)} of {len(started)} commands refused for room"
+    why = f"{len(refused)} of {len(started)} commands refused for room"
+    # Every refusal for memory held outside the factory marks it (468 R12), so the reviewer gets
+    # one fresh rerun rather than spending its mend (R13).
+    if all(_refused_outside(c) for c in refused):
+        why += f", {OUTSIDE_MARK}"
+    return why
+
+
+def _refused_outside(call: dict) -> bool:
+    """Whether a call refused for room (`_refused_for_room()`) names memory held outside the
+    factory (`ROOM_WHAT`'s third value, 468 R12)."""
+    found = ROOM_RE.search(call.get("output") or "")
+    return bool(found) and found.group("what") == OUTSIDE_MARK
 
 
 def purpose_of(
@@ -11864,6 +12084,12 @@ def cmd_agent(
         return emit({"change": folder.name, "task": task, "role": role, "problem": why}, 1)
     if not resumed and (why := _unvouched_refusal(root, folder, folder / SESSION_STARTS)):
         return emit({"refusals": [why]}, 1)
+    # A step's session never starts into memory pressure from outside the factory (468 R6, R7):
+    # one reading, after every refusal and before any hold, and under outside pressure the
+    # change parks for the round `verdicts` named, writing nothing else.
+    if task in TASK_STEP and outside_pressure(_agent_reading(root)):
+        out = {"change": folder.name, "task": task, "role": role, "round": state["round"]}
+        return parking._agent_busy(root, folder, state["round"], cfg, out)
     # The session's weight in the machine's pool (355 R4), taken once nothing that needs no hold
     # is left to refuse it, before the screenshots and anything the run records, and held until
     # the session ends; past the wait, a problem, the folder as it was but for the wait's row
@@ -11964,6 +12190,13 @@ def cmd_agent(
         # The person's writes so far, so words told during the session and removed by it are seen.
         rows_before = len(person_rows(root, folder)) if watched is not None else None
         started = _utc_now()
+        # The session starts, so the park in front of its step is done (468 R9).
+        parking.drop_agent_park(folder)
+        # A fresh review after a reply unrun by memory held outside the factory is recorded as
+        # it starts, once a role a round, never a mend (468 R13).
+        rerun = task == "review" and _outside_rerun_due(root, folder, target, role, rnd)
+        if rerun:
+            _append_line(folder / MENDED, f"{role} {rnd} {OUTSIDE}")
         # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
         code, replies, problem, figures, *streamed = _claude(argv, root)
         # What the audit of the session's commands found (363 R11): a note, never a problem.
@@ -11983,6 +12216,9 @@ def cmd_agent(
     if problem:
         if task in ("mend", REASK):
             _unrecord_mend(folder, step_before)
+        if rerun:
+            # The rerun didn't happen, so it is still owed (468 R13).
+            _drop_line(folder / MENDED, f"{role} {rnd} {OUTSIDE}")
         return emit({**out, "problem": "; ".join(p for p in (problem, edited) if p)}, 1)
     target.parent.mkdir(parents=True, exist_ok=True)
     # The last reply that holds the role's answer, else the last: a background task's notice

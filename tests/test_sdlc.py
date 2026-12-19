@@ -3787,3 +3787,86 @@ def test_an_open_finding_is_a_need_at_build_and_test(fields, needs) -> None:
     assert not sdlc.answered(rec)
     step = sdlc.decide_step(rec | {"id": "008", "needs": got})
     assert (step is not None) == (fields["stage"] == "test"), step
+
+
+# ---------------------------------------------------------------- 468: the cause named
+
+
+GIB = 2**30
+CULPRIT = {"name": "examplecached", "bytes": round(8.1 * GIB)}
+
+
+def _machine_reading(root: Path, **fields) -> None:
+    """The factory's last memory reading in `root`'s git common dir, read a minute ago."""
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+    reading = {"pressure": True, "at": at, "mem_wanted": 18 * GIB, "mem_has": 16 * GIB, **fields}
+    path = common / sdlc.factory_records.MACHINE_READING
+    path.write_text(json.dumps(reading), encoding="utf-8")
+
+
+@pytest.mark.portable
+def test_read_reading_keeps_the_factorys_own_and_the_culprit() -> None:
+    """468 R14: `mem_own` a whole number of 0 or more, `mem_outside` a cleaned, cut name and a
+    whole number of bytes; anything else None."""
+    read = sdlc.factory_records.read_reading
+    base = {"pressure": True, "at": "2026-12-19T10:00:00Z"}
+    got = read(json.dumps({**base, "mem_own": GIB, "mem_outside": CULPRIT}))
+    assert (got["mem_own"], got["mem_outside"]) == (GIB, CULPRIT), got
+    dirty = {"name": "ex\x1bample\x85" + "c" * 100, "bytes": 5}
+    got = read(json.dumps({**base, "mem_own": 0, "mem_outside": dirty}))
+    assert got["mem_outside"] == {"name": ("example" + "c" * 100)[:64], "bytes": 5}, got
+    for own, outside in ((-1, {"name": "", "bytes": 1}), (True, {"name": "x", "bytes": -1}),
+                         (1.5, {"name": 3, "bytes": 1}), ("1", "examplecached"),
+                         (None, {"name": "x"})):  # fmt: skip
+        got = read(json.dumps({**base, "mem_own": own, "mem_outside": outside}))
+        assert (got["mem_own"], got["mem_outside"]) == (None, None), (own, outside, got)
+    got = read(json.dumps(base))
+    assert (got["mem_own"], got["mem_outside"]) == (None, None)
+
+
+def test_status_names_the_culprit_under_pressure(tmp_path: Path, capsys, monkeypatch) -> None:
+    """468 R14: while the last reading says pressure and names `mem_outside`, `status` prints its
+    Machine section with nothing held, and under it the process and the factory's own share."""
+    root = _repo(tmp_path)
+    _machine_reading(root, mem_own=round(1.4 * GIB), mem_outside=CULPRIT)
+    lines = _status_text(root, capsys, monkeypatch).splitlines()
+    at = next(i for i, ln in enumerate(lines) if ln.startswith("■ Machine"))
+    assert lines[at + 1] == (
+        "    memory held by examplecached, 8.1 GB; the factory's own steps hold 1.4 GB"
+    ), lines[at : at + 2]
+
+
+@pytest.mark.parametrize("figures", [{}, {"mem_wanted": None, "mem_has": None}])
+def test_status_dates_the_culprit_line(tmp_path: Path, capsys, monkeypatch, figures) -> None:
+    """468 R14, round 1's C2: the culprit line is never shown as current without its age. The
+    Machine heading above it says how long ago the reading was taken, with or without the
+    reading's memory figures."""
+    root = _repo(tmp_path)
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7200))
+    _machine_reading(root, at=at, mem_own=0, mem_outside=CULPRIT, **figures)
+    lines = _status_text(root, capsys, monkeypatch).splitlines()
+    at = next(i for i, ln in enumerate(lines) if ln.startswith("■ Machine"))
+    assert lines[at].endswith(" · 2h ago"), lines[at]
+    assert lines[at + 1].startswith("    memory held by examplecached"), lines[at : at + 2]
+
+
+@pytest.mark.parametrize("reading", [
+    {"pressure": False, "mem_own": GIB, "mem_outside": CULPRIT},
+    {"pressure": True},
+])  # fmt: skip
+def test_status_names_no_culprit_without_it(tmp_path: Path, capsys, monkeypatch, reading) -> None:
+    """468 R14: no pressure, or no `mem_outside`, and the line isn't printed."""
+    root = _repo(tmp_path)
+    _machine_reading(root, **reading)
+    text = _status_text(root, capsys, monkeypatch)
+    assert "memory held by" not in text and "■ Machine" not in text, text
+
+
+def test_status_prints_no_control_character_of_a_name(tmp_path: Path, capsys, monkeypatch) -> None:
+    """468 R14: a stand-in name carrying control characters reaches the terminal without them."""
+    root = _repo(tmp_path)
+    _machine_reading(root, mem_own=0, mem_outside={"name": "exa\x1b[2Jmple\x07", "bytes": GIB})
+    text = _status_text(root, capsys, monkeypatch)
+    assert "memory held by exa[2Jmple, 1.0 GB" in text, text
+    assert "\x1b" not in text and "\x07" not in text

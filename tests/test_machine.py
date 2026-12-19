@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import tomllib
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -3994,3 +3994,286 @@ def test_an_unrun_mend_past_its_wait_spends_nothing(
     assert not (folder / factory.MENDED).exists() and not (folder / factory.MEND_CAUSES).exists()
     out = _run(capsys, factory.cmd_verdicts, root, "008", None)[1]
     assert (out["way"], out["mend"]) == ("mend", ["code"]), out
+
+
+# ---------------------------------------------------------------- 468: the factory's own share
+
+
+MACOS_PS = """\
+    0     0      0 kernel_task
+    1     0  20480 /sbin/launchd
+  300     1 8388608 /usr/sbin/examplecached
+  301     1   4096 /Applications/Example App.app/Contents/MacOS/Example App Helper
+  400     1   2048 /usr/bin/python3
+  401   400 153600 /opt/bin/claude
+  402   401   1024 /bin/zsh
+"""
+LINUX_PS = """\
+      1       0  10240 systemd
+    900       1 524288 examplecached
+   1000       1   4096 python3
+   1001    1000  65536 claude
+"""
+
+
+@pytest.mark.portable
+def test_processes_of_reads_a_macos_list() -> None:
+    """468 R1: each line's pid, ppid, rss in bytes and the last part of `comm`, spaces kept."""
+    found = factory.processes_of(MACOS_PS)
+    assert len(found) == 7, found
+    by_pid = {p["pid"]: p for p in found}
+    assert by_pid[300] == {"pid": 300, "ppid": 1, "bytes": 8388608 * 1024, "name": "examplecached"}
+    assert by_pid[301]["name"] == "Example App Helper", by_pid[301]
+    assert by_pid[402] == {"pid": 402, "ppid": 401, "bytes": 1024 * 1024, "name": "zsh"}
+
+
+@pytest.mark.portable
+def test_processes_of_reads_a_linux_list() -> None:
+    """468 R1: Linux's short names read as they are."""
+    found = factory.processes_of(LINUX_PS)
+    assert [(p["pid"], p["ppid"], p["name"]) for p in found] == [
+        (1, 0, "systemd"), (900, 1, "examplecached"), (1000, 1, "python3"), (1001, 1000, "claude"),
+    ]  # fmt: skip
+    assert found[1]["bytes"] == 524288 * 1024
+
+
+@pytest.mark.portable
+def test_processes_of_skips_what_wont_parse() -> None:
+    """468 R1: a bad line is skipped, never raised; text with no line that parses is None; a
+    name loses its control characters and is cut to `PROCESS_NAME_CUT`."""
+    text = "garbage\n  12  x  40 bad\n  13 1 -\n" + "  14 1 8 /bin/ok\n"
+    assert [p["pid"] for p in factory.processes_of(text)] == [14]
+    for none in ("", "garbage\nmore garbage\n", "  12 1\n", "PID PPID RSS COMM\n"):
+        assert factory.processes_of(none) is None, none
+    long = "  15 1 8 /bin/" + "e\x1b[31mx\x85" + "a" * 100 + "\n"
+    (p,) = factory.processes_of(long)
+    assert factory.PROCESS_NAME_CUT == 64 and len(p["name"]) == 64, p
+    assert p["name"].startswith("e[31mx") and not factory.CONTROL_RE.search(p["name"]), p
+
+
+@pytest.mark.portable
+def test_memory_split_counts_a_roots_descendants_as_own() -> None:
+    """468 R2: a root and every process under it are own, a grandchild included; the largest of
+    the rest is outside, by name and bytes."""
+    found = factory.processes_of(MACOS_PS)
+    split = factory.memory_split(found, {400})
+    assert split["own"] == (2048 + 153600 + 1024) * 1024, split
+    assert split["outside"] == {"name": "examplecached", "bytes": 8388608 * 1024}, split
+    # A root missing from the list adds nothing.
+    assert factory.memory_split(found, {400, 99999})["own"] == split["own"]
+    assert factory.memory_split(found, set())["own"] == 0
+
+
+@pytest.mark.portable
+def test_memory_split_never_names_pid_0_and_ties_go_to_the_lowest_pid() -> None:
+    """468 R2: pid 0 is never outside, however large; a tie goes to the lowest pid; nothing left
+    is None."""
+    procs = [
+        {"pid": 0, "ppid": 0, "bytes": 10**12, "name": "kernel_task"},
+        {"pid": 9, "ppid": 1, "bytes": 500, "name": "second"},
+        {"pid": 7, "ppid": 1, "bytes": 500, "name": "first"},
+    ]
+    assert factory.memory_split(procs, set())["outside"] == {"name": "first", "bytes": 500}
+    assert factory.memory_split(procs[:1], set())["outside"] is None
+
+
+@pytest.mark.portable
+def test_memory_split_ends_on_a_ppid_cycle() -> None:
+    """468 R2: a `ppid` cycle still ends, each process counted once."""
+    procs = [
+        {"pid": 5, "ppid": 6, "bytes": 100, "name": "a"},
+        {"pid": 6, "ppid": 5, "bytes": 200, "name": "b"},
+        {"pid": 7, "ppid": 7, "bytes": 50, "name": "c"},
+    ]
+    assert factory.memory_split(procs, {5, 7}) == {"own": 350, "outside": None}
+
+
+GB = 2**30
+
+
+def _reading(**over) -> dict:
+    """A reading under pressure on a 16 GB machine, 8 GB outside, 1 GB the factory's own."""
+    out = {"pressure": True, "mem_wanted": 18 * GB, "mem_has": 16 * GB, "mem_own": GB,
+           "mem_outside": {"name": "examplecached", "bytes": 8 * GB}}  # fmt: skip
+    return {**out, **over}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("over", "outside"),
+    [
+        ({}, True),
+        ({"pressure": False}, False),
+        ({"pressure": None}, False),
+        # The factory's own gates hold most of it: freeing them would clear it.
+        ({"mem_own": 10 * GB, "mem_outside": {"name": "x", "bytes": 3 * GB}}, False),
+        # Freeing the factory's own leaves wanted under has.
+        ({"mem_own": 3 * GB}, False),
+        # One process outside holds no more than the whole factory.
+        (
+            {
+                "mem_own": 3 * GB,
+                "mem_wanted": 30 * GB,
+                "mem_outside": {"name": "x", "bytes": 3 * GB},
+            },
+            False,
+        ),
+        # Linux PSI pressure with wanted under has.
+        ({"mem_wanted": 12 * GB, "mem_own": 0}, False),
+        ({"mem_wanted": None}, False),
+        ({"mem_has": None}, False),
+        ({"mem_own": None}, False),
+        ({"mem_outside": None}, False),
+        ({"mem_outside": {"name": "x"}}, False),
+        ({"mem_own": True}, False),
+    ],
+)
+def test_outside_pressure_table(over, outside) -> None:
+    """468 R5: outside only under pressure, every figure read, wanted past has with the factory's
+    own freed, and one outside process holding more than the factory."""
+    assert factory.outside_pressure(_reading(**over)) is outside
+    assert factory.outside_pressure(None) is False
+
+
+def test_factory_roots_are_the_live_holds_and_busy_locks(tmp_path) -> None:
+    """468 R3: each live hold's token pid and each live busy lock's pid are roots; a dead one of
+    either adds none."""
+    root = _change(tmp_path)
+    where = _common(root)
+    hold = {"change": NAME, "kind": "gate", "step": "gate", "weight": 1, "slots": [0], "since": 1}
+    token, fd = factory._take_hold(where, hold)
+    assert token and token.split("-")[0] == str(os.getpid())
+    (where / factory.HOLD_NAME.format("4242-deadbeef")).write_text(json.dumps(hold))
+    (where / factory.HOLD_LOCK.format("4242-deadbeef")).write_text("")
+    (where / factory.BUSY_NAME.format(NAME, "dead")).write_text("4343")
+    try:
+        assert factory._factory_roots(where) == {os.getpid()}
+        os.close(fd)
+        (where / factory.HOLD_LOCK.format(token)).unlink()
+        assert factory._factory_roots(where) == set()
+        with factory._busy(root, "008"):
+            texts = {
+                p.read_text(encoding="utf-8") for p in where.glob(factory.BUSY_GLOB.format(NAME))
+            }
+            assert texts == {"4343", str(os.getpid())}, texts
+            assert factory._factory_roots(where) == {os.getpid()}
+        assert factory._factory_roots(where) == set()
+    finally:
+        with suppress(OSError):
+            os.close(fd)
+
+
+def test_a_failed_pid_write_leaves_the_busy_lock_held(tmp_path, monkeypatch) -> None:
+    """468 R3: a write that fails leaves the busy lock held, its file as it was."""
+    root = _change(tmp_path)
+    where = _common(root)
+    real = os.write
+
+    def fails(fd, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(factory.os, "write", fails)
+    with factory._busy(root, "008"):
+        (lock,) = where.glob(factory.BUSY_GLOB.format(NAME))
+        assert lock.read_text(encoding="utf-8") == "" and factory._ticket_alive(lock)
+    monkeypatch.setattr(factory.os, "write", real)
+
+
+def test_both_take_holds_write_a_pid_token() -> None:
+    """468 R3: `factory.py`'s and `sdlc.py`'s `_take_hold()` each name a hold `<pid>-<hex>`."""
+    import inspect
+
+    for source in (inspect.getsource(factory._take_hold), inspect.getsource(SDLC._take_hold)):
+        assert 'token = f"{os.getpid()}-{os.urandom(4).hex()}"' in source, source
+
+
+def _pressured(monkeypatch, pressure, procs) -> list[int]:
+    """Stand-ins for the reading: `pressure`, the figures of `_reading()`, and `procs` as the
+    process list, counting its calls."""
+    calls = []
+    monkeypatch.setattr(factory, "memory_pressure", lambda: pressure)
+    figures = {"wanted": 18 * GB, "has": 16 * GB, "parts": {}, "critical": False}
+    monkeypatch.setattr(factory, "memory_figures", lambda: figures)
+
+    def listed():
+        calls.append(1)
+        if isinstance(procs, Exception):
+            raise procs
+        return procs
+
+    monkeypatch.setattr(factory, "process_list", listed)
+    return calls
+
+
+def test_the_reading_reads_no_processes_without_pressure(tmp_path, monkeypatch) -> None:
+    """468 R4: with no pressure, `ps` never runs and the reading has no `mem_own`."""
+    root = _repo(tmp_path)
+    for pressure in (False, None):
+        calls = _pressured(monkeypatch, pressure, factory.processes_of(MACOS_PS))
+        assert factory._read_memory(_common(root)) is False
+        assert calls == [] and "mem_own" not in _kept(root) and "mem_outside" not in _kept(root)
+
+
+def test_the_reading_keeps_the_split_under_pressure(tmp_path, monkeypatch) -> None:
+    """468 R4: under pressure, with a list, `mem_own` and `mem_outside` are kept, the roots the
+    factory's live steps; the kept dict is the caller's too."""
+    root = _repo(tmp_path)
+    procs = factory.processes_of(MACOS_PS)
+    _pressured(monkeypatch, True, procs)
+    monkeypatch.setattr(factory, "_factory_roots", lambda where: {400})
+    assert factory._read_memory(_common(root)) is True
+    kept = _kept(root)
+    assert kept["mem_own"] == (2048 + 153600 + 1024) * 1024, kept
+    assert kept["mem_outside"] == {"name": "examplecached", "bytes": 8388608 * 1024}, kept
+    assert factory._LAST_READING["reading"] == kept
+
+
+def test_a_failed_process_list_changes_nothing_else(tmp_path, monkeypatch) -> None:
+    """468 R4: a list that raises or reads None leaves the two fields out and the rest of the
+    reading as it was, the step admitted all the same."""
+    root = _repo(tmp_path)
+    for procs in (None, OSError("no ps")):
+        _pressured(monkeypatch, True, procs)
+        assert factory._read_memory(_common(root)) is True
+        kept = _kept(root)
+        assert "mem_own" not in kept and "mem_outside" not in kept, kept
+        assert kept["pressure"] is True and kept["mem_wanted"] == 18 * GB
+
+
+def test_process_list_runs_nothing_on_windows_or_under_the_switch(monkeypatch) -> None:
+    """468 R4: on `win32`, or while `NO_MEMORY_READING` is `1`, `process_list()` runs nothing
+    and gives None; a failing `ps` gives None, never a raise."""
+    ran = []
+    monkeypatch.setattr(factory.subprocess, "run", lambda *a, **k: ran.append(a) or 1 / 0)
+    monkeypatch.delenv(factory.NO_MEMORY_READING, raising=False)
+    monkeypatch.setattr(factory.sys, "platform", "win32")
+    assert factory.process_list() is None and ran == []
+    monkeypatch.setenv(factory.NO_MEMORY_READING, "1")
+    monkeypatch.setattr(factory.sys, "platform", "darwin")
+    assert factory.process_list() is None and ran == []
+    monkeypatch.delenv(factory.NO_MEMORY_READING)
+    assert factory.process_list() is None and len(ran) == 1, "a raise is no list"
+    assert ran[0][0] == list(factory.PROCESS_LIST), ran
+
+
+def test_process_list_reads_ps(monkeypatch) -> None:
+    """468 R4: on macOS and Linux, one `ps` with no shell and no stdin, in `FIGURES_TIMEOUT`."""
+    seen = {}
+
+    def run(argv, **kw):
+        seen.update(argv=argv, **kw)
+        return subprocess.CompletedProcess(argv, 0, LINUX_PS, "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    monkeypatch.delenv(factory.NO_MEMORY_READING, raising=False)
+    monkeypatch.setattr(factory.sys, "platform", "linux")
+    assert [p["pid"] for p in factory.process_list()] == [1, 900, 1000, 1001]
+    assert seen["argv"] == ["ps", "-A", "-o", "pid=,ppid=,rss=,comm="]
+    assert seen["stdin"] is subprocess.DEVNULL and seen["timeout"] == factory.FIGURES_TIMEOUT
+    assert "shell" not in seen and seen["encoding"] == "utf-8"
+    monkeypatch.setattr(
+        factory.subprocess,
+        "run",
+        lambda argv, **kw: subprocess.CompletedProcess(argv, 1, LINUX_PS, ""),
+    )
+    assert factory.process_list() is None, "a non-zero exit is no list"

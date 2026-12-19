@@ -205,6 +205,7 @@ NO_REF_MOVES = {
     ("factory.py", "_claude_version"): "`claude --version` prints a number",
     ("factory.py", "memory_pressure"): "the platform's memory-pressure reader, no git",
     ("factory.py", "memory_figures"): "the platform's memory figures (464), no git",
+    ("factory.py", "process_list"): "`ps`, the process list under memory pressure (468), no git",
     ("factory.py", "_stop"): "`taskkill`, ending the dev server `shots` started",
     ("landing.py", "_kill_group"): "`taskkill`, ending a timed-out probe",
     ("factory.py", "_kill_group"): "`taskkill`, ending a timed-out check or setup (458)",

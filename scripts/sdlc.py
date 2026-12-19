@@ -7328,8 +7328,12 @@ def park_line(park: dict) -> str:
     """A parked run's one line (222 R16), the same on the board's card and in `status`: what is
     held, by whom, the next retry and the deadline. A gate parked past its wait on the machine
     (`factory_records.SLOT_BUSY` or `MEMORY_BUSY`) says so in its own words (359 R9), so it never
-    reads as a host's resource."""
+    reads as a host's resource. An agent step parked under memory pressure from outside the
+    factory (`OUTSIDE_BUSY`, 468 R10) says that, never a gate's wait."""
     when = f"retry {park['retry']}, deadline {park['deadline']}"
+    outside = factory_records.OUTSIDE_BUSY
+    if (park.get("resource"), park.get("holder")) == (outside["resource"], outside["holder"]):
+        return f"memory held outside the factory; {when}"
     for what, busy in (("slots", factory_records.SLOT_BUSY),
                        ("memory", factory_records.MEMORY_BUSY)):  # fmt: skip
         if (park.get("resource"), park.get("holder")) == (busy["resource"], busy["holder"]):
@@ -13866,6 +13870,20 @@ def _change_lines(rec: dict, a: dict) -> list[str]:
     return lines
 
 
+def culprit_line(reading: dict) -> str | None:
+    """Who holds the memory, from the factory's last reading (468 R14): `memory held by <name>,
+    <x> GB; the factory's own steps hold <y> GB` while it says pressure and names `mem_outside`
+    (`factory_records.read_reading()`'s, its name cleaned), the factory's share left out when it
+    wasn't read; else None. The board's strip says the same words (`machineLine()`)."""
+    outside = reading.get("mem_outside")
+    if reading.get("pressure") is not True or not outside:
+        return None
+    line = f"memory held by {outside['name']}, {_gb(outside['bytes'])} GB"
+    if reading.get("mem_own") is not None:
+        line += f"; the factory's own steps hold {_gb(reading['mem_own'])} GB"
+    return line
+
+
 def _close_line(rec: dict, a: dict) -> str:
     """A shipped or dropped change's line, naming `/sdlc:close`: marked dropped, or behind the base
     branch while its landing hasn't stopped (a stopped one says so on its `needs you:` line)."""
@@ -13907,7 +13925,12 @@ def print_status(a: dict) -> None:
     # while read: the CPU load over the usable cores, and memory wanted over has, each as a ratio
     # with its parts, then how long ago it was taken (459), so an old reading never reads as
     # current.
-    if (m := a.get("machine")) and (m["used"] or m.get("rules")):
+    # 468 R14: and while the last reading says pressure and names the largest process outside the
+    # factory, with nothing held too, that process and the factory's own share, on a line of its
+    # own.
+    reading = ((m := a.get("machine")) or {}).get("reading") or {}
+    culprit = culprit_line(reading)
+    if m and (m["used"] or m.get("rules") or culprit):
         kinds = ", ".join(f"{k} {n}" for k, n in m["by_kind"].items())
         by = m["by_admission"]
         r = m.get("reading") or {}
@@ -13920,7 +13943,8 @@ def print_status(a: dict) -> None:
             note = ", pressure" if r.get("pressure") else ""
             note = ", critical" if r.get("mem_critical") else note
             cpu += f" · mem {wanted / has:.1f}× ({_gb(wanted)} GB of {_gb(has, True)}{note})"
-        if cpu and (taken := factory_records._run_time(r.get("at"))):
+        # The culprit's line too is dated by it, so an old one never reads as current (468).
+        if (cpu or culprit) and (taken := factory_records._run_time(r.get("at"))):
             cpu += f" · {_ago(time.time() - taken.timestamp())} ago"
         print(
             f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
@@ -13928,6 +13952,8 @@ def print_status(a: dict) -> None:
             if m["used"]
             else f"\n■ Machine{cpu}"
         )
+        if culprit:
+            print(f"    {culprit}")
         if m.get("rules"):
             print(f"    ⚠  {m['rules']}")
 

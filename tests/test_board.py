@@ -6805,3 +6805,69 @@ def test_a_long_duration_reads_in_days() -> None:
                751 * 3600 + 12 * 60, 2 * 86400 + 3 * 3600 + 40 * 60]  # fmt: skip
     got = _run_cards("input.map(dur)", seconds)
     assert got == ["45s", "12m", "2h 5m", "23h 59m", "1d 0h", "31d 7h", "2d 3h"], got
+
+
+# ---------------------------------------------------------------- 468: the cause named
+
+
+CULPRIT = {"name": "examplecached", "bytes": round(8.1 * GiB)}
+
+
+def _culprits(tree) -> list[dict]:
+    return [n for n in _nodes(tree, "span")
+            if "m-culprit" in n["attrs"].get("class", "").split()]  # fmt: skip
+
+
+@needs_node
+def test_machine_line_names_the_culprit() -> None:
+    """468 R15: under pressure with `mem_outside`, the strip says who holds the memory in an
+    `m-culprit` span after the memory figure, fresh or stale; without pressure, or without the
+    culprit, no span. Built with `h()`, never from a string of HTML. Round 1's C1: on a line of
+    its own under the gauge, never in the `nowrap` headline, and wrapping; C2: past
+    `MACHINE_STALE_SECONDS` it is muted and slanted as the stale figures are."""
+    said = "memory held by examplecached, 8.1 GB; the factory's own steps hold 1.4 GB"
+    culprit = {**_mem(1.1), "mem_own": round(1.4 * GiB), "mem_outside": CULPRIT}
+    fresh, stale = _run_cards(
+        "input.ages.map(a => machineLine(input.m, input.at + a))",
+        {"m": {**MACHINE, "reading": {**MACHINE["reading"], **culprit, "pressure": True}},
+         "at": READ_AT, "ages": [60, 7200]},
+    )  # fmt: skip
+    for tree in (fresh, stale):
+        [span] = _culprits(tree)
+        assert _text(span) == said, _text(span)
+        assert said not in _headline(tree), "the culprit is out of the nowrap headline"
+        part = [n for n in tree["kids"] if isinstance(n, dict)]
+        gauge = next(i for i, n in enumerate(part) if n["attrs"].get("class") == "m-gauge")
+        assert part[gauge + 1] is span, "its own line, right under the gauge"
+    assert [_culprits(t)[0]["attrs"]["class"] for t in (fresh, stale)] == [
+        "m-culprit",
+        "m-culprit stale",
+    ]
+    assert _headline(fresh).endswith("mem 1.1×"), _headline(fresh)
+    none = _strips([{**culprit, "pressure": False}, {**_mem(1.1), "pressure": True}])
+    assert not any(_culprits(t) for t in none), "a span with no pressure or no culprit"
+    body = re.search(r"function machineLine\(m, now\) \{(.*?)\n\}", _page_parts()[1], re.S)
+    assert '"m-culprit' in body.group(1) and "innerHTML" not in body.group(1)
+    css = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    rule = re.search(r"^\.m-culprit \{([^}]*)\}", css, re.M)
+    assert rule and "white-space: normal" in rule.group(1), "the culprit line wraps"
+    assert re.search(r"\.m-culprit\.stale \{[^}]*var\(--muted\)[^}]*italic", css)
+
+
+@pytest.mark.portable
+def test_an_agent_park_reads_as_memory_held_outside(repo) -> None:
+    """468 R10: an agent's park says `memory held outside the factory` on the card and in
+    `status`, never a host's resource nor a gate's wait."""
+    when = {"retry": "2998-12-31T23:35:00Z", "deadline": "2999-01-01T00:00:00Z"}
+    outside = {**sdlc.factory_records.OUTSIDE_BUSY, **when}
+    assert sdlc.park_line(outside) == (
+        "memory held outside the factory; retry 2998-12-31T23:35:00Z, deadline 2999-01-01T00:00:00Z"
+    )
+    assert sdlc.factory_records.PARKED_RE.match("PARKED: agent")
+    folder = _run_at(repo, "parked")
+    fields = {"step": "agent", "round": 1, "since": PARK_SINCE, "attempts": 1,
+              "resource": "memory", "holder": "a process outside the factory", **when}  # fmt: skip
+    _write(folder / factory.PARKED, factory.parking.park_text(fields, []))
+    card = _cards(repo)["016-draft-tags"]
+    labels = [s.get("label") or "" for s in card["progress"]["steps"]]
+    assert any(lb.startswith("memory held outside the factory;") for lb in labels), labels

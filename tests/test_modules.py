@@ -250,6 +250,8 @@ EVIDENCE_NAMES = {
 PARKING_NAMES = {
     "_park", "busy_of", "busy_line", "park_fields", "park_text", "read_park", "capped_park",
     "park_now", "_gate_busy", "cmd_park",
+    # 468: an agent step's park, and its removal as the step's session starts.
+    "_agent_busy", "drop_agent_park",
     "cmd_ready", "ready",
 }  # fmt: skip
 
@@ -935,10 +937,11 @@ FACTORY_SCRIPTS = [
     FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
 ]  # fmt: skip
 # `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365);
-# `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464).
+# `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464), and
+# `process_list` runs `ps` (468).
 OWN_ENV = {
-    "memory_pressure", "memory_figures", "_stop", "_sdlc", "run_step", "_run_one", "_run_group",
-    "_kill_group",
+    "memory_pressure", "memory_figures", "process_list", "_stop", "_sdlc", "run_step", "_run_one",
+    "_run_group", "_kill_group",
 }  # fmt: skip
 # The host's commands and `claude`, each of which must take `child_env()`: the check, the build
 # and `claude` with a step's share of `[machine] slots` (one argument), the setup and the UI
@@ -1973,8 +1976,13 @@ def test_the_machine_records_names_stay_pinned(tmp_path) -> None:
     for name in ("rules_note", "seen_note"):
         assert _source_of(RECORDS_PY, name) == _source_of(FACTORY_PY, name), name
     assert machine <= shared, f"no longer pinned: {sorted(machine - shared)}"
-    for name in ("SLOT_BUSY", "MEMORY_BUSY"):
+    for name in ("SLOT_BUSY", "MEMORY_BUSY", "OUTSIDE_BUSY"):
         assert getattr(records, name) == getattr(factory, name), name
+    # 468 R10: both copies read an agent's park as a gate's.
+    for regex in (records.PARKED_RE, factory.PARKED_RE):
+        assert [regex.match(f"PARKED: {s}").group(1) for s in ("gate", "agent")] == [
+            "gate", "agent",
+        ]  # fmt: skip
     root = tmp_path / "repo"
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     with factory.machine_slots(root, factory.machine_of(4), "008-x", "agent", step="agent"):

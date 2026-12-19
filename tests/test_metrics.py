@@ -2932,3 +2932,65 @@ def test_the_by_hand_trailer_round_trips() -> None:
     summary["coverage"] = "none: no transcripts for this repo"
     assert not any(line.startswith("Sdlc-ByHand") for line in metrics.trailers(summary))
     assert "by_hand" not in metrics.parse_trailers("Sdlc-Mode: manual")
+
+
+# ---------------------------------------------------------------- 468: memory held outside
+
+
+@pytest.mark.portable
+def test_an_outside_rerun_line_counts_as_no_mend_or_reask() -> None:
+    """468 R13: `<role> <round> outside` in `runs/mended` is neither a mend nor a reask to the
+    retrospective's counts."""
+    sdlc = _sdlc_module("sdlc_outside_counts")
+    records = sdlc.factory_records
+    files = {
+        records.DECISION_FILE: "DECISION: READY\n",
+        records.MENDED.as_posix(): "code 1 outside\ncode 1\nbuilder 2 reask\n",
+    }
+    counts = records.autonomy_counts(files.get, lambda rel: "")
+    assert counts["mends"] == {"build": 1, "landing": 0}, counts
+    assert counts["roles"] == {"code": 1}, counts
+
+
+def test_process_names_stay_out_of_the_commit(tmp_path: Path, monkeypatch, capsys) -> None:
+    """468 R16: an agent park and an outside-unrun record made under a stand-in process named
+    `examplecached` leave that name in no file of the change's folder, nor in a trailer close's
+    `measure` writes; the machine's reading, in the git common dir, alone holds it."""
+    from factory_helpers import NAME, _change, _git, _run, factory
+
+    name = "examplecached"
+    gb = 2**30
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    answers = iter([True])
+    monkeypatch.setattr(factory, "memory_pressure", lambda: next(answers, None))
+    monkeypatch.setattr(
+        factory,
+        "memory_figures",
+        lambda: {"wanted": 18 * gb, "has": 16 * gb, "parts": {}, "critical": False},
+    )
+    monkeypatch.setattr(factory, "process_list", lambda: [
+        {"pid": 300, "ppid": 1, "bytes": 8 * gb, "name": name},
+        {"pid": 400, "ppid": 1, "bytes": gb, "name": "python3"}])  # fmt: skip
+    monkeypatch.setattr(factory, "_factory_roots", lambda where: {400})
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["parked"]["step"] == "agent", out
+    reading = (factory._slot_dir(root) / factory.MACHINE_READING).read_text(encoding="utf-8")
+    assert name in reading, "the reading names it, outside the tree"
+    target = folder / "reviews" / "round-1" / "code.md"
+    target.parent.mkdir(parents=True)
+    target.write_text("UNRUN: tests\n", encoding="utf-8")
+    factory._note_unrun(root, folder, target,
+                        f"1 of 1 commands refused for room, {factory.OUTSIDE_MARK}")  # fmt: skip
+    (folder / factory.MENDED).write_text("code 1 outside\n", encoding="utf-8")
+    (folder / "decision.md").write_text("DECISION: READY\n", encoding="utf-8")
+    for path in folder.rglob("*"):
+        if path.is_file():
+            assert name not in path.read_text(encoding="utf-8", errors="replace"), path
+    _git(root, "add", "-A")
+    _git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x")
+    sdlc = _sdlc_module("sdlc_outside_names")
+    cfg = sdlc.load_config(root)[0]
+    cfg["metrics"]["transcripts"] = False
+    lines = sdlc.closing.measure_change(root, NAME, cfg)[1]
+    assert lines and not [ln for ln in lines if name in ln], lines

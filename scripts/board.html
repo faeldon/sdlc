@@ -193,6 +193,10 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .m-mem.critical { color: var(--stop); font-weight: 700; }
 /* A reading past MACHINE_STALE_SECONDS (459): muted and slanted, its words saying `stale`. */
 .m-cpu.stale, .m-mem.stale { color: var(--muted); font-style: italic; }
+/* Who holds the memory (468 R15): a line of its own under the gauge, wrapping, since the headline
+   is `nowrap` and the gauge as wide as its slots; muted and slanted as the figures are once stale. */
+.m-culprit { color: var(--wait); white-space: normal; overflow-wrap: anywhere; }
+.m-culprit.stale { color: var(--muted); font-style: italic; }
 .machine-bar {
   width: 100%; height: 3px; border-radius: 2px; background: var(--chip); overflow: hidden;
 }
@@ -227,7 +231,7 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .meta { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .next { margin-top: 6px; font-size: 12px; }
 .next code { font-size: 12px; overflow-wrap: anywhere; }
-.flag { font-size: 12px; color: var(--stop); margin-top: 6px; overflow-wrap: anywhere; }
+.reg-problem, .deploy-failed { font-size: 12px; color: var(--stop); margin-top: 6px; overflow-wrap: anywhere; }
 /* What a card waits on the person for, in one row (457 R8): the state's icon, its words, left
    aligned and wrapping, and the path badge at the right end, coloured as the card's stripe. */
 .yours {
@@ -1173,7 +1177,7 @@ function deployView(d) {
     out.push(h("h4", {}, "Your steps, in order"),
       h("ol", { class: "deploy-steps" }, steps.map((s) => h("li", {}, copyable(s)))));
   }
-  if (d.state === "failed") out.push(h("p", { class: "flag" }, d.line || "it failed"), h("p", {}, OWED_HINT));
+  if (d.state === "failed") out.push(h("p", { class: "deploy-failed" }, d.line || "it failed"), h("p", {}, OWED_HINT));
   out.push(h("h4", {}, "What ran"),
     h("p", {}, ran ? h("code", {}, ran) : "the deploy command wasn't kept", exit ? ` · ${exit}` : null));
   if (d.tail) {
@@ -1231,7 +1235,7 @@ let seedFilter = "all";
 // next with a button that copies its command, then each theme's seeds under the filter and the
 // command that takes the theme as one change, then, under All, the seeds still waiting.
 function seedsView(reg) {
-  if (reg.problem) return [h("p", { class: "flag" }, reg.problem)];
+  if (reg.problem) return [h("p", { class: "reg-problem" }, reg.problem)];
   const next = reg.next;
   const shows = (r, key) => key === "all" || r.group === key;
   const out = [h("div", { class: "pills", role: "group", "aria-label": "Show seeds" },
@@ -1352,6 +1356,16 @@ function memoryTitle(r, figures) {
   return `${said}read at ${r.at}${kernel}`;
 }
 
+// Who holds the memory (468 R15), in `status`'s words (`sdlc.py`'s `culprit_line()`): while the
+// reading says pressure and names the largest process outside the factory, `memory held by
+// <name>, <x> GB; the factory's own steps hold <y> GB`, the share left out when unread; else null.
+function culpritLine(r) {
+  const out = r && r.pressure === true ? r.mem_outside : null;
+  if (!out || typeof out.name !== "string" || !Number.isFinite(out.bytes)) return null;
+  const own = Number.isFinite(r.mem_own) ? `; the factory's own steps hold ${gb(r.mem_own)} GB` : "";
+  return `memory held by ${out.name}, ${gb(out.bytes)} GB${own}`;
+}
+
 // The strip's pool (359 R8, 450 R7, 455 R4, R5, 464), from `st.machine` alone, in one gauge as
 // wide as its slots (`--slots`, R9): a heading line, `Machine` on the left and, at the meter's
 // right edge, `cpu <r>×`, the load over the cores, only while the reading holds both, never a
@@ -1360,9 +1374,11 @@ function memoryTitle(r, figures) {
 // critical level, each hover its units, parts and when it was read (R5, R7); a meter of the
 // slots, each filled by the kind of step holding it, labelled by the slots used, its title the
 // split by how each was admitted (366 R13); one bar, filled to the higher ratio and coloured by
-// the resource that binds (R8); then a legend of the kinds holding slots. 459, R6: a reading older
+// the resource that binds (R8); then who holds the memory (468 R15), on a wrapping line of its
+// own; then a legend of the kinds holding slots. 459, R6: a reading older
 // than `MACHINE_STALE_SECONDS` by `now`, the time the state was served (`st.at`), reads `cpu
-// stale · mem stale · <age> ago`, muted, with no ratio and no bar; a fresh one shows no age.
+// stale · mem stale · <age> ago`, muted, with no ratio and no bar, its culprit muted too; a fresh
+// one shows no age.
 function machineLine(m, now) {
   if (!m) return null;
   const r = m.reading;
@@ -1380,6 +1396,8 @@ function machineLine(m, now) {
       stale ? "cpu stale" : `cpu ${ratio(cpu)}`);
   const memSpan = h("span", { class: memClass, title: memoryTitle(r, figures) },
     stale ? "mem stale" : `mem ${mem === null ? "–" : ratio(mem)}`, stale ? ` · ${dur(age)} ago` : null);
+  const culprit = culpritLine(r);
+  const culpritSpan = culprit ? h("span", { class: stale ? "m-culprit stale" : "m-culprit" }, culprit) : null;
   const cells = [];
   for (const [k, n] of Object.entries(m.by_kind || {})) {
     for (let i = 0; i < n && cells.length < m.slots; i++) cells.push(h("span", { class: `cell k-${k}` }));
@@ -1401,6 +1419,7 @@ function machineLine(m, now) {
       binds ? h("div", { class: "machine-bar", "aria-hidden": "true",
         title: `${binds === "mem" ? "memory" : "cpu"} binds at ${ratio(high)}: ${MACHINE_BAR_SAYS}` },
         h("div", { class: `fill ${binds}`, style: `width: ${Math.round(Math.min(high, 1) * 100)}%` })) : null),
+    culpritSpan,
     kinds.length ? h("ul", { class: "legend", "aria-label": "slots by kind" },
       kinds.map(([k, n]) => h("li", { class: `k-${k}` }, `${k} ${n}`))) : null);
 }

@@ -1077,8 +1077,10 @@ def test_the_reading_gives_its_cpu_figures_when_well_formed(written, got) -> Non
         assert records.read_reading(nan)["load"] is None, "NaN is no load"
 
 
-# 464: a reading with no memory figures, as an older factory's reads.
-NO_MEM = {"mem_wanted": None, "mem_has": None, "mem_parts": None, "mem_critical": None}
+# 464: a reading with no memory figures, as an older factory's reads; 468: nor whose it is.
+NO_SHARE = {"mem_own": None, "mem_outside": None}
+NO_MEM = {"mem_wanted": None, "mem_has": None, "mem_parts": None, "mem_critical": None,
+          **NO_SHARE}  # fmt: skip
 PARTS = {"in_use": 17711104000, "compressed": 20725760000, "compressor": 11272192000,
          "swapped": 214748365}  # fmt: skip
 MEM = {"mem_wanted": 38651612365, "mem_has": 34359738368, "mem_parts": PARTS,
@@ -1117,7 +1119,8 @@ def test_the_reading_gives_its_memory_figures_when_well_formed(written, got) -> 
     `mem_critical` (a bool) as written when well formed, each None otherwise, a bool never a
     number; an older factory's reading, with none of them, still reads."""
     text = json.dumps({"pressure": True, "at": AT, **written})
-    want = {"pressure": True, "at": AT, "load": None, "cores": None, "stalled": None, **got}
+    want = {"pressure": True, "at": AT, "load": None, "cores": None, "stalled": None, **NO_SHARE,
+            **got}  # fmt: skip
     assert records.read_reading(text) == want
 
 

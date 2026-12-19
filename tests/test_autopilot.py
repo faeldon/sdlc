@@ -3613,3 +3613,39 @@ def test_land_batch_holds_a_change_that_sets_a_close_key(tmp_path, monkeypatch) 
     begun = next(c for c in calls if c[:2] == ["train", "--begin"])
     assert "008" not in begun and "009" in begun, begun
     assert got["landed"] == [plain]
+
+
+# ---------------------------------------------------------------- 468: an agent that parked
+
+
+def test_autopilot_reads_a_parked_agent_as_no_failure(tmp_path, monkeypatch) -> None:
+    """468 R17: an `agent` that exited 0 printing `parked` started no session and is no failed
+    step: `_failed()` gives None, the change isn't held, and its next reading is `verdicts`'."""
+    park = {"step": "agent", "round": 1, "resource": "memory",
+            "holder": "a process outside the factory", "retry": "2999-01-01T00:05:00Z",
+            "deadline": "2999-01-01T01:00:00Z", "attempts": 1, "notes": []}  # fmt: skip
+    parked = {
+        "argv": ["agent", "008", "--task", "build"],
+        "code": 0,
+        "out": {"change": "008-x", "task": "build", "round": 1, "parked": park},
+        "said": "",
+    }
+    assert ap._failed(parked) is None
+    reading = {"next": "build", "round": 1, "built": 0, "decision": None}
+    ran: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        ran.append(list(argv))
+        out = {"verdicts": reading, "agent": parked["out"]}.get(argv[0], {})
+        return {"argv": list(argv), "code": 0, "out": out, "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    name = "008-x"
+    state = {"changes": {name: {"worktree": str(tmp_path), "place": "building", "head": "abc"}}}
+    got = ap.build_step(tmp_path, name, state["changes"][name], tmp_path, "008")
+    assert any(a[:1] == ["agent"] for a in ran) and "hold" not in got, got
+    held = []
+    monkeypatch.setattr(ap, "hold", lambda main, st, n, why: held.append(why))
+    monkeypatch.setattr(ap, "record_calls", lambda *a: None)
+    ap.apply_change(tmp_path, state, name, got)
+    assert held == [], held
