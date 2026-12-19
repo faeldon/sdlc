@@ -114,6 +114,13 @@ under which every stage is read as the last, but for a `! ` citation's earlier s
 exit, which a later stage may have given (300). A citation is judged by its latest run, whole or
 as a part whose exit the call tells, so a green `fix && X` clears an earlier red `X`.
 
+A call kept whole (473). A citation no call ran, whole, as a part or as the rest of a `cd` home,
+that is a whole-word run inside a call `command_parts()` kept whole (`_unsplit_run()`, the reason
+`_split()`'s: a substitution, a subshell, a here-string, a heredoc it can't read, a background
+`&`, a `|&`, an open quote or an empty command), is still never run, and its refusal says so
+(`CITED_UNSPLIT`): it names that call, the reason, and to run the command on its own. Only the
+words change: nothing refused passes, and a copied reply's refusal (above) still comes first.
+
 Multi-line citations (263). A citation whose quote or heredoc is still open at a line's end, or
 whose line ends in `\\`, reads on through the lines after it, as the shell would.
 
@@ -695,6 +702,17 @@ def _blank_lines_dropped(command: str, newline: int) -> str:
     return command[: newline + 1] + BLANK_LEAD_RE.sub("", rest)
 
 
+# Why `command_parts()` kept a call whole (473), named by `CITED_UNSPLIT`'s refusal.
+UNSPLIT_SUBSTITUTION = "it holds a `$(…)` or backtick substitution"
+UNSPLIT_SUBSHELL = "it holds a `( … )` subshell"
+UNSPLIT_HERESTRING = "it holds a `<<<` here-string"
+UNSPLIT_HEREDOC = "it holds a heredoc the script can't read"
+UNSPLIT_BACKGROUND = "it holds a `&` that runs in the background"
+UNSPLIT_PIPE_ERR = "it holds a `|&`"
+UNSPLIT_QUOTE = "it leaves a quote open"
+UNSPLIT_EMPTY = "it holds an empty command between its separators"
+
+
 def command_parts(command: str) -> list[tuple[str, str]]:
     """A call's parts (249), each as `(separator before it, text)`, the first's separator `""`:
     its pipeline stages and chained commands, split at an unquoted `|`, `&&`, `||`, `;` or
@@ -710,7 +728,13 @@ def command_parts(command: str) -> list[tuple[str, str]]:
     here-string, a heredoc it can't read (one never closed, an unquoted one with a body line
     that a trailing backslash joins to the next, its word going on past what
     `HEREDOC_RE` reads, or heredocs in two parts of one line), a `&` that runs in the background,
-    a `|&`, or an empty part but a last one after `;` or a newline."""
+    a `|&`, or an empty part but a last one after `;` or a newline. `_split()` says which."""
+    return _split(command)[0]
+
+
+def _split(command: str) -> tuple[list[tuple[str, str]], str | None]:
+    """`command_parts()`'s parts of `command`, and, when it kept the call whole, the reason
+    (an `UNSPLIT_*` wording, 473); None when it split the call, or found one command alone."""
     whole = [("", command.strip())]
     command = BLANK_LEAD_RE.sub("", command)
     parts: list[tuple[str, str]] = []
@@ -730,20 +754,22 @@ def command_parts(command: str) -> list[tuple[str, str]]:
         elif ch == "\\":
             i += 1
         elif ch == "`" or (ch == "$" and ahead == "("):
-            return whole
+            return whole, UNSPLIT_SUBSTITUTION
         elif quote == '"':
             quote = "" if ch == '"' else quote
         elif ch in "'\"":
             quote = ch
-        elif ch in "()" or command.startswith("<<<", i):
-            return whole
+        elif ch in "()":
+            return whole, UNSPLIT_SUBSHELL
+        elif command.startswith("<<<", i):
+            return whole, UNSPLIT_HERESTRING
         elif ch == "<" and ahead == "<":
             m = HEREDOC_RE.match(command, i)
             after = command[m.end() : m.end() + 1] if m else ""
             if not m or "\n" in m.group(0) or not (after.isspace() or after in ";&|<>"):
-                return whole
+                return whole, UNSPLIT_HEREDOC
             if pending and opener != len(parts):
-                return whole
+                return whole, UNSPLIT_HEREDOC
             opener = len(parts)
             pending.append((m.group(3), m.group(1) == "-", bool(m.group(2))))
             i = m.end()
@@ -751,7 +777,7 @@ def command_parts(command: str) -> list[tuple[str, str]]:
         elif pending and ch == "\n":
             end = _heredoc_end(command, i + 1, pending)
             if end is None:
-                return whole
+                return whole, UNSPLIT_HEREDOC
             pending.clear()
             command = _blank_lines_dropped(command, end)
             n = len(command)
@@ -773,7 +799,7 @@ def command_parts(command: str) -> list[tuple[str, str]]:
             continue
         elif ch == "|":
             if ahead == "&":
-                return whole
+                return whole, UNSPLIT_PIPE_ERR
             cut(i, "||" if ahead == "|" else "|", 2 if ahead == "|" else 1)
             i += 1 if ahead == "|" else 0
         elif ch == "&":
@@ -781,21 +807,23 @@ def command_parts(command: str) -> list[tuple[str, str]]:
                 cut(i, "&&", 2)
                 i += 1
             elif not (ahead == ">" or (i and command[i - 1] in "<>")):
-                return whole
+                return whole, UNSPLIT_BACKGROUND
         elif ch in ";\n":
             if ch == "\n":
                 command = _blank_lines_dropped(command, i)
                 n = len(command)
             cut(i, ";", 1)
         i += 1
-    if quote or pending:
-        return whole
+    if quote:
+        return whole, UNSPLIT_QUOTE
+    if pending:
+        return whole, UNSPLIT_HEREDOC
     parts.append((sep, command[start:].strip()))
     if parts[-1][1] == "" and parts[-1][0] == ";":
         parts.pop()
     if not parts or any(not text for _, text in parts):
-        return whole
-    return parts
+        return whole, UNSPLIT_EMPTY
+    return parts, None
 
 
 def _pipefail(parts: list[tuple[str, str]], before: int) -> bool:
@@ -938,6 +966,9 @@ CITED_RED_RUN = "its last run exited"
 CITED_REFUSED = "the harness refused every run of it before it started"
 # A plain citation of a call a hook refused whole (402, `_hook_refused()`).
 CITED_HOOK_REFUSED = "a hook refused its last run before it started"
+# A never-ran citation inside a call `command_parts()` kept whole (473, `_unsplit_run()`): said
+# after `CITED_NEVER_RAN`'s words, so its mend's cause stays `never-run`, with the reason.
+CITED_UNSPLIT = "which the script can't split into its commands"
 # A never-ran citation of a copied reply (337 R7, `_copied()`), said in words of its own.
 CITED_COPIED = (
     "the session ran none of what it cites, and the reply repeats the one it replaced: run each "
@@ -1027,6 +1058,29 @@ def _ran_in(calls: list[dict], key: str, own: str, name: str) -> bool:
         return False
     call, part, _ = _home_run(calls, rest, own, name)
     return call is not None or part is not None
+
+
+# A citation's whole-word edges inside a call's text (473): its start or end, whitespace, or a
+# character that ends a word in the shell (a separator, a parenthesis, a backtick, a quote).
+WORD_EDGE = r"\s;&|()`'\"<>"
+
+
+def _unsplit_run(calls: list[dict], key: str, name: str) -> tuple[dict, str] | None:
+    """The latest of `calls` that `command_parts()` kept whole (`_split()`) and whose text holds
+    citation `key`, a `! ` citation's bare command, as a whole-word run (`WORD_EDGE`), any bare
+    `<path-to-clone>` read as `_cloned()` reads it (473): `(call, reason)`. None when no call
+    does. Read only for a citation no call ran, to say why: it never makes one pass."""
+    bare = key.removeprefix(NEGATED).strip() if key.startswith(NEGATED) else key
+    found = [
+        re.compile(rf"(?<![^{WORD_EDGE}]){re.escape(k)}(?![^{WORD_EDGE}])")
+        for k in _cloned(bare, name)
+        if k
+    ]
+    for call in reversed(calls):
+        reason = _split(ECHO_EXIT_RE.sub("", call["command"]))[1]
+        if reason and any(f.search(_command_key(call["command"])) for f in found):
+            return call, reason
+    return None
 
 
 def _copied(text: str, calls: list[dict], cited: list[str], own: str, name: str) -> bool:
@@ -1146,6 +1200,11 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             continue
         if call is None and copied:
             problems.append(f"{where}: `{shown}`: {CITED_COPIED}")
+        elif call is None and (inside := _unsplit_run(calls, key, folder.name)):
+            whole = " ".join(inside[0]["command"].split())
+            problems.append(f"{where}: `{shown}`: {CITED_NEVER_RAN} on its own: it ran inside "
+                            f"`{whole}`, {CITED_UNSPLIT} ({inside[1]}): run it on its own and "
+                            "cite that run")  # fmt: skip
         elif call is None:
             first = key.removeprefix(NEGATED).split()[:1]
             alike = [k for k in dict.fromkeys(reversed(last))

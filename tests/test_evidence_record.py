@@ -2218,3 +2218,80 @@ def test_a_record_from_before_the_pattern_still_matches(tmp_path, capsys, monkey
     assert HOSTED in (folder / "build" / "round-1.evidence.md").read_text(encoding="utf-8")
     base_redacts(root, HOST_PATTERN)
     assert factory.evidence.evidence_problems(root, folder, target, "builder") == []
+
+
+# ---------------------------------------------------------------- 473: a call kept whole says why
+
+PYTEST = "uv run pytest -q t.py"
+# Each shape `command_parts()` keeps whole, with the reason its refusal names.
+UNSPLIT = (
+    (f"n=$({PYTEST} | tail -1); echo $n", "UNSPLIT_SUBSTITUTION"),
+    (f"echo `{PYTEST}`; ls", "UNSPLIT_SUBSTITUTION"),
+    (f"(cd wt && {PYTEST}); ls", "UNSPLIT_SUBSHELL"),
+    (f"{PYTEST} & sleep 1; ls", "UNSPLIT_BACKGROUND"),
+    (f"{PYTEST} |& tail -3", "UNSPLIT_PIPE_ERR"),
+    (f"{PYTEST}; grep x <<< 'a b'", "UNSPLIT_HERESTRING"),
+    (f"{PYTEST}; cat <<EOF\nnever closed", "UNSPLIT_HEREDOC"),
+    (f"{PYTEST}; echo 'open", "UNSPLIT_QUOTE"),
+    (f"{PYTEST}; ; ls", "UNSPLIT_EMPTY"),
+)
+
+
+@pytest.mark.portable
+def test_a_call_kept_whole_names_why() -> None:
+    """473: `_split()` gives the reason `command_parts()` kept a call whole, one per shape, and
+    none for a call it split or a lone command; `command_parts()` returns what it always did."""
+    ev = factory.evidence
+    for whole, reason in UNSPLIT:
+        assert ev._split(whole) == ([("", whole.strip())], getattr(ev, reason)), whole
+        assert ev.command_parts(whole) == [("", whole.strip())], whole
+    for split in (f"{PYTEST} 2>&1 | tail -5; ls", PYTEST, "a && b || c"):
+        parts, reason = ev._split(split)
+        assert reason is None and parts == ev.command_parts(split), split
+
+
+def test_a_citation_inside_a_call_kept_whole_says_so(tmp_path) -> None:
+    """473: a citation no call ran whole or as a part, but that is a whole-word run inside a call
+    kept whole, is refused as never run on its own, naming the call, the reason it stayed whole
+    and to run the command on its own, for the builder and the behaviour check alike; its mend's
+    cause stays `never-run`."""
+    ev = factory.evidence
+    for whole, reason in UNSPLIT:
+        for role in ("builder", "behaviour"):
+            found = _parted(tmp_path, PYTEST, [_call(whole, 0)], role)
+            assert len(found) == 1, (whole, role, found)
+            shown = " ".join(whole.split())
+            assert ev.CITED_NEVER_RAN in found[0] and ev.CITED_UNSPLIT in found[0], found
+            assert f"`{shown}`" in found[0] and getattr(ev, reason) in found[0], found
+            assert found[0].endswith("run it on its own and cite that run"), found
+            assert factory.mend_causes(role, found) == ["never-run"], found
+    negated = _parted(tmp_path, f"! {PYTEST}", [_call(UNSPLIT[0][0], 0)])
+    assert len(negated) == 1 and ev.UNSPLIT_SUBSTITUTION in negated[0], negated
+
+
+def test_other_citations_read_as_before(tmp_path) -> None:
+    """473: a plain chain still passes; a citation in no call, or only a piece of a word in a call
+    kept whole, is refused in the old words."""
+    ev = factory.evidence
+    chain = _call(f"{PYTEST} 2>&1 | tail -5; ls", 0)
+    assert _parted(tmp_path, PYTEST, [chain], "behaviour") == []
+    kept = _call(UNSPLIT[0][0], 0)
+    assert _parted(tmp_path, "cat other.md", [kept], "behaviour") == [
+        f"reviews/round-1/behaviour.md: `cat other.md`: the session never ran it; {ev.READ_NOT_RUN}"
+    ]
+    for piece in ("run pytest -q t", "q t.py"):
+        found = _parted(tmp_path, piece, [kept])
+        assert len(found) == 1 and ev.CITED_UNSPLIT not in found[0], (piece, found)
+        assert ev.CITED_NEVER_RAN in found[0], (piece, found)
+    found = _parted(tmp_path, "ls", [_call(f"{PYTEST} 2>&1 | tail -5", 0)])
+    assert found == ["build/round-1.md: `ls`: the session never ran it"], found
+
+
+def test_the_evidence_prompts_say_never_inside_a_substitution() -> None:
+    """473: the builder's, the behaviour check's and the resolver's prompts and the evidence mend
+    each say to run a command they will cite never inside a substitution, subshell or background
+    job."""
+    said = "never inside a substitution, a subshell or a background job"
+    for path in (*(AGENTS / n for n in ("builder.md", "reviewer-behaviour.md", "resolver.md")),
+                 AGENTS.parent / "prompts" / "mend.md"):  # fmt: skip
+        assert said in " ".join(path.read_text(encoding="utf-8").split()), path.name

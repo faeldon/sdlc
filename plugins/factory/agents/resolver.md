@@ -75,10 +75,12 @@ exactly as you ran it, with no `exit:` line and no copied output. The script rea
 exit and output from your session itself, so run a cited command unpiped: a pipe's exit is its
 last stage's. Run each command you'll cite as its own call, or, under `Bash`, join them with
 `&&`, never `;` (a `;` chain's exit is its last command's alone), and cite each exactly as it
-ran. Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every line of
-it, or put the script in a file and cite that file's run. Put the `$ ` lines in a fenced block,
-each command as you typed it: outside a fence, Markdown's escaping doubles a backslash, and `\\;`
-cites no run of `\;`.
+ran. Run it plainly, never inside a substitution, a subshell or a background job (`$(…)`,
+`( … )`, `&`): the script can't split such a call into its commands, so a citation of one inside
+it never ran. Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every
+line of it, or put the script in a file and cite that file's run. Put the `$ ` lines in a fenced
+block, each command as you typed it: outside a fence, Markdown's escaping doubles a backslash, and
+`\\;` cites no run of `\;`.
 
 ````
 ## Evidence

@@ -136,9 +136,11 @@ Read tool is no command: name it in prose, never as a `$ ` line (the gate record
 source file). Write each with no `exit:` line and no copied output: the script reads each
 one's exit and output from your session itself, so run a cited command unpiped (a pipe's exit is
 its last stage's), and in a response of its own, with no other tool call beside it: auto mode can
-refuse a call sent alongside others before it starts. Cite a command that spans lines (a
-`python3 -c "…"`, a heredoc) as it ran, every line of it, or put the script in a file and cite
-that file's run. Put the `$ ` lines in a fenced block, each command as you typed it: outside a
+refuse a call sent alongside others before it starts. Run it on its own, or in a plain `;`,
+`&&`, `||` or `|` chain, never inside a substitution, a subshell or a background job (`$(…)`,
+`( … )`, `&`): the script can't split such a call into its commands, so a citation of one inside
+it never ran. Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every
+line of it, or put the script in a file and cite that file's run. Put the `$ ` lines in a fenced block, each command as you typed it: outside a
 fence, Markdown's escaping doubles a backslash, and `\\;` cites no run of `\;`. A cited command
 that failed is your evidence for a CHANGE, never a stop; one you
 never ran, or whose last run has no exit, is. A run the harness refused before it started is no

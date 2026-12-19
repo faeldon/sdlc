@@ -7,7 +7,7 @@
 
 ## evidence
 
-The script can't accept your evidence: ${problems}. Run each command named again, unpiped, and reply again, the whole reply, ending with ## Evidence: each command your claims rest on as `$$ <command>`, exactly as you ran it.
+The script can't accept your evidence: ${problems}. Run each command named again, unpiped and never inside a substitution, a subshell or a background job, and reply again, the whole reply, ending with ## Evidence: each command your claims rest on as `$$ <command>`, exactly as you ran it.
 
 ## verdict
 
