@@ -112,14 +112,15 @@ Raised 2026-12-19.
 
 ## [2026-12-19-7] [idea] One action row on a card that waits on the person
 
-A card in scripts/board.html says what it wants from the person in up to four places: a red `needs
-you:` line, a `flag` line ("the approver escalated it to you"), a `next:` line at the foot holding
-next_action()'s full command, and a "▸ N problems" fold under the card. A badge at the top adds
-"escalated: answered". The `next:` line is often hard to read and rarely read, and the person asks
-Claude Code for the command anyway. All of these become one action row under the title. It shows
-only while the card waits on the person (Needs you, Stalled, Ready, a stopped landing) and never
-while the factory or a session works on the card. It has plain words and no command, and it is
-coloured as the card's stripe: red under Needs you, orange for Stalled, blue in Ready.
+A card in scripts/board.html says what it wants from the person in up to four places: a red
+`needs you:` line, a `flag` line ("the approver escalated it to you"), a `next:` line at the foot
+holding next_action()'s full command, and a "▸ N problems" fold under the card. A badge at the
+top adds "escalated: answered". The `next:` line is often hard to read and rarely read, and the
+person asks Claude Code for the command anyway. All of these become one action row under the
+title. It shows only while the card waits on the person (Needs you, Stalled, Ready, a stopped
+landing) and never while the factory or a session works on the card. It has plain words and no
+command, and it is coloured as the card's stripe: red under Needs you, orange for Stalled, blue
+in Ready.
 
 The row is a state icon and then one left-aligned block of words that wraps. The states are: flag
 "Escalated · answer D2", flag-check "Escalated, answered · land it", wrench "Answers not built ·
@@ -127,19 +128,19 @@ build it first", stop "Landing stopped at the build · fix it, then land again",
 land it". The round that builds the answers is called "another build round". Any other need keeps
 the row with needs_of()'s words and no icon. At the right end sits an approval-path badge. A
 straight arrow means READY with nothing escalated and no answer left unbuilt; defaults the approver
-carried to the landing's yes still count as the happy path. A detour arrow means an escalation, open
-or answered, or answers not built. A stopped landing gets no badge. Hovering the row gives one plain
-sentence on why. Clicking it opens the drawer at a new Yours section that replaces #d-needs's `needs
-you:`/`next:` lines. That section holds the full description, the problems that used to fold under
-the card, and next_action()'s exact command, with a copy icon right after it. The drawer's head
-carries the same row and badge.
+carried to the landing's yes still count as the happy path. A detour arrow means an escalation,
+open or answered, or answers not built. A stopped landing gets no badge. Hovering the row gives one
+plain sentence on why. Clicking it opens the drawer at a new Yours section that replaces #d-needs's
+`needs you:`/`next:` lines. That section holds the full description, the problems that used to fold
+under the card, and next_action()'s exact command, with a copy icon right after it. The drawer's
+head carries the same row and badge.
 
 board.py computes the row once per card, as a `yours` field beside `next`, from what needs_of(),
 answered(), `land_stop` and the run's reading already hold. The page and the drawer then read the
 same field. next_action() stays as the drawer's command. The wrench state needs the
-answers-not-built detection seed first, since no card field says the answers aren't built today. Its
-icons use the SVG builder the attention-band seed adds, and the Copy handler, which listens only on
-#d-doc today, has to reach the Yours section.
+answers-not-built detection seed first, since no card field says the answers aren't built today.
+Its icons use the SVG builder the attention-band seed adds, and the Copy handler, which listens
+only on #d-doc today, has to reach the Yours section.
 After: 2026-12-19-6, 2026-12-19-8
 Theme: board
 Raised 2026-12-19.
@@ -158,7 +159,7 @@ answers one of its carried defaults differently at decide, `column()` still says
 `open` nor `assumed` fires, and with no other signal the batch reads clear and its WAIT approves
 itself.
 
-Decided: Ready holds only changes that can land as they stand. `factory_records.reading()` gains an
+The decision: Ready holds only changes that can land as they stand. `factory_records.reading()` gains an
 `unbuilt` list, read by a pinned copy of ask's rule (`BUILT_RE` and `unbuilt_defaults()` copied
 under `factory.py`'s names). `needs_of()` names it at `test` for an ESCALATE and a READY alike, so
 `column()` sends the change to Needs you and `answered()` turns false. `status` prints that need the
@@ -169,12 +170,13 @@ build round can run at stage test (the landing-never-edits-code seed). `land_sig
 `unbuilt` signal (a new kind in `SIGNAL_KINDS`, which autopilot's risk budget weighs), so a plain
 yes is never given blind.
 
-One record is missing. A kept default's half of the rule already reads from disk. A changed answer's
-half doesn't: `ask` knows which ids were "just answered" only because decide passes them, and the
-ledger records no round for an answer. The simplest fix is for the builder to write `- BUILT: D<n>`
-for every answer a round builds, not only for other roles' defaults. Then one test covers both
-halves: an answer departing from the default, or a kept non-builder default, with no builder round
-past its raised round saying `BUILT`. The spec decides how a run from before that rule reads.
+One record is missing. A kept default's half of the rule already reads from disk. A changed
+answer's half doesn't: `ask` knows which ids were "just answered" only because decide passes
+them, and the ledger records no round for an answer. The simplest fix is for the builder to write
+`- BUILT: D<n>` for every answer a round builds, not only for other roles' defaults. Then one
+test covers both halves: an answer departing from the default, or a kept non-builder default,
+with no builder round past its raised round saying `BUILT`. The spec decides how a run from
+before that rule reads.
 Theme: factory
 Raised 2026-12-19.
 
@@ -271,20 +273,20 @@ Raised 2026-12-19.
 
 ## [2026-12-19-12] [idea] The change drawer's head follows the card
 
-The change drawer's head (board.html drawerMeta() and openDrawer()) still reads the way the card did
-before the board review: the number, a coloured `factory` badge, the approver's word ("was
-ESCALATE"), "T1", "stage: shipped", "1 round", the run's clock and "$2.04 API-equivalent · 9 min" on
-one line, then the title and a bare "issue" link. Under them sit a red "needs you:" line and "next:"
-with the raw command, shown for every change. The head should follow the card instead. Line 1 is the
-number, then neutral lowercase pills: `factory` (or `by hand`) and the card's column as its word
-(`landing`, `needs you`), from the `column` board.py already sets, in place of "stage: …" (the raw
-stage stays in the intent's frontmatter below). It drops the decision pill, the tier and the round
-count: the size line carries the tier, and the rounds table below carries the rounds. Line 2 is the
-title. Line 3 is the card's action row, the same node, shown only when the change waits on the
-person. It replaces #d-needs's "needs you:" and "next:" lines, and their command and Copy move to
-the drawer's Yours section, which the action-row seed builds. Line 4 is the card's size line with
-its icons, then its foot: "opened 1d · run 16m · $2.04", plus "quiet 2d" when the change is quiet,
-with the minutes and the API-equivalent words in the cost's hover.
+The change drawer's head (board.html drawerMeta() and openDrawer()) still reads the way the card
+did before the board review: the number, a coloured `factory` badge, the approver's word ("was
+ESCALATE"), "T1", "stage: shipped", "1 round", the run's clock and "$2.04 API-equivalent · 9 min"
+on one line, then the title and a bare "issue" link. Under them sit a red "needs you:" line and
+"next:" with the raw command, shown for every change. The head should follow the card instead. Line
+1 is the number, then neutral lowercase pills: `factory` (or `by hand`) and the card's column as
+its word (`landing`, `needs you`), from the `column` board.py already sets, in place of "stage: …"
+(the raw stage stays in the intent's frontmatter below). It drops the decision pill, the tier and
+the round count: the size line carries the tier, and the rounds table below carries the rounds.
+Line 2 is the title. Line 3 is the card's action row, the same node, shown only when the change
+waits on the person. It replaces #d-needs's "needs you:" and "next:" lines, and their command and
+Copy move to the drawer's Yours section, which the action-row seed builds. Line 4 is the card's
+size line with its icons, then its foot: "opened 1d · run 16m · $2.04", plus "quiet 2d" when the
+change is quiet, with the minutes and the API-equivalent words in the cost's hover.
 
 On the right, beside Raw and in its style, the "issue" link becomes a button. It opens the issue in
 a new tab as it does now, and shows the GitHub mark and "GitHub issue #N" when archive.target is
