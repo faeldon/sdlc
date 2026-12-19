@@ -7641,9 +7641,10 @@ def needs_of(rec: dict) -> list[str]:
     """What a change needs from the person, as short texts, from fields already read: `stage`,
     `id`, `tier`, `problems`, `stopped`, `mending` (`factory_records.mending()`), `parked` and
     `now` (a park and the caller's clock, as stamps), `land_stop`, `decision`, `reconsider`,
-    `pending`, `assumed`, `ledger_lines`, `reasons`, `looks`, `gate` (the hand gate's record),
-    `spec_filled`, `shipping` (`shipping_of()`) and `loop_idle` (a train landing in flight while
-    no process holds the train's run lock, `train_run_held()`, 401). The one place the rules
+    `pending`, `assumed`, `ledger_lines`, `reasons`, `refs`, `looks`, `gate` (the hand gate's
+    record), `spec_filled`, `shipping` (`shipping_of()`) and `loop_idle` (a train landing in
+    flight while no process holds the train's run lock, `train_run_held()`, 401). The one place
+    the rules
     live, so the board and `status` can't disagree; it reads nothing itself, the clock included.
     Every problem first, at any stage; then, while a ship by hand is under way (245), nothing
     more but at its question, `answer ship's question`; at `test` or `shipped`, the landing's
@@ -7658,7 +7659,8 @@ def needs_of(rec: dict) -> list[str]:
     answered, `restart it: /sdlc-factory:build NNN` once it is answered with a restart, each
     current `look` to decide, `decide D<n>` as a blocking line is (465 R9, R11), and
     `gate it green` while a `gate` reason has no current green hand gate), or, with no reason and
-    no ledger line at all, or a look reason not yet filed, the escalation itself; a Tier 2 at
+    no ledger line at all, or a look reason not yet filed, the escalation itself, never when every
+    `D<n>` its reasons name (`refs`, `factory_records.reading()`) is ticked (471); a Tier 2 at
     `plan` whose `spec.md` is written but whose stage never moved, its approval; and last, at
     `build` (stopped or not) and at `test` (READY or ESCALATE), each open finding in `findings`,
     `read finding D<n>`, which stops nothing but is the person's to read (378 R9). Before the
@@ -7713,7 +7715,10 @@ def needs_of(rec: dict) -> list[str]:
         if any(r["kind"] == "gate" for r in reasons) and not green:
             needs.append("gate it green")
         unfiled = any(r["kind"] in ("look", "reconsider") and not r.get("filed") for r in reasons)
-        if (not reasons and not rec.get("ledger_lines")) or unfiled:
+        # Reasons naming ledger lines the person has all answered leave nothing to read (471).
+        refs = rec.get("refs") or []
+        answered_refs = bool(refs) and all(r.get("ticked") for r in refs)
+        if (not reasons and not rec.get("ledger_lines") and not answered_refs) or unfiled:
             needs.append("read the escalation")
     elif stage == "plan" and rec.get("tier") == 2 and rec.get("spec_filled"):
         needs.append("approve its spec")
@@ -7809,7 +7814,8 @@ def decide_step(rec: dict) -> str | None:
 
 def answered(rec: dict) -> bool:
     """An escalation the person has answered: an ESCALATE at `test` that needs nothing more, which
-    `needs_of()` allows only with a ledger line or a reason, every line ticked, every gate reason
+    `needs_of()` allows only with a ledger line, a reason or a `D<n>` reason's ticked line (471),
+    every line ticked, every gate reason
     cleared by a current green hand gate, and any `Reconsider` section's line answered."""
     # A ship under way holds back the escalation's needs, which answers none of them.
     unshipped = {**rec, "shipping": None}

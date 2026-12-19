@@ -872,7 +872,8 @@ nothing and asks nothing (the scope is wrong, a premise of the spec doesn't hold
 `- FINDING: <what, and why it matters>` line in any reply `decisions` reads: the builder's report,
 a reviewer's or the behaviour check's reply, `verified.md`. A finding is read with its continued
 lines, indented or in one pair of backticks, as a decision is. `decisions` files each once, by its
-text, as `- [ ] D<n> (<source>, finding): <text>`, never as a raise asked again. It is never
+text, as `- [ ] D<n> (<source>, finding): <text>`, never as a raise asked again; one whose text is
+only `none` (in any case, with any punctuation) or nothing says there is none, and files nothing. It is never
 pending or assumed and never a reason, so it stops nothing and names no `decide`. `verdicts` lists
 the open ones in `findings` beside any step, and the supervisor tells you each the first time it
 sees it. Until you read it, the card sits in Needs you on the board and under `/sdlc:status`'s

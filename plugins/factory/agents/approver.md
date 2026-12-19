@@ -48,7 +48,8 @@ find code or a test for; a blocking decision in `decisions.md` still unticked; a
 escalate (below), since the build rests on an assumption only the person can decide before it
 lands; a decided one the build doesn't follow; or anything
 that touches a destructive operation, a secret, or a published interface the person hasn't
-approved.
+approved. A ledger line already ticked, a finding's included, is answered: it is no reason to
+escalate, and never an `- ESCALATED: D<n>:` line, unless the build doesn't follow it.
 
 **What the person already approved is no look.** A published interface the approved spec's
 *Contracts touched* names (at Tier 1, the intent's *Affected* contracts or its Approach), or that

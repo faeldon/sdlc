@@ -3734,7 +3734,8 @@ def raised_findings(folder: Path) -> list[tuple[str, str]]:
     """Every `- FINDING:` line an agent's reply holds (378 R6), from the replies
     `raised_decisions()` reads, oldest first, as (source, text): a line in one pair of backticks
     read unwrapped (`unwrapped()`), its text with the lines it continues in folded in
-    (`question_lines()`), up to the next raised line."""
+    (`question_lines()`), up to the next raised line; one that says there is none
+    (`no_finding()`, 471) is no finding."""
     found = []
     for path, source in _reply_sources(folder):
         lines = [unwrapped(x) for x in path.read_text(encoding="utf-8").splitlines()]
@@ -3748,8 +3749,16 @@ def raised_findings(folder: Path) -> list[tuple[str, str]]:
                 len(rest),
             )
             more, _ = question_lines(line, rest[:stop])
-            found.append((source, " ".join([m.group(1), *more])))
+            text = " ".join([m.group(1), *more])
+            if not no_finding(text):
+                found.append((source, text))
     return found
+
+
+def no_finding(text: str) -> bool:
+    """Whether a `- FINDING:` line's text says there is none (471): only `none`, in any case and
+    with any punctuation round it (`None.`, `- none`), or nothing at all."""
+    return re.sub(r"[\W_]+", "", text).lower() in ("", "none")
 
 
 def unwrapped(line: str) -> str:

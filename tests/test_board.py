@@ -2086,6 +2086,36 @@ def test_an_answered_escalation_is_ready_to_ship(repo) -> None:
     assert (card["column"], card["needs"], card["answered"]) == ("ready", [], True)
 
 
+FINDING_SEEN = "# Decisions\n\n- [x] D1 (ux round 1, finding): none. → decided: seen\n"
+
+
+@pytest.mark.portable
+def test_an_escalation_on_answered_lines_is_ready(repo, monkeypatch, capsys) -> None:
+    """471: an ESCALATE whose only reason, `- ESCALATED: D1:`, names a ledger line the person has
+    ticked is Ready on the board and under `■ Ready` in `status`; one naming a line still open,
+    or one the ledger lacks, still needs the person."""
+    folder = _escalated(repo, "046-esc-finding", "test", commit=["src/finding.py"])
+    _write(folder / "decisions.md", FINDING_SEEN)
+    _write(
+        folder / "decision.md",
+        "DECISION: ESCALATE\n\n`- ESCALATED: D1: the ux reviewer's finding is unread`\n",
+    )
+    card = _cards(repo)["046-esc-finding"]
+    assert (card["column"], card["needs"], card["answered"]) == ("ready", [], True), card
+    out, _ = _status(repo, monkeypatch, capsys)
+    assert _placed(out)["046"] == "Ready", out
+    _write(folder / "decisions.md", FINDING_SEEN.replace("[x]", "[ ]").split(" → ")[0] + "\n")
+    card = _cards(repo)["046-esc-finding"]
+    assert card["column"] == "needs-you" and card["answered"] is False
+    assert card["needs"] == ["read the escalation", "read finding D1"], card
+    _write(folder / "decisions.md", FINDING_SEEN)
+    _write(folder / "decision.md", "DECISION: ESCALATE\n\n- ESCALATED: D2: which store?\n")
+    card = _cards(repo)["046-esc-finding"]
+    assert (card["column"], card["needs"]) == ("needs-you", ["read the escalation"]), card
+    out, _ = _status(repo, monkeypatch, capsys)
+    assert _placed(out)["046"] == "Needs you", out
+
+
 WEIGHED = (
     "# Decisions\n\n"
     "- [x] D1 (code round 1, default): log the draft id? → settled by the approver: spec R4\n"

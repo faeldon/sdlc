@@ -2913,6 +2913,24 @@ def test_findings_are_filed_once_in_every_shape(tmp_path, capsys) -> None:
     assert (out["added"], out["reraised"]) == ([], []), out
 
 
+def test_a_none_finding_files_nothing(tmp_path, capsys) -> None:
+    """471: a `- FINDING:` whose text is only `none`, in any case, with or without a full stop or
+    a dash, or nothing, is no finding: `decisions` files no line for it and `verdicts` lists
+    none; a real finding beside them is still filed."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    nothing = "- FINDING: none\n- FINDING: None.\n- FINDING: - none\n- FINDING: \n"
+    _build_report(root, 1, nothing + FINDINGS.splitlines(keepends=True)[0])
+    _review(root, 1, "ux", "VERDICT: PASS")
+    review = folder / "reviews" / "round-1" / "ux.md"
+    review.write_text(review.read_text() + "`- FINDING: NONE`\n", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["added"] == ["D1"], out
+    assert [d["text"] for d in factory.read_ledger(folder)] == [FOUND[0]]
+    want = [{"id": "D1", "source": "builder round 1", "text": FOUND[0]}]
+    assert _verdicts(root, capsys)["findings"] == want
+
+
 @pytest.mark.usefixtures("as_the_person")
 def test_tell_ticks_an_open_finding_and_refuses_any_other_line(tmp_path, capsys) -> None:
     """378 R10: `tell --to D<n>` ticks that open finding with the person's words, under a

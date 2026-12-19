@@ -3390,6 +3390,8 @@ LOOK = {"kind": "look", "text": "it reads oddly", "cleared": False, "filed": Tru
 SEEN = LOOK | {"cleared": True}
 UNFILED = LOOK | {"filed": False}
 LOOKS = [{"id": "D4", "text": "it reads oddly"}]
+TICKED_REF = {"id": "D1", "ticked": True}
+OPEN_REF = {"id": "D2", "ticked": False}
 
 
 @pytest.mark.portable
@@ -3410,13 +3412,22 @@ LOOKS = [{"id": "D4", "text": "it reads oddly"}]
         ({"reasons": [UNFILED], "looks": []}, ["read the escalation"]),
         ({}, ["read the escalation"]),
         ({"ledger_lines": 1}, []),
+        ({"refs": [TICKED_REF, TICKED_REF | {"id": "D3"}]}, []),
+        ({"refs": [TICKED_REF, OPEN_REF]}, ["read the escalation"]),
+        ({"refs": [OPEN_REF]}, ["read the escalation"]),
+        ({"refs": [TICKED_REF], "reconsider": True}, ["reconsider the approach"]),
+        ({"refs": [TICKED_REF], "reasons": [UNFILED]}, ["read the escalation"]),
+        ({"refs": [TICKED_REF], "reasons": [GATE]}, ["gate it green"]),
     ],
     ids=["ledger", "reconsider", "look", "seen", "gate", "gate-green", "gate-stale", "gate-red",
-         "all", "unfiled", "old-decision", "ticked"],
+         "all", "unfiled", "old-decision", "ticked", "refs-ticked", "refs-one-open",
+         "refs-open", "refs-reconsider", "refs-unfiled", "refs-gate"],
 )  # fmt: skip
 def test_needs_of_an_escalation_by_its_reasons(fields, needs) -> None:
     """145 R9: an ESCALATE at `test` needs what its ledger and its reasons still hold, a gate
-    reason cleared only by a current green hand gate; one that needs nothing is answered."""
+    reason cleared only by a current green hand gate; one that needs nothing is answered. 471: an
+    escalation whose only reasons name ledger lines (`refs`) all ticked needs nothing more; one
+    naming a line still open, or missing (never ticked), still needs reading."""
     rec = _rec(stage="test", decision="ESCALATE") | fields
     assert sdlc.needs_of(rec) == needs
     assert sdlc.answered(rec) == (needs == [])

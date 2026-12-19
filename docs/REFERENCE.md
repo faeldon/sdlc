@@ -1026,7 +1026,8 @@ question quoting the target before ` — ` and its risk, and offering `accept as
 file, or `fix it`, recorded `fix: <words>`, which a patch round builds; a look answered `seen`
 before these choices still reads as answered),
 `gate it green` while a `gate` reason (`- ESCALATED: gate: <why>`) has no green hand gate on the
-change as it stands (below), and, with no such reason and no decision line at all in its ledger,
+change as it stands (below), and, with no such reason, no decision line at all in its ledger and
+not every `D<n>` its `- ESCALATED: D<n>:` reasons name answered (ticked, `→ decided:`),
 `read the escalation` (a default the approver settled, `→ settled by the approver:`, is no decision
 line here and never counted as an answer, nor as a default to confirm), the line ending with
 `/sdlc-factory:decide NNN`, where the person answers them one at a time, while it holds a
@@ -2451,7 +2452,8 @@ in the change's `decisions.md`.
   `tell` does.
 - **Findings.** What an agent tells the person at once, asking nothing, is a `- FINDING: <text>`
   line in its reply. Any of the builder, a reviewer, the behaviour check or the arbiter may write
-  one, and `decisions` files each once by its text as `- [ ] D<n> (<source>, finding): <text>`,
+  one, and `decisions` files each once by its text (a `- FINDING: none.` line, or an empty one,
+  says there is none and files nothing) as `- [ ] D<n> (<source>, finding): <text>`,
   a fourth kind beside `blocking`, `default` and `look`. It stops nothing and is never pending,
   assumed or a reason. `verdicts` lists the open ones in `findings`, the supervisor reports each
   when first seen, and the board and `status` show `read finding D<n>` under Needs you. Only the

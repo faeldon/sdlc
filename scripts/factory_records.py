@@ -776,6 +776,17 @@ def reasons(lines: list[str]) -> list[dict]:
     return found
 
 
+def ledger_refs(lines: list[str]) -> list[str]:
+    """Each `D<n>` a decision's `- ESCALATED: D<n>: <why>` lines name, read as `reasons()` reads
+    its lines (unwrapped), in order and once each (471): the reasons `reasons()` leaves out."""
+    found = []
+    for line in lines:
+        m = REASON_RE.match(unwrapped(line))
+        if m and re.fullmatch(r"D\d+", m.group(1)) and m.group(1) not in found:
+            found.append(m.group(1))
+    return found
+
+
 def look_risk(line: str, rest: list[str]) -> dict | None:
     """A look's risk, `{"severity", "breaks"}`, or None: a copy of `factory.py`'s, pinned."""
     indent = len(line) - len(line.lstrip())
@@ -855,11 +866,14 @@ def reading(folder: Path, ledger: Path | None = None) -> dict:
     while open and history after a restart; a look line a ledger from before filed it as still
     reads, and clears it with any answer. `restart` is the current reconsider line answered
     anything but `RECONSIDER_KEEP`. `shown` is the decision's `- SHOWN:` notes (R1), which ask
-    nothing. Never raises."""
+    nothing. `refs` is each `D<n>` the decision's `- ESCALATED: D<n>:` lines name, in order, once
+    (`ledger_refs()`), as `{"id", "ticked"}`: ticked only when the ledger has that line answered
+    (`→ decided:`, the person's or autopilot's), never settled, superseded or missing (471).
+    Never raises."""
     found = {"decision": None, "reconsider": False, "pending": [], "assumed": [],
              "ledger_lines": 0, "problems": [], "reasons": [], "looks": [],
              "specifying": False, "findings": [], "unbuilt": [], "patch": None,
-             "restart": False, "shown": []}  # fmt: skip
+             "restart": False, "shown": [], "refs": []}  # fmt: skip
     try:
         lines = _text_or_empty(folder / DECISION_FILE).splitlines()
         answer = opening(lines, DECISION_RE)
@@ -872,12 +886,14 @@ def reading(folder: Path, ledger: Path | None = None) -> dict:
     looked = {r["text"] for r in given if r["kind"] == "look"}
     reconsidered = {r["text"] for r in given if r["kind"] == "reconsider"}
     newest = f"approver round {newest_round(folder)}" if looked or reconsidered else None
-    garbled, filed, seen = False, set(), set()
+    garbled, filed, seen, ticked = False, set(), set(), set()
     for line in text.splitlines():
         m = LEDGER_RE.match(line)
         garbled = garbled or not m and line.startswith("- [ ]")
         if not m:
             continue
+        if m.group(1) == "x" and (DECIDED in line or DECIDED_AUTOPILOT in line):
+            ticked.add(m.group(2))
         if approver_line(m.group(3), m.group(4), m.group(5)):
             words, robot, answer = m.group(5).partition(DECIDED_AUTOPILOT)
             if not robot:
@@ -912,6 +928,7 @@ def reading(folder: Path, ledger: Path | None = None) -> dict:
              "cleared": r["kind"] != "gate" and r["text"] in seen}
         for r in given
     ]  # fmt: skip
+    found["refs"] = [{"id": d, "ticked": d in ticked} for d in ledger_refs(lines)]
     # The approver's Reconsider section asks for the approach to be reconsidered only until the
     # person answers its line (262, 465 R9).
     note = reconsider_look("\n".join(lines))
@@ -1320,7 +1337,8 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
         "rounds": rounds, "built": built, "decision": decision, "pending": pending + asked,
         "assumed": assumed, "cost": cost(folder), "reconsider": read["reconsider"],
         "restart": read["restart"], "shown": read["shown"],
-        "ledger_lines": ledger_lines, "reasons": read["reasons"], "looks": read["looks"],
+        "ledger_lines": ledger_lines, "reasons": read["reasons"], "refs": read["refs"],
+        "looks": read["looks"],
         "accept": accept_verdict(folder), "specifying": read["specifying"],
         "findings": read["findings"], "land_rounds": land_rounds,
         "unbuilt": read["unbuilt"], "patch": read["patch"],
