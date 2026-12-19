@@ -2714,14 +2714,15 @@ def take_plan(
     queue: list[dict], mine: str, free: set[int], slots: int, gate_jobs: int, strict: bool = False
 ) -> list[int] | None:
     """`factory.py`'s `take_plan()`: the slots ticket `mine` takes now, or None while it waits;
-    a fit gate ahead waiting for cores keeps a free turn from those behind it."""
+    a fit gate ahead waiting for cores keeps a free turn from those behind it, but from no check
+    inside an agent's session (`strict`), which no ticket waiting for cores holds back."""
     left = set(free)
     for ticket in queue:
         turn = ticket.get("turn", True)
         avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, gate_jobs, turn=turn)
         if ticket["token"] == mine:
             return avail if len(avail) >= ticket["weight"] else None
-        if strict and len(avail) < ticket["weight"]:
+        if strict and (len(avail) < ticket["weight"] or ticket.get("cause") == "cpu"):
             continue
         left -= set(avail)
         if ticket["kind"] == "gate" and not turn and ticket.get("cause") == "cpu":

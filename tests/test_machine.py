@@ -3900,6 +3900,95 @@ def test_a_fit_gate_waiting_on_cores_keeps_the_turn_from_those_behind(mod) -> No
     assert mod.take_plan([held, _t("c", "accept", 8)], "c", every, 10, 1) == list(range(2, 10))
 
 
+@pytest.mark.portable
+@pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
+def test_a_nested_check_passes_a_gate_waiting_on_cores(mod) -> None:
+    """476: a check inside an agent's session (`strict`) behind a fit gate waiting for cores
+    takes the turn and the slots the gate would claim: the gate can't start before it, since the
+    session waiting on the check holds cores the gate waits for. A step that isn't nested waits
+    behind the same gate, as 370 D1 says."""
+    # The 2026-12-19 pool: 10 slots, the agent's command on slot 9, a fit gate of 6 ahead.
+    free = set(range(9))
+    ahead = {**_tt("f", "gate", 6, False), "cause": "cpu"}
+    check = _t("c", "gate", 6)
+    assert mod.take_plan([ahead, check], "c", free, 10, 1, strict=True) == list(range(6))
+    assert mod.take_plan([ahead, check], "c", free, 10, 1) is None, "370 D1, not nested"
+    # Waiting on slots or memory, or not waiting yet, the fit gate still claims what fits now.
+    for cause in ("slots", "memory", None):
+        waiting = {**ahead, "cause": cause}
+        assert mod.take_plan([waiting, check], "c", free, 10, 1, strict=True) is None, cause
+    # D5: any ticket waiting on cores, an agent command among them, claims nothing from it.
+    free = {0, 1, 2, 3, 4, 9}
+    agent = {**_t("a", "agent", 1), "cause": "cpu"}
+    plan = mod.take_plan([agent, check], "c", free, 10, 1, strict=True)
+    assert plan == [0, 1, 2, 3, 4, 9], plan
+    assert mod.take_plan([agent, check], "c", free, 10, 1) is None, "not nested"
+    assert mod.take_plan([{**agent, "cause": None}, check], "c", free, 10, 1, strict=True) is None
+
+
+def test_the_nested_check_deadlock_of_2026_12_19_clears(tmp_path, monkeypatch) -> None:
+    """476: one agent command holding a slot and declaring most of the cores, a fit gate queued
+    ahead waiting on `cpu` for them, and the check that command runs behind it: the check is
+    admitted at once rather than waiting out `SLOT_WAIT`, and the gate starts once the command
+    ends."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "CPU_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    _seed(root, "command", "normal", 5.8)
+    _seed(root, "gate", "normal", 5.7)
+    _readings(monkeypatch, 4.0)
+    where = _common(root)
+    gate: dict = {}
+    command_on = threading.Event()
+
+    def run_gate() -> None:
+        try:
+            with factory.machine_slots(root, machine, "471-x", "gate", wait=10) as (_, waited):
+                gate.update(waited=waited, command_on=command_on.is_set())
+        except Exception as e:  # the assertions below say what went wrong
+            gate["error"] = e
+
+    thread = threading.Thread(target=run_gate)
+    with ExitStack() as stack:
+        # Joined only once the command's hold is gone: the stack runs its exits last first.
+        stack.callback(lambda: thread.is_alive() and thread.join(15))
+        stack.enter_context(factory.command_hold(root, machine, "470-x"))
+        command_on.set()
+        thread.start()
+        for _ in range(500):
+            queue = factory.gate_queue_at(where)
+            if any(t["change"] == "471-x" and t.get("cause") == "cpu" for t in queue):
+                break
+            threading.Event().wait(0.01)
+        else:
+            raise AssertionError("the gate never waited on cores")
+        check = factory.machine_slots(root, machine, "470-x", "gate", held=1, step="check")
+        with check as (slot, waited):
+            assert slot == 0 and waited == 0.0, (slot, waited)
+        assert "waited" not in gate, "the gate started while the command still held its cores"
+        command_on.clear()
+        stack.close()
+    assert "error" not in gate and gate.get("command_on") is False, gate
+
+
+def test_a_nested_check_never_waits_on_cores(tmp_path, monkeypatch, capsys) -> None:
+    """476: a check inside an agent's session, admitted by fit, starts while the live holds'
+    declared cores (its own session's command among them) and its own pass the machine: it never
+    counts its session's hold as cores in use, nor waits on a cores check at all."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    _seed(root, "command", "normal", 5.8)
+    _seed(root, "check", "normal", 5.0)
+    read = _readings(monkeypatch, 4.0)
+    with factory.command_hold(root, machine, "470-x"):
+        before = len(read)
+        check = factory.machine_slots(root, machine, "470-x", "gate", held=1, step="check")
+        with check as (_, w):
+            hold = [h for h in _holds(root) if h["step"] == "check"]
+    assert w == 0.0 and hold and hold[0]["admitted"] == "fit", hold
+    assert len(read) == before + 1, "one reading as it entered; none for a cores check"
+    assert "waiting for cores" not in capsys.readouterr().err
+
+
 def test_a_fixed_gate_never_starts_ahead_of_a_fit_gate_waiting_on_cores(
     tmp_path, monkeypatch
 ) -> None:

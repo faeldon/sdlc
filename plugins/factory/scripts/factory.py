@@ -6521,16 +6521,17 @@ def take_plan(
     with its room full, a gate with no turn free) claims nothing, so no step waits behind one
     that couldn't start. With `strict`, a check inside an agent's session, a ticket ahead claims
     only when its whole weight fits now: the agent waiting on the check holds slots a gate ahead
-    may wait for. A fit gate ahead waiting for cores (`turn` False, `cause` `cpu`) also keeps a
-    free turn from those behind it, as it did when it took one (370 D1). Pure;
-    `factory_records.py` keeps a copy, pinned."""
+    may wait for; nor does one waiting for cores (`cause` `cpu`), which that agent's held cores
+    may keep from starting before the check (476). A fit gate ahead waiting for cores (`turn`
+    False, `cause` `cpu`) also keeps a free turn from those behind it, as it did when it took one
+    (370 D1). Pure; `factory_records.py` keeps a copy, pinned."""
     left = set(free)
     for ticket in queue:
         turn = ticket.get("turn", True)
         avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, gate_jobs, turn=turn)
         if ticket["token"] == mine:
             return avail if len(avail) >= ticket["weight"] else None
-        if strict and len(avail) < ticket["weight"]:
+        if strict and (len(avail) < ticket["weight"] or ticket.get("cause") == "cpu"):
             continue
         left -= set(avail)
         if ticket["kind"] == "gate" and not turn and ticket.get("cause") == "cpu":
