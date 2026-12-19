@@ -110,3 +110,18 @@ A landed change whose deploy needs the person reads on the board as one sentence
 Theme: board
 Origin: host
 Raised 2026-12-19.
+
+## [2026-12-19-21] [bug] The Machine strip's CPU bar stops short of the slot meter on a machine with more than ten slots
+
+The CPU-load bar under the Machine strip's slot meter has a fixed `max-width: 286px` (`.cpu-bar` in `scripts/board.html`), wide enough for about ten slots, while the meter's cells each grow up to 28px, so on a machine with 18 slots the meter is about 538px wide and the bar stops near its middle; its full width no longer lines up with the last slot, so the load reads as smaller than it is. The bar should be exactly as wide as the meter, its cap set from the slot count the meter draws (`m.slots`), and a test should pin that the two end together at 10 and at 18 slots. Seen on a board with `cpu 50.6/18`.
+
+Severity: low
+Paths: scripts/board.html
+Introduced by: 455-board-reads-at-a-glance
+Theme: board
+
+## [2026-12-19-22] [idea] Show memory as used over total beside the CPU load, coloured by the kernel's pressure
+
+The Machine strip shows CPU as a figure, `cpu <load>/<cores>`, but memory only as `mem ok` or `mem pressure`, a yes-or-no from the kernel's pressure level, so the two can't be read the same way and the strip can say `pressure` while half the memory is free (macOS compresses before it swaps). The reading should also keep memory in use and total, each platform's own figure (macOS `100 − kern.memorystatus_level` of `hw.memsize`, Linux `MemTotal − MemAvailable`, Windows `dwMemoryLoad`), and the strip should show `mem <used>/<total> GB` beside the CPU figure, in the wait colour at the kernel's warn level and stronger at critical, with ` · pressure` only while the kernel reports it; the wait rule stays the kernel's level, never a percentage of ours. A later step could record each step's peak memory in the machine history beside its measured cores, so the board can say what each running gate or agent holds and slots could one day be sized by memory as well.
+Theme: board
+Raised 2026-12-19.
