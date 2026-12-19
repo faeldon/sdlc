@@ -105,7 +105,12 @@ exec, which is most of the gate's time there (396): it wraps `subprocess.Popen._
 bare `git` call with none of the arguments that rule the spawn path out gets the `git` its own
 `PATH` finds and `close_fds=False`, and every other call goes through as given
 (`tests/test_spawn_git.py` pins both). `SDLC_TESTS_FORK_GIT=1`, the suite's own switch, turns it
-off; a script run as a process still forks its own git, as a host's does. `pyproject.toml` only gives the tests an
+off; a script run as a process still forks its own git, as a host's does. Every repo a test or
+its children init is made from an empty git template (467): `conftest.py` sets `GIT_TEMPLATE_DIR`
+for the session to a folder holding only empty `hooks/` and `info/`, since git's default copies
+18 files no test reads into each of the thousands of repos a run makes, files every gate writes and
+deletes again (`tests/test_git_template.py`). A test that writes a hook still finds `.git/hooks/`.
+`pyproject.toml` only gives the tests an
 environment; the script declares its own dependencies inline, and the two lists are kept in step.
 
 `tests/test_train.py` and `tests/test_land.py` run the landing in-process (`tests/in_process.py`):

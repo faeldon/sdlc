@@ -142,6 +142,23 @@ def git_identity(tmp_path_factory):
 
 
 @pytest.fixture(scope="session", autouse=True)
+def empty_git_template(tmp_path_factory):
+    """Every repo the suite inits, in a test's process or any child it starts, is made from an
+    empty template (467): git's default copies 16 sample hooks, `description` and `info/exclude`
+    into each, which no test reads, and a full run makes thousands of repos. The template holds
+    only the empty `hooks/` and `info/` folders, which git copies too, so a test or script that
+    writes a hook or `info/exclude` finds its folder as before. Set once a session on a
+    `MonkeyPatch` of its own, as `git_identity` sets git's config, so a test's own
+    `monkeypatch.undo()` never takes it away; only the suite sets it, never a real gate."""
+    folder = tmp_path_factory.mktemp("git-template")
+    for name in ("hooks", "info"):
+        (folder / name).mkdir()
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("GIT_TEMPLATE_DIR", str(folder))
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
 def no_memory_reading_beneath():
     """The suite's memory switch, `SDLC_NO_MEMORY_READING=1`, set once a session on a
     `MonkeyPatch` of its own, as `git_identity` sets git's config (458): a test's own
