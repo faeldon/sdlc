@@ -58,3 +58,12 @@ Raised 2026-12-20.
 Left undone by 477-ansi-c-citation-matches, carried forward when it landed: A `$'\u2028'`, `$'\x85'` or `$'\x1c'` the harness decoded holds a character `str.splitlines()` breaks a line at, so the record writes the call over two lines and reads it back with a newline there. Rare; a citation of it would not match.
 See .sdlc/work/477-ansi-c-citation-matches/notes.md in its commit.
 Raised 2026-12-20.
+
+## [2026-12-20-4] [bug] The landing train stops at commit when a patch round finished before the change's first landing commit
+
+A change whose patch round ended `done` before it was ever committed (476's, 2026-12-20) stops the train at its first step. `train --run` runs `land <NNN> --by person`, which makes the landing commit with the patch round's paths already in it but writes no vouched `build/patch-<k>.amended`. The next reading still finds `patch_unamended()` non-empty and names `commit` again with the train state unchanged, so the loop stops as "the step didn't take". A rerun's loop runs `land` a second time, whose `stage: shipped` branch amends the round in (`_amend_patch()`) and goes on, so the work isn't lost, but every such change needs the person to rerun the landing. `land`'s first commit should record each done patch round as amended (or `patch_unamended()` should count only rounds done after the landing commit), so one `land` call takes the step.
+
+Severity: med
+Paths: plugins/factory/scripts/landing.py
+Introduced by: 456-answers-built-before-landing
+Theme: factory
