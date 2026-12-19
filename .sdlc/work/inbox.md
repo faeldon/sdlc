@@ -50,3 +50,14 @@ Theme: factory
 Left undone by 475-retire-gate-jobs, carried forward when it landed: Once bug 2026-12-19-31 has landed, take the `gate_jobs` parameter out of `step_weight()`, `gate_turns()`, `slot_range()`, `slot_pick()`, `take_plan()` and `_use_text()` (and `factory_records.py`'s copies, and the `machine` dict's fixed key), with the pure tests that still pass a turn count (`test_gate_jobs_still_bounds_the_gates_at_once`, `test_gate_jobs_gates_fit_and_one_more_waits`, `HAND_TWO` in `tests/test_hand_gate.py`). It is always 1 now (spec, *Alternatives rejected*).
 See .sdlc/work/475-retire-gate-jobs/notes.md in its commit.
 Raised 2026-12-20.
+
+## [2026-12-20-6] [bug] A before-the-slow-gate person's step answered done reads as an answer the build doesn't follow
+
+A builder's `- PERSON: [before build]` step is filed as a blocking `Before the slow gate: <step>` line with the options `done` and `not needed`. Once the person answers it `done`, `ask <NNN> --answered` says `rebuild` after the approver's decision, listing the line under `unbuilt` with `why: changed`, and the landing shows it as an answer the build doesn't follow. `unbuilt_answers()` counts every decided blocking line whose answer is neither the kept default nor `confirmed` as changed, unless a later `- BUILT:` line names it, and has no case for `BEFORE_BUILD_TEXT`. The only way past is a patch round with nothing to build. A before-the-slow-gate line answered `done` or `not needed` should never be unbuilt; one answered in the person's own words asking for a change first is still built as a direction.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py, scripts/factory_records.py
+Issue: #482
+Introduced by: 456-answers-built-before-landing
+Theme: factory
+Origin: host
