@@ -4744,10 +4744,12 @@ def _ledger_dir(root: Path) -> Path | None:
     return git_common_dir(root)
 
 
-# A landed change's deploy until it is done (448): `{<change>: {state, command?, line?, exit?,
-# why?, at}}` in the git common dir, state like the caches, never in a tree. Close writes
-# `pending` under `_main_lock()` with its `Close` commit and rewrites it after the deploy; the
-# person's `deployed` removes it. `state` is `pending`, `owed` or `failed`; a done deploy has none.
+# A landed change's deploy until it is done (448): `{<change>: {state, command?, steps?, line?,
+# exit?, tail?, deploy_command?, why?, at}}` in the git common dir, state like the caches, never
+# in a tree; `steps` and the rest from 463, an older entry read through `deploy_steps()`. Close
+# writes `pending` under `_main_lock()` with its `Close` commit and rewrites it after the deploy;
+# the person's `deployed` removes it. `state` is `pending`, `owed` or `failed`; a done deploy has
+# none.
 DEPLOY_RECORD = "sdlc-deploy.json"
 
 
@@ -4788,14 +4790,31 @@ def _write_deploy_record(home: Path, change: str, entry: dict | None) -> str | N
     return None
 
 
-def deploy_line(change: str, entry: dict) -> str:
+def deploy_steps(entry: dict) -> list[str]:
+    """An open deploy's owed steps, in order (463 R7): its `steps` when they are a non-empty list
+    of strings; else, for an `owed` entry written before steps were kept, its one `command`;
+    else none."""
+    steps = entry.get("steps")
+    if isinstance(steps, list) and steps and all(isinstance(s, str) for s in steps):
+        return steps
+    if entry.get("state") == "owed" and entry.get("command"):
+        return [str(entry["command"])]
+    return []
+
+
+def deploy_line(change: str, entry: dict, train: bool = False) -> str:
     """One open deploy as close's refusal and `status` say it: the change, its state, what the
-    person runs or reads, and `sdlc.py deployed <NNN>`, the way on."""
+    person runs or reads, and `sdlc.py deployed <NNN>`, the way on; two or more owed steps each
+    named, in order, and `/sdlc-factory:land` after when a landing train names it (463 R8)."""
     number = change.split("-")[0]
-    done = f"then sdlc.py deployed {number}"
+    done = f"then sdlc.py deployed {number}" + (", then /sdlc-factory:land" if train else "")
     state = entry.get("state")
     if state == "owed":
         why = f" ({entry['why']})" if entry.get("why") else ""
+        steps = deploy_steps(entry)
+        if len(steps) > 1:
+            listed = "; ".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+            return f"{change}'s deploy is owed{why}: your steps, in order: {listed}; {done}"
         return f"{change}'s deploy is owed{why}: run {entry.get('command')}, {done}"
     if state == "failed":
         code = f" (exit {entry['exit']})" if entry.get("exit") is not None else ""
@@ -4807,15 +4826,35 @@ def deploy_line(change: str, entry: dict) -> str:
     )
 
 
+def _train_order(home: Path) -> list | None:
+    """The factory's train under way, its `order`, read from `factory_records.TRAIN_STATE` in the
+    git common dir as `read_train()` reads it, or None with none or one that won't read. Read
+    only: core never writes the train state nor acts on it (463 R8)."""
+    common = git_common_dir(home)
+    try:
+        text = (common / factory_records.TRAIN_STATE).read_text(encoding="utf-8") if common else ""
+    except OSError:
+        return None
+    return factory_records.train_order(text)
+
+
 def deploys_of(home: Path) -> list[dict]:
     """Every open deploy as `status` and the board show it (448 R11): `change`, its entry's
-    fields but its time, and `line`'s wording as `said`, sorted by change. Writes nothing."""
+    fields but its time, its `steps` (`deploy_steps()`), the `deploy_command` that ran (a pending
+    entry's `command`), whether a landing train names it (`train`), and `line`'s wording as
+    `said`, sorted by change (463 R8). Writes nothing."""
     found = deploy_record(home)
-    return [
-        {"change": name, **{k: v for k, v in entry.items() if k != "at"},
-         "said": deploy_line(name, entry)}
-        for name, entry in sorted(found.items())
-    ]  # fmt: skip
+    order = _train_order(home) if found else None
+    out = []
+    for name, entry in sorted(found.items()):
+        train = bool(order) and name in order
+        ran = entry.get("deploy_command") or (
+            entry.get("command") if entry.get("state") == "pending" else None
+        )
+        out.append({"change": name, **{k: v for k, v in entry.items() if k != "at"},
+                    "steps": deploy_steps(entry), "deploy_command": ran, "train": train,
+                    "said": deploy_line(name, entry, train)})  # fmt: skip
+    return out
 
 
 def cmd_deployed(root: Path, ident: str) -> int:

@@ -5391,6 +5391,24 @@ def test_a_refused_push_and_an_owed_deploy_are_both_named(tmp_path, capsys, monk
 
 
 @pytest.mark.portable
+def test_the_train_stop_names_every_owed_step_in_order(tmp_path, capsys, monkeypatch) -> None:
+    """463 R9: a deploy owing several steps is stopped on with each named, in order, in the reason
+    and the way on, before `sdlc.py deployed` and the landing again."""
+    steps = ["./setup.sh 2", "./admin.sh 2", "./mark-done.sh"]
+    deploy = {"state": "owed", "steps": steps, "command": steps[0], "exit": 77}
+    result = {"out": {"done": ["merge"], "deploy": deploy}}
+    code, out, _ = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
+    stopped = out["stopped"]
+    assert code == 1 and stopped["reason"] == (
+        "002-bb landed, but its deploy is owed: ./setup.sh 2; ./admin.sh 2; ./mark-done.sh"
+    ), stopped
+    assert stopped["way_on"] == (
+        "run ./setup.sh 2; then run ./admin.sh 2; then run ./mark-done.sh; "
+        f"then sdlc.py deployed 002; then {factory.landing.RERUN}"
+    ), stopped
+
+
+@pytest.mark.portable
 def test_a_done_deploy_never_stops_the_train(tmp_path, capsys, monkeypatch) -> None:
     result = {"out": {"done": ["merge", "deploy"], "deploy": {"state": "done"}}}
     code, out, _ = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)

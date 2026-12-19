@@ -178,11 +178,14 @@ fixed, from its `Sdlc-Fixes:` line. When the report has `ran`, say which code ra
 `main's code` (the session's own copy of the plugin wasn't the main checkout's) or `merged code`
 (the change brought the plugin's scripts, so its own code ran the steps after the merge). With
 `deploy` in `done` (`deploy.state` `done`), say the deploy ran and exited 0. With `deploy.state`
-`owed`, say the change has landed and a person's step is owed: show `deploy.command` for the human
-to run (and `deploy.why` when set: a refused push never ran the deploy), then `sdlc.py deployed
-<NNN>` once it is done; no other change closes until then. With `deploy.state` `failed`, say the
-deploy failed (`deploy.exit`, `deploy.line`), the change has landed all the same and close never
-runs it again: the human fixes and runs it, then `sdlc.py deployed <NNN>`. With
+`owed`, say the change has landed and the person's steps are owed: show each of `deploy.steps`, in
+order, numbered, for the human to run (`deploy.command` alone when it has no `steps`), and
+`deploy.why` when set (a refused push never ran the deploy), then `sdlc.py deployed <NNN>` once
+they are done; no other change closes until then. With `deploy.state` `failed`, say the deploy
+failed (`deploy.exit`, `deploy.line`), show `deploy.tail`'s last lines, stdout's and stderr's
+apart, and say the change has landed all the same and close never runs it again: the human fixes
+and runs it, then `sdlc.py deployed <NNN>`. A deploy whose failure is really the person's turn can
+say so next time by ending its output with an `SDLC-OWED: <command>` line per step. With
 `deploy_record_failed`, say the record couldn't be written, so the deploy didn't run. With
 `cleanup` in `done`, say close ran `cleanup.command` and it exited 0. With `cleanup_failed`, say
 why, that the change has landed all the same, and end with `! <cleanup.command>` for the human

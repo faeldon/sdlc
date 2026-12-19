@@ -444,6 +444,14 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .card.seed { cursor: default; border-style: dashed; }
 .card.seed:hover { border-color: var(--line); }
 .badge.seed { color: var(--accent); }
+/* A landed change's open deploy (463): its card's marker hint, and its drawer's view. */
+.card .owed-hint { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+.deploy-view { max-width: 72ch; overflow-wrap: anywhere; }
+.deploy-view h4 { margin: 1.2em 0 .4em; font-size: 14px; }
+.deploy-view h5 { margin: .8em 0 .3em; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.deploy-view .deploy-steps { margin: 0; padding-left: 1.6em; }
+.deploy-view .deploy-steps li { margin: 0 0 4px; }
+.deploy-view pre.deploy-tail { padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
 .seeds-view { max-width: 72ch; overflow-wrap: anywhere; }
 .seeds-view h4 { margin: 1.2em 0 .4em; font-size: 14px; display: flex; align-items: baseline; }
 .seeds-view h4 .n { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
@@ -1103,13 +1111,64 @@ function seedCard(d) {
 }
 
 // A landed change's open deploy (448 R11): the person runs what it says, then `sdlc.py deployed`.
-// Never a change card: it has no column of its own and nothing to open.
+// Never a change card: it has no column of its own. It opens its own drawer (463 R11, R13), its
+// badge its state in words; a failed one says how a host marks a step as the person's (R12).
+const DEPLOY_WORDS = { owed: "your steps", failed: "failed", pending: "pending" };
+const OWED_HINT = "If this is a step of yours, not a fault, the deploy can say so: end its output "
+  + "with an SDLC-OWED: <command> line per step.";
 function deployCard(d) {
-  return h("div", { class: "card deploy needs-you", "data-deploy": d.change },
+  return h("button", { class: "card deploy needs-you", type: "button", "data-deploy": d.change },
     h("div", { class: "card-top" },
       h("span", { class: "num" }, d.change),
-      h("span", { class: "badge" }, `deploy ${d.state}`)),
-    h("div", { class: "state" }, d.said));
+      h("span", { class: "badge" }, `deploy · ${DEPLOY_WORDS[d.state] || d.state}`)),
+    h("div", { class: "state" }, d.said),
+    d.state === "failed" ? h("div", { class: "owed-hint" }, OWED_HINT) : null);
+}
+
+// The deploy drawer's head: the change, its state in the badge's words, and its exit.
+function deployMeta(d) {
+  return [
+    h("span", { class: "num" }, d.change),
+    h("span", { class: "badge" }, `deploy · ${DEPLOY_WORDS[d.state] || d.state}`),
+    d.exit !== null && d.exit !== undefined ? h("span", {}, `exit ${d.exit}`) : null,
+  ].filter(Boolean);
+}
+
+// What a deploy said, under its stream's label: its kept lines as text, never parsed.
+function tailBlock(label, lines) {
+  return [h("h5", {}, label), lines.length ? h("pre", { class: "deploy-tail" }, lines.join("\n"))
+    : h("p", { class: "empty" }, "nothing")];
+}
+
+// The deploy drawer's view (463 R13), from `/state.json`'s `deploys` alone: the person's steps in
+// order, each to copy; the deploy command that ran and its exit; the tail of each stream; and the
+// way on, `sdlc.py deployed <NNN>`, then the landing only while a train holds the change.
+function deployView(d) {
+  const number = d.change.split("-")[0];
+  const steps = d.steps || [];
+  const ran = d.deploy_command || (d.state === "pending" ? d.command : null);
+  const exit = d.state === "pending" ? "not run yet"
+    : d.exit !== null && d.exit !== undefined ? `exited ${d.exit}`
+    : d.why ? `didn't run: ${d.why}`
+    : d.state === "failed" ? "no exit" : null;
+  const out = [];
+  if (steps.length) {
+    out.push(h("h4", {}, "Your steps, in order"),
+      h("ol", { class: "deploy-steps" }, steps.map((s) => h("li", {}, copyable(s)))));
+  }
+  if (d.state === "failed") out.push(h("p", { class: "flag" }, d.line || "it failed"), h("p", {}, OWED_HINT));
+  out.push(h("h4", {}, "What ran"),
+    h("p", {}, ran ? h("code", {}, ran) : "the deploy command wasn't kept", exit ? ` · ${exit}` : null));
+  if (d.tail) {
+    out.push(h("h4", {}, "Its output's last lines"),
+      ...tailBlock("stdout", d.tail.stdout || []), ...tailBlock("stderr", d.tail.stderr || []));
+  }
+  const before = d.state === "failed" ? "Fix the deploy and run it by hand, then:"
+    : d.state === "pending" ? `Rerun /sdlc:close ${number}, or run the deploy by hand, then:`
+    : "Once your steps are done:";
+  out.push(h("h4", {}, "The way on"), h("p", {}, before), copyable(`sdlc.py deployed ${number}`));
+  if (d.train) out.push(copyable("/sdlc-factory:land"));
+  return out;
 }
 
 // A seed's kind (455 R25): a tinted pill with its icon, a bug's severity beside its word.
@@ -1415,9 +1474,12 @@ function render(st) {
   if (key === last) return;
   last = key;
   if (open && open.seeds) paintSeeds();
+  if (open && open.deploy) paintDeploy();
   // The card that has focus gets it back once the cards are new nodes, as does its chevron.
   const held = document.activeElement && document.activeElement.dataset
     ? document.activeElement.dataset.change : null;
+  const heldDeploy = document.activeElement && document.activeElement.dataset
+    ? document.activeElement.dataset.deploy : null;
   const heldToggle = document.activeElement && document.activeElement.dataset
     ? document.activeElement.dataset.toggle : null;
   // A fold the person opened stays open, and its summary keeps focus (260).
@@ -1467,6 +1529,10 @@ function render(st) {
   }
   if (held && !open) {
     const back = document.querySelector(`[data-change="${CSS.escape(held)}"]`);
+    if (back) back.focus();
+  }
+  if (heldDeploy && !open) {
+    const back = document.querySelector(`[data-deploy="${CSS.escape(heldDeploy)}"]`);
     if (back) back.focus();
   }
   if (heldToggle && !open) {
@@ -1689,9 +1755,34 @@ function paintSeeds() {
   $("d-doc").replaceChildren(h("div", { class: "seeds-view" }, seedsView(shown.register)));
 }
 
+// A landed change's open deploy, in the drawer (463 R13): no file list and no Raw toggle, only
+// its view, from `/state.json`'s `deploys`, repainted as they change.
+function openDeploy(name) {
+  if (!shown || !(shown.deploys || []).some((d) => d.change === name)) return;
+  open = { deploy: name, change: null, files: [] };
+  asking++;
+  $("drawer").classList.remove("left");
+  $("d-links").replaceChildren("");
+  $("d-files").hidden = true;
+  $("d-raw").hidden = true;
+  paintDeploy();
+  $("scrim").hidden = $("drawer").hidden = false;
+  $("d-close").focus();
+}
+
+function paintDeploy() {
+  const d = (shown.deploys || []).find((x) => x.change === open.deploy);
+  $("d-title").textContent = `Deploy of ${open.deploy}`;
+  $("d-meta").replaceChildren(...(d ? deployMeta(d) : []));
+  $("d-needs").replaceChildren(d ? h("div", {}, d.said) : "");
+  $("d-doc").replaceChildren(h("div", { class: "deploy-view" }, d ? deployView(d)
+    : h("p", { class: "empty" }, `No open deploy for ${open.deploy} now: sdlc.py deployed cleared it.`)));
+}
+
 function closeDrawer() {
   $("scrim").hidden = $("drawer").hidden = true;
   const back = open && (open.seeds ? $("seeds")
+    : open.deploy ? document.querySelector(`[data-deploy="${CSS.escape(open.deploy)}"]`)
     : document.querySelector(`[data-change="${CSS.escape(open.change)}"]`));
   open = null;
   if (back) back.focus();
@@ -1714,6 +1805,7 @@ $("board").addEventListener("click", (e) => {
   }
   const b = e.target.closest(".card");
   if (b && b.dataset.change) openDrawer(b.dataset.change);
+  else if (b && b.dataset.deploy) openDeploy(b.dataset.deploy);
 });
 $("seeds").addEventListener("click", openSeeds);
 $("collapse-all").addEventListener("click", () => {

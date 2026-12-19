@@ -1079,20 +1079,37 @@ def _cleanup_plan(cfg: dict | None, fallback: dict, number: str) -> dict | None:
 
 DEPLOY_TIMEOUT = 1800  # seconds for the host's deploy; a hung one is failed, never run again
 DEPLOY_OWED_RE = re.compile(r"^SDLC-OWED:(.*)$")
-DEPLOY_LINE = 300  # characters of a failed deploy's last line the record keeps
+DEPLOY_LINE = 300  # characters of a failed deploy's last line, and of each tail line, kept
+DEPLOY_TAIL = 20  # non-empty lines of each stream an owed or failed deploy's record keeps (463 R4)
 
 
-def deploy_outcome(code: int, stdout: str, stderr: str) -> dict:
-    """What a deploy's run means (448 R4, R5), pure: `owed` with the command the person types
-    when stdout's last non-empty line, trailing whitespace and `\\r` dropped, is `SDLC-OWED:
-    <command>`, whatever the exit; else `done` on exit 0; else `failed` with the exit and the last
-    non-empty line of stderr, else stdout, cut to `DEPLOY_LINE`. A marker with nothing after it is
-    a failure, and its own line is said."""
+def _tail(text: str) -> list[str]:
+    """`text`'s last `DEPLOY_TAIL` non-empty lines, in order, each rstripped and cut to
+    `DEPLOY_LINE`."""
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    return [ln[:DEPLOY_LINE] for ln in lines[-DEPLOY_TAIL:]]
+
+
+def deploy_outcome(code: int | None, stdout: str, stderr: str) -> dict:
+    """What a deploy's run means (448 R4, R5; 463 R1–R4), pure. The trailing run of stdout's
+    non-empty lines, trailing whitespace and `\\r` dropped, that each read `SDLC-OWED: <command>`
+    are the person's steps, in order: `owed`, whatever the exit, with `steps` and `command`, the
+    first. A marker with nothing after it anywhere in that run is a failure, its own line said.
+    With no run, `done` on exit 0; else `failed` with the last non-empty line of stderr, else
+    stdout, cut to `DEPLOY_LINE`. Owed and failed carry `exit` and `tail`, each stream's last lines
+    kept apart (`_tail()`), since the marker is read from stdout alone; done carries nothing."""
     lines = [ln.rstrip() for ln in stdout.splitlines() if ln.strip()]
-    if lines and (m := DEPLOY_OWED_RE.match(lines[-1])):
-        if command := m.group(1).strip():
-            return {"state": "owed", "command": command}
-        return {"state": "failed", "exit": code, "line": lines[-1]}
+    tail = {"stdout": _tail(stdout), "stderr": _tail(stderr)}
+    run = []
+    for line in reversed(lines):
+        if not (m := DEPLOY_OWED_RE.match(line)):
+            break
+        run.insert(0, (line, m.group(1).strip()))
+    if empty := next((line for line, step in run if not step), None):
+        return {"state": "failed", "exit": code, "line": empty, "tail": tail}
+    if run:
+        steps = [step for _, step in run]
+        return {"state": "owed", "steps": steps, "command": steps[0], "exit": code, "tail": tail}
     if code == 0:
         return {"state": "done"}
     said = [ln.strip() for ln in stderr.splitlines() if ln.strip()] or lines
@@ -1100,6 +1117,7 @@ def deploy_outcome(code: int, stdout: str, stderr: str) -> dict:
         "state": "failed",
         "exit": code,
         "line": (said[-1].strip() if said else "no output")[:DEPLOY_LINE],
+        "tail": tail,
     }
 
 
@@ -1659,13 +1677,19 @@ def _step_deploy(c: _Close) -> None:
     elif plan.get("because"):
         owed = plan["because"]
     if owed:
-        outcome = {"state": "owed", "command": plan["command"], "why": owed}
+        # Never run: its one step is the deploy itself (463 R6).
+        outcome = {"state": "owed", "command": plan["command"], "steps": [plan["command"]],
+                   "why": owed}  # fmt: skip
     elif not entry or entry.get("state") != "pending":
         # Done, or owed or failed, in an earlier close: never run again.
         report["deploy"] = {**plan, "ran": False, "why": "its record holds no pending deploy"}
         return
     else:
         outcome = _run_deploy(c.main, plan["command"])
+    if outcome["state"] != "done":
+        # What ran, or would have, kept beside the outcome, so it can be shown once this session
+        # is gone (463 R6).
+        outcome["deploy_command"] = plan["command"]
     report["deploy"] = outcome
     if outcome["state"] == "done":
         report["done"].append("deploy")
@@ -1679,18 +1703,30 @@ def _step_deploy(c: _Close) -> None:
 
 def _run_deploy(main: Path, command: str) -> dict:
     """Run the host's deploy once from the main checkout and read its outcome
-    (`deploy_outcome()`); a timeout or a command that can't start is `failed`."""
+    (`deploy_outcome()`); a timeout or a command that can't start is `failed`. A timeout keeps
+    the tail of what it said before the kill (463 R5); one that can't start said nothing."""
     try:
         ran = subprocess.run(
             sdlc._sh(command), cwd=main, capture_output=True, encoding="utf-8",
             errors="replace", timeout=DEPLOY_TIMEOUT, stdin=subprocess.DEVNULL,
             env=sdlc.host_env(),
         )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        return {"state": "failed", "exit": None, "line": f"timed out after {DEPLOY_TIMEOUT}s"}
+    except subprocess.TimeoutExpired as e:
+        tail = {"stdout": _tail(_said(e.stdout)), "stderr": _tail(_said(e.stderr))}
+        line = f"timed out after {DEPLOY_TIMEOUT}s"
+        return {"state": "failed", "exit": None, "line": line, "tail": tail}
     except OSError as e:
-        return {"state": "failed", "exit": None, "line": f"didn't run: {e}"[:DEPLOY_LINE]}
+        line = f"didn't run: {e}"[:DEPLOY_LINE]
+        return {"state": "failed", "exit": None, "line": line, "tail": {"stdout": [], "stderr": []}}
     return deploy_outcome(ran.returncode, ran.stdout or "", ran.stderr or "")
+
+
+def _said(captured: bytes | str | None) -> str:
+    """What a timed-out run captured, as text: `TimeoutExpired` holds bytes whatever the text
+    mode, so they are decoded as UTF-8 with `errors="replace"`."""
+    if isinstance(captured, bytes):
+        return captured.decode("utf-8", errors="replace")
+    return captured or ""
 
 
 def _step_cleanup(c: _Close) -> None:

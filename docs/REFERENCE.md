@@ -158,11 +158,14 @@ and before the cleanup, with thirty minutes to finish, and `/sdlc:close`'s quest
 dropped change lands nothing, so it deploys nothing. The deploy's own output says what it means:
 
 - exit 0 is `done`, and close reports `deploy: {state: done}`;
-- a last non-empty stdout line `SDLC-OWED: <command>`, whatever the exit, is `owed`: a step only a
-  person can take, such as an admin-only migration. Close reports the command for the person to
-  run, and never runs it itself;
+- stdout ending in non-empty lines that each read `SDLC-OWED: <command>`, whatever the exit, is
+  `owed`, each line one step only a person can take, such as an admin-only migration, in the
+  order printed (blank lines between them don't count). One such line is one step, as it always
+  was. Close reports the steps for the person to take, and never runs one itself. A marker with
+  any other line after it isn't one, and a marker with nothing after its colon is a failure;
 - any other exit, a timeout or a command that can't start is `failed`, with its exit and its last
-  line.
+  line. A host whose exit means "the rest is yours" prints its steps as `SDLC-OWED:` lines before
+  it exits, and its deploy then reads as owed, never failed.
 
 Either way the change has landed and close exits 0. Close never retries a deploy, a rerun of close
 included: a deploy has effects outside the repo. A refused push never runs the deploy: it is
@@ -171,11 +174,18 @@ included: a deploy has effects outside the repo. A refused push never runs the d
 Close keeps each deploy that isn't done in `sdlc-deploy.json` in the git common dir, state like the
 caches, in no checkout. It writes `pending` with the `Close` commit, under the same lock, so a close
 that stops before its deploy still leaves it seen, and runs the deploy only while that entry is
-`pending`. A `done` deploy leaves no entry; an `owed` or `failed` one keeps its command or line.
-While any entry is there for another change, in any state, close refuses the next change (and
-`--check` says so), naming what to run, then `sdlc.py deployed <NNN>`: the person's word that the
-deploy is done, which removes the entry and runs nothing. `status` and the board show each entry
-under Needs you until then. The factory's landing train stops after a close whose deploy is owed
+`pending`. A `done` deploy leaves no entry; an `owed` or `failed` one keeps its `steps` (owed, in
+order; `command` is the first), its `line` (failed), the `deploy_command` close ran, its `exit`,
+and the tail of what it printed: the last 20 non-empty lines of stdout and of stderr, kept apart,
+each cut to 300 characters. So what ran can be shown after the session that ran it is gone. An
+entry written before steps were kept reads with its `command` as its one step. While any entry is
+there for another change, in any state, close refuses the next change (and `--check` says so),
+naming what to run, then `sdlc.py deployed <NNN>`: the person's word that the deploy is done,
+which removes the entry and runs nothing. `status` and the board show each entry under Needs you
+until then, naming every step in order, and `/sdlc-factory:land` after `deployed` while a landing
+train holds the change. The board's card says its state in words (`your steps`, `failed`,
+`pending`) and opens a drawer with each step to copy, the deploy command and its exit, the tail,
+and the way on. The factory's landing train stops after a close whose deploy is owed
 or failed, with that change landed (*The factory*, `plugins/factory/README.md`).
 
 A version line is `"version": "1.2.0"` (JSON) or `version = "1.2.0"` (TOML). A file with none,

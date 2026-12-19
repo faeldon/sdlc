@@ -126,12 +126,19 @@ def test_status_json_gives_the_same_list(tmp_path, capsys, monkeypatch) -> None:
     assert "Your instructions" not in out
 
 
+STEPS = ["./setup.sh 292", "./admin.sh 292", "./mark-done.sh"]
+
+
 def _deploys(root: Path) -> None:
-    """Two open deploys in the record: 290's owed, 291's failed."""
+    """Three open deploys in the record: 290's owed, written before steps were kept (463 R7),
+    291's failed, 292's owed with three steps."""
     record = {
         "290-open-two": {"state": "owed", "command": "./admin.sh 290", "at": "t"},
         "291-open-three": {"state": "failed", "exit": 2, "line": "it broke", "at": "t"},
-    }
+        "292-open-four": {"state": "owed", "steps": STEPS, "command": STEPS[0], "exit": 77,
+                          "tail": {"stdout": [], "stderr": []}, "deploy_command": "make deploy",
+                          "at": "t"},
+    }  # fmt: skip
     path = root / ".git" / sdlc.DEPLOY_RECORD
     path.write_text(json.dumps(record), encoding="utf-8", newline="\n")
 
@@ -146,14 +153,47 @@ def test_status_shows_each_open_deploy_under_needs_you(tmp_path, capsys, monkeyp
     before = _common(root)
     data = json.loads(_status(root, capsys, monkeypatch, "--json"))
     got = {d["change"]: d for d in data["deploys"]}
-    assert list(got) == ["290-open-two", "291-open-three"]
+    assert list(got) == ["290-open-two", "291-open-three", "292-open-four"]
     assert got["290-open-two"]["state"] == "owed"
     assert got["290-open-two"]["command"] == "./admin.sh 290"
+    assert got["290-open-two"]["steps"] == ["./admin.sh 290"]
     assert got["291-open-three"]["line"] == "it broke"
+    assert got["291-open-three"]["steps"] == []
+    # 463 R8: every step, in order, with the deploy command that ran; no train names any.
+    assert got["292-open-four"]["steps"] == STEPS
+    assert got["292-open-four"]["deploy_command"] == "make deploy"
+    assert not any(d["train"] for d in got.values())
     out = _status(root, capsys, monkeypatch)
     needs = out.split("■ Needs you", 1)[1]
     owed = next(ln for ln in needs.splitlines() if "290-open-two" in ln)
     assert "owed" in owed and "./admin.sh 290" in owed and "sdlc.py deployed 290" in owed
     failed = next(ln for ln in needs.splitlines() if "291-open-three" in ln)
     assert "failed" in failed and "it broke" in failed and "sdlc.py deployed 291" in failed
+    steps = next(ln for ln in needs.splitlines() if "292-open-four" in ln)
+    at = [steps.index(s) for s in [*STEPS, "sdlc.py deployed 292"]]
+    assert at == sorted(at), steps
+    assert "/sdlc-factory:land" not in needs
     assert _common(root) == before, "status writes nothing to the git common dir"
+
+
+def test_status_names_the_landing_when_a_train_holds_the_deploy(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """463 R8: with the factory's train state naming the change in its `order`, its deploy's way
+    on ends with `/sdlc-factory:land`; a state that won't read names no train."""
+    root = _repo(tmp_path)
+    _deploys(root)
+    state = root / ".git" / sdlc.factory_records.TRAIN_STATE
+    state.write_text(json.dumps({"order": ["292-open-four"], "changes": {}}), encoding="utf-8")
+    before = _common(root)
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    got = {d["change"]: d for d in data["deploys"]}
+    assert got["292-open-four"]["train"] is True and got["290-open-two"]["train"] is False
+    assert got["292-open-four"]["said"].endswith(", then /sdlc-factory:land")
+    out = _status(root, capsys, monkeypatch)
+    line = next(ln for ln in out.splitlines() if "292-open-four" in ln)
+    assert line.endswith("then sdlc.py deployed 292, then /sdlc-factory:land"), line
+    assert _common(root) == before
+    state.write_text('{"order": ["292-open-four"]}', encoding="utf-8")
+    got = json.loads(_status(root, capsys, monkeypatch, "--json"))["deploys"]
+    assert not any(d["train"] for d in got)

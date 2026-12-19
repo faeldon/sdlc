@@ -213,6 +213,9 @@ LAND_STEPS = (
 # The lock a `train --run` holds in the git common dir for its whole life (`landing.py`'s, pinned
 # by a test): held by another process, a train in flight is being landed; free, no loop runs it.
 TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
+# The train under way, in the git common dir (`landing.py`'s, pinned by a test): core reads only
+# whether its `order` names a change, for a landed change's deploy's way on (463).
+TRAIN_STATE = "sdlc-factory-train.json"
 # What the supervisor owes a change at `stage: build`, and since when (435): `runs/owed.md`, which
 # each factory command writes as it ends (`factory.py`'s `_record_owed()`), never read by the loop;
 # and the busy lock each `agent`, `gate`, `check` and `precheck` holds in the git common dir for its
@@ -579,6 +582,18 @@ def in_train(folder: Path, stage: str | None) -> bool:
     except OSError:
         return False
     return bool(rec and rec["train"])
+
+
+def train_order(text: str) -> list | None:
+    """The train state's `order` from its `text`, exactly when `factory.py`'s `read_train()` would
+    accept it (a dict with a list `order` and a dict `changes`), else None (463 R10). Opens no
+    file: the caller reads `TRAIN_STATE`."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    ok = isinstance(data, dict) and isinstance(data.get("order"), list)
+    return data["order"] if ok and isinstance(data.get("changes"), dict) else None
 
 
 def first_build(folder: Path) -> bool:

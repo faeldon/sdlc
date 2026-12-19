@@ -3432,6 +3432,12 @@ def test_land_batch_reads_a_deploy_stop(tmp_path, monkeypatch) -> None:
     ap.apply_landing(tmp_path, state, got)
     assert state["deploy_stop"] == got["deploy_stop"]
     assert ap.end_reason(state).endswith(got["deploy_stop"]) and "deploy" in ap.end_reason(state)
+    # 463 R9: several owed steps are named in order, as the train's stop names them.
+    steps = [{"change": name, "state": "owed", "steps": ["./a 8", "./b"], "command": "./a 8"}]
+    outs["train"] = {"landed": [name], "stopped": stopped, "deploys": steps}
+    assert ap.land_batch(tmp_path, state, [name])["deploy_stop"] == (
+        f"{name}'s deploy is owed: ./a 8; ./b"
+    )
     outs["train"] = {"landed": [name], "deploys": [{"change": name, "state": "done"}]}
     assert "deploy_stop" not in ap.land_batch(tmp_path, state, [name])
 

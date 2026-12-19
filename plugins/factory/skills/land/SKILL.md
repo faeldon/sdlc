@@ -323,9 +323,10 @@ gone, a red build at the tip), `accept` when its acceptance checks aren't cleare
 the yes, and the read-only list or the approver didn't clear it: the reason says which), a
 `commit` whose `before` names what hasn't run, a refused push (the change has landed; `/sdlc:publish` pushes it), a
 deploy owed or failed (the change has landed, and `sdlc.py close` ran its deploy once and never
-runs it again: report the stop's `reason` and `way_on` as they are, the command to run or the
-failure's line, then `sdlc.py deployed <NNN>` for the person to run, then `/sdlc-factory:land`
-again; the JSON's `deploys` lists each close's deploy state), a
+runs it again: report the stop's `reason` and `way_on` as they are, each owed step
+(`deploy.steps`) in the order the stop gives them or the failure's line, then `sdlc.py deployed
+<NNN>` for the person to run, then `/sdlc-factory:land` again; the JSON's `deploys` lists each
+close's deploy state), a
 command that refuses or an agent session that fails, a cancel, or the same step named twice with
 nothing changed.
 

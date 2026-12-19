@@ -1392,12 +1392,14 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
 
 def deploy_stop(deploys: list[dict], landed: list[str]) -> str | None:
     """The first landed change's deploy that is owed or failed, as the run's end names it: the
-    change and the command the person types, or the failure's line; None when there is none."""
+    change and each step the person takes, in order (463 R9), or the failure's line; None when
+    there is none."""
     for d in deploys:
         if d.get("change") not in landed or d.get("state") not in ("owed", "failed"):
             continue
         if d["state"] == "owed":
-            return f"{d['change']}'s deploy is owed: {d.get('command')}"
+            steps = d.get("steps") or [d.get("command")]
+            return f"{d['change']}'s deploy is owed: {'; '.join(map(str, steps))}"
         return f"{d['change']}'s deploy failed: {d.get('line')}"
     return None
 

@@ -362,8 +362,9 @@ read-only), for `status`'s and the board's Stalled (`stalled_of()`, `busy_held()
 never removing one but the hand
 gate's own, and, at ship's yes alone, ticks a run's open
 defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
-the train's run lock, for the board and `status` (`train_run_held()`), the train log in the git
-common dir (`TRAIN_LOG`), for
+the train's run lock, for the board and `status` (`train_run_held()`), the train state
+(`TRAIN_STATE`), for a landed change's deploy's way on, whether its `order` names the change
+(`deploys_of()`, 463), the train log in the git common dir (`TRAIN_LOG`), for
 close's split of `ready_wait` by cause (`_ready_split()`, 308), the supervisor ledger in the git
 common dir (`SUPERVISOR_LEDGER`), for `status`'s and the board's *Your instructions*
 (`instructions()`, 434), autopilot's state and run lock in

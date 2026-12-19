@@ -197,8 +197,9 @@ reviewing, and deciding whether to escalate.
   why and the way on. When the base branch names `[commands] land_deploy`, each change's
   `sdlc.py close` runs its deploy after its close (the factory runs none of its own), every
   change carries a `deploy` signal so the batch never passes itself, and the question names the
-  command. A deploy that is owed (its last line `SDLC-OWED: <command>`) or failed stops the train
-  with that change landed, never an ejection or an undo: run what the stop says, then `sdlc.py
+  command. A deploy that is owed (its last lines `SDLC-OWED: <command>`, one a step) or failed
+  stops the train with that change landed, never an ejection or an undo: run each step the stop
+  names, in order, then `sdlc.py
   deployed <NNN>`, then `/sdlc-factory:land` again. Autopilot ends its run there. With the base
   branch's `close_cleanup_runs` true, the question and what it shows name the cleanup each close
   runs as its last step too (`Cleanup after its close:`), beside the deploy and never a signal.

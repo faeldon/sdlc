@@ -4388,8 +4388,10 @@ def _deploy_stop(name: str, nxt: str, out: dict) -> dict | None:
         reasons.append("its push was refused")
         ways.append(push)
     if state == "owed":
-        reasons.append(f"its deploy is owed: {deploy.get('command')}")
-        ways.append(f"run {deploy.get('command')}")
+        # Each of the person's steps, in order (463 R9); a report from before steps, its command.
+        steps = deploy.get("steps") or [deploy.get("command")]
+        reasons.append(f"its deploy is owed: {'; '.join(map(str, steps))}")
+        ways += [f"{'then run' if i else 'run'} {step}" for i, step in enumerate(steps)]
     elif state == "failed":
         code = f" (exit {deploy['exit']})" if deploy.get("exit") is not None else ""
         reasons.append(f"its deploy failed{code}: {deploy.get('line')}")

@@ -149,41 +149,90 @@ def test_a_change_cannot_turn_on_its_own_deploy(tmp_path, capsys, monkeypatch) -
     assert [line.split()[1] for line in _log(tmp_path)] == ["002"]
 
 
+def _owed(code: int, *steps: str) -> dict:
+    return {"state": "owed", "steps": list(steps), "command": steps[0], "exit": code}
+
+
+def _failed(code: int | None, line: str) -> dict:
+    return {"state": "failed", "exit": code, "line": line}
+
+
 @pytest.mark.portable
 @pytest.mark.parametrize(
     ("code", "stdout", "stderr", "want"),
     [
-        (0, "SDLC-OWED: ./admin.sh 7\n", "", {"state": "owed", "command": "./admin.sh 7"}),
-        (3, "ran\nSDLC-OWED: ./admin.sh 7\n\n\n", "", {"state": "owed", "command": "./admin.sh 7"}),
-        (0, "SDLC-OWED: ./admin.sh 7   \r\n", "", {"state": "owed", "command": "./admin.sh 7"}),
-        (0, "SDLC-OWED: ./a\r\nSDLC-OWED: ./b\r\n", "", {"state": "owed", "command": "./b"}),
+        (0, "SDLC-OWED: ./admin.sh 7\n", "", _owed(0, "./admin.sh 7")),
+        (3, "ran\nSDLC-OWED: ./admin.sh 7\n\n\n", "", _owed(3, "./admin.sh 7")),
+        (0, "SDLC-OWED: ./admin.sh 7   \r\n", "", _owed(0, "./admin.sh 7")),
+        # 463 R1: every marker in the trailing run is a step, in order.
+        (0, "SDLC-OWED: ./a\r\nSDLC-OWED: ./b\r\n", "", _owed(0, "./a", "./b")),
+        (77, "SDLC-OWED: ./a\n\n  \nSDLC-OWED: ./b\n\n", "", _owed(77, "./a", "./b")),
+        (0, "SDLC-OWED: ./a\nran\nSDLC-OWED: ./b\n", "", _owed(0, "./b")),
         (0, "SDLC-OWED: ./admin.sh 7\nall done\n", "", {"state": "done"}),
         (0, "", "", {"state": "done"}),
-        (0, "SDLC-OWED:   \n", "", {"state": "failed", "exit": 0, "line": "SDLC-OWED:"}),
-        (2, "out\n", "first\nlast \n\n", {"state": "failed", "exit": 2, "line": "last"}),
-        (2, "out only\n", "", {"state": "failed", "exit": 2, "line": "out only"}),
-        (1, "", "", {"state": "failed", "exit": 1, "line": "no output"}),
-        (1, "", "x" * 400, {"state": "failed", "exit": 1, "line": "x" * 300}),
+        (0, "SDLC-OWED:   \n", "", _failed(0, "SDLC-OWED:")),
+        # 463 R3: an empty marker anywhere in the run is a fault, its own line said.
+        (0, "SDLC-OWED: ./a\nSDLC-OWED:\n", "", _failed(0, "SDLC-OWED:")),
+        (5, "SDLC-OWED:\nSDLC-OWED: ./b\n", "", _failed(5, "SDLC-OWED:")),
+        (2, "out\n", "first\nlast \n\n", _failed(2, "last")),
+        (2, "out only\n", "", _failed(2, "out only")),
+        (1, "", "", _failed(1, "no output")),
+        (1, "", "x" * 400, _failed(1, "x" * 300)),
     ],
 )
 def test_the_owed_line_is_read_in_every_shape(code, stdout, stderr, want) -> None:
-    """R4, R5: the last non-empty stdout line, trailing spaces and `\\r` dropped, decides owed,
-    whatever the exit; a marker with nothing after it, or on an earlier line, isn't one."""
-    assert sdlc.closing.deploy_outcome(code, stdout, stderr) == want
+    """448 R4, R5; 463 R1, R3: the trailing run of stdout's non-empty `SDLC-OWED:` lines, trailing
+    spaces and `\\r` dropped, are the owed steps in order, whatever the exit; a marker followed by
+    any other line isn't one, and an empty marker in the run is a failure. Owed and failed carry
+    the exit and the tail (`test_the_tail_is_kept_and_bounded`), and done nothing else."""
+    got = sdlc.closing.deploy_outcome(code, stdout, stderr)
+    if want["state"] == "done":
+        assert got == want
+    else:
+        assert set(got["tail"]) == {"stdout", "stderr"}, got
+        assert {k: v for k, v in got.items() if k != "tail"} == want
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("markers", [0, 3])
+def test_the_tail_is_kept_and_bounded(markers) -> None:
+    """463 R4: each stream's last `DEPLOY_TAIL` (20) non-empty lines, in order, trailing
+    whitespace dropped, each cut to `DEPLOY_LINE` (300); the streams kept apart, for a failed
+    deploy and an owed one alike."""
+    out = "".join(f"{i:04d}o{'x' * 395}  \n\n" for i in range(1000)) + "SDLC-OWED: ./a\n" * markers
+    err = "".join(f"{i:04d}e{'y' * 395}\n" for i in range(1000))
+    got = sdlc.closing.deploy_outcome(4, out, err)
+    assert got["state"] == ("owed" if markers else "failed") and got["exit"] == 4
+    tail = got["tail"]
+    assert tail["stderr"] == [f"{i:04d}e{'y' * 295}" for i in range(980, 1000)]
+    want_out = [f"{i:04d}o{'x' * 295}" for i in range(980 + markers, 1000)]
+    assert tail["stdout"] == want_out + ["SDLC-OWED: ./a"] * markers
+    assert sdlc.closing.DEPLOY_TAIL == 20 and sdlc.closing.DEPLOY_LINE == 300
 
 
 def test_an_owed_deploy_lands_and_keeps_its_command(tmp_path, capsys, monkeypatch) -> None:
-    """R4, R8: the change has landed (exit 0), `deploy` isn't done, and the record keeps the
-    command the person types."""
-    root = _repo(tmp_path, _script(tmp_path, 'echo "SDLC-OWED: ./admin.sh $1"\nexit 3\n'))
+    """448 R4, R8; 463 R6: the change has landed (exit 0), `deploy` isn't done, and the report
+    and the record keep the steps the person takes, the deploy command that ran, its exit and
+    its output's tail."""
+    body = 'echo "set up"\necho warned >&2\n'
+    body += 'echo "SDLC-OWED: ./admin.sh $1"\necho "SDLC-OWED: ./b"\nexit 3\n'
+    root = _repo(tmp_path, _script(tmp_path, body))
     tree, branch = _shipped(root)
     code, out = _close(root, capsys, monkeypatch)
     assert code == 0 and out["refusals"] == [], out
-    assert out["deploy"] == {"state": "owed", "command": "./admin.sh 001"}
+    ran = f'sh "{tmp_path}/deploy.sh" 001'
+    tail = {"stdout": ["set up", "SDLC-OWED: ./admin.sh 001", "SDLC-OWED: ./b"],
+            "stderr": ["warned"]}  # fmt: skip
+    assert out["deploy"] == {
+        "state": "owed", "steps": ["./admin.sh 001", "./b"], "command": "./admin.sh 001",
+        "exit": 3, "tail": tail, "deploy_command": ran,
+    }  # fmt: skip
     assert "deploy" not in out["done"] and not tree.exists()
     assert _git(root, "log", "-1", "--format=%s", "main") == f"Close {branch}"
     entry = _record(root)[branch]
     assert (entry["state"], entry["command"]) == ("owed", "./admin.sh 001") and entry["at"]
+    assert entry["steps"] == ["./admin.sh 001", "./b"] and entry["deploy_command"] == ran
+    assert (entry["exit"], entry["tail"]) == (3, tail)
 
 
 def test_a_failed_deploy_never_runs_twice(tmp_path, capsys, monkeypatch) -> None:
@@ -195,7 +244,11 @@ def test_a_failed_deploy_never_runs_twice(tmp_path, capsys, monkeypatch) -> None
     assert code == 3 and _log(tmp_path) == [] and _record(root)[branch]["state"] == "pending"
     code, out = _close(root, capsys, monkeypatch)
     assert code == 0, out
-    assert out["deploy"] == {"state": "failed", "exit": 4, "line": "it broke"}
+    assert out["deploy"] == {
+        "state": "failed", "exit": 4, "line": "it broke",
+        "tail": {"stdout": [], "stderr": ["it broke"]},
+        "deploy_command": f'sh "{tmp_path}/deploy.sh" 001',
+    }  # fmt: skip
     assert len(_log(tmp_path)) == 1
     entry = _record(root)[branch]
     assert (entry["state"], entry["exit"], entry["line"]) == ("failed", 4, "it broke")
@@ -204,17 +257,39 @@ def test_a_failed_deploy_never_runs_twice(tmp_path, capsys, monkeypatch) -> None
 
 
 def test_a_hung_deploy_times_out_and_the_close_stands(tmp_path, capsys, monkeypatch) -> None:
-    root = _repo(tmp_path, _script(tmp_path, "sleep 5\n"))
+    """448 R5; 463 R5: a timeout is `failed` with no exit, and keeps what it said before the
+    kill."""
+    root = _repo(tmp_path, _script(tmp_path, "echo migrating the drafts\nsleep 5\n"))
     _, branch = _shipped(root)
     monkeypatch.setattr(sdlc.closing, "DEPLOY_TIMEOUT", 1)
     code, out = _close(root, capsys, monkeypatch)
     assert code == 0
-    assert out["deploy"] == {"state": "failed", "exit": None, "line": "timed out after 1s"}
+    deploy = out["deploy"]
+    assert (deploy["state"], deploy["exit"], deploy["line"]) == (
+        "failed", None, "timed out after 1s"
+    )  # fmt: skip
+    assert "migrating the drafts" in deploy["tail"]["stdout"], deploy
     assert _record(root)[branch]["state"] == "failed"
 
 
+@pytest.mark.portable
+def test_a_deploy_that_cannot_start_keeps_an_empty_tail(tmp_path, monkeypatch) -> None:
+    """463 R5: a command that can't start is `failed` with no exit and empty tail lists."""
+
+    def refused(*args, **kwargs):
+        raise OSError("no such shell")
+
+    monkeypatch.setattr(sdlc.closing.subprocess, "run", refused)
+    got = sdlc.closing._run_deploy(tmp_path, "./deploy.sh 1")
+    assert got == {
+        "state": "failed", "exit": None, "line": "didn't run: no such shell",
+        "tail": {"stdout": [], "stderr": []},
+    }  # fmt: skip
+
+
 def test_a_refused_push_never_runs_the_deploy(tmp_path, capsys, monkeypatch) -> None:
-    """R6: the deploy is owed, naming the deploy command and why, beside `push_failed`."""
+    """448 R6; 463 R6: the deploy is owed, its one step the deploy command, naming why, beside
+    `push_failed`, with no exit or tail: it never ran."""
     remote = tmp_path / "remote.git"
     root = _repo(tmp_path, _script(tmp_path, "") + '[git]\npush = ["close"]\n')
     _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
@@ -226,12 +301,17 @@ def test_a_refused_push_never_runs_the_deploy(tmp_path, capsys, monkeypatch) -> 
     _, branch = _shipped(root)
     code, out = _close(root, capsys, monkeypatch)
     assert code == 0 and "push_failed" in out, out
+    ran = f'sh "{tmp_path}/deploy.sh" 001'
     assert out["deploy"] == {
         "state": "owed",
-        "command": f'sh "{tmp_path}/deploy.sh" 001',
+        "command": ran,
+        "steps": [ran],
         "why": "the push was refused",
+        "deploy_command": ran,
     }
     assert _log(tmp_path) == [] and _record(root)[branch]["state"] == "owed"
+    entry = _record(root)[branch]
+    assert (entry["steps"], entry["deploy_command"]) == ([ran], ran)
 
 
 def _owe(root: Path, change: str, entry: dict | None) -> None:
@@ -305,6 +385,55 @@ def test_close_refuses_while_another_deploy_is_open(
         [why] = [r for r in out["refusals"] if "009-other" in r]
         assert said in why and "sdlc.py deployed 009" in why
     assert _git(root, "rev-parse", "main") == tip and _log(tmp_path) == []
+
+
+@pytest.mark.portable
+def test_one_owed_line_says_what_it_said() -> None:
+    """463 R2: one marker's entry reads word for word as before, its steps its one command."""
+    entry = sdlc.closing.deploy_outcome(0, "SDLC-OWED: ./admin.sh 9\n", "")
+    assert entry["steps"] == ["./admin.sh 9"] and entry["command"] == "./admin.sh 9"
+    assert sdlc.deploy_line("009-other", entry) == (
+        "009-other's deploy is owed: run ./admin.sh 9, then sdlc.py deployed 009"
+    )
+
+
+@pytest.mark.portable
+def test_several_owed_steps_are_said_in_order() -> None:
+    """463 R8: two or more steps are each named, in order, then `deployed`, then the landing
+    only when a train names the change."""
+    entry = {"state": "owed", "steps": ["./a 9", "./b"], "command": "./a 9", "why": "x"}
+    said = (
+        "009-other's deploy is owed (x): your steps, in order: 1. ./a 9; 2. ./b; "
+        "then sdlc.py deployed 009"
+    )
+    assert sdlc.deploy_line("009-other", entry) == said
+    assert sdlc.deploy_line("009-other", entry, train=True) == said + ", then /sdlc-factory:land"
+
+
+def test_a_deploy_record_from_before_still_reads(tmp_path, capsys, monkeypatch) -> None:
+    """463 R7: an entry written before steps, exit, tail and the deploy command were kept reads
+    with its command as its one step, in the sentence, `deploys_of()` and close's refusal."""
+    root = _repo(tmp_path, _script(tmp_path, ""))
+    old = {"state": "owed", "command": "./admin.sh 9", "at": "t"}
+    _owe(root, "009-other", old)
+    assert sdlc.deploy_steps(old) == ["./admin.sh 9"]
+    assert sdlc.deploy_steps({"state": "owed", "steps": [], "command": "./c"}) == ["./c"]
+    assert sdlc.deploy_steps({"state": "owed", "steps": [3], "command": "./c"}) == ["./c"]
+    assert sdlc.deploy_steps({"state": "failed", "exit": 1, "line": "x"}) == []
+    assert sdlc.deploy_steps({"state": "pending", "command": "./d"}) == []
+    said = "009-other's deploy is owed: run ./admin.sh 9, then sdlc.py deployed 009"
+    assert sdlc.deploy_line("009-other", old) == said
+    [d] = sdlc.deploys_of(root)
+    assert (d["steps"], d["deploy_command"], d["train"], d["said"]) == (
+        ["./admin.sh 9"], None, False, said
+    )  # fmt: skip
+    for state in ({"state": "failed", "at": "t"}, {"state": "pending", "at": "t"}):
+        _owe(root, "010-more", state)
+        assert all(isinstance(d["said"], str) for d in sdlc.deploys_of(root))
+    _owe(root, "010-more", None)
+    _shipped(root)
+    code, out = _close(root, capsys, monkeypatch, check_only=True)
+    assert code == 1 and f"{said}; no other change closes until then" in out["refusals"], out
 
 
 def test_the_merge_checks_again_under_the_lock(tmp_path, capsys, monkeypatch) -> None:

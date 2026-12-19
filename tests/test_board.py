@@ -2796,6 +2796,38 @@ def test_the_run_lock_name_is_a_pinned_copy() -> None:
 
 
 @pytest.mark.portable
+def test_the_train_state_name_is_a_pinned_copy() -> None:
+    """463 R10: core's copy of the train state's name, which a deploy's way on reads, is
+    `landing.py`'s."""
+    assert sdlc.factory_records.TRAIN_STATE == factory.landing.TRAIN_STATE
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"order": ["002-bb", "003-cc"], "changes": {}}',
+        '{"order": [], "changes": {"x": 1}, "base": "main"}',
+        '{"order": ["002-bb"], "changes": {}',
+        '{"order": "002-bb", "changes": {}}',
+        '{"order": ["002-bb"], "changes": []}',
+        '{"order": ["002-bb"]}',
+        '["002-bb"]',
+        "",
+        "not json",
+    ],
+)
+def test_train_order_reads_as_read_train(tmp_path: Path, monkeypatch, text: str) -> None:
+    """463 R10: `train_order()` gives the `order` exactly when `factory.read_train()` accepts the
+    same text, and None otherwise."""
+    path = tmp_path / factory.landing.TRAIN_STATE
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(factory.landing, "train_path", lambda root: path)
+    theirs = factory.read_train(tmp_path)
+    assert sdlc.factory_records.train_order(text) == (theirs["order"] if theirs else None)
+
+
+@pytest.mark.portable
 def test_a_held_run_lock_marks_a_train_card_unattended(repo) -> None:
     """167 R7: with the run lock held by another descriptor, a train card that isn't stopped reads
     `unattended`; an ejected train card and a landing outside a train never do."""
@@ -4942,6 +4974,8 @@ def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
     [d] = st["deploys"]
     assert (d["change"], d["state"], d["command"]) == ("290-open-two", "owed", "./admin.sh 290")
     assert "sdlc.py deployed 290" in d["said"]
+    # 463 R8, R13: the fields the drawer reads, from an entry written before they were kept.
+    assert (d["steps"], d["deploy_command"], d["train"]) == (["./admin.sh 290"], None, False)
     assert record.read_bytes() == before
     assert all(c["change"] != "290-open-two" for c in st["changes"])
     _, script = _page_parts()
@@ -5632,12 +5666,118 @@ def test_a_cards_state_is_its_stripe_alone() -> None:
     assert not re.search(r"\.card\.[\w-]+[^{]*\{[^}]*background: var\(--ready-bg\)", css)
 
 
+STEPS = ["./setup.sh 290", "./admin.sh 290", "./mark-done.sh"]
+DEPLOYS = {
+    "owed": {
+        "change": "290-open-two", "state": "owed", "steps": STEPS, "command": STEPS[0],
+        "exit": 77, "deploy_command": "make deploy 290", "train": False,
+        "tail": {"stdout": ["set up", "<b>bold</b>", *(f"SDLC-OWED: {s}" for s in STEPS)],
+                 "stderr": ["warned"]},
+        "said": "290-open-two's deploy is owed: your steps, in order: …",
+    },
+    "failed": {
+        "change": "291-open-three", "state": "failed", "exit": 4, "line": "it broke",
+        "steps": [], "deploy_command": "make deploy 291", "train": False,
+        "tail": {"stdout": [], "stderr": ["it broke"]},
+        "said": "291-open-three's deploy failed (exit 4): it broke; …",
+    },
+    "pending": {
+        "change": "292-open-four", "state": "pending", "command": "make deploy 292",
+        "steps": [], "deploy_command": "make deploy 292", "train": False,
+        "said": "292-open-four's deploy is pending: …",
+    },
+}  # fmt: skip
+
+
+def _badge(tree) -> str:
+    [badge] = [n for n in _nodes(tree, "span") if n["attrs"].get("class") == "badge"]
+    return _text(badge)
+
+
 @needs_node
-def test_an_owed_deploy_stripes_as_needs_you() -> None:
-    """455 R11: an owed deploy's card carries `needs-you`, so it takes that column's stripe."""
-    got = _run_cards("deployCard(input)", {"change": "290-open-two", "state": "owed",
-                                           "said": "run ./admin.sh 290"})  # fmt: skip
+@pytest.mark.parametrize(
+    ("state", "words"),
+    [
+        ("owed", "deploy · your steps"),
+        ("failed", "deploy · failed"),
+        ("pending", "deploy · pending"),
+    ],
+)
+def test_an_owed_deploy_stripes_as_needs_you(state: str, words: str) -> None:
+    """455 R11: an open deploy's card carries `needs-you`, so it takes that column's stripe; 463
+    R11: it is a button naming its change, its badge its state in words, its summary `said`."""
+    d = DEPLOYS[state]
+    got = _run_cards("deployCard(input)", d)
+    assert got["tag"] == "button" and got["attrs"]["type"] == "button", got["attrs"]
     assert got["attrs"]["class"] == "card deploy needs-you", got["attrs"]
+    assert got["attrs"]["data-deploy"] == d["change"]
+    assert _badge(got) == words
+    assert d["said"] in _text(got)
+
+
+@needs_node
+def test_a_failed_deploy_card_names_the_owed_marker() -> None:
+    """463 R12: a failed card says how a host marks a step as the person's, an `SDLC-OWED:
+    <command>` line per step ending its output; an owed or pending card doesn't."""
+    failed = _text(_run_cards("deployCard(input)", DEPLOYS["failed"]))
+    assert "SDLC-OWED: <command>" in failed and "per step" in failed, failed
+    for state in ("owed", "pending"):
+        assert "SDLC-OWED" not in _text(_run_cards("deployCard(input)", DEPLOYS[state])), state
+
+
+def _copies(tree) -> list[str]:
+    return [n["attrs"]["data-copy"] for n in _nodes(tree, "button") if "data-copy" in n["attrs"]]
+
+
+@needs_node
+def test_a_deploy_card_opens_a_drawer_on_its_steps() -> None:
+    """463 R13: the deploy drawer's view holds each step in an ordered list, each to copy, the
+    deploy command that ran and its exit, each stream's tail under its own label, and the way on,
+    `sdlc.py deployed <NNN>`, then `/sdlc-factory:land` only when a train names it; no file
+    list. Its head says the state in the badge's words."""
+    owed = DEPLOYS["owed"]
+    view = _run_cards("deployView(input)", owed)
+    [steps] = _nodes(view, "ol")
+    assert [_text(li) for li in _nodes(steps, "li")] == STEPS
+    assert _copies(view) == [*STEPS, "sdlc.py deployed 290"]
+    said = _text(view)
+    assert "make deploy 290" in said and "77" in said
+    pres = {_text(p) for p in _nodes(view, "pre")}
+    assert pres == {"\n".join(owed["tail"]["stdout"]), "warned"}, pres
+    assert "stdout" in said and "stderr" in said
+    assert not any("data-path" in n["attrs"] for n in _nodes(view)), "no file list"
+    trained = _run_cards("deployView(input)", {**owed, "train": True})
+    assert _copies(trained) == [*STEPS, "sdlc.py deployed 290", "/sdlc-factory:land"]
+    assert "your steps" in _text(_run_cards("deployMeta(input)", owed))
+    failed = _run_cards("deployView(input)", DEPLOYS["failed"])
+    assert not _nodes(failed, "ol") and "it broke" in _text(failed)
+    assert _copies(failed) == ["sdlc.py deployed 291"]
+    pending = _text(_run_cards("deployView(input)", DEPLOYS["pending"]))
+    assert "make deploy 292" in pending and "not run yet" in pending
+    # A record from before 463 (no tail, no deploy command) still opens.
+    old = {"change": "293-old", "state": "owed", "command": "./a", "steps": ["./a"],
+           "deploy_command": None, "train": False, "said": "x"}  # fmt: skip
+    assert _copies(_run_cards("deployView(input)", old)) == ["./a", "sdlc.py deployed 293"]
+
+
+@pytest.mark.portable
+def test_the_deploy_drawer_is_built_by_h() -> None:
+    """463 R13: the deploy card, its view and its drawer build every node with `h()`, never
+    `innerHTML`, since a tail line is the host's raw output; a click on a deploy card opens it, a
+    poll repaints it, saying so once the entry is gone, and closing it returns to the card."""
+    _, script = _page_parts()
+    for name in ("deployCard", "deployView", "deployMeta", "openDeploy", "paintDeploy"):
+        body = re.search(rf"^function {name}\([^)]*\) \{{(.*?)^\}}", script, re.S | re.M)
+        assert body, name
+        assert "innerHTML" not in body.group(1), name
+    for name in ("deployCard", "deployView", "deployMeta", "paintDeploy"):
+        body = re.search(rf"^function {name}\([^)]*\) \{{(.*?)^\}}", script, re.S | re.M)
+        assert "h(" in body.group(1), name
+    assert "openDeploy(b.dataset.deploy)" in script
+    assert "if (open && open.deploy) paintDeploy();" in script
+    assert "sdlc.py deployed cleared it." in script
+    close = re.search(r"^function closeDrawer\(\) \{(.*?)^\}", script, re.S | re.M).group(1)
+    assert "data-deploy" in close
 
 
 @pytest.mark.portable
