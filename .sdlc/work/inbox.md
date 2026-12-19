@@ -24,13 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-19-20] [idea] An owed deploy lists the person's steps, and its card opens on them
-
-A landed change whose deploy needs the person reads on the board as one sentence on a card that can't be opened, and a host step that is the person's reads "deploy failed" unless its last stdout line is `SDLC-OWED: <command>`, which holds one command when the real way on is often several (an attended setup, an admin deploy with a statement run by hand, `sdlc.py deployed <NNN>`, then ending the landing train stopped on it). The deploy contract should take several `SDLC-OWED:` lines, in order, as the owed steps, and keep the tail of the deploy's output beside its exit. The board's deploy card should open a drawer like a change's: the state in plain words (your steps, or failed), each owed step as a command to copy, the command that ran with its exit and the output's tail, and the way on (`sdlc.py deployed <NNN>`, then `/sdlc-factory:land` when a train stopped on it). A failed card should say how a host marks a step as the person's, so an exit the host means as "your turn" stops reading as a fault. `status` should say the same steps. Found using the plugin in another repo, where a deploy that handed the person four steps showed as failed with no way to open it.
-Theme: board
-Origin: host
-Raised 2026-12-19.
-
 ## [2026-12-19-21] [bug] The Machine strip's CPU bar stops short of the slot meter on a machine with more than ten slots
 
 The CPU-load bar under the Machine strip's slot meter has a fixed `max-width: 286px` (`.cpu-bar` in `scripts/board.html`), wide enough for about ten slots, while the meter's cells each grow up to 28px, so on a machine with 18 slots the meter is about 538px wide and the bar stops near its middle; its full width no longer lines up with the last slot, so the load reads as smaller than it is. The bar should be exactly as wide as the meter, its cap set from the slot count the meter draws (`m.slots`), and a test should pin that the two end together at 10 and at 18 slots. Seen on a board with `cpu 50.6/18`.
