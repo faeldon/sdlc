@@ -104,24 +104,6 @@ Cost: S
 Value: low
 Raised by: 455-board-reads-at-a-glance
 
-## [2026-12-19-17] [bug] The board's Machine strip says "mem ok" from a stale reading
-
-`machineLine()` in scripts/board.html shows `mem ok`, `mem pressure` or `mem –` (and the `cpu`
-figure beside it) from `st.machine.reading`, which `sdlc.py`'s `machine_use()` reads from the
-factory's last `MACHINE_READING` file: a reading a heavy factory step took as it waited for slots,
-never a live one. Between steps nothing refreshes it, so the label can be long out of date while
-looking current; its age is only in the hover title ("read at …"). `status`'s Machine line reads
-the same file for its `cpu` figure. It should not read as current when it isn't: show the
-reading's age beside the label, or grey it out as stale past a few minutes, or read memory live
-when the board serves `state.json`. Seen: during 456's first landing the board said "mem ok" from
-a reading taken at 06:27:43Z while at 07:11Z `kern.memorystatus_vm_pressure_level` read 2
-(warning) and a test sat stuck in the memory wait.
-
-Severity: med
-Paths: scripts/board.html, scripts/sdlc.py
-Introduced by: 455-board-reads-at-a-glance
-Theme: board
-
 ## [2026-12-19-18] [idea] A change holds for another only on depends_on, and a same-code overlap is a signal
 
 Today `waits_on()` (plugins/factory/scripts/holding.py) puts the hold first for a `depends_on` wait and for an `edits` wait in the same code: a function or heading the new change's intent or spec names, whose span the open change's diff reaches. The landing train already absorbs overlaps routinely: about 61 changes carry a `runs/land-resolved` record and about 40 a resolver session, against 28 ever held, so proceeding and resolving at the landing is usually cheaper than waiting. The same-code test is also coarse, since the new change has no diff yet: a spec naming many functions, or two edits in different parts of one long function, reads as the same code. And `release_state()` voids an approved hold's yes on any new wait the yes didn't weigh, a file-only overlap included, which `start` itself would never hold for.
