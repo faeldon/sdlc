@@ -818,6 +818,27 @@ def test_agent_never_removes_a_gate_park(tmp_path, capsys, monkeypatch) -> None:
     assert _parked(root).read_text(encoding="utf-8").startswith("PARKED: gate\n")
 
 
+def test_a_gate_that_isnt_busy_leaves_an_agent_park(tmp_path, capsys, monkeypatch) -> None:
+    """475 R7 (nit 2026-12-19-34): a build round's gate attempt that isn't busy leaves a `PARKED:
+    agent` record byte for byte, as an agent leaves a gate's; a record that won't read still
+    goes, as a gate's park does (`test_a_run_that_isnt_busy_ends_the_park`)."""
+    root = _change(tmp_path, stage="build")
+    _sessions(monkeypatch)
+    _at(monkeypatch, T0)
+    _memory(monkeypatch, True)
+    _agent(root, capsys)
+    _gate_config(root, "true")
+    _build_report(root, 1)
+    before = _parked(root).read_bytes()
+    assert before.startswith(b"PARKED: agent\n")
+    code, out = _gate(root, capsys)
+    assert out["verdict"] == "PASS", out
+    assert _parked(root).read_bytes() == before, "a gate removed an agent's park"
+    _parked(root).write_text("not a park\n", encoding="utf-8")
+    _gate(root, capsys)
+    assert not _parked(root).exists(), "a record that won't read is left"
+
+
 def test_verdicts_reads_an_agent_park_until_its_retry(tmp_path, capsys, monkeypatch) -> None:
     """468 R8: in front of round 1's build, the park names `parked` until its retry, then the
     build; past its deadline a stop whose way is `parked`."""

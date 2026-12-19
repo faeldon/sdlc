@@ -873,18 +873,16 @@ def _second_change(root: Path, tmp_path: Path) -> Path:
     return tree
 
 
-@pytest.mark.parametrize("jobs", [1, 2])
-def test_two_gates_with_a_limit_of_one_run_one_after_the_other(tmp_path, jobs) -> None:
-    """101 R8, R9: two changes' gates started at once in two worktrees. With `gate_jobs = 1` the
-    second waits for the first's slot, says so, and its wait isn't in its time; with 2 they run
-    side by side, so the limit is what orders them."""
+def test_two_gates_with_a_limit_of_one_run_one_after_the_other(tmp_path) -> None:
+    """101 R8, R9: two changes' gates started at once in two worktrees, in a pool of one slot: the
+    second waits for the first's slot, says so, and its wait isn't in its time."""
     root = _change(tmp_path)
     log, stamp = tmp_path / "stamps.log", tmp_path / "stamp.py"
     stamp.write_text(STAMP, encoding="utf-8")
     py = Path(sys.executable).as_posix()
     run = f'"{py}" "{stamp.as_posix()}" {{}} "{log.as_posix()}"'
     _gate_config(root, f"{run.format('start')} && sleep 1 && {run.format('end')}")
-    _on_main(root, f"gate_jobs = {jobs}\n[machine]\nslots = {jobs}\n")
+    _on_main(root, "[machine]\nslots = 1\n")
     _build_report(root, 1)
     other = _second_change(root, tmp_path)
     gates = [
@@ -902,15 +900,11 @@ def test_two_gates_with_a_limit_of_one_run_one_after_the_other(tmp_path, jobs) -
     (a, b) = times.values()
     overlap = a["start"] < b["end"] and b["start"] < a["end"]
     waiting = [err for _, err in done if "waiting for a gate slot" in err]
-    if jobs == 1:
-        assert not overlap, times
-        assert len(waiting) == 1 and "(1 of 1 in use)" in waiting[0], done
-        waited = max(outs, key=lambda o: o["waited"])
-        assert waited["waited"] >= 0.5 and waited["seconds"] < 1.8, outs
-        assert min(o["waited"] for o in outs) == 0.0
-    else:
-        assert overlap, times
-        assert not waiting and [o["waited"] for o in outs] == [0.0, 0.0], done
+    assert not overlap, times
+    assert len(waiting) == 1 and "(1 of 1 in use)" in waiting[0], done
+    waited = max(outs, key=lambda o: o["waited"])
+    assert waited["waited"] >= 0.5 and waited["seconds"] < 1.8, outs
+    assert min(o["waited"] for o in outs) == 0.0
 
 
 HOLD = """\
@@ -1038,7 +1032,7 @@ def test_check_refuses_and_runs_nothing(tmp_path, capfd, case) -> None:
 
 @pytest.mark.portable
 def test_two_checks_with_one_slot_run_one_after_the_other(tmp_path) -> None:
-    """155 R3: two `check` runs at once in two worktrees, with `gate_jobs = 1`: the second waits
+    """155 R3: two `check` runs at once in two worktrees, in a pool of one slot: the second waits
     for the first's slot and says so."""
     root = _change(tmp_path)
     log, stamp = tmp_path / "stamps.log", tmp_path / "stamp.py"
@@ -1046,7 +1040,7 @@ def test_two_checks_with_one_slot_run_one_after_the_other(tmp_path) -> None:
     py = Path(sys.executable).as_posix()
     run = f'"{py}" "{stamp.as_posix()}" {{}} "{log.as_posix()}"'
     _gate_config(root, f"{run.format('start')} && sleep 1 && {run.format('end')}")
-    _on_main(root, "gate_jobs = 1\n[machine]\nslots = 1\n")
+    _on_main(root, "[machine]\nslots = 1\n")
     other = _second_change(root, tmp_path)
     checks = [
         subprocess.Popen([sys.executable, str(FACTORY_PY), "check", ident], cwd=tree,

@@ -602,13 +602,14 @@ def test_a_hand_gate_is_no_factory_file(repo, capsys) -> None:
 
 # ---------------------------------------------------------------- the shared gate slots (113)
 #
-# A hand gate takes one of the factory's `gate_jobs` slots when `sdlc-factory` is enabled. Each
-# test below holds a slot with one script's code and gates with the other's, so the lock files'
-# names and the byte they lock are pinned by behaviour as well as by the copies.
+# A hand gate takes a gate's weight of the factory's machine slots when `sdlc-factory` is
+# enabled. Each test below holds a slot with one script's code and gates with the other's, so the
+# lock files' names and the byte they lock are pinned by behaviour as well as by the copies.
 
 SLOT_FILES = "sdlc-factory-gate-*.lock"
-# A pool of one slot, or of two with two gates at once, each gate weighing one, as
-# `sdlc._machine_at()` gives it.
+# A pool of one slot, as `sdlc._machine_at()` gives it, or of two with two gate turns, each gate
+# weighing one: built by hand, since no config sets the turns now (475), to keep `_hand_slot()`'s
+# slot code exercised past one turn.
 HAND_ONE = {"slots": 1, "gate_jobs": 1, "gate_weight": 1}
 HAND_TWO = {"slots": 2, "gate_jobs": 2, "gate_weight": 1}
 # A child that holds slot 0 through `factory.machine_slots()`, says so, holds it `argv[3]` seconds,
@@ -684,12 +685,11 @@ def _stamp_check(root: Path, log: Path) -> None:
     _base_check(root, f'"{py}" -c "{stamp}"')
 
 
-@pytest.mark.parametrize("jobs", [1, 2])
-def test_a_hand_gate_waits_for_a_factory_gates_slot(repo, capsys, monkeypatch, tmp_path, jobs):
+def test_a_hand_gate_waits_for_a_factory_gates_slot(repo, capsys, monkeypatch, tmp_path):
     """R1, R3, R6: with one slot, held by a factory gate, the hand gate says it waits, runs only
-    once the slot frees, and times the check alone; with two, it runs at once on the other."""
+    once the slot frees, and times the check alone."""
     _factory_on(monkeypatch)
-    _on_main(repo, f"gate_jobs = {jobs}\n[machine]\nslots = {jobs}\n")
+    _on_main(repo, "[machine]\nslots = 1\n")
     started, released = tmp_path / "started", tmp_path / "released"
     _stamp_check(repo, started)
     capsys.readouterr()
@@ -703,24 +703,19 @@ def test_a_hand_gate_waits_for_a_factory_gates_slot(repo, capsys, monkeypatch, t
     assert code == 0 and out["verdict"] == "PASS", got
     start, end = float(started.read_text()), float(released.read_text())
     waiting = f"{NAME}: waiting for a gate slot (1 of 1 in use), up to 30 minutes"
-    if jobs == 1:
-        assert start >= end, "the two gates overlapped"
-        assert got.err.count(waiting) == 1, got.err
-        assert out["waited"] >= 0.5 and out["seconds"] < out["waited"] and out["slot"] == 0, out
-    else:
-        assert start < end, "a free slot was left idle"
-        assert "waiting" not in got.err and out["waited"] == 0.0 and out["slot"] == 1, out
+    assert start >= end, "the two gates overlapped"
+    assert got.err.count(waiting) == 1, got.err
+    assert out["waited"] >= 0.5 and out["seconds"] < out["waited"] and out["slot"] == 0, out
     assert _masked(_record(repo))[2:4] == ["## Attempt 1", ""], "the record's shape is the same"
 
 
 @pytest.mark.portable
 def test_the_slot_copies_are_the_factorys() -> None:
-    """R8: the lock files' name, the poll, where `gate_jobs` lives and its default."""
+    """R8: the lock files' name, the poll and where the factory's config lives."""
     assert sdlc.SLOT_NAME == factory.SLOT_NAME
     assert sdlc.SLOT_POLL == factory.SLOT_POLL
     assert (sdlc.SLOT_GRACE, sdlc.SLOT_GRACE_POLL) == (factory.SLOT_GRACE, factory.SLOT_GRACE_POLL)
     assert sdlc.FACTORY_CONFIG == factory.CONFIG_FILE
-    assert factory.DEFAULTS["gate_jobs"] == sdlc.GATE_JOBS_DEFAULT
     assert sdlc.SLOT_WAIT == sdlc.GATE_TIMEOUT
 
 
@@ -821,8 +816,9 @@ def test_the_ui_copies_are_the_factorys(repo, text) -> None:
 
 
 def test_the_hand_gate_reads_the_machine_as_the_factory_does(repo, monkeypatch) -> None:
-    """R3, 355 R14: `[machine] slots` and `gate_jobs` from the base branch, never the checkout, a
-    value the factory refuses giving its default, and the same gate weight."""
+    """R3, 355 R14, 475 R2: `[machine] slots` from the base branch, never the checkout, a value the
+    factory refuses giving its default, and the same gate weight; `gate_jobs` is read by neither,
+    whatever the text, so the gates' turns are always one."""
     monkeypatch.setattr(sdlc, "usable_cores", lambda: 12)
     monkeypatch.setattr(factory, "usable_cores", lambda: 12)
     seen = []
@@ -838,8 +834,7 @@ def test_the_hand_gate_reads_the_machine_as_the_factory_does(repo, monkeypatch) 
         ours = sdlc._machine_at(repo, "main")
         assert ours == factory.load_config(repo)[0]["machine"], text
         seen.append((ours["slots"], ours["gate_jobs"], ours["gate_weight"]))
-    assert seen == [(12, 1, 9), (12, 3, 3), *[(12, 1, 9)] * 7, (4, 1, 3), (20, 2, 7),
-                    *[(12, 1, 9)] * 5]  # fmt: skip
+    assert seen == [*[(12, 1, 9)] * 9, (4, 1, 3), (20, 1, 15), *[(12, 1, 9)] * 5]  # fmt: skip
 
 
 def test_the_park_deadline_is_read_as_the_factory_does(repo) -> None:
@@ -886,7 +881,7 @@ def test_a_hand_gate_gives_up_after_its_wait_and_records_nothing(
 
 def test_without_the_factory_the_hand_gate_takes_no_slot(repo, capsys, tmp_path) -> None:
     """R5: no wait, no waiting line, no lock file, even while slot 0 is held."""
-    _on_main(repo, "gate_jobs = 2\n")
+    _on_main(repo, "[machine]\nslots = 2\n")
     child = _hold(HOLD_FACTORY, str(FACTORY_PY), str(repo), "60", str(tmp_path / "released"))
     try:
         files = sorted(_common(repo).glob(SLOT_FILES))
@@ -1203,7 +1198,7 @@ def test_a_hand_gate_waits_while_memory_is_short(repo, capsys, monkeypatch, tmp_
     memory, as before."""
     if factory_on:
         _factory_on(monkeypatch)
-    _on_main(repo, "gate_jobs = 1\n")
+    _on_main(repo, "[machine]\nslots = 1\n")
     started = tmp_path / "started"
     _stamp_check(repo, started)
     monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.2)
@@ -1225,7 +1220,7 @@ def test_a_hand_gate_past_its_memory_wait_refuses(repo, capsys, monkeypatch, tmp
     """237 R10: still short of memory at `SLOT_WAIT`, the hand gate refuses, runs nothing, and
     leaves the record untouched."""
     _factory_on(monkeypatch)
-    _on_main(repo, "gate_jobs = 1\n")
+    _on_main(repo, "[machine]\nslots = 1\n")
     stamp = tmp_path / "ran"
     _base_check(repo, f'touch "{stamp.as_posix()}"')
     monkeypatch.setattr(sdlc, "SLOT_WAIT", 0.3)

@@ -282,9 +282,6 @@ DEFAULTS: dict = {
     # The machine's budget (355), the base branch's alone (`_machine()`): `slots`, the pool every
     # heavy step takes its weight from (`step_weight()`). Unset, the usable cores.
     "machine": {"slots": None},
-    # The most `factory.py gate` runs at once, inside the pool: one by default. Deprecated in
-    # favour of `[machine] slots` (`.sdlc/deprecations.toml`'s `gate-jobs`), still read.
-    "gate_jobs": 1,
     # A host resource the check waits on (222), the base branch's alone (`parking._park()`): the
     # exit code meaning "busy", opt-in with no default; how many minutes a park may last; and how
     # many minutes to wait before asking again when the host names no `SDLC-BUSY-UNTIL`.
@@ -297,12 +294,11 @@ DEFAULTS: dict = {
     # this many lines added and removed, 0 for every round.
     "patch": {"review_lines": 200},
 }  # fmt: skip
-# A top-level key of `factory.toml` the factory still reads but is dropping (357 R1): what
-# replaces it, the release that stops reading it, and the value that makes its line a no-op. Its
-# warning is built from this (`_machine()`); core keeps a copy, `FACTORY_KEYS`, for setup's
-# drift, pinned by `tests/test_machine.py`, which outlives an entry here until its `until`.
-DEPRECATED_KEYS = {
-    "gate_jobs": {"now": "[machine] slots", "until": "1.16.0", "default": 1},
+# A top-level key of `factory.toml` the factory no longer reads (475): what replaces it. A host
+# still setting one is told, once, by `config` (`_removed_warnings()`), never as an unknown key;
+# core's `FACTORY_KEYS` holds each too, for setup's drift, pinned by `tests/test_machine.py`.
+REMOVED_KEYS = {
+    "gate_jobs": {"now": "[machine] slots"},
 }  # fmt: skip
 MAX_ROUNDS = 5
 # The permission modes `claude -p` takes, for the agent sessions the supervisor starts: none of
@@ -1024,9 +1020,7 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     warnings += land_warnings
     cfg["ui"], ui_warnings = _ui(root)
     warnings += ui_warnings
-    cfg["gate_jobs"], jobs_warnings = _gate_jobs(root)
-    warnings += jobs_warnings
-    cfg["machine"], machine_warnings = _machine(root, cfg["gate_jobs"])
+    cfg["machine"], machine_warnings = _machine(root)
     warnings += machine_warnings
     cfg["park"], park_warnings = parking._park(root)
     warnings += park_warnings
@@ -1040,6 +1034,8 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     base_effort = _base_factory(root).get("effort", {})
     cfg["effort"], effort_warnings = _effort(base_effort)
     warnings += effort_warnings
+    removed = _removed_warnings(root, None, "")
+    warnings += removed
     path = root / CONFIG_FILE
     if text is None:
         if not path.is_file():
@@ -1049,7 +1045,11 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         return cfg, [*warnings, f"{CONFIG_FILE} won't parse: {e}"]
-    warnings += [f"unknown key {key}" for key in data if key not in DEFAULTS]
+    if not removed:
+        warnings += _removed_warnings(root, data, text)
+    warnings += [
+        f"unknown key {key}" for key in data if key not in DEFAULTS and key not in REMOVED_KEYS
+    ]
     _depth_keys(data, cfg, "", warnings)
     table = data.get("light", {})
     if not isinstance(table, dict):
@@ -1071,11 +1071,6 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
         warnings.append(
             f"mode is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
             f"{data.get('mode')!r} applies once it lands"
-        )
-    if "gate_jobs" in data and data.get("gate_jobs") != cfg["gate_jobs"]:
-        warnings.append(
-            f"gate_jobs is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
-            f"{data.get('gate_jobs')!r} applies once it lands"
         )
     if "machine" in data and data.get("machine") != _base_factory(root).get("machine"):
         warnings.append(
@@ -1213,21 +1208,10 @@ def _land(root: Path) -> tuple[dict, list[str]]:
     return out, warnings
 
 
-def _gate_jobs(root: Path) -> tuple[int, list[str]]:
-    """`gate_jobs` as the base branch holds it: a change can't give its own gate more room."""
-    jobs = _base_factory(root).get("gate_jobs", DEFAULTS["gate_jobs"])
-    if not isinstance(jobs, int) or isinstance(jobs, bool) or jobs < 1:
-        return DEFAULTS["gate_jobs"], [
-            f"gate_jobs must be a whole number of 1 or more, so {DEFAULTS['gate_jobs']} runs"
-        ]
-    return jobs, []
-
-
-def _machine(root: Path, gate_jobs: int) -> tuple[dict, list[str]]:
-    """The machine's budget as the base branch holds it (355 R1, R2): `machine_of()` its
-    `[machine] slots`, else the usable cores, with `gate_jobs`, read by `_gate_jobs()`. A change
-    can't give its own steps more of the machine. A bad value or key is a warning that leaves the
-    default; a `gate_jobs` the base branch sets is warned of as deprecated."""
+def _machine(root: Path) -> tuple[dict, list[str]]:
+    """The machine's budget as the base branch holds it (355 R1, 475 R1): `machine_of()` its
+    `[machine] slots`, else the usable cores, the gates' turns fixed at one. A change can't give
+    its own steps more of the machine. A bad value or key is a warning that leaves the default."""
     base = _base_factory(root)
     table, warnings = base.get("machine", {}), []
     slots = None
@@ -1243,9 +1227,7 @@ def _machine(root: Path, gate_jobs: int) -> tuple[dict, list[str]]:
             warnings.append(
                 "machine.slots must be a whole number of 1 or more, so the usable cores run"
             )
-    if "gate_jobs" in base:
-        warnings.append(_gate_jobs_warning(root, base["gate_jobs"]))
-    return machine_of(slots or usable_cores(), gate_jobs), warnings
+    return machine_of(slots or usable_cores()), warnings
 
 
 def key_line(text: str, key: str) -> int | None:
@@ -1263,50 +1245,56 @@ def key_line(text: str, key: str) -> int | None:
     return None
 
 
-def _gate_jobs_warning(root: Path, value: object) -> str:
-    """`gate_jobs`'s deprecation (357 R9), naming the base branch's file and the key's line as
-    written, so a host that never runs setup knows what to edit."""
-    entry, base = DEPRECATED_KEYS["gate_jobs"], _base(root)
-    code, text = _git_call(root, ("show", f"{base}:{CONFIG_FILE.as_posix()}"), "text")
-    text = text if code == 0 else ""
-    n = key_line(text, "gate_jobs")
-    where = f"{CONFIG_FILE.as_posix()} on {base}"
-    if n:
-        where += f", line {n}: {text.split(chr(10))[n - 1].strip()}"
-    default = entry["default"]
-    if type(value) is type(default) and value == default:
-        then = (
-            f"remove the line: {default} is the default, so it changes nothing, and "
-            f"{entry['now']} sets the machine's budget"
-        )
+def _removed_warnings(root: Path, data: dict | None, text: str) -> list[str]:
+    """One warning for each of `REMOVED_KEYS` a `factory.toml` still sets (475 R3), naming the
+    file and the key's line as written, so a host that never runs setup knows what to edit. With
+    `data` None, the base branch's file, its text read only when it sets one; else this
+    checkout's, parsed as `data` from `text`."""
+    on_base = data is None
+    set_keys = [key for key in REMOVED_KEYS if key in (_base_factory(root) if on_base else data)]
+    if not set_keys:
+        return []
+    if on_base:
+        base = _base(root)
+        code, text = _git_call(root, ("show", f"{base}:{CONFIG_FILE.as_posix()}"), "text")
+        text, file = (text if code == 0 else ""), f"{CONFIG_FILE.as_posix()} on {base}"
     else:
-        then = (
-            f"{entry['now']} sets the machine's budget, and a gate's weight in it is the "
-            "plugin's; gate_jobs still bounds the gates admitted by fixed weight at once"
+        file = f"this checkout's {CONFIG_FILE.as_posix()}"
+    warnings = []
+    for key in set_keys:
+        entry = REMOVED_KEYS[key]
+        where, n = file, key_line(text, key)
+        if n:
+            where += f", line {n}: {text.split(chr(10))[n - 1].strip()}"
+        warnings.append(
+            f"{key} is no longer read ({where}): {entry['now']} sets the machine's budget, and a "
+            "gate on its fixed weight takes the plugin's share of it; remove the line"
         )
-    return f"gate_jobs is deprecated ({where}): {then}, until {entry['until']} stops reading it"
+    return warnings
 
 
 def machine_of(slots: int, gate_jobs: int = 1) -> dict:
-    """The machine's budget a step reads: `slots`, `gate_jobs` and a gate's weight in the pool."""
+    """The machine's budget a step reads: `slots`, `gate_jobs` and a gate's weight in the pool.
+    No config sets `gate_jobs` (475): it is one but where a pure test passes its own."""
     slots = max(1, slots)
     return {"slots": slots, "gate_jobs": gate_jobs,
             "gate_weight": step_weight("gate", slots, gate_jobs)}  # fmt: skip
 
 
-# What a gate (or an accept) weighs: three quarters of the pool, shared by `gate_jobs` (355 R2).
+# What a gate (or an accept) weighs: three quarters of the pool (355 R2), shared by `gate_jobs`,
+# which no config sets: one (475).
 GATE_SHARE = (3, 4)
 STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
 
 
 def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
     """The slots a step of `kind` takes from a pool of `slots` (355 R3): a gate and an accept the
-    pool's `GATE_SHARE` divided by `gate_jobs`, an agent 1, taken by each command its session runs
-    (`command-run`, 363) or, under the fallback, by the whole session, a UI reviewer's (whose hold
-    covers its screenshots) 2; each between 1 and `slots`. The plugin's alone: no host key sets
-    one. The fixed weight: a step admitted by measured fit takes `fit_weight()`, never more than
-    this, and falls back to this with no history or CPU reading (366). Pure; `factory_records.py`
-    keeps a copy, pinned."""
+    pool's `GATE_SHARE` divided by `gate_jobs` (one, since no config sets it, 475), an agent 1,
+    taken by each command its session runs (`command-run`, 363) or, under the fallback, by the
+    whole session, a UI reviewer's (whose hold covers its screenshots) 2; each between 1 and
+    `slots`. The plugin's alone: no host key sets one. The fixed weight: a step admitted by
+    measured fit takes `fit_weight()`, never more than this, and falls back to this with no
+    history or CPU reading (366). Pure; `factory_records.py` keeps a copy, pinned."""
     if kind in ("gate", "accept"):
         weight = max(1, (slots * GATE_SHARE[0] // GATE_SHARE[1]) // max(1, gate_jobs))
     elif kind == "agent":
@@ -6306,7 +6294,8 @@ def _own_folder(text: str, name: str) -> str:
 # common dir, which every worktree shares and no `git status` shows; never `sdlc.py`'s
 # `sdlc.lock`, which `new` claims numbers under. A lock held on an open descriptor, never a file
 # whose existence is the lock, so the OS frees it when its step ends, however it ends. The files
-# stay, under the names `gate_jobs` slots had, so a process of the older version shares the pool.
+# stay, under the names `gate_jobs` slots had, so a process of an older version shares the pool;
+# the gates' turns, which `gate_jobs` once counted, are fixed at one (475).
 # `sdlc.py gate`, the gate run by hand, takes the same slots through copies of these, pinned by
 # `tests/test_hand_gate.py`.
 SLOT_NAME = "sdlc-factory-gate-{}.lock"
@@ -6474,8 +6463,9 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
 
 def gate_turns(slots: int, gate_jobs: int) -> range:
     """The gates' turns (355 R2): the first `gate_jobs` slots, one of which every gate on its fixed
-    weight holds, so one such gate more than `gate_jobs` never starts. A gate admitted by fit takes
-    no turn (370): its cores already bound it. Pure; `factory_records.py` keeps a copy, pinned."""
+    weight holds, so one such gate more than `gate_jobs` never starts; no config sets it, so the
+    factory's is one turn, slot 0 (475). A gate admitted by fit takes no turn (370): its cores
+    already bound it. Pure; `factory_records.py` keeps a copy, pinned."""
     return range(0, min(slots, max(1, gate_jobs)))
 
 
@@ -8302,8 +8292,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         return emit({"change": folder.name, "refusals": [why]}, 1)
     path.write_text(text, encoding="utf-8", newline="\n")
     if not land and not patch:
-        # An attempt that wasn't busy ends a build round's park (R5).
-        (folder / PARKED).unlink(missing_ok=True)
+        # An attempt that wasn't busy ends a build round's park (R5), never an agent's (475 R7).
+        parking.drop_gate_park(folder)
     out = {"change": folder.name, "round": n, "attempt": attempt, "verdict": verdict}
     if patch:
         out.update(round=None, patch=n)

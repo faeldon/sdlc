@@ -330,7 +330,7 @@ def test_the_ui_and_ux_reviews_of_a_round_run_at_once(
     # 364: the smallest pool whose agents' part holds both reviewers at once, pinned, so their
     # meeting never rests on the machine's cores; the pool one core gives (or a 4-core runner's)
     # holds only one.
-    jobs = factory.DEFAULTS["gate_jobs"]
+    jobs = factory.machine_of(1)["gate_jobs"]
     slots = next(
         n
         for n in range(1, 65)

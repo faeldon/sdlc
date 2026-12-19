@@ -345,14 +345,14 @@ spec.
   here state the rules. Every heavy step the factory starts, from every worktree, takes a weight
   from one pool of machine slots, the base branch's `[machine] slots` (unset, the usable cores),
   before it starts: a gate (a build round's, a landing's, with or without `--build`) and a `check`
-  three quarters of the pool, divided by `gate_jobs` when the base branch still sets it (one gate on
-  its fixed weight at a time by default); a `precheck` or `accept` the same; an agent one slot
+  three quarters of the pool, one gate on its fixed weight at a time (the top-level `gate_jobs` key
+  is no longer read: `[machine] slots` replaces it, and `config` names a line that still sets it); a
+  `precheck` or `accept` the same; an agent one slot
   (a UI reviewer two). Agents hold per command by default: an agent's slot is taken by each Bash
   call its session runs, for as long as it runs, not by the session while it thinks (*Per-command
   slots*, below); only where that can't be relied on does the session hold its slot whole. The weights are the plugin's; no key sets one. A gate on its fixed weight holds
-  one of the pool's first `gate_jobs` slots, its turn, and takes the rest of its weight from any
-  slot, so one such gate more than `gate_jobs` waits, and an agent left anywhere in the pool never
-  holds a gate back from the rest of it. Agents together never hold more than the pool less a gate's weight plus one, so a
+  slot 0, the one gate turn, and takes the rest of its weight from any slot, so a second such gate
+  waits, and an agent left anywhere in the pool never holds a gate back from the rest of it. Agents together never hold more than the pool less a gate's weight plus one, so a
   `check` an agent runs, which counts the slot its session (or, per command, the command that runs
   it) holds, always finds room. A full pool never fails a step: it waits its turn, printing
   `NNN-slug: waiting for 7 gate slots (9 of 10 in use)` (an agent names its own room first:
@@ -391,10 +391,10 @@ spec.
   it, holds a slot for it), and the
   cores a step ahead in line waits for count as in use for every step behind it, so a light step
   never overtakes a heavy one on CPU. A gate admitted by fit takes no turn: its cores already
-  bound it, so two gates whose cores fit together run at once under the default `gate_jobs`; it
+  bound it, so two gates whose cores fit together run at once; it
   takes the slots past the turns first, as an accept does, and a check inside an agent's session
-  keeps its turn. While it waits for cores it keeps a free turn from the steps behind it, so under
-  the default `gate_jobs` a gate on its fixed weight never starts ahead of it. A check inside an
+  keeps its turn. While it waits for cores it keeps a free turn from the steps behind it, so a gate
+  on its fixed weight never starts ahead of it. A check inside an
   agent's session is the exception: no step ahead that waits for cores holds anything back from it,
   since the session waiting on the check may hold the very cores that step waits for. With no history, too
   little, no reading (Windows has none) or a reading that fails, even mid-wait, it falls back to
@@ -1159,10 +1159,6 @@ rounds = 3                                 # review rounds before the approver d
 mode = "auto"                              # the permission mode agent sessions run in, read from
                                            # the base branch; one of acceptEdits, auto,
                                            # bypassPermissions, manual, dontAsk, plan
-# gate_jobs = 1                            # deprecated: the most gates on their fixed weight at
-                                           # once inside the pool, still read until 1.16.0, a
-                                           # top-level key, kept above [light]; its warning
-                                           # names the line, and /sdlc:setup proposes removing it
 
 [light]                                    # the depth a diff touching no sensitive path gets
 reviewers = ["code"]                       # unset, "behaviour" is added, and "test" for a Tier 2,
@@ -1257,7 +1253,7 @@ timeout = 60                               # seconds the server gets to answer
 # fixture = "fixtures/demo"                # data in the checkout serve is given, as {fixture}
 ```
 
-`mode`, `gate_jobs`, `[machine]`, `[park]`, `[evidence]`, `[models]`, `[effort]`, `[land]`,
+`mode`, `[machine]`, `[park]`, `[evidence]`, `[models]`, `[effort]`, `[land]`,
 `[autopilot]` and `[ui]` are read from the base branch's copy of the file, never a change's own, so
 a change can't widen what its agents may do unasked, give its own steps more of the machine, give
 its own park a longer deadline, turn its own records' redaction

@@ -20,9 +20,10 @@ and its start, cut to the base branch's (`park_fields()`), and every reading cut
 `SINCE` plus the base branch's `[park] deadline`, whatever the file says (`capped_park()`), so a
 change can't give its own park a longer one. A record the ledger never vouched for is no park.
 
-A park ends at the next attempt that isn't busy, which `gate` removes it on; by `verdicts
---record` once it is stale; and by `park --clear`, which removes one past its deadline, or one
-never vouched for, and refuses a live one (`cmd_park()`). `park --wait` writes nothing: it reads
+A gate's park ends at the next attempt that isn't busy, which `gate` removes it on, leaving an
+agent's (`drop_gate_park()`); a park ends by `verdicts --record` once it is stale, and by `park
+--clear`, which removes one past its deadline, or one never vouched for, and refuses a live one
+(`cmd_park()`). `park --wait` writes nothing: it reads
 the record every `PARK_POLL` seconds until its retry, its deadline, or `[park] deadline` minutes
 from when it began, whichever comes first, or until the record is gone, then prints the reading
 `verdicts` gives. A gate that waited past `SLOT_WAIT` for a slot parks on `SLOT_BUSY`, and one
@@ -329,6 +330,21 @@ def drop_agent_park(folder: Path, task: str, role: str | None, rnd: int | None) 
     if task == "review" and owner and owner != role and park["round"] == rnd:
         return
     path.unlink(missing_ok=True)
+
+
+def drop_gate_park(folder: Path) -> None:
+    """Remove a gate's park at a build round's attempt that isn't busy (222 R5), or a record that
+    won't read; an `agent` park is left for `verdicts --record`, which removes one gone stale
+    (475 R7)."""
+    path = folder / factory.PARKED
+    try:
+        park = read_park(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeDecodeError):
+        park = None
+    if park is None or park["step"] != "agent":
+        path.unlink(missing_ok=True)
 
 
 def _pause(seconds: float) -> None:

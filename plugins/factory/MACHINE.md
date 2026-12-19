@@ -41,8 +41,9 @@ A step that wants to start goes through these checks in order, and starts at the
 where all of them pass. If any check fails, it waits and tries again on the next poll.
 
 1. **Its slots are free.** Its place in the queue (below) must give it enough free slots for its
-   weight. A gate on its fixed weight also needs one of the pool's first `gate_jobs` slots,
-   called its *turn*, so gates on their fixed weight don't pile up.
+   weight. A gate on its fixed weight also needs slot 0, called its *turn*, so gates on their
+   fixed weight run one at a time and don't pile up. (`gate_jobs`, which once counted the turns,
+   is no longer read: `[machine] slots` replaces it.)
 2. **No memory pressure.** If its slots are free but the machine reports memory pressure, it
    lets the slots go again and waits. A machine that gives no memory reading never waits here.
    What counts as pressure on each platform: REFERENCE.md, *The machine's share*.

@@ -343,14 +343,15 @@ and `factory.py`'s docstring describe it. `sdlc`'s cached copy carries the folde
 (`test_sdlc_loads_nothing_from_plugins`), and knows only whether it is enabled, from Claude Code's
 settings files (`factory_enabled()`, `config`'s `factory`, nothing run), for intent's
 `yes, for the factory` and the hand gate. `factory.py` never imports `sdlc.py`, and `sdlc` only
-reads the files a run leaves in a change's folder, the base branch's `[machine] slots` and
-`gate_jobs` and the machine slots' lock files, for the hand gate (`_machine_at()`,
-`_hand_slot()`), the base branch's `factory.toml` for setup's drift of the keys the factory is
-dropping (`FACTORY_KEYS`, `_factory_drift()`, its copy of `DEPRECATED_KEYS` and `key_line()`
-pinned), and appends the hand gate's line to the factory's records ledger in the git common
-dir (`_vouch()`, its line `factory_records.py`'s copy, pinned), writes the hand gate's ticket in
-the gate queue there while it waits, its cause noted (`_note_cause()`), and the hand gate's hold
-there while it holds its slots (`_take_hold()`, `_hand_slot()`, 309, 374), the three files core
+reads the files a run leaves in a change's folder, the base branch's `[machine] slots` (never
+`gate_jobs`, which is no longer read: `[machine] slots` replaces it) and the machine slots' lock
+files, for the hand gate (`_machine_at()`, `_hand_slot()`), the base branch's `factory.toml` for
+setup's drift of the keys the factory is dropping or has dropped (`FACTORY_KEYS`,
+`_factory_drift()`, pinned to its `REMOVED_KEYS`, and its copy of `key_line()`, pinned), and
+appends the hand gate's line to the factory's records ledger in the git common dir (`_vouch()`,
+its line `factory_records.py`'s copy, pinned), writes the hand gate's ticket in the gate queue
+there while it waits, its cause noted (`_note_cause()`), and the hand gate's hold there while it
+holds its slots (`_take_hold()`, `_hand_slot()`, 309, 374), the three files core
 writes for the factory to read, its copies pinned, and reads the queue's tickets and the person's
 urgent marks, for the hand gate, `status` and the board (`gate_queue()`), and the holds of the
 steps holding slots and the last memory reading (`HOLD_NAME`, `MACHINE_READING`), for the board's

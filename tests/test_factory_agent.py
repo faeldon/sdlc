@@ -488,26 +488,6 @@ def test_fable_records_the_round_start_reads(tmp_path, capsys, as_the_person) ->
     assert code == 0 and out["models_at"]["full"]["builder"] == "fable", out
 
 
-@pytest.mark.parametrize("bad", ["0", "true", '"two"', "1.5"])
-def test_gate_jobs_is_read_from_the_base_branch_and_checked(tmp_path, capsys, bad) -> None:
-    """101 R7: how many gates run at once is the base branch's to set, never the change's own,
-    and a value that isn't a whole number of 1 or more is a warning that leaves 1."""
-    root = _change(tmp_path)
-    _on_main(root, "gate_jobs = 3\n")
-    (root / ".sdlc" / "factory.toml").write_text("gate_jobs = 8\n", encoding="utf-8")
-    cfg, warnings = factory.load_config(root)
-    assert cfg["gate_jobs"] == 3, "a change can't give itself more gates"
-    assert any("gate_jobs is read from the base branch" in w for w in warnings), warnings
-    _, out = _run(capsys, factory.cmd_start, root, "008", "build")
-    assert out["gate_jobs"] == 3
-    (root / ".sdlc" / "factory.toml").write_text("gate_jobs = 3\n", encoding="utf-8")
-    assert [w for w in factory.load_config(root)[1] if "deprecated" not in w] == []
-    (root / ".sdlc" / "factory.toml").unlink()
-    _on_main(root, f"gate_jobs = {bad}\n")
-    cfg, warnings = factory.load_config(root)
-    assert cfg["gate_jobs"] == 1 and any("gate_jobs must be" in w for w in warnings), warnings
-
-
 # ---------------------------------------------------------------- an agent's run and its figures
 
 

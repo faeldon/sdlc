@@ -12,7 +12,6 @@ import shlex
 import subprocess
 import sys
 import threading
-import tomllib
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -82,58 +81,74 @@ def test_a_bad_machine_slots_warns_and_keeps_the_default(tmp_path, monkeypatch, 
     assert any("machine.slots must be a whole number of 1 or more" in w for w in warnings), warnings
 
 
-# ---------------------------------------------------------------- R2: gate_jobs
+# ---------------------------------------------------------------- R2: gate_jobs, removed (475)
 
 
-def test_gate_jobs_is_deprecated_but_still_read(tmp_path, monkeypatch) -> None:
-    """R2: `gate_jobs` still sets the most gates at once, inside the pool, and is warned of as
-    deprecated, naming `[machine] slots`; unset, no warning."""
+@pytest.mark.parametrize(
+    "base", [None, "gate_jobs = 3\n", "gate_jobs = 0\n", 'gate_jobs = "two"\n']
+)
+def test_a_set_gate_jobs_changes_no_budget(tmp_path, capsys, monkeypatch, base) -> None:
+    """475 R1: no `factory.toml` sets the gates' turn count: the base branch's `gate_jobs`, any
+    value, or a checkout's own leaves the machine at `machine_of(slots)`, one turn, and neither
+    `load_config()` nor `start` gives a top-level `gate_jobs`."""
     root = _change(tmp_path)
     monkeypatch.setattr(factory, "usable_cores", lambda: 12)
-    assert factory.load_config(root)[0]["machine"] == {
-        "slots": 12, "gate_jobs": 1, "gate_weight": 9,
-    }  # fmt: skip
-    _on_main(root, "gate_jobs = 3\n")
-    (root / ".sdlc" / "factory.toml").unlink(missing_ok=True)
-    cfg, warnings = factory.load_config(root)
-    assert cfg["machine"] == {"slots": 12, "gate_jobs": 3, "gate_weight": 3}
-    assert any("gate_jobs is deprecated" in w and "[machine] slots" in w for w in warnings)
+    if base is not None:
+        _on_main(root, base)
+    (root / ".sdlc" / "factory.toml").write_text("gate_jobs = 8\n", encoding="utf-8")
+    cfg, _ = factory.load_config(root)
+    assert cfg["machine"] == {"slots": 12, "gate_jobs": 1, "gate_weight": 9}, base
+    assert "gate_jobs" not in cfg, "the factory reads no top-level gate_jobs"
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert "gate_jobs" not in out and out["machine"]["gate_jobs"] == 1, out
 
 
-def test_gate_jobs_warning_names_the_file_and_line(tmp_path, monkeypatch) -> None:
-    """357 R9: the warning names the base branch's file, the key's line as written, what replaces
-    it, and the release that stops reading it; at the default, that removing it changes
-    nothing."""
+REMOVED = "gate_jobs is no longer read"
+
+
+def _removed(root: Path) -> list[str]:
+    warnings = factory.load_config(root)[1]
+    assert not [w for w in warnings if w == "unknown key gate_jobs"], warnings
+    return [w for w in warnings if "gate_jobs" in w]
+
+
+def test_a_removed_gate_jobs_is_named_once(tmp_path, monkeypatch) -> None:
+    """475 R3: a `gate_jobs` the base branch still sets gives one warning naming the base
+    branch's file and the line as written, `[machine] slots`, and to remove the line; one only
+    this checkout sets gives the same one warning, naming this checkout's file; both, one; unset,
+    none. Never `unknown key gate_jobs` beside it."""
     root = _change(tmp_path)
     monkeypatch.setattr(factory, "usable_cores", lambda: 12)
+    here = root / ".sdlc" / "factory.toml"
     _on_main(root, "# the budget\ngate_jobs = 3   # two gates swapped\n\n[machine]\nslots = 8\n")
-    (root / ".sdlc" / "factory.toml").unlink(missing_ok=True)
-    (warning,) = [w for w in factory.load_config(root)[1] if "gate_jobs is deprecated" in w]
+    (warning,) = _removed(root)
+    assert warning.startswith(REMOVED), warning
     assert ".sdlc/factory.toml on main" in warning, warning
     assert "line 2: gate_jobs = 3   # two gates swapped" in warning, warning
-    assert "[machine] slots" in warning and "1.16.0" in warning, warning
-    _on_main(root, "\ngate_jobs = 1\n")
-    (warning,) = [w for w in factory.load_config(root)[1] if "gate_jobs is deprecated" in w]
-    assert "line 2: gate_jobs = 1" in warning, "a leading blank line still counts"
-    assert "remove the line: 1 is the default" in warning, warning
+    assert "[machine] slots" in warning and "remove the line" in warning, warning
+    here.write_text("gate_jobs = 5\n", encoding="utf-8")
+    (both,) = _removed(root)
+    assert both == warning, "a key both set is named once, at the base branch's line"
+    here.unlink()
+    _on_main(root, "[machine]\nslots = 8\n")
+    here.write_text("mode = 'auto'\ngate_jobs = 5\n", encoding="utf-8")
+    (mine,) = _removed(root)
+    assert mine.startswith(REMOVED) and "this checkout's .sdlc/factory.toml" in mine, mine
+    assert "line 2: gate_jobs = 5" in mine and "on main" not in mine, mine
+    assert "[machine] slots" in mine and "remove the line" in mine, mine
+    here.unlink()
+    assert _removed(root) == []
 
 
 SDLC = _load("sdlc_machine_keys", ROOT / "scripts" / "sdlc.py")
 
 
 def test_factory_keys_match_the_factorys() -> None:
-    """357 R1: core's `FACTORY_KEYS` holds each of the factory's `DEPRECATED_KEYS` as it is, keeps
-    one the factory dropped only once its `until` has passed, and `gate_jobs` ends with its
-    shim."""
-    for key, entry in factory.DEPRECATED_KEYS.items():
-        assert SDLC.FACTORY_KEYS.get(key) == entry, key
-    manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    for key, entry in SDLC.FACTORY_KEYS.items():
-        if key not in factory.DEPRECATED_KEYS:
-            assert not SDLC._older(manifest["version"], entry["until"]), key
-    shims = tomllib.loads((ROOT / ".sdlc" / "deprecations.toml").read_text(encoding="utf-8"))
-    shim = next(s for s in shims.get("shim", []) if s["name"] == "gate-jobs")
-    assert SDLC.FACTORY_KEYS["gate_jobs"]["until"] == shim["remove_in"]
+    """357 R1, 475 R4: core's `FACTORY_KEYS` holds exactly the factory's `REMOVED_KEYS`, each with
+    the same `now`, so a key the factory stops reading is never left out of setup's drift."""
+    assert set(SDLC.FACTORY_KEYS) == set(factory.REMOVED_KEYS)
+    for key, entry in factory.REMOVED_KEYS.items():
+        assert SDLC.FACTORY_KEYS[key]["now"] == entry["now"], key
 
 
 KEY_LINES = [
@@ -153,22 +168,6 @@ def test_key_line_copies_agree(text, line) -> None:
     """357 R10: the factory's `key_line()` and core's copy give the same line, or None."""
     assert factory.key_line(text, "gate_jobs") == line
     assert SDLC.key_line(text, "gate_jobs") == line
-
-
-def test_gate_jobs_has_a_deprecation_entry() -> None:
-    """R2: the alias is a shim, listed with the release that removes it."""
-    shims = tomllib.loads((ROOT / ".sdlc" / "deprecations.toml").read_text(encoding="utf-8"))
-    entry = next(s for s in shims.get("shim", []) if s["name"] == "gate-jobs")
-    assert entry["remove_in"] and "_machine" in entry["where"] and entry["test"]
-    # D4, the person's answer: a later minor, never a major. Removing it in the very next
-    # release would give hosts no release that warns, so it is past the current version, in
-    # the same major, at a minor boundary.
-    manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    current = tuple(int(n) for n in manifest["version"].split("."))
-    remove_in = tuple(int(n) for n in entry["remove_in"].split("."))
-    assert remove_in[0] == current[0] and remove_in[2] == 0 and remove_in > current
-    path, _, name = entry["test"].partition("::")
-    assert f"def {name}(" in (ROOT / path).read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------- R3: the weights

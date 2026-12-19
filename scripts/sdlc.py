@@ -3980,9 +3980,9 @@ def _hand_main(root: Path) -> Path:
 # The factory's pool of machine slots (355), which a hand gate shares while `sdlc-factory` is
 # enabled, taking a gate's weight as the factory's gate does: a lock on each of
 # `sdlc-factory-gate-<k>.lock` in the git common dir, never `sdlc.lock`. Copies of `factory.py`'s
-# (`SLOT_NAME`, `SLOT_POLL`, `SLOT_GRACE`, `CONFIG_FILE`, `DEFAULTS["gate_jobs"]`, `_try_lock()`,
-# `_gate_jobs()` and `_machine()`, `machine_slots()`, and for the machine's share `SDLC_CPUS`,
-# `usable_cores()` and `machine_share()`), pinned to it by `tests/test_hand_gate.py`, the lock
+# (`SLOT_NAME`, `SLOT_POLL`, `SLOT_GRACE`, `CONFIG_FILE`, `_try_lock()`, `_machine()`,
+# `machine_slots()`, and for the machine's share `SDLC_CPUS`, `usable_cores()` and
+# `machine_share()`), pinned to it by `tests/test_hand_gate.py`, the lock
 # functions by behaviour; the weights and which slots a step takes are `factory_records`' copies
 # (`step_weight()`, `slot_range()`, `take_plan()`). The wait's limit is the hand gate's own: the
 # factory waits for as long as it takes. The hand gate waits its turn in the factory's gate queue
@@ -3993,7 +3993,6 @@ SLOT_POLL = 0.25
 SLOT_GRACE = 0.25
 SLOT_GRACE_POLL = 0.01
 FACTORY_CONFIG = Path(HOST_DIR) / "factory.toml"
-GATE_JOBS_DEFAULT = 1
 SLOT_WAIT = GATE_TIMEOUT
 # The share of the machine the hand gate's check is given (237 R4, 355 R14): a gate's share of the
 # base branch's pool while the factory is enabled, every usable core without it.
@@ -4124,24 +4123,21 @@ class MemoryTimeout(SlotTimeout):
 def _machine_at(home: Path, trunk: str) -> dict:
     """The machine's budget as the base branch's `factory.toml` holds it, never the checkout's, as
     `factory.py`'s `_machine()` reads it (355 R14): `slots`, `[machine] slots` else the usable
-    cores; `gate_jobs`; and `gate_weight`. A change can't give its own gate more room. Anything the
-    factory would refuse, a missing file or one that won't parse is the default; `factory.py
-    config` is what warns of a bad value."""
+    cores; `gate_jobs`, the gates' turns, which no config sets (475), so 1; and `gate_weight`. A
+    change can't give its own gate more room. Anything the factory would refuse, a missing file or
+    one that won't parse is the default; `factory.py config` is what warns of a bad value."""
     text = _git(home, "show", f"refs/heads/{trunk}:{FACTORY_CONFIG.as_posix()}") or ""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
         data = {}
-    jobs = data.get("gate_jobs", GATE_JOBS_DEFAULT)
-    if not isinstance(jobs, int) or isinstance(jobs, bool) or jobs < 1:
-        jobs = GATE_JOBS_DEFAULT
     table = data.get("machine")
     slots = table.get("slots") if isinstance(table, dict) else None
     if not isinstance(slots, int) or isinstance(slots, bool) or slots < 1:
         slots = usable_cores()
     slots = max(1, slots)
-    weight = factory_records.step_weight("gate", slots, jobs)
-    return {"slots": slots, "gate_jobs": jobs, "gate_weight": weight}
+    weight = factory_records.step_weight("gate", slots, 1)
+    return {"slots": slots, "gate_jobs": 1, "gate_weight": weight}
 
 
 # The minutes a park may last, as `parking.py`'s `_park()` takes `[park] deadline`: its default and
@@ -12555,8 +12551,9 @@ ISSUE_FORMS = {
 RETIRED_KEYS: dict[str, dict[str, str | None]] = {}
 # A top-level key of the base branch's `.sdlc/factory.toml` the factory is dropping or has dropped
 # (357): what replaces it, the release that stops reading it, and the value that makes its line a
-# no-op. Core's copy of the factory's `DEPRECATED_KEYS`, which it may outlive: an entry stays here
-# past its `until`, so drift reports the key as `breaking` once the factory no longer reads it
+# no-op. One entry per key the factory is dropping (a deprecation table of its own while it still
+# reads the key) or has dropped (its `REMOVED_KEYS`), which it may outlive: an entry stays here past
+# its `until`, so drift reports the key as `breaking` once the factory no longer reads it
 # (`_factory_drift()`), and is dropped by hand in a later release. Pinned by
 # `tests/test_machine.py`.
 FACTORY_KEYS: dict[str, dict] = {

@@ -353,8 +353,9 @@ With `sdlc-factory`, one budget covers the machine: the base branch's `[machine]
 before it starts, waiting its turn when the pool is full (`plugins/factory/README.md`, *One
 machine budget*; [`plugins/factory/MACHINE.md`](../plugins/factory/MACHINE.md) explains the
 model, the waits and the board's strip for a newcomer). Unset, the pool is the usable cores. A gate and an acceptance run weigh three
-quarters of the pool (divided by `gate_jobs` when the base branch still sets it, a key now
-deprecated), an agent one slot, a UI reviewer two. Agents hold per command by default: an
+quarters of the pool, an agent one slot, a UI reviewer two. The top-level `gate_jobs` key is no
+longer read: `[machine] slots` replaces it, and `factory.py config` and setup name a line that
+still sets it. Agents hold per command by default: an
 agent's slot is taken by each Bash call its session runs, for as long as that call runs, never by
 the session while it waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`. Bash permission
 rules match the agent's own command, not the wrapper, as seen on Claude Code 2.1.346, so a host's
@@ -377,7 +378,7 @@ level there takes only the slots the 90th percentile of its last 20 needs (never
 fixed weight), and starts once those cores fit under the usable cores beside the other live
 steps, reading the load average (and on Linux CPU pressure) with no subprocess. A gate admitted
 by fit takes no turn, so two gates whose cores fit together run at once; a gate on its fixed
-weight still holds one of the first `gate_jobs` slots, its turn. With no history, no reading or a
+weight holds slot 0, the one gate turn, so one such gate runs at a time. With no history, no reading or a
 reading that fails, it falls back to its fixed weight. `[machine] slots` stays
 the bound, and no key is added. Each reading also records memory wanted and has, in bytes, for
 the board and `status` alone: nothing waits on them, since a step waits on memory only while the
@@ -391,8 +392,8 @@ command such a session runs, and the hand gate's check (`sdlc.py gate`) run with
 to their share of the machine: the
 usable cores times the step's fixed weight over the pool, rounded down and never below 1. With the
 default pool of 18 on 18 cores a gate is told 13 and an agent session 1; for a hand gate without
-the factory it is every core. This changed with the machine budget: under `gate_jobs = 1` a gate
-and every agent session were told every core. The script sets it over any value already in the
+the factory it is every core. This changed with the machine budget: before it, a gate and every
+agent session were told every core. The script sets it over any value already in the
 environment, and nothing else the plugin runs is given it: not the factory's other host commands
 (`open-seed`'s `[commands] worktree_setup`, and `shots`' `[ui] serve` and `[ui] shoot`, which see
 `SDLC_CPUS` only as the factory's own environment has it), and not ship's commands, a hand
@@ -696,8 +697,9 @@ keys the plugin doesn't read, keys new since the record (with their default; thi
 each does), and plugin templates that changed under one of your overrides.
 
 **A factory key on its way out.** `drift` also reads the base branch's committed
-`.sdlc/factory.toml`, never a change's own, for the top-level keys the factory is dropping
-(`FACTORY_KEYS` in `sdlc.py`, the factory's `DEPRECATED_KEYS`; `gate_jobs` today). Each it sets
+`.sdlc/factory.toml`, never a change's own, for the top-level keys the factory is dropping or has
+dropped (`FACTORY_KEYS` in `sdlc.py`; today `gate_jobs`, which the factory no longer reads, its
+`REMOVED_KEYS`: `[machine] slots` replaces it). Each it sets
 is one entry, `what: "factory"`, with its `line` and `text`, what replaces it (`now`), the release
 that stops reading it (`until`) and a `fix`: in `report` as `deprecated` while the plugin still
 reads it, in `breaking` from that release on. Run from a checkout on the base branch, the entry
@@ -707,7 +709,8 @@ drafts behind its one question; from a change's worktree, or for a key that isn'
 gone and not yet committed, `drift` reports nothing for it and `readiness`'s `uncommitted` names
 `.sdlc/factory.toml`, but only while the file is the committed one less exactly such lines. A
 repo with no `factory.toml`, or one setting none of the keys, sees nothing. The factory's own
-warning (`factory.py config`) names the file, the base branch and the line too.
+warning (`factory.py config`) names the file, the base branch and the line too, or this
+checkout's file when only it sets the key.
 
 **`sdlc.py check` is now `sdlc.py vet`.** The command that checks each change folder against its
 tier and stage was renamed with no alias: `sdlc.py check` is gone, and argparse refuses it. A
@@ -1274,9 +1277,9 @@ a shell command that can reach the git common dir. It is the person's step after
 pre-approved, since it runs a command: no skill runs it, and ship's own gate is unchanged. The board
 and `/sdlc:status` read the record (`· gate green` or `· gate red` on the change's line) only while
 it is current, and ship commits it with the change's folder. While `sdlc-factory` is enabled,
-the hand gate takes a gate's weight from the factory's pool of machine slots (`[machine] slots`
-and `gate_jobs`, read from the base branch's `.sdlc/factory.toml`, *The machine's share*), as the
-factory's own gate does. A hand gate that finds too few slots free prints `NNN-slug: waiting for 7
+the hand gate takes a gate's weight from the factory's pool of machine slots (`[machine] slots`,
+read from the base branch's `.sdlc/factory.toml`, *The machine's share*; `gate_jobs` is no longer
+read, and `[machine] slots` replaces it), as the factory's own gate does. A hand gate that finds too few slots free prints `NNN-slug: waiting for 7
 gate slots (9 of 10 in use), up to 30 minutes`, and its wait is not in its `Seconds:`; when its
 weight doesn't come free in 30 minutes it refuses with `no 7 gate slots came free in 30 minutes
 (a pool of 10): nothing was judged, run it again`, exits 1, and leaves the record as it was. Like the factory's gate, it waits out

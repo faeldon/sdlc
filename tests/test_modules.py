@@ -253,6 +253,8 @@ PARKING_NAMES = {
     "park_now", "_gate_busy", "cmd_park",
     # 468: an agent step's park, and its removal as the step's session starts.
     "_agent_busy", "drop_agent_park",
+    # 475: a gate's park, removed at an attempt that isn't busy, never an agent's.
+    "drop_gate_park",
     "cmd_ready", "ready",
 }  # fmt: skip
 
