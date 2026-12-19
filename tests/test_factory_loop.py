@@ -62,6 +62,7 @@ def test_config_defaults_and_its_warnings(tmp_path: Path, monkeypatch) -> None:
         "rounds": 3,
         "light": {"reviewers": ["code"], "rounds": 2, "chosen": False},
         "models": {},
+        "effort": factory.EFFORT_DEFAULTS,
         "mode": "auto",
         "land": {"auto": True, "batch": 5, "moves": 3, "behind": 20, "probe": None},
         "ui": factory.DEFAULTS["ui"],

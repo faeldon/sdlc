@@ -193,6 +193,8 @@ def loop_state(
     docs = run["docs_round"]
     due = bool(docs and last and not docs["built"] and docs["round"] == last["round"] + 1)
     exhausted = exhausted and not due
+    # The round limit's reading alone, before a stuck or untestable stop is folded in (454 R10).
+    ran_out = exhausted
     stuck, untestable = early_stop(folder, rounds, first)
     exhausted = exhausted or bool(stuck or untestable)
     decision, problem = factory.read_decision(folder, exhausted)
@@ -202,7 +204,7 @@ def loop_state(
     out: dict = {"change": folder.name, "rounds": rounds, "decision": decision, "head": tip}
     out.update(head_moved=moved, problems=problems, warnings=warnings, round=None, missing=[])
     out["mend"] = []
-    out.update(exhausted=False, stuck=stuck, untestable=untestable)
+    out.update(exhausted=False, stuck=stuck, untestable=untestable, ran_out=ran_out)
     out["person"] = factory.person_steps(folder)
     out.update({k: run[k] for k in ("depth", "sensitive", "why", "reviewers")})
     out["limit"] = first - 1 + run["rounds"] + (1 if docs else 0)

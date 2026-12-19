@@ -1818,6 +1818,7 @@ def test_a_train_conflict_goes_to_the_resolver_with_every_change(tmp_path, capsy
     assert "--session-id" in argv and "--resume" not in argv, "never a resumed session"
     assert argv[argv.index("--agent") + 1] == "sdlc-factory:resolver", argv
     assert argv[argv.index("--model") + 1] == "sonnet", argv
+    assert argv[argv.index("--effort") + 1] == "medium", "454 R4: the resolver's own effort"
     session = out["session"]
     assert (runs / "resolver.sessions").read_text(encoding="utf-8").split() == [session]
     assert (builder.read_bytes() if builder.is_file() else None) == before, "builder's untouched"

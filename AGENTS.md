@@ -451,12 +451,13 @@ tell from its child.
 Its calls are always its own: `Sdlc-Landed: by=autopilot`, a third value beside `auto` and
 `person` that no reader folds into either, `→ decided by autopilot:` on the ledger
 (`DECIDED_AUTOPILOT`, never `DECIDED`), `opened_by: autopilot` on an intent; it never upgrades a
-change, moves a requirement, runs cases, reasks an agent, marks a change urgent in the gate queue
-(`cmd_urgent()`), or runs a check the read-only list refuses, and it holds
-(`hold_causes()`) what touches `[autopilot] guards` (unset, the docs and `[review] irreversible`
-and `sensitive`), the running plugin's own code whatever `guards` says (`own_paths()`), or a
-reply's `- CONTRACT:`/`- RELAX:` line, ends a run whose own code changes under it
-(`code_changed()`, against digests `--begin` keeps in its state), and takes a seed with an `Issue:`
+change, moves a requirement, runs cases, reasks an agent, starts a session on Fable, marks a
+change urgent in the gate queue (`cmd_urgent()`), or runs a check the read-only list refuses, and
+it holds (`hold_causes()`) what touches `[autopilot] guards` (unset, the docs and `[review]
+irreversible` and `sensitive`), the running plugin's own code whatever `guards` says
+(`own_paths()`), or a reply's `- CONTRACT:`/`- RELAX:` line, ends a run whose own code changes
+under it (`code_changed()`, against digests `--begin` keeps in its state), and takes a seed with an
+`Issue:`
 line only when `--seeds` names it, opened with its `closes:`. Its budgets, its limits
 and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `sdlc.py`'s own
 `new`, `status --json` and `config` beside `fresh`, `upgrade` and the landing.

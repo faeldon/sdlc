@@ -26,6 +26,7 @@ from factory_helpers import (
     _commit_on_main,
     _escalated,
     _git,
+    _on_main,
     _report,
     _review,
     _round,
@@ -473,7 +474,10 @@ def test_the_build_question_sends_an_escalated_change_back(tmp_path, capsys) -> 
         "and behaviour review it in up to 3 more rounds, an arbiter weighs each round's findings, "
         "the approver decides again, its acceptance checks run before stage: test when every "
         "command is on the read-only list, at most 29 agent runs, agents in auto, all left "
-        "uncommitted at stage: test? (yes / change the reviewers or rounds / no)"
+        "uncommitted at stage: test? Recommended: yes, on Fable, the builder on Fable, since the "
+        "approver wrote ## Reconsider the approach and the run's rounds ran out (Fable draws on "
+        "your plan's Fable share, then on usage credits, which a headless session spends without "
+        "asking). (yes, on Fable / yes / change the reviewers or rounds / no)"
     )
 
 
@@ -543,8 +547,7 @@ def test_start_build_previews_the_run(tmp_path, capsys) -> None:
         "(code and behaviour), plus one docs-only round; at most 29 agent runs"
     )
     for at, level in ((2, "full"), (3, "light")):
-        models = out["models_at"][level]
-        assert lines[at] == f"Models, {level}: " + ", ".join(f"{r} {m}" for r, m in models.items())
+        assert lines[at] == _models_line(level, out)
     assert set(out["models_at"]["full"]) == set(factory.ROLES)
     assert len(lines) == 4
 
@@ -552,6 +555,125 @@ def test_start_build_previews_the_run(tmp_path, capsys) -> None:
 def test_start_previews_no_gate(tmp_path, capsys) -> None:
     out = _preview(_change(tmp_path, 1, "plan"), capsys)
     assert out["preview"].splitlines()[0] == "Gate: no gate configured"
+
+
+def _models_line(level: str, out: dict) -> str:
+    models, efforts = out["models_at"][level], out["efforts_at"][level]
+    return f"Models, {level}: " + ", ".join(f"{r} {m} {efforts[r]}" for r, m in models.items())
+
+
+def test_the_build_preview_names_each_roles_model_and_effort(tmp_path, capsys) -> None:
+    """454 R9: each `Models, <level>:` line names every role's model and effort; the builder on
+    Fable, by `--model fable` or by the base branch's `[models]`, adds a `Fable:` line naming it
+    and what Fable spends; with no role on Fable there is none."""
+    root = _change(tmp_path, 1, "plan")
+    out = _preview(root, capsys)
+    lines = out["preview"].splitlines()
+    assert lines[2] == _models_line("full", out) and lines[3] == _models_line("light", out)
+    assert "builder opus medium" in lines[2] and "security opus high" in lines[2]
+    assert "spec-writer opus high" in lines[2] and "code sonnet medium" in lines[2]
+    assert not any(line.startswith("Fable:") for line in lines)
+
+    _, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")
+    lines = out["preview"].splitlines()
+    assert "builder fable high" in lines[2] and "approver opus medium" in lines[2]
+    assert f"Fable: builder; {factory.FABLE_SPEND}" in lines
+
+    _on_main(root, '[models]\nsecurity = "claude-fable-5-2"\n')
+    lines = _preview(root, capsys)["preview"].splitlines()
+    assert f"Fable: security; {factory.FABLE_SPEND}" in lines, "the base branch's own Fable too"
+
+
+def test_the_build_question_names_fable_and_what_it_spends(tmp_path, capsys) -> None:
+    """454 R9: a run with a role on Fable at the full depth says so in its question, naming each
+    such role and what Fable spends, in the change's form and the seed's; one with none says
+    nothing of Fable."""
+    root = _change(tmp_path, 1, "plan")
+    out = _preview(root, capsys)
+    assert "Fable" not in out["question"]
+    _, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")
+    assert f", the builder on Fable ({factory.FABLE_SPEND})," in out["question"], out["question"]
+    assert out["question"].endswith("(yes / change the reviewers or rounds / no)")
+    seed = {**out, "seed": "2026-12-19-1", "slug": "reopen-drafts", "ids": None}
+    asked = factory.seed_question(seed, None, [], None, "self", None)
+    assert f"the builder on Fable ({factory.FABLE_SPEND})" in asked
+    shown = factory.seed_preview("---\nid: NNN\n---\n\n## Problem\n\nx\n", None, seed, None)
+    assert f"Fable: builder; {factory.FABLE_SPEND}" in shown.splitlines()
+
+
+PLAIN_ESCALATE = "DECISION: ESCALATE\n\nThe export kept failing review.\n"
+OFFERED = "(yes / yes, on Fable / change the reviewers or rounds / no)"
+RECOMMENDED = "(yes, on Fable / yes / change the reviewers or rounds / no)"
+
+
+def _kept_twice(root: Path) -> None:
+    """Two rounds whose arbiter kept the same change: a stuck run."""
+    for n in (1, 2):
+        _build_report(root, n)
+        for role in FULL:
+            if role == "code":
+                _review(root, n, role, "VERDICT: CHANGES", "the same fix")
+            else:
+                _review(root, n, role, "VERDICT: PASS")
+        _verified(root, n, kept=["code: the same fix"])
+
+
+def _escalation(root: Path, capsys, reason: str) -> str | None:
+    """An escalated Tier 1 at `stage: test`, its run ending for `reason`; the reason its `fable.why`
+    names, None for none."""
+    folder = root / ".sdlc" / "work" / NAME
+    if reason == "reconsider":
+        _escalated(root, rounds=1)
+        return "the approver wrote ## Reconsider the approach"
+    if reason == "ran-out":
+        _escalated(root, rounds=3, decision=PLAIN_ESCALATE)
+        return "the run's rounds ran out"
+    if reason == "stuck":
+        _kept_twice(root)
+    elif reason == "untestable":
+        _build_report(root, 1, "- UNTESTABLE: R1: judged by eye\n")
+        _round(root, 1)
+    elif reason == "second":
+        _escalated(root, rounds=1, decision=PLAIN_ESCALATE)
+        assert _run(capsys, factory.cmd_restart, root, "008", None)[0] == 0
+        _round(root, 2, code="CHANGES")
+        _verified(root, 2, kept=["code: code fix 2"])
+        intent = folder / "intent.md"
+        intent.write_text(intent.read_text(encoding="utf-8").replace("stage: build", "stage: test"))
+    else:
+        _escalated(root, rounds=1, decision=PLAIN_ESCALATE)
+    (folder / "decision.md").write_text(PLAIN_ESCALATE, encoding="utf-8")
+    return {"stuck": "the run stopped as stuck", "untestable": "the run stopped as untestable",
+            "second": "this would be a second restart"}.get(reason)  # fmt: skip
+
+
+@pytest.mark.parametrize("reason", ["reconsider", "ran-out", "stuck", "untestable", "second",
+                                    "none"])  # fmt: skip
+def test_a_restart_recommends_fable_only_for_its_reasons(tmp_path, capsys, reason) -> None:
+    """454 R10: a restart's question offers `yes, on Fable`, first and recommended, its reasons
+    named, when the approver wrote `## Reconsider the approach`, the rounds ran out, the run
+    stopped as stuck or untestable, or a restart came before; second and unrecommended otherwise.
+    Its preview is the run with the builder on Fable. Never offered while the base branch's
+    `[models]` already puts the builder on Fable."""
+    root = _change(tmp_path, 1, "test")
+    why = _escalation(root, capsys, reason)
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert code == 0, out
+    fable = out["fable"]
+    assert fable["offered"] and not fable["chosen"] and fable["round"] == out["restart"]["round"]
+    assert out["models_at"]["full"]["builder"] == "opus", "only the answer puts it on Fable"
+    assert "builder fable high" in fable["preview"] and "builder opus" in out["preview"]
+    if why:
+        assert fable["recommended"] and why in fable["why"], fable
+        assert why in out["question"] and out["question"].endswith(RECOMMENDED), out["question"]
+    else:
+        assert not fable["recommended"] and fable["why"] == [], fable
+        assert out["question"].endswith(OFFERED), out["question"]
+    assert factory.FABLE_SPEND in out["question"]
+
+    _on_main(root, '[models]\nbuilder = "fable"\n')
+    _, out = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert out["fable"]["offered"] is False and "yes, on Fable" not in out["question"]
 
 
 def test_start_previews_a_restart(tmp_path, capsys) -> None:

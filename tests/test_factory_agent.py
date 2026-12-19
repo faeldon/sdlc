@@ -26,7 +26,10 @@ from factory_helpers import (
     _change,
     _escalated,
     _files,
+    _fixed,
     _from_main,
+    _gate,
+    _gate_config,
     _git,
     _on_main,
     _report,
@@ -161,6 +164,314 @@ def test_models_are_the_base_branch_s_even_for_an_older_worktree(tmp_path, capsy
     assert not [w for w in factory.load_config(tree)[1] if "read from the base branch" in w]
 
 
+def _base_factory_toml(root: Path, text: str) -> None:
+    """Commit `.sdlc/factory.toml` holding `text` on the base branch of `_from_main()`'s repo."""
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "factory.toml").write_text(text, encoding="utf-8")
+    _git(root, "add", ".sdlc/factory.toml")
+    _git(root, "commit", "-q", "-m", "factory config")
+
+
+def test_effort_is_the_base_branchs_and_checked(tmp_path) -> None:
+    """454 R1: `[effort]` is the base branch's, laid over the defaults; an unknown key or a bad
+    value is a warning that leaves the default; a change's own table takes no effect, and says
+    so."""
+    root, tree = _from_main(tmp_path)
+    _base_factory_toml(
+        root,
+        '[effort]\nbuilder = "low"\napprover = "xhigh"\nintent-writer = "default"\n'
+        'designer = "high"\ncode = "huge"\nsecurity = 3\n',
+    )
+    cfg, warnings = factory.load_config(tree)
+    effort = cfg["effort"]
+    assert (effort["builder"], effort["approver"], effort["intent-writer"]) == (
+        "low", "xhigh", "default")  # fmt: skip
+    assert effort["code"] == "medium" and effort["security"] == "high", "bad values keep defaults"
+    assert set(effort) == set(factory.EFFORT_KEYS)
+    assert any("designer" in w and "effort" in w for w in warnings), warnings
+    assert any("effort.code" in w for w in warnings) and any(
+        "effort.security" in w for w in warnings
+    )
+    assert not any(w.startswith("unknown key effort") for w in warnings), warnings
+
+    (tree / ".sdlc").mkdir(exist_ok=True)
+    (tree / ".sdlc" / "factory.toml").write_text('[effort]\nbuilder = "max"\n', encoding="utf-8")
+    cfg, warnings = factory.load_config(tree)
+    assert cfg["effort"]["builder"] == "low", "a change can't raise its own agents' effort"
+    assert any("effort is read from the base branch's .sdlc/factory.toml" in w for w in warnings)
+
+
+def test_effort_defaults_put_depth_where_misses_cost_and_never_max() -> None:
+    """454 R2: the spec-writer, the security reviewer, a sensitive Tier 2's builder and a Fable
+    session at `high`; every other key at `medium`; none at `max`."""
+    cfg, _ = factory.load_config(Path("/nonexistent"))
+    high = {"spec-writer", "security", "sensitive-builder", "fable"}
+    assert set(factory.EFFORT_KEYS) == {*factory.ROLES, "autopilot-planner", "intent-writer",
+                                        "sensitive-builder", "fable"}  # fmt: skip
+    for key in factory.EFFORT_KEYS:
+        assert factory.EFFORT_DEFAULTS[key] == ("high" if key in high else "medium"), key
+        assert cfg["effort"][key] == factory.EFFORT_DEFAULTS[key]
+    assert "max" not in factory.EFFORT_DEFAULTS.values()
+    assert factory.EFFORT_LEVELS == ("low", "medium", "high", "xhigh", "max", "default")
+
+
+SENSITIVE = '[review]\nsensitive = ["src/auth/"]\n'
+
+
+def _auth_change(tmp_path: Path, tier: int, config: str | None = SENSITIVE) -> Path:
+    """A change on a base branch tracking `src/auth/login.py` and `src/util.py`."""
+    root = _change(tmp_path, tier=tier, config=config)
+    _git(root, "checkout", "-q", "main")
+    for path in ("src/auth/login.py", "src/util.py"):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text("x = 1\n", encoding="utf-8")
+    _git(root, "add", "src")
+    _git(root, "commit", "-q", "-m", "src")
+    _git(root, "checkout", "-q", NAME)
+    _git(root, "rebase", "-q", "main")
+    return root
+
+
+@pytest.mark.parametrize(
+    "tier, config, names, edits, effort",
+    [
+        (1, SENSITIVE, "src/auth/login.py", None, "medium"),
+        (2, SENSITIVE, "src/util.py", None, "medium"),
+        (2, SENSITIVE, "src/auth/login.py", None, "high"),
+        (2, SENSITIVE, None, "src/auth/login.py", "high"),
+        (2, None, "src/auth/login.py", "src/auth/login.py", "medium"),
+    ],
+    ids=["tier-1", "tier-2-none", "tier-2-spec-names", "tier-2-diff-touches", "no-list"],
+)
+def test_the_builder_of_a_sensitive_tier_two_gets_its_case_effort(
+    tmp_path, tier, config, names, edits, effort
+) -> None:
+    """454 R3: a Tier 2's builder gets `sensitive-builder` when its diff, or a path its intent or
+    spec names, is on the base branch's `[review] sensitive`; anything else its role's key, and a
+    session on Fable `fable`."""
+    root = _auth_change(tmp_path, tier, config)
+    folder = root / ".sdlc" / "work" / NAME
+    if names:
+        spec = folder / "spec.md"
+        spec.write_text(spec.read_text(encoding="utf-8") + f"\nR2. `{names}` changes.\n")
+    if edits:
+        (root / edits).write_text("x = 2\n", encoding="utf-8")
+    cfg, _ = factory.load_config(root)
+    assert factory.effort_for(root, folder, "builder", cfg, tier, "opus") == effort
+    assert factory.effort_for(root, folder, "builder", cfg, tier, "fable") == "high"
+    cfg["effort"]["fable"] = "xhigh"
+    assert factory.effort_for(root, folder, "builder", cfg, tier, "claude-fable-5-2") == "xhigh"
+    assert factory.effort_for(root, folder, "code", cfg, tier, "sonnet") == "medium"
+    assert factory.effort_for(root, folder, "security", cfg, tier, "opus") == "high"
+
+
+def _flag(argv: list[str], name: str) -> str | None:
+    """The value after `name` in `argv`, or None without it."""
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+def test_every_session_the_factory_starts_gets_its_effort(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """454 R4: `agent` passes each new session `--effort` from `effort_for()`: the builder its
+    key, the security reviewer `high`, the code reviewer `medium`; a role set to `default` gets no
+    flag. (The resolver's is pinned in `tests/test_train.py`, the seed spec-writer's in
+    `tests/test_factory_seed.py`, autopilot's in `tests/test_autopilot.py`.)"""
+    root = _change(tmp_path)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    argv = claude()[-1]["argv"]
+    assert code == 0 and _flag(argv, "--effort") == "medium" and out["effort"] == "medium"
+    assert argv.index("--effort") == argv.index("--model") + 2, "beside the model"
+    _build_report(root, 1)
+    monkeypatch.setenv("FAKE_CLAUDE_REPLY", "VERDICT: PASS")
+    for role, effort in (("security", "high"), ("code", "medium")):
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "review", role, None)
+        assert code == 0 and _flag(claude()[-1]["argv"], "--effort") == effort, (role, out)
+    _on_main(root, '[effort]\ntest = "default"\n')
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "test", None)
+    assert code == 0 and "--effort" not in claude()[-1]["argv"] and out["effort"] is None, out
+
+
+def _start_rows(folder: Path) -> list[dict]:
+    path = folder / factory.SESSION_STARTS
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_a_resumed_session_keeps_its_model_and_effort(tmp_path, capsys, claude) -> None:
+    """454 R5: a new session's start is a vouched row; a resumed one passes that row's model and
+    effort whatever the base branch's `[models]` and `[effort]` now say; with its row edited,
+    it resumes as before this change, on `model_for()`'s model with no `--effort`."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _gate_config(root, "false")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    session = out["session"]
+    [row] = _start_rows(folder)
+    assert row == {"session": session, "role": "builder", "model": "opus", "effort": "medium",
+                   "model_from": "config"}  # fmt: skip
+    assert factory.vouched(root, folder, folder / factory.SESSION_STARTS)
+    assert _gate(root, capsys)[0] == 1 and _verdicts(root, capsys)["next"] == "fix"
+
+    _on_main(root, '[models]\nbuilder = "haiku"\n\n[effort]\nbuilder = "low"\n')
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "fix", None, None)
+    assert code == 0, out
+    argv = claude()[-1]["argv"]
+    assert argv[-2:] == ["--resume", session]
+    assert (_flag(argv, "--model"), _flag(argv, "--effort")) == ("opus", "medium")
+    assert len(_start_rows(folder)) == 1, "a resume adds no row"
+
+    path = folder / factory.SESSION_STARTS
+    path.write_text(path.read_text(encoding="utf-8").replace('"opus"', '"fable"'))
+    _fixed(root)
+    assert _gate(root, capsys)[0] == 1 and _verdicts(root, capsys)["next"] == "fix"
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "fix", None, None)
+    assert code == 0, out
+    argv = claude()[-1]["argv"]
+    assert _flag(argv, "--model") == "haiku" and "--effort" not in argv, "an edited row is none"
+
+    # Nor does a new session add to a record the script didn't write.
+    _gate_config(root, "true")
+    _fixed(root)
+    assert _gate(root, capsys)[0] == 0 and _verdicts(root, capsys)["next"] == "review"
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
+    assert code == 1 and "session-start.jsonl isn't a record the script wrote" in out["refusals"][0]
+
+
+def test_each_cost_row_names_its_effort_and_whose_model(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """454 R6: every `costs.jsonl` row names the effort passed (null with no flag) and whose
+    choice the model was: `config` from the config, `person` for Fable by the person's word."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    figures = {"cost_usd": 0.5}
+    monkeypatch.setenv("FAKE_CLAUDE_FIGURES", _figures(0.5))
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 0
+    _build_report(root, 1)
+    _on_main(root, '[effort]\ncode = "default"\n')
+    monkeypatch.setenv("FAKE_CLAUDE_REPLY", "VERDICT: PASS")
+    assert _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)[0] == 0
+    rows = [json.loads(x) for x in (folder / "runs" / "costs.jsonl").read_text().splitlines()]
+    assert [(r["role"], r["effort"], r["model_from"]) for r in rows] == [
+        ("builder", "medium", "config"), ("code", None, "config")]  # fmt: skip
+
+    factory.record_cost(folder, "s-f", "builder", "fable", figures, effort="high",
+                        model_from="person")  # fmt: skip
+    row = json.loads((folder / "runs" / "costs.jsonl").read_text().splitlines()[-1])
+    assert (row["model"], row["effort"], row["model_from"]) == ("fable", "high", "person")
+
+
+def _staged(root: Path, stage: str) -> None:
+    intent = root / ".sdlc" / "work" / NAME / "intent.md"
+    text = intent.read_text(encoding="utf-8")
+    intent.write_text(re.sub(r"(?m)^stage: \S+$", f"stage: {stage}", text), encoding="utf-8")
+
+
+def test_start_with_model_fable_names_it_and_refuses_a_resumed_builder(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """454 R8: `start --for build --model fable` shows the builder on Fable at both depths, at
+    the Fable effort, in a `fable` object, and writes no record; it refuses `--for spec`, a run
+    whose next builder session is resumed, and autopilot, writing nothing."""
+    root = _change(tmp_path, tier=1, stage="plan")
+    folder = root / ".sdlc" / "work" / NAME
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")
+    assert code == 0, out
+    fable = out["fable"]
+    assert (fable["chosen"], fable["round"], fable["roles"]) == (True, 1, ["builder"])
+    assert (fable["offered"], fable["recommended"], fable["why"]) == (False, False, [])
+    assert fable["preview"] == out["preview"]
+    for level in ("light", "full"):
+        assert out["models_at"][level]["builder"] == "fable"
+        assert out["efforts_at"][level]["builder"] == "high"
+        assert out["models_at"][level]["approver"] == "opus", "only the builder"
+    assert not (folder / factory.FABLE_RECORD).exists(), "start shows it; fable records it"
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert code == 0 and out["fable"] is None and out["models_at"]["full"]["builder"] == "opus"
+
+    spec = _change(tmp_path / "spec", tier=2, stage="plan")
+    code, out = _run(capsys, factory.cmd_start, spec, "008", "spec", "fable")
+    assert code == 1 and any("--model fable" in r for r in out["refusals"]), out
+
+    _staged(root, "build")
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")
+    assert code == 1 and any("Fable starts only with a new session" in r
+                             for r in out["refusals"]), out  # fmt: skip
+    _staged(root, "plan")
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")
+    assert code == 1 and any("autopilot" in r for r in out["refusals"]), out
+    assert not (folder / factory.FABLE_RECORD).exists()
+
+
+def test_fable_is_recorded_only_by_the_person_and_reaches_only_its_runs_new_builder(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """454 R11: `fable` appends a vouched `FABLE: <round>` once, refused in an agent's session,
+    under autopilot and where `start --model fable` refuses; only that run's new builder runs on
+    Fable, `model_from: person`; an unvouched line, or another run's, leaves it on its model, and
+    a restart answered with plain `yes` after a Fable run builds on `opus`."""
+    root = _change(tmp_path, tier=1, stage="plan")
+    folder = root / ".sdlc" / "work" / NAME
+    record = folder / factory.FABLE_RECORD
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    code, out = _run(capsys, factory.cmd_fable, root, "008")
+    assert code == 1 and "the person's write" in out["refusals"][0] and not record.exists()
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV)
+    with monkeypatch.context() as m:
+        m.setattr(factory, "autopilot_running", lambda r: True)
+        code, out = _run(capsys, factory.cmd_fable, root, "008")
+        assert code == 1 and not record.exists(), out
+    _staged(root, "build")
+    code, out = _run(capsys, factory.cmd_fable, root, "008")
+    assert code == 1 and not record.exists(), "a resumed builder never switches"
+    _staged(root, "plan")
+
+    code, out = _run(capsys, factory.cmd_fable, root, "008")
+    assert code == 0 and (out["round"], out["written"]) == (1, True), out
+    code, out = _run(capsys, factory.cmd_fable, root, "008")
+    assert code == 0 and out["written"] is False and record.read_text() == "FABLE: 1\n"
+    assert factory.vouched(root, folder, record)
+    assert set(_files(folder)) - {"intent.md", "spec.md", "plan.md"} == {"runs/fable.md"}
+
+    _staged(root, "build")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["model"] == "fable", out
+    argv = claude()[-1]["argv"]
+    assert (_flag(argv, "--model"), _flag(argv, "--effort")) == ("fable", "high")
+    assert factory.session_start(root, folder, out["session"])["model_from"] == "person"
+    cfg, _ = factory.load_config(root)
+    assert factory.run_model(root, folder, "code", cfg, 1, "full", 1) == ("sonnet", "config")
+
+    # A restart after the Fable run, answered with plain `yes`: its builder is on opus.
+    _escalated(root)
+    _staged(root, "test")
+    assert _restart(root, capsys)[0] == 0
+    assert factory.run_model(root, folder, "builder", cfg, 1, "full", 4) == ("opus", "config")
+    assert factory.run_model(root, folder, "builder", cfg, 1, "full", 2) == ("fable", "person")
+    # An agent's line is no record: the whole file is unvouched.
+    record.write_text("FABLE: 1\nFABLE: 4\n", encoding="utf-8")
+    assert factory.run_model(root, folder, "builder", cfg, 1, "full", 4) == ("opus", "config")
+    assert factory.run_model(root, folder, "builder", cfg, 1, "full", 2) == ("opus", "config")
+
+
+def test_a_restart_on_fable_records_the_new_runs_first_round(
+    tmp_path, capsys, as_the_person
+) -> None:
+    """454 R11: `fable` on an escalated change, before `restart`, names the restart's round, so
+    the new run's builder starts on Fable."""
+    root = _change(tmp_path, tier=1, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    _escalated(root)
+    code, out = _run(capsys, factory.cmd_fable, root, "008")
+    assert code == 0 and out["round"] == 4, out
+    assert _restart(root, capsys)[0] == 0
+    cfg, _ = factory.load_config(root)
+    assert factory.run_model(root, folder, "builder", cfg, 1, "full", 4) == ("fable", "person")
+    assert factory.run_model(root, folder, "builder", cfg, 1, "full", 1) == ("opus", "config")
+
+
 @pytest.mark.parametrize("bad", ["0", "true", '"two"', "1.5"])
 def test_gate_jobs_is_read_from_the_base_branch_and_checked(tmp_path, capsys, bad) -> None:
     """101 R7: how many gates run at once is the base branch's to set, never the change's own,
@@ -209,7 +520,8 @@ def test_each_agent_run_records_its_figures_and_a_resume_is_not_counted_twice(
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     assert datetime.strptime(started, fmt) <= datetime.strptime(ended, fmt)
     assert rows == [{
-        "session": session, "role": "builder", "model": "opus", "cost_usd": 0.5,
+        "session": session, "role": "builder", "model": "opus", "effort": "medium",
+        "model_from": "config", "cost_usd": 0.5,
         "duration_ms": 1200, "turns": 3, "in": 10, "out": 5, "cache_create": 100,
         "cache_read": 1000, "purpose": "build", "task": "build", "round": 1,
     }]  # fmt: skip

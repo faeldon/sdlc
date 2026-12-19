@@ -441,6 +441,9 @@ def test_seed_spec_runs_in_the_main_checkout_and_files_in_the_seed_folder(
     assert draft.startswith("---\nid: NNN\n") and "One table." in draft
     sessions = (folder / "runs" / "spec-writer.sessions").read_text(encoding="utf-8").split()
     assert len(sessions) == 1
+    # 454 R4, R5: the spec-writer's own effort, and the start a resume keeps.
+    assert argv[argv.index("--effort") + 1] == "high", argv
+    assert factory.session_start(root, folder, sessions[0])["effort"] == "high"
     [row] = factory.cost_rows(folder)
     assert (row["role"], row["purpose"], row["cost_usd"]) == ("spec-writer", "spec", 0.5)
     assert _git_state(root) == git, "no branch, worktree, commit or tracked change"
@@ -453,6 +456,7 @@ def test_seed_spec_runs_in_the_main_checkout_and_files_in_the_seed_folder(
     argv = session.calls[-1]["argv"]
     assert argv[2] == factory.prompt_part("spec", "revise", words="drop the table")
     assert argv[-2:] == ["--resume", sessions[0]]
+    assert argv[argv.index("--effort") + 1] == "high", "a resume keeps its start's effort"
     code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, True)
     assert code == 0 and session.calls[-1]["argv"][2] == factory.prompt_part("spec", "recheck")
     code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, "R2", False)
@@ -627,6 +631,25 @@ DRAFTED_SPEC = (
 
 
 @needs_uv
+def test_seed_start_takes_model_fable_as_start_does(tmp_path, capsys, monkeypatch) -> None:
+    """454 R8, R9: the seed form's `--model fable` shows the builder on Fable at its effort, in
+    its question and preview, writing only `shown`; refused under autopilot."""
+    root, folder = _seeded(tmp_path, capsys, tier=1)
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build", "fable")
+    assert code == 0, out
+    assert (out["fable"]["chosen"], out["fable"]["round"]) == (True, 1)
+    assert out["models_at"]["full"]["builder"] == "fable"
+    assert out["efforts_at"]["light"]["builder"] == "high"
+    assert f"the builder on Fable ({factory.FABLE_SPEND})" in out["question"]
+    assert f"Fable: builder; {factory.FABLE_SPEND}" in out["preview"].splitlines()
+    assert out["fable"]["preview"] == out["preview"]
+    assert not (folder / factory.FABLE_RECORD).exists()
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build", "fable")
+    assert code == 1 and any("autopilot" in r for r in out["refusals"]), out
+
+
+@needs_uv
 def test_seed_start_writes_only_shown(tmp_path, capsys) -> None:
     """R5: `start` in the seed form writes only `shown`, the hashes of what it showed; R4: its
     JSON holds the run's fields, the seed's, and the question and preview the script words."""
@@ -715,8 +738,10 @@ def test_seed_start_refuses_a_nit_not_taken_in(tmp_path, capsys, tier) -> None:
 def test_start_routes_a_seed_to_its_form(tmp_path, monkeypatch) -> None:
     seen = []
     monkeypatch.setattr(factory, "cmd_seed_start", lambda *a: seen.append(a) or 0)
-    args = factory.argparse.Namespace(id=IDEA, purpose="build")
-    assert factory.cli_start(tmp_path, args) == 0 and seen == [(tmp_path, IDEA, "build")]
+    args = factory.argparse.Namespace(id=IDEA, purpose="build", model=None)
+    assert factory.cli_start(tmp_path, args) == 0 and seen == [(tmp_path, IDEA, "build", None)]
+    args = factory.argparse.Namespace(id=IDEA, purpose="build", model="fable")
+    assert factory.cli_start(tmp_path, args) == 0 and seen[-1] == (tmp_path, IDEA, "build", "fable")
 
 
 def test_start_by_number_has_no_seed_clause(tmp_path, capsys) -> None:

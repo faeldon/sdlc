@@ -63,7 +63,9 @@ which writes nothing and returns once none of those changes is open. `start` the
 line: one yes, one run), `fresh`, and the builder, asking nothing. A seed held with no spec
 (`yes, draft the spec once <numbers> land`) approves only its spec-writer, and its draft is still
 shown and asked. A released hold stops and asks instead, naming why, when `fresh` refuses, when
-the base branch's factory config or gate changed since the yes (the digest differs), when a change
+the base branch's factory config or gate changed since the yes (the digest differs, and since
+454 it also covers each role's effort and the builder's Fable, so a hold approved before that
+asks once again instead of starting by itself), when a change
 it waited on was dropped, or when a new wait has appeared; `start` spends the yes before that
 question (`released.voided`), so its answer is the one that counts, and a cause that clears later
 starts nothing. A hold that only still waits on its changes is no such stop: `start` reads it
@@ -875,6 +877,38 @@ in every round after one that ran it. Its prompt names the docs and their lines 
 the diff deletes or renames. It never makes a run's depth full, and `max_runs` counts it in every
 round.
 
+### Each agent's effort, and Fable on your word
+
+**Effort by rule.** Every session the factory starts (each `agent` task, the train's resolver,
+a seed's spec-writer, autopilot's planner and intent-writer) gets `claude --effort <level>` from
+the base branch's `[effort]` (below), fixed when the session starts: a resumed session keeps the
+model and effort it started with, whatever `[models]` or `[effort]` say later, since changing
+either clears its cache. The defaults put depth where a miss costs most: `high` for the
+spec-writer, the security reviewer, the builder of a Tier 2 change touching `[review] sensitive`
+(its diff, or a path its intent or spec names: the `sensitive-builder` key) and any session on
+Fable (the `fable` key); `medium`, the models' own default, for every other role,
+`autopilot-planner` and `intent-writer`; never `max` unless you set it. A key set to `default`
+passes no flag, for a model that takes none. The run's question and preview name each role's
+model and effort (`builder opus medium`).
+
+**Fable, only on your word.** Fable draws on your plan's Fable share, then on usage credits,
+which a headless session spends without asking, so no factory session runs on it unless you said
+so in a question that named it: `/sdlc-factory:build NNN --model fable` (the question and preview
+show the builder on Fable), or `yes, on Fable` on a restart's question, which the script
+recommends, naming why, when the approver wrote `## Reconsider the approach`, the rounds ran out,
+the run stopped as stuck or untestable, or it would be a second restart, and offers without a
+recommendation otherwise. After that yes, the person-only `factory.py fable NNN` (refused in an
+agent's session and under autopilot) records it, and only that run's new builder sessions start on
+Fable; a resumed builder never switches. Only the builder runs on Fable by your word; a role the
+base branch's `[models]` puts on Fable is yours too, and the question names it and what it spends
+the same way. Autopilot never runs a session on Fable: `--begin` refuses while `[models]` names
+it, and `agent` refuses one under autopilot.
+
+**Nothing of yours fans out.** Every session's environment comes from `child_env()`, which sets
+`CLAUDE_CODE_DISABLE_WORKFLOWS=1`, so an ultracode setting of yours starts no workflow agents the
+factory neither sees nor counts, and leaves out your `CLAUDE_CODE_EFFORT_LEVEL`, so the flag alone
+sets a session's effort.
+
 ## What it leaves in the change's folder
 
 ```
@@ -949,9 +983,18 @@ round.
                                 spec.md after your yes
   runs/spec-questions.md        the open questions it resolved and left, after the draft's ---
   runs/<agent>.sessions         each agent session's id, one a line, which close's measuring reads
+  runs/session-start.jsonl      each new session's id, role, model, effort and model_from, a row
+                                before it runs, vouched by the records ledger: what a resume of
+                                it passes, whatever the config says now; an edited file is read
+                                as none, and no new row is added to it until you remove it
+  runs/fable.md                 FABLE: <round>, the first round of a run you put on Fable, written
+                                by factory.py fable alone, vouched; its new builder sessions run
+                                on Fable
   runs/costs.jsonl              each agent run's reported cost, duration and tokens, with its role
-                                and model, its task, its round (or landing round, land), and its
-                                purpose: spec, build, rework, gate-fix, mend, rerun or land
+                                and model, its effort (null with no flag), model_from (person for
+                                Fable on your word, else config), its task, its round (or landing
+                                round, land), and its purpose: spec, build, rework, gate-fix,
+                                mend, rerun or land
   runs/ejections.jsonl          each time a landing train put the change back: when (at), its
                                 landing round (land), why (cause: gate, review, refusal or
                                 stop) and which train (train, when it began), so the
@@ -1076,6 +1119,12 @@ retry = 5                                  # minutes to the next try when the ho
                                            # read from the base branch
 # code = "haiku"
 
+[effort]                                   # each session's --effort: low, medium, high, xhigh,
+                                           # max or default (no flag), read from the base branch
+# builder = "high"                         # keys: every role, autopilot-planner, intent-writer,
+# sensitive-builder = "xhigh"              # sensitive-builder (a Tier 2 on [review] sensitive)
+# fable = "high"                           # and fable (any session on Fable)
+
 [land]                                     # /sdlc-factory:land, read from the base branch
 auto = true                                # a batch with no risk signal lands without asking
 batch = 5                                  # the most changes one landing takes
@@ -1126,11 +1175,11 @@ timeout = 60                               # seconds the server gets to answer
 # fixture = "fixtures/demo"                # data in the checkout serve is given, as {fixture}
 ```
 
-`mode`, `gate_jobs`, `[machine]`, `[park]`, `[evidence]`, `[models]`, `[land]`, `[autopilot]` and
-`[ui]` are read from the base branch's copy of the file, never a change's own, so a change can't
-widen what its agents may do unasked, give its own steps more of the machine, give its own park a
-longer deadline, turn its own records' redaction
-off, pick its own agents' models, or choose the command a UI review starts, and a setting
+`mode`, `gate_jobs`, `[machine]`, `[park]`, `[evidence]`, `[models]`, `[effort]`, `[land]`,
+`[autopilot]` and `[ui]` are read from the base branch's copy of the file, never a change's own, so
+a change can't widen what its agents may do unasked, give its own steps more of the machine, give
+its own park a longer deadline, turn its own records' redaction
+off, pick its own agents' models or effort, or choose the command a UI review starts, and a setting
 committed on the base branch reaches every open change at once, its worktree made before it or not.
 `[evidence] redact` is for a host whose `[commands] check` refuses a pattern in its tracked text: a
 builder that greps for that pattern would otherwise leave it in its evidence record, which the
@@ -1259,7 +1308,8 @@ drained (and "The register grew faster than this run drained it" when more was f
 each wave's plan and what waits, what landed, what is mid-build and where, what is held and why,
 the seeds left for you as already fixed or wrong, every call it made, each budget and what spent
 it, and the risks to weigh. A call you disagree with is
-fixed forward, by a revert or a new seed; autopilot never edits a landed change.
+fixed forward, by a revert or a new seed; autopilot never edits a landed change, and never runs
+a session on Fable: `--begin` refuses while the base branch's `[models]` names it.
 
 ### Why these defaults
 
@@ -1366,7 +1416,8 @@ setup, the UI server, the screenshot command, the landing's probe, and `claude`)
 `child_env()`: this one without the loops' markers or an agent's `SDLC_MACHINE_HELD`, and with
 `SDLC_CPUS` for the check, the build and `claude` alone, and for each Bash call `command-run`
 runs, which is also told the weight it holds in `SDLC_MACHINE_HELD`; a session's own
-`CLAUDE_CODE_SHELL_PREFIX` is left out of it too, a host's own kept. It starts from `host_env()`, which leaves out the plugin's own virtual
+`CLAUDE_CODE_SHELL_PREFIX` is left out of it too, a host's own kept, as is the person's
+`CLAUDE_CODE_EFFORT_LEVEL`, and it sets `CLAUDE_CODE_DISABLE_WORKFLOWS=1`. It starts from `host_env()`, which leaves out the plugin's own virtual
 environment (its `VIRTUAL_ENV` and its `PATH` entries), so a bare `python` in a host's command is
 the person's; each gate attempt's `Python:` line names the one its `PATH` finds first.
 

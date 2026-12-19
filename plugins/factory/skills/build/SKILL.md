@@ -1,7 +1,7 @@
 ---
 name: build
 description: Add one change to the factory's supervisor, this session — the spec-writer drafts a Tier 2's spec first, and after one approval the builder plans and implements it in its own session in the change's worktree, reviewers check it in parallel rounds at a depth its diff's risk sets, an arbiter weighs what they ask for, the builder reworks what it keeps, and the approver writes a READY or ESCALATE decision — every agent in the background, so the supervisor stays free for the next change, and each ends uncommitted at stage test, ready for the person to land with /sdlc-factory:land. Given one or more register ids instead of a change, it also opens those seeds as one change behind the same one question, as /sdlc:intent <id> <id> does (ideas, bugs and a theme's nits alike), drafting the intent (and a Tier 2's spec) privately first, so nothing is created, filed or committed before the yes. Use from the main checkout (or the change's worktree) once its intent is written, with sdlc-factory installed, as many times as there are changes to build. Not for committing or landing (/sdlc-factory:land, which the person runs, or /sdlc:ship by hand only for a change land refuses), not for drafting a spec alone (/sdlc-factory:spec), and never to merge or push.
-argument-hint: "[NNN — the change to add, or one or more register ids (YYYY-MM-DD-N …) — the seeds to open and build as one change]"
+argument-hint: "[NNN — the change to add, or one or more register ids (YYYY-MM-DD-N …) — the seeds to open and build as one change] [--model fable — its builder on Fable, on your word]"
 allowed-tools:
   - Read
   - Write
@@ -24,6 +24,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py precheck *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py hold *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py restart *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py fable *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py upgrade *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py amend *)'
@@ -108,10 +109,30 @@ unless the repo sets `[light] reviewers`, so name `start`'s
 permission mode the agent sessions run in (`mode`, from the base branch's file, default `auto`),
 each role's model at either depth (`models_at`: `factory.models` where the repo sets one, else
 opus for the spec-writer, builder, security reviewer and approver, sonnet for the arbiter and
-the resolver, and for the other reviewers sonnet at either depth), the base
+the resolver, and for the other reviewers sonnet at either depth), each role's effort at either
+depth (`efforts_at`: the base branch's `[effort]`, by default `high` for the spec-writer, the
+security reviewer, the builder of a Tier 2 touching a sensitive path and any session on Fable,
+`medium` for the rest), the base
 branch's `[ui]` (`ui`: the dev server `serve` starts, the screenshot command `shoot`, the `paths`
 that count as UI, and the `fixture` data the server is given a fresh copy of), and `max_runs`, the
 most agent runs this can take, counted at the full depth.
+
+**Fable, on the person's word alone.** With `--model fable` among the arguments, run `start` with
+it, here and in a seed's Step S4 (`start <id> --for build --model fable`):
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py start <NNN> --for build --model fable
+```
+
+`start` then shows the run with its builder on Fable at both depths, at the `[effort] fable` effort,
+and gives `fable`: `chosen` true, the `round` its record names, its `roles` and the `preview` its yes
+carries. It writes nothing for it: `fable` records it after the yes (Step 3). It refuses, writing
+nothing, under autopilot, for a spec, and when the run's next builder session would be resumed
+rather than new (a change at `stage: build`, an upgraded run, a reask), since Fable starts only
+with a new session: show the refusal and stop. On a `restart`, `start` gives `fable` without the
+flag too, with `offered` (false only while the base branch's `[models]` already puts the builder on
+Fable), `recommended` and its reasons, `why`, for Step 2's `yes, on Fable`. Never pass the flag
+unasked, and never under autopilot.
 
 **The UI reviewers join on their own.** With `[ui]`'s `serve`, `shoot` and `paths` all set, a round
 whose diff touches one of those paths adds the `ui` and `ux` reviewers at either depth, and keeps
@@ -464,6 +485,16 @@ sound; the person comes back to it with `/sdlc-factory:build`, `/sdlc-factory:sp
 
 A typed `yes, <words>` to it is a yes with the person's direction for the builder.
 
+**When a role runs on Fable** (`--model fable`, or the base branch's `[models]`), the question names
+each such role and what Fable spends (`, the builder on Fable (Fable draws on your plan's Fable
+share, then on usage credits, which a headless session spends without asking)`), and the preview's
+`Models` lines say `builder fable high` and add a `Fable:` line. **On a `restart` with
+`fable.offered`,** the question offers `yes, on Fable` as well: first, after `Recommended:` and its
+reasons, when `fable.recommended`; second, with no recommendation, otherwise. It carries
+`fable.preview`, the run with its builder on Fable, as its preview; `yes` carries `start`'s
+`preview`. `yes, on Fable`, chosen or typed, and a typed `yes, on Fable, <words>`, are a yes on
+Fable, the words after it the direction: never read `on Fable` as direction words.
+
 **With a `hold`**, the question opens by naming what the change waits on, and that the hold's
 answer approves the run to start, with no second question, once they have all closed. With
 `hold.first` true (a `depends_on:` wait, or one in the same code), its first answer is
@@ -504,6 +535,20 @@ Changing the reviewers or rounds is an edit to `.sdlc/factory.toml`, and `start`
 its new `question`.
 
 ## Step 3 — Run it
+
+**After a yes that named Fable** (a question asked with `--model fable`, or `yes, on Fable` on a
+restart), record it first, before `restart`, `write-spec`, `stage` or `hold`; for a seed, right
+after `open-seed`, with the change's number:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py fable <NNN>
+```
+
+It appends `FABLE: <round>` to the change's `runs/fable.md`, vouched, the round `start` showed, and
+writes nothing else; from then on, each new builder session of that run starts on Fable, and a
+resumed one keeps the model it started with. It refuses, writing nothing, in an agent's session,
+under autopilot, and wherever `start --model fable` refuses: show the refusal and stop. A plain
+`yes` runs no `fable`, and the run's builder stays on its configured model.
 
 **On the hold's answer** (`hold.answer`, chosen or typed, or `hold.plain`, typed), open and hold
 the change, and start no agent yet. For a seed, run `open-seed` first, as below. With a spec draft,

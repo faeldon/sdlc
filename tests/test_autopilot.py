@@ -1960,6 +1960,43 @@ def test_child_env_leaves_out_the_plugins_environment(monkeypatch, tmp_path) -> 
     assert factory.child_env(9)["SDLC_CPUS"] == "9"
 
 
+def test_autopilot_never_runs_fable(tmp_path, capsys, monkeypatch, no_env) -> None:
+    """454 R13: `--begin` refuses while the base branch's `[models]` puts any role on Fable, and
+    `agent` under autopilot refuses to start or resume a session on Fable, naming its role, with
+    no session started."""
+    root = _change(tmp_path)
+    cfg, _ = ap.autopilot_config(root)
+    bounds = ap.bounds_of(None, None, 10.0, 2.0, None)
+    assert not [r for r in ap.begin_refusals(root, bounds, cfg) if "Fable" in r]
+    _on_main(root, ENABLED + '\n[models]\nsecurity = "claude-fable-5-2"\n')
+    cfg, _ = ap.autopilot_config(root)
+    refusals = ap.begin_refusals(root, bounds, cfg)
+    assert any("security" in r and "Fable" in r for r in refusals), refusals
+
+    started: list = []
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: started.append(argv))
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    _build_report(root, 1)
+    folder = root / ".sdlc" / "work" / NAME
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "security", None)
+    assert code == 1 and "autopilot never runs a session on Fable: the security" in out["problem"]
+    assert started == [] and not (folder / factory.SESSION_STARTS).exists(), "nothing started"
+
+
+@pytest.mark.portable
+def test_child_env_disables_workflows_and_drops_the_persons_effort(monkeypatch) -> None:
+    """454 R7: every session and host command the factory starts gets
+    `CLAUDE_CODE_DISABLE_WORKFLOWS=1`, over any value the supervisor holds, and never the person's
+    `CLAUDE_CODE_EFFORT_LEVEL`, so a session's effort is its `--effort` flag alone."""
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "max")
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_WORKFLOWS", "0")
+    for env in (factory.child_env(), factory.child_env(3)):
+        assert env["CLAUDE_CODE_DISABLE_WORKFLOWS"] == "1"
+        assert "CLAUDE_CODE_EFFORT_LEVEL" not in env
+    monkeypatch.delenv("CLAUDE_CODE_DISABLE_WORKFLOWS")
+    assert factory.child_env()["CLAUDE_CODE_DISABLE_WORKFLOWS"] == "1"
+
+
 @pytest.mark.parametrize("pinned", [False, True])
 def test_sdlc_runs_without_the_factorys_environment(monkeypatch, tmp_path, pinned) -> None:
     """332 R7: `_sdlc()` starts from `host_env()`, then drops `UNSET_FOR_SDLC`: `sdlc.py` sees no
@@ -3252,6 +3289,36 @@ def test_autopilots_replies_are_filed_redacted(tmp_path, capsys, monkeypatch, ta
         assert filed == "Planned: <redacted> first, then <redacted>.\n"
     else:
         assert filed == factory._placeholders(reply, root)
+
+
+@pytest.mark.parametrize("task", ["wave", "intent"])
+def test_autopilots_sessions_get_their_effort(tmp_path, capsys, monkeypatch, task) -> None:
+    """454 R4, R5: the planner and the intent-writer start at their own `[effort]` key, the
+    base branch's, each start a vouched row in the run's folder; `default` passes no flag."""
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        factory, "_claude", lambda argv, cwd: seen.append(argv) or (0, ["Done."], None, None)
+    )
+    key = "autopilot-planner" if task == "wave" else "intent-writer"
+    for effort in ("low", "default"):
+        root = _repo(tmp_path / effort, ENABLED + f'[effort]\n{key} = "{effort}"\n')
+        (_common(root) / factory.AUTOPILOT_STATE).write_text('{"id": "run-1"}', encoding="utf-8")
+        run = root / factory.REPORTS / "autopilot" / "run-1"
+        (run / "briefs").mkdir(parents=True)
+        brief = "wave.md" if task == "wave" else f"intent-{S1}.md"
+        (run / "briefs" / brief).write_text("Do it.\n", encoding="utf-8")
+        with _under_lock(root, monkeypatch) as held:
+            assert held
+            seed = None if task == "wave" else S1
+            code, out = _run(capsys, factory.cmd_autopilot_agent, root, task, seed)
+        assert code == 0, out
+        argv = seen[-1]
+        if effort == "default":
+            assert "--effort" not in argv, argv
+        else:
+            assert argv[argv.index("--effort") + 1] == "low", argv
+        row = factory.session_start(root, run, out["session"])
+        assert row is not None and (row["role"], row["effort"]) == (key, effort), row
 
 
 # ---------------------------------------------------------------- 448. the host's deploy

@@ -599,7 +599,7 @@ def release_state(root: Path, folder: Path, start: dict) -> dict | None:
     tier, stage = start.get("tier"), start.get("stage")
     fast = factory._base_command(root, base, "round_check") if base else None
     if base is None or factory.run_digest(
-        factory._run_fields(root, tier), factory._base_check(root, base),
+        factory._run_fields(root, tier, folder), factory._base_check(root, base),
         factory._sensitive(root, base), fast,
     ) != record["run"]:  # fmt: skip
         why.append(
@@ -788,7 +788,7 @@ def cmd_hold(
     if out["refusals"]:
         return factory.emit(out, 1)
     if run and run != factory.run_digest(
-        factory._run_fields(root, tier), factory._base_check(root, base),
+        factory._run_fields(root, tier, folder), factory._base_check(root, base),
         factory._sensitive(root, base), factory._base_command(root, base, "round_check"),
     ):  # fmt: skip
         out["refusals"].append(f"the run changed since it was shown: run start {ident} again")

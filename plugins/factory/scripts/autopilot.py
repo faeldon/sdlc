@@ -1951,6 +1951,13 @@ def begin_refusals(main: Path, bounds: dict, cfg: dict) -> list[str]:
         refusals.append(
             "land.auto is off on the base branch: autopilot never lands by another door"
         )
+    # 454 R13: autopilot never runs a session on Fable, which only the person's word starts.
+    models = factory.load_config(main)[0]["models"]
+    if fable := sorted(r for r, m in models.items() if factory.is_fable(m)):
+        refusals.append(
+            f"the base branch's [models] puts {', '.join(fable)} on Fable, which autopilot never "
+            "runs: only the person's word starts a session on Fable"
+        )
     if factory.landing.train_running(main):
         refusals.append(factory.landing.RUN_UNDER_WAY)
     with autopilot_lock(main) as held:

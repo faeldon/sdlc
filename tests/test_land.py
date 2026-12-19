@@ -5070,6 +5070,36 @@ def _builder_edits(tree: Path, captured: dict):
 
 
 @needs_uv
+def test_a_landing_fix_resumes_the_builder_as_it_started(tmp_path, capsys, monkeypatch) -> None:
+    """454 R5: the landing's `land-fix` resumes the change's builder on the model and effort its
+    vouched start row names, never the base branch's `[models]` and `[effort]` as they are now."""
+    root = _gated(tmp_path)
+    tree = _ready(root, "fixed", "fixed's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
+    factory.record_session_start(tree, folder, {
+        "session": "a-builder-session", "role": "builder", "model": "opus", "effort": "high",
+        "model_from": "config"})  # fmt: skip
+    (root / ".sdlc" / "factory.toml").write_text(
+        '[models]\nbuilder = "haiku"\n\n[effort]\nbuilder = "low"\n', encoding="utf-8"
+    )
+    _git(root, "add", ".sdlc/factory.toml")
+    _git(root, "commit", "-q", "-m", "other models")
+    assert factory.load_config(tree)[0]["models"]["builder"] == "haiku"
+    captured: dict = {}
+    monkeypatch.setattr(factory, "_claude", _builder_edits(tree, captured))
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-fix", None, None)
+    assert code == 0, out
+    argv = captured["argv"]
+    assert argv[argv.index("--resume") + 1] == "a-builder-session"
+    assert argv[argv.index("--model") + 1] == "opus" and argv[argv.index("--effort") + 1] == "high"
+
+
+@needs_uv
 def test_an_agent_refused_on_its_closes_leaves_nothing_recorded(
     tmp_path, capsys, monkeypatch
 ) -> None:

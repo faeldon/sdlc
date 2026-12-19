@@ -1403,3 +1403,30 @@ def test_the_build_skill_waits_out_a_hold_in_the_open() -> None:
     assert "`released.voided`" in skill and "a no leaves nothing approved" in skill, "303 D5"
     readme = _flat("plugins/factory/README.md")
     assert "`released.voided`" in readme and "or start did before a stop's question" in readme
+
+
+def test_an_approving_hold_on_fable_releases_its_run(tmp_path, capsys, as_the_person) -> None:
+    """454 R12: the digest a hold approves holds each role's effort and the builder's Fable, so a
+    hold whose question showed Fable (`start --model fable`) is refused until the person's `fable`
+    records it, then taken, and once its wait closes it starts its run on Fable with no question.
+    """
+    root = _host(tmp_path)
+    _open(root, "288-open-one")
+    tree = _open(root, "008-reopen-drafts", "design", 2, depends="[288]")
+    code, out = _run(capsys, factory.cmd_start, tree, "008", "build", "fable")
+    assert code == 0 and out["models_at"]["full"]["builder"] == "fable", out
+    run = out["hold"]["run"]
+    fields = factory._run_fields(tree, 2, tree / ".sdlc" / "work" / "008-reopen-drafts", True)
+    assert fields["fable"] == {"chosen": True, "round": 1, "roles": ["builder"]}
+    assert fields["efforts_at"]["full"]["builder"] == "high"
+    assert run == factory.run_digest(fields, None, [])
+    assert run != _waits(capsys, tree)["hold"]["run"], "a run without Fable is another run"
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", run)
+    assert code == 1 and "the run changed since it was shown" in out["refusals"][0], out
+    assert _run(capsys, factory.cmd_fable, tree, "008")[0] == 0
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", run)
+    assert code == 0 and out["approves"] == "build", out
+    _close(root, "288-open-one")
+    out = _waits(capsys, tree)
+    assert out["released"]["starts"] is True and out["released"]["why"] == [], out["released"]
+    assert out["models_at"]["full"]["builder"] == "fable"

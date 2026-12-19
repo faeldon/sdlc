@@ -262,6 +262,9 @@ DEFAULTS: dict = {
     "rounds": 3,
     "light": {"reviewers": ["code"], "rounds": 2},
     "models": {},
+    # Each session's effort by role and case (454), the base branch's alone (`_effort()`), over
+    # `EFFORT_DEFAULTS`.
+    "effort": {},
     "mode": "auto",
     # `probe`: the host's command `land-check` runs for each change from the base branch's tree
     # (365), unset by default.
@@ -313,6 +316,25 @@ FIXED_MODELS = {
     "approver": "opus", "resolver": "sonnet",
 }  # fmt: skip
 SCALED = ("code", "test", "behaviour", "ui", "ux", "docs")
+# Each session's effort (454): what `claude --effort` takes, and `default`, which passes no flag,
+# for a host whose model takes none. The keys of `[effort]`: every role, autopilot's two, and two
+# cases `effort_for()` decides, the builder of a Tier 2 touching `[review] sensitive` and any
+# session on Fable. Depth where misses cost most, the model's own medium elsewhere, never `max`
+# unless a host sets it.
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max", "default")
+EFFORT_KEYS = (*ROLES, "autopilot-planner", "intent-writer", "sensitive-builder", "fable")
+EFFORT_DEFAULTS = {
+    key: "high" if key in ("spec-writer", "security", "sensitive-builder", "fable") else "medium"
+    for key in EFFORT_KEYS
+}
+# Fable (454): only the builder runs on it by the person's word, a new session alone; what the
+# question says it spends.
+FABLE = "fable"
+FABLE_ROLES = ("builder",)
+FABLE_SPEND = (
+    "Fable draws on your plan's Fable share, then on usage credits, which a headless session "
+    "spends without asking"
+)
 # The stages a factory step moves a change between. `shipped` stays `sdlc ship`'s alone.
 STAGES = ("plan", "design", "build", "test")
 # What each step may start from. A build left at `stage: build` by a run that stopped resumes; a
@@ -980,6 +1002,9 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     base_models = _base_factory(root).get("models", {})
     cfg["models"], models_warnings = _models(base_models)
     warnings += models_warnings
+    base_effort = _base_factory(root).get("effort", {})
+    cfg["effort"], effort_warnings = _effort(base_effort)
+    warnings += effort_warnings
     path = root / CONFIG_FILE
     if text is None:
         if not path.is_file():
@@ -1001,6 +1026,11 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
         warnings.append(
             f"models is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
             "[models] applies once it lands"
+        )
+    if "effort" in data and data.get("effort") != base_effort:
+        warnings.append(
+            f"effort is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
+            "[effort] applies once it lands"
         )
     if "mode" in data and data.get("mode") != cfg["mode"]:
         warnings.append(
@@ -1077,6 +1107,27 @@ def _models(table: object) -> tuple[dict, list[str]]:
             warnings.append(f"models.{role} must be a model name")
         else:
             out[role] = model
+    return out, warnings
+
+
+def _effort(table: object) -> tuple[dict, list[str]]:
+    """`[effort]`, the base branch's (`load_config()`, 454 R1), over `EFFORT_DEFAULTS`: a change
+    can't raise its own agents' effort. An unknown key or a value not in `EFFORT_LEVELS` is a
+    warning that leaves the default."""
+    out = dict(EFFORT_DEFAULTS)
+    if not isinstance(table, dict):
+        return out, ["effort must be a table of role = effort"]
+    warnings = []
+    for key, value in table.items():
+        if key not in EFFORT_KEYS:
+            warnings.append(f"unknown key {key!r} in effort: one of {', '.join(EFFORT_KEYS)}")
+        elif value not in EFFORT_LEVELS:
+            warnings.append(
+                f"effort.{key} must be one of {', '.join(EFFORT_LEVELS)}, so "
+                f"{EFFORT_DEFAULTS[key]} runs"
+            )
+        else:
+            out[key] = value
     return out, warnings
 
 
@@ -1337,6 +1388,47 @@ def model_for(role: str, cfg: dict, tier: int | None, level: str) -> str:
     if role in cfg["models"]:
         return cfg["models"][role]
     return "sonnet" if role in SCALED else FIXED_MODELS[role]
+
+
+def is_fable(model: str | None) -> bool:
+    """Whether `model` is Fable: the alias, or any full name holding it."""
+    return FABLE in (model or "").lower()
+
+
+def effort_for(
+    root: Path, folder: Path | None, role: str, cfg: dict, tier: int | None, model: str
+) -> str:
+    """The effort a new session of `role` on `model` starts at (454 R3), from the base branch's
+    `[effort]` (`cfg["effort"]`): a session on Fable `fable`; the builder of a Tier 2 change
+    touching the base branch's `[review] sensitive` `sensitive-builder`, where touching is its
+    diff as it stands or a tracked path its intent and spec name (a named directory standing for
+    every tracked path under it), matched by `risk_paths()`; anything else its role's own key.
+    `default` passes no flag (`effort_args()`)."""
+    effort = cfg["effort"]
+    if is_fable(model):
+        return effort["fable"]
+    if role == "builder" and tier == 2 and folder is not None and touches_sensitive(root, folder):
+        return effort["sensitive-builder"]
+    return effort[role]
+
+
+def touches_sensitive(root: Path, folder: Path) -> bool:
+    """Whether change `folder` touches the base branch's `[review] sensitive` (`effort_for()`):
+    its diff from `root` as it stands, or a tracked path its intent and spec name. False with no
+    base or no list."""
+    base = _base(root)
+    patterns = _sensitive(root, base) if base else []
+    if not patterns:
+        return False
+    tracked = holding._tracked(root, base)
+    files, dirs = holding.named_paths(tracked, holding.change_texts(folder))
+    named = files | {p for p in tracked if any(p.startswith(d + "/") for d in dirs)}
+    return bool(risk_paths([*_changed_paths(root, base), *sorted(named)], patterns))
+
+
+def effort_args(effort: str | None) -> list[str]:
+    """The `--effort` flag a session starts with (454 R4): none for `default` or no effort."""
+    return [] if effort in (None, "default") else ["--effort", effort]
 
 
 def _depth_keys(data: dict, into: dict, prefix: str, warnings: list[str]) -> bool:
@@ -2027,7 +2119,10 @@ def _docs_round_can(start: dict) -> bool:
 # The fields of a run a build's yes approves, as its question and preview name them (303 R2): with
 # the base branch's `[commands] check` (and `round_check`, when set) and `[review] sensitive`,
 # `run_digest()` hashes them.
-RUN_KEYS = ("tier", "reviewers", "rounds", "light", "models_at", "max_runs", "mode", "ui")
+RUN_KEYS = (
+    "tier", "reviewers", "rounds", "light", "models_at", "max_runs", "mode", "ui", "efforts_at",
+    "fable",
+)  # fmt: skip
 
 
 def run_digest(
@@ -2044,21 +2139,27 @@ def run_digest(
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
-def _run_fields(root: Path, tier: int | None) -> dict:
+def _run_fields(
+    root: Path, tier: int | None, folder: Path | None = None, fable: bool = False
+) -> dict:
     """The run's `RUN_KEYS` for a change of `tier`, from the base branch's `factory.toml` alone,
     so a change and the seed it opened as read the same run, and a run approved before a fresh
-    reads the base branch's config as a run started after it would."""
+    reads the base branch's config as a run started after it would. With the change's or seed's
+    `folder`, each role's effort and the builder's Fable as `start` reads them (454 R12): on Fable
+    when `fable` (`--model fable`, shown before its record) or the folder's record names the run,
+    `fable` then its `chosen`, `round` and `roles`, else None."""
     base = _base(root)
     text = (_git(root, "show", f"{base}:{CONFIG_FILE.as_posix()}") if base else None) or ""
     cfg, _ = load_config(root, text=text)
+    first = next_first(folder)
+    chosen = fable or (folder is not None and fable_recorded(root, folder, first))
+    models_at, efforts_at = run_models(root, folder, cfg, tier, chosen)
+    offer = {"chosen": True, "round": first, "roles": list(FABLE_ROLES)} if chosen else None
     return {
         "tier": tier, "reviewers": cfg["reviewers"], "rounds": cfg["rounds"],
         "light": {**cfg["light"], "reviewers": light_reviewers(cfg, tier)},
-        "models_at": {
-            level: {role: model_for(role, cfg, tier, level) for role in ROLES}
-            for level in ("light", "full")
-        },
-        "max_runs": max_runs(cfg), "mode": cfg["mode"], "ui": cfg["ui"],
+        "models_at": models_at, "max_runs": max_runs(cfg), "mode": cfg["mode"], "ui": cfg["ui"],
+        "efforts_at": efforts_at, "fable": offer,
     }  # fmt: skip
 
 
@@ -2096,7 +2197,20 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
         )
     revise = "revise a requirement / " if upgraded or start.get("spec") else ""
     clauses = run_clauses(start, check, sensitive)
-    return f"{opening}{clauses} (yes / {revise}change the reviewers or rounds / no)"
+    rest = f"{revise}change the reviewers or rounds / no"
+    # A restart's Fable answer (454 R10): first, with its reasons, when recommended.
+    offer = start.get("fable") or {}
+    if restart and offer.get("offered"):
+        if offer["recommended"]:
+            return (
+                f"{opening}{clauses} Recommended: yes, on Fable, the builder on Fable, since "
+                f"{_listed(offer['why'])} ({FABLE_SPEND}). (yes, on Fable / yes / {rest})"
+            )
+        return (
+            f"{opening}{clauses} Or yes, on Fable, the builder on Fable ({FABLE_SPEND}). "
+            f"(yes / yes, on Fable / {rest})"
+        )
+    return f"{opening}{clauses} (yes / {rest})"
 
 
 def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
@@ -2133,6 +2247,9 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
             f", and, on a diff touching {', '.join(ui['paths'])}, the ui and ux reviewers, "
             f"which start {ui['serve']}"
         )
+    # 454 R9: each role on Fable at the full depth, and what Fable spends.
+    if on := on_fable(start):
+        review += f", {_listed([role_name(r) for r in on])} on Fable ({FABLE_SPEND})"
     again = " again" if restart else ""
     runs = f"at most {start['max_runs']}{' more' if upgraded else ''} agent runs"
     # 308 R9: `precheck`, the step the run takes once the decision is in.
@@ -2169,8 +2286,12 @@ def build_preview(
     )
     lines = [*holding.wait_lines(waits), gate, rounds]
     for level in ("full", "light"):
-        models = start["models_at"][level]
-        lines.append(f"Models, {level}: " + ", ".join(f"{r} {m}" for r, m in models.items()))
+        models, efforts = start["models_at"][level], (start.get("efforts_at") or {}).get(level, {})
+        lines.append(f"Models, {level}: " + ", ".join(
+            " ".join([r, m, *([efforts[r]] if r in efforts else [])]) for r, m in models.items()
+        ))  # fmt: skip
+    if on := on_fable(start):
+        lines.append(f"Fable: {', '.join(on)}; {FABLE_SPEND}")
     if restart := start.get("restart"):
         lines.append(
             f"Restart: decision.md kept as {restart['archive']}; the builder rebuilds from round "
@@ -2191,10 +2312,22 @@ def build_preview(
     return f"{cut}\n{note}" if note else cut
 
 
+def on_fable(start: dict) -> list[str]:
+    """Each role the run puts on Fable at the full depth (454 R9), by the person's word or the
+    base branch's `[models]`."""
+    full = (start.get("models_at") or {}).get("full") or {}
+    return [r for r, m in full.items() if is_fable(m)]
+
+
+def role_name(role: str) -> str:
+    """A role as a question names it: `the code reviewer`, `the builder`."""
+    return f"the {role} reviewer" if role in REVIEWERS else f"the {role}"
+
+
 def reask_roles(reask: dict) -> list[str]:
     """Each role a reask asks afresh, as the build gate's question names it: `the code
     reviewer`, `the builder`."""
-    return [f"the {r} reviewer" if r in REVIEWERS else f"the {r}" for r in reask["roles"]]
+    return [role_name(r) for r in reask["roles"]]
 
 
 def start_reask(root: Path, ident: str) -> dict | None:
@@ -2311,15 +2444,17 @@ def only_waiting(why: list[str]) -> bool:
 
 
 @memo_call
-def cmd_start(root: Path, ident: str, purpose: str) -> int:
+def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) -> int:
     """Whether a factory step may start on this change now, and what it will run with
     (`_start_out()`); with none refused, what the change closes, recorded in the ledger. An
     approving hold that doesn't start (`released.starts` false) leads to the question, so its yes
     is spent first (`spend_hold()`, 303 D5), its stamp `released.voided`: whatever the person
     answers now is the answer, and a cause that clears later starts nothing. A hold whose only
     reason is that it still waits on its changes (`only_waiting()`) is left unspent, so
-    it still starts by itself once they land (421). Never under autopilot, which asks nothing."""
-    out, folder = _start_out(root, ident, purpose)
+    it still starts by itself once they land (421). Never under autopilot, which asks nothing.
+    `model` `fable` shows the run with the builder on Fable (454 R8), recorded by `fable` after the
+    yes, never here."""
+    out, folder = _start_out(root, ident, purpose, fable=model == FABLE)
     released = out.get("released")
     asks = released and not released["starts"] and not only_waiting(released["why"])
     if asks and not out["refusals"] and not autopilot_running(root):
@@ -2338,14 +2473,19 @@ def cmd_start(root: Path, ident: str, purpose: str) -> int:
     return emit(out, 1 if out["refusals"] else 0)
 
 
-def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]:
+def _start_out(
+    root: Path, ident: str, purpose: str, fable: bool = False
+) -> tuple[dict, Path | None]:
     """`start`'s reading, and the change folder, writing nothing: `hold --release`, `hold --wait`
-    and the landing's `released_by()` read a change as `start` would."""
+    and the landing's `released_by()` read a change as `start` would. With `fable`, the run
+    `--model fable` names, or why it can't (`fable_refusals()`, 454 R8); `fable` (the command)
+    reads it the same way."""
     cfg, warnings = load_config(root)
     out: dict = {"change": None, "folder": None, "for": purpose, "tier": None, "stage": None}
     out.update(head=_git(root, "rev-parse", "--short", "HEAD"), **cfg, max_runs=max_runs(cfg))
     out.update(behind_base(root), warnings=warnings, refusals=[], question=None, preview=None)
     out["instructions"] = []
+    out["fable"] = None
     # A `claude` newer than the one whose rule matching was rechecked, as the last per-command
     # session found it (425): said once, never a refusal.
     where = _slot_dir(root)
@@ -2371,13 +2511,8 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
     upgrade, _ = read_upgrade(folder)
     keys = ("round", "decision", "answer")
     out["upgraded"] = {k: upgrade[k] for k in keys} if upgrade else None
-    # Each role's model, at either depth, so the gate shows the run's cost before it starts.
     # The light depth's reviewers for this change's tier, as `depth()` will expect them.
     out["light"] = {**cfg["light"], "reviewers": light_reviewers(cfg, tier)}
-    out["models_at"] = {
-        level: {role: model_for(role, cfg, tier, level) for role in ROLES}
-        for level in ("light", "full")
-    }
     # A park the run left (222 R11): reported, with whether it is past its deadline, so the skill
     # clears an expired one after the yes; written by nothing here.
     out["parked"] = parking.park_now(root, folder, cfg, _clock()) if purpose == "build" else None
@@ -2395,6 +2530,22 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
         )
         if purpose == "spec" and tier == 1:
             out["refusals"].append("a Tier 1 change has no spec: its intent's Approach is the spec")
+    if fable:
+        out["refusals"] += fable_refusals(root, purpose, stage, out)
+    # Each role's model and effort, at either depth, so the gate shows the run's cost before it
+    # starts: the builder on Fable by `--model fable`, or by the person's record for the run
+    # (454 R8, R11), so a rerun inside a Fable run shows it too.
+    restart = out.get("restart")
+    first = restart["round"] if restart else next_first(folder)
+    chosen = fable or (purpose == "build" and fable_recorded(root, folder, first))
+    out["models_at"], out["efforts_at"] = run_models(root, folder, cfg, tier, chosen)
+    if fable:
+        rnd = restart["round"] if restart else newest_round(folder) + 1
+        out["fable"] = fable_offer(True, rnd)
+    elif restart and purpose == "build":
+        offered = not chosen and not is_fable(model_for("builder", cfg, tier, "full"))
+        why = fable_reasons(root, ident, folder, restart) if offered else []
+        out["fable"] = fable_offer(False, restart["round"], offered, why)
     # Each gate's question, worded by the script. The build gate's gate and depth clauses are the
     # base branch's, so with none it refuses rather than say there is no gate.
     if purpose == "spec" and not out["refusals"]:
@@ -2417,8 +2568,10 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
         fresh = (tier, stage) in HOLDS and not (out.get("restart") or out["upgraded"])
         out["question"] = build_question(out, check, _sensitive(root, base))
         if out["waits_on"] and fresh and not out.get(REASK):
-            run = run_digest(_run_fields(root, tier), check, _sensitive(root, base),
-                             _base_command(root, base, "round_check"))  # fmt: skip
+            run = run_digest(
+                _run_fields(root, tier, folder, fable), check, _sensitive(root, base),
+                _base_command(root, base, "round_check"),
+            )  # fmt: skip
             out["question"], out["hold"] = holding.held_question(
                 out["question"], out["waits_on"], folder.name, seed=False, run=run
             )
@@ -2429,6 +2582,17 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
         out["preview"] = build_preview(
             out, check, spec, _sensitive(root, base), waits=waits, note=note
         )
+        # The preview the Fable answer carries (454 R8, R10): the run as shown, or, offered on a
+        # restart, the run with the builder on Fable.
+        if offer := out["fable"]:
+            if offer["chosen"]:
+                offer["preview"] = out["preview"]
+            elif offer["offered"]:
+                models, efforts = run_models(root, folder, cfg, tier, True)
+                offer["preview"] = build_preview(
+                    {**out, "models_at": models, "efforts_at": efforts}, check, spec,
+                    _sensitive(root, base), waits=waits, note=note,
+                )  # fmt: skip
         # An approving hold, read only where a hold may stand; a spent one approves nothing.
         if (tier, stage) in HOLDS and holding.held_approves(folder):
             out["released"] = holding.release_state(root, folder, out)
@@ -2440,12 +2604,13 @@ def _start_out(root: Path, ident: str, purpose: str) -> tuple[dict, Path | None]
     "whether a factory step may start on the change",
     arg("id"),
     arg("--for", dest="purpose", choices=sorted(STARTS), required=True),
+    arg("--model", choices=[FABLE], help="show the run with its builder on Fable (454)"),
 )
 def cli_start(root: Path, args) -> int:
     if ENTRY_ID_RE.match(args.id):
         # A register id: the seed form, which opens no change before the yes (261 R4).
-        return cmd_seed_start(root, args.id, args.purpose)
-    return cmd_start(root, args.id, args.purpose)
+        return cmd_seed_start(root, args.id, args.purpose, args.model)
+    return cmd_start(root, args.id, args.purpose, args.model)
 
 
 def opening(lines: list[str], regex: re.Pattern) -> tuple[int, re.Match] | None:
@@ -5250,6 +5415,200 @@ def _unvouched_refusal(root: Path, folder: Path, path: Path) -> str | None:
             "was run")  # fmt: skip
 
 
+# What each session the factory starts started with (454 R5): one JSON row a new session, its
+# `session`, `role`, `model`, `effort` and `model_from`, appended before `claude` runs and vouched
+# whole at each append, so a `--resume` keeps its model and effort whatever the config says now.
+SESSION_STARTS = Path("runs") / "session-start.jsonl"
+# The person's word that a run's new builder sessions run on Fable (454 R11): `FABLE: <round>`, the
+# first round of the run, a line each, written by `fable` alone and vouched.
+FABLE_RECORD = Path("runs") / "fable.md"
+FABLE_LINE_RE = re.compile(r"^FABLE: (\d+)\s*$")
+
+
+def record_session_start(root: Path, folder: Path, row: dict) -> None:
+    """Append `row` to `folder`'s `SESSION_STARTS`, vouched as the whole file it makes. Raises
+    OSError when the ledger can't take it, writing nothing, which the callers let pass: that
+    session then resumes as one with no row. The caller refuses an unvouched file first
+    (`_unvouched_refusal()`), so an edited row is never vouched by the next."""
+    path = folder / SESSION_STARTS
+    before = path.read_text(encoding="utf-8") if path.is_file() else ""
+    text = before + ("\n" if before and not before.endswith("\n") else "") + json.dumps(row) + "\n"
+    _vouch(root, folder, path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def session_start(root: Path, folder: Path, session: str) -> dict | None:
+    """The row `session` started with (`record_session_start()`), or None: no row, a file the
+    ledger doesn't vouch for, or a row without a model."""
+    path = folder / SESSION_STARTS
+    if not vouched(root, folder, path):
+        return None
+    for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("session") == session:
+            return row if isinstance(row.get("model"), str) and row["model"] else None
+    return None
+
+
+def started_as(
+    root: Path, folder: Path, session: str, resumed: bool, role: str, cfg: dict,
+    tier: int | None, level: str, rnd: int | None,
+) -> tuple[str, str | None, str]:  # fmt: skip
+    """A session's `(model, effort, model_from)` (454 R5): a resumed one's from the row it started
+    with, else `model_for()`'s model and no effort; a new one's from `run_model()` and
+    `effort_for()`."""
+    if resumed:
+        row = session_start(root, folder, session)
+        if row is None:
+            return model_for(role, cfg, tier, level), None, "config"
+        effort = row.get("effort") if isinstance(row.get("effort"), str) else None
+        return row["model"], effort, "person" if row.get("model_from") == "person" else "config"
+    model, model_from = run_model(root, folder, role, cfg, tier, level, rnd)
+    return model, effort_for(root, folder, role, cfg, tier, model), model_from
+
+
+def run_first(folder: Path, rnd: int) -> int:
+    """The first round of the run round `rnd` belongs to: the newest of 1 and the restart rounds
+    at or before it (`read_restarts()`)."""
+    return max([1, *(r["round"] for r in read_restarts(folder)[0] if r["round"] <= rnd)])
+
+
+def fable_recorded(root: Path, folder: Path, first: int) -> bool:
+    """Whether the person's `fable` put the run starting at round `first` on Fable: a vouched
+    `FABLE_RECORD` holding `FABLE: <first>`."""
+    path = folder / FABLE_RECORD
+    if not vouched(root, folder, path):
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return any((m := FABLE_LINE_RE.match(line)) and int(m.group(1)) == first for line in lines)
+
+
+def run_model(
+    root: Path, folder: Path, role: str, cfg: dict, tier: int | None, level: str, rnd: int | None
+) -> tuple[str, str]:
+    """A new session's model and whose choice it was (454 R11): `fable`, `person`, for a builder
+    (`FABLE_ROLES`) of round `rnd` whose run the person put on Fable (`fable_recorded()`);
+    otherwise `model_for()`'s, `config`."""
+    model = model_for(role, cfg, tier, level)
+    if role not in FABLE_ROLES or rnd is None or is_fable(model):
+        return model, "config"
+    if fable_recorded(root, folder, run_first(folder, rnd)):
+        return FABLE, "person"
+    return model, "config"
+
+
+def next_first(folder: Path | None) -> int:
+    """The first round of the run a build's `start` would approve, as the record reads it: the
+    run the newest round belongs to, or round 1 before any (a restart's is its own round)."""
+    return run_first(folder, max(newest_round(folder), 1)) if folder is not None else 1
+
+
+def run_models(
+    root: Path, folder: Path | None, cfg: dict, tier: int | None, fable: bool
+) -> tuple[dict, dict]:
+    """`start`'s `models_at` and `efforts_at` (454 R9): each role's model at either depth, the
+    builder on Fable when `fable`, and the effort `effort_for()` gives that model."""
+    models_at, efforts_at = {}, {}
+    for level in ("light", "full"):
+        models = {
+            role: FABLE if fable and role in FABLE_ROLES else model_for(role, cfg, tier, level)
+            for role in ROLES
+        }
+        models_at[level] = models
+        efforts_at[level] = {
+            role: effort_for(root, folder, role, cfg, tier, model) for role, model in models.items()
+        }
+    return models_at, efforts_at
+
+
+def fable_reasons(root: Path, ident: str, folder: Path, restart: dict) -> list[str]:
+    """Why a restart's question recommends `yes, on Fable` (454 R10): the archived decision's
+    `## Reconsider the approach`, the run's rounds run out, a stuck or untestable stop
+    (`run_state.loop_state()`), or an earlier restart; none, no recommendation."""
+    why = []
+    if restart.get("reconsider"):
+        why.append(f"the approver wrote {RECONSIDER}")
+    state, refusal = run_state.loop_state(root, ident, None)
+    if not refusal:
+        if state.get("ran_out"):
+            why.append("the run's rounds ran out")
+        if state.get("stuck"):
+            why.append("the run stopped as stuck")
+        if state.get("untestable"):
+            why.append("the run stopped as untestable")
+    if any(r["round"] != restart["round"] for r in read_restarts(folder)[0]):
+        why.append("this would be a second restart")
+    return why
+
+
+def fable_offer(chosen: bool, rnd: int, offered: bool = False, why: list[str] = ()) -> dict:
+    """`start`'s `fable` (454 R8, R10): `chosen` by `--model fable`, the `round` its record names,
+    the `roles` on Fable, whether a restart's question `offered` `yes, on Fable` and
+    `recommended` it, for the reasons `why`, and the `preview` that answer carries, set once the
+    preview is."""
+    return {"chosen": chosen, "round": rnd, "roles": list(FABLE_ROLES), "offered": offered,
+            "recommended": bool(offered and why), "why": list(why), "preview": None}  # fmt: skip
+
+
+def fable_refusals(root: Path, purpose: str, stage: str | None, start: dict) -> list[str]:
+    """Why `--model fable` can't name Fable for this run (454 R8): autopilot's run, a spec's
+    gate, or a next builder session that would be resumed, not new."""
+    out = []
+    if autopilot_running(root):
+        out.append("autopilot never runs a session on Fable: only the person's word puts one there")
+    if purpose != "build":
+        out.append(f"--model fable is for --for build: the builder alone runs on Fable, not a "
+                   f"{purpose}")  # fmt: skip
+    if stage == "build" or start.get("upgraded") or start.get(REASK):
+        out.append(
+            "the run's next builder session would be resumed, not new: Fable starts only with a "
+            "new session"
+        )
+    return out
+
+
+@memo_call
+def cmd_fable(root: Path, ident: str) -> int:
+    """The person's word that the run `start --model fable` showed runs its new builder sessions on
+    Fable (454 R11): `FABLE: <round>` appended to `runs/fable.md`, vouched, the round `start`'s
+    `fable.round`, once. Refused, writing nothing, in an agent's session, under autopilot, wherever
+    `start --for build --model fable` refuses, and on a record the script didn't write. Writes
+    nothing else."""
+    if why := _agent_refusal("fable"):
+        return emit({"refusals": [why]}, 1)
+    out, folder = _start_out(root, ident, "build", fable=True)
+    if out["refusals"]:
+        return emit({"change": out["change"], "refusals": out["refusals"]}, 1)
+    rnd, path = out["fable"]["round"], folder / FABLE_RECORD
+    done = {"change": folder.name, "round": rnd, "record": FABLE_RECORD.as_posix()}
+    if why := _unvouched_refusal(root, folder, path):
+        return emit({**done, "refusals": [why]}, 1)
+    before = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if f"FABLE: {rnd}" in before.splitlines():
+        return emit({**done, "written": False, "refusals": []})
+    text = before + ("\n" if before and not before.endswith("\n") else "") + f"FABLE: {rnd}\n"
+    try:
+        _vouch(root, folder, path, text)
+    except OSError as e:
+        return emit({**done, "refusals": [f"couldn't record it in the ledger: {e}"]}, 1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return emit({**done, "written": True, "refusals": []})
+
+
+@command(
+    "fable",
+    "record the person's word that this run's new builder sessions run on Fable",
+    arg("id"),
+)
+def cli_fable(root: Path, args) -> int:
+    return cmd_fable(root, args.id)
+
+
 def landed_build(root: Path) -> str:
     """The change as a landing gates it: its commit, rebased onto the base branch."""
     return (_git(root, "rev-parse", "HEAD") or "")[:16]
@@ -6904,6 +7263,12 @@ def cpu_reading() -> dict | None:
         return None
 
 
+# The person's effort setting, never a session's (454 R7), and the switch that keeps a session
+# from starting workflow agents.
+EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL"
+NO_WORKFLOWS_ENV = "CLAUDE_CODE_DISABLE_WORKFLOWS"
+
+
 def child_env(cpus: int | None = None) -> dict[str, str]:
     """The environment for every host command and agent session the factory starts (293): the
     check and the build, the worktree setup, the UI server, the screenshot command and `claude`.
@@ -6918,11 +7283,15 @@ def child_env(cpus: int | None = None) -> dict[str, str]:
     `ROUND_ENV` either, which only `_run_check()` sets, for a round check (321 R5). It starts
     from `host_env()`, so none of them finds the plugin's own virtual environment on `PATH`
     (332). Nor a session's own `CLAUDE_CODE_SHELL_PREFIX` (363): a wrapper `_claude()` wrote is
-    taken out, a host's own kept."""
+    taken out, a host's own kept. Nor the person's `CLAUDE_CODE_EFFORT_LEVEL`, and always
+    `CLAUDE_CODE_DISABLE_WORKFLOWS=1` (454 R7): a session's effort is its `--effort` flag alone, and
+    no setting of the person's fans out workflow agents the factory neither sees nor counts."""
     markers = (
         AUTOPILOT_RUN_ENV, landing.TRAIN_RUN_ENV, *ROUND_ENV, MACHINE_HELD, AGENT_SESSION_ENV,
+        EFFORT_ENV,
     )  # fmt: skip
     env = {k: v for k, v in host_env().items() if k not in markers}
+    env[NO_WORKFLOWS_ENV] = "1"
     # A session's own command wrapper (363) reaches nothing it runs; a host's own prefix does.
     if COMMAND_PREFIX_RE.match(PurePosixPath(env.get(SHELL_PREFIX_ENV, "")).name):
         del env[SHELL_PREFIX_ENV]
@@ -9379,16 +9748,20 @@ def cost_rows(folder: Path) -> list[dict]:
 def record_cost(
     folder: Path, session: str, role: str, model: str, figures: dict,
     started: str | None = None, ended: str | None = None, tagged: dict | None = None,
+    *, effort: str | None = None, model_from: str = "config",
 ) -> None:  # fmt: skip
     """Add one run's figures to the change's `runs/costs.jsonl`, with its session, role and
-    model, when it `started` and `ended` (`_utc_now()`'s form, taken around the `claude` call:
-    what `sdlc`'s close times the change's lead from), and what `tagged` says it was for: its
-    `purpose`, `task`, and `round` or `land` (`cmd_agent()`). Numbers and names only, never a
-    prompt or a reply."""
+    model, the `effort` it passed (None when it passed no flag, `effort_args()`) and whose choice
+    the model was, `person` or `config` (454 R6), when it `started` and `ended` (`_utc_now()`'s
+    form, taken around the `claude` call: what `sdlc`'s close times the change's lead from), and
+    what `tagged` says it was for: its `purpose`, `task`, and `round` or `land` (`cmd_agent()`).
+    Numbers and names only, never a prompt or a reply."""
     path = folder / COSTS
     path.parent.mkdir(parents=True, exist_ok=True)
     times = {k: v for k, v in (("started", started), ("ended", ended)) if v}
-    row = {"session": session, "role": role, "model": model, **figures, **times, **(tagged or {})}
+    passed = effort if effort_args(effort) else None
+    row = {"session": session, "role": role, "model": model, "effort": passed,
+           "model_from": model_from, **figures, **times, **(tagged or {})}  # fmt: skip
     line = json.dumps(row)
     with path.open("a", encoding="utf-8", newline="\n") as f:
         f.write(line + "\n")
@@ -10268,6 +10641,27 @@ def cmd_agent(
         session, how = ids[-1], "--resume"
     else:
         session, how = str(uuid.uuid4()), "--session-id"
+    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
+    # The round the session works on, none at the landing.
+    if task in LAND_TASKS:
+        rnd = None
+    elif task in ("mend", REASK):
+        rnd = mend_round(state, role)
+    elif task in ("decided", "direct"):
+        rnd = state["round"] or state["built"]
+    else:
+        rnd = state["round"]
+    # Its model and effort, kept from its start by a resume (454 R5); never Fable under autopilot
+    # (R13), and never a row added to a record the script didn't write.
+    model, effort, model_from = started_as(
+        root, folder, session, resumed, role, cfg, tier, state["depth"], rnd
+    )
+    if is_fable(model) and autopilot_running(root):
+        why = f"autopilot never runs a session on Fable: the {role} would run on {model}"
+        return emit({"change": folder.name, "task": task, "role": role, "problem": why}, 1)
+    if not resumed and (why := _unvouched_refusal(root, folder, folder / SESSION_STARTS)):
+        return emit({"refusals": [why]}, 1)
     # The session's weight in the machine's pool (355 R4), taken once nothing that needs no hold
     # is left to refuse it, before the screenshots and anything the run records, and held until
     # the session ends; past the wait, a problem, the folder as it was but for the wait's row
@@ -10332,6 +10726,14 @@ def cmd_agent(
             return emit(
                 {"refusals": [f"couldn't record the intent's closes: in the ledger: {e}"]}, 1
             )
+        # What a new session starts with, before it runs (454 R5): the last check that can refuse.
+        if not resumed:
+            row = {"session": session, "role": role, "model": model, "effort": effort,
+                   "model_from": model_from}  # fmt: skip
+            # A row the ledger can't take is left out: its resume then runs as one with no
+            # row, on `model_for()`'s model and no effort (R5), never a stop.
+            with suppress(OSError):
+                record_session_start(root, folder, row)
         # A reask's session is never the role's to resume (264 R5): its next step resumes the one
         # that did the work.
         if not resumed and task not in (REASK, "land-reask"):
@@ -10343,21 +10745,11 @@ def cmd_agent(
             _record_land(root, folder, LAND_TASK_STEP[task])
         elif task in ("mend", REASK):
             step_before = _record_mend(folder, mend_round(state, role), role)
-        meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
-        tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
-        model = model_for(role, cfg, tier, state["depth"])
         argv = ["claude", "-p", prompt, "--agent", f"sdlc-factory:{agent_name(role)}"]
-        argv += ["--model", model, "--permission-mode", cfg["mode"]]
+        argv += ["--model", model, *effort_args(effort), "--permission-mode", cfg["mode"]]
         argv += ["--output-format", "stream-json", "--verbose", how, session]
         # What the run is for, fixed now, from the task, its round and the rows before it (174).
-        if task in LAND_TASKS:
-            where = {"land": land_round(folder)}
-        elif task in ("mend", REASK):
-            where = {"round": mend_round(state, role)}
-        elif task in ("decided", "direct"):
-            where = {"round": state["round"] or state["built"]}
-        else:
-            where = {"round": state["round"]}
+        where = {"land": land_round(folder)} if task in LAND_TASKS else {"round": rnd}
         first = state.get("first") or 1
         rnd, land = where.get("round"), where.get("land")
         purpose = purpose_of(task, role, rnd, first, land, cost_rows(folder))
@@ -10377,8 +10769,10 @@ def cmd_agent(
     )
     calls = streamed[0] if streamed else None
     if figures:
-        record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
+        record_cost(folder, session, role, model, figures, started, _utc_now(), tagged,
+                    effort=effort, model_from=model_from)  # fmt: skip
     out = {"change": folder.name, "task": task, "role": role, "model": model, "session": session}
+    out["effort"] = effort if effort_args(effort) else None
     out.update(to=target.relative_to(root).as_posix() if target else None, exit=code)
     if note:
         out["note"] = note
@@ -10539,17 +10933,28 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
     else:
         target = run / "intents" / f"{seed}.md"
     cfg, _ = load_config(main)
+    # Its effort, by its own key (454 R4), recorded as it starts (R5).
+    effort = effort_for(main, None, role, cfg, None, AUTOPILOT_MODEL)
+    if why := _unvouched_refusal(main, run, run / SESSION_STARTS):
+        return emit({"refusals": [why]}, 1)
     # Its weight in the machine's pool (355 R4), before anything is written; past the wait, a
     # problem with nothing recorded (R8).
     try:
         with agent_hold(main, cfg["machine"], f"autopilot-{task}"):
             session = str(uuid.uuid4())
+            row = {"session": session, "role": role, "model": AUTOPILOT_MODEL, "effort": effort,
+                   "model_from": "config"}  # fmt: skip
+            # A row the ledger can't take is left out: its resume then runs as one with no
+            # row, on `model_for()`'s model and no effort (R5), never a stop.
+            with suppress(OSError):
+                record_session_start(main, run, row)
             sessions = run / "runs" / f"{role}.sessions"
             sessions.parent.mkdir(parents=True, exist_ok=True)
             with sessions.open("a", encoding="utf-8", newline="\n") as f:
                 f.write(session + "\n")
             argv = ["claude", "-p", prompt, "--agent", f"sdlc-factory:{role}"]
-            argv += ["--model", AUTOPILOT_MODEL, "--permission-mode", cfg["mode"]]
+            argv += ["--model", AUTOPILOT_MODEL, *effort_args(effort)]
+            argv += ["--permission-mode", cfg["mode"]]
             argv += ["--output-format", "stream-json", "--verbose", "--session-id", session]
             started = _utc_now()
             code, replies, problem, figures, *_ = _claude(argv, main)
@@ -10558,7 +10963,7 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
         return emit({"task": task, "role": role, "problem": _agent_wait_problem(e)}, 1)
     if figures:
         record_cost(run, session, role, AUTOPILOT_MODEL, figures, started, _utc_now(),
-                    {"purpose": "autopilot", "task": task})  # fmt: skip
+                    {"purpose": "autopilot", "task": task}, effort=effort)  # fmt: skip
     out = {"task": task, "role": role, "model": AUTOPILOT_MODEL, "session": session,
            "to": target.relative_to(main).as_posix(), "exit": code}  # fmt: skip
     if note:
@@ -11386,7 +11791,7 @@ def deleted_sides(root: Path) -> list[dict]:
 # `--continue`, so they go into the rebased commit and the rebase never refuses on them.
 RESOLVE_RECORDS = (
     COSTS, LAND_STEP, LAND_TIMES, Path("runs") / "builder.sessions",
-    Path("runs") / "resolver.sessions", MACHINE_WAITS, MACHINE_USE,
+    Path("runs") / "resolver.sessions", MACHINE_WAITS, MACHINE_USE, SESSION_STARTS,
 )  # fmt: skip
 
 
@@ -11584,7 +11989,13 @@ SEED_SETUP = "setup"
 # What `open-seed` moves from the seed folder into the change's, as they are: the spec-writer's
 # session and figures, so the change's cost counts its run, its questions, and the revisions'
 # words, so a later `--revise` id follows on.
-SEED_MOVES = (Path("runs") / "spec-writer.sessions", COSTS, SPEC_QUESTIONS, Path("decisions.md"))
+SEED_MOVES = (
+    Path("runs") / "spec-writer.sessions",
+    COSTS,
+    SPEC_QUESTIONS,
+    Path("decisions.md"),
+    SESSION_STARTS,
+)
 # The line `sdlc.py new` ends with, naming the change it made, and the one naming the issue it
 # opened. `CREATED_RE` is a copy of autopilot's, pinned by a test.
 CREATED_RE = re.compile(r"^■ (\d{3,}-[a-z0-9][a-z0-9-]*) — tier")
@@ -12104,6 +12515,15 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
         return emit({"seed": seed, "refusals": refusals}, 1)
     cfg, _ = load_config(main)
     role = "spec-writer"
+    # Its model and effort, a resume's from its start (454 R5); never Fable under autopilot (R13).
+    session = ids[-1] if resumed else str(uuid.uuid4())
+    model, effort, model_from = started_as(main, folder, session, resumed, role, cfg, 2, "full",
+                                           None)  # fmt: skip
+    if is_fable(model) and autopilot_running(main):
+        why = f"autopilot never runs a session on Fable: the {role} would run on {model}"
+        return emit({"seed": seed, "task": "spec", "role": role, "problem": why}, 1)
+    if not resumed and (why := _unvouched_refusal(main, folder, folder / SESSION_STARTS)):
+        return emit({"seed": seed, "refusals": [why]}, 1)
     hold = ExitStack()
     # Its weight in the machine's pool (355 R4), before anything is written (R8).
     try:
@@ -12112,18 +12532,22 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
         return emit({"seed": seed, "task": "spec", "role": role,
                      "problem": _agent_wait_problem(e)}, 1)  # fmt: skip
     with hold:
+        how = "--resume" if resumed else "--session-id"
+        if not resumed:
+            row = {"session": session, "role": role, "model": model, "effort": effort,
+                   "model_from": model_from}  # fmt: skip
+            # A row the ledger can't take is left out: its resume then runs as one with no
+            # row, on `model_for()`'s model and no effort (R5), never a stop.
+            with suppress(OSError):
+                record_session_start(main, folder, row)
         (folder / "runs").mkdir(parents=True, exist_ok=True)
         if scaffold is not None:
             (folder / "spec.md").write_text(scaffold, encoding="utf-8", newline="\n")
-        if resumed:
-            session, how = ids[-1], "--resume"
-        else:
-            session, how = str(uuid.uuid4()), "--session-id"
+        if not resumed:
             with sessions.open("a", encoding="utf-8", newline="\n") as f:
                 f.write(session + "\n")
-        model = model_for(role, cfg, 2, "full")
         argv = ["claude", "-p", seed_spec_prompt(main, folder, words, recheck)]
-        argv += ["--agent", f"sdlc-factory:{role}", "--model", model]
+        argv += ["--agent", f"sdlc-factory:{role}", "--model", model, *effort_args(effort)]
         argv += ["--permission-mode", cfg["mode"], "--output-format", "stream-json", "--verbose"]
         argv += [how, session]
         tagged = {"purpose": purpose_of("spec", role, None, 1, None, cost_rows(folder)),
@@ -12132,7 +12556,8 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
         code, replies, problem, figures, *_ = _claude(argv, main)
         note = AGENT_HOLD.get("note")
     if figures:
-        record_cost(folder, session, role, model, figures, started, _utc_now(), tagged)
+        record_cost(folder, session, role, model, figures, started, _utc_now(), tagged,
+                    effort=effort, model_from=model_from)  # fmt: skip
     out = {"seed": seed, "task": "spec", "role": role, "model": model, "session": session,
            "to": (folder / SPEC_DRAFT).relative_to(main).as_posix(), "exit": code}  # fmt: skip
     if note:
@@ -12323,7 +12748,7 @@ def missing_waits(folder: Path, seeds: dict) -> list[str]:
 
 
 @memo_call
-def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
+def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None) -> int:
     """Whether a build may start on seed `seed`'s drafts, and what it will run with, as `start`
     says for a change: the run's fields for the draft's tier, the seed's, and the question and
     preview the script words (`seed_question()`, `seed_preview()`), for the group `entry.md` holds
@@ -12335,8 +12760,11 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     (`missing_nits()`), a `depends_on:` that leaves out a change the group's `After:` seeds wait
     on (`missing_waits()`), or no base. A Tier 2 with no spec draft, no nit in the group and a
     `depends_on:` wait is asked the hold alone (`hold_only`, 294 R9): it opens with no spec,
-    held at `stage: plan`, and its spec is drafted when the hold is released."""
+    held at `stage: plan`, and its spec is drafted when the hold is released. `model` `fable`
+    shows the run with its builder on Fable, as `start` does for a change (454 R8), refused under
+    autopilot."""
     main = main_checkout(root)
+    fable = model == FABLE
     folder = seed_folder(main, seed)
     cfg, warnings = load_config(main)
     text, meta, _ = _seed_draft(folder)
@@ -12369,6 +12797,8 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
             f"the drafts don't take in {_listed(missing)} on a `Nits taken in:` line in {where}: "
             f"add it, then run start {seed} again"
         )
+    if fable:
+        refusals += fable_refusals(main, purpose, None, out)
     out["ids"] = ids
     # A nit the drafts take in beyond the group must be free (371 R14): `sdlc.py nits` is read
     # only then, so drafts taking in none cost no `sdlc.py` call.
@@ -12401,10 +12831,8 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     if refusals:
         return emit(out, 1)
     out["light"] = {**cfg["light"], "reviewers": light_reviewers(cfg, tier)}
-    out["models_at"] = {
-        level: {role: model_for(role, cfg, tier, level) for role in ROLES}
-        for level in ("light", "full")
-    }
+    out["models_at"], out["efforts_at"] = run_models(main, folder, cfg, tier, fable)
+    out["fable"] = fable_offer(True, 1) if fable else None
     base = out["base"]
     check = _base_check(main, base)
     serving = serving_clause(meta.get("serves") or "", _outcome_names(config, open_ids))
@@ -12417,13 +12845,15 @@ def cmd_seed_start(root: Path, seed: str, purpose: str) -> int:
     out["waits_on"] = waits
     out["warnings"] += warned
     if out["waits_on"]:
-        run = run_digest(_run_fields(main, tier), check, _sensitive(main, base),
+        run = run_digest(_run_fields(main, tier, folder, fable), check, _sensitive(main, base),
                          _base_command(main, base, "round_check"))  # fmt: skip
         out["question"], out["hold"] = holding.held_question(
             out["question"], out["waits_on"], f"NNN-{out['slug']}", seed=True,
             spec_on_release=hold_only, run=run,
         )  # fmt: skip
     out["preview"] = seed_preview(text, spec, out, check, setup=setup, waits=waits or None)
+    if out["fable"]:
+        out["fable"]["preview"] = out["preview"]
     shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if spec else None,
              "ids": ids, "setup": setup, "hold_only": hold_only}  # fmt: skip
     (folder / SEED_SHOWN).write_text(json.dumps(shown) + "\n", encoding="utf-8", newline="\n")
@@ -12666,10 +13096,17 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         moved = seeded_spec(scaffold, draft.read_text(encoding="utf-8"), number)
         target.write_text(moved, encoding="utf-8", newline="\n")
         draft.unlink()
+    # The sessions' start rows, vouched under the seed's folder, are vouched again under the
+    # change's, so its first new session can add to them (454 R5).
+    starts = folder / SESSION_STARTS
+    trusted = starts.read_text(encoding="utf-8") if vouched(main, folder, starts) else None
     for rel in SEED_MOVES:
         if (folder / rel).is_file():
             (change / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.move(folder / rel, change / rel)
+    if trusted is not None:
+        with suppress(OSError):
+            _vouch(main, change, change / SESSION_STARTS, trusted)
     try:
         record_closes(main, change)
     except OSError as e:
