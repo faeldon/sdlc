@@ -4653,7 +4653,7 @@ def test_the_board_shows_the_gate_queue(repo) -> None:
         for token, fd in tickets:
             factory._drop_ticket(common, token, fd)
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    strip = re.search(r"function gateQueue\(q, m\) \{(.*?)\n\}", page, re.S)
+    strip = re.search(r"function gateQueue\(q, m, now\) \{(.*?)\n\}", page, re.S)
     assert strip and "h(" in strip.group(1) and "HTML" not in strip.group(1), "drawn by h()"
     assert "st.gate_queue" in page
 
@@ -4676,7 +4676,7 @@ def test_the_board_strip_names_each_kind(repo) -> None:
         for token, fd in tickets:
             factory._drop_ticket(common, token, fd)
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    strip = re.search(r"function gateQueue\(q, m\) \{(.*?)\n\}", page, re.S).group(1)
+    strip = re.search(r"function gateQueue\(q, m, now\) \{(.*?)\n\}", page, re.S).group(1)
     assert "${g.kind}" in strip and "g.weight" in strip and "h(" in strip, strip
 
 
@@ -4793,7 +4793,7 @@ def test_the_machine_lines_are_built_as_text() -> None:
     names: the card's whole wait in its title, as `status` says it."""
     _, script = _page_parts()
     assert re.search(r"function machineWait\(w\) \{", script)
-    assert re.search(r"function machineLine\(m\) \{", script)
+    assert re.search(r"function machineLine\(m, now\) \{", script)
     assert "waiting for the machine: place " in script
     for words in ("slots full", "memory pressure", "cause unknown", " mem ${mem}", "slots used"):
         assert words in script, words
@@ -4803,33 +4803,13 @@ def test_the_machine_lines_are_built_as_text() -> None:
     card = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
     assert "machineWait(c.machine_wait)" in card, "the card draws its wait"
     render = re.search(r"function render\(st\) \{(.*?)\n\}", script, re.S).group(1)
-    assert "gateQueue(st.gate_queue, st.machine)" in render, "the strip is given the pool"
+    assert "gateQueue(st.gate_queue, st.machine, st.at)" in render, "the strip is given the pool"
 
 
-def _machine_line(machine: dict) -> str:
-    """The page's `machineLine()` on `machine`, run under node over the stand-in DOM, as text."""
-    _, script = _page_parts()
-    helper = re.search(r"^function h\(tag, attrs, \.\.\.children\) \{.*?^\}$", script, re.S | re.M)
-    line = re.search(r"^function machineLine\(m\) \{.*?^\}$", script, re.S | re.M)
-    assert helper and line, "h() and machineLine()"
-    program = "\n".join(
-        [
-            '"use strict";',
-            _FAKE_DOM,
-            helper.group(0),
-            line.group(0),
-            "const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));",
-            "process.stdout.write(JSON.stringify(machineLine(input)));",
-        ]
-    )
-    out = subprocess.run(
-        ["node", "-e", program],
-        input=json.dumps(machine),
-        capture_output=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return _text(json.loads(out.stdout))
+def _machine_line(machine: dict, now: float) -> str:
+    """The page's `machineLine()` on `machine`, served at `now`, run under node over the
+    stand-in DOM, as text."""
+    return _text(_run_cards("machineLine(input.m, input.now)", {"m": machine, "now": now}))
 
 
 @needs_node
@@ -4852,9 +4832,12 @@ def test_the_strip_says_the_cpu_reading_beside_memory(repo, figures, said) -> No
         # Written once the step holds its slots: taking them keeps a reading of its own.
         path = _common(repo) / factory.MACHINE_READING
         path.write_text(json.dumps(reading), encoding="utf-8")
-        got = board.state(repo)["machine"]
-    # 455 R4: the heading line says the cpu reading, then the memory word, then the legend.
-    assert _machine_line(got) == f"Machine{said} mem okagent 1"
+        st = board.state(repo)
+    # 455 R4: the heading line says the cpu reading, then the memory word, then the legend; 459:
+    # the memory word says the reading's age against the state's served time, `at`.
+    served = datetime(2026, 12, 18, 12, 10, tzinfo=UTC).timestamp()
+    assert _machine_line(st["machine"], served) == f"Machine{said} mem ok · 3m agoagent 1"
+    assert isinstance(st["at"], float), "the state says when it was served"
 
 
 @pytest.mark.portable
@@ -5184,6 +5167,45 @@ MACHINE = {"slots": 10, "used": 8, "by_kind": {"gate": 7, "agent": 1},
            "reading": {"pressure": False, "at": "2026-12-18T10:00:00Z"}}  # fmt: skip
 QUEUED = [{"change": "003-draft-export", "kind": "gate", "weight": 3, "level": "land",
            "dependents": 1, "waited": 125, "cause": "memory"}]  # fmt: skip
+# `MACHINE`'s reading's `at`, as seconds: the board's served time, `st.at`, is counted from it.
+READ_AT = datetime(2026, 12, 18, 10, tzinfo=UTC).timestamp()
+
+
+@needs_node
+def test_the_strip_says_its_reading_age_and_stale_past_the_bound() -> None:
+    """459: the strip says the reading's age beside its memory label, counted from the served
+    time; past `MACHINE_STALE_SECONDS` both labels read `stale` in their own muted style, never
+    `ok` or `over`, with no CPU bar, the exact `read at` still their title."""
+    _, script = _page_parts()
+    bound = re.search(r"^const MACHINE_STALE_SECONDS = (\d+);", script, re.M)
+    assert bound, "a named staleness bound"
+    bound = int(bound.group(1))
+    loaded = {**MACHINE, "reading": {**MACHINE["reading"], "load": 11.66, "cores": 10,
+                                     "pressure": True}}  # fmt: skip
+    got = _run_cards(
+        "input.ages.map(a => machineLine(input.m, input.at + a))",
+        {"m": loaded, "at": READ_AT, "ages": [bound, bound + 1, 7200]},
+    )
+    texts = [_text(t) for t in got]
+    assert texts == ["Machine cpu 11.7/10 mem pressure · 5m agogate 7agent 1",
+                     "Machine cpu stale mem stale · 5m agogate 7agent 1",
+                     "Machine cpu stale mem stale · 2h 0m agogate 7agent 1"], texts  # fmt: skip
+
+    def spans(tree) -> list[dict]:
+        return [n["attrs"] for n in _nodes(tree, "span")
+                if n["attrs"].get("class", "").startswith(("m-cpu", "m-mem"))]  # fmt: skip
+
+    def bars(tree) -> list[dict]:
+        return [n for n in _nodes(tree, "div") if n["attrs"].get("class") == "cpu-bar"]
+
+    assert [s["class"] for s in spans(got[0])] == ["m-cpu over", "m-mem over"], "fresh: as usual"
+    assert bars(got[0]), "fresh: the bar"
+    for stale in got[1:]:
+        assert [s["class"] for s in spans(stale)] == ["m-cpu stale", "m-mem stale"]
+        assert [s["title"] for s in spans(stale)] == ["read at 2026-12-18T10:00:00Z"] * 2
+        assert not bars(stale), "no bar for a stale reading"
+    css = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    assert re.search(r"\.m-cpu\.stale, \.m-mem\.stale \{[^}]*var\(--muted\)", css)
 
 
 @needs_node
@@ -5200,11 +5222,12 @@ def test_the_strip_says_cpu_only_when_read() -> None:
     half = {**MACHINE, "reading": {**MACHINE["reading"], "load": 11.66}}
     empty = {"slots": 0, "used": 0, "by_kind": {}, "by_admission": {"fit": 0, "weight": 0},
              "reading": None}  # fmt: skip
-    got = _run_cards("input.map(machineLine)", [loaded, under, half, empty])
+    got = _run_cards(f"input.map(m => machineLine(m, {READ_AT + 180}))",
+                     [loaded, under, half, empty])  # fmt: skip
     texts = [_text(t) for t in got]
-    assert texts == ["Machine cpu 11.7/10 mem okgate 7agent 1",
-                     "Machine cpu 5.0/10 mem pressuregate 7agent 1",
-                     "Machine mem okgate 7agent 1", "Machine mem –"], texts  # fmt: skip
+    assert texts == ["Machine cpu 11.7/10 mem ok · 3m agogate 7agent 1",
+                     "Machine cpu 5.0/10 mem pressure · 3m agogate 7agent 1",
+                     "Machine mem ok · 3m agogate 7agent 1", "Machine mem –"], texts  # fmt: skip
 
     def spans(tree, cls: str) -> list[dict]:
         return [n for n in _nodes(tree, "span") if n["attrs"].get("class", "").startswith(cls)]
@@ -5241,8 +5264,10 @@ def test_the_strip_says_cpu_only_when_read() -> None:
     assert legend == [("k-gate", "gate 7"), ("k-agent", "agent 1")], legend
     assert not _nodes(got[3], "ul"), "no legend with no holds"
 
-    strip = _run_cards("[gateQueue(input.q, input.m), gateQueue([], input.m), gateQueue([], null)]",
-                       {"q": QUEUED, "m": MACHINE})  # fmt: skip
+    strip = _run_cards("[gateQueue(input.q, input.m, input.now), gateQueue([], input.m, input.now),"
+                       " gateQueue([], null, input.now)]",
+                       {"q": QUEUED, "m": MACHINE, "now": READ_AT + 180})  # fmt: skip
+    assert "mem ok · 3m ago" in _text(strip[0]), "the strip is given the served time"
     [row] = [n for n in _nodes(strip[0], "li") if n["attrs"].get("class") == "row"]
     assert _text(row) == "1. 003 gate · memory pressure · waited 2m", _text(row)
     assert row["attrs"]["title"] == "3 slots · land · 1 change waiting on it · 003-draft-export"

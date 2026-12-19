@@ -1253,7 +1253,9 @@ slots, `status` also prints `Machine: <used> of <slots> slots in use (…); slot
 by fixed weight <n>`. The board's Machine strip, one row under its header, shows three parts.
 Machine is headed `Machine cpu 11.7/10 mem ok`: the load against the cores, in the wait colour
 while it passes them, and `mem ok`, `mem pressure` or `mem –` (no reading yet), from the memory
-reading the last wait decided on, its time on hover. `cpu` shows only when that reading holds
+reading the last wait decided on, its age after it (`mem ok · 3m ago`) and its time on hover;
+past five minutes old both words read `stale`, muted, with no load bar, and `status` says the
+same age after its `cpu` figure. `cpu` shows only when that reading holds
 both figures: a step admitted by its fixed weight, on Windows, or with `SDLC_NO_CPU_READING=1`
 takes none, so neither says `cpu`. Under it, a meter of the pool's slots, each filled by the kind
 of step holding it, from the holds the running steps keep, a hand gate's among them, read as

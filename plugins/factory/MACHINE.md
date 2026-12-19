@@ -105,6 +105,11 @@ Machine, opens with a heading line like `Machine cpu 11.7/10 mem ok`:
   `cpu` text at all, never a stand-in.
 - `mem ok` or `mem pressure` is the last memory reading a waiting step took, `mem –` before the
   first. Hovering either word gives when the reading was taken, and `stalled` when it marks it.
+- `· 3m ago` after the memory word is the reading's age when the board last read its state. A
+  step takes a reading only as it waits for slots, so between steps none is taken: past five
+  minutes both words read `stale` (`cpu stale`, `mem stale · 2h 0m ago`), muted, and the CPU
+  bar is left out, so an old reading never passes for a live one. `status`'s line says the same
+  age after its `cpu` figure.
 
 Under it is a meter of the pool's slots, one cell a slot, each booked cell coloured by the kind
 of step holding it. Assistive tech reads it as `8 of 10 slots used`: **booked** slots, the

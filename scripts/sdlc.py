@@ -13851,7 +13851,8 @@ def print_status(a: dict) -> None:
     # The slots live holds take, by kind, and how they were admitted (366 R13), and a newer
     # `claude`'s rule matching (425): left out while nothing holds any and the note is unset,
     # which is most of the time. The last reading's CPU load over the usable cores ends it
-    # (449), only while the reading has both.
+    # (449), only while the reading has both, then how long ago it was taken (459), so an old
+    # reading never reads as current.
     if (m := a.get("machine")) and (m["used"] or m.get("rules")):
         kinds = ", ".join(f"{k} {n}" for k, n in m["by_kind"].items())
         by = m["by_admission"]
@@ -13859,6 +13860,8 @@ def print_status(a: dict) -> None:
         cpu = ""
         if r.get("load") is not None and r.get("cores") is not None:
             cpu = f" · cpu {r['load']:.1f}/{r['cores']}{', stalled' if r.get('stalled') else ''}"
+            if taken := factory_records._run_time(r.get("at")):
+                cpu += f" · {_ago(time.time() - taken.timestamp())} ago"
         print(
             f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
             f"slots by measured fit {by['fit']}, by fixed weight {by['weight']}{cpu}"

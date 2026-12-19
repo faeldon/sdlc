@@ -950,7 +950,7 @@ def test_the_board_counts_holds_by_admission(tmp_path) -> None:
             os.close(fd)
     assert used["by_admission"] == {"fit": 2, "weight": 1}, used
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    line = re.search(r"function machineLine\(m\) \{(.*?)\n\}", page, re.S).group(1)
+    line = re.search(r"function machineLine\(m, now\) \{(.*?)\n\}", page, re.S).group(1)
     assert "by_admission" in line and "slots by measured fit" in line and "by fixed weight" in line
 
 
@@ -1061,8 +1061,8 @@ def test_the_reading_gives_its_cpu_figures_when_well_formed(written, got) -> Non
 @pytest.mark.parametrize(
     ("written", "said"),
     [
-        (CPU, " · cpu 11.7/10"),
-        ({"load": 3, "cores": 8, "stalled": True}, " · cpu 3.0/8, stalled"),
+        (CPU, " · cpu 11.7/10 · 3m ago"),
+        ({"load": 3, "cores": 8, "stalled": True}, " · cpu 3.0/8, stalled · 3m ago"),
         ({}, ""),
         ({"load": 11.7, "cores": 0, "stalled": False}, ""),
     ],
@@ -1071,10 +1071,13 @@ def test_status_says_the_cpu_reading_beside_the_slots(
     tmp_path, capsys, monkeypatch, written, said
 ) -> None:
     """449: `machine_use()` passes the reading's CPU figures through, and `status`'s `Machine`
-    line ends with `cpu <load>/<cores>`, the load to one decimal, and `stalled` when PSI said so;
-    with no figures (an older factory's reading, or one that won't read), no `cpu` words."""
+    line ends with `cpu <load>/<cores>`, the load to one decimal, and `stalled` when PSI said so,
+    then the reading's age (459); with no figures (an older factory's reading, or one that won't
+    read), no `cpu` words."""
     root = _change(tmp_path)
-    reading = {"pressure": False, "at": AT, **written}
+    # 459: read 3 minutes and a few seconds ago, so the age reads `3m` however slow the run.
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 185))
+    reading = {"pressure": False, "at": at, **written}
     (_common(root) / factory.MACHINE_READING).write_text(json.dumps(reading), encoding="utf-8")
     fds = _live_holds(root, HELD)
     try:

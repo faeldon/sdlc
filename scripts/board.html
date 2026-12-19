@@ -179,6 +179,8 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .m-headline { display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; }
 .m-cpu, .m-mem { color: var(--muted); font-variant-numeric: tabular-nums; }
 .m-cpu.over, .m-mem.over { color: var(--wait); font-weight: 600; }
+/* A reading past MACHINE_STALE_SECONDS (459): muted and slanted, its words saying `stale`. */
+.m-cpu.stale, .m-mem.stale { color: var(--muted); font-style: italic; }
 .cpu-bar { height: 3px; border-radius: 2px; background: var(--chip); overflow: hidden; max-width: 286px; }
 .cpu-bar .fill { height: 100%; background: var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; padding: 0; list-style: none; color: var(--muted); }
@@ -1193,18 +1195,30 @@ function machineWait(w) {
     icon(`cause-${cause}`, CAUSE_WORDS[cause]), dur(w.waited));
 }
 
+// How old the Machine strip's reading may be before its words read `stale` (459): a step takes a
+// reading only as it waits for slots, so between steps none is taken, and a reading older than
+// five minutes says too little of the machine now to be drawn as current.
+const MACHINE_STALE_SECONDS = 300;
+
 // The strip's pool (359 R8, 450 R7, 455 R4, R5), from `st.machine` alone: a heading line, `cpu
 // <load>/<cores>` only when the reading holds both, never a stand-in figure, in the wait colour
 // while load passes the cores, and `mem ok`, `mem pressure` or `mem –`, each titled with when the
 // reading was taken; a meter of the slots, each filled by the kind of step holding it, labelled
 // by the slots used, its title the split by how each was admitted (366 R13); a CPU-load bar only
-// with both figures; and a legend of the kinds holding slots, in their meter colours.
-function machineLine(m) {
+// with both figures; and a legend of the kinds holding slots, in their meter colours. 459: the
+// memory word ends with the reading's age, ` · 3m ago`, counted from `now`, the time the state
+// was served (`st.at`); past `MACHINE_STALE_SECONDS` both words read `stale`, muted, never `ok`
+// or the wait colour, and the bar is left out, so an old reading never passes for a live one.
+function machineLine(m, now) {
   if (!m) return null;
   const r = m.reading;
+  const age = r ? Math.max(Math.round(now - Date.parse(r.at) / 1000), 0) : NaN;
+  const stale = age > MACHINE_STALE_SECONDS;
+  const ago = Number.isFinite(age) ? ` · ${dur(age)} ago` : null;
   const both = Boolean(r && Number.isFinite(r.load) && Number.isFinite(r.cores) && r.cores > 0);
   const when = !r ? "no memory reading yet" : `read at ${r.at}${r.stalled === true ? " · stalled" : ""}`;
-  const mem = !r || (r.pressure !== true && r.pressure !== false) ? "–" : r.pressure ? "pressure" : "ok";
+  const mem = stale ? "stale"
+    : !r || (r.pressure !== true && r.pressure !== false) ? "–" : r.pressure ? "pressure" : "ok";
   const cells = [];
   for (const [k, n] of Object.entries(m.by_kind || {})) {
     for (let i = 0; i < n && cells.length < m.slots; i++) cells.push(h("span", { class: `cell k-${k}` }));
@@ -1214,11 +1228,12 @@ function machineLine(m) {
   const kinds = Object.entries(m.by_kind || {});
   return h("div", { class: "m-part" },
     h("div", { class: "m-headline" }, h("h2", { class: "m-head" }, "Machine"),
-      both ? h("span", { class: r.load > r.cores ? "m-cpu over" : "m-cpu", title: when }, ` cpu ${r.load.toFixed(1)}/${r.cores}`) : null,
-      h("span", { class: mem === "pressure" ? "m-mem over" : "m-mem", title: when }, ` mem ${mem}`)),
+      both && stale ? h("span", { class: "m-cpu stale", title: when }, " cpu stale")
+        : both ? h("span", { class: r.load > r.cores ? "m-cpu over" : "m-cpu", title: when }, ` cpu ${r.load.toFixed(1)}/${r.cores}`) : null,
+      h("span", { class: stale ? "m-mem stale" : mem === "pressure" ? "m-mem over" : "m-mem", title: when }, ` mem ${mem}`, ago)),
     h("div", { class: "meter", role: "img", "aria-label": `${m.used} of ${m.slots} slots used`,
       title: by ? `slots by measured fit ${by.fit}, by fixed weight ${by.weight}` : null }, cells),
-    both ? h("div", { class: "cpu-bar", "aria-hidden": "true" },
+    both && !stale ? h("div", { class: "cpu-bar", "aria-hidden": "true" },
       h("div", { class: "fill", style: `width: ${Math.round(Math.min(r.load / r.cores, 1) * 100)}%` })) : null,
     kinds.length ? h("ul", { class: "legend", "aria-label": "slots by kind" },
       kinds.map(([k, n]) => h("li", { class: `k-${k}` }, `${k} ${n}`))) : null);
@@ -1235,7 +1250,7 @@ function changeNumber(name) {
 // pool, then each step waiting for the machine's slots in the order freed slots go to it, one
 // line each, its place, change number, kind, why and wait, its weight, level, the open changes
 // waiting on it and its folder name in the row's title. Every node by h().
-function gateQueue(q, m) {
+function gateQueue(q, m, now) {
   const waiting = q || [];
   if (!m && !waiting.length) return null;
   const rows = waiting.map((g, i) => h("li", { class: "row",
@@ -1244,7 +1259,7 @@ function gateQueue(q, m) {
     h("strong", {}, `${g.kind}`), " · ",
     h("span", { class: "why" }, CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown), " · ",
     h("span", { class: "waited" }, `waited ${dur(g.waited)}`)));
-  return h("div", { class: "strip" }, machineLine(m),
+  return h("div", { class: "strip" }, machineLine(m, now),
     h("div", { class: "m-part" },
       h("h2", { class: "m-head", title: "the order a freed slot goes to: landings, then urgent, then the most waited on" },
         `Gate queue · ${waiting.length}`),
@@ -1317,7 +1332,7 @@ function render(st) {
     $("autopilot").hidden = !band;
   }
   // The Machine strip (450 R7): the pool and the gate queue, then what waits on other changes.
-  const strip = gateQueue(st.gate_queue, st.machine);
+  const strip = gateQueue(st.gate_queue, st.machine, st.at);
   const waits = waitingRows(st.changes);
   const parts = [...(strip ? strip.childNodes : []), ...(waits ? [waits] : [])];
   const queued = parts.map(saying).join("|");
