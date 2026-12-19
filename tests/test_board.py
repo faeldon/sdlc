@@ -2647,6 +2647,8 @@ LANDS = {
     "rebase": ["done", "current", "todo", "todo", "todo", "todo", "todo"],
     "resolve": ["done", "current", "todo", "todo", "todo", "todo", "todo"],
     "gate": ["done", "done", "current", "todo", "todo", "todo", "todo"],
+    # 470: the slow gate (`gate --land --build`), at the gate's position, labelled its own.
+    "build": ["done", "done", "current", "todo", "todo", "todo", "todo"],
     # 145 R26: the acceptance checks rerun after the commit, a position of their own.
     "recheck": ["done", "done", "done", "current", "todo", "todo", "todo"],
     "review": ["done", "done", "done", "done", "current", "todo", "todo"],
@@ -2662,7 +2664,8 @@ LANDS = {
 LABELS = {"resolve": ("rebase", "resolving"),
           "mend": ("review", "mending"), "stack": ("rebase", "stacking"),
           "checks": ("ship", "acceptance"), "cases": ("ship", "cases"),
-          "wait": ("rebase", "waiting"), "recheck": ("acceptance", "acceptance")}  # fmt: skip
+          "wait": ("rebase", "waiting"), "recheck": ("acceptance", "acceptance"),
+          "build": ("gate", "slow gate")}  # fmt: skip
 STOPS = ("eject",)
 
 

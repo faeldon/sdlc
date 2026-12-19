@@ -4251,6 +4251,70 @@ def test_gate_build_runs_the_bases_build_and_records_it(tmp_path, capsys) -> Non
 
 
 @needs_uv
+def test_gate_build_records_its_own_landing_step(tmp_path, capsys) -> None:
+    """470: `gate --land --build` records the landing step `build`, with its own `SINCE:`, and
+    the gate before it leaves its own `gate` row in `runs/land-times.jsonl`; the plain gate still
+    records `gate`."""
+    root = _build_repo(tmp_path, build="true")
+    tree = _ready(root, "bb", {"bb.txt": "bb\n"})
+    folder = _folder(tree)
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    assert _run(capsys, factory.cmd_gate, tree, "001", True)[0] == 0
+    assert _waits(tree)[0] == "gate"
+    step = folder / factory.LAND_STEP
+    old = re.sub(r"(?m)^SINCE: .*$", "SINCE: 2000-01-01T00:00:00Z", step.read_text("utf-8"))
+    step.write_text(old, encoding="utf-8", newline="\n")
+    assert _run(capsys, factory.cmd_gate, tree, "001", True, build=True)[0] == 0
+    rec = factory.read_land_step(step.read_text(encoding="utf-8"))
+    assert rec["step"] == "build" and rec["since"] != "2000-01-01T00:00:00Z", rec
+    times = factory.read_land_times((folder / factory.LAND_TIMES).read_text(encoding="utf-8"))
+    assert [r["step"] for r in times] == ["gate"], times
+
+
+@needs_uv
+def test_a_trains_lower_changes_show_its_gate_and_build(tmp_path, capsys) -> None:
+    """470: while a train of three gates, then builds, at its tip, each live stacked change below
+    the tip records the same step with its own place, `TRAIN: k of n`."""
+    root = _build_repo(tmp_path, build="true", when=".")
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb", "cc")]
+    names = [t.name for t in trees]
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "gate")
+    assert readings[-1]["change"] == names[2], readings[-1]
+    assert _run(capsys, factory.cmd_gate, trees[2], names[2].split("-")[0], True)[0] == 0
+    for k, tree in enumerate(trees, 1):
+        rec = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text("utf-8"))
+        assert (rec["step"], rec["train"]) == ("gate", {"k": k, "n": 3}), (k, rec)
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "build")
+    assert readings[-1]["change"] == names[2], readings[-1]
+    code, out = _run(capsys, factory.cmd_gate, trees[2], names[2].split("-")[0], True, build=True)
+    assert code == 0, out
+    for k, tree in enumerate(trees, 1):
+        rec = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text("utf-8"))
+        assert (rec["step"], rec["train"]) == ("build", {"k": k, "n": 3}), (k, rec)
+
+
+@needs_uv
+def test_a_bisected_gate_marks_only_its_prefix(tmp_path, capsys) -> None:
+    """470: a red tip gated again by prefix records `gate` only on the changes in the prefix it
+    gates: at prefix 2 of 3, change 1 reads `gate` and change 3 does not."""
+    root, trees = _three(tmp_path, check="test ! -f cc.txt")
+    names = [t.name for t in trees]
+    _begin(root, capsys)
+    readings = drive_train(
+        factory, root, capsys, until=lambda o: o.get("next") == "gate" and o.get("prefix") == 2
+    )
+    assert readings[-1]["change"] == names[1], readings[-1]
+    # Change 1 was gated alone as prefix 1: set aside, so only prefix 2's gate can mark it.
+    factory._record_land(trees[0], _folder(trees[0]), "wait", waits="nothing")
+    assert _waits(trees[2])[0] == "wait", "the tip waits while the prefix is gated"
+    assert _run(capsys, factory.cmd_gate, trees[1], names[1].split("-")[0], True)[0] == 0
+    first = factory.read_land_step((_folder(trees[0]) / factory.LAND_STEP).read_text("utf-8"))
+    assert (first["step"], first["train"]) == ("gate", {"k": 1, "n": 3}), first
+    assert _waits(trees[2])[0] == "wait", "outside the prefix: left as it is"
+
+
+@needs_uv
 def test_gate_build_refuses_without_a_build(tmp_path, capsys) -> None:
     """185 R11: with no `[commands] build` on the base branch, `gate --land --build` refuses and
     writes no record; `--build` without `--land` refuses too."""

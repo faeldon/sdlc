@@ -141,6 +141,7 @@ LANDING_NAMES = {
     "_train_reading",
     "_train_command",
     "_train_waits",
+    "train_gating",
     "_train_gate",
     "_train_eject",
     "_train_stop",

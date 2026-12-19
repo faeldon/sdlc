@@ -1160,8 +1160,9 @@ hover), over a bar that never fills past 95%, or its elapsed time alone with few
 them; a Tier 2's card adds how many of the files `plan.md`'s `## Files to change` names its branch
 has touched (so an overriding `.sdlc/templates/plan.md` keeps that heading). A change the factory
 is landing shows the landing's track instead (its acceptance checks or cases, then ship, rebase,
-resolving, stacking or waiting, gate, acceptance run again after the commit, review, arbitrate,
-close), from the
+resolving, stacking or waiting, gate or slow gate, acceptance run again after the commit, review,
+arbitrate, close; while a train gates or builds at its tip, or at a bisected prefix, each change
+under it shows that step too), from the
 `runs/land-step.md` each landing command writes as it starts its step: the landing round, how
 often the base branch has moved out of `[land] moves`, register-only moves aside, a change's
 place in a train (`2 of 3`) and

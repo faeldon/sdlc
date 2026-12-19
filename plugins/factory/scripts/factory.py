@@ -8196,8 +8196,10 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         if why := _unvouched_refusal(root, folder, path):
             return emit({"change": folder.name, "refusals": [why]}, 1)
         built = landed_build(root)
-        # Before the tree is hashed, so the gate finds it as the record leaves it.
-        _record_land(root, folder, "gate")
+        # Before the tree is hashed, so the gate finds it as the record leaves it. The slow gate
+        # is a step of its own (470), and in a train the changes under this one show it too.
+        _record_land(root, folder, "build" if build else "gate")
+        landing.train_gating(root, folder, "build" if build else "gate")
     elif not patch:
         n = build_round(folder)
         if n == 0:
@@ -9772,11 +9774,12 @@ AUTOPILOT_BY = "By: autopilot"
 # The steps a landing records: `checks` and `cases` (its acceptance checks and skills' cases,
 # before its commit; after a rebase the checks run inside the gate's step), `ship` (its commit),
 # `rebase` (a landing again), `stack` (the train stacking it), `wait` (a train's change waiting its
-# turn), `resolve` (an agent on a conflict), `gate`,
+# turn), `resolve` (an agent on a conflict), `gate`, `build` (the slow gate, `gate --land --build`),
 # `recheck` (the acceptance checks again, after the commit), `review`, `mend`, `arbitrate`, `close`,
-# `eject` (the train put it back, a stop with its reason) and `stop`.
+# `eject` (the train put it back, a stop with its reason) and `stop`. In a train, the changes under
+# the one gated or built record its `gate` or `build` too (`landing.train_gating()`, 470).
 LAND_STEPS = (
-    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "recheck",
+    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "build", "recheck",
     "review", "mend", "arbitrate", "close", "eject",
 )  # fmt: skip
 # The landing tasks `agent` runs, and the step each records as it starts: the approver judging a

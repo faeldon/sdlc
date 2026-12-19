@@ -3814,6 +3814,37 @@ def _train_waits(state: dict, trees: dict[str, Path], name: str) -> None:
         factory._record_land(tree, folder, "wait", waits=f"{verb} {live[i - 1]}")
 
 
+def train_gating(root: Path, folder: Path, step: str) -> None:
+    """As change `folder` is gated (`step` `gate`) or built (`build`) at a landing, in its checkout
+    `root`, each live change before it in the train records the same step (`_record_land()`,
+    470), with its own `TRAIN: k of n`: the gate runs on the stack up to it, the tip's or a
+    bisected prefix's (`_train_gate()`, `_train_build()`), so every change in that prefix is at
+    that step. Each checkout is the one the train began with (its state's `worktree`), and none is
+    mid-rebase: the reading stops on a rebase before any gate. A change not stacked where the
+    train wants it, whose checkout is gone, or whose record is a stop, is left as it is, as are
+    those after it. Each is written from `root`: what `_record_land()` reads there, the train's
+    state in the git common dir and the base branch's `[land]`, is the same from any checkout, and
+    git is asked nothing more per change. For the board alone: the train never reads the
+    record."""
+    named = train_names(root, folder)
+    if named is None:
+        return
+    state = named[0]
+    live = train_live(state)
+    for other in live[: live.index(folder.name)]:
+        where = state["changes"][other].get("worktree")
+        if not where or not _stacked(state, other):
+            continue
+        mine = Path(where) / factory.work_rel(Path(where)) / other
+        try:
+            old = factory.read_land_step((mine / factory.LAND_STEP).read_text(encoding="utf-8"))
+        except OSError:
+            old = None
+        if not mine.is_dir() or (old and old["step"] in ("stop", "eject")):
+            continue
+        factory._record_land(root, mine, step)
+
+
 def _ungated(main: Path, base: str) -> str | None:
     """Why the train gates nothing, or None while the base branch names a `[commands] check`
     (217 R6): read from the base branch each time, never stored in the train's state."""

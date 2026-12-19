@@ -218,7 +218,7 @@ UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")
 LAND_STEP = Path("runs") / "land-step.md"
 LAND_STOPS = ("stop", "eject")
 LAND_STEPS = (
-    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "recheck",
+    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "build", "recheck",
     "review", "mend", "arbitrate", "close", "eject",
 )  # fmt: skip
 # The lock a `train --run` holds in the git common dir for its whole life (`landing.py`'s, pinned
