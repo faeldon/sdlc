@@ -1,9 +1,10 @@
 """The board, driven in a real browser: what `tests/test_board.py` can only read in the page's
-source. The drawer's keyboard behaviour; a stop's, a stop early's and a card's problems, each
-folded (260, 283), a fold the person opened kept open across a poll; and the register's seeds
-view (287 R9). Each runs against `scripts/board.html` as `board.py` serves it (read against both
-by 339). Playwright is a `dev`-group dependency of this repo alone; no plugin script declares or
-imports it. Without the library or its Chromium the test skips, saying which, so
+source. The drawer's keyboard behaviour; a card's one row and the drawer's Yours section, where a
+stop's and a card's problems are listed (457), a stop early's reasons folded (283) and a fold the
+person opened kept open across a poll (260); and the register's seeds view (287 R9). Each runs
+against `scripts/board.html` as `board.py` serves it (read against both by 339). Playwright is a
+`dev`-group dependency of this repo alone; no plugin script declares or imports it. Without the
+library or its Chromium the test skips, saying which, so
 `./check.sh` stays green on a machine that has neither (docs/CONTRIBUTING.md, *The gate*)."""
 
 from __future__ import annotations
@@ -98,7 +99,8 @@ def test_the_drawer_holds_focus_and_returns_it_to_its_card(board_url, chromium) 
     card.wait_for()
     name = card.get_attribute("data-change")
 
-    card.click()
+    # 457 R11: the card's row opens the drawer at Yours; anywhere else, as its number, at close.
+    card.locator(".num").click()
     assert page.evaluate("() => document.activeElement.id") == "d-close"
 
     # Once round the drawer and past its last node: focus never leaves it.
@@ -136,8 +138,9 @@ RED_LINES = """(name) => {
     .map((el) => [el.className, el.textContent]);
 }"""
 
-# A folded problem's words as recorded: each shortened code span read as its `title`.
-UNFOLDED = """(name) => [...document.querySelectorAll(`details.fold[data-fold="${name}"] li`)]
+# The problems the drawer's Yours section lists, each in its record's words: each shortened code
+# span read as its `title` (457 R11).
+IN_YOURS = """() => [...document.querySelectorAll('#d-yours .yours-problems li')]
   .map((li) => [...li.childNodes].map((n) => n.title ? '`' + n.title + '`'
     : n.nodeName === 'CODE' ? '`' + n.textContent + '`' : n.textContent).join(''))"""
 
@@ -150,9 +153,10 @@ def _problems(root: Path, name: str) -> list[str]:
 
 @pytest.mark.browser
 def test_a_stop_is_one_line_and_its_problems_fold(board_url, chromium) -> None:
-    """260: a card being mended says so in one line, not red; a stopped card's one red line is
-    its `needs you:`; each card's problems fold closed, open to their words, a long command cut to
-    its first words with the whole as its title, and the fold opens no drawer."""
+    """260, 457 R9, R11: a card being mended says so in one line, not red, and has no row; a
+    stopped card's one red text is its row's words; no problems fold under either; a stopped
+    card's problems are in its drawer's Yours section, in their words, a long command cut to its
+    first words with the whole as its title."""
     root, url = board_url
     page = chromium.new_page()
     page.set_default_timeout(PATIENT)
@@ -163,45 +167,43 @@ def test_a_stop_is_one_line_and_its_problems_fold(board_url, chromium) -> None:
     assert mending.locator(".state").inner_text() == (
         "mending the builder: asking it again for round 1's reply"
     )
-    assert mending.locator(".flag").count() == 0
+    assert mending.locator(".flag").count() == 0 and mending.locator("[data-yours]").count() == 0
     assert page.evaluate(RED_LINES, "013-draft-rename") == []
 
-    red = page.evaluate(RED_LINES, "006-draft-purge")
-    assert len(red) == 1 and red[0][0] == "needs", red
-    assert red[0][1].startswith("needs you: stopped: "), red
+    name = "006-draft-purge"
+    red = page.evaluate(RED_LINES, name)
+    assert len(red) == 1 and red[0][0] == "yours-words", red
+    assert red[0][1].startswith("stopped: "), red
+    for each in (name, "013-draft-rename"):
+        assert page.locator(f'details.fold[data-fold="{each}"]').count() == 0, each
 
-    for name in ("006-draft-purge", "013-draft-rename"):
-        fold = page.locator(f'details.fold[data-fold="{name}"]')
-        assert fold.get_attribute("open") is None
-        assert fold.locator("summary").inner_text().strip() == "3 problems"
-        fold.locator("summary").click()
-        assert fold.get_attribute("open") is not None
-        assert page.evaluate("() => document.getElementById('drawer').hidden")
-        assert page.evaluate(UNFOLDED, name) == _problems(root, name)
-        cut = fold.locator("code[title]").first
-        assert cut.inner_text().endswith("…") and len(cut.inner_text()) < 48
-        assert "git diff --stat" in cut.get_attribute("title")
+    page.locator(f'.card[data-change="{name}"] [data-yours]').click()
+    assert page.evaluate(IN_YOURS) == _problems(root, name)
+    cut = page.locator("#d-yours code[title]").first
+    assert cut.inner_text().endswith("…") and len(cut.inner_text()) < 48
+    assert "git diff --stat" in cut.get_attribute("title")
 
 
 @pytest.mark.browser
 def test_an_open_fold_stays_open_across_a_poll(board_url, chromium) -> None:
-    """260: a poll that rebuilds the cards keeps a fold the person opened open, its focus kept."""
+    """260, 457 R9: a poll that rebuilds the cards keeps a fold the person opened open, its focus
+    kept: a run's stopped-early reasons, the one fold left under a card."""
     root, url = board_url
     page = chromium.new_page()
     page.set_default_timeout(PATIENT)
     page.goto(url)
-    name = "006-draft-purge"
-    summary = page.locator(f'details.fold[data-fold="{name}"] summary')
+    name = "014-draft-notify"
+    summary = page.locator(f'details.fold[data-fold="{name} early"] summary')
     summary.wait_for()
     summary.click()
     old = summary.element_handle()
     folder = next(root.glob(f".claude/worktrees/{name}/.sdlc/work/{name}"))
     (folder / "notes.md").write_text("# Notes\n", encoding="utf-8", newline="\n")
     page.wait_for_function("(el) => !el.isConnected", arg=old)
-    fold = page.locator(f'details.fold[data-fold="{name}"]')
+    fold = page.locator(f'details.fold[data-fold="{name} early"]')
     assert fold.get_attribute("open") is not None
     held = "() => document.activeElement.closest('details.fold')?.dataset.fold"
-    assert page.evaluate(held) == name
+    assert page.evaluate(held) == f"{name} early"
 
 
 @pytest.mark.browser
@@ -239,9 +241,9 @@ def test_a_stop_early_is_a_state_line_and_folds(board_url, chromium) -> None:
 
 @pytest.mark.browser
 def test_a_cards_problems_fold_under_it(board_url, chromium) -> None:
-    """283: a card's problems (a file that won't read) fold as a stop's do, one line naming how
-    many, opening to each in full; the card's one red line is its `needs you:`, naming them by
-    count, since a problem puts it under Needs you."""
+    """283, 457 R9, R11: a card's problems (a file that won't read) put it under Needs you; its one
+    red text is its row's words, naming them by count; nothing folds under it; its drawer's Yours
+    section lists each in full."""
     root, url = board_url
     page = chromium.new_page()
     page.set_default_timeout(PATIENT)
@@ -251,17 +253,15 @@ def test_a_cards_problems_fold_under_it(board_url, chromium) -> None:
     card.wait_for()
     assert card.get_attribute("class").split() == ["card", "needs-you"]
     assert card.locator(".flag").count() == 0
-    assert page.evaluate(RED_LINES, name) == [["needs", "needs you: fix its 2 problems"]]
+    assert page.evaluate(RED_LINES, name) == [["yours-words", "fix its 2 problems"]]
+    assert page.locator(f'details.fold[data-fold="{name}"]').count() == 0
 
-    fold = page.locator(f'details.fold[data-fold="{name}"]')
-    assert fold.get_attribute("open") is None
-    assert fold.locator("summary").inner_text().strip() == "2 problems"
-    fold.locator("summary").click()
-    unfolded = page.evaluate(UNFOLDED, name)
-    assert len(unfolded) == 2 and unfolded[0].startswith("findings.md: '## F1 `uv run")
-    assert unfolded[0].endswith("isn't `## F<n>. [rank] [pass] title`"), unfolded
-    assert unfolded[1].startswith("reviews/round-1/code.md holds no VERDICT"), unfolded
-    cut = fold.locator("code[title]").first
+    card.locator("[data-yours]").click()
+    listed = page.evaluate(IN_YOURS)
+    assert len(listed) == 2 and listed[0].startswith("findings.md: '## F1 `uv run")
+    assert listed[0].endswith("isn't `## F<n>. [rank] [pass] title`"), listed
+    assert listed[1].startswith("reviews/round-1/code.md holds no VERDICT"), listed
+    cut = page.locator("#d-yours code[title]").first
     assert cut.inner_text().endswith("…") and len(cut.inner_text()) < 48
 
 
@@ -491,8 +491,9 @@ def test_the_strip_names_what_waits_on_others(board_url, chromium) -> None:
 
 @pytest.mark.browser
 def test_cards_collapse_and_expand(board_url, chromium) -> None:
-    """450 R8: cards render expanded; the switch collapses every card to one line, folds too; one
-    chevron expands its card alone, opening no drawer; the switch's next change clears that."""
+    """450 R8, 457 R10: cards render expanded; the switch collapses every card to one line, folds
+    too, a waiting card's row still shown and its pill never repeating it; one chevron expands
+    its card alone, opening no drawer; the switch's next change clears that."""
     root, url = board_url
     page = chromium.new_page()
     _loaded(page, url)
@@ -511,8 +512,11 @@ def test_cards_collapse_and_expand(board_url, chromium) -> None:
     assert lines.count() == n and page.locator(".card-line[hidden]").count() == 0
     heights = [(lines.nth(i).bounding_box() or {"height": 0})["height"] for i in range(n)]
     assert max(heights) < 30, f"one line each: {heights}"
-    pill = page.locator('.card[data-change="006-draft-purge"] .card-line .pill')
-    assert pill.inner_text().startswith("stopped: "), pill.inner_text()
+    stopped = page.locator('.card[data-change="006-draft-purge"]')
+    assert stopped.locator("[data-yours]").is_visible(), "the row shows while collapsed"
+    assert stopped.locator("[data-yours]").inner_text().startswith("stopped: ")
+    pill = stopped.locator(".card-line .pill")
+    assert pill.count() == 0 or not pill.inner_text().startswith("stopped: "), pill.inner_text()
 
     name = "014-draft-notify"
     chevron = page.locator(f'.chev[data-toggle="{name}"]')
@@ -655,19 +659,80 @@ def test_the_next_seeds_copy_says_when_it_failed(board_url, chromium) -> None:
 
 
 @pytest.mark.browser
-def test_the_change_drawer_groups_its_files(board_url, chromium) -> None:
-    """450 R11: a change's drawer heads with its id, mode, tier, stage, rounds and next step, and
-    groups its files, the earlier review rounds folded behind one button, each file saying its
-    note in words."""
-    root, url = board_url
+def test_the_row_opens_the_drawer_at_yours(board_url, chromium) -> None:
+    """457 R11: a click on a card's row opens its drawer with focus in the Yours section, which
+    comes before the rounds table; a click elsewhere on the card focuses the close button; a card
+    with no row, and the register's view, show no section."""
+    _, url = board_url
     page = chromium.new_page(viewport={"width": 1280, "height": 900})
     _loaded(page, url)
+    name = "006-draft-purge"
+    page.locator(f'.card[data-change="{name}"] [data-yours]').click()
+    held = "() => document.activeElement.closest('#d-yours') !== null"
+    assert page.evaluate(held), page.evaluate("() => document.activeElement.outerHTML")
+    yours = page.locator("#d-yours section.yours-section")
+    assert yours.locator("h4").inner_text().strip().lower() == "yours"
+    command = "rerun /sdlc-factory:build 006, or /sdlc:ship 006"
+    assert yours.locator(".next.cmd code").inner_text() == command
+    kids = page.evaluate(
+        "() => [...document.getElementById('d-yours').children].map((n) => n.className)"
+    )
+    assert kids[0] == "yours-section", kids
+    page.keyboard.press("Escape")
+    page.locator(f'.card[data-change="{name}"] .title').click()
+    assert page.evaluate("() => document.activeElement.id") == "d-close"
+    page.keyboard.press("Escape")
+    page.locator('.card[data-change="013-draft-rename"]').click()
+    assert page.locator("#d-yours section.yours-section").count() == 0, "no row, no section"
+    page.keyboard.press("Escape")
+    page.locator("#seeds").click()
+    assert page.evaluate("() => document.getElementById('d-yours').children.length") == 0
+
+
+@pytest.mark.browser
+def test_the_yours_command_copies(board_url, chromium) -> None:
+    """457 R12: the Yours section's copy button puts its command on the clipboard and says
+    `Copied`, its label, title and the drawer's live region alike."""
+    _, url = board_url
+    context = chromium.new_context(
+        viewport={"width": 1280, "height": 900}, permissions=["clipboard-read", "clipboard-write"]
+    )
+    page = context.new_page()
+    st = _loaded(page, url)
+    name = "006-draft-purge"
+    command = next(c for c in st["changes"] if c["change"] == name)["yours"]["command"]
+    page.locator(f'.card[data-change="{name}"] [data-yours]').click()
+    button = page.locator("#d-yours button.copy")
+    assert button.get_attribute("data-copy") == command
+    button.click()
+    page.wait_for_function(
+        "() => document.querySelector('#d-yours .copy').getAttribute('aria-label') !== "
+        "'Copy command'"
+    )
+    assert button.get_attribute("aria-label") == "Copied" == button.get_attribute("title")
+    assert page.locator("#d-live").inner_text() == "Copied"
+    assert page.evaluate("() => navigator.clipboard.readText()") == command
+
+
+@pytest.mark.browser
+def test_the_change_drawer_groups_its_files(board_url, chromium) -> None:
+    """450 R11, 457 R13: a change's drawer heads with its number and its mode and column as
+    lowercase pills, its size line under the title, never its stage or rounds, and groups its
+    files, the earlier review rounds folded behind one button, each file saying its note in
+    words."""
+    root, url = board_url
+    page = chromium.new_page(viewport={"width": 1280, "height": 900})
+    st = _loaded(page, url)
     name = "014-draft-notify"
+    column = next(c for c in st["changes"] if c["change"] == name)["column"]
     page.locator(f'.card[data-change="{name}"]').click()
-    meta = page.locator("#d-meta").inner_text()
-    for word in ("014", "factory", "T1", "stage: build", "2 rounds"):
-        assert word in meta, (word, meta)
-    assert "next:" in page.locator("#d-needs").inner_text()
+    pills = page.locator("#d-meta .d-pill").all_inner_texts()
+    label = dict(zip(KEYS, ORDER, strict=True))[column].lower()
+    assert page.locator("#d-meta .num").inner_text() == "014" and pills == ["factory", label]
+    head = page.locator(".d-head").inner_text()
+    for word in ("stage:", "2 rounds", "next:"):
+        assert word not in head, (word, head)
+    assert page.locator("#d-row .size").count() == 1, "the card's size line"
     heads = page.evaluate(HEADS)
     assert heads == ["Documents", "Build", "Review round 2", "▸ Earlier rounds (2)", "Runs"], heads
     early = page.locator('#d-files button[data-path="reviews/round-1/code.md"]')

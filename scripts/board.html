@@ -147,7 +147,6 @@ main.board { display: flex; flex-direction: column; gap: 18px; padding: 16px; }
 .badge.gate-red { color: var(--stop); }
 .gate-ran { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .badge.rebasing { color: var(--changes); }
-.badge.answered { color: var(--accent); }
 .badge.autopilot { color: var(--muted); border: 1px dashed var(--line); }
 /* An autopilot run (245): a border while it runs unattended, and its band above the columns. */
 body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
@@ -211,11 +210,19 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .meta { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .next { margin-top: 6px; font-size: 12px; }
 .next code { font-size: 12px; overflow-wrap: anywhere; }
-.needs {
-  margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--stop); overflow-wrap: anywhere;
-  background: var(--stop-bg); border-radius: 6px; padding: 5px 8px;
-}
 .flag { font-size: 12px; color: var(--stop); margin-top: 6px; overflow-wrap: anywhere; }
+/* What a card waits on the person for, in one row (457 R8): the state's icon, its words, left
+   aligned and wrapping, and the path badge at the right end, coloured as the card's stripe. */
+.yours {
+  display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; font-size: 12px;
+  font-weight: 600; text-align: left;
+}
+.yours .icon { margin-top: 1px; }
+.yours-words { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.yours .path { flex: none; margin-left: auto; display: inline-flex; }
+.yours.needs-you { color: var(--stop); }
+.yours.stalled { color: var(--stall); }
+.yours.ready { color: var(--accent); }
 /* A run's state that asks nothing of the person (260), such as a mend under way: never red. */
 .state { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
 /* A step waiting for the machine (359, 455 R21): one line in the wait colour, no box. */
@@ -228,15 +235,14 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .round-row { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
 .round-row .r { color: var(--muted); font-size: 11px; width: 26px; font-variant-numeric: tabular-nums; }
 .now-line { font-size: 12px; color: var(--accent); font-weight: 600; }
-/* The card's foot (450 R8): its next command, then the run's clock and its cost. */
+/* The card's foot (450 R8, 457 R9): when it was opened, the run's clock and its cost. */
 .foot {
-  display: flex; gap: 4px 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+  display: flex; gap: 4px 10px; align-items: baseline; justify-content: flex-end; flex-wrap: wrap;
   margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line);
 }
-.foot .next { margin-top: 0; min-width: 0; }
 .foot-end { display: inline-flex; gap: 10px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-/* A collapsed card (450 R8): one line, its needs, live step or first badge as a pill, then its
-   clock and cost. Never drawn in the stop colour: the card's one red line is its needs. */
+/* A collapsed card (450 R8, 457 R10): one line, its live step or first badge as a pill, then its
+   clock and cost; its row, above it, still says what it waits on. */
 .card-line { display: flex; gap: 8px; align-items: center; min-width: 0; margin-top: 2px; }
 .card-line .pill { flex: none; max-width: 60%; }
 .card-line .foot-end {
@@ -247,8 +253,6 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
   font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--chip); color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
-.pill.pill-needs { background: var(--stop-bg); }
-.pill.pill-stall { background: var(--stall-bg); }
 /* A card is its button and, beside it, its chevron, then under it as its foot any fold: neither a
    <details> nor a second button can sit inside the card's button, so they share one wrapper. */
 .card-wrap { position: relative; margin: 0 0 8px; min-width: 0; }
@@ -310,12 +314,26 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .d-head { display: flex; gap: 6px 10px; align-items: baseline; padding: 14px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .d-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; flex: 1 1 240px; }
 .d-head a { color: var(--accent); }
-/* The change's head (450 R11): its id, mode, decision, tier, stage, rounds, clock and cost over
-   its title, and under them what it needs and its next command. */
+/* The change's head (457 R13): its number and two neutral pills over its title, then the card's
+   row, size line and foot, then the Yours section (R11) and the rounds table. */
 .d-meta { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; color: var(--muted); }
-.d-needs { flex: 1 1 100%; font-size: 12px; overflow-wrap: anywhere; }
-.d-needs .d-need { color: var(--stop); font-weight: 600; margin-bottom: 2px; }
-.d-needs code { font-size: 12px; overflow-wrap: anywhere; }
+.d-pill { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--chip); color: var(--muted); }
+.d-row { flex: 1 1 100%; display: grid; gap: 4px; }
+.d-row .yours { margin-top: 0; }
+.d-row .foot-end { flex-wrap: wrap; }
+.d-yours { flex: 1 1 100%; font-size: 12px; overflow-wrap: anywhere; }
+.d-yours:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.d-yours h4 { margin: 4px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.d-yours ul { margin: 2px 0 4px; padding-left: 1.2em; }
+.d-yours li + li { margin-top: 2px; }
+.d-yours code { font-size: 12px; overflow-wrap: anywhere; }
+/* The issue's button, in Raw's style (457 R14). */
+.d-issue {
+  display: inline-flex; gap: 4px; align-items: center; font-size: 12px; text-decoration: none;
+  background: var(--chip); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px;
+}
+.d-head a.d-issue { color: var(--ink); }
+.d-issue:hover, .d-issue:focus-visible { border-color: var(--accent); outline: none; }
 .rounds-table { border-collapse: collapse; font-size: 12px; margin-top: 6px; }
 .rounds-table th, .rounds-table td { border: 1px solid var(--line); padding: 2px 8px; text-align: left; font-variant-numeric: tabular-nums; }
 .rounds-table thead th { background: var(--chip); font-weight: 600; }
@@ -465,7 +483,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     <button class="d-raw" id="d-raw" type="button" aria-pressed="false" hidden>Raw</button>
     <button class="d-close" id="d-close" aria-label="Close">×</button>
     <span class="sr-only" id="d-live" aria-live="polite"></span>
-    <div class="d-needs" id="d-needs"></div>
+    <div class="d-row" id="d-row"></div>
+    <div class="d-yours" id="d-yours" tabindex="-1"></div>
   </div>
   <div class="d-body">
     <nav class="files" id="d-files" aria-label="Files"></nav>
@@ -475,15 +494,6 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 <script>
 "use strict";
 const POLL_MS = 2000;
-const COLUMNS = [
-  { key: "planned", label: "Planned", who: "intent, nothing built" },
-  { key: "designing", label: "Designing", who: "a Tier 2's spec" },
-  { key: "building", label: "Building", who: "code, by hand or in rounds" },
-  { key: "ready", label: "Ready", who: "built and checked, not committed" },
-  { key: "landing", label: "Landing", who: "being shipped, or committed" },
-  { key: "stalled", label: "Stalled", who: "a factory step its supervisor owes, with nothing running" },
-  { key: "needs-you", label: "Needs you", who: "what each card says it needs" },
-];
 const $ = (id) => document.getElementById(id);
 // The two columns that wait on the person or on a supervisor's step, the attention band (450 R6).
 const ATTENTION = ["needs-you", "stalled"];
@@ -691,6 +701,18 @@ function renderMarkdown(text, ctx) {
 
 // ---- cards: what the page builds from the state, each node by h(), none reading the page.
 
+// The board's columns, keyed as `sdlc.py`'s `column()` names them; the drawer's head says a
+// card's own in lowercase (457 R13).
+const COLUMNS = [
+  { key: "planned", label: "Planned", who: "intent, nothing built" },
+  { key: "designing", label: "Designing", who: "a Tier 2's spec" },
+  { key: "building", label: "Building", who: "code, by hand or in rounds" },
+  { key: "ready", label: "Ready", who: "built and checked, not committed" },
+  { key: "landing", label: "Landing", who: "being shipped, or committed" },
+  { key: "stalled", label: "Stalled", who: "a factory step its supervisor owes, with nothing running" },
+  { key: "needs-you", label: "Needs you", who: "what each card says it needs" },
+];
+
 // The page's icons (455 R14): each a fixed list of stroke shapes on a 16-unit grid, drawn by
 // svgEl(), its attributes these fixed strings, never anything from the state.
 const ICONS = {
@@ -712,6 +734,16 @@ const ICONS = {
   "cause-cpu": [["rect", { x: 4, y: 4, width: 8, height: 8, rx: 1 }],
     ["path", { d: "M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5M6.5 6.5h3v3h-3z" }]],
   "cause-unknown": [["path", { d: "M6 6a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6.9V10M8 12.5v.5" }]],
+  // A card's row (457 R8): its state, then its approval path.
+  flag: [["path", { d: "M3.5 14.5V2M3.5 2.5h8.5l-2 3 2 3H3.5" }]],
+  "flag-check": [["path", { d: "M3.5 14.5V2M3.5 2.5h8.5l-2 3 2 3H3.5M8.5 12.5l1.5 1.5 3-3.5" }]],
+  wrench: [["path", { d: "M10.5 1.5a3.5 3.5 0 0 0-3.2 4.8L2 11.6A1.4 1.4 0 0 0 4 13.6l5.3-5.3a3.5 3.5 0 0 0 4.7-4.2l-2 2-1.9-.4-.4-1.9 2-2a3.5 3.5 0 0 0-1.2-.3Z" }]],
+  stop: [["path", { d: "M5.5 1.5h5l4 4v5l-4 4h-5l-4-4v-5l4-4ZM8 4.5V9M8 11.2v.3" }]],
+  check: [["circle", { cx: 8, cy: 8, r: 6.5 }], ["path", { d: "M5 8.3l2 2 4-4.3" }]],
+  "arrow-straight": [["path", { d: "M1.5 8h12M10 4.5 13.5 8 10 11.5" }]],
+  "arrow-detour": [["path", { d: "M1.5 12h3V4.5h7V12h3M12 9.5l2.5 2.5-2.5 2.5" }]],
+  // The GitHub mark (Octicons' mark-github, MIT): one filled shape, its path a fixed string.
+  github: [["path", { fill: "currentColor", stroke: "none", d: "M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" }]],
 };
 
 // An icon by name, labelled for assistive tech: every icon the page draws comes from here.
@@ -733,10 +765,13 @@ function money(cost) {
   return [`$${cost.usd.toFixed(2)}`, `$${cost.usd.toFixed(2)} API-equivalent${mins}`];
 }
 
+// A duration: seconds, minutes, hours and minutes, then from a day on days and hours (457 R15).
 function dur(seconds) {
   if (seconds < 60) return `${seconds}s`;
   const m = Math.round(seconds / 60);
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+  if (m < 60) return `${m}m`;
+  if (m < 1440) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
 }
 
 // How far a factory run has got (455 R19): one row a round, `B<n>` then a landing's `L<n>`, each
@@ -933,6 +968,54 @@ function footEnd(c) {
   return h("span", { class: "foot-end" }, parts.flatMap((n, i) => (i ? [" · ", n] : [n])));
 }
 
+// What a card waits on the person for (457 R8), from `c.yours` alone, which `board.py`'s
+// `yours()` decides, so the card and the drawer never disagree: the state's icon, its words in
+// one span that wraps, and the approval path's badge at the right end; its hover the one sentence
+// on why. A `div` that carries `data-yours`, never a button: the card is one, and holds no other.
+const YOURS_ICONS = { stop: "landing stopped", flag: "escalated", wrench: "answers not built",
+  "flag-check": "escalation answered", check: "approved" };
+const PATHS = { straight: ["arrow-straight", "happy path"], detour: ["arrow-detour", "detour"] };
+function actionRow(c) {
+  const y = c.yours;
+  if (!y) return null;
+  const path = PATHS[y.path];
+  return h("div", { class: `yours ${c.column}`, title: y.why, "data-yours": c.change },
+    y.icon ? icon(y.icon, YOURS_ICONS[y.icon] || y.icon) : null,
+    h("span", { class: "yours-words" }, y.words),
+    path ? h("span", { class: `path ${y.path}` }, icon(path[0], path[1])) : null);
+}
+
+// The drawer's Yours section (457 R11), from `c.yours` alone: what the card's row says, in full,
+// a line each; the problems that once folded under the card, each in its record's words; then
+// the command to run next, with its copy button after it. None for a card with no row.
+function yoursSection(c) {
+  const y = c.yours;
+  if (!y) return null;
+  return h("section", { class: "yours-section", "aria-label": "Yours" },
+    h("h4", {}, "Yours"),
+    y.detail.length ? h("ul", { class: "yours-detail" }, y.detail.map((d) => h("li", {}, d))) : null,
+    y.problems.length ? h("ul", { class: "yours-problems" }, y.problems.map(problemLine)) : null,
+    y.command ? copyable(y.command) : null);
+}
+
+// The change drawer's head (457 R13, R14), from the card alone, so the two never disagree: its
+// number with two neutral lowercase pills, its mode and its column; its title, its number left to
+// the line above; the card's own row, only while it waits on the person, then its size line and
+// foot; and, when the change has a GitHub issue, a button that opens it in a new tab, its number
+// the id as an integer. `openDrawer()` places each part.
+function drawerHead(c) {
+  const col = COLUMNS.find((x) => x.key === c.column);
+  return {
+    meta: [h("span", { class: "num" }, c.id),
+      h("span", { class: "d-pill" }, c.mode === "factory" ? "factory" : "by hand"),
+      col ? h("span", { class: "d-pill" }, col.label.toLowerCase()) : null].filter(Boolean),
+    title: (c.title || "").replace(/^\d+\s*—\s*/, "") || c.change,
+    under: [actionRow(c), sizeLine(c), footEnd(c)].filter(Boolean),
+    link: c.issue ? h("a", { class: "d-issue", href: c.issue, target: "_blank", rel: "noopener noreferrer" },
+      icon("github", "GitHub"), `GitHub issue #${parseInt(c.id, 10)}`) : null,
+  };
+}
+
 function card(c) {
   const meta = [
     c.open_questions ? `${c.open_questions} open question(s)` : null,
@@ -946,48 +1029,24 @@ function card(c) {
     c.checks ? (c.accept ? `acceptance: ${c.checks}, ${c.accept === "PASS" ? "passed" : "failed"}` : `acceptance: ${c.checks}`) : null,
     c.behind ? `behind by ${c.behind}` : null,
   ].filter(Boolean).map((t) => h("span", {}, t));
-  const flags = [];
-  // A stop says what it needs in one line (260): one its supervisor is mending (233) a state line,
-  // not red, since it asks nothing of the person; any other the red `needs you:` line below, and
-  // its way on the `next:` line. Its problems, or a landing's stop's, fold under the card.
+  // A stop its supervisor is mending (233) is a state line, not red: it asks nothing of the
+  // person. Whatever a card waits on the person for is its one row (457), under its title.
   const factory = c.mode === "factory";
   const mending = c.progress && c.progress.step === "mend";
   const mend = mending ? c.mending || {} : null;
   const state = mend ? `mending the ${mend.role || "builder"}: asking it again for ` +
     `${mend.round ? `round ${mend.round}'s` : "its"} reply` : null;
-  // A card's own problems (a file that won't read) fold with its stop's (283): each puts the card
-  // under Needs you, and its `needs you:` line counts them rather than saying each in full again.
-  const problems = c.problems || [];
-  const folded = [
-    ...problems,
-    ...((c.stopped && c.stopped.problems) || []),
-    ...(c.progress && c.progress.kind === "land" ? c.progress.problems || [] : []),
-  ];
-  const fixes = new Set(problems.map((p) => `fix: ${p}`));
-  const own = (c.needs || []).filter((n) => !fixes.has(n));
-  const needs = own.length < (c.needs || []).length ? [`fix its ${plural(problems.length, "problem")}`, ...own] : own;
   const reasons = factory && c.progress ? earlyReasons(c.progress) : [];
-  // A signal flags the card only at the stage it belongs to, as its column does (board.py).
-  for (const d of c.stage === "build" ? c.pending || [] : []) flags.push(h("div", { class: "flag" }, `${d.id} waits on you: ${d.text}`));
-  if (c.stage === "test" && c.decision === "ESCALATE" && !c.answered) flags.push(h("div", { class: "flag" }, "the approver escalated it to you"));
-  if (c.unbuilt_row) {
-    // Answers the build doesn't follow (456 R6): the row, its hover one line an answer.
-    const row = h("div", { class: "flag", title: (c.unbuilt_hover || []).join("\n") });
-    row.textContent = c.unbuilt_row;
-    flags.push(row);
-  }
   const badges = [
     c.gate && c.gate.current ? h("span", { class: c.gate.verdict === "PASS" ? "badge gate-green" : "badge gate-red" },
       c.gate.verdict === "PASS" ? "gate green" : "gate red") : null,
     c.rebasing ? h("span", { class: "badge rebasing" }, "rebasing") : null,
-    c.answered ? h("span", { class: "badge answered" }, "escalated: answered") : null,
     c.opened_by === "autopilot" ? h("span", { class: "badge autopilot" }, "autopilot") : null,
   ].filter(Boolean);
-  // A collapsed card's pill: the first it has of its needs, its live step and its first badge.
+  // A collapsed card's pill (457 R10): its live step, else its first badge; its row, still shown,
+  // says what it waits on.
   const live = factory && c.progress ? c.progress.steps.find((s) => s.state !== "done" && s.state !== "todo") : null;
-  const pill = needs.length ? h("span", { class: "pill pill-needs" }, needs.join(" · "))
-    : c.stalled ? h("span", { class: "pill pill-stall" }, `stalled at ${c.stalled.step}`)
-    : live ? h("span", { class: "pill" }, `${STEP_WORDS[live.state] || ""}${live.label}`)
+  const pill = live ? h("span", { class: "pill" }, `${STEP_WORDS[live.state] || ""}${live.label}`)
     : badges.length ? h("span", { class: "pill" }, badges[0].textContent) : null;
   const body = h("div", { class: "card-body" },
     meta.length ? h("div", { class: "meta" }, meta) : null,
@@ -998,14 +1057,7 @@ function card(c) {
     // A step of the change waiting for the machine's slots (359 R8), by either tool.
     machineWait(c.machine_wait),
     state ? h("div", { class: "state" }, state) : null,
-    flags,
-    needs.length ? h("div", { class: "needs" }, `needs you: ${needs.join(" · ")}`) : null,
-    // A step its supervisor owes, with nothing running on it (435): the step and its command.
-    c.stalled ? h("div", { class: "needs" }, `stalled at ${c.stalled.step} since ${c.stalled.since.slice(11, 16)} UTC: `,
-      h("code", {}, c.stalled.command)) : null,
-    h("div", { class: "foot" },
-      h("div", { class: "next" }, "next: ", h("code", {}, c.next)),
-      footEnd(c)));
+    h("div", { class: "foot" }, footEnd(c)));
   const button = h("button", { class: `card ${c.column}`, type: "button", "data-change": c.change },
     h("div", { class: "card-top" },
       h("span", { class: "num" }, c.id),
@@ -1015,25 +1067,18 @@ function card(c) {
       c.gate && c.gate.current && c.gate.command ? h("span", { class: "gate-ran" },
         `${c.gate.command}: ${c.gate.summary ? c.gate.summary + ", " : ""}exit ${c.gate.exit}`) : null),
     h("div", { class: "title" }, c.title.replace(/^\d+\s*—\s*/, "") || c.slug),
+    actionRow(c),
     sizeLine(c),
     h("div", { class: "card-line", hidden: true }, pill, footEnd(c)),
     body);
+  // A run's stopped-early reasons fold under the card (283); its problems are the drawer's (457).
   const folds = [
-    folded.length ? fold(c.change, plural(folded.length, "problem"), folded) : null,
     reasons.length > 1 ? fold(`${c.change} early`, `${plural(reasons.length, "reason")} it stopped early`, reasons) : null,
   ].filter(Boolean);
   // The chevron sits beside the card's button, never in it: a button holds no other (450 R8).
   const chevron = h("button", { class: "chev", type: "button", "data-toggle": c.change,
     "aria-expanded": "true", "aria-label": `Details of ${c.change}` }, "▾");
   return h("div", { class: "card-wrap", "data-wrap": c.change }, button, chevron, folds);
-}
-
-// The approver's word, as the card and the drawer show it: live only at `test`; past it
-// (shipped, dropped) it is history.
-function decisionWord(c) {
-  return !c.decision ? null
-    : c.stage === "test" ? c.decision
-    : c.stage === "shipped" || c.stage === "dropped" ? `was ${c.decision}` : null;
 }
 
 // A seed being drafted by `/sdlc-factory:build <register id>` (287), before any change exists:
@@ -1548,23 +1593,6 @@ async function show(change, path) {
   paint();
 }
 
-// The change drawer's head (450 R11): its id, mode, the decision as its card shows it, tier,
-// stage, rounds, clock and cost; a change built by hand has no decision or rounds.
-function drawerMeta(c) {
-  const factory = c.mode === "factory";
-  const word = factory ? decisionWord(c) : null;
-  return [
-    h("span", { class: "num" }, c.id),
-    h("span", { class: `badge ${c.mode}` }, factory ? "factory" : "by hand"),
-    word ? h("span", { class: "badge" }, word) : null,
-    h("span", {}, c.tier ? `T${c.tier}` : "T?"),
-    h("span", {}, `stage: ${c.stage || "?"}`),
-    factory ? h("span", {}, plural(c.rounds.length, "round")) : null,
-    c.run ? h("span", {}, `run ${dur(c.run.elapsed)}`) : null,
-    factory && c.cost ? h("span", { title: money(c.cost)[1] }, money(c.cost)[0]) : null,
-  ];
-}
-
 // The drawer's groups of a change's files (450 R11), in order: its documents, its build rounds and
 // their gates, the newest review round, the earlier rounds (folded), its landing, its runs, and
 // anything else. Each as `[heading, files, label]`, `label` a file's name within the group.
@@ -1612,26 +1640,30 @@ function fileList(c) {
   return out;
 }
 
-function openDrawer(name) {
+// A change's drawer: its head as `drawerHead()` builds it, its Yours section (457 R11), then a
+// factory run's rounds table (455 R20), and its files. Opened from the card's row (`at` is
+// `yours`), focus goes to the Yours section; from anywhere else on the card, to the close button.
+function openDrawer(name, at) {
   const c = changes.find((x) => x.change === name);
   if (!c) return;
   open = c;
   $("drawer").classList.remove("left");
   $("d-files").hidden = false;
-  $("d-meta").replaceChildren(...drawerMeta(c).filter(Boolean));
-  $("d-title").textContent = c.title || c.change;
-  $("d-links").replaceChildren(c.issue ? h("a", { href: c.issue, target: "_blank", rel: "noopener" }, "issue") : "");
-  // Under its needs and next step, a factory run's rounds table (455 R20).
+  const head = drawerHead(c);
+  $("d-meta").replaceChildren(...head.meta);
+  $("d-title").textContent = head.title;
+  $("d-links").replaceChildren(...(head.link ? [head.link] : []));
+  $("d-row").replaceChildren(...head.under);
+  const yours = yoursSection(c);
   const table = c.mode === "factory" ? roundsTable(c) : null;
-  $("d-needs").replaceChildren(
-    (c.needs || []).length ? h("div", { class: "d-need" }, `needs you: ${c.needs.join(" · ")}`) : "",
-    h("div", {}, "next: ", h("code", {}, c.next)), ...(table ? [table] : []));
+  $("d-yours").replaceChildren(...[yours, table].filter(Boolean));
   $("d-files").replaceChildren(...fileList(c));
   $("scrim").hidden = $("drawer").hidden = false;
   const first = c.files.includes("intent.md") ? "intent.md" : c.files[0];
   if (first) show(c.change, first);
   else { asking++; doc = { path: "", text: null, note: "This folder holds no file yet." }; paint(); }
-  $("d-close").focus();
+  if (at === "yours" && yours) $("d-yours").focus();
+  else $("d-close").focus();
 }
 
 // The register's view, in the drawer from the left (287, 450 R10): no file list and no Raw
@@ -1642,7 +1674,8 @@ function openSeeds() {
   asking++;
   $("drawer").classList.add("left");
   $("d-meta").replaceChildren();
-  $("d-needs").replaceChildren();
+  $("d-row").replaceChildren();
+  $("d-yours").replaceChildren();
   $("d-title").textContent = "The register";
   $("d-links").replaceChildren("");
   $("d-files").hidden = true;
@@ -1671,6 +1704,12 @@ $("board").addEventListener("click", (e) => {
     const name = toggle.dataset.toggle;
     overrides.set(name, !(overrides.has(name) ? overrides.get(name) : collapsedAll));
     applyCollapse();
+    return;
+  }
+  // A card's row opens its drawer at the Yours section (457 R11).
+  const row = e.target.closest("[data-yours]");
+  if (row) {
+    openDrawer(row.dataset.yours, "yours");
     return;
   }
   const b = e.target.closest(".card");
@@ -1703,7 +1742,7 @@ $("d-files").addEventListener("click", (e) => {
   if (b && open) show(open.change, b.dataset.path);
 });
 // A rendered link to another file of the change opens it here, and focus goes to the pane. In
-// the register's view, a filter shows its seeds, and a copy button copies its command.
+// the register's view, a filter shows its seeds.
 $("d-doc").addEventListener("click", (e) => {
   const filter = e.target.closest("[data-filter]");
   if (filter) {
@@ -1713,23 +1752,24 @@ $("d-doc").addEventListener("click", (e) => {
     if (back) back.focus();
     return;
   }
-  const copy = e.target.closest("[data-copy]");
-  if (copy) {
-    // Its feedback goes to its label and title and the drawer's live region, its icon kept
-    // (455 R27).
-    const said = (words) => {
-      copy.setAttribute("aria-label", words);
-      copy.title = words;
-      $("d-live").textContent = words;
-    };
-    (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copy) : Promise.reject(new Error("no clipboard")))
-      .then(() => said("Copied"), () => said("Copy failed"));
-    return;
-  }
   const a = e.target.closest("a[data-path]");
   if (!a) return;
   e.preventDefault();
   if (open) { show(open.change, a.dataset.path); $("d-pane").focus(); }
+});
+// A copy button anywhere in the drawer, the register's view or a change's Yours section (457
+// R12), copies its command; its feedback goes to its label and title and the drawer's live
+// region, its icon kept (455 R27).
+$("drawer").addEventListener("click", (e) => {
+  const copy = e.target.closest("[data-copy]");
+  if (!copy) return;
+  const said = (words) => {
+    copy.setAttribute("aria-label", words);
+    copy.title = words;
+    $("d-live").textContent = words;
+  };
+  (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copy) : Promise.reject(new Error("no clipboard")))
+    .then(() => said("Copied"), () => said("Copy failed"));
 });
 $("d-raw").addEventListener("click", () => { raw = !raw; paint(); });
 $("d-close").addEventListener("click", closeDrawer);

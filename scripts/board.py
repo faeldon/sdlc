@@ -212,6 +212,7 @@ def _mark_waits(changes: list[dict], now: float) -> None:
         card["waits_on"] = sdlc.waiting_on(card, alive)
         if card.get("held"):
             card["next"] = next_action(card)
+            card["yours"] = yours(card)
         if card["waits_on"] or card.get("held"):
             since, source = _waited_since(card)
             card["waited"] = None if since is None else max(0, round(now - since))
@@ -280,6 +281,7 @@ def _mark_loops(home: Path, changes: list[dict]) -> None:
         card["answered"] = sdlc.answered(card)
         card["next"] = next_action(card)
         card["column"] = sdlc.column(card)
+        card["yours"] = yours(card)
 
 
 def train_run_held(home: Path) -> bool:
@@ -636,6 +638,8 @@ def _entry(
     entry.update(unbuilt_row(entry))
     entry["next"] = next_action(entry)
     entry["column"] = sdlc.column(entry)
+    # Its one row of what it waits on (457), read last, from what is set above.
+    entry["yours"] = yours(entry)
     return entry
 
 
@@ -690,6 +694,105 @@ def unbuilt_row(entry: dict) -> dict:
         "unbuilt_row": UNBUILT_ROW if found else None,
         "unbuilt_hover": [f"{u['id']} ({u['source']}): {u['question']}" for u in found],
     }
+
+
+# The three columns whose card waits on the person (457 R1), and so carries the row.
+WAITING = ("needs-you", "stalled", "ready")
+# An escalation's own needs at `test` (`sdlc.needs_of()`'s words), the open escalation's row.
+ESCALATION_NEEDS = ("decide ", "confirm ", "reconsider", "acknowledge ")
+ESCALATION_ONLY = ("gate it green", "read the escalation")
+# Each state's hover (457 R5): one fixed sentence.
+YOURS_WHY = {
+    "landing-stopped": "The landing stopped at a step, and waits for you to fix what it names.",
+    "escalated": "The approver escalated it to you, and it waits on your answer.",
+    "unbuilt": "You answered after its build, and those answers aren't built yet.",
+    "answered": "The approver escalated it, and you have answered all it asked.",
+    "approved": "The approver called it READY with nothing escalated and every answer built.",
+    "stalled": "A step its supervisor owes has sat idle with nothing running on it.",
+    "ready-by-hand": "Its review is written or its gate is green, so it is yours to ship.",
+    "other": "It waits on you for what the row names.",
+}
+
+
+def yours(entry: dict) -> dict | None:
+    """The card's one row of what it waits on (457), from fields `_entry()` has already set, so
+    the card and the drawer read one answer: None unless its `column` is Needs you, Stalled or
+    Ready; else `{state, icon, words, path, why, detail, problems, command}`. The state is the
+    first that holds of a stopped landing, an open escalation, answers not built, an answered
+    escalation, an approved READY, a stall, a Ready built by hand, and any other need, whose words
+    are `needs_of()`'s own, its `fix:` ones counted as one; a need a named state's words leave out
+    is counted, ` · N more`. `path` reads a factory run at `test` with a decision and no stopped
+    landing, `detour` off the happy path (an ESCALATE, or an answer not built), else `straight`.
+    `detail` is every need but the `fix:` ones, each pending decision, each unbuilt answer's line
+    and a stall's; `problems` the card's own, its stop's and a landing track's; `command` its next
+    step, or a stall's own. It reads no file and no clock."""
+    column = entry.get("column")
+    if column not in WAITING:
+        return None
+    needs = entry.get("needs") or []
+    fixes = [n for n in needs if n.startswith("fix: ")]
+    own = [n for n in needs if not n.startswith("fix: ")]
+    stall = entry.get("stalled")
+    stop = entry.get("land_stop")
+    escalation = [
+        n for n in own if n.startswith(ESCALATION_NEEDS) or n in ESCALATION_ONLY
+    ] if entry.get("stage") == "test" and entry.get("decision") == "ESCALATE" else []  # fmt: skip
+    unbuilt = [n for n in own if n.startswith("build answers ")] if entry.get("unbuilt_row") else []
+    icon, covered = None, []
+    if stop:
+        state, icon = "landing-stopped", "stop"
+        words = f"Landing stopped at {stop.get('after') or 'a step'} · fix it, then land again"
+        covered = [n for n in own if n.startswith("landing stopped at ")]
+    elif escalation:
+        state, icon, covered = "escalated", "flag", escalation
+        ids = [n.removeprefix("decide ") for n in escalation if n.startswith("decide ")]
+        parts: list[str] = []
+        for n in escalation:
+            if not n.startswith("decide "):
+                parts.append(n)
+            elif ids:
+                parts.append(f"answer {', '.join(ids)}")
+                ids = []
+        words = "Escalated · " + " · ".join(parts)
+    elif unbuilt:
+        state, icon, words, covered = "unbuilt", "wrench", UNBUILT_ROW, unbuilt
+    elif column == "ready" and entry.get("answered"):
+        state, icon, words = "answered", "flag-check", "Escalated, answered · land it"
+    elif column == "ready" and entry.get("mode") == "factory" and entry.get("decision") == "READY":
+        state, icon, words = "approved", "check", "Approved · land it"
+    elif column == "stalled" and stall:
+        state, words = "stalled", f"Stalled at {stall['step']} since {stall['since'][11:16]} UTC"
+    elif column == "ready" and entry.get("mode") == "manual":
+        state, words = "ready-by-hand", "Ready · ship it"
+    else:
+        state = "other"
+        counted = [f"fix its {len(fixes)} problem" + ("s" if len(fixes) != 1 else "")]
+        words = " · ".join((counted if fixes else []) + own)
+        covered = needs
+    if more := len(needs) - len(covered):
+        words += f" · {more} more"
+    factory_test = entry.get("mode") == "factory" and entry.get("stage") == "test"
+    path = None
+    if factory_test and entry.get("decision") and not stop:
+        detour = entry.get("decision") == "ESCALATE" or bool(entry.get("unbuilt"))
+        path = "detour" if detour else "straight"
+    detail = [
+        *own,
+        *(f"{d['id']}: {d['text']}" for d in entry.get("pending") or []),
+        *(entry.get("unbuilt_hover") or []),
+        *([f"stalled at {stall['step']} since {stall['since'][11:16]} UTC"] if stall else []),
+    ]
+    landing = entry.get("progress") or {}
+    problems = [
+        *(entry.get("problems") or []),
+        *((entry.get("stopped") or {}).get("problems") or []),
+        *((landing.get("problems") or []) if landing.get("kind") == "land" else []),
+    ]
+    return {
+        "state": state, "icon": icon, "words": words, "path": path, "why": YOURS_WHY[state],
+        "detail": detail, "problems": problems,
+        "command": stall["command"] if stall else entry.get("next"),
+    }  # fmt: skip
 
 
 def _plan_named(text: str) -> list[str]:
@@ -1120,8 +1223,8 @@ def step_samples(
 
 def next_action(entry: dict) -> str:
     """What a person runs next on the change, from its stage and tier, and for a factory run its
-    decision and the decisions its `needs` still holds (`sdlc.needs_of()`, so the step follows the
-    card's `needs you:` line): the step `status` and each skill's report name. The first state a
+    decision and the decisions its `needs` still holds (`sdlc.needs_of()`, so the step follows what
+    the card's row says it needs): the step `status` and each skill's report name. The first state a
     card holds names it, highest first: a factory landing's agent resolving a conflict, a
     stopped rebase, a missing stage, any other problem (with
     a decision that still waits named before it), a ship by hand under way (at its question, the

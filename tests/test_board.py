@@ -796,7 +796,8 @@ def test_the_page_is_self_contained_and_never_parses_data_as_html() -> None:
 @pytest.mark.portable
 def test_no_column_key_is_a_class_the_page_styles_on_its_own() -> None:
     # A card carries its column's key as a class (`card close`), so a rule for that class
-    # anywhere but on a `.col` or a `.card` restyles every card in the column.
+    # anywhere but on a `.col`, a `.card` or a card's row (`yours needs-you`, 457 R8) restyles
+    # every card in the column.
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     keys = set(re.findall(r'\{ key: "([^"]+)"', page))
     assert {"ready", "landing", "needs-you"} <= keys
@@ -809,7 +810,7 @@ def test_no_column_key_is_a_class_the_page_styles_on_its_own() -> None:
                 continue
             for compound in re.split(r"[\s>+~]+", selector.strip()):
                 classes = set(re.findall(r"\.([A-Za-z_][\w-]*)", compound))
-                if classes & keys and not classes & {"col", "card"}:
+                if classes & keys and not classes & {"col", "card", "yours"}:
                     clashes.append(selector.strip())
     assert not clashes, clashes
 
@@ -2218,19 +2219,26 @@ def test_status_reads_a_malformed_open_line_as_a_problem(repo, monkeypatch, caps
 
 
 @pytest.mark.portable
-def test_a_needs_card_names_what_it_needs() -> None:
-    """R10: a line above `next:` names the needs, and an answered escalation is badged, as text."""
+def test_a_card_says_what_it_needs_once() -> None:
+    """457 R9: the card says what it waits on in its one row alone: no `needs you:`, `flag`,
+    stalled or `next:` line, no problems fold and no `escalated: answered` badge, and their CSS
+    gone with them; the row sits under the title, outside the body a collapsed card hides; every
+    node is built, never parsed."""
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    _, script = _page_parts()
+    css, script = _page_parts()
     body = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    # 283: its `fix:` needs are counted, since the card's problems fold under it.
-    line = 'h("div", { class: "needs" }, `needs you: ${needs.join(" · ")}`)'
-    assert re.search(r"const needs = .*`fix its \$\{plural\(problems\.length", body), body
-    assert line in body, "built with h(), its text a string"
-    assert body.index(line) < body.index('h("div", { class: "next" }'), "above next:"
-    badge = 'c.answered ? h("span", { class: "badge answered" }, "escalated: answered")'
-    assert badge in body
-    assert '"the approver escalated it to you"' in body and "waits on you: ${d.text}" in body
+    for gone in ("needs you:", 'class: "flag"', 'class: "needs"', "stalled at", '"next: "',
+                 "escalated: answered", "the approver escalated it to you", "waits on you",
+                 "fold(c.change,", "unbuilt_row", "c.answered"):  # fmt: skip
+        assert gone not in body, gone
+    inner = body[body.index("const body = h(") : body.index("const button = h(")]
+    button = body[body.index("const button = h(") :]
+    assert "actionRow(c)" not in inner, "outside the body a collapsed card hides"
+    title = button.index('h("div", { class: "title" }')
+    assert title < button.index("actionRow(c)") < button.index("sizeLine(c)"), "under the title"
+    for rule in (".needs {", ".pill.pill-needs", ".pill.pill-stall", ".badge.answered",
+                 ".foot .next", ".d-needs"):  # fmt: skip
+        assert rule not in css, rule
     for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML"):
         assert sink not in page, sink
     assert '{ key: "needs-you", label: "Needs you", who: "what each card says it needs" }' in script
@@ -2933,15 +2941,19 @@ def test_rounds_are_labelled_b_and_landings_l() -> None:
 @pytest.mark.portable
 def test_the_page_labels_a_landing_track_and_says_why_it_stopped() -> None:
     """133: a landing's row names itself and its round, the moves it followed out of its bound,
-    and the problems of a stop in the card's fold, in text (260)."""
+    and the problems of a stop, in text (260), in the drawer's Yours section (457 R6, R11)."""
     script = _page_parts()[1]
     row = re.search(r"function roundRows\(c\) \{(.*?)\n\}", script, re.S).group(1)
     notes = re.search(r"function progressNotes\(p\) \{(.*?)\n\}", script, re.S).group(1)
     assert 'p.kind === "land"' in row and "`landing${" in row
     assert "base moved ${p.moves} of" in notes
-    assert "p.problems" not in row + notes, "a landing's problems fold under its card, never flags"
-    card = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    assert re.search(r'c\.progress\.kind === "land" \? c\.progress\.problems', card), card
+    assert "p.problems" not in row + notes, "a landing's problems are the drawer's, never flags"
+    card = {"stage": "test", "column": "needs-you", "needs": ["landing stopped at gate"],
+            "land_stop": {"after": "gate", "problems": ["red"]},
+            "progress": {"kind": "land", "problems": ["red"]}}  # fmt: skip
+    assert board.yours(card)["problems"] == ["red"]
+    build = {**card, "progress": {"kind": "build", "problems": ["red"]}}
+    assert board.yours(build)["problems"] == [], "a build track's are no landing's"
 
 
 @pytest.mark.portable
@@ -5094,10 +5106,13 @@ def test_the_register_gives_nits_the_ready_group(repo, monkeypatch) -> None:
 
 @pytest.mark.portable
 def test_status_json_carries_no_board_fields(repo, capsys) -> None:
-    """450 R14: the board's new fields are its own: `status --json`'s changes carry neither."""
+    """450 R14, 457 R7: the board's new fields are its own: `status --json`'s changes carry none
+    of `run`, `file_notes` or the row, `yours`."""
     assert sdlc.cli_status(repo, repo, argparse.Namespace(json=True, all=False)) == 0
     changes = json.loads(capsys.readouterr().out)["changes"]
-    assert changes and all("run" not in c and "file_notes" not in c for c in changes), changes
+    board_only = ("run", "file_notes", "yours")
+    assert changes and all(k not in c for c in changes for k in board_only), changes
+    assert all("yours" in c for c in _cards(repo).values()), "the board's cards carry it"
 
 
 # ---------------------------------------------------------------- 450: the redesign's page
@@ -5890,8 +5905,8 @@ def test_a_machine_wait_is_one_line() -> None:
 
 @needs_node
 def test_no_card_shows_the_decision_pill() -> None:
-    """455 R22: a READY or ESCALATE card at `test` shows no decision badge; the drawer's head
-    still says the word."""
+    """455 R22, 457 R9, R13: a READY or ESCALATE card at `test` shows no decision badge, and
+    neither does the drawer's head: `decisionWord()` is gone from the page."""
     cards = [
         {**CARD, "stage": "test", "column": "ready", "decision": "READY"},
         {**CARD, "stage": "test", "column": "needs-you", "decision": "ESCALATE"},
@@ -5902,10 +5917,7 @@ def test_no_card_shows_the_decision_pill() -> None:
     assert badges == ["factory", "factory"], badges
     assert all("READY" not in _text(t) and "ESCALATE" not in _text(t) for t in got)
     _, script = _page_parts()
-    card = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    assert "decisionWord" not in card
-    meta = re.search(r"function drawerMeta\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    assert "decisionWord(c)" in meta
+    assert "decisionWord" not in script
 
 
 SEED_ROWS = [
@@ -6091,3 +6103,338 @@ def test_the_card_names_its_unbuilt_answers(repo) -> None:
            "- [x] D1 (code round 1, default): page at 50 → decided: 100\n")  # fmt: skip
     card = _cards(repo)["052-ready-row"]
     assert (card["unbuilt_row"], card["unbuilt_hover"], card["column"]) == (None, [], "ready")
+
+
+# ---------------------------------------------------------------- 457: one row of what it waits on
+
+
+def _decided(**fields) -> dict:
+    """A card dict as `_entry()` leaves it: `fields` over a factory card at `build`, then its
+    needs, answer, unbuilt row, next step, column and row, read by the calls `_entry()` makes, in
+    its order."""
+    card = {"change": "060-reopen-drafts", "id": "060", "slug": "reopen-drafts", "tier": 2,
+            "stage": "build", "mode": "factory", "problems": [], "pending": [], "assumed": [],
+            "findings": [], "decision": None, "stopped": None, "land_stop": None,
+            "stalled": None, "progress": None, "unbuilt": [], **fields}  # fmt: skip
+    card["needs"] = sdlc.needs_of(card)
+    card["answered"] = sdlc.answered(card)
+    card.update(board.unbuilt_row(card))
+    card["next"] = board.next_action(card)
+    card["column"] = sdlc.column(card)
+    card["yours"] = board.yours(card)
+    return card
+
+
+LAND_STOP = {"kind": "land", "stopped": True, "after": "gate", "steps": [],
+             "problems": ["the gate was red: `uv run --group dev pytest -q`"]}  # fmt: skip
+UNBUILT = [{"id": "D1", "source": "code round 1", "question": "page at 50"}]
+STALL = {"step": "arbitrate", "round": 2, "since": "2026-12-19T09:05:00Z", "by": None,
+         "command": "/sdlc-factory:build 060"}  # fmt: skip
+STOP = {"way": "rerun", "problems": ["round-1 code.md holds no VERDICT"],
+        "next": "fix its cause, then /sdlc-factory:build 060"}  # fmt: skip
+MEND = {"role": "builder", "round": 1, "since": "2026-12-19T09:00:00Z",
+        "deadline": "2026-12-19T12:00:00Z"}  # fmt: skip
+
+# One card dict for each state of the row (R2), in R2's order, as `_decided()`'s fields, with the
+# state, icon and words it reads.
+ROW_STATES = [
+    ("landing-stopped", {"stage": "test", "decision": "READY", "progress": LAND_STOP,
+                         "land_stop": {"after": "gate", "problems": LAND_STOP["problems"]}},
+     "stop", "Landing stopped at gate · fix it, then land again"),
+    ("landing-stopped", {"stage": "shipped", "decision": "READY",
+                         "progress": {**LAND_STOP, "after": None},
+                         "land_stop": {"after": None, "problems": []}},
+     "stop", "Landing stopped at a step · fix it, then land again"),
+    ("escalated", {"stage": "test", "decision": "ESCALATE", "ledger_lines": 3,
+                   "pending": [{"id": "D2", "text": "keep drafts?"},
+                               {"id": "D3", "text": "which store?"}],
+                   "assumed": [{"id": "D4"}, {"id": "D5"}]},
+     "flag", "Escalated · answer D2, D3 · confirm 2 defaults"),
+    ("escalated", {"stage": "test", "decision": "ESCALATE"},
+     "flag", "Escalated · read the escalation"),
+    ("unbuilt", {"stage": "test", "decision": "READY", "unbuilt": UNBUILT},
+     "wrench", "Answers not built · build it first"),
+    ("answered", {"stage": "test", "decision": "ESCALATE", "ledger_lines": 2},
+     "flag-check", "Escalated, answered · land it"),
+    ("approved", {"stage": "test", "decision": "READY", "assumed": [{"id": "D2"}]},
+     "check", "Approved · land it"),
+    ("stalled", {"stalled": STALL}, None, "Stalled at arbitrate since 09:05 UTC"),
+    ("ready-by-hand", {"mode": "manual", "seen": "ready"}, None, "Ready · ship it"),
+    ("other", {"mode": "manual", "stage": "plan", "spec_filled": True}, None, "approve its spec"),
+    ("other", {"stopped": STOP, "problems": ["intent.md couldn't be read: x",
+                                             "notes.md couldn't be read: y"]},
+     None, "fix its 2 problems · stopped: fix its cause and rerun"),
+    ("other", {"problems": ["intent.md couldn't be read: x"]}, None, "fix its 1 problem"),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+def test_the_row_shows_only_while_the_card_waits_on_you() -> None:
+    """457 R1: a card has a row (`yours`) in Needs you, Stalled and Ready, with every key it holds,
+    and none in Planned, Designing, Building (a mend under way and a running patch round among
+    them) or Landing."""
+    quiet = {
+        "planned": [{"mode": "manual", "stage": "plan", "tier": 1}],
+        "designing": [{"mode": "manual", "stage": "design"}],
+        "building": [
+            {},
+            {"stopped": {**STOP, "way": "mend"}, "mending": MEND, "now": "2026-12-19T10:00:00Z"},
+            {"stage": "test", "decision": "READY", "unbuilt": UNBUILT,
+             "patch": {"state": "running", "round": 1}},
+        ],
+        "landing": [{"stage": "shipped"}, {"stage": "test", "decision": "READY",
+                                           "in_flight": True}],
+    }  # fmt: skip
+    for column, cards in quiet.items():
+        for fields in cards:
+            card = _decided(**fields)
+            assert card["column"] == column, (column, fields, card["column"])
+            assert card["yours"] is None, (column, fields, card["yours"])
+    for _, fields, _, _ in ROW_STATES:
+        card = _decided(**fields)
+        assert card["column"] in ("needs-you", "stalled", "ready"), (fields, card["column"])
+        assert set(card["yours"]) == {
+            "state", "icon", "words", "path", "why", "detail", "problems", "command",
+        }, card["yours"]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("state,fields,icon,words", ROW_STATES)
+def test_each_state_has_its_row(state, fields, icon, words) -> None:
+    """457 R2: the row's state is the first of R2's rules that holds, with its icon and words."""
+    got = _decided(**fields)["yours"]
+    assert (got["state"], got["icon"], got["words"]) == (state, icon, words), got
+
+
+@pytest.mark.portable
+def test_each_state_has_its_row_from_the_runs_files(repo) -> None:
+    """457 R2, read through `_cards()`: 456's READY whose answer isn't built is the wrench row;
+    an open escalation is the flag row, and once answered the flag-check row."""
+    _unbuilt_ready(repo, "053-ready-row")
+    esc = _escalated(repo, "054-esc-row", "test", commit=["src/esc.py"])
+    _write(esc / "decisions.md", TICKED + "- [ ] D3 (approver, blocking): which store?\n")
+    cards = _cards(repo)
+    rows = {n: (cards[n]["yours"]["icon"], cards[n]["yours"]["words"])
+            for n in ("053-ready-row", "054-esc-row")}  # fmt: skip
+    assert rows == {
+        "053-ready-row": ("wrench", "Answers not built · build it first"),
+        "054-esc-row": ("flag", "Escalated · answer D3"),
+    }, rows
+    _write(esc / "decisions.md", TICKED)
+    row = _cards(repo)["054-esc-row"]["yours"]
+    assert (row["icon"], row["words"]) == ("flag-check", "Escalated, answered · land it"), row
+
+
+@pytest.mark.portable
+def test_two_needs_keep_the_first_state_and_count_the_rest() -> None:
+    """457 R3: needs the row's words don't name are counted as ` · N more`, and `detail` still
+    lists every one; the last state's words name every need, so it never counts more."""
+    esc = _decided(stage="test", decision="ESCALATE", ledger_lines=2,
+                   pending=[{"id": "D2", "text": "keep drafts?"}],
+                   reasons=[{"kind": "gate"}],
+                   findings=[{"id": "D5", "by": "code round 1", "text": "No table."}])  # fmt: skip
+    assert esc["needs"] == ["decide D2", "gate it green", "read finding D5"], esc["needs"]
+    row = esc["yours"]
+    assert row["words"] == "Escalated · answer D2 · gate it green · 1 more", row["words"]
+    assert {"decide D2", "gate it green", "read finding D5"} <= set(row["detail"]), row["detail"]
+    stop = _decided(stage="test", decision="READY", progress=LAND_STOP,
+                    land_stop={"after": "gate", "problems": []},
+                    problems=["notes.md couldn't be read: x"])  # fmt: skip
+    assert stop["yours"]["words"] == "Landing stopped at gate · fix it, then land again · 1 more"
+    patch = _decided(stage="test", decision="READY", unbuilt=UNBUILT,
+                     patch={"state": "stopped", "round": 1, "why": "the gate was red"})  # fmt: skip
+    assert patch["yours"]["words"] == "Answers not built · build it first · 1 more"
+    other = _decided(stopped=STOP, pending=[{"id": "D1", "text": "30 or 90 days?"}],
+                     findings=[{"id": "D2", "by": "code round 1", "text": "x"}])  # fmt: skip
+    assert other["yours"]["words"] == (
+        "stopped: fix its cause and rerun · decide D1 · read finding D2"
+    ), other["yours"]["words"]
+
+
+@pytest.mark.portable
+def test_the_path_badge_reads_the_happy_path_or_a_detour() -> None:
+    """457 R4: a factory run at `test` with a decision and no stopped landing reads `straight` for
+    a READY, its defaults assumed or a finding open, and `detour` for an ESCALATE, open or
+    answered, or an answer not built; none for a stopped landing, a hand-built change, a stop at
+    `build` or a stalled card."""
+    paths = {
+        "straight": [{"stage": "test", "decision": "READY"},
+                     {"stage": "test", "decision": "READY", "assumed": [{"id": "D2"}]},
+                     {"stage": "test", "decision": "READY",
+                      "findings": [{"id": "D5", "by": "code round 1", "text": "x"}]}],
+        "detour": [{"stage": "test", "decision": "ESCALATE"},
+                   {"stage": "test", "decision": "ESCALATE", "ledger_lines": 2},
+                   {"stage": "test", "decision": "READY", "unbuilt": UNBUILT}],
+        None: [{"stage": "test", "decision": "READY", "progress": LAND_STOP,
+                "land_stop": {"after": "gate", "problems": []}},
+               {"mode": "manual", "seen": "ready"},
+               {"stopped": STOP},
+               {"stalled": STALL}],
+    }  # fmt: skip
+    for path, cards in paths.items():
+        for fields in cards:
+            row = _decided(**fields)["yours"]
+            assert row is not None and row["path"] == path, (path, fields, row)
+
+
+@pytest.mark.portable
+def test_the_rows_hover_is_one_sentence() -> None:
+    """457 R5: each state's hover is one fixed sentence, on one line, ending with a full stop; an
+    answer not built moves its per-answer lines to `detail`."""
+    whys = {}
+    for state, fields, _, _ in ROW_STATES:
+        why = _decided(**fields)["yours"]["why"]
+        assert "\n" not in why and why.endswith(".") and ". " not in why, why
+        assert whys.setdefault(state, why) == why, ("one text a state", state)
+    assert len(set(whys.values())) == len(whys), whys
+    assert whys["approved"] == (
+        "The approver called it READY with nothing escalated and every answer built."
+    )
+    assert whys["unbuilt"] == "You answered after its build, and those answers aren't built yet."
+
+
+@pytest.mark.portable
+def test_yours_carries_the_detail_problems_and_command() -> None:
+    """457 R6: `detail` holds every need but the `fix:` ones, each pending decision as `D<n>:
+    <text>`, each unbuilt answer's line and a stalled card's `stalled at` line; `problems` the
+    card's own, its stop's and a landing track's; `command` its next step, or a stalled card's
+    own command."""
+    stop = _decided(stopped=STOP, pending=[{"id": "D1", "text": "30 or 90 days?"}],
+                    problems=["notes.md couldn't be read: x"])  # fmt: skip
+    row = stop["yours"]
+    assert row["detail"] == ["stopped: fix its cause and rerun", "decide D1",
+                             "D1: 30 or 90 days?"], row["detail"]  # fmt: skip
+    assert row["problems"] == ["notes.md couldn't be read: x", "round-1 code.md holds no VERDICT"]
+    assert row["command"] == stop["next"]
+    land = _decided(stage="test", decision="READY", progress=LAND_STOP,
+                    land_stop={"after": "gate", "problems": LAND_STOP["problems"]})  # fmt: skip
+    assert land["yours"]["problems"] == LAND_STOP["problems"]
+    assert land["yours"]["detail"] == ["landing stopped at gate"]
+    unbuilt = _decided(stage="test", decision="READY", unbuilt=UNBUILT)["yours"]
+    assert unbuilt["detail"] == ["build answers D1", "D1 (code round 1): page at 50"]
+    stalled = _decided(stalled=STALL)["yours"]
+    assert stalled["detail"] == ["stalled at arbitrate since 09:05 UTC"], stalled["detail"]
+    assert stalled["command"] == "/sdlc-factory:build 060" and stalled["problems"] == []
+
+
+# Each state icon's label, and the path badge's, as the page reads them to assistive tech.
+ROW_ICON_WORDS = {"stop": "landing stopped", "flag": "escalated", "wrench": "answers not built",
+                  "flag-check": "escalation answered", "check": "approved"}  # fmt: skip
+PATH_WORDS = {"straight": "happy path", "detour": "detour"}
+
+
+def _waiting_cards() -> list[dict]:
+    """A page card for each of `ROW_STATES`: `CARD`'s fields under the row's own."""
+    return [{**CARD, **_decided(**fields)} for _, fields, _, _ in ROW_STATES]
+
+
+@needs_node
+def test_a_card_draws_its_action_row() -> None:
+    """457 R8: `card()` draws `c.yours` as one row right under the title, outside the body a
+    collapsed card hides: the state's icon, labelled, one words span, the path badge labelled
+    `happy path` or `detour`; its class the card's column, its title the hover, `data-yours` the
+    change; a card with no row draws none."""
+    cards = _waiting_cards()
+    got = _run_cards("input.map(card)", [*cards, CARD])
+    for card, tree in zip(cards, got, strict=False):
+        row = card["yours"]
+        button = tree["kids"][0]
+        kids = [k["attrs"].get("class") for k in button["kids"]]
+        assert kids[:4] == ["card-top", "title", f"yours {card['column']}", "size"], kids
+        drawn = button["kids"][2]
+        assert drawn["tag"] == "div" and drawn["attrs"]["title"] == row["why"], drawn["attrs"]
+        assert drawn["attrs"]["data-yours"] == card["change"]
+        assert _text(drawn) == row["words"], (_text(drawn), row["words"])
+        want = [ROW_ICON_WORDS[row["icon"]]] if row["icon"] else []
+        want += [PATH_WORDS[row["path"]]] if row["path"] else []
+        assert _labels(drawn) == want, (row["state"], _labels(drawn))
+        words = [k for k in drawn["kids"] if k["attrs"].get("class") == "yours-words"]
+        assert len(words) == 1 and _text(words[0]) == row["words"]
+    assert not [n for n in _nodes(got[-1]) if "data-yours" in n["attrs"]], "no row, none drawn"
+    _, script = _page_parts()
+    for name in ("flag", "flag-check", "wrench", "stop", "check", "arrow-straight",
+                 "arrow-detour", "github"):  # fmt: skip
+        assert re.search(rf'^  "?{re.escape(name)}"?: \[\[', script, re.M), name
+
+
+@needs_node
+def test_the_yours_section_holds_the_whole_need() -> None:
+    """457 R11: the drawer's Yours section is a `Yours` heading, each of `detail` a line, each
+    problem through `problemLine()` (a long command cut, whole as its title), then the command,
+    marked as one, with its copy button after it; none for a card with no row."""
+    long = "`uv run --group dev pytest -q tests/test_drafts.py -k reopen`"
+    stop = {**CARD, **_decided(stopped=STOP, pending=[{"id": "D1", "text": "30 or 90 days?"}],
+                               problems=[f"the gate failed: {long}"])}  # fmt: skip
+    got = _run_cards("[yoursSection(input[0]), yoursSection(input[1])]", [stop, CARD])
+    assert got[1] is None, "no row, no section"
+    section = got[0]
+    assert (section["tag"], section["attrs"]["aria-label"]) == ("section", "Yours")
+    assert [_text(n) for n in _nodes(section, "h4")] == ["Yours"]
+    detail = _part(section, "yours-detail")
+    assert [_text(li) for li in detail["kids"]] == stop["yours"]["detail"]
+    problems = _part(section, "yours-problems")
+    assert len(problems["kids"]) == 2, problems
+    [cut] = [n for n in _nodes(problems, "code") if "title" in n["attrs"]]
+    assert cut["attrs"]["title"] == long.strip("`") and _text(cut).endswith("…")
+    cmd = _part(section, "next cmd")
+    assert [k["tag"] for k in cmd["kids"]] == ["code", "button"], "the copy icon after it"
+    assert _text(cmd["kids"][0]) == stop["next"]
+    assert cmd["kids"][1]["attrs"]["data-copy"] == stop["next"]
+    stalled = {**CARD, **_decided(stalled=STALL)}
+    cmd = _part(_run_cards("yoursSection(input)", stalled), "next cmd")
+    assert cmd["kids"][1]["attrs"]["data-copy"] == "/sdlc-factory:build 060"
+
+
+@needs_node
+def test_the_drawer_head_follows_the_card() -> None:
+    """457 R13: the drawer's head is the number with two neutral lowercase pills, its mode and its
+    column's label; the title; the card's own row, only while it waits on the person; then its
+    size line and foot; never the decision word, a tier or stage outside the size line, or a
+    round count."""
+    waiting = {**CARD, **_decided(stage="test", decision="ESCALATE", ledger_lines=1,
+                                  pending=[{"id": "D2", "text": "keep drafts?"}]),
+               "title": "060 — Reopen drafts", "rounds": [ROUND_ONE, {**ROUND_ONE, "round": 2}],
+               "size": {"tier": 2, "requirements": 3, "depth": "light", "model": "opus",
+                        "effort": "high"}}  # fmt: skip
+    building = {**CARD, "title": "008 — Reopen drafts", "mode": "manual"}
+    got = _run_cards("input.map(drawerHead)", [waiting, building])
+    meta = [[(n["attrs"].get("class"), _text(n)) for n in g["meta"]] for g in got]
+    assert meta == [
+        [("num", "060"), ("d-pill", "factory"), ("d-pill", "needs you")],
+        [("num", "008"), ("d-pill", "by hand"), ("d-pill", "building")],
+    ], meta
+    assert [g["title"] for g in got] == ["Reopen drafts", "Reopen drafts"]
+    under = [[n["attrs"].get("class") for n in g["under"]] for g in got]
+    assert under == [["yours needs-you", "size", "foot-end"], ["size", "foot-end"]], under
+    assert _text(got[0]["under"][0]) == "Escalated · answer D2"
+    for g in got:
+        said = " ".join(_text(n) for n in [*g["meta"], *g["under"][:-2]]) + g["title"]
+        for word in ("ESCALATE", "READY", "stage:", "round"):
+            assert word not in said, (word, said)
+        assert not re.search(r"\bT\d\b", said), said
+
+
+@needs_node
+def test_the_drawer_links_its_github_issue() -> None:
+    """457 R14: with `issue` set, the head's link opens it in a new tab, in Raw's style, with the
+    GitHub mark, reading `GitHub issue #<n>`, the id as an integer; with none, no link."""
+    base = "https://github.com/octo/drafts/issues/"
+    cards = [{**CARD, "id": "014", "issue": f"{base}14"},
+             {**CARD, "id": "1205", "issue": f"{base}1205"}, {**CARD, "issue": None}]  # fmt: skip
+    got = [g["link"] for g in _run_cards("input.map(drawerHead)", cards)]
+    assert got[2] is None, "no issue, no link"
+    for link, (n, href) in zip(got, (("14", f"{base}14"), ("1205", f"{base}1205")), strict=False):
+        assert link["tag"] == "a" and link["attrs"] == {
+            "class": "d-issue", "href": href, "target": "_blank", "rel": "noopener noreferrer",
+        }, link["attrs"]  # fmt: skip
+        assert _text(link) == f"GitHub issue #{n}" and _labels(link) == ["GitHub"]
+
+
+@needs_node
+def test_a_long_duration_reads_in_days() -> None:
+    """457 R15 (nit 2026-12-19-14): a duration of a day or more reads in days and hours, its
+    minutes dropped as hours drop seconds; under a day it reads as before."""
+    seconds = [45, 12 * 60, 2 * 3600 + 5 * 60, 23 * 3600 + 59 * 60, 86400,
+               751 * 3600 + 12 * 60, 2 * 86400 + 3 * 3600 + 40 * 60]  # fmt: skip
+    got = _run_cards("input.map(dur)", seconds)
+    assert got == ["45s", "12m", "2h 5m", "23h 59m", "1d 0h", "31d 7h", "2d 3h"], got

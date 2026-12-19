@@ -164,9 +164,13 @@ def test_board_state_carries_stalled(tmp_path, capsys) -> None:
     board = sdlc._load_board()
     card = {c["change"]: c for c in board.state(root)["changes"]}[NAME]
     assert card["stalled"]["step"] == "gate" and card["column"] == "stalled", card
+    # 457 R2, R6, R8: the card says its stall in its one row, its command in the drawer.
+    row = card["yours"]
+    assert row["state"] == "stalled" and row["words"].startswith("Stalled at gate since "), row
+    assert row["command"] == card["stalled"]["command"], row
     page = (Path(sdlc.__file__).parent / "board.html").read_text(encoding="utf-8")
     assert '{ key: "stalled", label: "Stalled"' in page
-    assert "c.stalled" in page
+    assert "actionRow(c)" in page and ".yours.stalled {" in page
 
 
 def test_status_json_and_the_board_read_mode_as_status_does(tmp_path, capsys) -> None:

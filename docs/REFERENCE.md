@@ -1028,17 +1028,34 @@ a factory change the approver called READY or whose escalation is answered, or a
 hand whose review is written or whose gate is green), **Landing** (being shipped by hand, or
 committed and on its way to the base branch: shipped or dropped and waiting on close, or a factory
 landing or train in flight), **Stalled** (a factory change at `build` idle more than ten minutes at
-a step its supervisor owes, with nothing running on it, its card naming the step and
-`/sdlc-factory:build NNN`, by the rule `■ Stalled` reads, above), and **Needs you** for one with a
+a step its supervisor owes, with nothing running on it, its card's row naming the step and its
+drawer `/sdlc-factory:build NNN`, by the rule `■ Stalled` reads, above), and **Needs you** for one with a
 file that won't read, at any stage, or
-whatever else it needs from the person, each card naming it on a `needs you:` line (the texts
-`/sdlc:status`'s `■ Needs you` gives, above): a run that stopped or a blocking decision at `build`,
-an ESCALATE at `test` while its ledger holds an unticked line, a look is unacknowledged (its
-reconsider note's among them), a gate reason isn't green, or it holds no decision at all, an open
-finding at `build` or `test` (`read finding D<n>`), a READY change's included, which is then in
-Needs you rather than Ready until the person ticks it, a landing that stopped, before its commit
-or after, and a written spec waiting on its approval. Each card's
-`next:` line names its own tool's command.
+whatever else it needs from the person (the texts `/sdlc:status`'s `■ Needs you` gives, above): a
+run that stopped or a blocking decision at `build`, an ESCALATE at `test` while its ledger holds an
+unticked line, a look is unacknowledged (its reconsider note's among them), a gate reason isn't
+green, or it holds no decision at all, an open finding at `build` or `test` (`read finding D<n>`),
+a READY change's included, which is then in Needs you rather than Ready until the person ticks it,
+a landing that stopped, before its commit or after, and a written spec waiting on its approval.
+A card that waits on the person (under Needs you, Stalled or Ready) says so in one action row
+under its title, and no card shows one while the factory or a session works on it. The row is a
+state icon, the words, left-aligned and wrapping, and an approval-path badge at its right end, in
+the colour of the card's stripe, its hover one sentence on why. Its states, the first that holds:
+a stopped landing (`Landing stopped at gate · fix it, then land again`), an open escalation
+(`Escalated · answer D2, D3`, with its other needs), answers not built (`Answers not built · build
+it first`), an answered escalation (`Escalated, answered · land it`), an approved READY (`Approved ·
+land it`), a stall (`Stalled at arbitrate since 09:05 UTC`), a Ready built by hand (`Ready · ship
+it`), and any other need in `/sdlc:status`'s own words, a card's problems counted as one (`fix its
+2 problems`); a need the row's words leave out is counted (`· 1 more`). The badge is a straight
+arrow for a factory run's READY with nothing escalated and every answer built (defaults carried to
+the landing's yes still count), a detour arrow for an escalation, open or answered, or answers not
+built, and none on a stopped landing or a change built by hand. `board.py` decides the row once a
+card (`yours` on `/state.json`, which `status --json` never carries), and the card and its drawer
+both read it. A click on the row opens the drawer at its Yours section: the row's needs in full,
+each pending decision, each answer not built, the problems that put the card there (a file that
+won't read, a stop's, a stopped landing's), each in the record's words, a long command cut to its
+first words, whole on hover, and the command to run next, the step `/sdlc:status` names, with a
+copy button.
 Needs you and Stalled lead the page at every width, as its attention band, above a
 `Workflow · N in flow` divider and the five columns of the flow: one section headed `Needs you 2 ·
 Stalled 1`, holding owed deploys, then Needs you cards, then Stalled cards, and only that heading,
@@ -1047,14 +1064,15 @@ card's column is said by its left stripe alone (red under Needs you, the stall c
 Stalled, the accent in Ready, the gate's in Landing). The header holds, in order, a Seeds button
 counting the seeds you could start (below), the repo with its open changes (`12 open`) and the
 live status line, a link per state, each with its count, that jumps to its column (both Needs you
-and Stalled to the band), and two switches. The collapse switch folds every card to its top row, its title and one line: a
-pill (what it needs, else its live step, else its first badge), then its run's clock and cost. A
+and Stalled to the band), and two switches. The collapse switch folds every card to its top row,
+its title, its action row and one line: a pill (its live step, else its first badge), then its
+run's clock and cost. A
 card's own chevron, beside it, opens or folds that card alone until the switch next changes. Cards
 start expanded. The theme switch picks light or dark, which otherwise follows the system. The
 browser keeps both choices (`localStorage`), the collapse switch's for each repo.
 An escalation whose every reason is cleared (each ledger line ticked, each look acknowledged in
-`/sdlc-factory:decide`, each gate reason by a current green hand gate) moves to Ready, badged
-`escalated: answered`, its `decision.md` never rewritten: the landing still asks, and shows how
+`/sdlc-factory:decide`, each gate reason by a current green hand gate) moves to Ready, its row
+`Escalated, answered · land it`, its `decision.md` never rewritten: the landing still asks, and shows how
 each reason was cleared; an open `- [ ]` line the ledger can't read is a problem, so it never
 counts as an answer. The stage is the only mark that the person has answered a stop or a blocking
 decision, so a change they shipped, dropped or put back to `build` leaves Needs you for the column
@@ -1082,15 +1100,15 @@ or not, with a
 `refs/sdlc/end/<branch>`; a factory landing whose agent is resolving the conflict says so, its
 next step to wait for it, or `/sdlc-factory:land NNN` if its session ended. A card with a file
 that won't read names that as its next step, at any
-stage. Its next step follows its `needs you:` line: a decision still to make (`decide D<n>`) is
+stage. Its next step follows what it needs: a decision still to make (`decide D<n>`) is
 named first, before the problem a card also has; on an escalation at `test`, a decision or
 default to confirm makes it `/sdlc-factory:decide NNN for D2 and 1 default`, then `/sdlc:ship`; a
 blocking decision at `build` names the session running `/sdlc-factory:build NNN`, which asks it
 again when rerun. A stop record that won't read is a stop, its next step `read runs/stopped.md`, on
 the board as in `/sdlc:status`.
 Each card gives the change's
-size, open questions, undone notes, findings, how far behind `main` it is, and the command to run
-next. Its size is a line of icons, each spelled out on hover and to a screen reader: its tier
+size, open questions, undone notes, findings, and how far behind `main` it is. Its size is a line
+of icons, each spelled out on hover and to a screen reader: its tier
 (`T2`), its requirements (a Tier 2's numbered in a filled `spec.md`, a Tier 1's top-level
 `## Outcome` bullets), and on a factory run its review depth (`runs/step.md`'s `DEPTH:`) and its
 builder's model (the newest builder row of `runs/session-start.jsonl`, else of `runs/costs.jsonl`,
@@ -1109,10 +1127,8 @@ under way (build, gate, reviews *n/m*, arbitrate, rework, approve) is read from 
 a stop being mended stays under Building, its step `mending <role>`, until its reply, or Needs
 you past the agent's 3-hour timeout). A stop says what it needs in one line: one being mended a
 line not in red, `mending the <role>: asking it again for round <n>'s reply`, and any other its
-red `needs you:` line, its way on the `next:` line. Its problems, a stopped landing's, and a card's
-own (a file that won't read, which its `needs you:` line counts, `fix its 2 problems`), fold
-under the card (`3 problems`), opening to each in the record's words, a long command in one cut
-to its first words, whole on hover. Red is kept for what needs the person. A run that stopped early
+action row, its problems and its way on in the drawer's Yours section. Red is kept for what needs
+the person. A run that stopped early
 reads `approve (stuck)` or `(untestable)` there, and, since the approver weighs it first, a line not
 in red: one reason in full, more counted (`stopped early, for the approver: 2 reasons`) and folded
 under the card. The current step shows how long it has
@@ -1133,14 +1149,14 @@ or, for a step with no history or one that is open-ended (a conflict, a mend, a 
 run, a turn in a train), its elapsed time and `running`, never a made-up bar; and a stopped
 landing marked at its step with why, in Landing before its commit and after. Its next step names the
 landing, not `/sdlc:close` or `/sdlc:ship`, while it runs; once it stops, the card is in Needs you
-(`landing stopped at <step>`), its reasons in the card's fold, and names the way
+(`landing stopped at <step>`), its reasons in the drawer's Yours section, and names the way
 on: fix what it names, then `/sdlc-factory:land`, or by hand `/sdlc:ship` before its commit and
 `/sdlc:close` after. After the landing's yes no session acts on it: `factory.py train --run`,
 started in the background by `/sdlc-factory:land`, takes each step itself, ejects a change the gate
 found at fault and lands the rest, and stops at any other ejection, a train stop, checks to run
 again as stacked or a refused push, recording the stop and the way on in the change's
 `runs/land-step.md`. The landing never edits code: a change whose landing review kept changes, or
-whose build doesn't follow an answer yet (the card's `unbuilt` row, an `unbuilt` signal at the
+whose build doesn't follow an answer yet (the card's `Answers not built` row, an `unbuilt` signal at the
 landing), goes back to `/sdlc-factory:build NNN`, whose patch round builds them on its branch
 behind the person's yes, its decision standing, and lands after. One loop runs at a time, under a run lock in the git common dir
 (`sdlc-factory-train-run.lock`), and `train --cancel` stops it after the step in flight. While
@@ -1176,13 +1192,16 @@ takes its place, or `seed --discard` removes the folder. A change whose `depends
 open change (one in `/sdlc:status`'s open or Landing lists, not dropped) carries `waits on 288,
 290` on its `/sdlc:status` line and its card. A change `/sdlc-factory:build` held until those land
 (its `runs/held.md`, at `plan` or `design`) stays in Planned or Designing, never Needs you. Its
-next step, on the card and as `/sdlc:status`'s `→` line, is `waits on 288, 290 to land, then
+next step, on hover over its Waiting on others row and as `/sdlc:status`'s `→` line, is `waits on 288, 290 to land, then
 /sdlc-factory:build NNN` while any is open, and `/sdlc-factory:build NNN` once none is. A hold
 whose yes approved the run (its record's `APPROVES:` line, not yet released) reads `waits on 288,
 290 to land, then builds on its approved run`, and then `/sdlc-factory:build NNN starts its
 approved run, with no question`. A
-click on a card opens its drawer, headed by the change's id, mode, tier, stage, rounds, run's
-clock and cost, then what it needs and its next step. Its files are grouped: Documents, Build,
+click on a card opens its drawer, headed by the change's number with two plain pills, `factory`
+or `by hand` and its column (`needs you`), then its title, then the card's own action row, only
+while it waits on the person, its size line and foot; beside `Raw`, a `GitHub issue #14` button
+opens the change's issue in a new tab when it has one. Under the head come the Yours section and
+a factory run's rounds table. Its files are grouped: Documents, Build,
 the latest review round, earlier rounds folded under `Earlier rounds (N)`, Landing, Runs. Each
 file carries a note read from it, a dot coloured by its tone: a review's verdict (`PASS`,
 `CHANGES 2`, `UNRUN`), the arbiter's `kept 1 · dropped 0`, a decision's `READY` or `ESCALATE`, a
