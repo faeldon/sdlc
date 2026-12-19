@@ -24,23 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-19-34] [nit] Check for a gate park before `_gate_step()` removes `runs/parked.md`
-
-Left undone by 468-park-under-outside-memory-pressure, filed as a nit when it landed: A gate attempt that isn't busy removes `runs/parked.md` whatever its step (`_gate_step()`), so it would also remove an agent park. They can't both be live, since an agent park stands only in front of a step that starts a session, but the gate could check `PARKED: gate` first.
-See .sdlc/work/468-park-under-outside-memory-pressure/notes.md in its commit.
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: low
-Raised by: 468-park-under-outside-memory-pressure
-
-## [2026-12-19-36] [idea] Remove the gate-jobs shim before the next release
-
-`/sdlc:release` refuses every version from 1.16.0 on while the deprecated `gate_jobs` key of `.sdlc/factory.toml` is still read: `.sdlc/deprecations.toml` says the gate-jobs shim is removed in 1.16.0, and the next release (1.15.0 to 2.0.0, with 428's major) is past it. Remove its readers (`_gate_jobs()` and `_machine()` in `plugins/factory/scripts/factory.py`, `_machine_at()` in `scripts/sdlc.py`), its `DEPRECATED_KEYS` entry and core's pinned `FACTORY_KEYS` copy as their comments say, its test `tests/test_machine.py::test_gate_jobs_is_deprecated_but_still_read`, the docs that still name it, and its `.sdlc/deprecations.toml` entry, and settle what a host that still sets the key is told once it is no longer read.
-Theme: factory
-Raised 2026-12-19.
-
 ## [2026-12-20-1] [idea] An informational finding never holds a change in Needs you; the landing lists it and its yes records it as seen
 
 `needs_of()` (`scripts/sdlc.py`) turns each open `- FINDING:` line into `read finding D<n>` (378 R9), so a change moves to Needs you on the board and in `status` while an agent's note waits to be read, though a finding stops nothing and asks nothing (476's D3, a builder saying why half its intent's Approach needed no code). A finding is information, never a decision: leave it out of `needs_of()`, so a change whose only open ledger lines are findings stays where its work puts it, and at `stage: test` with nothing else open reads as Ready and lands with no `/sdlc-factory:decide` first. The landing's question lists every unread finding, by id, who raised it and its words, as it lists the approver's `- SHOWN:` notes, and its yes records each as seen, in the ledger and on the change's commit, so landing it is acknowledging it. The approver never escalates on an unread finding alone, and `/sdlc-factory:decide` still offers one to a person who wants to answer it first.
@@ -67,3 +50,9 @@ Severity: med
 Paths: plugins/factory/scripts/landing.py
 Introduced by: 456-answers-built-before-landing
 Theme: factory
+
+## [2026-12-20-5] [idea] Drop the fixed `gate_jobs` turn-count parameter from the factory's slot functions, after bug 31
+
+Left undone by 475-retire-gate-jobs, carried forward when it landed: Once bug 2026-12-19-31 has landed, take the `gate_jobs` parameter out of `step_weight()`, `gate_turns()`, `slot_range()`, `slot_pick()`, `take_plan()` and `_use_text()` (and `factory_records.py`'s copies, and the `machine` dict's fixed key), with the pure tests that still pass a turn count (`test_gate_jobs_still_bounds_the_gates_at_once`, `test_gate_jobs_gates_fit_and_one_more_waits`, `HAND_TWO` in `tests/test_hand_gate.py`). It is always 1 now (spec, *Alternatives rejected*).
+See .sdlc/work/475-retire-gate-jobs/notes.md in its commit.
+Raised 2026-12-20.
