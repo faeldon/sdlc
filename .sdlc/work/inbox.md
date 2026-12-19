@@ -35,12 +35,6 @@ Cost: S
 Value: low
 Raised by: 457-one-action-row-and-drawer-head
 
-## [2026-12-19-25] [idea] An opt-in scratch folder for the gate's test runs
-
-`./check.sh` leaves pytest's temp files in the system temp folder, and one full suite run writes about 350,000 of them (the last full run left 351,764 entries), most of them scratch git repos. Several worktrees gating at once turn that into millions of file events an hour; on macOS `fseventsd` logs every one in memory, and on 2026-12-19 it had grown to 8 GB and held the machine at memory pressure level 2, so every factory step waited and five reviewers came back UNRUN until it was restarted. Have `check.sh` take an optional `SDLC_SCRATCH` folder and point the tests' `TMPDIR` into it, changing nothing when it's unset, so each machine can put the churn where it costs nothing: on macOS an APFS volume with `.fseventsd/no_log` and Spotlight off, on Linux a disk-backed folder instead of a tmpfs `/tmp`, on Windows a Dev Drive. A fixed `--basetemp` won't do, since each run wipes it and gates run side by side. CONTRIBUTING.md says how to set it up on each platform.
-Theme: tests
-Raised 2026-12-19.
-
 ## [2026-12-19-26] [idea] Fewer files per test: one template repo per worker
 
 About 70 test files build their own scratch git repo from nothing, with `git init` and a first commit in a `repo` fixture of their own, which is most of the 350,000 files a full run writes and much of its time. A template repo built once per xdist worker and copied into each test's `tmp_path` (an APFS clone with `cp -c` where it's available, a plain copy elsewhere) would cut the files each test writes and the seconds it spends in git on every platform: fewer events for macOS's `fseventsd`, less RAM on a Linux tmpfs, fewer Defender scans on Windows. Measure the file count and the suite's time before and after; a fixture whose repo differs (a host's config, a bare remote) keeps its own.
