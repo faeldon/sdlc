@@ -24,25 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-19-32] [bug] A citation with an ANSI-C escape never matches the call that ran it
-
-A behaviour reviewer ran a command holding `$'\u00a0'` and cited it as it typed it. The evidence
-check refused it as never run, quoting the call back with the escape as the character itself:
-the tool call's JSON had already decoded `\u00a0`, so the shell ran `$'<NBSP>'`, and the
-comparison (each side's words joined on single spaces) also reads that NBSP as whitespace. The
-two spell one shell word two ways, so the mend repeated it, and the round stopped at `reask` for
-a reply whose verdict and evidence were right. The check should compare a `$'…'` word on both
-sides by what the shell makes of it (`\uXXXX`, `\xHH`, `\t`, `\n` and the rest decoded), and keep
-a non-breaking or other non-ASCII space inside quotes as itself rather than as a word break; a
-citation of a command the session never ran still fails. To see it: have a reviewer run a
-command containing `$'\u00a0'` and cite it verbatim.
-
-Severity: med
-Paths: plugins/factory/scripts/evidence.py
-Issue: #474
-Theme: factory
-Origin: host
-
 ## [2026-12-19-33] [idea] Skip autopilot's snapshot after a parked agent step
 
 Left undone by 468-park-under-outside-memory-pressure, carried forward when it landed: After an `agent` that parked, autopilot's `build`/`fix`/`rework` steps still run their `snapshot` (`AUTOPILOT_STEPS`), which writes `build/round-<N>.files` for a round nothing built yet. It is harmless, since the next real build snapshots over it, but it is a write a parked step needn't make; `autopilot.py` is left unchanged here, as the spec says (R17).
@@ -76,4 +57,16 @@ Raised 2026-12-19.
 
 `needs_of()` (`scripts/sdlc.py`) turns each open `- FINDING:` line into `read finding D<n>` (378 R9), so a change moves to Needs you on the board and in `status` while an agent's note waits to be read, though a finding stops nothing and asks nothing (476's D3, a builder saying why half its intent's Approach needed no code). A finding is information, never a decision: leave it out of `needs_of()`, so a change whose only open ledger lines are findings stays where its work puts it, and at `stage: test` with nothing else open reads as Ready and lands with no `/sdlc-factory:decide` first. The landing's question lists every unread finding, by id, who raised it and its words, as it lists the approver's `- SHOWN:` notes, and its yes records each as seen, in the ledger and on the change's commit, so landing it is acknowledging it. The approver never escalates on an unread finding alone, and `/sdlc-factory:decide` still offers one to a person who wants to answer it first.
 Theme: factory
+Raised 2026-12-20.
+
+## [2026-12-20-2] [idea] Read `$'…'` words by ANSI-C rules in `_split()` and `_still_open()`
+
+Left undone by 477-ansi-c-citation-matches, carried forward when it landed: `_split()` and `_still_open()` read a `$'…'` word as a `'…'` one, so a `\'` inside it (`$'it\'s'`) closes their quote early: a call holding one may be split at the wrong place, or kept whole as an open quote, and a citation of it read on past its line. The key (477) reads it right; the splitting doesn't.
+See .sdlc/work/477-ansi-c-citation-matches/notes.md in its commit.
+Raised 2026-12-20.
+
+## [2026-12-20-3] [idea] Keep a recorded call on one line when it holds a `splitlines()` break character
+
+Left undone by 477-ansi-c-citation-matches, carried forward when it landed: A `$'\u2028'`, `$'\x85'` or `$'\x1c'` the harness decoded holds a character `str.splitlines()` breaks a line at, so the record writes the call over two lines and reads it back with a newline there. Rare; a citation of it would not match.
+See .sdlc/work/477-ansi-c-citation-matches/notes.md in its commit.
 Raised 2026-12-20.

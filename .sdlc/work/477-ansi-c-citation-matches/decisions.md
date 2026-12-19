@@ -1,9 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, default): Let a quoted non-breaking space stop matching a plain space? The intent's second outcome ("part of its word") and third ("every citation that passes today still passes") conflict for `'a<NBSP>b'` cited as `'a b'`, which matches today. Going ahead with the second outcome unless told otherwise. → settled by the approver: The intent's Outcome 2 says a non-ASCII space inside quotes is part of its word, and its Constraints say no command the session never ran may pass. The build follows both, as `plan.md` and `reviews/round-1/code.md` confirm. The `'a<NBSP>b'` versus `'a b'` case was an accidental match, which the intent's Constraints rule out.
-  - OPTION: part of its word — the shell runs different words, so the match was wrong; a citation that retyped the space as a plain one now fails
-  - OPTION: keep reading it as a space inside quotes — nothing that passes today fails; two different commands still match
-  - WHY: the intent's constraint says nothing may pass unless the shell would run the same words
-  - REASON: spec
-- [x] D2 (code round 1, default): Should a quoted non-breaking space stop matching a plain space? It already stands as D1 in `decisions.md` (the builder's open default), so I raise nothing new. Review is against its default of "part of its word". OPTION: part of its word, as D1 assumes. The shell runs different words, so a citation that retyped the space as a plain one now fails, which is correct. OPTION: keep reading it as a space inside quotes. Nothing that passes today fails, but two different commands would match. → settled by the approver: This is D1 raised again by the code reviewer, who raised nothing new. The same intent text settles it, and the reviewer reviewed against the "part of its word" default, which the build follows.
-  - WHY: the intent's constraint says nothing may pass unless the shell would run the same words.
