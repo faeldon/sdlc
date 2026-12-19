@@ -117,3 +117,22 @@ gate is queued ahead of it and the cores in use plus the gate's own exceed the m
 Severity: high
 Paths: plugins/factory/scripts/factory.py, scripts/factory_records.py
 Theme: factory
+
+## [2026-12-19-32] [bug] A citation with an ANSI-C escape never matches the call that ran it
+
+A behaviour reviewer ran a command holding `$'\u00a0'` and cited it as it typed it. The evidence
+check refused it as never run, quoting the call back with the escape as the character itself:
+the tool call's JSON had already decoded `\u00a0`, so the shell ran `$'<NBSP>'`, and the
+comparison (each side's words joined on single spaces) also reads that NBSP as whitespace. The
+two spell one shell word two ways, so the mend repeated it, and the round stopped at `reask` for
+a reply whose verdict and evidence were right. The check should compare a `$'…'` word on both
+sides by what the shell makes of it (`\uXXXX`, `\xHH`, `\t`, `\n` and the rest decoded), and keep
+a non-breaking or other non-ASCII space inside quotes as itself rather than as a word break; a
+citation of a command the session never ran still fails. To see it: have a reviewer run a
+command containing `$'\u00a0'` and cite it verbatim.
+
+Severity: med
+Paths: plugins/factory/scripts/evidence.py
+Issue: #474
+Theme: factory
+Origin: host
