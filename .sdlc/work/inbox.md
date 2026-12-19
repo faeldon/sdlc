@@ -207,7 +207,6 @@ new drawer table, rounds down and reviewers across; today the drawer has only fi
 5m", with the cause as its icon and the whole wait in its hover. `_mark_machine_waits()` copies the
 ticket's `weight`, which it drops today. The `decisionWord()` pill leaves every card, the READY chip
 in Ready included, and decision.md's note in the drawer keeps the word.
-After: 2026-12-19-6
 Theme: board
 Raised 2026-12-19.
 
@@ -238,7 +237,6 @@ closed".
 This is a separate, later change from the one that rewords the line to "16s · ~14s typical" and
 moves the basis into its hover, and it builds on that one. It changes which median is shown, not how
 it is shown. It adds no model or size split.
-After: 2026-12-19-9
 Theme: board
 Raised 2026-12-19.
 
@@ -267,7 +265,6 @@ waiting bug's pill could only say "bug". Waiting rows have no command, so they g
 icons use the SVG builder the attention-band seed adds, which never parses a string of HTML.
 tests/test_board_browser.py checks that the Copy button's text reads "Copy", so those checks move to
 the aria-label and the feedback.
-After: 2026-12-19-6
 Theme: board
 Raised 2026-12-19.
 
@@ -301,7 +298,7 @@ The change adds no reading of its own. The action row, the size line and the foo
 seeds that build them on the card, and the drawer renders them with the same functions, so the two
 never disagree. test_the_change_drawer_groups_its_files in tests/test_board_browser.py looks for
 "T1", "stage: build", "2 rounds" and "next:" in the head, so it changes along with the head.
-After: 2026-12-19-7, 2026-12-19-9
+After: 2026-12-19-9
 Theme: board
 Raised 2026-12-19.
 
