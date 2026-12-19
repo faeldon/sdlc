@@ -60,3 +60,22 @@ Severity: med
 Paths: plugins/factory/scripts/factory.py, scripts/sdlc.py, scripts/board.html
 After: 2026-12-19-22
 Theme: factory
+
+## [2026-12-19-28] [bug] The landing track can't show the slow gate, and shows a train's step only on its tip
+
+The base branch's slow gate (`gate <NNN> --land --build`) records the landing step `gate`, the
+same as the plain gate, and `LAND_STEPS` has no `build`, so `runs/land-step.md` keeps the gate's
+`STEP: gate` and `SINCE:` through the whole slow gate: the board can't tell "gate passed, slow gate
+running" from "gate running". And in a train only the tip's change is recorded while the gate and
+the build run at the tip, so the changes below it keep `STEP: stack`, and a person reads them as
+still ready rather than landing. It should record a `build` step of its own (in `LAND_STEPS` and
+the board's pinned copy), and every live change in the train should record the train's current
+step with its `TRAIN: k of n`. To see it: land a train of two changes whose paths call for the
+base branch's `[commands] build`, and read each change's `runs/land-step.md` while the loop runs
+the slow gate.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py, scripts/factory_records.py, scripts/board.html
+Issue: #469
+Theme: landing
+Origin: host
