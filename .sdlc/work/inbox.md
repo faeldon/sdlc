@@ -129,3 +129,14 @@ Today `waits_on()` (plugins/factory/scripts/holding.py) puts the hold first for 
 It should hold by default for `depends_on` alone, showing a same-code overlap as a signal under the question with `yes` first and the hold left to type, and void a released hold's yes only for a new `depends_on` wait. A hold still pays where one change builds on code the other adds, or where two changes give one function different meanings; the first is what `depends_on` says, the second the supervisor raises in words.
 Theme: factory
 Raised 2026-12-19.
+
+## [2026-12-19-19] [bug] amend numbers an added requirement with a number the spec already uses
+
+When a Tier 2 spec's Requirements hold items that aren't in the `R<n>.` shape (a nit's requirement written `**R21**`, `R21:` or `- R21 (nit …).`), an `add a requirement:` answer is numbered one past the highest `R<n>.` item only, so `factory.py amend` writes `R21. … (added by D7)` beside the R21 already there, and `move` then refuses that number. It should number the new requirement one past the highest R<n> anywhere in `## Requirements`. To see it, call `amend_spec()` on a spec whose last requirement is `- **R3** (nit …): …` and it returns R3.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py
+Introduced by: 378-mid-run-findings
+Issue: #461
+Theme: factory
+Origin: host
