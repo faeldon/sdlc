@@ -24,26 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-19-3] [nit] `CLOSE_HIDDEN` leaves out category `Cc`.
-
-Raised by the security review of 453-close-values-escape-hidden-characters-and-the-copy-test-tells-failure, round 1: plugins/factory/scripts/landing.py:957: `CLOSE_HIDDEN` leaves out category `Cc`. `json.dumps(..., ensure_ascii=False)` escapes only characters below U+0020, so DEL (U+007F) and the C1 controls (U+0080–U+009F) still reach the question raw. U+0085 (NEL) is a line break to Python's `str.splitlines()` (`"a\x85b".splitlines() == ['a', 'b']`), the same break the change closes for Zl and Zp. U+009B is an 8-bit CSI to terminals that act on C1 controls. The fix is to add `"Cc"` to `CLOSE_HIDDEN` and a `\x85` case to `test_a_close_value_escapes_hidden_characters`. A plain value still renders byte for byte, because `json.dumps` has already escaped every Cc below U+0020
-
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 453-close-values-escape-hidden-characters-and-the-copy-test-tells-failure (contract)
-
-## [2026-12-19-4] [nit] `start` records the Fable round as `newest_round() + 1` (in `cmd_fable`), but `fable_recorded()` looks up `run_first()`.
-
-Raised by the code review of 454-factory-effort-by-rule-and-fable-on-the-persons-word, round 1: plugins/factory/scripts/factory.py:2540: `start` records the Fable round as `newest_round() + 1` (in `cmd_fable`), but `fable_recorded()` looks up `run_first()`. They differ when a build's next run has rounds and no restart. `FABLE: 3` is then written while the reader looks for `FABLE: 1`, and the builder stays off Fable after a question that said Fable. This looks unreachable today, because reask, upgrade and `stage: build` are all refused. Derive the record's round from `next_first()` when there is no restart, so the two can't diverge.
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: med
-Raised by: 454-factory-effort-by-rule-and-fable-on-the-persons-word (correctness)
-
 ## [2026-12-19-7] [idea] One action row on a card that waits on the person
 
 A card in scripts/board.html says what it wants from the person in up to four places: a red
@@ -79,41 +59,6 @@ After: 2026-12-19-6, 2026-12-19-8
 Theme: board
 Raised 2026-12-19.
 
-## [2026-12-19-8] [idea] Answers the build doesn't follow send a change to Needs you
-
-A factory change at `test` whose person's answers depart from what was built shows in Ready as if it
-could land. `sdlc.answered()` counts an ESCALATE as answered once `needs_of()` names nothing: every
-ledger line ticked, every gate reason cleared, any Reconsider look acknowledged. It never asks
-whether an answer is one the build made. `factory.py ask --answered` does, and says `next: rebuild`
-when an answer isn't `KEPT_ANSWER`, or when a reviewer's or the approver's default was kept with no
-later builder round saying `- BUILT:` for it (`unbuilt_defaults()`). But `column()` doesn't read
-that, so the card sits in Ready under "escalated: answered". A READY is worse off. If the person
-answers one of its carried defaults differently at decide, `column()` still says Ready, and
-`land_signals()` in `landing.py` reads no unbuilt answers. Its ledger line is ticked, so neither
-`open` nor `assumed` fires, and with no other signal the batch reads clear and its WAIT approves
-itself.
-
-The decision: Ready holds only changes that can land as they stand. `factory_records.reading()` gains an
-`unbuilt` list, read by a pinned copy of ask's rule (`BUILT_RE` and `unbuilt_defaults()` copied
-under `factory.py`'s names). `needs_of()` names it at `test` for an ESCALATE and a READY alike, so
-`column()` sends the change to Needs you and `answered()` turns false. `status` prints that need the
-same way, since it calls the same functions. The card's row reads "Answers not built · build it
-first", its hover names the lines, and its way on is another build round (`/sdlc-factory:build
-NNN`). `restart` refuses a READY, so for a READY that way is `/sdlc:ship NNN` by hand until another
-build round can run at stage test (the landing-never-edits-code seed). `land_signals()` gains an
-`unbuilt` signal (a new kind in `SIGNAL_KINDS`, which autopilot's risk budget weighs), so a plain
-yes is never given blind.
-
-One record is missing. A kept default's half of the rule already reads from disk. A changed
-answer's half doesn't: `ask` knows which ids were "just answered" only because decide passes
-them, and the ledger records no round for an answer. The simplest fix is for the builder to write
-`- BUILT: D<n>` for every answer a round builds, not only for other roles' defaults. Then one
-test covers both halves: an answer departing from the default, or a kept non-builder default,
-with no builder round past its raised round saying `BUILT`. The spec decides how a run from
-before that rule reads.
-Theme: factory
-Raised 2026-12-19.
-
 ## [2026-12-19-12] [idea] The change drawer's head follows the card
 
 The change drawer's head (board.html drawerMeta() and openDrawer()) still reads the way the card
@@ -146,38 +91,6 @@ never disagree. test_the_change_drawer_groups_its_files in tests/test_board_brow
 "T1", "stage: build", "2 rounds" and "next:" in the head, so it changes along with the head.
 After: 2026-12-19-9
 Theme: board
-Raised 2026-12-19.
-
-## [2026-12-19-13] [idea] Another build round at stage test, so the landing never edits code
-
-Today the landing still edits code after the approver has decided. A `yes, with a change` sends the
-person's words to the builder inside the train (`land-fix --ask`, `agent --task land-fix`, `land-fix
---commit`, `cmd_land_fix()` in plugins/factory/scripts/landing.py). The fix is gated at the train's
-tip and read by every reviewer in a `land-<n>` round (`land_verdict()`). When a landing review keeps
-a change, the change is ejected and its next landing offers the kept lines as the fix
-(`kept_at_landing()`, one try by `_fix_tried()`). A put-back carries the fix in
-`runs/land-fix-carried` (`LAND_FIX_CARRIED`, `carried_fix()`). Before the landing, though, there is
-no light way to build an answer. `decided_after_decision()` refuses to resume the builder once
-`decision.md` exists, and `tell` refuses at stage test. `ask --answered` can only say `rebuild`,
-which means a whole new run through `restart` for an ESCALATE, or `/sdlc:ship` by hand for a READY.
-
-Move that work into the build, as a Tier 2 change of its own. Add another build round at stage test,
-started only from the person's words: an answer the build doesn't follow, a landing review's kept
-change, or a quick direction. The round is the builder, then the gate on `[commands] round_check`
-(`_round_command()`), then a review only where one is needed: a diff that touches `[review]
-sensitive` (`risk_paths()`), or one past a size the base branch sets. The approver's decision is
-kept as it stands, with no new approve step. The round's record says which answers it built, so `ask
---answered` and the board's "Answers not built · build it first" row see them as built. Like any fix
-asked by the person, it is never autopilot's.
-
-The landing then never edits code. These retire: the fix half of `yes, with a change` (another
-impact stays), `land-fix`, the carried fix, the `kept` offer, `fix` in `LAND_STEPS`, the board's
-`LAND_AT` and `LAND_LABEL['fix']`, `land-fix` in factory.py's `LAND_TASK_STEP`, and the `fixed` and
-`kept` kinds in landing.py's `SIGNAL_KINDS`. A change whose landing review keeps something is
-ejected back to another build round. A landing round's full review exists only for a conflict
-resolution (`runs/land-resolved`), and a clean rebase keeps its behaviour check. The trade-off is
-one more step before landing, and a per-change `round_check` gate in place of the shared tip gate.
-Theme: landing
 Raised 2026-12-19.
 
 ## [2026-12-19-14] [nit] dur() has no unit above hours, so long waits read 751h 12m
