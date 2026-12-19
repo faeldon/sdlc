@@ -204,3 +204,19 @@ from 2 to 1. Each leaked run adds the pressure that makes the next gate wait, so
 Severity: high
 Paths: plugins/factory/scripts/factory.py
 Theme: factory
+
+## [2026-12-19-16] [bug] test_measuring_never_changes_a_step hangs under memory pressure
+
+`tests/test_machine.py::test_measuring_never_changes_a_step` calls `monkeypatch.undo()` halfway
+through, which also undoes conftest's autouse `no_memory_reading` stub, so its second half (the
+check step) reads the machine's real memory and sleeps in `machine_slots()`'s memory wait for up
+to `SLOT_WAIT`, past the gate's 1800 s timeout. It should keep memory unread for the whole test
+(re-stub after the undo, or scope its own patches with `monkeypatch.context()`). Seen: 456's
+landing gate timed out at 99% with this test stuck at `time.sleep(MEMORY_POLL)` while
+`kern.memorystatus_vm_pressure_level` read 2; the other 7,143 tests passed. It only hangs when
+the machine is short of memory, so it looks like a flaky gate.
+
+Severity: high
+Paths: tests/test_machine.py
+Introduced by: 360-measure-step-cores
+Theme: tests
