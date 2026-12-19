@@ -272,11 +272,11 @@ def test_a_ledger_without_alternatives_reads_as_before(tmp_path) -> None:
         {"id": "D1", "source": "builder round 1", "kind": "default", "text": "Page at 50.",
          "decided": False, "open": True, "answer": None, "superseded_by": None,
          "settled": None, "options": [], "why": None, "current": True, "decided_by": None,
-         "version": None},
+         "version": None, "risk": None},
         {"id": "D2", "source": "code round 1", "kind": "blocking", "text": "Keep 30 days?",
          "decided": True, "open": False, "answer": "30 days", "superseded_by": None,
          "settled": None, "options": [], "why": None, "current": True, "decided_by": "person",
-         "version": None},
+         "version": None, "risk": None},
     ]  # fmt: skip
 
 
@@ -2001,8 +2001,8 @@ def test_escalation_reasons_read_the_current_decision_alone(tmp_path) -> None:
     )
     assert factory.escalation_reasons(folder) == [
         {"kind": "gate", "text": "tests/test_nothing_local.py fails on the behaviour record"},
-        {"kind": "look", "text": "taste: the copy is flat"},
-        {"kind": "look", "text": "the drafts page reads oddly at phone width"},
+        {"kind": "look", "text": "taste: the copy is flat", "risk": None},
+        {"kind": "look", "text": "the drafts page reads oddly at phone width", "risk": None},
     ]
     assert factory.approver_weighing(folder)[1].keys() == {"D2"}, "ESCALATED_RE reads D<n> alone"
     for line in (GATE_REASON, LOOK_REASON):
@@ -2026,7 +2026,7 @@ def test_a_backticked_look_line_is_a_reason(tmp_path, capsys, line) -> None:
     root = _escalated_for(tmp_path, capsys, line, "> - ESCALATED: look: an example in prose\n")
     folder = root / ".sdlc" / "work" / NAME
     text = "the `drafts` page reads oddly — at phone width"
-    assert factory.escalation_reasons(folder) == [{"kind": "look", "text": text}]
+    assert factory.escalation_reasons(folder) == [{"kind": "look", "text": text, "risk": None}]
     assert _ledger_text(root) == f"# Decisions\n\n- [ ] D1 (approver round 1, look): {text}\n"
 
 
@@ -2126,7 +2126,7 @@ def test_only_the_person_ticks_a_look_line(tmp_path, capsys) -> None:
     _decision(root, LOOK_REASON, "- SETTLED: D1: the copy is fine\n")
     before = _ledger_text(root)
     _, out = _run(capsys, factory.cmd_decisions, root, "008")
-    assert out["unsettled"] == [{"id": "D1", "why": "D1 is the person's to acknowledge"}], out
+    assert out["unsettled"] == [{"id": "D1", "why": "D1 is the person's to decide"}], out
     assert _ledger_text(root) == before
     pre = {"undone": {"items": []}, "checks": {"checks": []}}
     parts = factory.landing.land_parts(folder, pre)
@@ -2150,7 +2150,7 @@ def test_ask_lists_look_items_and_the_gate(tmp_path, capsys) -> None:
     assert out["items"] == [{
         "id": "D1", "kind": "look", "source": "approver round 1", "reply": "decision.md",
         "question": "the drafts page reads oddly at phone width", "options": [], "why": None,
-        "escalated": None, "confirm": None,
+        "escalated": None, "confirm": None, "risk": None, "choices": factory.LOOK_CHOICES,
     }]  # fmt: skip
     assert out["gate"] == {
         "reasons": [{"text": "tests/test_nothing_local.py fails on the behaviour record",
@@ -2160,6 +2160,27 @@ def test_ask_lists_look_items_and_the_gate(tmp_path, capsys) -> None:
     _answer(root, "D1", "seen")
     out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
     assert (out["next"], out["then"]) == ("gate", "sdlc.py gate 008"), out
+
+
+def test_ask_gives_each_look_its_risk_and_choices(tmp_path, capsys) -> None:
+    """465 R6: each open look item carries its risk (null for a look filed before risk lines) and
+    three fixed choices, each with what it records; `seen` is offered no more."""
+    root = _escalated_for(tmp_path, capsys, RISKY_LOOK, "- ESCALATED: look: an old look\n")
+    path = root / ".sdlc" / "work" / NAME / "decisions.md"
+    assert path.read_text(encoding="utf-8").count("  - RISK:") == 1
+    out = _run(capsys, factory.cmd_ask, root, "008", None)[1]
+    assert [(i["id"], i["risk"]) for i in out["items"]] == [
+        ("D1", {"severity": "medium", "breaks": "a phone user can't read the drafts list"}),
+        ("D2", None),
+    ], out["items"]
+    assert out["items"][0]["choices"] == [
+        {"choice": "accept as built", "records": "accepted as built"},
+        {"choice": "file it", "records": (
+            "file as seed: <title> or file as bug: <severity>: <path>[, <path>…]: <title>"
+        )},
+        {"choice": "fix it", "records": "fix: <words>"},
+    ]  # fmt: skip
+    assert all("seen" not in str(c) for c in out["items"][0]["choices"])
 
 
 def test_ask_says_ship_once_a_look_is_seen_and_no_gate_is_owed(tmp_path, capsys) -> None:
@@ -2198,42 +2219,79 @@ RECONSIDER_NOTE = (
 RECONSIDER_LOOK = "reconsider the approach — The approach is sound."
 
 
-def test_an_answered_reconsider_note_leaves_needs_you(tmp_path, capsys) -> None:
-    """262: a decision's `## Reconsider the approach` section is filed as one look line, its text
-    the section's first sentence; `needs_of()` shows `reconsider the approach` and names decide
-    while that look is open, and nothing once the person acknowledges it; `ask` then says ship."""
+RECONSIDER_FILED = (
+    f"- [ ] D1 (approver round 1, blocking): {RECONSIDER_LOOK}\n"
+    "  - OPTION: restart — the decision kept, the run started again from the spec on another "
+    "approach; every round is run again\n"
+    "  - OPTION: keep as built — the build stands as it is; the approach is never reconsidered\n"
+    "  - WHY: the approver's `## Reconsider the approach` section in decision.md says why\n"
+)
+
+
+def test_reconsider_is_filed_as_a_restart_choice(tmp_path, capsys) -> None:
+    """465 R9: a `## Reconsider the approach` section is filed as a blocking line, its options
+    `restart` then `keep as built`, never a look, and never a question the running build stops
+    for; while open it is `decide D1`; answered with a restart, `ask` says restart, `needs_of()`
+    names the build and no patch round is offered; answered `keep as built`, nothing more."""
     root = _escalated_for(tmp_path, capsys, RECONSIDER_NOTE)
     folder = root / ".sdlc" / "work" / NAME
-    assert _ledger_text(root) == (
-        f"# Decisions\n\n- [ ] D1 (approver round 1, look): {RECONSIDER_LOOK}\n"
-    )
+    assert _ledger_text(root) == f"# Decisions\n\n{RECONSIDER_FILED}"
+    assert _run(capsys, factory.cmd_decisions, root, "008")[1]["pending"] == []
+    assert _verdicts(root, capsys)["pending"] == [], "the loop never stops for it"
     out = _run(capsys, factory.cmd_ask, root, "008", None)[1]
     assert [(i["id"], i["kind"], i["reply"], i["question"]) for i in out["items"]] == [
-        ("D1", "look", "decision.md", RECONSIDER_LOOK)
+        ("D1", "blocking", "decision.md", RECONSIDER_LOOK)
     ], out
+    assert [o["option"] for o in out["items"][0]["options"]] == ["restart", "keep as built"]
     rec = {"stage": "test", "id": "008", "problems": [], **sdlc.factory_records.reading(folder)}
     rec["needs"] = sdlc.needs_of(rec)
-    assert rec["needs"] == ["reconsider the approach", "acknowledge D1"]
+    assert rec["needs"] == ["decide D1", "reconsider the approach"]
     assert sdlc.decide_step(rec) == "/sdlc-factory:decide 008" and not sdlc.answered(rec)
-    _answer(root, "D1", "seen")
+    # A patch round never stands in for a restart, however the build is answered.
+    _answer(root, "D1", "restart")
+    path = folder / "decisions.md"
+    path.write_text(path.read_text(encoding="utf-8")
+                    + "- [x] D2 (code round 1, default): page at 50 → decided: 100\n",
+                    encoding="utf-8")  # fmt: skip
+    out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
+    assert (out["next"], out["then"]) == ("restart", "/sdlc-factory:build 008"), out
+    assert "D1" not in [u["id"] for u in out["unbuilt"]], "a restart is never an unbuilt answer"
+    assert "D1" not in [u["id"] for u in sdlc.factory_records.unbuilt(folder)]
     rec = {"stage": "test", "id": "008", "problems": [], **sdlc.factory_records.reading(folder)}
-    assert sdlc.needs_of(rec) == [] and sdlc.answered(rec)
-    assert _run(capsys, factory.cmd_ask, root, "008", "D1")[1]["next"] == "ship"
+    rec["needs"] = sdlc.needs_of(rec)
+    assert "restart it: /sdlc-factory:build 008" in rec["needs"], rec["needs"]
+    assert not sdlc.answered(rec)
+    assert factory.patch_offer(root, folder, "test") == (None, None)
+    path.write_text(path.read_text(encoding="utf-8").replace("→ decided: restart",
+                                                             "→ decided: keep as built"),
+                    encoding="utf-8")  # fmt: skip
+    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.factory_records.reading(folder)}
+    assert not any(n.startswith(("restart", "reconsider")) for n in sdlc.needs_of(rec))
+    out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
+    assert out["next"] == "rebuild", "kept as built, the other answer is a patch round's"
+    offer, _ = factory.patch_offer(root, folder, "test")
+    assert offer is not None and [a["id"] for a in offer["answers"]] == ["D2"], offer
 
 
-def test_a_reconsider_note_is_never_filed_from_an_archive(tmp_path, capsys) -> None:
-    """262: a restart archives the decision as today: the archived note's look line is history,
-    never asked, and the new decision's note is filed again for its own round."""
+def test_an_old_reconsider_line_is_history_after_a_restart(tmp_path, capsys) -> None:
+    """465 R9: a restart archives the decision; the reconsider line it filed is history, never
+    pending, never open to ship, never unbuilt; the new decision's section is filed again for its
+    own round."""
     root = _escalated_for(tmp_path, capsys, RECONSIDER_NOTE)
     folder = root / ".sdlc" / "work" / NAME
     (folder / "decision.md").rename(folder / "decision-1.md")
     assert factory.escalation_reasons(folder) == []
+    assert [(d["id"], d["open"], d["current"]) for d in factory.read_ledger(folder)] == [
+        ("D1", False, False)
+    ]
     reading = sdlc.factory_records.reading(folder)
-    assert (reading["reconsider"], reading["looks"]) == (False, [])
+    assert (reading["reconsider"], reading["pending"], reading["restart"]) == (False, [], False)
+    assert sdlc.factory_records.open_ledger(folder)["blocking"] == []
     _round(root, 2)
     _decision(root, RECONSIDER_NOTE)
     assert _run(capsys, factory.cmd_decisions, root, "008")[1]["added"] == ["D2"]
-    assert [d["id"] for d in sdlc.factory_records.reading(folder)["looks"]] == ["D2"]
+    assert [d["id"] for d in sdlc.factory_records.reading(folder)["pending"]] == ["D2"]
+    assert [d["id"] for d in sdlc.factory_records.open_ledger(folder)["blocking"]] == ["D2"]
 
 
 @pytest.mark.parametrize(
@@ -2253,6 +2311,187 @@ def test_the_reconsider_look_is_the_sections_first_sentence(section, look) -> No
     assert factory.reconsider_look(text) == want
     assert sdlc.factory_records.reconsider_look(text) == want
     assert factory.reconsider_look("DECISION: ESCALATE\n\nWhy.\n") is None
+
+
+# ---------------------------------------------------------------- an ESCALATE carries only choices
+
+RISKY_LOOK = (
+    "- ESCALATED: look: the drafts page reads oddly at phone width\n"
+    "  - RISK: medium: a phone user can't read the drafts list\n"
+)
+SHOWN_LINES = (
+    "- SHOWN: the copy on the drafts page — it reads flat\n"
+    "  `- SHOWN: where the reading comes from — the log, not the board`\n"
+    "- `SHOWN: a test leans on the session's settings — it may flake`\n"
+    "- SHOWN: a cause written up — with no fix,\n"
+    "    which a later change may take\n"
+    "- SHOWN: the copy on the drafts page — it reads flat\n"
+)
+SHOWN_READ = [
+    "the copy on the drafts page — it reads flat",
+    "where the reading comes from — the log, not the board",
+    "a test leans on the session's settings — it may flake",
+    "a cause written up — with no fix, which a later change may take",
+]
+
+
+@pytest.mark.parametrize("head", ["DECISION: READY", "DECISION: ESCALATE"])
+def test_shown_lines_read_in_every_shape(tmp_path, capsys, head) -> None:
+    """465 R1: each `- SHOWN:` line of the current decision, in order and once, at any indent,
+    unwrapped, its deeper lines joined; never an archive's, never a reason, never a ledger line."""
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    _decision(root, SHOWN_LINES, RISKY_LOOK if head.endswith("ESCALATE") else "", head=head)
+    (folder / "decision-1.md").write_text(
+        "DECISION: ESCALATE\n\n- SHOWN: an old note — from a restart\n", encoding="utf-8"
+    )
+    assert factory.landing.shown_items(folder) == SHOWN_READ
+    assert all(r["kind"] != "gate" and "SHOWN" not in r["text"]
+               for r in factory.escalation_reasons(folder))  # fmt: skip
+    _run(capsys, factory.cmd_decisions, root, "008")
+    ledger = folder / "decisions.md"
+    filed = ledger.read_text(encoding="utf-8") if ledger.is_file() else ""
+    assert "SHOWN" not in filed and "copy on the drafts" not in filed, filed
+    assert (
+        sdlc.factory_records.shown_items(
+            (folder / "decision.md").read_text(encoding="utf-8").splitlines()
+        )
+        == SHOWN_READ
+    )
+    (folder / "decision.md").unlink()
+    assert factory.landing.shown_items(folder) == []
+
+
+def test_an_escalate_of_shown_notes_alone_is_no_reason(tmp_path, capsys) -> None:
+    """465 R4: an ESCALATE whose only lines are `- SHOWN:` notes is `NO_REASON`, the approver's to
+    mend under `no-reason`, whose prompt says a SHOWN line goes on a READY."""
+    root = _change(tmp_path)
+    _round(root, 1)
+    _decision(root, SHOWN_LINES)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
+    assert out["problems"] == [factory.NO_REASON], out["problems"]
+    assert factory.mend_causes("approver", out["problems"]) == ["no-reason"]
+    said = factory.prompt_part("mend", "reason")
+    assert "`- SHOWN:`" in said and "READY" in said, said
+
+
+@pytest.mark.parametrize(
+    ("under", "risk"),
+    [
+        ("  - RISK: High: the copy ships wrong\n", ("high", "the copy ships wrong")),
+        ("  `- RISK: medium: a flake`\n", ("medium", "a flake")),
+        ("  - `RISK: low: nothing much`\n", ("low", "nothing much")),
+        ("    - RISK: CRITICAL: drafts are lost,\n      every one of them\n",
+         ("critical", "drafts are lost, every one of them")),
+        ("\n  - RISK: high: after a blank line\n", ("high", "after a blank line")),
+        ("  - RISK: severe: not a word of the four\n", None),
+        ("- RISK: high: not indented under it\n", None),
+        ("  - RISK high: no colon after the word\n", None),
+        ("", None),
+    ],
+    ids=["mixed-case", "wrapped", "after-bullet", "joined", "blank-line", "bad-word",
+         "not-under", "no-colon", "none"],
+)  # fmt: skip
+def test_a_look_risk_reads_in_every_shape(tmp_path, capsys, under, risk) -> None:
+    """465 R5: a look's risk is the line indented under it, its word in any case, unwrapped, its
+    deeper lines joined; `decisions` files it under the look's ledger line, and `read_ledger()`
+    gives it back as `risk`, core's `reasons()` reading the same."""
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    _decision(root, "- ESCALATED: look: the copy\n", under, "- ESCALATED: gate: a test fails\n")
+    want = {"severity": risk[0], "breaks": risk[1]} if risk else None
+    reasons = factory.escalation_reasons(folder)
+    assert reasons[0] == {"kind": "look", "text": "the copy", "risk": want}, reasons
+    lines = (folder / "decision.md").read_text(encoding="utf-8").splitlines()
+    assert sdlc.factory_records.reasons(lines) == reasons
+    _run(capsys, factory.cmd_decisions, root, "008")
+    filed = f"  - RISK: {risk[0]}: {risk[1]}\n" if risk else ""
+    assert _ledger_text(root) == (
+        f"# Decisions\n\n- [ ] D1 (approver round 1, look): the copy\n{filed}"
+    )
+    assert factory.read_ledger(folder)[0]["risk"] == want
+
+
+def test_a_look_without_its_risk_is_mended(tmp_path, capsys) -> None:
+    """465 R5: a current look on an ESCALATE with no risk that reads is a stop the approver mends
+    under `no-reason`, its problem naming the look and the line that fixes it; with the risk given,
+    the run is done."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    _decision(root, "- ESCALATED: look: the copy\n  - RISK: severe: it reads flat\n")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
+    assert out["problems"] == [factory.run_state.no_risk_text("the copy")], out["problems"]
+    assert (
+        "`  - RISK: <critical|high|medium|low>: <what breaks if it is wrong>`"
+        in (out["problems"][0])
+    )
+    assert factory.mend_causes("approver", out["problems"]) == ["no-reason"]
+    state = {**out, "round": 1}
+    told = factory._task_prompt(root, folder, state, "mend", "approver", None)[0]
+    assert "`the copy`" in told and "- RISK:" in told, told
+    _decision(root, "- ESCALATED: look: the copy\n  - RISK: low: it reads flat\n")
+    assert _verdicts(root, capsys)["next"] == "done"
+
+
+LOOK_ANSWERS = {
+    "D1": "fix: widen the list to the screen",
+    "D2": "accepted as built",
+    "D3": "file as seed: tidy the drafts copy",
+    "D4": "seen",
+    "D5": "checked it at 390px: it reads fine",
+}
+
+
+def _look_fix_fixture(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """465 R8: an ESCALATE whose five looks are answered each way, and an older round's look,
+    history, answered `fix:` too."""
+    looks = [f"- ESCALATED: look: look {n}\n  - RISK: low: a thing breaks\n" for n in range(1, 6)]
+    root = _escalated_for(tmp_path, capsys, *looks)
+    folder = root / ".sdlc" / "work" / NAME
+    for ident, answer in LOOK_ANSWERS.items():
+        _answer(root, ident, answer)
+    path = folder / "decisions.md"
+    path.write_text(path.read_text(encoding="utf-8")
+                    + "- [x] D6 (approver round 0, look): look 1 → decided: fix: an old one\n",
+                    encoding="utf-8")  # fmt: skip
+    return root, folder
+
+
+def _patch_done(root: Path, folder: Path, k: int, report: str) -> None:
+    """Patch round `k` done, its ask and done records vouched, its report `report`."""
+    for record, text in (("ask", "BASE-TREE: " + "a" * 40 + "\n"), ("done", "DONE\n")):
+        path = factory.patch_path(folder, k, record)
+        factory._vouch(root, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    factory.patch_path(folder, k, "report").write_text(report, encoding="utf-8", newline="\n")
+
+
+def test_a_look_answered_fix_is_built_by_a_patch_round(tmp_path, capsys) -> None:
+    """465 R8: a current look answered `fix:` is an answer the build doesn't follow until a done
+    patch round's report says `- BUILT:` for it; accepted, filed, `seen` or other words never are,
+    nor a look a restart made history. Until then `ask` says rebuild, `patch_offer()` offers the
+    round on the ESCALATE, and core's reading says `build answers D1`."""
+    root, folder = _look_fix_fixture(tmp_path, capsys)
+    assert [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)] == [
+        ("D1", "changed")
+    ]
+    out = _run(capsys, factory.cmd_ask, root, "008", "D1,D2,D3,D4,D5")[1]
+    assert (out["next"], out["then"]) == ("rebuild", "/sdlc-factory:build 008"), out
+    offer, _ = factory.patch_offer(root, folder, "test")
+    assert [(a["id"], a["answer"]) for a in offer["answers"]] == [("D1", LOOK_ANSWERS["D1"])]
+    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    rec = {"stage": "test", "id": "008", "problems": [], "decision": "ESCALATE",
+           **sdlc.factory_records.reading(folder, ledger)}  # fmt: skip
+    assert sdlc.needs_of(rec) == ["build answers D1"], sdlc.needs_of(rec)
+    _patch_done(root, folder, 1, "Patched.\n- BUILT: D1: widened the list\n")
+    assert factory.unbuilt_answers(root, folder) == []
+    assert sdlc.factory_records.unbuilt(folder, ledger) == []
+    assert _run(capsys, factory.cmd_ask, root, "008", "D1")[1]["next"] == "ship"
 
 
 # ---------------------------------------------------------------- the version a decision approved

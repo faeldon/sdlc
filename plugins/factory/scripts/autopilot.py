@@ -11,8 +11,9 @@ Write, through `factory.py agent` (the planner's `wave`, the intent-writer's `in
 own agents), and the script files the reply. Every step is a subprocess of `factory.py`, run with
 `factory.AUTOPILOT_RUN_ENV` naming the lock, the one way `--by autopilot` is accepted (R2), and
 only the commands `AUTOPILOT_STEPS` names, through `run_step()`, which the tests stand in for. It
-answers an escalated default as its default, a look as seen and a blocking line with its raiser's
-first option, always as `→ decided by autopilot:`, never the person's (R5, R17); it holds what it
+answers an escalated default as its default and a blocking line with its raiser's first option,
+always as `→ decided by autopilot:`, never the person's (R5, R17), and never a look or the
+reconsider line, the person's choices (465 R12); it holds what it
 must not land (`hold_causes()`, R19); and it counts two budgets the script computes from signals it
 already detects, never a model (`review_debt()`, `change_risk()`, R24–R26).
 
@@ -56,7 +57,8 @@ CONFIG = {"enabled": False, "parallel": 3, "wait": 30, "debt": 40, "risk": 30, "
 
 
 # Review debt's weight for each kind of call autopilot makes (R24): `[autopilot.debt_weights]`.
-# Not `[autopilot.debt]`, which TOML can't hold beside the limit `[autopilot] debt`.
+# Not `[autopilot.debt]`, which TOML can't hold beside the limit `[autopilot] debt`. `look` stays
+# readable, but no call of autopilot's carries it since 465 R12: it never answers a look.
 DEBT_WEIGHTS = {"default": 1, "look": 2, "blocking": 3, "spec": 2, "intent": 1}
 
 
@@ -827,7 +829,8 @@ def answer_calls(
 def finish(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
     """A change whose decision is in: held for any cause `hold_causes()` finds, and handed back at
     `stage: test` for the person's landing as the supervisor's own step 3 does (265), whatever
-    its decision; else its open defaults and looks answered as autopilot, and set at `stage:
+    its decision; else its open defaults and blocking lines answered as autopilot (an open look
+    is a hold first, 465 R12), and set at `stage:
     test`, ready to land."""
     folder = tree / factory.work_rel(tree) / name
     causes = hold_causes(main, tree, folder, mine)
@@ -879,8 +882,9 @@ def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
     ESCALATE whose approver asks to reconsider the approach or gives a `gate` reason, an open
     default a reviewer or the approver raised that no later build made (`unbuilt_defaults()`,
     218), which `finish()` would otherwise answer and land unbuilt, or an acceptance check
-    `read_only_command()` refuses, an open finding (378 R14), which no person has seen, or a
-    blocking line autopilot answered `add a requirement:`. Skills' cases, and what `land-check`
+    `read_only_command()` refuses, an open finding (378 R14), which no person has seen, an open
+    current look (465 R12), the person's choice, or a blocking line autopilot answered `add a
+    requirement:`. Skills' cases, and what `land-check`
     excludes, are read at landing (`land_batch()`)."""
     causes = contract_lines(folder)
     base = factory._base(tree)
@@ -907,6 +911,9 @@ def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
     for d in open_lines:
         if d["kind"] == "finding":
             causes.append(f"a finding no person has seen: {d['id']}")
+        elif d["kind"] == "look":
+            # An actionable look is the person's choice (465 R12): autopilot never answers one.
+            causes.append(f"a look only the person answers: {d['id']}")
     for d in factory.amend_answers(ledger, "autopilot"):
         causes.append(f"a requirement only the person adds: {d['id']}")
     checks, why = factory.landing._checks_now(folder, tree)

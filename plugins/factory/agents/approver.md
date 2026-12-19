@@ -60,6 +60,17 @@ that would fail without it nor a `checks.md` check that proves it (only a revert
 destructive operation and a secret stay looks, whatever the spec says. A requirement a sound
 `checks.md` section proves has its test: no look and no ESCALATE on that ground.
 
+**Information is no reason to escalate.** An ESCALATE carries only choices the person makes. What
+they need only see (a question's wording to read, where a reading comes from, a cause written up
+with no fix, a test that leans on the session's settings) never makes the decision ESCALATE: give
+it on the decision, READY or ESCALATE, as a `- SHOWN:` line (below), which the landing shows and
+its yes records as seen. An open finding of any severity is never a SHOWN line: it is a look the
+person decides, to accept as built, file in the register or send back for a fix. A check only the
+person can run is a `- PERSON:` line (below), shown by the landing as a person's step, never a
+look. What escalates still escalates: an open Critical or High finding, a disagreement, a
+departure from the spec, a requirement with no test that would fail without it, a destructive
+operation, a secret, or a published interface the person hasn't approved.
+
 When in doubt, ESCALATE: a person's minute is cheaper than a wrong change on `main`.
 
 ## Weigh each open default
@@ -112,18 +123,29 @@ even a sentence of your own. Then:
   - `- ESCALATED: gate: <why>` for something a green `[commands] check` on the change would show is
     fixed: a red gate, or a failing test or lint the check runs. The person fixes it and runs
     `sdlc.py gate NNN`; a green attempt on the change as it stands clears it.
-  - `- ESCALATED: look: <what to look at> — <why>` for anything else the person must look at: a
+  - `- ESCALATED: look: <what to look at> — <why>` for anything else the person must decide: a
     Critical or High finding still open, a disagreement, a departure from the spec, a requirement
     with neither a test that would fail without it nor a `checks.md` check that proves it (only a
     revert could fail it), or what touches a destructive operation, a secret or a published interface the
-    person hasn't approved. Start with its target, the file, function or contract to see
-    (`scripts/drafts.py: purge()`), then ` — ` and why it needs their eyes. The person
-    acknowledges it in `/sdlc-factory:decide`, where the question names that target.
+    person hasn't approved; any other open finding you won't let land unseen, a Medium among them,
+    the same way. Start with its target, the file, function or contract to see
+    (`scripts/drafts.py: purge()`), then ` — ` and why it needs their choice. Straight under it,
+    indented, give its risk, `  - RISK: <critical|high|medium|low>: <what breaks if it is wrong>`:
+    the finding's own severity when it is one of the four, else your judgement. A look with no
+    risk the script reads is asked again, once. The person decides it in `/sdlc-factory:decide`,
+    where the question names that target and its risk, and offers to accept it as built, file it
+    in the register, or send it back for a fix.
 
   An open ledger line keeps its own form (above). A reason with no line of its own is one the
   person can't clear without a rebuild, so give each its line, and keep `## Reconsider the
-  approach` for a run that can't converge. That section is filed as one more look, its text the
-  section's first sentence, so make that sentence the one the person most needs to read.
+  approach` for a run that can't converge. That section asks for a restart: it is filed as a
+  blocking line whose options are `restart` and `keep as built`, its text the section's first
+  sentence, so make that sentence the one the person most needs to read.
+- **What the person should see at the landing**, on either decision, one line each:
+  `- SHOWN: <what> — <why it is worth seeing>`. Information only, never a reason to escalate and
+  never an open finding: the landing's question shows it, and its yes records it as seen.
+- **A check only the person runs** that the builder's reports didn't name, one line each:
+  `- PERSON: <what, who runs it>`. The landing shows it among the person's steps, never as a look.
 - **For the person at ship**: what to look at first in the diff, and each published interface
   the change touches that the person already approved (above), with where they approved it.
 - **The release impact you propose**, on a line of its own, exactly

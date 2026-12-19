@@ -137,9 +137,14 @@ reviewing, and deciding whether to escalate.
 - **`/sdlc-factory:decide NNN`**, on one change at `stage: test`: its open decisions and assumed
   defaults, one at a time, each with its background, the default, the alternatives the agent
   weighed and why it chose the default, asked in a dialog with the default first, and each `look`
-  the approver escalated for (its `## Reconsider the approach` note one of them), naming what to
-  look at (`seen`, acknowledged and accepted as built,
-  or what you checked). The approver files no look for a published interface you already approved
+  the approver escalated for, naming what to look at and its risk (`- RISK: <critical|high|medium|
+  low>: <what breaks>`), with three choices: `accept as built`, `file it` (a seed or a bug the
+  landing holds for close to file in the register) or `fix it` (your words, which a patch round
+  builds). Its `## Reconsider the approach` note is asked as `restart` (another build from the
+  spec, `/sdlc-factory:build NNN`) or `keep as built`. What the approver only shows you
+  (`- SHOWN:`) asks nothing: the landing shows it, under `Shown at landing:`, and its yes records
+  it as seen; a check only you can run is its `- PERSON:` line, among the landing's person's
+  steps. The approver files no look for a published interface you already approved
   in the spec or an answer; it names it for ship instead. After one approval it writes your
   answers into `decisions.md` (`→ decided:`), as the supervisor does, and says what's next: decide
   again, rebuild (an answer the build doesn't follow, or a reviewer's default you confirmed that
@@ -862,7 +867,7 @@ the open ones in `findings` beside any step, and the supervisor tells you each t
 sees it. Until you read it, the card sits in Needs you on the board and under `/sdlc:status`'s
 *Needs you* (`read finding D<n>`, at `build` and at `test`). Only you clear one: at `build`, the
 supervisor writes your words with `factory.py tell <NNN> --to D<n>`, which ticks that line alone;
-at `test`, `/sdlc-factory:decide` asks it as it asks a look, `seen` or your words, and an answer
+at `test`, `/sdlc-factory:decide` asks whether you have read it, `seen` or your words, and an answer
 to one sends nothing back to the build. Autopilot never answers a finding, and holds a change
 that carries one.
 
@@ -1206,7 +1211,8 @@ risk = 30                                  # change risk's limit
 
 [autopilot.debt_weights]                   # each call's weight in review debt
 default = 1                                # a default taken as assumed
-look = 2                                   # a look taken as seen
+look = 2                                   # unused since autopilot stopped answering looks:
+                                           # no call of autopilot's carries it any more
 blocking = 3                               # a blocking call answered with its recommendation
 spec = 2                                   # a spec copied unseen
 intent = 1                                 # an intent opened
@@ -1295,9 +1301,11 @@ lands what is ready as a train (`land-check`, `train --begin --by autopilot`, `t
 waiting up to `wait` minutes for a change nearly ready when landing them together saves a run.
 
 **No WAIT stops it, and none of its calls is yours.** An open default is answered as its default,
-a look as seen, a blocking call with its raiser's first option (`answer --by autopilot`), each
+a blocking call with its raiser's first option (`answer --by autopilot`), each
 ticked `→ decided by autopilot:`, each in the change's `runs/autopilot.md` and the run's
-`escalations.md`, and each landing carries `Sdlc-Landed: by=autopilot`. `--by autopilot` is
+`escalations.md`, and each landing carries `Sdlc-Landed: by=autopilot`, the approver's `- SHOWN:`
+notes landed as its call. A look and a reconsider line are yours alone: autopilot never answers
+one, and holds a change with an open look (`a look only the person answers: D<n>`). `--by autopilot` is
 refused to any process but the run's own children, which the lock tells (`autopilot_running()`).
 That stops a process inheriting the marker by accident (the host's check, a hook, an agent's
 session, none of which gets it), not a process running as you that sets it on purpose while the

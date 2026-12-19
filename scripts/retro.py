@@ -1216,12 +1216,14 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     esc = sum(c["escalations"] for c in read)
 
     def get(part: str, key: str) -> int:
-        return sum(c[part][key] for _, c in found)
+        return sum(c[part].get(key, 0) for _, c in found)
 
+    # Every look mark the person gave (465 R13): `seen` and `checked` before 465, `accepted`,
+    # `filed` and `fixed` since.
+    looked = sum(get("looks", k) for k in sdlc.factory_records.LOOK_ASKED)
     asked = get("blocking", "answered") + get("defaults", "kept") + get("defaults", "changed")
-    asked += get("looks", "seen") + get("looks", "checked")
+    asked += looked
     ruled = get("defaults", "kept") + get("defaults", "changed")
-    looked = get("looks", "seen") + get("looks", "checked")
     by = Counter(((rec.get("landed") or {}).get("by") or "shipped") for rec, _ in found)
     mends = get("mends", "build") + get("mends", "landing")
     # Autopilot's calls the person overturned (307): over the calls that stood or were.
@@ -1294,8 +1296,7 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
             "by_role": _stop_order(roles),
         },
         "looks": {
-            "seen": get("looks", "seen"),
-            "checked": get("looks", "checked"),
+            **{k: get("looks", k) for k in sdlc.factory_records.LOOK_ASKED},
             "open": get("looks", "open"),
             "seen_share": _share(get("looks", "seen"), looked),
             "n": looked,
@@ -3072,8 +3073,10 @@ def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
         f"- Spurious stops: build {stops['build']}, landing {stops['landing']}, in "
         f"{stops['changes']} of {stops['n']} changes ({_num(stops['per_change'])} per change)"
         f"{_stops_by(stops)}.",
-        f"- Looks: seen {looks['seen']}, checked {looks['checked']}, open {looks['open']} (seen "
-        f"share {_num(looks['seen_share'])}, over {looks['n']}).",
+        f"- Looks: seen {looks['seen']}, checked {looks['checked']}, accepted "
+        f"{looks.get('accepted', 0)}, filed {looks.get('filed', 0)}, fixed "
+        f"{looks.get('fixed', 0)}, open {looks['open']} (seen share "
+        f"{_num(looks['seen_share'])}, over {looks['n']}).",
     ]
     # A report from before 307 has no autopilot figure, and gets no line.
     if over := a.get("autopilot_overturned"):

@@ -3399,14 +3399,14 @@ LOOKS = [{"id": "D4", "text": "it reads oddly"}]
         ({"pending": _d("D2"), "assumed": _d("D3", "D5"), "ledger_lines": 3},
          ["decide D2", "confirm 2 defaults"]),
         ({"reconsider": True}, ["reconsider the approach", "read the escalation"]),
-        ({"reasons": [LOOK], "looks": LOOKS}, ["acknowledge D4"]),
+        ({"reasons": [LOOK], "looks": LOOKS}, ["decide D4"]),
         ({"reasons": [SEEN], "looks": []}, []),
         ({"reasons": [GATE, GATE | {"text": "lint"}]}, ["gate it green"]),
         ({"reasons": [GATE], "gate": GREEN}, []),
         ({"reasons": [GATE], "gate": {"verdict": "PASS", "current": False}}, ["gate it green"]),
         ({"reasons": [GATE], "gate": {"verdict": "FAIL", "current": True}}, ["gate it green"]),
         ({"reasons": [GATE, LOOK], "looks": LOOKS, "pending": _d("D1"), "ledger_lines": 1},
-         ["decide D1", "acknowledge D4", "gate it green"]),
+         ["decide D1", "decide D4", "gate it green"]),
         ({"reasons": [UNFILED], "looks": []}, ["read the escalation"]),
         ({}, ["read the escalation"]),
         ({"ledger_lines": 1}, []),
@@ -3421,9 +3421,7 @@ def test_needs_of_an_escalation_by_its_reasons(fields, needs) -> None:
     assert sdlc.needs_of(rec) == needs
     assert sdlc.answered(rec) == (needs == [])
     step = sdlc.decide_step(rec | {"id": "008", "needs": needs})
-    assert (step is not None) == any(
-        n.startswith(("decide ", "confirm ", "acknowledge ")) for n in needs
-    )
+    assert (step is not None) == any(n.startswith(("decide ", "confirm ")) for n in needs)
 
 
 # ---------------------------------------------------------------- opened (162)

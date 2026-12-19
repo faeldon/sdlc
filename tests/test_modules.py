@@ -1432,6 +1432,10 @@ RECORD_NAMES = {
     "OPTION_RE", "WHY_RE", "sub_lines", "open_ledger", "confirmed_defaults",
     # 262: a Reconsider section, filed as a look.
     "RECONSIDER_LOOK", "reconsider_look",
+    # 465: a look's risk and answers, the approver's notes shown at landing, the reconsider line.
+    "RISK_RE", "RISK_WORDS", "SHOWN_RE", "LOOK_ACCEPTED", "LOOK_FILE_RE", "LOOK_FIX_RE",
+    "RECONSIDER_KEEP", "look_risk", "question_lines", "shown_items", "approver_line",
+    "LOOK_ASKED", "look_mark",
     # 287: a seed's private folder, for the board's seed cards.
     "SEEDS", "SEED_ENTRY", "SEED_OPENED", "ENTRY_RE", "DRAFT_TITLE_RE", "ENTRY_TITLE_RE",
     "seed_entries", "seed_draft", "seed_drafts",
@@ -2152,13 +2156,58 @@ def test_spec_sessions_is_the_spec_writers_file() -> None:
     assert factory.TASK_ROLE["spec"] == "spec-writer"
 
 
-def test_look_seen_is_the_decide_skills_answer() -> None:
-    """169 R10: `LOOK_SEEN` is core's own name for the answer the decide skill writes on a look the
-    person acknowledged as it stood, so it is pinned to that skill's words, not to `factory.py`."""
+def test_look_seen_is_the_old_decide_answer() -> None:
+    """169 R10, 465 R13, R16: `LOOK_SEEN` is core's own name for the answer the decide skill wrote
+    on a look before 465, which the retrospective still counts; the skill offers it no more, and
+    writes the look answers core's copies read, and the kept default's."""
     records = _load("factory_records_look", RECORDS_PY)
     skill = (ROOT / "plugins" / "factory" / "skills" / "decide" / "SKILL.md").read_text("utf-8")
-    assert f"`→ decided: {records.LOOK_SEEN}`" in skill
+    assert records.LOOK_SEEN == "seen"
+    assert f"`→ decided: {records.LOOK_SEEN}`" not in skill
+    assert f"`{records.LOOK_ACCEPTED}`" in skill
+    assert "`file as seed: " in skill and "`file as bug: " in skill and "`fix: " in skill
     assert f"`{records.KEPT_ANSWER}`" in skill
+
+
+# The shapes a decision's look, risk and SHOWN lines come in (465 R1, R5, R14).
+LOOK_DECISIONS = [
+    "DECISION: ESCALATE\n\n- ESCALATED: look: the copy\n  - RISK: High: it reads flat,\n"
+    "    and no one notices\n- ESCALATED: gate: a test fails\n",
+    "DECISION: ESCALATE\n\n`- ESCALATED: look: the copy`\n  `- RISK: low: a flake`\n"
+    "- ESCALATED: taste: the colours\n\n  - RISK: medium: after a blank\n",
+    "DECISION: ESCALATE\n\n- ESCALATED: look: no risk\n- RISK: high: not under it\n"
+    "- ESCALATED: look: a bad word\n  - RISK: severe: x\n\n## Reconsider the approach\n\nSplit.\n",
+    "DECISION: READY\n\n- SHOWN: one — why\n  - SHOWN: two — deeper\n- `SHOWN: three — x`\n"
+    "- SHOWN: four — wraps\n    onto a line\n- SHOWN: one — why\n",
+]
+
+
+@pytest.mark.parametrize("text", LOOK_DECISIONS)
+def test_look_readers_are_the_factorys(tmp_path, text) -> None:
+    """465 R14: core's `reasons()` (with each look's risk and the reconsider kind),
+    `shown_items()`, `look_risk()` and `question_lines()` read every shape as `factory.py`'s
+    do; `approver_line()` is the factory's `is_reconsider()` for a blocking line; `look_mark()`
+    reads the factory's look answers."""
+    records = _load("factory_records_looks", RECORDS_PY)
+    factory = _load("factory_looks_theirs", FACTORY_PY)
+    (tmp_path / "decision.md").write_text(text, encoding="utf-8")
+    lines = text.splitlines()
+    assert records.reasons(lines) == factory.escalation_reasons(tmp_path)
+    assert records.shown_items(lines) == factory.landing.shown_items(tmp_path)
+    for i, line in enumerate(lines):
+        assert records.look_risk(line, lines[i + 1 :]) == factory.look_risk(line, lines[i + 1 :])
+        assert records.question_lines(line, lines[i + 1 :]) == factory.question_lines(
+            line, lines[i + 1 :]
+        )
+    for source in ("approver round 2", "builder round 2", "code round 1"):
+        for said in ("reconsider the approach — Split.", "Log it?"):
+            assert records.approver_line(source, "blocking", said) == factory.is_reconsider(
+                source, "blocking", said
+            )
+    assert records.look_mark("x", factory.LOOK_ACCEPTED) == "accepted"
+    assert records.look_mark("x", "file as bug: high: a.py: t") == "filed"
+    assert records.look_mark("x", "fix: widen it") == "fixed"
+    assert records.RECONSIDER_KEEP == factory.RECONSIDER_KEEP
 
 
 def _source_of(path: Path, name: str) -> str:
@@ -2539,6 +2588,22 @@ def test_round_gates_count_only_rounds_up_to_ready() -> None:
     # Ready before any approver row ended: no round, no gate.
     got = records.idle_waits(*_branch(files), _at("10:00"))
     assert (got["gate"], got["slot"]) == (0.0, 0.0)
+
+
+def test_unbuilt_copies_agree_on_a_look_fix(tmp_path, capsys) -> None:
+    """465 R8: core's `unbuilt()` reads a look answered `fix:` as `factory.py`'s
+    `unbuilt_answers()` does, before and after the patch round that builds it, with the records
+    ledger and without."""
+    import test_factory_decisions as decisions
+    from factory_helpers import factory
+
+    records = _load("factory_records_look_fix_pin", RECORDS_PY)
+    root, folder = decisions._look_fix_fixture(tmp_path, capsys)
+    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
+    assert [u["id"] for u in records.unbuilt(folder)] == ["D1"]
+    decisions._patch_done(root, folder, 1, "Patched.\n- BUILT: D1: widened\n")
+    assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder) == []
 
 
 def test_answer_tasks_are_the_factorys() -> None:

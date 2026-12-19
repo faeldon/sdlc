@@ -1011,10 +1011,18 @@ for a park past its deadline, and `stopped: mending the <role> since HH:MM with 
 `parked past its deadline: free <resource>` for a park past its
 deadline that no stop has recorded yet, and `decide D<n>` for each unticked blocking decision; for
 an ESCALATE at `test`, `decide D<n>`, `confirm N defaults`, `reconsider the
-approach` (its `decision.md` holds that section, until the person acknowledges the look it is
-filed as, `reconsider the approach — <the section's first sentence>`), `acknowledge D<n>` for each
-`look` the approver escalated for (`- ESCALATED: look: <what to look at> — <why>`, filed in the
-ledger as `(approver round <R>, look)`, its decide question quoting the target before ` — `),
+approach` (its `decision.md` holds that section, until the person answers the blocking line it is
+filed as, `(approver round <R>, blocking): reconsider the approach — <the section's first
+sentence>`, `restart` or `keep as built`; answered `restart`, the change needs `restart it:
+/sdlc-factory:build NNN`, which sends it back for another build from its spec, never a patch
+round), `decide D<n>` for each `look` the approver escalated for (`- ESCALATED: look: <what to
+look at> — <why>`, its risk under it, `  - RISK: <critical|high|medium|low>: <what breaks if it
+is wrong>`, filed in the ledger as `(approver round <R>, look)` with that `RISK` line, its decide
+question quoting the target before ` — ` and its risk, and offering `accept as built`, recorded
+`accepted as built`, `file it`, recorded `file as seed: <title>` or `file as bug: <severity>:
+<path>[, <path>…]: <title>`, which the landing holds in the change's `entries.md` for close to
+file, or `fix it`, recorded `fix: <words>`, which a patch round builds; a look answered `seen`
+before these choices still reads as answered),
 `gate it green` while a `gate` reason (`- ESCALATED: gate: <why>`) has no green hand gate on the
 change as it stands (below), and, with no such reason and no decision line at all in its ledger,
 `read the escalation` (a default the approver settled, `→ settled by the approver:`, is no decision
@@ -1045,8 +1053,8 @@ drawer `/sdlc-factory:build NNN`, by the rule `■ Stalled` reads, above), and *
 file that won't read, at any stage, or
 whatever else it needs from the person (the texts `/sdlc:status`'s `■ Needs you` gives, above): a
 run that stopped or a blocking decision at `build`, an ESCALATE at `test` while its ledger holds an
-unticked line, a look is unacknowledged (its reconsider note's among them), a gate reason isn't
-green, or it holds no decision at all, an open finding at `build` or `test` (`read finding D<n>`),
+unticked line, a look is undecided, its reconsider line unanswered or answered `restart`, a gate
+reason isn't green, or it holds no decision at all, an open finding at `build` or `test` (`read finding D<n>`),
 a READY change's included, which is then in Needs you rather than Ready until the person ticks it,
 a landing that stopped, before its commit or after, and a written spec waiting on its approval.
 A card that waits on the person (under Needs you, Stalled or Ready) says so in one action row
@@ -1082,7 +1090,7 @@ run's clock and cost. A
 card's own chevron, beside it, opens or folds that card alone until the switch next changes. Cards
 start expanded. The theme switch picks light or dark, which otherwise follows the system. The
 browser keeps both choices (`localStorage`), the collapse switch's for each repo.
-An escalation whose every reason is cleared (each ledger line ticked, each look acknowledged in
+An escalation whose every reason is cleared (each ledger line ticked, each look decided in
 `/sdlc-factory:decide`, each gate reason by a current green hand gate) moves to Ready, its row
 `Escalated, answered · land it`, its `decision.md` never rewritten: the landing still asks, and shows how
 each reason was cleared; an open `- [ ]` line the ledger can't read is a problem, so it never
@@ -2008,9 +2016,11 @@ and `per_change`; then `by_cause`, the mends by the cause the factory recorded f
 whose session ran none of what it repeats from the reply it replaced, a file read with Read cited
 as run, verdict or decision lines, an arbiter's unread answers and the rest), a mend with two causes
 counted under each and a mend recorded before causes were (no line) as `unknown`, and `by_role`,
-the same mends by the role mended; each commonest first. `looks`: `seen` (answered `seen`),
-`checked` (any other answer) and `open`, with
-`seen_share`. `overturned` has no count: no record holds an approver's settled call the person
+the same mends by the role mended; each commonest first. `looks`: `seen` (answered `seen`,
+the answer before 465), `checked` (words of the person's own), `accepted` (`accepted as built`),
+`filed` (`file as …`), `fixed` (`fix: …`), `open` and `autopilot` (a look autopilot answered
+before it stopped answering any), with `seen_share`, over every answer but `open` and
+`autopilot`. `overturned` has no count: no record holds an approver's settled call the person
 overturned, and it is in `unmeasured`, as a factory stop that cleared with nothing changed is.
 `autopilot_overturned` counts autopilot's calls, each `D<n>` its change's `runs/autopilot.md`
 records as `decided by autopilot:` (the last line for an id), by the landed ledger's line for it:
@@ -2439,6 +2449,21 @@ in the change's `decisions.md`.
   when first seen, and the board and `status` show `read finding D<n>` under Needs you. Only the
   person clears one, by ticking it: at `build` through `tell NNN --to D<n>`, at `test` through
   `/sdlc-factory:decide`, `seen` or their words.
+- **What the approver shows, and what it asks.** An ESCALATE carries only choices the person makes.
+  Information the person need only see is a `- SHOWN: <what> — <why>` line on the approver's
+  decision, READY or ESCALATE, never a reason to escalate: an ESCALATE whose only reasons are
+  SHOWN lines is mended once, as one with no reason. The landing lists them under `Shown at
+  landing:`, a change with any carries the `shown` signal so the batch never passes itself, its
+  question says `its approver's notes seen as shown`, and its commit keeps them under `Shown at
+  landing:`. An open finding of any severity is never a SHOWN line: it is a look, with its risk,
+  that the person decides. A look the person answered `file as seed: …` or `file as bug: …` is
+  listed under `Looks filed:` at the landing, its question says `its looks filed as shown`, and
+  its yes holds it in the change's `entries.md`, once for the change and its `D<n>`, a bug with
+  a severity the process doc doesn't name or no paths held as a seed saying why, close filing it
+  in the register. A check only the person runs is the approver's `- PERSON: <step>` line, shown
+  among the landing's person's steps. Autopilot never answers a look or a reconsider line, holds
+  a change with an open look (`a look only the person answers: D<n>`), and lands SHOWN notes as
+  its own call, `Sdlc-Landed: by=autopilot`.
 - **Requirements added.** At Tier 2, a direction asking for what no numbered requirement covers
   comes back as a blocking decision offering `add a requirement: <words>`. The person's answer
   starting with those words makes `verdicts` name `amend`, and `factory.py amend NNN` adds one line

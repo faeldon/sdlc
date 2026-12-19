@@ -114,16 +114,31 @@ def uncarried(
     return found
 
 
+def no_risk_text(look: str) -> str:
+    """The problem a look with no readable risk is (465 R5): `factory.NO_RISK`, the look, and the
+    line to put straight under it."""
+    return (
+        f"{factory.NO_RISK}: `{look}`: put `  - RISK: <critical|high|medium|low>: <what breaks if "
+        "it is wrong>` straight under its `- ESCALATED: look:` line, indented, as plain text"
+    )
+
+
 def unreasoned(folder: Path, ledger: list[dict], decision: str | None) -> list[str]:
     """`[factory.NO_REASON]` when the decision is ESCALATE and gives no reason the script reads
     (246 R12): no open blocking or default line in the ledger, no escalated default
     (`approver_weighing()`), no `gate` or `look` reason (`escalation_reasons()`), and no
-    `RECONSIDER` section; else []."""
+    `RECONSIDER` section, a `- SHOWN:` line being no reason (465 R4); else each look of the
+    decision with no risk that reads (`look_risk()`, R5), `no_risk_text()`'s, under the same
+    `no-reason` mend; else []."""
     if decision != "ESCALATE":
         return []
+    reasons = factory.escalation_reasons(folder)
+    if risky := [no_risk_text(r["text"]) for r in reasons
+                 if r["kind"] == "look" and r["risk"] is None]:  # fmt: skip
+        return risky
     if any(d["open"] and d["kind"] in ("blocking", "default") for d in ledger):
         return []
-    if factory.approver_weighing(folder)[1] or factory.escalation_reasons(folder):
+    if factory.approver_weighing(folder)[1] or reasons:
         return []
     lines = (folder / "decision.md").read_text(encoding="utf-8").splitlines()
     return [] if factory.RECONSIDER in [line.strip() for line in lines] else [factory.NO_REASON]
@@ -220,7 +235,13 @@ def loop_state(
         problems += unplaced
         out["amending"], unplaced = _amends(folder, ledger)
         problems += unplaced
-    out["pending"] = [d["id"] for d in ledger if d["kind"] == "blocking" and d["open"]]
+    # The reconsider line (465 R9) is the person's at `stage: test`, in decide, never a question
+    # the running build stops for.
+    out["pending"] = [
+        d["id"] for d in ledger
+        if d["kind"] == "blocking" and d["open"]
+        and not factory.is_reconsider(d["source"], d["kind"], d["text"])
+    ]  # fmt: skip
     out["assumed"] = [d["id"] for d in ledger if d["kind"] == "default" and d["open"]]
     # What an agent told the person, still unread (378 R8): beside any step, deciding none.
     out["findings"] = [

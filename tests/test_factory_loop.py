@@ -288,7 +288,10 @@ def test_a_decision_at_stage_build_is_handed_back_before_done(tmp_path, capsys) 
 
 DECIDED = {
     "READY": "DECISION: READY\n\nAll pass.\n",
-    "ESCALATE": "DECISION: ESCALATE\n\nWhy.\n\n- ESCALATED: look: the drawer reads oddly\n",
+    "ESCALATE": (
+        "DECISION: ESCALATE\n\nWhy.\n\n- ESCALATED: look: the drawer reads oddly\n"
+        "  - RISK: low: a phone user squints\n"
+    ),
 }
 
 
@@ -2082,16 +2085,16 @@ def test_an_escalate_with_no_reason_it_reads_is_a_stop(tmp_path, capsys) -> None
 @pytest.mark.parametrize(
     "body",
     [
-        "- ESCALATED: look: the drafts page reads oddly at 390px\n",
-        "`- ESCALATED: look: the drafts page reads oddly at 390px`\n",
+        "- ESCALATED: look: the drafts page reads oddly at 390px\n  - RISK: low: it squints\n",
+        "`- ESCALATED: look: the drafts page reads oddly at 390px`\n  `- RISK: low: it squints`\n",
         "## Reconsider the approach\n\nSplit it.\n",
         "## Reconsider the approach  \n\nSplit it.\n",
     ],
     ids=["look", "backticked-look", "reconsider", "reconsider-trailing-space"],
 )
 def test_an_escalate_with_one_look_reason_is_done(tmp_path, capsys, body) -> None:
-    """246 R12: one readable look reason, or a `## Reconsider the approach` section alone, is a
-    reason: the run is done, never stopped for `NO_REASON`."""
+    """246 R12: one readable look reason (with its risk, 465 R5), or a `## Reconsider the approach`
+    section alone, is a reason: the run is done, never stopped for `NO_REASON`."""
     root = _change(tmp_path)
     _approved_once(root, f"DECISION: ESCALATE\n\nWhy.\n\n{body}")
     out = _verdicts(root, capsys)

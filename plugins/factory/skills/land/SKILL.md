@@ -89,8 +89,12 @@ or a bug proposed on a severity that isn't the process doc's, with no paths, or 
 isn't `pre-existing:`); `over_limit`, those past `batch`; `question`, the batch's question, worded
 by the script; `shown`, what that question calls `as shown`, rendered by the script for the dialog
 (each change by its title, then its acceptance checks, `Person's steps`, cases, undone notes with their dispositions, assumed
-decisions, `How to recover:` lines and agents' nits to file); and `clear`, true when no change in the batch has a
-signal.
+decisions, `How to recover:` lines, agents' nits to file, `Shown at landing:`, the approver's
+`- SHOWN:` notes, information it gives the person to see, which the yes records as seen and the
+commit carries under `Shown at landing:`, and `Looks filed:`, each look the person answered `file
+as seed: …` or `file as bug: …` in `/sdlc-factory:decide`, with the entry it is held as); and
+`clear`, true when no change in the batch has a signal (a change with `- SHOWN:` notes has the
+`shown` signal, so the person sees them).
 
 ## Step 1 — Show it
 
@@ -167,7 +171,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 
@@ -252,8 +256,11 @@ commands, and only one loop runs at a time (the run lock). The steps:
   `Raised by: <change>`, ticked `→ nit: <id>`, in its `filed_nits`;
   a dropped one ticked `→ dropped: <reason>`), files each nit to file as a `[nit]` entry with its
   `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by:` lines (its `filed_nits`, ids from the
-  same `next-entry` call; one already filed for the change is never filed twice), and ticks each
-  assumed decision confirmed. Then it sets the impact the person gave, where they gave one, else
+  same `next-entry` call; one already filed for the change is never filed twice), holds each look
+  the person answered `file as …` there too, a seed as an `[idea]` and a bug with its `Severity:`
+  and `Paths:` (a bug with a severity the process doc doesn't name, or no paths, held as a seed
+  saying why; one already held for the change and its `D<n>` never held twice; each named with
+  its entry id under `Carried forward:`), and ticks each assumed decision confirmed. Then it sets the impact the person gave, where they gave one, else
   the approver's, runs `sdlc.py ship` (stamped
   shipped, the change's files staged; an untracked file the newest build round's snapshot doesn't
   name, or any with no snapshot, refuses, naming it, as a ship by hand does; one the base

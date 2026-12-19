@@ -995,6 +995,198 @@ def test_the_landing_yes_confirms_carried_defaults(tmp_path, capsys) -> None:
     assert (folder / "decisions.md").read_text(encoding="utf-8") == want
 
 
+# ---------------------------------------------------------------- what the approver shows (465)
+
+SHOWN_NOTES = (
+    "- SHOWN: the copy on the drafts page — it reads flat\n"
+    "- `SHOWN: a test leans on the session's settings — it may flake`\n"
+)
+
+
+def _shown(root: Path) -> tuple[Path, Path]:
+    """A READY change whose approver shows two notes at the landing (465 R1)."""
+    tree = _ready(root, "shown", "shown's one")
+    folder = _folder(tree)
+    decision = folder / "decision.md"
+    decision.write_text(decision.read_text(encoding="utf-8") + SHOWN_NOTES, encoding="utf-8")
+    return tree, folder
+
+
+@needs_uv
+def test_shown_notes_are_asked_shown_and_committed(tmp_path, capsys) -> None:
+    """465 R3: `land_parts()` gives the notes, the dialog lists them under `Shown at landing:`,
+    the question records them seen, a `shown` signal names them, and the commit carries them in a
+    `Shown at landing:` paragraph, a rerun's message the same, `Sdlc-Landed: by=` saying whose yes
+    saw them."""
+    root = _repo(tmp_path)
+    tree, folder = _shown(root)
+    notes = ["the copy on the drafts page — it reads flat",
+             "a test leans on the session's settings — it may flake"]  # fmt: skip
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert entry["shown"] == notes, entry
+    assert f"  Shown at landing:\n  - {notes[0]}\n  - {notes[1]}" in batch["shown"], batch["shown"]
+    assert "its approver's notes seen as shown" in batch["question"], batch["question"]
+    assert (entry["signal_kinds"], entry["signals"]) == (
+        ["shown"],
+        ["notes to see at landing: 2"],
+    ), entry
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    message = _git(tree, "log", "-1", "--format=%B")
+    assert f"Shown at landing:\n- {notes[0]}\n- {notes[1]}\n" in message, message
+    assert "Sdlc-Landed: by=person" in message
+    again = factory.landing.land_message(tree, folder, "person", False)
+    assert again == factory.landing.land_message(tree, folder, "person", False)
+    assert f"Shown at landing:\n- {notes[0]}\n- {notes[1]}" in again
+    plain = factory.landing.land_question([_entry("001-a")], "main")
+    assert "notes seen" not in plain and "looks filed" not in plain
+
+
+@needs_uv
+def test_a_shown_note_keeps_the_batch_from_passing_itself(tmp_path, capsys) -> None:
+    """465 R3: a batch holding a SHOWN note is never clear, and `land --by auto` refuses it: only
+    a yes that saw the note records it as seen."""
+    root = _repo(tmp_path)
+    tree, _ = _shown(root)
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert batch["clear"] is False, batch
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "notes to see at landing: 2" in out["refusals"][0], out
+    assert "Sdlc-Landed" not in _git(tree, "log", "-1", "--format=%B")
+
+
+LOOKS_FILED = (
+    "# Decisions\n\n"
+    "- [x] D1 (approver round 1, look): the empty state reads bare → decided: file as seed: "
+    "Word the empty drafts state\n"
+    "  - RISK: low: a new user sees a blank page\n"
+    "- [x] D2 (approver round 1, look): an open Medium finding → decided: file as bug: med: "
+    "README.md, docs/a.md: The second line is never read\n"
+    "  - RISK: medium: a reader misses the second line\n"
+    "- [x] D3 (approver round 1, look): the copy → decided: accepted as built\n"
+    "  - RISK: low: it reads flat\n"
+    "- [x] D4 (approver round 0, look): an older look → decided: file as seed: Keep the old one\n"
+)
+
+
+@needs_uv
+def test_a_look_answered_file_is_held_for_close_once(tmp_path, capsys) -> None:
+    """465 R7: each look answered `file as …`, current or not, is listed as `filed`, shown under
+    `Looks filed:`, worded in the question, and held at the person's yes in `entries.md`, never
+    the register: a seed as an `[idea]`, a bug as a `[bug]` with `Severity:` and `Paths:`, each
+    once however often the landing reruns, its id from the same `next-entry` call; the commit's
+    `Carried forward:` names each with its entry's id."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "looked", "looked's one")
+    folder = _folder(tree)
+    (folder / "decision.md").write_text(
+        "DECISION: ESCALATE\n\nTwo looks to file.\n\n- IMPACT: minor — a test change\n"
+        "- ESCALATED: look: the empty state reads bare\n"
+        "  - RISK: low: a new user sees a blank page\n"
+        "- ESCALATED: look: an open Medium finding\n"
+        "  - RISK: medium: a reader misses the second line\n"
+        "- ESCALATED: look: the copy\n  - RISK: low: it reads flat\n",
+        encoding="utf-8",
+    )
+    (folder / "decisions.md").write_text(LOOKS_FILED, encoding="utf-8")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert [(f["id"], "bug" in f, f.get("seed")) for f in entry["filed"]] == [
+        ("D1", False, "Word the empty drafts state"),
+        ("D2", True, None),
+        ("D4", False, "Keep the old one"),
+    ], entry["filed"]
+    assert (
+        "  Looks filed:\n  - D1: the empty state reads bare → seed: Word the empty drafts state\n"
+        "  - D2: an open Medium finding → filed as a bug, med: The second line is never read "
+        "(README.md, docs/a.md)\n  - D4: an older look → seed: Keep the old one"
+    ) in batch["shown"], batch["shown"]
+    assert "its looks filed as shown" in batch["question"], batch["question"]
+    register = root / ".sdlc" / "work" / "inbox.md"
+    before = register.read_text(encoding="utf-8") if register.is_file() else None
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    after = register.read_text(encoding="utf-8") if register.is_file() else None
+    assert after == before, "the register is close's to write"
+    held = (folder / factory.landing.ENTRIES).read_text(encoding="utf-8")
+    entries = sdlc.inbox_entries(_held(tree))
+    assert [(e["status"], e["title"]) for e in entries] == [
+        ("idea", "Word the empty drafts state"), ("bug", "The second line is never read"),
+        ("idea", "Keep the old one"),
+    ], entries  # fmt: skip
+    bugs, problems = sdlc.bug_entries(_held(tree))
+    assert problems == [] and [(b["severity"], b["paths"]) for b in bugs] == [
+        ("med", ["README.md", "docs/a.md"])
+    ]
+    ids = [e["id"] for e in entries]
+    message = _git(tree, "log", "-1", "--format=%B")
+    assert (
+        f"Carried forward:\n- D1: the empty state reads bare → seed: {ids[0]}\n"
+        f"- D2: an open Medium finding → bug: {ids[1]}\n- D4: an older look → seed: {ids[2]}\n"
+    ) in message, message
+    # A rerun holds nothing twice.
+    factory.landing._dispose(tree, folder, {"undone": {"items": []}, "checks": {"checks": []},
+                                            "cases": {}})  # fmt: skip
+    assert (folder / factory.landing.ENTRIES).read_text(encoding="utf-8") == held
+
+
+def test_a_bad_bug_answer_is_held_as_a_seed_saying_why(tmp_path, monkeypatch) -> None:
+    """465 R7: a bug answer whose severity isn't a word of the process doc's, or that names no
+    paths, is a seed saying why, never a refusal; an answer that reads as neither form is a seed
+    titled by the look's target; a good bug stays a bug."""
+    monkeypatch.setattr(factory.landing, "severity_words", lambda root: (["high", "low"], ""))
+    answers = {
+        "D1": "file as bug: severe: src/a.py: Severe isn't a word",
+        "D2": "file as bug: high: : No paths at all",
+        "D3": "file as bug: just words",
+        "D4": "file as seed: A plain seed",
+        "D5": "file as bug: high: src/a.py, src/b.py: A good bug",
+    }
+    ledger = [
+        {"id": i, "kind": "look", "text": f"look {i}", "decided_by": "person", "answer": a}
+        for i, a in answers.items()
+    ]
+    filed = factory.landing.look_filings(tmp_path, ledger)
+    assert [f["shown"] for f in filed] == [
+        "D1: look D1 → seed: Severe isn't a word (asked to file as a bug, but severe isn't one of "
+        "high, low)",
+        "D2: look D2 → seed: No paths at all (asked to file as a bug, but it names no paths)",
+        "D3: look D3 → seed: look D3 (the answer reads as neither filing's form)",
+        "D4: look D4 → seed: A plain seed",
+        "D5: look D5 → filed as a bug, high: A good bug (src/a.py, src/b.py)",
+    ], filed
+    assert filed[4]["bug"] == {"severity": "high", "paths": ["src/a.py", "src/b.py"],
+                               "title": "A good bug"}  # fmt: skip
+    autopilot = [{**ledger[3], "decided_by": "autopilot"}]
+    assert factory.landing.look_filings(tmp_path, autopilot) == [], "the person's answer alone"
+
+
+@needs_uv
+def test_an_approvers_person_step_is_a_landing_step(tmp_path, capsys) -> None:
+    """465 R10: the approver's `- PERSON:` lines are read after the builder's, each step once, a
+    `[before build]` mark dropped; the landing shows them and its `person` signal fires, which
+    autopilot holds for; `person_lines()` never reads `decision.md`, so nothing is raised."""
+    root = _repo(tmp_path)
+    tree = _stepped(root, "stepped")
+    folder = _folder(tree)
+    decision = folder / "decision.md"
+    eval_step = "run the paid eval, the maintainer"
+    decision.write_text(
+        decision.read_text(encoding="utf-8")
+        + f"- PERSON: {STEP}\n- `PERSON: [before build] {eval_step}`\n",
+        encoding="utf-8",
+    )
+    assert factory.person_steps(folder) == [STEP, eval_step]
+    assert [s for _, s, _ in factory.person_lines(folder)] == [STEP]
+    assert factory.before_build_raises(folder) == []
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert entry["person"] == [STEP, eval_step]
+    assert f"  Person's steps:\n  - {STEP}\n  - {eval_step}" in batch["shown"], batch["shown"]
+    assert entry["signal_kinds"] == ["person"], entry
+
+
 def _entry(name: str, **parts) -> dict:
     empty = {"checks": [], "cases": {}, "undone": [], "assumed": [], "recover": [], "nits": []}
     return {"change": name, **empty, **parts}
@@ -5489,11 +5681,11 @@ def test_land_check_shows_how_each_reason_was_cleared(tmp_path, capsys) -> None:
     [entry] = batch["batch"]
     assert entry["escalations"] == [
         "D1: decided: 30 days",
-        "D2: acknowledged: seen",
+        "D2: seen",
         "gate: green on the build as it stands (attempt 1)",
     ]
     assert batch["clear"] is False and "the approver escalated" in entry["signals"]
-    assert "  Escalated:\n  - D1: decided: 30 days\n  - D2: acknowledged: seen\n" in batch["shown"]
+    assert "  Escalated:\n  - D1: decided: 30 days\n  - D2: seen\n" in batch["shown"]
     assert (folder / "decision.md").read_bytes() == shown
 
 
@@ -5579,7 +5771,7 @@ def test_nothing_rewrites_decision_md(tmp_path, capsys) -> None:
         capsys.readouterr()
         assert (folder / "decision.md").read_bytes() == shown, name
     card = {c["change"]: c for c in sdlc._load_board().state(root)["changes"]}[tree.name]
-    assert card["decision"] == "ESCALATE" and "acknowledge D1" in card["needs"], card
+    assert card["decision"] == "ESCALATE" and "decide D1" in card["needs"], card
 
 
 def _ci(state: str) -> dict:

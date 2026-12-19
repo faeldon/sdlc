@@ -3786,7 +3786,15 @@ def test_autonomy_counts_read_each_ledger_answer_by_its_mark() -> None:
         "autopilot": 0,
     }  # fmt: skip
     assert counts["blocking"] == {"answered": 1, "open": 1, "autopilot": 0}
-    assert counts["looks"] == {"seen": 1, "checked": 1, "open": 1, "autopilot": 0}
+    assert counts["looks"] == {
+        "seen": 1,
+        "checked": 1,
+        "accepted": 0,
+        "filed": 0,
+        "fixed": 0,
+        "open": 1,
+        "autopilot": 0,
+    }
 
 
 AUTOPILOT_NOTES = """\
@@ -3928,6 +3936,33 @@ def test_autonomy_counts_split_the_questions_by_role_round_and_reason() -> None:
     assert fr.QUESTION_REASONS == ("spec", "policy", "scope", "version")
 
 
+LOOK_MARKS_LEDGER = """# Decisions
+
+- [x] D1 (approver round 1, look): old one → decided: seen
+- [x] D2 (approver round 1, look): old two → decided: checked it at 390px
+- [x] D3 (approver round 2, look): new one → decided: accepted as built
+  - RISK: low: it reads flat
+- [x] D4 (approver round 2, look): new two → decided: file as seed: Word the empty state
+  - RISK: low: a blank page
+- [x] D5 (approver round 2, look): new three → decided: file as bug: high: src/a.py: It breaks
+- [x] D6 (approver round 2, look): new four → decided: fix: widen the list
+- [ ] D7 (approver round 2, look): still open
+- [x] D8 (approver round 1, look): autopilot's → decided by autopilot: seen
+"""
+
+
+def test_look_marks_old_and_new_are_counted() -> None:
+    """465 R13: a look is counted by its mark, `seen` and `checked` for a ledger's old answers,
+    `accepted`, `filed` and `fixed` for the new ones, `autopilot` apart; `asked` sums every mark
+    but `open` and `autopilot`, and the retrospective's figures name each."""
+    fr = sdlc.factory_records
+    counts = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": LOOK_MARKS_LEDGER}))
+    assert counts["looks"] == {"seen": 1, "checked": 1, "accepted": 1, "filed": 2, "fixed": 1,
+                               "open": 1, "autopilot": 1}, counts["looks"]  # fmt: skip
+    assert counts["asked_reasons"] == {"look": 6}, counts["asked_reasons"]
+    assert fr.LOOK_ASKED == ("seen", "checked", "accepted", "filed", "fixed")
+
+
 def test_autonomy_counts_read_an_old_ledger_as_before() -> None:
     """442 R8: a ledger with no reason line gives every existing key as before, and each of its
     questions counts under reason `unknown` (a look under `look`)."""
@@ -3941,7 +3976,8 @@ def test_autonomy_counts_read_an_old_ledger_as_before() -> None:
                        "open": 0, "autopilot": 1}}),
         (LEDGER, {"look": 2, "unknown": 3},
          {"blocking": {"answered": 1, "open": 1, "autopilot": 0},
-          "looks": {"seen": 1, "checked": 1, "open": 1, "autopilot": 0}}),
+          "looks": {"seen": 1, "checked": 1, "accepted": 0, "filed": 0, "fixed": 0, "open": 1,
+                    "autopilot": 0}}),
     ):  # fmt: skip
         counts = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": ledger}))
         assert {k: counts[k] for k in existing} == existing
@@ -4236,7 +4272,8 @@ def test_autonomy_text_names_autopilot_overturns() -> None:
         "auto_landed": {"auto": 0, "person": 0, "autopilot": 2, "shipped": 0, "share": 0.0,
                         "n": 2},
         "spurious_stops": {"build": 0, "landing": 0, "changes": 0, "per_change": None, "n": 2},
-        "looks": {"seen": 0, "checked": 0, "open": 0, "seen_share": None, "n": 0},
+        "looks": {"seen": 0, "checked": 0, "accepted": 0, "filed": 0, "fixed": 0,
+                  "open": 0, "seen_share": None, "n": 0},
         "autopilot_overturned": {"overturned": 1, "stood": 3, "n": 4, "rate": 0.25, "unread": 2,
                                  "missing": "x"},
     }  # fmt: skip
@@ -4283,7 +4320,16 @@ def test_retro_autonomy_counts_auto_landed_from_the_change_commit(tmp_path: Path
                             "missing_because": {"built by hand": 1}, "questions": 5,
                             "by_role": {"builder": 3, "approver": 2}, "by_round": {"first": 5},
                             "by_reason": {"look": 2, "unknown": 3}}  # fmt: skip
-    assert out["looks"] == {"seen": 1, "checked": 1, "open": 1, "seen_share": 0.5, "n": 2}
+    assert out["looks"] == {
+        "seen": 1,
+        "checked": 1,
+        "accepted": 0,
+        "filed": 0,
+        "fixed": 0,
+        "open": 1,
+        "seen_share": 0.5,
+        "n": 2,
+    }
 
 
 def test_retro_autonomy_names_stops_by_cause(tmp_path: Path) -> None:
@@ -4320,7 +4366,8 @@ def test_autonomy_text_names_stops_by_cause() -> None:
         "auto_landed": {"auto": 0, "person": 0, "autopilot": 0, "shipped": 2, "share": 0.0,
                         "n": 2},
         "spurious_stops": stops,
-        "looks": {"seen": 0, "checked": 0, "open": 0, "seen_share": None, "n": 0},
+        "looks": {"seen": 0, "checked": 0, "accepted": 0, "filed": 0, "fixed": 0,
+                  "open": 0, "seen_share": None, "n": 0},
     }  # fmt: skip
     text = sdlc.retro._autonomy_text(autonomy, None)
     [line] = [x for x in text.splitlines() if x.startswith("- Spurious stops:")]
@@ -4385,7 +4432,8 @@ def test_autonomy_text_names_questions_by_role_and_reason() -> None:
         "auto_landed": {"auto": 0, "person": 0, "autopilot": 0, "shipped": 2, "share": 0.0,
                         "n": 2},
         "spurious_stops": {"build": 0, "landing": 0, "changes": 0, "per_change": None, "n": 2},
-        "looks": {"seen": 1, "checked": 0, "open": 0, "seen_share": 1.0, "n": 1},
+        "looks": {"seen": 1, "checked": 0, "accepted": 0, "filed": 0, "fixed": 0,
+                  "open": 0, "seen_share": 1.0, "n": 1},
     }  # fmt: skip
 
     def lines(a: dict) -> list[str]:

@@ -7650,8 +7650,9 @@ def needs_of(rec: dict) -> list[str]:
     the agent's timeout, `mend_running()`, and past it the mend left unanswered), or with none a
     park past its deadline (its supervisor gone before it recorded the stop), then each blocking
     decision; at `test` with an
-    ESCALATE what its ledger and decision still hold (a `Reconsider` section until its look is
-    acknowledged, each current `look` to acknowledge, and
+    ESCALATE what its ledger and decision still hold (a `Reconsider` section until its line is
+    answered, `restart it: /sdlc-factory:build NNN` once it is answered with a restart, each
+    current `look` to decide, `decide D<n>` as a blocking line is (465 R9, R11), and
     `gate it green` while a `gate` reason has no current green hand gate), or, with no reason and
     no ledger line at all, or a look reason not yet filed, the escalation itself; a Tier 2 at
     `plan` whose `spec.md` is written but whose stage never moved, its approval; and last, at
@@ -7697,13 +7698,17 @@ def needs_of(rec: dict) -> list[str]:
             needs.append(f"confirm {n} default" + ("s" if n > 1 else ""))
         if rec.get("reconsider"):
             needs.append("reconsider the approach")
-        needs += [f"acknowledge {d['id']}" for d in rec.get("looks") or []]
+        if rec.get("restart"):
+            # The person chose to reconsider the approach (465 R9): a restart, never a patch.
+            needs.append(f"restart it: /sdlc-factory:build {rec.get('id')}")
+        # A look is the person's choice to make (465 R11), asked in decide as a blocking line is.
+        needs += [f"decide {d['id']}" for d in rec.get("looks") or []]
         reasons = rec.get("reasons") or []
         gate = rec.get("gate") or {}
         green = bool(gate.get("current")) and gate.get("verdict") == "PASS"
         if any(r["kind"] == "gate" for r in reasons) and not green:
             needs.append("gate it green")
-        unfiled = any(r["kind"] == "look" and not r.get("filed") for r in reasons)
+        unfiled = any(r["kind"] in ("look", "reconsider") and not r.get("filed") for r in reasons)
         if (not reasons and not rec.get("ledger_lines")) or unfiled:
             needs.append("read the escalation")
     elif stage == "plan" and rec.get("tier") == 2 and rec.get("spec_filled"):
@@ -7788,10 +7793,11 @@ def held_step(rec: dict) -> str | None:
 
 def decide_step(rec: dict) -> str | None:
     """Where the person answers what an escalation at `test` still needs, from its `needs`: the
-    factory's `/sdlc-factory:decide NNN`, while they hold a decision to make, defaults to confirm
-    or a look to acknowledge; None otherwise. Status and the board both name it."""
+    factory's `/sdlc-factory:decide NNN`, while they hold a decision to make (a look's among them,
+    465 R11), defaults to confirm or a finding to read; None otherwise. Status and the board both
+    name it."""
     needs = rec.get("needs") or []
-    asks = ("decide ", "confirm ", "acknowledge ", "read finding ")
+    asks = ("decide ", "confirm ", "read finding ")
     if rec.get("stage") != "test" or not any(n.startswith(asks) for n in needs):
         return None
     return f"/sdlc-factory:decide {rec['id']}"
@@ -7800,7 +7806,7 @@ def decide_step(rec: dict) -> str | None:
 def answered(rec: dict) -> bool:
     """An escalation the person has answered: an ESCALATE at `test` that needs nothing more, which
     `needs_of()` allows only with a ledger line or a reason, every line ticked, every gate reason
-    cleared by a current green hand gate, and any `Reconsider` section's look acknowledged."""
+    cleared by a current green hand gate, and any `Reconsider` section's line answered."""
     # A ship under way holds back the escalation's needs, which answers none of them.
     unshipped = {**rec, "shipping": None}
     return (

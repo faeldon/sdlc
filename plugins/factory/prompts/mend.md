@@ -39,7 +39,11 @@ Your decision is READY, but it rests on open defaults it may not carry to the la
 
 ## reason
 
-Your decision is ESCALATE, but the script reads no reason in it for the person to decide. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it, and each reason on its own line, as plain text and never inside backticks: `- ESCALATED: D<n>: <why>` for an open default, `- ESCALATED: gate: <what a green check would show fixed>`, `- ESCALATED: look: <what the person must see>`, or a `## Reconsider the approach` section.
+Your decision is ESCALATE, but the script reads no reason in it for the person to decide. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it, and each reason on its own line, as plain text and never inside backticks: `- ESCALATED: D<n>: <why>` for an open default, `- ESCALATED: gate: <what a green check would show fixed>`, `- ESCALATED: look: <what the person must decide>` with its `  - RISK: <critical|high|medium|low>: <what breaks if it is wrong>` line indented under it, or a `## Reconsider the approach` section. A `- SHOWN:` line is no reason: what the person need only see goes on a READY as a `- SHOWN:` line, which the landing shows and its yes records as seen.
+
+## risk
+
+Your decision escalates a look with no risk the script reads: ${problems}. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it, each `- ESCALATED: look:` line followed straight away by its risk, indented under it as plain text: `  - RISK: <critical|high|medium|low>: <what breaks if it is wrong>`.
 
 ## arbitrate
 

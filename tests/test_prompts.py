@@ -282,6 +282,13 @@ def _mend_reason(c: Case) -> str:
     return c.task(state, "mend", "approver")
 
 
+def _mend_risk(c: Case) -> str:
+    """465 R5: a look with no risk the script reads is asked again, told the exact line."""
+    problems = [factory.run_state.no_risk_text("the copy — it reads flat")]
+    state = _reviewed(1, next="stop", problems=problems, mend=["approver"])
+    return c.task(state, "mend", "approver")
+
+
 def _mend(c: Case, role: str) -> str:
     problems = ["reviews/round-1/verified.md: C2 answered twice", "build/round-1.md: no evidence",
                 "reviews/round-1/behaviour.md: `npm test` has no `exit:` line"]  # fmt: skip
@@ -515,6 +522,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "mend-approver": lambda c: _mend(c, "approver"),
     "mend-confirm": _mend_confirm,
     "mend-reason": _mend_reason,
+    "mend-risk": _mend_risk,
     "mend-arbiter": lambda c: _mend(c, "arbiter"),
     "mend-verdict": lambda c: _mend(c, "code"),
     "mend-no-verdict": lambda c: _mend_unanswered(c, "code"),

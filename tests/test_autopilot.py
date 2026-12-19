@@ -123,9 +123,9 @@ def test_by_autopilot_is_refused_without_the_run_lock(tmp_path, capsys, monkeypa
 
 
 def test_autopilot_decision_is_ticked_but_never_the_persons(tmp_path, capsys, monkeypatch) -> None:
-    """R5: `answer --by autopilot` ticks an open default with the kept answer, a look as seen and
-    a blocking with its first option; `read_ledger()` reads each as decided by autopilot, never as
-    the person's, and never as open. An upgrade, or a blocking with no option, is refused."""
+    """R5: `answer --by autopilot` ticks an open default with the kept answer and a blocking with
+    its first option; `read_ledger()` reads each as decided by autopilot, never as the person's,
+    and never as open. An upgrade, a blocking with no option, and a look (465 R12) are refused."""
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     path = _ledger(
@@ -148,9 +148,11 @@ def test_autopilot_decision_is_ticked_but_never_the_persons(tmp_path, capsys, mo
     (folder / "decision.md").write_text(
         "DECISION: ESCALATE\n\n- ESCALATED: look: The board's colours changed\n", encoding="utf-8"
     )
-    for ident in ("D1", "D2", "D3"):
+    for ident in ("D1", "D2"):
         code, out = _run(capsys, factory.cmd_answer, root, "008", ident, "autopilot")
         assert code == 0, out
+    code, out = _run(capsys, factory.cmd_answer, root, "008", "D3", "autopilot")
+    assert (code, out["refusals"]) == (1, [factory.AUTOPILOT_LOOKS]), out
     code, out = _run(capsys, factory.cmd_answer, root, "008", "D4", "autopilot")
     assert code == 1 and "upgrade" in out["refusals"][0], out
     code, out = _run(capsys, factory.cmd_answer, root, "008", "D5", "autopilot")
@@ -163,8 +165,8 @@ def test_autopilot_decision_is_ticked_but_never_the_persons(tmp_path, capsys, mo
     ledger = {d["id"]: d for d in factory.read_ledger(folder)}
     assert ledger["D1"]["answer"] == factory.KEPT_ANSWER
     assert ledger["D2"]["answer"] == "30 days"
-    assert ledger["D3"]["answer"] == "seen"
-    for ident in ("D1", "D2", "D3"):
+    assert ledger["D3"]["open"] and ledger["D3"]["answer"] is None
+    for ident in ("D1", "D2"):
         assert ledger[ident]["decided_by"] == "autopilot" and not ledger[ident]["open"], ident
         assert ledger[ident]["decided"], ident
     assert ledger["D6"]["decided_by"] == "person"
@@ -262,7 +264,8 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     L = factory.landing
     cases = {"failed": [{"case": "c1", "graders": []}], "skipped": "over budget"}
     parts = {"undone": [], "nits": ["2026-11-01-1"], "cases": cases, "person": ["R4: run it, me"],
-             "checks": [{"name": "c", "command": "x", "passed": False}]}  # fmt: skip
+             "checks": [{"name": "c", "command": "x", "passed": False}],
+             "shown": ["the copy — reads flat"]}  # fmt: skip
     monkeypatch.setattr(L, "land_parts", lambda folder, pre, root=None, cfg=None: parts)
     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: ["one", "two"])
     monkeypatch.setattr(L, "nit_findings", lambda root, folder, cfg: [])
@@ -3311,6 +3314,58 @@ def test_autopilot_holds_an_unseen_finding(tmp_path) -> None:
     path.write_text(path.read_text().replace("- [ ] D3", "- [x] D3").rstrip("\n")
                     + " → decided: seen\n", encoding="utf-8")  # fmt: skip
     assert not any("finding" in c for c in ap.hold_causes(root, root, folder, {"guards": []}))
+
+
+def test_autopilot_holds_an_open_look_and_never_answers_one(tmp_path, capsys, monkeypatch) -> None:
+    """465 R12: an open current look is held by id before `finish()` answers anything, and
+    `answer --by autopilot` refuses it, and the reconsider line, writing nothing; once the person
+    answers the look, it holds no more."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "build").mkdir()
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
+    (folder / "decision.md").write_text(
+        "DECISION: ESCALATE\n\n- ESCALATED: look: an open Medium finding\n"
+        "  - RISK: medium: a reader misses the second line\n\n"
+        "## Reconsider the approach\n\nSplit it.\n",
+        encoding="utf-8",
+    )
+    _run(capsys, factory.cmd_decisions, root, "008")
+    path = folder / "decisions.md"
+    assert "D1 (approver round 1, look)" in path.read_text(encoding="utf-8")
+    assert "D2 (approver round 1, blocking)" in path.read_text(encoding="utf-8")
+    causes = ap.hold_causes(root, root, folder, {"guards": []})
+    assert "a look only the person answers: D1" in causes, causes
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    before = path.read_text(encoding="utf-8")
+    for ident, why in (("D1", factory.AUTOPILOT_LOOKS), ("D2", factory.AUTOPILOT_RECONSIDERS)):
+        code, out = _run(capsys, factory.cmd_answer, root, "008", ident, "autopilot")
+        assert (code, out["refusals"]) == (1, [why]), out
+    assert path.read_text(encoding="utf-8") == before
+    path.write_text(before.replace("- [ ] D1 (approver round 1, look): an open Medium finding",
+                                   "- [x] D1 (approver round 1, look): an open Medium finding"
+                                   " → decided: accepted as built"), encoding="utf-8")  # fmt: skip
+    assert not any("a look" in c for c in ap.hold_causes(root, root, folder, {"guards": []}))
+
+
+def test_autopilot_lands_shown_notes_as_its_own(tmp_path) -> None:
+    """465 R12: a change autopilot lands with SHOWN notes carries `Sdlc-Landed: by=autopilot`,
+    never the person's, and the `shown` signal counts in its change risk."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decision.md").write_text(
+        "DECISION: READY\n\nFine.\n\n- SHOWN: the copy — it reads flat\n", encoding="utf-8"
+    )
+    text = factory.landing.land_message(root, folder, "autopilot", False)
+    assert "Shown at landing:\n- the copy — it reads flat" in text
+    assert sdlc.metrics.parse_trailers(text)["landed"]["by"] == "autopilot"
+    assert "shown" in factory.landing.SIGNAL_KINDS
+    signals = [("shown", "notes to see at landing: 1")]
+    changes = {"008-a": {"place": "landed", "signals": signals}}
+    risk = ap.change_risk({"config": _config(), "changes": changes})
+    assert risk["by_change"] == {"008-a": ap.RISK_OTHER}, risk
+    quiet = ap.change_risk({"config": _config(), "changes": {"008-a": {"place": "landed"}}})
+    assert quiet["by_change"] == {"008-a": 0}
 
 
 def test_autopilot_holds_its_own_amendment_answer(tmp_path) -> None:

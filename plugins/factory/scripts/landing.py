@@ -598,6 +598,29 @@ def nit_findings(root: Path, folder: Path, cfg: dict) -> list[dict]:
     return factory.agent_findings(factory._rounds_at_depth(root, folder, cfg)[0])
 
 
+def shown_items(folder: Path) -> list[str]:
+    """What the current `decision.md` shows the person at the landing (465 R1), never an archived
+    decision's: each `- SHOWN:` line's text in order, each once, read at any indent and unwrapped
+    from one pair of backticks (`unwrapped()`), the lines indented deeper under it joined to it with
+    single spaces (`question_lines()`). On a READY or an ESCALATE alike; never a reason and never a
+    ledger line; a deeper `- SHOWN:` line is one of its own, never joined. [] without a
+    decision."""
+    path = folder / "decision.md"
+    if not path.is_file():
+        return []
+    lines = [factory.unwrapped(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    found: list[str] = []
+    for i, line in enumerate(lines):
+        if m := factory.SHOWN_RE.match(line):
+            rest = lines[i + 1 :]
+            stop = next((j for j, x in enumerate(rest) if factory.SHOWN_RE.match(x)), len(rest))
+            more, _ = factory.question_lines(line, rest[:stop])
+            text = " ".join([m.group(1), *more])
+            if text not in found:
+                found.append(text)
+    return found
+
+
 def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | None = None) -> dict:
     """What the batch's yes approves for change `folder`, each part empty when it has none: its
     acceptance checks, each `passed` when its accept record is a vouched, current `PASS`
@@ -677,7 +700,57 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         "recover": [recover_item(subject, way) for subject, way in recover],
         "nits": nits,
         "escalations": escalation_lines(root or folder.parents[2], folder, ledger),
+        # The approver's notes to see at the landing (465 R1, R3), and each look the person asked
+        # to file (R7).
+        "shown": shown_items(folder),
+        "filed": look_filings(root or folder.parents[2], ledger),
     }  # fmt: skip
+
+
+def look_filings(root: Path, ledger: list[dict]) -> list[dict]:
+    """Each look line of `ledger` the person answered `file as …` (465 R7), current or not, in id
+    order: `{id, look, shown}` with `seed` (its title) or `bug` (`{severity, paths, title}`). A bug
+    whose severity isn't one of the process doc's words (`severity_words()`, read from `root` only
+    when a bug is asked for), or that names no paths, is a seed saying why (`why`), never a
+    refusal; an answer that reads as neither form is a seed titled by the look's target."""
+    asked = [
+        (d, factory.LOOK_FILE_RE.match(d["answer"] or ""))
+        for d in ledger
+        if d["kind"] == "look" and d["decided_by"] == "person"
+        and (d["answer"] or "").startswith("file as")
+    ]  # fmt: skip
+    words, said = None, ""
+    if any(m and m.group(1) == "bug" for _, m in asked):
+        words, said = severity_words(root)
+    found = []
+    for d, m in asked:
+        item: dict = {"id": d["id"], "look": d["text"]}
+        if m and m.group(1) == "seed":
+            item["seed"] = m.group(2)
+        elif m and (bug := factory.LOOK_BUG_RE.match(m.group(2))):
+            severity, title = bug.group(1), bug.group(3)
+            paths = [p.strip() for p in bug.group(2).split(",") if p.strip()]
+            if words is None:
+                why = f"the process doc's severities couldn't be read: {said.strip()[-200:]}"
+            elif words and severity not in words:
+                why = f"{severity} isn't one of {', '.join(words)}"
+            else:
+                why = None if paths else "it names no paths"
+            if why:
+                item |= {"seed": title, "why": f"asked to file as a bug, but {why}"}
+            else:
+                item["bug"] = {"severity": severity, "paths": paths, "title": title}
+        else:
+            item |= {"seed": d["text"], "why": "the answer reads as neither filing's form"}
+        if bug := item.get("bug"):
+            said_as = (
+                f"filed as a bug, {bug['severity']}: {bug['title']} ({', '.join(bug['paths'])})"
+            )
+        else:
+            said_as = f"seed: {item['seed']}" + (f" ({item['why']})" if "why" in item else "")
+        item["shown"] = f"{d['id']}: {d['text']} → {said_as}"
+        found.append(item)
+    return sorted(found, key=lambda i: int(i["id"][1:]))
 
 
 def _cases_due(pre: dict) -> bool:
@@ -717,8 +790,8 @@ def escalation_lines(root: Path, folder: Path, ledger: list[dict] | None = None)
     """For a change the approver escalated, one line per reason saying how it was cleared, read
     beside `decision.md`, which no one rewrites: each blocking or default line it holds (never one
     the approver settled, nor a superseded one, nor a finding, which is no reason, 378 R7)
-    `D2: decided: <answer>`, each current look
-    `D7: acknowledged: <words>`, each `gate` reason `gate: green on the build as it stands
+    `D2: decided: <answer>`, each current look by its answer,
+    `D7: accepted as built` (465 R6), each `gate` reason `gate: green on the build as it stands
     (attempt <n>)`, and `<id>: not cleared` or `gate: not cleared` while it isn't. [] for READY."""
     if factory.read_decision(folder)[0] != "ESCALATE":
         return []
@@ -726,9 +799,9 @@ def escalation_lines(root: Path, folder: Path, ledger: list[dict] | None = None)
     for d in factory.read_ledger(folder) if ledger is None else ledger:
         if d["settled"] or d["superseded_by"] or not d["current"] or d["kind"] == "finding":
             continue
-        said = "acknowledged" if d["kind"] == "look" else "decided"
-        lines.append(f"{d['id']}: {said}: {d['answer']}" if d["decided"]
-                     else f"{d['id']}: not cleared")  # fmt: skip
+        # A look by its answer (465 R6): accepted as built, filed, or fixed.
+        said = f"{d['id']}: " if d["kind"] == "look" else f"{d['id']}: decided: "
+        lines.append(f"{said}{d['answer']}" if d["decided"] else f"{d['id']}: not cleared")
     if any(r["kind"] == "gate" for r in factory.escalation_reasons(folder)):
         state = factory.hand_gate_state(root, folder)
         green = f"gate: green on the build as it stands (attempt {state['attempt']})"
@@ -760,8 +833,9 @@ def land_shown(batch: list[dict]) -> str:
     R6), each undone note with its disposition,
     each assumed decision with what the build assumed and the approver's reason
     (`_assumed_shown()`), each default the approver settled with its reason, its `How to
-    recover:` lines, the agents' nits to file, by their `shown` line, and for an escalation how
-    each of its reasons was cleared."""
+    recover:` lines, the agents' nits to file, by their `shown` line, the approver's notes
+    `Shown at landing:` and the `Looks filed:` (465 R3, R7), and for an escalation how each of its
+    reasons was cleared."""
 
     def listed(head: str, items: list[str]) -> list[str]:
         return [f"  {head}:", *(f"  - {i}".replace("\n", "\n  ") for i in items)] if items else []
@@ -808,6 +882,10 @@ def land_shown(batch: list[dict]) -> str:
                          for d in c.get("settled") or []])  # fmt: skip
         lines += listed("How to recover", c["recover"])
         lines += listed("Agents' nits to file", [n["shown"] for n in c.get("nits") or []])
+        # What the approver shows at the landing, and the looks the person asked to file (465 R3,
+        # R7): the yes records the first as seen and holds the second for close to file.
+        lines += listed("Shown at landing", c.get("shown") or [])
+        lines += listed("Looks filed", [f["shown"] for f in c.get("filed") or []])
         lines += listed("Escalated", c.get("escalations") or [])
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
@@ -910,7 +988,7 @@ BEHIND_SAID = (
 SIGNAL_KINDS = (
     "sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open", "finding",
     "assumed", "settled", "resolved", "unbuilt", "unreviewed", "auto_off", "undone", "checks",
-    "person", "cases", "probe", "deploy", "commands", "nits", "held", "unread",
+    "person", "shown", "cases", "probe", "deploy", "commands", "nits", "held", "unread",
 )  # fmt: skip
 
 
@@ -1368,6 +1446,10 @@ def land_signals(
         add("checks", f"acceptance checks to run: {n}")
     if n := len(parts["person"]):
         add("person", f"person's steps to run or confirm: {n}")
+    # The approver's notes, which only the person's yes records as seen (465 R3): a batch holding
+    # one never passes itself.
+    if n := len(parts.get("shown") or []):
+        add("shown", f"notes to see at landing: {n}")
     if _cases_due(pre):
         n = len(pre["cases"].get("scope") or [])
         said = (f"skills' cases' scope unread: {pre['cases']['unread']}"
@@ -1446,7 +1528,8 @@ def land_question(
     the person), the cases, the base branch's build at the tip (a change
     whose `build` is true, `build_due()`), for failed, inconclusive or skipped cases approved as
     shown, for a host probe's refusal or unread answer approved as shown (365 R9), for the
-    dispositions and confirmations, for the agents' nits to file, for a far-behind change brought
+    dispositions and confirmations, for the agents' nits to file, for the looks filed and the
+    approver's notes seen (465 R3, R7), for a far-behind change brought
     up to date before its first stack (`behind`, 415), and for `How to recover:`, each only when
     some change in the batch has one, and the cases' total ceiling, the sum of each change's own
     cap (313 R16); what the train does (stacked in this order, gated once at the
@@ -1505,6 +1588,10 @@ def land_question(
         parts.append("its assumed decisions confirmed as shown")
     if any(c.get("nits") for c in batch):
         parts.append("its agents' nits filed as shown")
+    if any(c.get("filed") for c in batch):
+        parts.append("its looks filed as shown")
+    if any(c.get("shown") for c in batch):
+        parts.append("its approver's notes seen as shown")
     if any(c.get("behind") for c in batch):
         parts.append(f"its far-behind changes {BEHIND_SAID.replace('the base', base, 1)}")
     if any(c["recover"] for c in batch):
@@ -2053,8 +2140,10 @@ def land_message(
 ) -> str:
     """The landed change's commit message: its title, its Problem's first sentence and its folder,
     a `Retired nits:` paragraph naming each nit it took in, ship's `Carried forward:`, `Dropped:`
-    and `How to recover:` paragraphs, each when it holds anything (read from `notes.md`'s ticks
-    and `decision.md`'s `- RECOVER:` lines, so a rerun's message is the same), as `/sdlc:ship`
+    and `How to recover:` paragraphs, and `Shown at landing:` (465 R3), each when it holds
+    anything (read from `notes.md`'s ticks, the look filings `entries.md` holds (`held_looks()`,
+    R7), and `decision.md`'s `- RECOVER:` and `- SHOWN:` lines, so a rerun's message is the
+    same), as `/sdlc:ship`
     writes them, the paths changed since its last review (`unreviewed`, None when there is no
     snapshot to compare), `Refs #N` when its number is its issue's, and who passed the gate, with
     `impact=<persons> proposed=<the approver's, or unset>` when the person gave the impact (275
@@ -2073,11 +2162,18 @@ def land_message(
     ticked = [m for line in (notes.read_text(encoding="utf-8").splitlines() if notes.is_file()
                              else []) if (m := factory.TICKED_RE.match(line))]  # fmt: skip
     carried = [f"- {m.group(1)} → {m.group(3)}" for m in ticked if m.group(2) == "seed"]
+    # Each look the person asked to file, by its entry's id (465 R7), from `entries.md`.
+    looks = {d["id"]: d["text"] for d in factory.read_ledger(folder) if d["kind"] == "look"}
+    carried += [f"- {ident}: {looks.get(ident, 'a look')} → {kind}: {entry}"
+                for ident, entry, kind in held_looks(folder)]  # fmt: skip
     dropped = [f"- {m.group(1)}: {m.group(3)}" for m in ticked if m.group(2) == "dropped"]
     recover = [f"- {recover_item(subject, way)}" for subject, way in read_proposals(folder)[1]]
     retired = [f"- {n}: taken in by {folder.name}" for n in nits]
+    # The approver's notes the yes saw (465 R3), from `decision.md`, so a rerun's is the same.
+    shown = [f"- {s}" for s in shown_items(folder)]
     for head, lines in (("Retired nits:", retired), ("Carried forward:", carried),
-                        ("Dropped:", dropped), ("How to recover:", recover)):  # fmt: skip
+                        ("Dropped:", dropped), ("How to recover:", recover),
+                        ("Shown at landing:", shown)):  # fmt: skip
         if lines:
             paragraphs.append("\n".join([head, *lines]))
     landed = f"{factory.LANDED}: by={by}"
@@ -2136,6 +2232,27 @@ def filed_nit(text: str, change: str, nit: dict) -> bool:
     return False
 
 
+def look_mark(change: str, ident: str) -> str:
+    """The words a look's filing opens its entry with (465 R7), by which a rerun finds it held and
+    the commit's `Carried forward:` names it: `Filed when <change> landed, from its look D<n>:`."""
+    return f"Filed when {change} landed, from its look {ident}:"
+
+
+def held_looks(folder: Path) -> list[tuple[str, str, str]]:
+    """Each look filing `_dispose()` held in change `folder`'s `entries.md`, in its order, as (the
+    look's id, the entry's id, its kind): read back for the commit's `Carried forward:`, so a
+    rerun's message is the same."""
+    mark = re.compile(re.escape(look_mark(folder.name, "D")).replace(":", "") + r"(\d+):")
+    found, entry = [], None
+    for line in held_text(folder).splitlines():
+        if m := re.match(r"^## \[([^\]]+)\] \[(idea|bug)\] ", line):
+            entry = (m.group(1), "seed" if m.group(2) == "idea" else "bug")
+        elif entry and (m := mark.search(line)):
+            found.append((f"D{m.group(1)}", *entry))
+            entry = None
+    return found
+
+
 def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None]:
     """What the person's yes approved for change `folder`'s undone notes, its agents' nits and its
     assumed decisions, written in its worktree before `sdlc.py ship`, every edit by line: each
@@ -2144,8 +2261,10 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
     and no `Introduced by:`, each approved approver's nit as a `[nit]` with its `Theme:`, `Paths:`,
     `Cost:`, `Value:` and a bare `Raised by: <change>` (371 R4), and each nit to file
     (`land_parts()`'s `nits`) as a `[nit]` with its
-    `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by:` (ids from one `next-entry` call; the
-    file started with its title when missing), each item ticked
+    `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by:`, and each look the person answered
+    `file as …` (`land_parts()`'s `filed`, 465 R7) as an `[idea]` or a `[bug]`, opening with
+    `look_mark()`, by which a rerun finds it held and never holds it again (ids from one
+    `next-entry` call; the file started with its title when missing), each item ticked
     `→ seed: <id>`, `→ bug: <id>` or `→ nit: <id>`, each dropped one ticked
     `→ dropped: <reason>`, and each assumed decision ticked as confirmed. What a rerun finds
     ticked, or filed (`filed_nit()`), it never writes again. The ids of the nits it filed, and
@@ -2155,13 +2274,15 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
     # Every undone item that takes an id: a seed, a bug, or the approver's nit (371 R4).
     seeds = [u for u in parts["undone"] if "seed" in u or "bug" in u or "nit" in u]
     notes, ids, filed = folder / "notes.md", [], []
-    nits = parts["nits"]
-    if seeds or nits:
+    nits, looks = parts["nits"], parts.get("filed") or []
+    if seeds or nits or looks:
         held = folder / ENTRIES
         text = held_text(folder)
         nits = [n for n in nits if not filed_nit(text, folder.name, n)]
-    if seeds or nits:
-        want = len(seeds) + len(nits)
+        # Each look the person asked to file, once: found again by its change and id (465 R7).
+        looks = [f for f in looks if look_mark(folder.name, f["id"]) not in text]
+    if seeds or nits or looks:
+        want = len(seeds) + len(nits) + len(looks)
         code, _, said = factory._sdlc(["next-entry", "--count", str(want)], root)
         ids = [w for w in said.split() if re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d+", w)]
         if code or len(ids) != want:
@@ -2190,7 +2311,7 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
                 f"carried forward when it landed: {item['text']}\nSee {rel}/notes.md in its "
                 f"commit.\nRaised {entry_id[:10]}.\n"
             )
-        for entry_id, nit in zip(ids[len(seeds) :], nits, strict=True):
+        for entry_id, nit in zip(ids[len(seeds) : len(seeds) + len(nits)], nits, strict=True):
             text = text.rstrip("\n") + (
                 f"\n\n## [{entry_id}] [nit] {nit['title']}\n\nRaised by the {nit['role']} "
                 f"review of {folder.name}, round {nit['round']}: {nit['text']}\n\n"
@@ -2198,6 +2319,20 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
                 f"Value: {nit['value']}\nRaised by: {folder.name} ({nit['pass']})\n"
             )
             filed.append(entry_id)
+        for entry_id, look in zip(ids[len(seeds) + len(nits) :], looks, strict=True):
+            said = f"{look_mark(folder.name, look['id'])} {look['look']}"
+            if bug := look.get("bug"):
+                text = text.rstrip("\n") + (
+                    f"\n\n## [{entry_id}] [bug] {bug['title']}\n\nFound by the review of "
+                    f"{folder.name}. {said}\nSee {rel}/decisions.md in its commit.\n\n"
+                    f"Severity: {bug['severity']}\nPaths: {', '.join(bug['paths'])}\n"
+                )
+                continue
+            why = f" Held as a seed: {look['why']}." if look.get("why") else ""
+            text = text.rstrip("\n") + (
+                f"\n\n## [{entry_id}] [idea] {look['seed']}\n\n{said}{why}\nSee "
+                f"{rel}/decisions.md in its commit.\nRaised {entry_id[:10]}.\n"
+            )
         held.write_text(text, encoding="utf-8", newline="\n")
     if parts["undone"]:
         lines = notes.read_text(encoding="utf-8").splitlines()

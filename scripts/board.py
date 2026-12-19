@@ -1230,7 +1230,8 @@ def next_action(entry: dict) -> str:
     a decision that still waits named before it), a ship by hand under way (at its question, the
     question), a stopped landing, a train landing no loop runs (`loop_idle`, 401), a landing
     under way, shipped or dropped, a factory stop, a decision
-    still to make or a look to acknowledge, a gate reason the hand gate clears, the approver's
+    still to make (a look's among them), a restart the person chose (465 R9), a gate reason the
+    hand gate clears, the approver's
     decision, a factory build, a red gate, a hold, an upgraded run's spec, drafted in its
     factory run (`upgraded`, 401), then the stage's own step
     (`PRECEDENCE` and `BOTH` in `tests/test_board.py` pin every pair)."""
@@ -1323,12 +1324,14 @@ def next_action(entry: dict) -> str:
         return decide
     if step := sdlc.decide_step(entry):
         # An escalation at `test` is answered one item at a time in the factory's `decide`, a
-        # look acknowledged there too.
-        seen = [n.removeprefix("acknowledge ") for n in entry["needs"]
-                if n.startswith("acknowledge ")]  # fmt: skip
+        # look decided there too (465 R11).
         asked = [n.removeprefix("confirm ") for n in entry["needs"] if n.startswith("confirm ")]
-        what = " and ".join(filter(None, [", ".join(ids + seen), *asked]))
+        what = " and ".join(filter(None, [", ".join(ids), *asked]))
         return f"{step} for {what}, then /sdlc:ship, or /sdlc-factory:land with the others ready"
+    if stage == "test" and (restart := [n for n in entry.get("needs") or []
+                                        if n.startswith("restart it: ")]):  # fmt: skip
+        # The approach to reconsider, answered with a restart (465 R9): its build offers it.
+        return f"{restart[0].removeprefix('restart it: ')} restarts it from its spec"
     if stage == "test" and (entry.get("patch") or {}).get("state") == "running":
         # A patch round under way (456 R5): the factory's, as a landing in flight is.
         return (

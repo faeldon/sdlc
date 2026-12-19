@@ -1575,9 +1575,10 @@ PRECEDENCE = [
      {"stage": "test", "decision": "ESCALATE", "needs": ["confirm 2 defaults"]},
      "/sdlc-factory:decide 016 for 2 defaults, then /sdlc:ship, or /sdlc-factory:land with the "
      "others ready"),
-    # 145 R9: a look to acknowledge, in `decide`; a gate reason alone, by the hand gate.
-    ("acknowledge pending",
-     {"stage": "test", "decision": "ESCALATE", "needs": ["acknowledge D4"]},
+    # 145 R9, 465 R11: a look to decide, in `decide`; a gate reason alone, by the hand gate.
+    # 465 R11: a look is decided in decide, as a blocking line is.
+    ("look pending",
+     {"stage": "test", "decision": "ESCALATE", "needs": ["decide D4"]},
      "/sdlc-factory:decide 016 for D4, then /sdlc:ship, or /sdlc-factory:land with the others "
      "ready"),
     ("gate owed", {"stage": "test", "decision": "ESCALATE", "needs": ["gate it green"]},
@@ -1614,6 +1615,8 @@ BOTH = {
         "decide D1 in the session running /sdlc-factory:build 016 (rerun it if that session "
         "ended), and fix what its problems name",
     ("problems", "escalation pending"): "decide D2, and fix what its problems name",
+    # 465 R11: a look is decided as a blocking line is, so it names the same way.
+    ("problems", "look pending"): "decide D4, and fix what its problems name",
     # 133: a landing stopped on a change already shipped is closed by hand, not shipped again.
     ("landing stopped", "closed"):
         "the landing stopped at gate: fix what it names, then /sdlc-factory:land 016, or "
@@ -1622,15 +1625,15 @@ BOTH = {
         "/sdlc-factory:decide 016 for 2 defaults, then /sdlc:ship, or /sdlc-factory:land with the "
         "others ready",
     # 145: one card holds one `needs` list, so the lower state's is the one the pair keeps.
-    ("escalation pending", "acknowledge pending"):
+    ("escalation pending", "look pending"):
         "/sdlc-factory:decide 016 for D4, then /sdlc:ship, or /sdlc-factory:land with the others "
         "ready",
-    ("defaults to confirm", "acknowledge pending"):
+    ("defaults to confirm", "look pending"):
         "/sdlc-factory:decide 016 for D4, then /sdlc:ship, or /sdlc-factory:land with the others "
         "ready",
     ("escalation pending", "gate owed"): "sdlc.py gate 016, once its gate's fault is fixed",
     ("defaults to confirm", "gate owed"): "sdlc.py gate 016, once its gate's fault is fixed",
-    ("acknowledge pending", "gate owed"): "sdlc.py gate 016, once its gate's fault is fixed",
+    ("look pending", "gate owed"): "sdlc.py gate 016, once its gate's fault is fixed",
 }  # fmt: skip
 
 
@@ -1664,6 +1667,15 @@ def test_a_card_in_two_states_names_the_higher_ones_step(high, low) -> None:
     if high is not low and one:
         pytest.skip(f"{high[0]} and {low[0]} are two readings of one record")
     assert board.next_action(entry) == BOTH.get((high[0], low[0]), high[2])
+
+
+@pytest.mark.portable
+def test_a_restart_the_person_chose_names_its_build() -> None:
+    """465 R9: an escalation whose reconsider line the person answered `restart` names the build
+    that restarts it, never ship or a patch round."""
+    entry = _in_states({"stage": "test", "decision": "ESCALATE",
+                        "needs": ["restart it: /sdlc-factory:build 016"]})  # fmt: skip
+    assert board.next_action(entry) == "/sdlc-factory:build 016 restarts it from its spec"
 
 
 @pytest.mark.portable
@@ -2046,11 +2058,26 @@ def test_an_answered_escalation_is_ready_to_ship(repo) -> None:
     card = _cards(repo)["040-esc-done"]
     assert card["column"] == "needs-you" and card["answered"] is False
     assert card["needs"] == ["reconsider the approach", "read the escalation"], "not filed yet"
-    # 262: filed as a look, it is asked; acknowledged, it leaves Needs you.
+    # 262, 465 R9: filed as a blocking restart choice, it is decided; kept as built, it leaves
+    # Needs you; answered `restart`, the change needs its restart.
     look = "reconsider the approach — The store is wrong."
+    line = f"- [ ] D3 (approver round 1, blocking): {look}\n"
+    _write(folder / "decisions.md", TICKED + line)
+    card = _cards(repo)["040-esc-done"]
+    assert card["needs"] == ["decide D3", "reconsider the approach"]
+    kept = line.replace("[ ]", "[x]").rstrip() + " → decided: keep as built\n"
+    _write(folder / "decisions.md", TICKED + kept)
+    card = _cards(repo)["040-esc-done"]
+    assert (card["column"], card["needs"], card["answered"]) == ("ready", [], True)
+    restart = line.replace("[ ]", "[x]").rstrip() + " → decided: restart\n"
+    _write(folder / "decisions.md", TICKED + restart)
+    card = _cards(repo)["040-esc-done"]
+    assert card["column"] == "needs-you"
+    assert card["needs"] == ["restart it: /sdlc-factory:build 040"]
+    # A look line from before 465: decided in decide, and `seen` still clears it.
     _write(folder / "decisions.md", TICKED + f"- [ ] D3 (approver round 1, look): {look}\n")
     card = _cards(repo)["040-esc-done"]
-    assert card["needs"] == ["reconsider the approach", "acknowledge D3"]
+    assert card["needs"] == ["reconsider the approach", "decide D3"]
     _write(
         folder / "decisions.md",
         TICKED + f"- [x] D3 (approver round 1, look): {look} → decided: seen\n",
@@ -3205,24 +3232,64 @@ def test_a_green_hand_gate_clears_a_gate_reason_until_an_edit(repo, capsys, monk
     assert (folder / "decision.md").read_bytes() == shown, "145 R10: never rewritten"
 
 
-def test_a_look_is_acknowledged_and_clears(repo) -> None:
-    """145 R9: a look reason needs `acknowledge D<n>` named in `decide`, and once ticked by the
-    person the escalation is answered."""
+def test_an_open_look_needs_a_decision(repo) -> None:
+    """465 R11 (145 R9): a look reason needs `decide D<n>`, named in `decide` as a blocking line
+    is, never `acknowledge`; once the person answers it the escalation is answered."""
     folder = _escalated(repo, "041-esc-look", "test", commit=["src/look.py"])
     _write(folder / "decision.md", f"DECISION: ESCALATE\n\nLook at it.\n\n{LOOK_WHY}")
     line = "- [ ] D1 (approver round 1, look): the drafts page reads oddly at phone width\n"
-    _write(folder / "decisions.md", "# Decisions\n\n" + line)
+    _write(folder / "decisions.md", "# Decisions\n\n" + line + "  - RISK: low: it squints\n")
     card = _cards(repo)["041-esc-look"]
-    assert (card["column"], card["needs"]) == ("needs-you", ["acknowledge D1"]), card
+    assert (card["column"], card["needs"]) == ("needs-you", ["decide D1"]), card
+    assert not any(n.startswith("acknowledge") for n in card["needs"])
+    assert sdlc.decide_step(card) == "/sdlc-factory:decide 041"
     assert card["next"] == (
         "/sdlc-factory:decide 041 for D1, then /sdlc:ship, or /sdlc-factory:land with the others "
         "ready"
     )
     assert card["pending"] == [] and card["assumed"] == [] and card["problems"] == []
-    ticked = line.replace("[ ]", "[x]").rstrip() + " → decided: seen\n"
+    ticked = line.replace("[ ]", "[x]").rstrip() + " → decided: accepted as built\n"
     _write(folder / "decisions.md", "# Decisions\n\n" + ticked)
     card = _cards(repo)["041-esc-look"]
     assert (card["column"], card["needs"], card["answered"]) == ("ready", [], True), card
+
+
+def test_a_ready_with_shown_notes_is_ready(repo, monkeypatch, capsys) -> None:
+    """465 R2: a READY whose decision holds `- SHOWN:` notes stays in Ready, on the board and in
+    `status` alike: they ask nothing of the person until the landing."""
+    folder = _escalated(repo, "042-ready-shown", "test", commit=["src/shown.py"])
+    _write(folder / "decision.md", "DECISION: READY\n\nFine.\n\n"
+           "- SHOWN: the copy on the drafts page — it reads flat\n"
+           "- SHOWN: a test leans on the session's settings — it may flake\n")  # fmt: skip
+    card = _cards(repo)["042-ready-shown"]
+    assert (card["column"], card["needs"]) == ("ready", []), card
+    assert len(card["shown"]) == 2
+    rec = {"stage": "test", "id": "042", "problems": [], "mode": "factory",
+           **sdlc.factory_records.reading(folder)}  # fmt: skip
+    assert sdlc.needs_of(rec) == [] and sdlc.column(rec | {"needs": []}) == "ready"
+    assert "042" not in _status(repo, monkeypatch, capsys)[0].split("■ Needs you")[1]
+
+
+def test_a_reconsider_look_from_before_still_clears(repo) -> None:
+    """465 R9, R13: a ledger from before, its reconsider section filed as a look line and answered
+    `seen`, still clears the section: no reconsider, no restart, nothing needed."""
+    folder = _escalated(repo, "043-esc-old", "test", commit=["src/old.py"])
+    _write(folder / "decision.md", "DECISION: ESCALATE\n\nWhy.\n\n"
+           "## Reconsider the approach\n\nSplit it.\n")  # fmt: skip
+    line = "- [ ] D1 (approver round 1, look): reconsider the approach — Split it.\n"
+    _write(folder / "decisions.md", "# Decisions\n\n" + line)
+    card = _cards(repo)["043-esc-old"]
+    assert card["column"] == "needs-you"
+    assert card["needs"] == ["reconsider the approach", "decide D1"], card["needs"]
+    ticked = line.replace("[ ]", "[x]").rstrip() + " → decided: seen\n"
+    _write(folder / "decisions.md", "# Decisions\n\n" + ticked)
+    card = _cards(repo)["043-esc-old"]
+    assert (card["column"], card["needs"], card["reconsider"], card["restart"]) == (
+        "ready",
+        [],
+        False,
+        False,
+    ), card
 
 
 def test_a_hand_gate_record_is_no_land_gate_sample(repo) -> None:

@@ -2237,19 +2237,24 @@ def test_the_arbiter_counts_a_checks_md_proof() -> None:
 
 
 def test_decide_names_what_a_look_asks_to_see() -> None:
-    """182: decide's look question names the look's target and says what each answer records."""
+    """182, 465 R16: decide's look question names the look's target and its risk, and says what
+    each of its three choices records."""
     flat = " ".join((FACTORY / "skills" / "decide" / "SKILL.md").read_text("utf-8").split())
     assert "names what to look at" in flat and "the reason's text before ` — `" in flat
-    assert "`seen` records it as acknowledged and accepted as built" in flat
-    assert "`checked something` records what they verified" in flat
+    assert "and its `risk`" in flat
+    assert "`accept as built` records `accepted as built`" in flat
+    assert "`file it` records `file as seed: <title>`" in flat
+    assert "`fix it` records `fix: <words>`" in flat
 
 
 def test_decide_asks_each_look_and_runs_nothing_for_a_gate() -> None:
-    """145 R12: a look item is asked in a dialog of its own, `seen` or `checked something`, and
-    recorded as the person's words; a gate reason is told, never run."""
+    """145 R12, 465 R16: a look item is asked in a dialog of its own, its three choices and never
+    `seen`; a reconsider line is asked `restart` or `keep as built`; a gate reason is told, never
+    run."""
     flat = " ".join((FACTORY / "skills" / "decide" / "SKILL.md").read_text("utf-8").split())
-    assert "`seen` and `checked something`" in flat
-    assert "→ decided: seen" in flat
+    assert "`seen` and `checked something`" not in flat
+    assert "Its answers are its two options, `restart`" in flat and "`keep as built`" in flat
+    assert "- `restart`: the person asked to reconsider the approach." in flat
     assert "the hand gate run from the change's worktree" in flat and "Run nothing for it" in flat
     assert "sdlc.py gate" not in flat, "never pre-approved: no skill names it"
 

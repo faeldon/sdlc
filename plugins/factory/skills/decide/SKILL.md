@@ -20,8 +20,10 @@ rounds, carries to the landing those the person can weigh from its question (`- 
 READY: the landing's yes confirms them, and this skill takes them too, carried to the landing or
 not, for a person who would answer them first, its item's `confirm` the approver's reason), and
 escalates the rest, with any other reason it escalates for: a `look`, filed in the
-ledger for the person to acknowledge, or a `gate`, which the hand gate clears once it is green on
-the change as it stands. This skill asks the person what is left, on one change, one item
+ledger for the person to decide (accept it as built, file it in the register, or send it back for
+a fix), a request to reconsider the approach, filed as a blocking line asking for a restart, or a
+`gate`, which the hand gate clears once it is green on the change as it stands. What the approver
+only shows (`- SHOWN:`) is no item here: the landing shows it. This skill asks the person what is left, on one change, one item
 at a time, with what they need to judge it in front of them, and records their answers where the
 supervisor records its own: `- [x] … → decided: <answer>`.
 
@@ -49,7 +51,7 @@ A refusal is said, naming the change, with what the person can do instead, and t
 
 Otherwise `ask` prints `decision`, the approver's,
 `items`, each open line in id order (`id`, `kind`, `source`, `reply`, `question`, `options`, `why`,
-`escalated`, `confirm`), `settled`, the defaults the approver settled with its reasons, and `gate`: each
+`escalated`, `confirm`, and for a look its `risk` and `choices`), `settled`, the defaults the approver settled with its reasons, and `gate`: each
 `gate` reason with whether it is `cleared`, and the hand gate's `record`, or null with none.
 
 Tell the person about each uncleared `gate` reason, naming the change: what the approver said, and
@@ -86,18 +88,28 @@ default and why it was chosen (`why`), and each alternative with its notes. Its 
   For `change it`, ask what they want instead, as text.
 
 - A `look` item (`kind: look`, the approver's reason in `question`, its `reply` `decision.md`): read
-  the decision around it, and ask whether they have looked. The question names what to look at:
-  the reason's text before ` — `, the file, function or contract the approver put first (the whole
-  reason, when it has no ` — `), then why. Its answers are `seen` and `checked something`, and the
-  question says what each means: `seen` records it as acknowledged and accepted as built, without
-  claiming they verified anything; `checked something` records what they verified, so for it, ask
-  what they checked, as text. A look is never answered for them, and never by an agent. The
-  approver's `## Reconsider the approach` section is filed as one of them, its question
-  `reconsider the approach — <the section's first sentence>`: show the whole section with it.
+  the decision around it, and ask what to do with it. The question names what to look at: the
+  reason's text before ` — `, the file, function or contract the approver put first (the whole
+  reason, when it has no ` — `), then why, and its `risk`: the severity and what breaks if it is
+  wrong (`risk` null is a look filed before risks, so say none was given). Its answers are the
+  three `choices`, in order, each with what it records as its description:
+  - `accept as built` records `accepted as built`: the person takes it as it is.
+  - `file it` records `file as seed: <title>`, or `file as bug: <severity>: <path>[, <path>…]:
+    <title>`, a severity from the process doc's Bugs section: ask which and its words, as text.
+    The landing holds it in the change's `entries.md`, and close files it in the register.
+  - `fix it` records `fix: <words>`: ask what to change, as text. The build doesn't follow it yet,
+    so `ask --answered` says `rebuild`, and a patch round builds it.
+
+  A look is never answered for them, and never by an agent; autopilot leaves it for them too.
+- The approver's `## Reconsider the approach` line (`kind: blocking`, its `source` the approver's,
+  its question `reconsider the approach — <the section's first sentence>`): show the whole section
+  from `decision.md` with it. Its answers are its two options, `restart`, which sends the change
+  back for another build from its spec, and `keep as built`, which keeps the build and its other
+  answers.
 - A `finding` item (`kind: finding`, what an agent told the person in `question`, its `reply` the
   report that raised it): it asks nothing of the build and stopped nothing, but no person has
-  read it yet. Show its words and who raised it, and ask whether they have read it, as a look is
-  asked: `seen`, or their own words on it, as text. A finding is never answered for them, and
+  read it yet. Show its words and who raised it, and ask whether they have read it: `seen`, or
+  their own words on it, as text. A finding is never answered for them, and
   never by an agent; an answer to one sends nothing back to the build.
 
 When an item asks the person to approve something kept outside the repo (a design, a board, a
@@ -137,8 +149,9 @@ On `change one`, ask which, ask that item again as in Step 1, and come back to t
 `- WHY:` lines under it left as they are. The answer is exactly `the assumed default, confirmed`
 when the person kept the default; the option's text when they chose an alternative (or, on a
 blocking line, the recommendation); and their own words, as they gave them, for anything typed.
-A look's answer is `→ decided: seen`, or the words they gave for what they checked; a finding's is
-`→ decided: seen`, or the words they gave on it.
+A look's answer is exactly what its choice records: `accepted as built`, `file as seed: <title>`,
+`file as bug: <severity>: <path>[, <path>…]: <title>`, or `fix: <words>`; a finding's is `seen`, or
+the words they gave on it.
 A version the person gave goes after the answer as ` @ <version>` (`→ decided: approved @
 fig-v12`), so the builder is told to build from it and a build naming another is flagged; an answer
 they typed already ending ` @ <token>` is written as typed, and is read as versioned. The preview
@@ -160,6 +173,8 @@ Say its `next` in the person's words, naming the change:
   Run `then`, `/sdlc-factory:build NNN`, for a READY and an ESCALATE alike: its patch round builds
   the answers on the change's branch, its decision standing (an escalation with more than answers
   open is sent back for another build instead), and the change lands after.
+- `restart`: the person asked to reconsider the approach. Run `then`, `/sdlc-factory:build NNN`:
+  it sends the change back for another build from its spec, never a patch round.
 - `gate`: every item is answered, and a `gate` reason isn't cleared yet. `then` names the hand
   gate's command, for the person to run from the change's worktree once its fault is fixed.
 - `ship`: every answer kept what was built. `/sdlc-factory:land`, from the main checkout;

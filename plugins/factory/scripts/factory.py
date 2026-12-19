@@ -397,7 +397,8 @@ DROP_WHY = " — "
 ID_RE = re.compile(r"^C(\d+):\s*(.*)$")
 # What an approver must write when the rounds ran out with changes still kept.
 RECONSIDER = "## Reconsider the approach"
-# The text that opens the look line a `RECONSIDER` section is filed as (`reconsider_look()`).
+# The text that opens the line a `RECONSIDER` section is filed as (`reconsider_look()`): a blocking
+# line since 465 R9, a look line on a ledger from before.
 RECONSIDER_LOOK = "reconsider the approach"
 # An escalated change sent back to the factory: its `decision.md` kept as `decision-<n>.md`, and
 # `build/round-<R>.restart.md`, written by `restart` beside the gate files, marking round R as the
@@ -498,8 +499,6 @@ DECIDED = " → decided: "
 # A line autopilot answered (216 R5): ticked, so the run goes on, but never the person's word.
 # `answer --by autopilot` alone writes it, and every reader keeps it apart from `DECIDED`.
 DECIDED_AUTOPILOT = " → decided by autopilot: "
-# What autopilot answers a look with: the same word `/sdlc-factory:decide` writes for the person's.
-LOOK_SEEN = "seen"
 # A later default naming the one it replaces, `- DECISION: [default] (supersedes D2) …`; `decisions`
 # ticks the named line with SUPERSEDED, which every reader of an unticked line then passes over.
 SUPERSEDES_RE = re.compile(r"^\(supersedes (D\d+)\)\s*(.+)$")
@@ -518,10 +517,39 @@ CONFIRM_RE = re.compile(r"^\s*- CONFIRM:\s*(D\d+):\s*(.+?)\s*$")
 ESCALATED_RE = re.compile(r"^\s*- ESCALATED:\s*(D\d+):\s*(.+?)\s*$")
 # Any other reason the approver escalates for, a line each with its kind, which says how it clears:
 # `gate` (a green `[commands] check` on the change would show it fixed: the hand gate's record,
-# `sdlc.py gate`) or `look` (the person acknowledges it in `/sdlc-factory:decide`). A word that is
+# `sdlc.py gate`) or `look` (the person decides it in `/sdlc-factory:decide`, 465). A word that is
 # neither, nor `D<n>`, still needs the person: it reads as a look.
 REASON_RE = re.compile(r"^\s*- ESCALATED:\s*([^\s:]+):\s*(.+?)\s*$")
 REASON_KINDS = ("gate", "look")
+# A look's risk (465 R5): the line indented under its `- ESCALATED: look:` line, `- RISK: <word>:
+# <what breaks if it is wrong>`, the word one of `RISK_WORDS` in any case; filed under the look's
+# ledger line as `  - RISK: <word>: <breaks>`, which no reader of the ledger's lines matches.
+RISK_RE = re.compile(r"^\s*- RISK:\s*([A-Za-z]+)\s*:\s*(.+?)\s*$")
+RISK_WORDS = ("critical", "high", "medium", "low")
+# What the approver shows the person at the landing, on either decision (465 R1): `- SHOWN: <what>
+# — <why>`, read from the current `decision.md` alone (`landing.shown_items()`), never a reason,
+# never a ledger line; the landing's yes records it as seen.
+SHOWN_RE = re.compile(r"^\s*- SHOWN:\s*(.+?)\s*$")
+# A look's answers, as `/sdlc-factory:decide` writes them (465 R6): accepted as built, filed in the
+# register (held in `entries.md` at the landing, R7), or sent back for a fix a patch round builds
+# (R8). Any other answer, `seen` or the person's own words from before, reads as accepted.
+LOOK_ACCEPTED = "accepted as built"
+LOOK_FILE_RE = re.compile(r"^file as (seed|bug):\s*(.+?)\s*$")
+LOOK_FIX_RE = re.compile(r"^fix:\s*(.+?)\s*$")
+# A bug filing's words, `<severity>: <path>[, <path>…]: <title>` (R7); its paths may be empty, which
+# the landing holds as a seed saying why.
+LOOK_BUG_RE = re.compile(r"^([^:]+?)\s*:\s*([^:]*?)\s*:\s*(.+?)\s*$")
+# The reconsider section's line (465 R9): a blocking line the approver's round files, its options a
+# restart or the build kept; any answer but the second is a restart.
+RECONSIDER_RESTART = "restart"
+RECONSIDER_KEEP = "keep as built"
+RECONSIDER_OPTIONS = [
+    {"option": RECONSIDER_RESTART, "notes": "the decision kept, the run started again from the "
+     "spec on another approach; every round is run again"},
+    {"option": RECONSIDER_KEEP, "notes": "the build stands as it is; the approach is never "
+     "reconsidered"},
+]  # fmt: skip
+RECONSIDER_WHY = "the approver's `## Reconsider the approach` section in decision.md says why"
 # A line in one pair of backticks, round all of it past its indent or round what follows its
 # bullet: an approver that wraps its `- ESCALATED:` line still gives it (246). Nothing else
 # before the bullet is read, so a quoted example in prose is never a reason.
@@ -3162,15 +3190,24 @@ def person_steps(folder: Path) -> list[str]:
     """The person's steps the current run's builder reports name (`person_lines()`), each once,
     a before-build step's marker dropped (448 R15), leaving out a before-build step whose ledger
     line the person decided `done` or `not needed` (R18): it was done, or needed by nothing, before
-    the slow gate, so the landing never names it again."""
+    the slow gate, so the landing never names it again. After them, each `- PERSON:` line of the
+    current `decision.md` (465 R10), read unwrapped, its `[before build]` mark dropped, a step
+    already named left out: a check only the person runs that the builder's reports didn't name.
+    `person_lines()` never reads `decision.md`, so the approver's step raises nothing."""
     settled = {
         d["text"]
         for d in read_ledger(folder)
         if d["kind"] == "blocking" and d.get("decided_by") == "person"
         and BEFORE_BUILD_SETTLED_RE.match(d.get("answer") or "")
     }  # fmt: skip
-    return [s for _, s, before in person_lines(folder)
-            if not (before and BEFORE_BUILD_TEXT + s in settled)]  # fmt: skip
+    steps = [s for _, s, before in person_lines(folder)
+             if not (before and BEFORE_BUILD_TEXT + s in settled)]  # fmt: skip
+    path = folder / "decision.md"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    for step, _ in filter(None, (person_step(unwrapped(line)) for line in lines)):
+        if step not in steps:
+            steps.append(step)
+    return steps
 
 
 def before_build_raises(
@@ -3457,10 +3494,10 @@ def reconsider_section(text: str) -> str | None:
 
 
 def reconsider_look(text: str) -> str | None:
-    """The `look` reason a decision's `## Reconsider the approach` section stands for (262), filed
-    in the ledger as the approver's other looks are: `reconsider the approach — <its first
-    sentence>`, its lines joined on one line, or `reconsider the approach` alone for an empty
-    section; None when it has none."""
+    """The reason a decision's `## Reconsider the approach` section stands for (262), the text of
+    the blocking line `decisions` files it as (465 R9), or of the look line a ledger from before
+    holds: `reconsider the approach — <its first sentence>`, its lines joined on one line, or
+    `reconsider the approach` alone for an empty section; None when it has none."""
     section = reconsider_section(text)
     if section is None:
         return None
@@ -3539,7 +3576,7 @@ def read_ledger(folder: Path) -> list[dict]:
             text, _, by = text.partition(SUPERSEDED)
             ticked, by, settled = m.group(1) == "x", by.strip() or None, settled.strip() or None
             options, why = sub_lines(lines[i + 1 :])
-            look = m.group(4) == "look"
+            look = m.group(4) == "look" or is_reconsider(m.group(3), m.group(4), text.strip())
             current = look_current(folder, m.group(3), text.strip()) if look else True
             person = ticked and not by and not settled and not robot
             asks = m.group(4) in ("blocking", "default")
@@ -3559,9 +3596,56 @@ def read_ledger(folder: Path) -> list[dict]:
                     ),
                 }
                 | {"superseded_by": by, "settled": settled, "options": options, "why": why}
-                | {"version": version}
+                | {"version": version, "risk": ledger_risk(lines[i + 1 :])}
             )
     return found
+
+
+def is_reconsider(source: str, kind: str, text: str) -> bool:
+    """Whether a ledger line is the one a `## Reconsider the approach` section is filed as (465
+    R9): a blocking line an approver's round filed, its text opening with `RECONSIDER_LOOK`."""
+    return (
+        kind == "blocking" and bool(LOOK_SOURCE_RE.match(source))
+        and text.startswith(RECONSIDER_LOOK)
+    )  # fmt: skip
+
+
+def approver_lined(d: dict) -> bool:
+    """Whether ledger record `d` is a line an approver's round filed: a look, or the reconsider
+    line (`is_reconsider()`), each replying to `decision.md`."""
+    return d["kind"] == "look" or is_reconsider(d["source"], d["kind"], d["text"])
+
+
+def restart_answered(ledger: list[dict]) -> bool:
+    """Whether the current reconsider line (465 R9) is answered anything but `RECONSIDER_KEEP`:
+    the person chose a restart, which no patch round stands in for."""
+    return any(
+        is_reconsider(d["source"], d["kind"], d["text"]) and d["current"] and d["decided"]
+        and (d["answer"] or "") != RECONSIDER_KEEP
+        for d in ledger
+    )  # fmt: skip
+
+
+# What decide offers for a look (465 R6), each with the answer it records: `<title>`, `<words>` and
+# the bug's parts are the person's, asked as text before decide's WAIT.
+LOOK_CHOICES = [
+    {"choice": "accept as built", "records": LOOK_ACCEPTED},
+    {"choice": "file it", "records": (
+        "file as seed: <title> or file as bug: <severity>: <path>[, <path>…]: <title>"
+    )},
+    {"choice": "fix it", "records": "fix: <words>"},
+]  # fmt: skip
+
+
+def ledger_risk(lines: list[str]) -> dict | None:
+    """The risk filed under a ledger line (465 R5): the first `RISK_RE` line among the indented
+    lines straight after it, as `{"severity", "breaks"}`; None with none."""
+    for line in lines:
+        if not line[:1].isspace():
+            return None
+        if m := RISK_RE.match(line):
+            return {"severity": m.group(1).lower(), "breaks": m.group(2)}
+    return None
 
 
 def sub_lines(lines: list[str]) -> tuple[list[dict], str | None]:
@@ -3703,36 +3787,64 @@ def approver_weighing(
 
 def escalation_reasons(folder: Path) -> list[dict]:
     """The current `decision.md`'s `gate` and `look` reasons in order, never an archived
-    decision's, each `{"kind", "text"}`: a word other than `gate`, `look` or `D<n>` is a `look`,
-    its word kept in its text, and a `## Reconsider the approach` section one more `look`, last
-    (`reconsider_look()`). [] without a decision."""
+    decision's, each `{"kind", "text"}`, a look's with its `risk` too (`look_risk()`, 465 R5): a
+    word other than `gate`, `look` or `D<n>` is a `look`, its word kept in its text; and a `##
+    Reconsider the approach` section one more reason, kind `reconsider`, last
+    (`reconsider_look()`, R9). [] without a decision."""
     path = folder / "decision.md"
     if not path.is_file():
         return []
     found = []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    for line in lines:
-        m = REASON_RE.match(unwrapped(line))
+    raw = path.read_text(encoding="utf-8")
+    lines = [unwrapped(line) for line in raw.splitlines()]
+    for i, line in enumerate(lines):
+        m = REASON_RE.match(line)
         if not m or re.fullmatch(r"D\d+", m.group(1)):
             continue
         word, text = m.group(1), m.group(2)
-        if word in REASON_KINDS:
+        if word == "gate":
             found.append({"kind": word, "text": text})
-        else:
-            found.append({"kind": "look", "text": f"{word}: {text}"})
-    if look := reconsider_look("\n".join(lines)):
-        found.append({"kind": "look", "text": look})
+            continue
+        said = text if word == "look" else f"{word}: {text}"
+        found.append({"kind": "look", "text": said, "risk": look_risk(line, lines[i + 1 :])})
+    if look := reconsider_look(raw):
+        found.append({"kind": "reconsider", "text": look})
     return found
 
 
+def look_risk(line: str, rest: list[str]) -> dict | None:
+    """A look's risk (465 R5): the first `RISK_RE` line among the lines of `rest` indented deeper
+    than the look's `line`, blank lines between them passed over, each read unwrapped, its word one
+    of `RISK_WORDS` in any case and the lines indented deeper under it joined to it with single
+    spaces (`question_lines()`), as `{"severity", "breaks"}`; None with none that reads."""
+    indent = len(line) - len(line.lstrip())
+    for i, text in enumerate(rest):
+        if not text.strip():
+            continue
+        if len(text) - len(text.lstrip()) <= indent:
+            return None
+        m = RISK_RE.match(unwrapped(text))
+        if m:
+            if m.group(1).lower() not in RISK_WORDS:
+                return None
+            more, _ = question_lines(text, [unwrapped(x) for x in rest[i + 1 :]])
+            return {"severity": m.group(1).lower(), "breaks": " ".join([m.group(2), *more])}
+    return None
+
+
 def look_current(folder: Path, source: str, text: str) -> bool:
-    """Whether a `look` line sourced `approver round <R>` with `text` stands for a reason of the
-    current decision: R is the newest round, and the current `decision.md` gives that look word for
-    word. Any other look line is history (a restart's, or an older decision's)."""
+    """Whether a `look` line, or the blocking line a reconsider section is filed as (465 R9),
+    sourced `approver round <R>` with `text`, stands for a reason of the current decision: R is the
+    newest round, and the current `decision.md` gives that look, or that section, word for word. A
+    look line from before 465 that a reconsider section was filed as reads the same. Any other is
+    history (a restart's, or an older decision's)."""
     m = LOOK_SOURCE_RE.match(source)
     if not m or int(m.group(1)) != newest_round(folder):
         return False
-    return any(r["kind"] == "look" and r["text"] == text for r in escalation_reasons(folder))
+    return any(
+        r["kind"] in ("look", "reconsider") and r["text"] == text
+        for r in escalation_reasons(folder)
+    )
 
 
 def _working_closes(folder: Path) -> str | None:
@@ -3792,6 +3904,9 @@ NO_REASON = (
     "decision.md is ESCALATE with no reason the script reads: give each reason its own "
     "`- ESCALATED:` line with its kind, never inside backticks"
 )
+# A look the approver escalated with no risk the script reads (465 R5): mended under `no-reason`,
+# the problem naming the look and the exact line that fixes it (`run_state.no_risk_text()`).
+NO_RISK = "decision.md escalates a look with no risk the script reads"
 
 
 def weigh_text(ledger: list[dict], sensitive: list[str] = (), closes: str | None = None) -> str:
@@ -3821,7 +3936,7 @@ def _settle_refusal(ledger: list[dict], target: str) -> str | None:
     if entry is None:
         return f"there is no {target} in decisions.md"
     if entry["kind"] in ("look", "finding"):
-        return f"{target} is the person's to acknowledge"
+        return f"{target} is the person's to decide"
     if entry["kind"] != "default":
         return f"{target} is blocking: only the person answers it"
     if entry["superseded_by"]:
@@ -3896,9 +4011,11 @@ def cmd_decisions(root: Path, ident: str) -> int:
     with ` → settled by the approver: <reason>`, never the person's mark; one naming any other line,
     or an id named twice, marks nothing and is listed in `unsettled` with why. Each `look` reason of
     the current decision (`escalation_reasons()`) is filed once for the newest round, `(approver
-    round <R>, look)`, for the person to acknowledge. A rerun writes nothing. Like `cmd_answer()`,
-    it rewrites the ledger with no lock, safe only while no other writer of the same change's ledger
-    runs beside it, which autopilot's loop keeps (228 R5)."""
+    round <R>, look)`, its `- RISK:` line under it (465 R5), for the person to decide, and its
+    Reconsider section as a blocking line, `restart` or `keep as built` (R9), never in `pending`:
+    the person's at `stage: test`, never a question the running build stops for. A rerun writes
+    nothing. Like `cmd_answer()`, it rewrites the ledger with no lock, safe only while no other
+    writer of the same change's ledger runs beside it, which autopilot's loop keeps (228 R5)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -3998,20 +4115,32 @@ def cmd_decisions(root: Path, ident: str) -> int:
         if entry is not None:
             fill(entry, said["options"], said["chose"])
     # Each look reason of the current decision, once for its round: a restart's new decision files
-    # its own, whatever its words, so an old acknowledgement never answers a new build.
+    # its own, whatever its words, so an old answer never answers a new build.
     source = f"approver round {newest_round(folder)}"
-    filed = {(d["source"], d["text"]) for d in ledger if d["kind"] == "look"}
+    filed = {
+        (d["source"], d["text"])
+        for d in ledger
+        if d["kind"] == "look" or is_reconsider(d["source"], d["kind"], d["text"])
+    }
     for reason in escalation_reasons(folder):
-        if reason["kind"] != "look" or (source, reason["text"]) in filed:
+        if reason["kind"] == "gate" or (source, reason["text"]) in filed:
             continue
         filed.add((source, reason["text"]))
         added.append(f"D{len(ledger) + 1}")
+        # A reconsider section is a restart's choice (465 R9): a blocking line with two options.
+        kind = "blocking" if reason["kind"] == "reconsider" else "look"
+        options, why = (RECONSIDER_OPTIONS, RECONSIDER_WHY) if kind == "blocking" else ([], None)
+        risk = reason.get("risk")
         ledger.append(
-            {"id": added[-1], "source": source, "kind": "look", "text": reason["text"]}
+            {"id": added[-1], "source": source, "kind": kind, "text": reason["text"]}
             | {"decided": False, "open": True, "answer": None, "current": True}
-            | {"superseded_by": None, "settled": None, "options": [], "why": None}
+            | {"superseded_by": None, "settled": None, "options": options, "why": why}
+            | {"risk": risk}
         )
-        new_lines.append(f"- [ ] {added[-1]} ({source}, look): {reason['text']}\n")
+        new_lines.append(f"- [ ] {added[-1]} ({source}, {kind}): {reason['text']}\n")
+        new_lines += sub_text(options, why)
+        # Its risk, under it (R5): `ledger_risk()` reads it back.
+        new_lines += [f"  - RISK: {risk['severity']}: {risk['breaks']}\n"] if risk else []
     if new_lines or marks or fills:
         path = folder / "decisions.md"
         body = path.read_text(encoding="utf-8") if path.is_file() else "# Decisions\n\n"
@@ -4026,7 +4155,8 @@ def cmd_decisions(root: Path, ident: str) -> int:
             if m and m.group(2) in fills:
                 lines += fills[m.group(2)]
         path.write_text("".join(lines), encoding="utf-8", newline="\n")
-    pending = [d["id"] for d in ledger if d["kind"] == "blocking" and d["open"]]
+    pending = [d["id"] for d in ledger if d["kind"] == "blocking" and d["open"]
+               and not is_reconsider(d["source"], d["kind"], d["text"])]  # fmt: skip
     assumed = [d["id"] for d in ledger if d["kind"] == "default" and d["open"]]
     bare = [d for d in assumed if len(next(e for e in ledger if e["id"] == d)["options"]) < 2]
     superseded = [k for k, v in marks.items() if v.startswith(SUPERSEDED)]
@@ -4214,16 +4344,25 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
     directed record names it (`record_directed()`), or a vouched answered record
     (`record_answer()`, which a first `agent --task decided` writes in its place, 456 R2): the
     answer a builder was sent in the loop, which is how a run from before the `BUILT` rule reads
-    its loop answers built (R2). Settled, superseded, look and finding lines never are. Each as
-    `{id, source, question, why}`, `why` `changed` or `kept`, in id order."""
+    its loop answers built (R2). Settled, superseded and finding lines never are, nor the
+    reconsider line, whose answer is a restart or none (465 R9); a look only while current and
+    answered `fix: <words>` (`LOOK_FIX_RE`, R8), as a changed answer, a restart making it history.
+    Each as `{id, source, question, why}`, `why` `changed` or `kept`, in id order."""
     rounds, patched = built_lines(folder, done_patches(root, folder))
     directed: set[str] | None = None
     found = []
+    looked = {r["text"] for r in escalation_reasons(folder) if r["kind"] == "look"}
     for d in sorted(read_ledger(folder), key=lambda d: int(d["id"][1:])):
-        if not d["decided"] or d["kind"] not in ("blocking", "default"):
+        if not d["decided"] or is_reconsider(d["source"], d["kind"], d["text"]):
+            continue
+        fix = (
+            d["kind"] == "look" and d["current"] and d["text"] in looked
+            and LOOK_FIX_RE.match(d["answer"] or "")
+        )  # fmt: skip
+        if d["kind"] not in ("blocking", "default") and not fix:
             continue
         words = answer_version(d["answer"] or "")[0]
-        if words not in (KEPT_ANSWER, CONFIRMED):
+        if fix or words not in (KEPT_ANSWER, CONFIRMED):
             why = "changed"
         elif d["kind"] == "default" and not d["source"].startswith("builder"):
             why = "kept"
@@ -4298,7 +4437,11 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     ledger is one the build doesn't follow (`unbuilt`, `unbuilt_answers()`, listed with any
     `next`, 456 R3), `then` naming `/sdlc-factory:build NNN`, whose patch round builds it, for a
     READY as for an ESCALATE; `gate` while a `gate` reason isn't cleared, `then` `sdlc.py gate
-    NNN`; `ship` otherwise. An id that isn't a decided line is refused."""
+    NNN`; `ship` otherwise. Before `rebuild`, `restart` while the current reconsider line is
+    answered anything but `RECONSIDER_KEEP` (`restart_answered()`, 465 R9), `then`
+    `/sdlc-factory:build NNN`, which offers the restart. An id that isn't a decided line is
+    refused. A look item has its `risk` and the `choices` decide offers (`LOOK_CHOICES`, R6); a
+    look or the reconsider line replies to `decision.md`."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -4313,10 +4456,12 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     _, escalated, confirms = approver_weighing(folder)
     items = [
         {"id": d["id"], "kind": d["kind"], "source": d["source"]}
-        | {"reply": "decision.md" if d["kind"] == "look" else reply_path(d["source"])}
+        | {"reply": "decision.md" if approver_lined(d) else reply_path(d["source"])}
         | {"question": d["text"], "options": d["options"]}
         | {"why": d["why"], "escalated": (escalated.get(d["id"]) or {}).get("why")}
         | {"confirm": confirms.get(d["id"])}
+        # A look's risk and the three choices decide offers for it (465 R6).
+        | ({"risk": d["risk"], "choices": LOOK_CHOICES} if d["kind"] == "look" else {})
         for d in sorted(ledger, key=lambda d: int(d["id"][1:]))
         if d["open"]
     ]
@@ -4345,6 +4490,9 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
         out["unbuilt"] = unbuilt_answers(root, folder)
         if items:
             out["next"] = "decide"
+        elif restart_answered(ledger):
+            # The approach to reconsider (465 R9): a restart, never a patch round.
+            out["next"], out["then"] = "restart", f"/sdlc-factory:build {number}"
         elif out["unbuilt"]:
             # A patch round builds them, for a READY as for an ESCALATE (R9).
             out["next"], out["then"] = "rebuild", f"/sdlc-factory:build {number}"
@@ -4373,6 +4521,10 @@ AUTOPILOT_MOVES = "moving a requirement to Verification is the person's"
 
 AUTOPILOT_FINDINGS = "a finding is the person's to read: autopilot never answers one"
 
+AUTOPILOT_LOOKS = "a look is the person's choice to make: autopilot never answers one"
+
+AUTOPILOT_RECONSIDERS = "reconsidering the approach is the person's: autopilot never answers it"
+
 AUTOPILOT_AMENDS = "adding a requirement to the spec is the person's"
 
 AUTOPILOT_PERSON = "a step before the slow gate is the person's to do: autopilot never answers one"
@@ -4380,13 +4532,16 @@ AUTOPILOT_PERSON = "a step before the slow gate is the person's to do: autopilot
 
 def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
     """What autopilot answers an open ledger line with, and why it can't: a default its assumed
-    default (`KEPT_ANSWER`), a look `LOOK_SEEN`, a blocking line the first `- OPTION:` its raiser
-    gave, its recommendation. A blocking line with none, or whose first is `upgrade to Tier 2`
-    (216 R18) or `move R<n> to Verification` (241 R15), is the person's."""
+    default (`KEPT_ANSWER`), a blocking line the first `- OPTION:` its raiser gave, its
+    recommendation. A blocking line with none, or whose first is `upgrade to Tier 2` (216 R18) or
+    `move R<n> to Verification` (241 R15), is the person's; so is a look, and the reconsider line
+    (465 R12): an actionable look and the approach are the person's choice."""
     if entry["kind"] == "default":
         return KEPT_ANSWER, None
     if entry["kind"] == "look":
-        return LOOK_SEEN, None
+        return None, AUTOPILOT_LOOKS
+    if is_reconsider(entry["source"], entry["kind"], entry["text"]):
+        return None, AUTOPILOT_RECONSIDERS
     if entry["kind"] == "finding":
         return None, AUTOPILOT_FINDINGS
     if entry["text"].startswith(BEFORE_BUILD_TEXT):
@@ -9015,7 +9170,8 @@ def patch_offer(root: Path, folder: Path, stage: str | None) -> tuple[dict | Non
     """The patch round `start --for build` offers (R9), or None and why not, writing nothing:
     `{round, answers, kept, carried, words_required, review, running}`. At `stage: test` for a READY
     always; for an ESCALATE only with answers the build doesn't follow, nothing open (no pending
-    or assumed line, no current look) and no `## Reconsider the approach`, else None (a restart);
+    or assumed line, no current look) and no `## Reconsider the approach` but one whose line the
+    person answered `RECONSIDER_KEEP` (465 R9), else None (a restart);
     at `stage: shipped` for a change a train put back (`_unlanded_shipped()`). `words_required`
     when there is nothing to build: no answer, no kept line and no carried fix. A round already
     running is offered again to resume, `running` true."""
@@ -9032,7 +9188,15 @@ def patch_offer(root: Path, folder: Path, stage: str | None) -> tuple[dict | Non
                 d for d in ledger if d["open"] and d["kind"] in ("blocking", "default", "look")
             ]
             text = (folder / "decision.md").read_text(encoding="utf-8")
-            if opened or reconsider_section(text) is not None or not unbuilt_answers(root, folder):
+            # The approach reconsidered stands in the way only until its line says to keep the
+            # build (465 R9): any other answer is a restart.
+            kept = any(
+                is_reconsider(d["source"], d["kind"], d["text"]) and d["current"] and d["decided"]
+                and d["answer"] == RECONSIDER_KEEP
+                for d in ledger
+            )  # fmt: skip
+            reconsider = reconsider_section(text) is not None and not kept
+            if opened or reconsider or not unbuilt_answers(root, folder):
                 return None, None
     else:
         return None, None
@@ -9653,7 +9817,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "reviews": "round rel", "again": "decided answer"},
         "mend": {"evidence": "problems", "verdict": "", "no-verdict": "", "no-change": "",
                  "unrun": "", "decision": "",
-                 "no-decision": "", "confirm": "problems", "reason": "", "arbitrate": "problems"},
+                 "no-decision": "", "confirm": "problems", "reason": "", "risk": "problems",
+                 "arbitrate": "problems"},
         "reask": {"builder": "rel round"},
         "resolve": {"main": "files", "gone": "gone inbox"},
         "train-resolve": {"main": "count base change files",
@@ -11177,6 +11342,10 @@ def _task_prompt(
             return told, folder / "decision.md", False
         if NO_REASON in state["problems"]:
             return prompt_part("mend", "reason"), folder / "decision.md", False
+        risky = [p[len(NO_RISK) + 2 :] for p in state["problems"] if p.startswith(NO_RISK)]
+        if risky:
+            told = prompt_part("mend", "risk", problems="; ".join(risky))
+            return told, folder / "decision.md", False
         late = unanswered(folder / "decision.md", DECISION_RE)
         return (
             prompt_part("mend", "no-decision" if late else "decision"),
@@ -11245,7 +11414,7 @@ def _reask_prompt(
 # a more specific marker comes before one it holds (`READ_NOT_RUN` before `CITED_NEVER_RAN`).
 MEND_MARKERS = (
     (NO_DECISION, "decision-lines"), (UNCARRIED, "uncarried-default"), (NO_REASON, "no-reason"),
-    (UNRUN_MARK, "unrun"), ("holds no VERDICT", "verdict-lines"),
+    (NO_RISK, "no-reason"), (UNRUN_MARK, "unrun"), ("holds no VERDICT", "verdict-lines"),
     (NO_CHANGE_LINE, "change-lines"),
     (evidence.EVIDENCE_NO_SECTION, "no-evidence"),
     (evidence.EVIDENCE_CITES_NOTHING, "no-evidence"), (evidence.EVIDENCE_NO_RECORD, "no-record"),

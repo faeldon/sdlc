@@ -100,6 +100,16 @@ REASON_RE = re.compile(r"^\s*- ESCALATED:\s*([^\s:]+):\s*(.+?)\s*$")
 WRAPPED_RE = re.compile(r"^(\s*)(?:`(- .*)`|(- )`(.*)`)\s*$")
 REASON_KINDS = ("gate", "look")
 LOOK_SOURCE_RE = re.compile(r"^approver round (\d+)$")
+# A look's risk line, under it in `decision.md` and its ledger line (465 R5); the approver's notes
+# shown at the landing (R1); a look's answers (R6), any other reading as accepted; and the
+# reconsider line's answer that keeps the build (R9). Copies of `factory.py`'s, pinned.
+RISK_RE = re.compile(r"^\s*- RISK:\s*([A-Za-z]+)\s*:\s*(.+?)\s*$")
+RISK_WORDS = ("critical", "high", "medium", "low")
+SHOWN_RE = re.compile(r"^\s*- SHOWN:\s*(.+?)\s*$")
+LOOK_ACCEPTED = "accepted as built"
+LOOK_FILE_RE = re.compile(r"^file as (seed|bug):\s*(.+?)\s*$")
+LOOK_FIX_RE = re.compile(r"^fix:\s*(.+?)\s*$")
+RECONSIDER_KEEP = "keep as built"
 DECIDED = " → decided: "
 # A line autopilot answered (216): ticked, never the person's answer, so every count keeps it
 # apart, as `autopilot`. A copy of `factory.py`'s, pinned by a test.
@@ -115,7 +125,8 @@ SETTLED = " → settled by the approver: "
 # A default a later one replaced, ticked by `decisions` (never the person's answer); the answer
 # `/sdlc-factory:decide` writes when the person keeps a default; the one the landing writes on
 # every default still open at its yes, which `KEPT_ANSWER` is a prefix of; and a look the person
-# acknowledged as it stood, as the decide skill words it (core's own name: `factory.py` has none).
+# acknowledged as it stood, as the decide skill worded it before 465, which the retrospective
+# still counts (core's own name: `factory.py` has none).
 SUPERSEDED = " → superseded by "
 KEPT_ANSWER = "the assumed default, confirmed"
 CONFIRMED = "the assumed default, confirmed when landing"
@@ -745,42 +756,110 @@ def unwrapped(line: str) -> str:
 
 def reasons(lines: list[str]) -> list[dict]:
     """A decision's `gate` and `look` reasons, as `factory.py`'s `escalation_reasons()` reads them
-    (a test pins the two): each `{"kind", "text"}`, in order, its Reconsider section's look last
-    (`reconsider_look()`)."""
+    (a test pins the two): each `{"kind", "text"}`, a look's with its `risk` (`look_risk()`, 465
+    R5), in order, its Reconsider section last, kind `reconsider` (`reconsider_look()`, R9)."""
     found = []
-    for line in lines:
-        m = REASON_RE.match(unwrapped(line))
+    raw = "\n".join(lines)
+    lines = [unwrapped(line) for line in lines]
+    for i, line in enumerate(lines):
+        m = REASON_RE.match(line)
         if not m or re.fullmatch(r"D\d+", m.group(1)):
             continue
         word, text = m.group(1), m.group(2)
-        if word in REASON_KINDS:
+        if word == "gate":
             found.append({"kind": word, "text": text})
-        else:
-            found.append({"kind": "look", "text": f"{word}: {text}"})
-    if look := reconsider_look("\n".join(lines)):
-        found.append({"kind": "look", "text": look})
+            continue
+        said = text if word == "look" else f"{word}: {text}"
+        found.append({"kind": "look", "text": said, "risk": look_risk(line, lines[i + 1 :])})
+    if look := reconsider_look(raw):
+        found.append({"kind": "reconsider", "text": look})
     return found
+
+
+def look_risk(line: str, rest: list[str]) -> dict | None:
+    """A look's risk, `{"severity", "breaks"}`, or None: a copy of `factory.py`'s, pinned."""
+    indent = len(line) - len(line.lstrip())
+    for i, text in enumerate(rest):
+        if not text.strip():
+            continue
+        if len(text) - len(text.lstrip()) <= indent:
+            return None
+        m = RISK_RE.match(unwrapped(text))
+        if m:
+            if m.group(1).lower() not in RISK_WORDS:
+                return None
+            more, _ = question_lines(text, [unwrapped(x) for x in rest[i + 1 :]])
+            return {"severity": m.group(1).lower(), "breaks": " ".join([m.group(2), *more])}
+    return None
+
+
+def question_lines(line: str, lines: list[str]) -> tuple[list[str], int]:
+    """The lines `line` continues in, from `lines`, and how many it takes: a copy of
+    `factory.py`'s, pinned."""
+    indent = len(line) - len(line.lstrip())
+    found, taken = [], 0
+    for i, text in enumerate(lines):
+        if not text.strip():
+            continue
+        if OPTION_RE.match(text) or WHY_RE.match(text):
+            return found, i
+        if len(text) - len(text.lstrip()) <= indent:
+            break
+        found.append(re.sub(r"^[-*]\s+", "", text.strip()))
+        taken = i + 1
+    return found, taken
+
+
+def shown_items(lines: list[str]) -> list[str]:
+    """A decision's `- SHOWN:` notes (465 R1), as `factory.py`'s `shown_items()` reads them from
+    its lines: each once, in order. A copy, pinned."""
+    lines = [unwrapped(line) for line in lines]
+    found: list[str] = []
+    for i, line in enumerate(lines):
+        if m := SHOWN_RE.match(line):
+            rest = lines[i + 1 :]
+            stop = next((j for j, x in enumerate(rest) if SHOWN_RE.match(x)), len(rest))
+            more, _ = question_lines(line, rest[:stop])
+            text = " ".join([m.group(1), *more])
+            if text not in found:
+                found.append(text)
+    return found
+
+
+def approver_line(source: str, kind: str, text: str) -> bool:
+    """Whether a ledger line is one an approver's round files, whose currency `reading()` checks:
+    a look, or the blocking line a reconsider section is filed as (465 R9), `factory.py`'s
+    `is_reconsider()`."""
+    return kind == "look" or (
+        kind == "blocking" and bool(LOOK_SOURCE_RE.match(source))
+        and text.startswith(RECONSIDER_LOOK)
+    )  # fmt: skip
 
 
 def reading(folder: Path, ledger: Path | None = None) -> dict:
     """What `needs_of()` reads from a factory run's folder, as the board reads it: the approver's
     decision, whether it still asks to reconsider the approach (a `RECONSIDER` section whose look,
-    `reconsider_look()`, the person hasn't acknowledged), the ledger's open blocking (`pending`)
+    `reconsider_look()`, the person hasn't answered), the ledger's open blocking (`pending`)
     and default (`assumed`) decisions, its count of decision lines (a default the approver settled
     is none: it is no answer of the person's; a `look` line is none either), and `problems`: an
     open box the ledger can't read, or a file that won't. `reasons` are the current decision's
     `gate` and `look` reasons, each with whether it is `filed` (a look with a current ledger line)
-    and `cleared` (a look acknowledged; a gate never here: `needs_of()` reads the hand gate), and
+    and `cleared` (a look answered; a gate never here: `needs_of()` reads the hand gate), and
     `looks` the current look lines still open, `findings` the open finding lines (378 R9), never
     pending, assumed or a decision line, and `specifying`, whether its spec is under way
     (`specifying()`). A look line is current only while it names the newest round and the
     current decision gives it word for word. `unbuilt`, the answers the build doesn't follow
     (`unbuilt()`), and `patch`, the newest patch round (`patch_reading()`), each read with the
-    records `ledger` (456 R4): with none, no directed record or patch round counts. Never
-    raises."""
+    records `ledger` (456 R4): with none, no directed record or patch round counts. The
+    Reconsider section is filed as a blocking line (465 R9), current by the same rule, pending
+    while open and history after a restart; a look line a ledger from before filed it as still
+    reads, and clears it with any answer. `restart` is the current reconsider line answered
+    anything but `RECONSIDER_KEEP`. `shown` is the decision's `- SHOWN:` notes (R1), which ask
+    nothing. Never raises."""
     found = {"decision": None, "reconsider": False, "pending": [], "assumed": [],
              "ledger_lines": 0, "problems": [], "reasons": [], "looks": [],
-             "specifying": False, "findings": [], "unbuilt": [], "patch": None}  # fmt: skip
+             "specifying": False, "findings": [], "unbuilt": [], "patch": None,
+             "restart": False, "shown": []}  # fmt: skip
     try:
         lines = _text_or_empty(folder / DECISION_FILE).splitlines()
         answer = opening(lines, DECISION_RE)
@@ -791,22 +870,33 @@ def reading(folder: Path, ledger: Path | None = None) -> dict:
         return found
     given = reasons(lines)
     looked = {r["text"] for r in given if r["kind"] == "look"}
-    newest = f"approver round {newest_round(folder)}" if looked else None
+    reconsidered = {r["text"] for r in given if r["kind"] == "reconsider"}
+    newest = f"approver round {newest_round(folder)}" if looked or reconsidered else None
     garbled, filed, seen = False, set(), set()
     for line in text.splitlines():
         m = LEDGER_RE.match(line)
         garbled = garbled or not m and line.startswith("- [ ]")
         if not m:
             continue
-        if m.group(4) == "look":
-            words = m.group(5).partition(DECIDED)[0].strip()
-            if m.group(3) != newest or words not in looked:
+        if approver_line(m.group(3), m.group(4), m.group(5)):
+            words, robot, answer = m.group(5).partition(DECIDED_AUTOPILOT)
+            if not robot:
+                words, _, answer = words.partition(DECIDED)
+            words, look = words.strip(), m.group(4) == "look"
+            if m.group(3) != newest or words not in (
+                looked | reconsidered if look else reconsidered
+            ):
                 continue  # history: an older decision's, or a restart's
             filed.add(words)
+            found["ledger_lines"] += not look
+            item = {"id": m.group(2), "by": m.group(3), "text": words}
             if m.group(1) == "x":
                 seen.add(words)
+                found["restart"] = found["restart"] or (
+                    not look and answer.strip() != RECONSIDER_KEEP
+                )
             else:
-                found["looks"].append({"id": m.group(2), "by": m.group(3), "text": words})
+                found["looks" if look else "pending"].append(item)
             continue
         if m.group(4) == "finding":
             # What an agent told the person (378 R7): no decision, never pending or assumed.
@@ -819,13 +909,14 @@ def reading(folder: Path, ledger: Path | None = None) -> dict:
             found["pending" if m.group(4) == "blocking" else "assumed"].append(item)
     found["reasons"] = [
         r | {"filed": r["kind"] == "gate" or r["text"] in filed,
-             "cleared": r["kind"] == "look" and r["text"] in seen}
+             "cleared": r["kind"] != "gate" and r["text"] in seen}
         for r in given
     ]  # fmt: skip
-    # The approver's Reconsider section is one more look (262): it asks for the approach to be
-    # reconsidered only until the person acknowledges that look.
+    # The approver's Reconsider section asks for the approach to be reconsidered only until the
+    # person answers its line (262, 465 R9).
     note = reconsider_look("\n".join(lines))
     found["reconsider"] = note is not None and note not in seen
+    found["shown"] = shown_items(lines)
     if garbled:
         found["problems"].append(GARBLED_LEDGER)
     found["specifying"] = specifying(folder)
@@ -913,7 +1004,9 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
     """The decided lines whose answer the build doesn't follow: a copy of `factory.py`'s
     `unbuilt_answers()` (456 R4), pinned by `tests/test_modules.py` over the same fixtures, but
     that its directed and answered records, and a patch round's ask and done records, count only
-    while `ledger` vouches for them, and none with no ledger. Each `{id, source, question, why}`."""
+    while `ledger` vouches for them, and none with no ledger. A current look answered `fix:` is a
+    changed answer (465 R8); the reconsider line never is (R9). Each `{id, source, question,
+    why}`."""
     try:
         text = _text_or_empty(folder / LEDGER_FILE)
     except OSError:
@@ -937,9 +1030,26 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
                     rounds[b.group(1)] = max(rounds.get(b.group(1), 0), int(m.group(1)))
     sent: set[str] | None = None
     found = []
+    # A current look answered `fix:` (465 R8): the current decision's looks, of the newest round.
+    try:
+        given = reasons(_text_or_empty(folder / DECISION_FILE).splitlines())
+    except OSError:
+        given = []
+    looked = {r["text"] for r in given if r["kind"] == "look"}
+    newest = f"approver round {newest_round(folder)}" if looked else None
     for line in text.splitlines():
         m = LEDGER_RE.match(line)
-        if not m or m.group(1) != "x" or m.group(4) not in ("blocking", "default"):
+        if not m or m.group(1) != "x":
+            continue
+        if m.group(4) == "blocking" and approver_line(m.group(3), m.group(4), m.group(5)):
+            continue  # the reconsider line: a restart or nothing, never built (R9)
+        look = m.group(4) == "look"
+        if look:
+            words, _, answer = m.group(5).partition(DECIDED)
+            if not (m.group(3) == newest and words.strip() in looked
+                    and LOOK_FIX_RE.match(answer.strip())):  # fmt: skip
+                continue
+        elif m.group(4) not in ("blocking", "default"):
             continue
         rest, _, settled = m.group(5).partition(SETTLED)
         rest, robot, answer = rest.partition(DECIDED_AUTOPILOT)
@@ -952,7 +1062,7 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
         if v := VERSION_RE.match(words):
             words = v.group(1)
         source = m.group(3)
-        if words not in (KEPT_ANSWER, CONFIRMED):
+        if look or words not in (KEPT_ANSWER, CONFIRMED):
             why = "changed"
         elif m.group(4) == "default" and not source.startswith("builder"):
             why = "kept"
@@ -1045,8 +1155,8 @@ def open_ledger(folder: Path) -> dict:
     each unticked blocking line as `{"id", "by", "text", "line"}`, and `problems`: `GARBLED_LEDGER`
     for an open box that won't read, a line for each open blocking line (ship's yes can't answer
     one), or a file that won't read. A look or finding line is never listed, open or not, nor is
-    any ticked line: superseded, settled, decided or autopilot's. Empty with no ledger. Never
-    raises."""
+    any ticked line: superseded, settled, decided or autopilot's, nor a reconsider line a restart
+    made history (465 R9). Empty with no ledger. Never raises."""
     found: dict = {"assumed": [], "blocking": [], "problems": []}
     path = folder / LEDGER_FILE
     # Strict, not `_text_or_empty()`: ship's yes ticks defaults in this file, so a byte that
@@ -1062,6 +1172,10 @@ def open_ledger(folder: Path) -> dict:
         garbled = garbled or not m and line.startswith(OPEN_BOX)
         if not m or m.group(1) != " " or m.group(4) in ("look", "finding"):
             continue
+        if approver_line(m.group(3), m.group(4), m.group(5)) and not any(
+            p["id"] == m.group(2) for p in reading(folder)["pending"]
+        ):
+            continue  # a reconsider line a restart made history (465 R9)
         item = {"id": m.group(2), "by": m.group(3), "text": m.group(5)}
         if m.group(4) == "default":
             options, why = sub_lines(lines[i + 1 :])
@@ -1184,9 +1298,10 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
     for line in _text_or_empty(folder / LEDGER_FILE).splitlines():
         m = LEDGER_RE.match(line)
         garbled = garbled or not m and line.startswith(OPEN_BOX)
-        # A look line is the approver's reason, read with the decision (`reading()`); a finding
-        # asks nothing (378 R7), and `reading()` gives it.
-        if m and m.group(4) in ("look", "finding"):
+        # A look line, or the reconsider line (465 R9), is the approver's reason, read with the
+        # decision (`reading()`, which gives the reconsider line while current); a finding asks
+        # nothing (378 R7), and `reading()` gives it.
+        if m and (m.group(4) == "finding" or approver_line(m.group(3), m.group(4), m.group(5))):
             continue
         ledger_lines += bool(m) and SETTLED not in line
         if m and m.group(1) == " ":
@@ -1198,9 +1313,13 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
     # asks to reconsider the approach, as `status` reads them: `reading()` itself, so the card
     # and `status` can't say two things.
     read = reading(folder, ledger)
+    # The current reconsider line, as `reading()` gives it: pending while open, a decision line.
+    asked = [p for p in read["pending"] if approver_line(p["by"], "blocking", p["text"])]
+    ledger_lines += sum(r["kind"] == "reconsider" and r["filed"] for r in read["reasons"])
     return {
-        "rounds": rounds, "built": built, "decision": decision, "pending": pending,
+        "rounds": rounds, "built": built, "decision": decision, "pending": pending + asked,
         "assumed": assumed, "cost": cost(folder), "reconsider": read["reconsider"],
+        "restart": read["restart"], "shown": read["shown"],
         "ledger_lines": ledger_lines, "reasons": read["reasons"], "looks": read["looks"],
         "accept": accept_verdict(folder), "specifying": read["specifying"],
         "findings": read["findings"], "land_rounds": land_rounds,
@@ -1592,7 +1711,7 @@ def autonomy_counts(show, listing) -> dict | None:
         ("kept", "changed", "confirmed", "settled", "superseded", "open", "autopilot"), 0
     )
     blocking = {"answered": 0, "open": 0, "autopilot": 0}
-    looks = {"seen": 0, "checked": 0, "open": 0, "autopilot": 0}
+    looks = dict.fromkeys((*LOOK_ASKED, "open", "autopilot"), 0)
     by_id = {}
     ledger_lines = (show(LEDGER_FILE) or "").splitlines()
     said_reasons = ledger_reasons(ledger_lines)
@@ -1633,11 +1752,11 @@ def autonomy_counts(show, listing) -> dict | None:
             mark = "open" if e.group(1) == " " else "answered"
             blocking[mark] += 1
         else:
-            mark = "open" if e.group(1) == " " else "seen" if answer == LOOK_SEEN else "checked"
+            mark = look_mark(e.group(1), answer)
             looks[mark] += 1
-        # Exactly the marks `asked` sums: blocking answered, defaults kept or changed, looks
-        # seen or checked.
-        if mark in ("answered", "kept", "changed", "seen", "checked"):
+        # Exactly the marks `asked` sums: blocking answered, defaults kept or changed, and every
+        # look mark but `open` (autopilot's left above).
+        if mark in ("answered", "kept", "changed", *LOOK_ASKED):
             asked(e)
     mends = {"build": 0, "landing": 0}
     said = {}
@@ -1669,6 +1788,25 @@ def autonomy_counts(show, listing) -> dict | None:
         "asked_roles": splits["roles"], "asked_rounds": splits["rounds"],
         "asked_reasons": splits["reasons"],
     }  # fmt: skip
+
+
+# A look's marks the person gave (465 R13): before 465, `seen` and any other words (`checked`);
+# since, accepted as built, filed or sent back for a fix. The retrospective's `asked` sums them.
+LOOK_ASKED = ("seen", "checked", "accepted", "filed", "fixed")
+
+
+def look_mark(box: str, answer: str) -> str:
+    """A look line's mark from its box and the person's answer: `open` unticked, else
+    `LOOK_ASKED`'s word for the answer, `checked` for words of the person's own."""
+    if box == " ":
+        return "open"
+    if answer == LOOK_SEEN:
+        return "seen"
+    if answer == LOOK_ACCEPTED:
+        return "accepted"
+    if LOOK_FILE_RE.match(answer):
+        return "filed"
+    return "fixed" if LOOK_FIX_RE.match(answer) else "checked"
 
 
 def ledger_reasons(lines: list[str]) -> dict[str, str]:
