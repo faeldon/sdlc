@@ -133,3 +133,21 @@ Severity: high
 Paths: tests/test_machine.py
 Introduced by: 360-measure-step-cores
 Theme: tests
+
+## [2026-12-19-17] [bug] The board's Machine strip says "mem ok" from a stale reading
+
+`machineLine()` in scripts/board.html shows `mem ok`, `mem pressure` or `mem –` (and the `cpu`
+figure beside it) from `st.machine.reading`, which `sdlc.py`'s `machine_use()` reads from the
+factory's last `MACHINE_READING` file: a reading a heavy factory step took as it waited for slots,
+never a live one. Between steps nothing refreshes it, so the label can be long out of date while
+looking current; its age is only in the hover title ("read at …"). `status`'s Machine line reads
+the same file for its `cpu` figure. It should not read as current when it isn't: show the
+reading's age beside the label, or grey it out as stale past a few minutes, or read memory live
+when the board serves `state.json`. Seen: during 456's first landing the board said "mem ok" from
+a reading taken at 06:27:43Z while at 07:11Z `kern.memorystatus_vm_pressure_level` read 2
+(warning) and a test sat stuck in the memory wait.
+
+Severity: med
+Paths: scripts/board.html, scripts/sdlc.py
+Introduced by: 455-board-reads-at-a-glance
+Theme: board
