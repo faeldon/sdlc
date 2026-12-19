@@ -24,23 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-19-29] [bug] An escalation whose only reason is answered still reads as needing the person
-
-A reviewer's `- FINDING: none.` is filed in the ledger as a finding (`FINDING_RE` reads any text),
-so the approver sees an unticked line and escalates on it; resumed after the person ticks it
-`seen`, it escalates again on the same line, now as `- ESCALATED: D1: …`. `needs_of()` reads only
-`gate` and `look` reasons and leaves finding lines out of `ledger_lines`, so an ESCALATE whose
-every reason names a ticked `D<n>` falls through to "read the escalation": the card sits under
-Needs you, and `status` says so, though nothing is left to decide and `ask` lists no item. It
-should file no finding for `none` (or any empty reply), and an escalation whose reasons are all
-answered ledger lines should read as ready to land. To see it: a reviewer replies `- FINDING:
-none.`, the approver escalates on D1, the person answers it `seen`, and the change stays under
-Needs you with `needs you: read the escalation`.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py, scripts/sdlc.py, scripts/factory_records.py
-Theme: factory
-
 ## [2026-12-19-30] [bug] A citation inside a call the script can't split is refused as never run, with no word of why
 
 A behaviour reviewer ran a longer shell line and cited one command in it; the evidence check
