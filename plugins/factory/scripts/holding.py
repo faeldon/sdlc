@@ -5,22 +5,25 @@ branch's `Close` commits, and proposes the open changes whose diffs touch a path
 spec names, each with its overlap's measure (302): how many lines it adds and removes, whether the
 edit is layout only, and which of the symbols the texts name its hunks reach (`waits_on()`, the
 overlap measure under it). A wait holds, and the question puts the hold first, only for
-`depends_on`, the same code (a named symbol the open change's diff reaches, never a rewrap) or a
-path git couldn't read; any other overlap is shown, offered typed, and left to the landing train.
-The full rule is `waits_on()`'s docstring, where the build skill and the factory README point.
+`depends_on` or a path git couldn't read (460). Every overlap, the same code (a named symbol the
+open change's diff reaches, never a rewrap) included, is measured, shown, offered typed, and left
+to the landing train; the question says when it is in the same code, so the person can still
+type the hold. The full rule is `waits_on()`'s docstring, where the build skill and the factory
+README point.
 
 After the person's yes, `hold` records it: the change's `depends_on:` set to what it waits on, and
 `runs/held.md`, its lines `HELD:` (the ids), `SINCE:` (a UTC stamp) and, for a hold whose answer
 approved the run (303), `APPROVES:` (`build`, or `spec` for a Tier 2 at `stage: plan`), `RUN:` (the
-digest of the run `start` showed, `run_digest()`) and `SEEN:` (the overlaps the yes saw beside what
-it holds on, which a release never reads as a new wait). The records ledger vouches for an
+digest of the run `start` showed, `run_digest()`) and `SEEN:` (every overlap the yes saw beside
+what it holds on, which a release never reads as a new wait). The records ledger vouches for an
 approving hold before it is written. A hold stands only where no builder has started (`HOLDS`),
 never under autopilot.
 
 `hold --release` spends an approving hold on the one run it approved, adding `RELEASED:`, vouched
 before it is written, only when `release_state()` says it starts: the record vouched and unspent,
-every id it waits on closed, no wait the yes didn't weigh, the run as it stands the one approved,
-and the change still where a hold stands, with no restart, upgrade or reask. `hold --wait` writes
+every id it waits on closed, no wait that holds (`depends_on`, or an unread path) the yes didn't
+weigh, the run as it stands the one approved, and the change still where a hold stands, with no
+restart, upgrade or reask; a new overlap is shown and stops nothing. `hold --wait` writes
 nothing: it reads what the hold waits on every `HOLD_POLL` seconds, for at most `HOLD_WAIT`
 seconds, then prints `start`'s reading of the release. `start` spends the yes of an approving hold
 that doesn't start before the question a stop asks, so the answer to that question wins, but never
@@ -79,6 +82,37 @@ def wait_text(w: dict) -> str:
     return f"{w['why']}: " + " | ".join(_measure_text(o) for o in w["overlap"])
 
 
+def same_code(wait: dict) -> list[str]:
+    """The symbols a wait's overlap reaches in the same code (460 R4): the sorted union of
+    `touched` over its shared paths that are neither `layout_only` nor `unread`; `[]` for none."""
+    return sorted({
+        name for o in wait.get("overlap") or [] if not (o["layout_only"] or o["unread"])
+        for name in o["touched"]
+    })  # fmt: skip
+
+
+def _overlaps(ws: list[dict], closed: bool) -> str:
+    """The waits that don't hold, as `held_question()` names them: each with `wait_text()`, then
+    whether it is the same code, `in the same code as <change>'s <symbols>` (460 R4), or `not in
+    the same code`; `closed` adds `not yet closed`, as the question with no hold first says it."""
+
+    def listed(group: list[dict]) -> str:
+        return factory._listed([f"{w['change']} ({wait_text(w)})" for w in group])
+
+    same = [w for w in ws if same_code(w)]
+    other = [w for w in ws if not same_code(w)]
+    yet = ", not yet closed" if closed else ""
+    if not same:
+        return f"{listed(other)}{yet}, {'but ' if closed else ''}not in the same code"
+    code = "in the same code as " + factory._listed(
+        [f"{w['change']}'s {factory._listed(same_code(w))}" for w in same]
+    )
+    if not other:
+        return f"{listed(same)}{yet}, {code}"
+    tail = ", none yet closed" if closed else ""
+    return f"{listed(same)}, {code}, and {listed(other)}, not in the same code{tail}"
+
+
 def wait_lines(waits: list[dict] | None) -> list[str]:
     """A held question's preview opens with one `Waits on:` line for each change it waits on."""
     return [f"Waits on: {w['change']} ({wait_text(w)})" for w in waits or []]
@@ -96,7 +130,8 @@ def held_question(
     answer; `approves`, `build` or `spec`; and `run`, the digest of the run it approves
     (`run_digest()`), which `hold --run` checks.
 
-    With any wait that holds (302 R6, `depends_on` or the same code), the hold is first (291 R3),
+    With any wait that holds (460 R1: `depends_on`, or a path git couldn't read), the hold is
+    first (291 R3),
     on the holding waits alone: the question opens by naming each, worded by `wait_text()`, saying
     the hold sets `depends_on:` and, once they have all closed, starts this run (or only the
     spec-writer, whose draft is still asked) with no second question, stopping to ask instead when
@@ -108,7 +143,9 @@ def held_question(
     spec now`, `edit the intent` and `change the tier`, with no plain `yes`. With none that holds
     (302 R9), `first` is false: the question names each overlap, says the train absorbs it and
     that `answer`, typed, holds instead, then asks `question` with its answers as they were, `yes`
-    first, and `answer` only on `typed`."""
+    first, and `answer` only on `typed`. Either way an overlap that doesn't hold is named in the
+    same code as the open change's symbols it reaches (`same_code()`, 460 R4), or not in the same
+    code (`_overlaps()`)."""
     body, _, answers = question.rpartition(" (")
     holding = [w for w in waits if w.get("hold", True)] or (waits if spec_on_release else [])
     first = bool(holding)
@@ -152,16 +189,15 @@ def held_question(
             "approves": approves, "run": run}  # fmt: skip
     if not first:
         clause = (
-            f"{who} overlaps {items}, not yet closed, but not in the same code: the landing train "
-            f"absorbs that. Typed, `{answer}` holds it instead: {sets}"
+            f"{who} overlaps {_overlaps(held_on, closed=True)}: the landing train absorbs that. "
+            f"Typed, `{answer}` holds it instead: {sets}"
         )
         hold["typed"] = [*shown[4:], answer, plain_hold]
         return f"{clause} {body} ({' / '.join(shown[:4])})", hold
     clause = f"{who} waits on {items}, not yet closed: {sets}"
     if rest := [w for w in waits if w not in holding]:
-        others = factory._listed([f"{w['change']} ({wait_text(w)})" for w in rest])
         clause += (
-            f" It also overlaps {others}, not in the same code: the landing train absorbs that."
+            f" It also overlaps {_overlaps(rest, closed=False)}: the landing train absorbs that."
         )
     hold["typed"] = [*shown[4:], plain_hold]
     return f"{clause} Or {body[:1].lower()}{body[1:]} ({' / '.join(shown[:4])})", hold
@@ -508,12 +544,14 @@ def waits_on(
     (`edits <paths>`), never one that is closed, dropped, or waits on `me` itself (a cycle). An
     `edits` wait also carries `overlap`, each shared path's measure (`overlap_of()`).
 
-    The rule (302 R6): a wait's `hold` is true for `depends_on`, or when the overlap is in the same
-    code: a shared path that is not `layout_only` (a rewrap) and has a symbol on `touched`, one
-    `named_symbols()` reads in `texts` whose span in the file (`symbol_spans()`, at the open
-    change's fork) the open change's diff reaches; or a path git couldn't read (`unread`), which
-    errs towards asking. A file the texts only mention, a named function the open change leaves
-    alone, its size and `sensitive` are shown and never decide: the landing train absorbs them."""
+    The rule (460 R1, after 302 R6): a wait's `hold` is true for `depends_on` alone, or for a
+    path git couldn't read (`unread`), which errs towards asking. The overlap's measure is shown
+    and never decides: the same code (a shared path that is not `layout_only`, a rewrap, and has
+    a symbol on `touched`, one `named_symbols()` reads in `texts` whose span in the file,
+    `symbol_spans()` at the open change's fork, the open change's diff reaches), a file the texts
+    only mention, a named function the open change leaves alone, its size and `sensitive`. The
+    landing train absorbs them all, and the question names the same code (`same_code()`) so the
+    person can still type the hold."""
     found: dict[str, list[str]] = {}
     overlaps: dict[str, list[dict]] = {}
     warnings = []
@@ -553,9 +591,7 @@ def waits_on(
         wait = {"change": n, "why": "; ".join(found[n])}
         if n in overlaps:
             wait["overlap"] = overlaps[n]
-        wait["hold"] = "depends_on" in found[n] or any(
-            o["unread"] or (o["touched"] and not o["layout_only"]) for o in overlaps.get(n, [])
-        )
+        wait["hold"] = "depends_on" in found[n] or any(o["unread"] for o in overlaps.get(n, []))
         waits.append(wait)
     return waits, warnings
 
@@ -564,10 +600,10 @@ def release_state(root: Path, folder: Path, start: dict) -> dict | None:
     """Whether an approving hold starts its run now (303 R5), from `runs/held.md` and `start`'s
     reading of the change (`_start_out()`): `approves`, `on`, `since`, `starts` and `why`, each
     condition that failed in words. `starts` only when the record is vouched, unspent (no
-    `RELEASED:`), every id it waits on reads `closed`, no change the yes didn't see waits (`start`
-    offers no hold on a change missing from `HELD:` and `SEEN:`), the run as it stands has the
-    approved digest, and the change is still where a hold may stand, with no restart, upgrade or
-    reask. None for no record, or a plain one."""
+    `RELEASED:`), every id it waits on reads `closed`, no wait that holds (`depends_on`, or an
+    unread path) is missing from `HELD:` and `SEEN:` (460 R7: a new overlap is shown and stops
+    nothing), the run as it stands has the approved digest, and the change is still where a hold
+    may stand, with no restart, upgrade or reask. None for no record, or a plain one."""
     record = held_record(folder)
     if record is None or record["approves"] is None:
         return None
@@ -591,8 +627,10 @@ def release_state(root: Path, folder: Path, start: dict) -> dict | None:
     if waiting:
         why.append(f"{factory.STILL_WAITS}{factory._listed(waiting)}")
     weighed = [*record["on"], *record["seen"]]
-    new = [w for w in start.get("waits_on") or []
-           if not any(factory.names_change(w["change"], i) for i in weighed)]  # fmt: skip
+    # Only a wait that holds is new to the yes (460 R7): an overlap, same code or not, is shown as
+    # the run starts and stops nothing.
+    new = [w for w in start.get("waits_on") or [] if w.get("hold")
+           and not any(factory.names_change(w["change"], i) for i in weighed)]  # fmt: skip
     if new and start.get("hold"):
         why.append("a new wait the yes didn't weigh: " + factory._listed(
             [f"{w['change']} ({wait_text(w)})" for w in new]))  # fmt: skip
@@ -816,9 +854,9 @@ def cmd_hold(
     record = folder / factory.HELD
     seen = []
     if approves:
-        # The overlaps the yes saw beside what it holds on, which the train absorbs (302 R9):
-        # only a wait whose `hold` is false, so a same-code change opened while the question
-        # was open, which it couldn't name as the train's, is never read as seen.
+        # The overlaps the yes saw beside what it holds on, which the train absorbs (302 R9): every
+        # wait whose `hold` is false, the same code included since 460, so only a wait that holds
+        # (`depends_on`, or an unread path), opened while the question was open, is never seen.
         shown, _ = waits_on(
             root, base, factory.depends_ids(text), folder.name, change_texts(folder)
         )

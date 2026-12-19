@@ -204,24 +204,28 @@ no `Close` commit yet, and `edits <paths>` for an open change whose diff touches
 or spec names. The second kind is the script's proposal, for the person to confirm, and carries
 `overlap`: each shared path's measure (its lines changed, and whether the overlap is the same
 code, layout only, mentioned only, or names symbols the open change leaves untouched). Each wait
-also has `hold`, the script's rule from `waits_on()`'s docstring: true for `depends_on`, or for an
-`edits` wait in the same code (a symbol the intent or spec names whose lines the open change
-edits). A `depends_on:` id that names a dropped change, or no change at all, is a `warnings`
+also has `hold`, the script's rule from `waits_on()`'s docstring: true for `depends_on` alone,
+or for an `edits` wait on a path git couldn't read. An `edits` wait in the same code (a symbol
+the intent or spec names whose lines the open change edits) is measured and shown, and holds
+nothing: the landing train absorbs it. A `depends_on:` id that names a dropped change, or no change at all, is a `warnings`
 line, never a wait. A change no builder has started (Tier 1 at `plan`, Tier 2 at `plan` or
 `design`, with no `restart`, `upgraded` or `reask`) that waits on anything also gets `hold`: `on`,
 the numbers it waits on; `answer`, the hold's answer, which approves the run (`yes, build once
 288 land`, or `yes, draft the spec once 288 land` for a seed held with no spec); `plain`, the hold
 that approves nothing and asks again (`hold until 288 land, then ask me`); `typed`, each answer the
 four-answer dialog leaves out, `plain` last; `first`; `approves`, `build` or `spec`; and `run`, the
-digest of the run the question names. With `hold.first` true its `question` and `preview` put the
-hold first; with `hold.first` false (no wait in the same code) the landing train absorbs the
-overlap, and the hold is offered typed only. Show each wait with its measure, as the question and
-preview word it.
+digest of the run the question names. `hold.first` is true
+only for a `depends_on:` wait (or a path git couldn't read), and then its `question` and
+`preview` put the hold first; with `hold.first` false (overlaps alone, the same code included)
+the landing train absorbs the overlap, and the hold is offered typed only. The question says
+when an overlap is in the same code, so the person can still type the hold on a real clash. Show
+each wait with its measure, as the question and preview word it.
 
 **A hold whose yes approved the run.** On a change held by `hold.answer`, `start` also gives
 `released`: `approves`, `on`, `since`, `starts` and `why`; null for a change not held this way, a
 plain hold, or one already released. `released.starts` is true only when every change it waited on
-has closed and nothing changed since the yes: the record is the script's, unspent, no new wait,
+has closed and nothing changed since the yes: the record is the script's, unspent, no new
+`depends_on:` wait (a new overlap stops nothing: it is shown in the preview as the run starts),
 the same run (the base branch's factory config and gate), and the change still before any
 builder. **With `released.starts` true, ask no question:** that yes approved this run. Spend it,
 then bring the change up to date:
@@ -572,10 +576,12 @@ Fable, the words after it the direction: never read `on Fable` as direction word
 
 **With a `hold`**, the question opens by naming what the change waits on, and that the hold's
 answer approves the run to start, with no second question, once they have all closed. With
-`hold.first` true (a `depends_on:` wait, or one in the same code), its first answer is
+`hold.first` true, which is
+only for a `depends_on:` wait (or a path git couldn't read), its first answer is
 `hold.answer` (`yes, build once 288 and 290 land`), with `yes` second. With `hold.first` false,
-its answers are the question's as printed, `yes` first: `hold.answer` is no option, and sits on
-`hold.typed`. That answer, chosen or typed, is the hold, never a `yes, <words>` direction: run
+overlaps alone, its answers are the question's as printed, `yes` first: `hold.answer` is no
+option, and sits on `hold.typed`; the question says which overlap is in the same code.
+That answer, chosen or typed, is the hold, never a `yes, <words>` direction: run
 Step 3's hold, and nothing after it but its wait. `hold.plain` (`hold until 288 land, then ask
 me`), typed, holds without approving the run: the next `/sdlc-factory:build NNN` asks again. An answer in `hold.typed` is left out of the dialog, and is still taken when
 typed in Other. `hold.answer`, when offered, is a yes option and carries the same preview as

@@ -48,10 +48,12 @@ branch yet. It also proposes each other open change whose diff touches a path th
 (or a seed's drafts) names, for the person to confirm, with a measure of each shared file: the
 lines it changes, and whether it is the same code (a function, symbol or section the intent or
 spec names, whose lines the open change edits), layout only, or only mentioned. On a change no
-builder has started, the question's first answer is `yes, build once <numbers> land` for a
-`depends_on:` wait or one in the same code (the rule is `waits_on()`'s docstring). A smaller
-overlap is still shown, with its measure, but `yes` comes first: the landing train absorbs it,
-and the hold is taken only when typed. That answer approves the run the question names (the
+builder has started, the question's first answer is `yes, build once <numbers> land`
+only for a `depends_on:` wait (or a path git couldn't read; the rule is `waits_on()`'s docstring).
+An overlap, the same code included, is shown with its measure, but `yes` comes first: the
+landing train absorbs it, and the hold is taken only when typed. The question says when an
+overlap is in the same code, so a real clash (two changes giving one function different
+meanings) can still be held by typing the hold. That answer approves the run the question names (the
 gate, each depth's reviewers and rounds, every role's model, `max_runs`, the mode), to start once
 those changes land, with no second question. It opens the change, for a seed through `open-seed`
 and for a Tier 2 through `write-spec` and `stage design`. It then runs `hold <NNN> --on <numbers>
@@ -66,7 +68,8 @@ shown and asked. A released hold stops and asks instead, naming why, when `fresh
 the base branch's factory config or gate changed since the yes (the digest differs, and since
 454 it also covers each role's effort and the builder's Fable, so a hold approved before that
 asks once again instead of starting by itself), when a change
-it waited on was dropped, or when a new wait has appeared; `start` spends the yes before that
+it waited on was dropped, or when a new `depends_on:` wait has appeared (a new overlap is shown
+as the run starts: a new overlap stops nothing); `start` spends the yes before that
 question (`released.voided`), so its answer is the one that counts, and a cause that clears later
 starts nothing. A hold that only still waits on its changes is no such stop: `start` reads it
 without spending its yes, and the run still starts by itself once they land. `hold until <numbers> land, then ask
@@ -965,8 +968,10 @@ sets a session's effort.
                                 record is, removed by the next attempt that isn't busy
   runs/held.md                  HELD: the changes a hold waits on, then SINCE: when; for a hold
                                 whose yes approved the run, APPROVES: build or spec, RUN: its
-                                digest and SEEN: the overlaps the yes was told the train absorbs,
-                                vouched, and RELEASED: once hold --release spent it,
+                                digest and SEEN: every overlap the yes was told the train
+                                absorbs, the same code included (a new overlap stops nothing:
+                                a release reads only a new depends_on: wait), vouched, and
+                                RELEASED: once hold --release spent it,
                                 or start did before a stop's question (never for a hold
                                 that only still waits);
                                 written by hold, read by start, the landing, status and the board

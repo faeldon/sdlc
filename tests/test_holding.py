@@ -771,7 +771,7 @@ def test_an_edits_wait_carries_its_overlap(tmp_path, capsys) -> None:
     one `overlap` entry per shared path, each field there."""
     [wait] = _wait(tmp_path, capsys, SAME, EDIT_NAMED)
     assert (wait["change"], wait["why"]) == ("288-open-one", "edits src/run_state.py"), wait
-    assert wait["hold"] is True, wait
+    assert wait["hold"] is False, "460 R3: the same code is measured, and never holds"
     assert wait["overlap"] == [{
         "path": "src/run_state.py", "added": 1, "removed": 1, "lines": 6,
         "layout_only": False, "named": ["named_fn"], "touched": ["named_fn"],
@@ -798,10 +798,11 @@ def test_a_rewrap_is_layout_only(tmp_path, capsys) -> None:
     assert wait["hold"] is False, wait
 
 
-def test_a_hold_is_offered_only_for_the_same_code(tmp_path, capsys) -> None:
-    """302 R6: a file named only as a list entry (2026-12-07's `evidence.py`), a named file whose
-    named function the open change leaves alone (`run_state.py`) and a rewrap don't hold; the
-    named function edited does, and so does `depends_on:` with no shared path."""
+def test_a_hold_is_offered_only_for_depends_on(tmp_path, capsys) -> None:
+    """460 R1: a file named only as a list entry (2026-12-07's `evidence.py`), a named file whose
+    named function the open change leaves alone (`run_state.py`), a rewrap, and the named
+    function or section edited (the same code, still on `touched`) don't hold; `depends_on:`
+    with no shared path does."""
     heat = {"src/evidence.py": EVIDENCE.replace("return 1", "return 2")}
     [wait] = _wait(tmp_path / "list", capsys, "Heat files: `src/evidence.py`, `a.md`.", heat)
     assert wait["overlap"][0]["named"] == [] and wait["hold"] is False, wait
@@ -810,12 +811,12 @@ def test_a_hold_is_offered_only_for_the_same_code(tmp_path, capsys) -> None:
     [wait] = _wait(tmp_path / "rewrap", capsys, NAMES_SECTION, REWRAP)
     assert wait["hold"] is False, wait
     [wait] = _wait(tmp_path / "same", capsys, SAME, EDIT_NAMED)
-    assert wait["hold"] is True, wait
+    assert _touched(wait) == (["named_fn"], False), wait
     [wait] = _wait(tmp_path / "dep", capsys, "Nothing named.", {}, depends="[288]")
     assert wait == {"change": "288-open-one", "why": "depends_on", "hold": True}, wait
     edited = {"docs/guide.md": GUIDE.replace("It writes", "It now writes")}
     [wait] = _wait(tmp_path / "section", capsys, NAMES_SECTION, edited)
-    assert wait["overlap"][0]["touched"] == ["Writing a tracker"] and wait["hold"] is True, wait
+    assert _touched(wait) == (["Writing a tracker"], False), wait
 
 
 def _touched(wait: dict) -> tuple[list[str], bool]:
@@ -830,31 +831,32 @@ def test_the_diff_is_read_against_the_fork_in_its_old_lines(tmp_path, capsys) ->
     the spans are read from the file at the fork, so lines inserted above `named_fn` move
     nothing; a pure insertion inside `named_fn` touches it."""
     [wait] = _wait(tmp_path / "committed", capsys, SAME, EDIT_NAMED, commit=True)
-    assert _touched(wait) == (["named_fn"], True), wait
+    assert _touched(wait) == (["named_fn"], False), wait
     body = SHIFT + RUN_STATE.replace("x + 1", "x + 2")
     [wait] = _wait(tmp_path / "shift-named", capsys, SAME, {"src/run_state.py": body})
-    assert _touched(wait) == (["named_fn"], True), wait
+    assert _touched(wait) == (["named_fn"], False), wait
     other = SHIFT + RUN_STATE.replace("y * 2", "y * 3")
     [wait] = _wait(tmp_path / "shift-other", capsys, SAME, {"src/run_state.py": other})
     assert _touched(wait) == ([], False), wait
     inserted = RUN_STATE.replace("    return x + 1\n", "    y = x\n    return x + 1\n")
     [wait] = _wait(tmp_path / "insert", capsys, SAME, {"src/run_state.py": inserted})
-    assert _touched(wait) == (["named_fn"], True), wait
+    assert _touched(wait) == (["named_fn"], False), wait
 
 
 def test_a_users_diff_config_changes_no_hunk(tmp_path, capsys) -> None:
     """302 R4: an external diff and `color.ui=always` in the repo's config still give the hunks,
-    so the named function edited is touched and holds."""
+    so the named function edited is touched (shown, and holding nothing since 460)."""
     config = (("diff.external", "true"), ("color.ui", "always"))
     [wait] = _wait(tmp_path, capsys, SAME, EDIT_NAMED, config=config)
-    assert _touched(wait) == (["named_fn"], True), wait
+    assert _touched(wait) == (["named_fn"], False), wait
 
 
-def test_a_deleted_or_unread_path_holds(tmp_path, capsys) -> None:
-    """302's edge cases: a shared path the open change deleted touches every named span it had;
-    one git can't read (not UTF-8 at the fork) is `unread` and holds; with no fork, `unread`."""
+def test_an_unread_path_holds_and_a_deleted_one_is_measured(tmp_path, capsys) -> None:
+    """460 R2 (302's edge cases): a shared path the open change deleted touches every named span
+    it had, and holds nothing; one git can't read (not UTF-8 at the fork) is `unread` and holds;
+    with no fork, `unread`."""
     [wait] = _wait(tmp_path / "deleted", capsys, SAME, {"src/run_state.py": None})
-    assert _touched(wait) == (["named_fn"], True), wait
+    assert _touched(wait) == (["named_fn"], False), wait
     latin = {"src/latin.py": b"def caf\xe9():\n    return 1\n"}
     [wait] = _wait(tmp_path / "unread", capsys, "It edits `src/latin.py`.",
                    {"src/latin.py": b"def caf\xe9():\n    return 2\n"}, extra=latin)  # fmt: skip
@@ -897,15 +899,50 @@ def test_each_wait_is_shown_with_its_measure(tmp_path, capsys) -> None:
     ]
 
 
-def test_a_mixed_wait_holds_only_on_the_same_code(tmp_path, capsys) -> None:
-    """302 R8: with one wait in the same code and one not, the hold is first, on the holding
-    wait's number alone, `yes` second, and the other is named after the clause with its
-    measure, as an overlap the landing train absorbs."""
+def test_a_same_code_overlap_asks_yes_first_and_says_so(tmp_path, capsys) -> None:
+    """460 R4: with an overlap in the same code and no `depends_on:`, `hold` is given with
+    `first` false: `yes` first, the plain question's answers, the hold typed; the question says
+    the overlap is in the same code as the open change's named function, never `not in the same
+    code`, and the preview opens with its `Waits on:` line; a seed's held question the same."""
+    [wait] = _wait(tmp_path, capsys, SAME, EDIT_NAMED)
+    tree = tmp_path / "host" / ".claude" / "worktrees" / "008-reopen-drafts"
+    out = _waits(capsys, tree)
+    hold = out["hold"]
+    assert hold["first"] is False and hold["on"] == ["288"], hold
+    assert hold["typed"][-2:] == [hold["answer"], hold["plain"]], hold
+    plain = factory.build_question(out, None, [])
+    assert _answers(out["question"]) == _answers(plain) and _answers(plain)[0] == "yes"
+    measure = factory.holding.wait_text(wait)
+    assert "same code: named_fn" in measure, measure
+    approves = APPROVES.format(what="this run")
+    assert out["question"].startswith(
+        f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, in the same code "
+        "as 288-open-one's named_fn: the landing train absorbs that. Typed, `yes, build once 288 "
+        f"land` holds it instead: the hold sets 288 on its depends_on:; {approves} "
+    ), out["question"]
+    assert "not in the same code" not in out["question"], out["question"]
+    assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
+
+    seed_plain = factory.seed_question(_seed_start(1), None, [], None, "self", "local")
+    question, hold = factory.holding.held_question(seed_plain, [wait], "NNN-keep-drafts", seed=True)
+    assert _answers(question) == _answers(seed_plain) and _answers(question)[0] == "yes"
+    assert hold["typed"] == [hold["answer"], hold["plain"]] and hold["first"] is False, hold
+    assert question.startswith(
+        f"NNN-keep-drafts overlaps 288-open-one ({measure}), not yet closed, in the same code as "
+        "288-open-one's named_fn: the landing train absorbs that."
+    ), question
+    assert "not in the same code" not in question, question
+
+
+def test_a_mixed_wait_holds_only_on_depends_on(tmp_path, capsys) -> None:
+    """460 R6 (302 R8): with a `depends_on:` wait (288) and an overlap in the same code (289),
+    the hold is first, on 288 alone, `yes` second, and 289 is named after the clause with its
+    measure, in the same code, as an overlap the landing train absorbs; an overlap that isn't
+    the same code (290) is still worded `not in the same code`."""
     root = _code_host(tmp_path)
-    _write(_open(root, "288-open-one") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
-    heat = EVIDENCE.replace("return 1", "return 2")
-    _write(_open(root, "289-open-two") / "src" / "evidence.py", heat)
-    tree = _open(root, "008-reopen-drafts", "design", 2,
+    _open(root, "288-open-one")
+    _write(_open(root, "289-open-two") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    tree = _open(root, "008-reopen-drafts", "design", 2, depends="[288]",
                  problem=SAME + " Heat files: `src/evidence.py`.")  # fmt: skip
     out = _waits(capsys, tree)
     assert [w["hold"] for w in out["waits_on"]] == [True, False], out["waits_on"]
@@ -913,14 +950,23 @@ def test_a_mixed_wait_holds_only_on_the_same_code(tmp_path, capsys) -> None:
     assert hold["on"] == ["288"] and hold["first"] is True, hold
     assert _answers(out["question"])[:2] == ["yes, build once 288 land", "yes"], out["question"]
     clause = out["question"].partition(" Or ")[0]
-    assert clause.startswith(
-        "008-reopen-drafts waits on 288-open-one (edits src/run_state.py: "
-        "src/run_state.py +1 -1 of 6 lines, same code: named_fn)"
+    assert clause.startswith("008-reopen-drafts waits on 288-open-one (depends_on)"), clause
+    measure = factory.holding.wait_text(out["waits_on"][1])
+    assert clause.endswith(
+        f" It also overlaps 289-open-two ({measure}), in the same code as 289-open-two's "
+        "named_fn: the landing train absorbs that."
     ), clause
-    assert (
-        "It also overlaps 289-open-two (edits src/evidence.py: src/evidence.py +1 -1 of 7 lines, "
+
+    heat = EVIDENCE.replace("return 1", "return 2")
+    _write(_open(root, "290-open-three") / "src" / "evidence.py", heat)
+    out = _waits(capsys, tree)
+    assert out["hold"]["on"] == ["288"] and out["hold"]["first"] is True, out["hold"]
+    clause = out["question"].partition(" Or ")[0]
+    assert clause.endswith(
+        f" It also overlaps 289-open-two ({measure}), in the same code as 289-open-two's "
+        "named_fn, and 290-open-three (edits src/evidence.py: src/evidence.py +1 -1 of 7 lines, "
         "mentioned only), not in the same code: the landing train absorbs that."
-    ) in clause, clause
+    ), clause
 
 
 def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsys) -> None:
@@ -981,16 +1027,21 @@ RELEASE_CASES = {
     "all closed": None, "dropped": "290 was dropped, not landed",
     "unknown": "290 names no open or closed change", "still waiting": "still waits on 290",
     "rounds changed": "factory config or gate changed", "check changed": "factory config or gate",
-    "new edits wait": "a new wait the yes didn't weigh: 291-edits-script",
+    "new edits wait": None, "new same-code wait": None,
+    "new depends_on wait": "a new wait the yes didn't weigh: 291-new-dep",
     "unvouched": "records ledger doesn't vouch", "released": None,
 }  # fmt: skip
+# The cases whose hold starts: a new overlap, same code or not, stops nothing (460 R7).
+STARTS = ("all closed", "new edits wait", "new same-code wait")
 
 
 @pytest.mark.parametrize("case", list(RELEASE_CASES))
 def test_a_released_hold_starts_only_when_nothing_changed(tmp_path, capsys, case) -> None:
     """303 R5: `start` gives `released.starts` true only when every id the approving hold waits on
     has closed and nothing has changed since the yes; otherwise `why` names what did, and a spent
-    record approves nothing (`released: null`)."""
+    record approves nothing (`released: null`). 460 R7, R8: only a new wait that holds (a
+    `depends_on:` id, or an unread path) is a change; a new overlap, same code or not, is shown
+    in the preview, spends nothing and stops nothing."""
     two = case in ("dropped", "unknown", "still waiting")
     root, tree, folder, _ = _approved(tmp_path, capsys, "288,290" if two else "288")
     _close(root, "288-open-one")
@@ -1014,6 +1065,20 @@ def test_a_released_hold_starts_only_when_nothing_changed(tmp_path, capsys, case
         intent.write_text(intent.read_text(encoding="utf-8").replace(
             "Real prose.", "It reads `factory.py`."), encoding="utf-8", newline="\n")  # fmt: skip
         _open(root, "291-edits-script", edits=(SCRIPT,))
+    elif case == "new same-code wait":
+        _write(root / "src" / "run_state.py", RUN_STATE)
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "code")
+        intent = folder / "intent.md"
+        intent.write_text(intent.read_text(encoding="utf-8").replace(
+            "Real prose.", SAME), encoding="utf-8", newline="\n")  # fmt: skip
+        _write(_open(root, "291-same-code") / "src" / "run_state.py",
+               EDIT_NAMED["src/run_state.py"])  # fmt: skip
+    elif case == "new depends_on wait":
+        _open(root, "291-new-dep")
+        intent = folder / "intent.md"
+        text = intent.read_text(encoding="utf-8").replace("[288]", "[288, 291]")
+        intent.write_text(text, encoding="utf-8", newline="\n")
     elif case == "unvouched":
         record = folder / "runs" / "held.md"
         record.write_text(record.read_text(encoding="utf-8").replace("SINCE: 20", "SINCE: 19"),
@@ -1021,12 +1086,29 @@ def test_a_released_hold_starts_only_when_nothing_changed(tmp_path, capsys, case
     elif case == "released":
         code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
         assert code == 0, out
+    record = folder / "runs" / "held.md"
+    text = record.read_text(encoding="utf-8")
     out = _waits(capsys, tree)
     state = out["released"]
-    if case == "all closed":
+    if case in STARTS:
         assert state == {"approves": "build", "on": ["288"], "since": state["since"],
                          "starts": True, "why": []}, state  # fmt: skip
+        assert record.read_text(encoding="utf-8") == text, "a hold that starts spends nothing"
+    if case == "all closed":
         assert out["hold"] is None
+        # 460 R8: a new wait that holds (an unread path) is named; one that doesn't is not.
+        unread = {"change": "292-unread", "why": "edits x.py", "hold": True,
+                  "overlap": [_measure("x.py", unread=True)]}  # fmt: skip
+        other = {"change": "293-other", "why": "edits y.py", "hold": False,
+                 "overlap": [_measure("y.py", named=["f"], touched=["f"])]}  # fmt: skip
+        start = {**out, "waits_on": [unread, other], "hold": {"first": True}}
+        why = factory.holding.release_state(tree, folder, start)["why"]
+        assert why == ["a new wait the yes didn't weigh: 292-unread (edits x.py: x.py unread)"], why
+    elif case in STARTS:
+        [wait] = out["waits_on"]
+        assert out["preview"].startswith(f"Waits on: {wait['change']} ("), out["preview"]
+        if case == "new same-code wait":
+            assert wait["overlap"][0]["touched"] == ["named_fn"], wait
     elif case == "released":
         assert state is None, state
     else:
@@ -1243,39 +1325,39 @@ def test_the_docs_name_the_approving_hold() -> None:
 # ---------------------------------------------------------------- 303, round 1
 
 
-def test_seen_names_only_what_the_train_absorbs(tmp_path, capsys) -> None:
-    """303 round 3: a same-code change opened while the question was open is never recorded as
-    seen, since the question couldn't name it as the train's to absorb: `SEEN:` keeps only the
-    waits whose `hold` is false, and the newcomer still blocks the release."""
+def test_seen_names_every_overlap_the_yes_saw(tmp_path, capsys) -> None:
+    """460 R9 (303 round 3): held on `depends_on:` 288, with an overlap in the same code (289) and
+    another (290) beside it, `SEEN:` names both, since neither holds; a same-code change opened
+    after the yes (291) is in no record, and stops nothing once 288 closes."""
     root = _code_host(tmp_path)
-    _write(_open(root, "288-open-one") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    _open(root, "288-open-one")
+    _write(_open(root, "289-open-two") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
     heat = EVIDENCE.replace("return 1", "return 2")
-    _write(_open(root, "289-open-two") / "src" / "evidence.py", heat)
-    tree = _open(root, "008-reopen-drafts", "design", 2,
+    _write(_open(root, "290-open-three") / "src" / "evidence.py", heat)
+    tree = _open(root, "008-reopen-drafts", "design", 2, depends="[288]",
                  problem=SAME + " Heat files: `src/evidence.py`.")  # fmt: skip
     folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
     hold = _waits(capsys, tree)["hold"]
-    _write(_open(root, "291-open-four") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    assert hold["on"] == ["288"] and hold["first"] is True, hold
     code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", hold["run"])
     assert code == 0, out
     record = (folder / "runs" / "held.md").read_text(encoding="utf-8")
-    assert "SEEN: 289\n" in record, record
+    assert "SEEN: 289, 290\n" in record, record
+    _write(_open(root, "291-open-four") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
     _close(root, "288-open-one")
     state = _waits(capsys, tree)["released"]
-    assert state["starts"] is False, state
-    assert "a new wait the yes didn't weigh: 291-open-four" in " | ".join(state["why"]), state
+    assert state["starts"] is True and state["why"] == [], state
 
 
 def test_a_mixed_wait_releases_once_the_holding_change_closes(tmp_path, capsys) -> None:
-    """303 R5 (302 R8): held on the same-code wait (288), with an overlap the yes was told the
-    train absorbs (289): `SEEN:` records it, and once 288 closes the hold starts though 289 is
-    still open. A change opened after the yes, with the same kind of overlap, still blocks."""
+    """460 R9 (303 R5, 302 R8): held on `depends_on:` 288, with an overlap in the same code the yes
+    saw (289): `SEEN:` records it, and once 288 closes the hold starts though 289 is still open.
+    A same-code change opened after the yes (290) stops nothing; added to `depends_on:`, it
+    does."""
     root = _code_host(tmp_path)
-    _write(_open(root, "288-open-one") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
-    heat = EVIDENCE.replace("return 1", "return 2")
-    _write(_open(root, "289-open-two") / "src" / "evidence.py", heat)
-    tree = _open(root, "008-reopen-drafts", "design", 2,
-                 problem=SAME + " Heat files: `src/evidence.py`.")  # fmt: skip
+    _open(root, "288-open-one")
+    _write(_open(root, "289-open-two") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    tree = _open(root, "008-reopen-drafts", "design", 2, depends="[288]", problem=SAME)
     folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
     hold = _waits(capsys, tree)["hold"]
     assert hold["on"] == ["288"] and hold["first"] is True, hold
@@ -1288,7 +1370,14 @@ def test_a_mixed_wait_releases_once_the_holding_change_closes(tmp_path, capsys) 
     assert out["hold"] and out["hold"]["on"] == ["289"], "289 still overlaps, offered typed"
     assert out["released"]["starts"] is True, out["released"]
 
-    _write(_open(root, "290-open-three") / "src" / "evidence.py", heat)
+    _write(_open(root, "290-open-three") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    out = _waits(capsys, tree)
+    assert [w["change"] for w in out["waits_on"]] == ["289-open-two", "290-open-three"], out
+    assert out["released"]["starts"] is True, out["released"]
+
+    intent = folder / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace(
+        "depends_on: [288]", "depends_on: [288, 290]"), encoding="utf-8", newline="\n")  # fmt: skip
     out = _waits(capsys, tree)
     assert out["released"]["starts"] is False, out["released"]
     assert "a new wait the yes didn't weigh: 290-open-three" in " | ".join(out["released"]["why"])
