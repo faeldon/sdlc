@@ -24,27 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-19-31] [bug] A gate waiting for cores and a builder's own check wait on each other until both time out
-
-A builder ran `factory.py check` inside a shell command. The command held one slot, counted as
-about 5.8 cores, the measured fit every agent command now gets. A gate ahead in the queue,
-admitted by fit and needing about 5.7 cores, waited for cores (5.8 + 5.7 > 10) and, while it
-waited, kept a free turn from the steps behind it (370 D1). The check behind it needed that turn,
-so it waited on the gate, and the gate waited on the command that was waiting on the check. Both
-sat for 21 minutes on a near-idle machine (load 4 of 10, 73% of memory free), heading for
-SLOT_WAIT, and every other agent command queued behind them waiting for cores, so every change
-looked stalled. Stopping the gate freed it at once. A check inside an agent's session should
-never wait behind a step that counts that session's own hold as busy: either the gate ahead
-keeps no turn from a nested check (one whose session holds slots), or the cores a session's hold
-declares don't count against a gate while that session is itself waiting on a check. The
-measured 5.8 cores for any agent command, most of the machine, also makes this likely whenever
-two changes build at once. To see it: one builder runs `factory.py check` while another change's
-gate is queued ahead of it and the cores in use plus the gate's own exceed the machine's.
-
-Severity: high
-Paths: plugins/factory/scripts/factory.py, scripts/factory_records.py
-Theme: factory
-
 ## [2026-12-19-32] [bug] A citation with an ANSI-C escape never matches the call that ran it
 
 A behaviour reviewer ran a command holding `$'\u00a0'` and cited it as it typed it. The evidence
