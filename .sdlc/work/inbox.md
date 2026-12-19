@@ -78,3 +78,21 @@ Needs you with `needs you: read the escalation`.
 Severity: med
 Paths: plugins/factory/scripts/factory.py, scripts/sdlc.py, scripts/factory_records.py
 Theme: factory
+
+## [2026-12-19-30] [bug] A citation inside a call the script can't split is refused as never run, with no word of why
+
+A behaviour reviewer ran a longer shell line and cited one command in it; the evidence check
+refused it as "the session never ran it; it ran `<the whole line>`". A plain `<cmd> 2>&1 | tail
+-5; <other>` splits and passes today, so the line held something `command_parts()` keeps whole
+on purpose (a `$(…)` or backtick substitution, a subshell, a background `&`, a `<<<`
+here-string, an open quote), and the refusal doesn't say so: the agent and the person read it as
+a matching bug, and in a round whose mend was spent it went on to `reask` and `hand`. The refusal
+should say the line couldn't be split, and why, and to run the cited command on its own; and a
+reviewer's prompt could say to cite only a command run on its own or in a plain chain. To see it:
+have a reviewer run `<cmd> 2>&1 | tail -5 & wait; <other>` and cite `<cmd>`.
+
+Severity: med
+Paths: plugins/factory/scripts/evidence.py
+Issue: #472
+Theme: factory
+Origin: host
