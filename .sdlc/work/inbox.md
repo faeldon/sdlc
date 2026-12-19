@@ -86,3 +86,9 @@ Raised by: 468-park-under-outside-memory-pressure
 Left undone by 468-park-under-outside-memory-pressure, carried forward when it landed: Reviewers start together: one that reads no outside pressure removes the agent park a sibling just wrote (`drop_agent_park()`). The next `verdicts` names `review` with that role missing, and its `agent` reads memory again, so nothing is lost, but the park's `ATTEMPTS` restarts at 1.
 See .sdlc/work/468-park-under-outside-memory-pressure/notes.md in its commit.
 Raised 2026-12-19.
+
+## [2026-12-19-36] [idea] Remove the gate-jobs shim before the next release
+
+`/sdlc:release` refuses every version from 1.16.0 on while the deprecated `gate_jobs` key of `.sdlc/factory.toml` is still read: `.sdlc/deprecations.toml` says the gate-jobs shim is removed in 1.16.0, and the next release (1.15.0 to 2.0.0, with 428's major) is past it. Remove its readers (`_gate_jobs()` and `_machine()` in `plugins/factory/scripts/factory.py`, `_machine_at()` in `scripts/sdlc.py`), its `DEPRECATED_KEYS` entry and core's pinned `FACTORY_KEYS` copy as their comments say, its test `tests/test_machine.py::test_gate_jobs_is_deprecated_but_still_read`, the docs that still name it, and its `.sdlc/deprecations.toml` entry, and settle what a host that still sets the key is told once it is no longer read.
+Theme: factory
+Raised 2026-12-19.
