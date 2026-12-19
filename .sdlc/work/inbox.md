@@ -92,3 +92,9 @@ Raised 2026-12-19.
 `/sdlc:release` refuses every version from 1.16.0 on while the deprecated `gate_jobs` key of `.sdlc/factory.toml` is still read: `.sdlc/deprecations.toml` says the gate-jobs shim is removed in 1.16.0, and the next release (1.15.0 to 2.0.0, with 428's major) is past it. Remove its readers (`_gate_jobs()` and `_machine()` in `plugins/factory/scripts/factory.py`, `_machine_at()` in `scripts/sdlc.py`), its `DEPRECATED_KEYS` entry and core's pinned `FACTORY_KEYS` copy as their comments say, its test `tests/test_machine.py::test_gate_jobs_is_deprecated_but_still_read`, the docs that still name it, and its `.sdlc/deprecations.toml` entry, and settle what a host that still sets the key is told once it is no longer read.
 Theme: factory
 Raised 2026-12-19.
+
+## [2026-12-20-1] [idea] An informational finding never holds a change in Needs you; the landing lists it and its yes records it as seen
+
+`needs_of()` (`scripts/sdlc.py`) turns each open `- FINDING:` line into `read finding D<n>` (378 R9), so a change moves to Needs you on the board and in `status` while an agent's note waits to be read, though a finding stops nothing and asks nothing (476's D3, a builder saying why half its intent's Approach needed no code). A finding is information, never a decision: leave it out of `needs_of()`, so a change whose only open ledger lines are findings stays where its work puts it, and at `stage: test` with nothing else open reads as Ready and lands with no `/sdlc-factory:decide` first. The landing's question lists every unread finding, by id, who raised it and its words, as it lists the approver's `- SHOWN:` notes, and its yes records each as seen, in the ledger and on the change's commit, so landing it is acknowledging it. The approver never escalates on an unread finding alone, and `/sdlc-factory:decide` still offers one to a person who wants to answer it first.
+Theme: factory
+Raised 2026-12-20.
