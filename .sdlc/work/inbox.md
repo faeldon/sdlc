@@ -44,72 +44,6 @@ Cost: S
 Value: med
 Raised by: 454-factory-effort-by-rule-and-fable-on-the-persons-word (correctness)
 
-## [2026-12-19-5] [idea] Board header and Machine strip that say what they mean at a glance
-
-The Seeds button counts only seeds that no change is working on and that can start now. Today
-`register()` in `scripts/board.py` sums `next_up()`'s theme counts. Those already leave out the
-ideas and bugs an open change builds, but they still count every open nit, including the ones an
-open change takes in (`_nit_claims()`, or a ref on its `idea:`/`fixes:` line). They also count every
-idea still waiting on an `After:` seed. `next_up()` already holds both sets (`taken_ids`, and the
-`waiting` states), so it returns the count without them beside `themes`, and the board shows that.
-`status`'s Themes line and the register drawer keep listing every open entry. The header's subtitle
-drops "base <branch>" and reads only the open count.
-
-The pool's sentence in the Machine strip goes. Beside the Machine heading go "cpu 11.7/10" (load
-over usable cores, in the wait colour when over) and "mem ok" or "mem pressure". The reading's time
-goes only in their tooltip, and a reading with no CPU figures shows none. Under the slot meter go a
-thin CPU-load bar, filled to load over cores and capped at full, and a legend of the kinds holding
-slots, each count in its meter colour: "gate 6" in `--slot-gate`, "agent 1" in `--slot-agent`, and
-accept and ui-agent the same way when present. "N of M slots in use" goes, since the meter shows it.
-The fit/weight split moves to the meter's tooltip. The meter is `aria-hidden` today because the
-sentence named it, so it gets an aria-label with the used and total slots. All of this comes from
-`st.machine` as `machine_use()` already gives it.
-
-Each gate queue row is one line, "1. 453 agent · cores busy · waited 7s". It shows the change's
-number, not its folder name. The folder name, with `.rows .row`'s `overflow-wrap: anywhere`, breaks
-words mid-row today. The folder name joins the row's tooltip, the cause is cut off with an ellipsis,
-and the wait stays right-aligned. Each Waiting on others row ends with how long it has waited,
-right-aligned the same way. For a held change that comes from the hold's `SINCE:` in `runs/held.md`.
-For a change waiting only on its `depends_on:`, it comes from the `opened:` stamp `new` writes on
-its intent, else its `created:` date, in days. Neither reaches the card today:
-`factory_records.held()` reads only the `HELD:` line and needs a pinned copy of `holding.py`'s
-`held_record()` reading of `SINCE:`, and `_entry()` carries neither stamp (the card-body seed adds
-`opened` to it as well; whichever lands first adds it).
-Theme: board
-Raised 2026-12-19.
-
-## [2026-12-19-6] [idea] Board attention band as one gallery, and card colour as a left stripe only
-
-The board's attention band (`scripts/board.html`: `ATTENTION`, `columnOrder()`, the `.attention`
-grid) shows Needs you and Stalled as two columns side by side, 3fr to 1fr. Each column says "nothing
-waiting here" when it is empty, so an empty band still takes a strip of the page. It becomes one
-section headed "Needs you N · Stalled N", with one gallery of cards (the auto-fill grid
-`.col.needs-you .cards` already uses). The owed deploys and Needs you cards come first, then the
-Stalled ones, and each card's stripe tells which is which. With both empty, the section shrinks to
-that heading on one slim, muted line. It keeps `id="col-needs-you"`, and both header links jump to
-it. The header's counts, the status line and the `Workflow · N in flow` divider stay as they are.
-
-A card's colour becomes one rule: a 3px left stripe set by its `card ${c.column}` class, never a
-fill. The stripe is red under Needs you, orange under Stalled and blue in Ready. In Landing it is
-the gate slots' teal-green (`--slot-gate`) instead of `--land`, though a landing waits on no one.
-`.card.ready` loses its `--ready-bg` fill, and `deployCard()`'s owed deploy, which has no stripe
-today, takes the red. A stopped landing needs no case of its own. `column()` in `sdlc.py` puts
-whatever `needs_of()` names under Needs you before it checks `in_flight`, and "landing stopped at"
-is one of those names, so the card stays red there.
-
-Landing's subtitle in `COLUMNS` becomes "being shipped, or committed", one line like the others. An
-empty column shows a muted stroke icon of a dashed card outline instead of "nothing waiting here".
-The icon has `role="img"`, `aria-label="empty"` and no emoji. The page has no SVG yet, and `h()`
-makes HTML elements only, so this needs a small `createElementNS` builder beside it. The builder
-sets each attribute one at a time and parses no markup, and every later board seed's icons use it.
-No data changes, because `board.py` already gives every card its `column`, `stage` and `decision`.
-The tests that pin today's words change with them: `test_needs_you_and_stalled_lead_at_every_width`,
-`test_an_empty_column_says_so`, and the Landing subtitle in
-`test_the_page_says_shipping_only_from_the_marker`. So do the board paragraph in REFERENCE.md and
-FEATURES.md's `Landing` and `attention band` lines.
-Theme: board
-Raised 2026-12-19.
-
 ## [2026-12-19-7] [idea] One action row on a card that waits on the person
 
 A card in scripts/board.html says what it wants from the person in up to four places: a red
@@ -180,94 +114,6 @@ before that rule reads.
 Theme: factory
 Raised 2026-12-19.
 
-## [2026-12-19-9] [idea] Board cards say size, rounds and time at a glance
-
-A factory card's body repeats itself and needs explaining. In `scripts/board.html`'s `card()`, the
-meta line's tier and document list becomes a size line of four 12px stroke icons, each aria-labelled
-and spelled out on hover: tier (layers), requirements (checklist: `metrics.requirements()` of a Tier
-2's spec.md, a Tier 1's Outcome bullets), review depth (shield: runs/step.md's `DEPTH:`, which
-board.py's `_progress()` reads with `read_step()` and then drops) and the builder's model (chip: the
-newest builder row of runs/costs.jsonl, its effort on hover; before the builder runs it reads "–",
-since `models_at` lives only in `start`'s output). The icons are stroked in the text colour, light
-and dark, and drawn with the attention-band seed's SVG builder. A part not known yet reads "–",
-neutral. "touched" leaves the card; the foot reads "opened 3d · run 1h 12m · $2.04", plus "· quiet
-2d" only past `sdlc.QUIET_HOURS`; a change built by hand shows "opened 3d", and quiet when quiet.
-The clock's hover says what `run_span()` times ("factory run: first agent to the approver's decision
-(landing not counted). Last touched 12m ago"). `money()` loses "API-equivalent" and the minutes,
-both moving to the cost's hover. `_entry()` gains the intent's `opened:` stamp, else `created:`. The
-estimate reads "16s · ~14s typical", its basis (the median of N Tier T changes among the last
-`WINDOW` closed) in its hover. Splitting `typical_times()` by depth is a later change.
-`progressRow()`'s track and `roundRow()`'s chips merge into one block with a row per round: "B1
-build ✓ gate ✓ reviews 5/5 ✓ arbitrate ✓ rework ✓". The current round comes last with its live step
-highlighted, landing rounds follow as L rows, and the decision gets its own line ("→ now:
-approving"). The hover on reviews names each reviewer and verdict. The chips leave the card for a
-new drawer table, rounds down and reviewers across; today the drawer has only file notes. For this,
-`card_reading()` must also read each round's gate record and the landing's reviews/land-<n>/.
-`machineWait()`'s box becomes one orange line under the track, "[hourglass] #1 · 3 slots · [chip]
-5m", with the cause as its icon and the whole wait in its hover. `_mark_machine_waits()` copies the
-ticket's `weight`, which it drops today. The `decisionWord()` pill leaves every card, the READY chip
-in Ready included, and decision.md's note in the drawer keeps the word.
-Theme: board
-Raised 2026-12-19.
-
-## [2026-12-19-10] [idea] Typical step times split by review depth
-
-A card's typical step time is keyed only by step and tier. `typical_times()` in `scripts/board.py`
-takes each step's median over the newest `WINDOW` (20) closed factory changes that
-`history_samples()` reads, at the card's tier, and shows it once `MIN_CHANGES` (3) of them have the
-step. A light run (fewer reviewers and rounds) and a full one go into the same median, so the
-review, arbitrate and land-review estimates are too long for one and too short for the other. Review
-depth is already on record: `runs/step.md` carries `DEPTH: light|full` from `step_text()`, and
-`read_step()` in `scripts/factory_records.py` reads it. A run never lightens, so the last record a
-closed change leaves holds its deepest depth, as the retrospective's `pipeline_counts()` already
-reads it.
-
-`history_samples()` would also read `runs/step.md` at the `Close` commit's parent, beside
-`costs.jsonl` and `intent.md`, and key each sample by step, tier and depth. `typical_times()` would
-then build both tables, `<step>/<tier>/<depth>` and the `<step>/<tier>` it builds today. The card
-uses the depth key when that depth has 3 or more changes for the step, and otherwise falls back to
-step and tier. A closed change with no `DEPTH:` line (older runs) counts only toward the
-step-and-tier key, never as light. A running build card takes its depth from the `rec["depth"]` that
-board.py's `_progress()` already reads. A landing card reads the same `runs/step.md`, since a
-landing reviews at the run's depth. A card with no depth yet (the first build, before any verdicts
-reading) uses the tier key. The progress dict says which basis it used, so the hover that the
-display change adds can name it, for example "median of 5 Tier 1 light-review changes, last 20
-closed".
-
-This is a separate, later change from the one that rewords the line to "16s · ~14s typical" and
-moves the basis into its hover, and it builds on that one. It changes which median is shown, not how
-it is shown. It adds no model or size split.
-Theme: board
-Raised 2026-12-19.
-
-## [2026-12-19-11] [idea] Register drawer rows led by their kind, with blue commands, copy icons and theme counts
-
-In the register drawer, seedRow() in scripts/board.html prints each entry as id, a small grey
-`.kind` pill, then the title, so a bug, an idea and a nit look the same at a glance. Instead the
-kind leads the row as a tinted pill with a 12px line icon: a bug icon in rose, reading "bug · high"
-with the entry's severity; a lightbulb in violet for an idea; a sparkle in slate-teal for a nit.
-These hues stay apart from the state colours (--stop red, --stall orange, --accent blue, and the
---land teal, which the nit's teal must not be mistaken for), so a kind never reads as a state. The
-id after it goes muted. The meta line drops its "severity X", since the pill now carries it.
-
-Each entry's command is shown in blue (--accent), with a copy icon straight after it at the
-command's size and in the same blue. The Next up box gets the same, so the drawer has one Copy
-control everywhere: aria-label "Copy command", one handler on #d-doc, and the same "Copied" and
-"Copy failed" feedback. Today that handler writes the words into the button's textContent, which
-would wipe out an icon, so the feedback moves to the button's label/title or a polite live region
-and the icon stays. The command line stays left-aligned. Each theme's h4 carries how many of its
-seeds the filter in force shows, muted and to the right of the name, as .col-head .count does for
-the columns: the theme's shown.length in seedsView(), recounted when a filter pill is pressed.
-
-board.py register() already passes kind, severity and command on every ready row. The one data gap
-is the Waiting section: _next_themes() in scripts/sdlc.py builds those rows without severity, so a
-waiting bug's pill could only say "bug". Waiting rows have no command, so they get no copy icon. The
-icons use the SVG builder the attention-band seed adds, which never parses a string of HTML.
-tests/test_board_browser.py checks that the Copy button's text reads "Copy", so those checks move to
-the aria-label and the feedback.
-Theme: board
-Raised 2026-12-19.
-
 ## [2026-12-19-12] [idea] The change drawer's head follows the card
 
 The change drawer's head (board.html drawerMeta() and openDrawer()) still reads the way the card
@@ -333,3 +179,14 @@ resolution (`runs/land-resolved`), and a clean rebase keeps its behaviour check.
 one more step before landing, and a per-change `round_check` gate in place of the shared tip gate.
 Theme: landing
 Raised 2026-12-19.
+
+## [2026-12-19-14] [nit] dur() has no unit above hours, so long waits read 751h 12m
+
+Left undone by 455-board-reads-at-a-glance, filed as a nit when it landed: The page's `dur()` has no unit above hours, so a long wait reads `751h 12m` where `age()` would say `31d`. A Waiting on others row counting from a hold or an `opened:` stamp can be days old: it could read through `age()` past a day, the way the `created:` case already does. Left as it is: `dur()` is shared with the gate queue and the cards, and changing it is beyond what R7 asks.
+See .sdlc/work/455-board-reads-at-a-glance/notes.md in its commit.
+
+Theme: board
+Paths: scripts/board.html
+Cost: S
+Value: low
+Raised by: 455-board-reads-at-a-glance
