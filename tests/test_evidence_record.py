@@ -2295,3 +2295,78 @@ def test_the_evidence_prompts_say_never_inside_a_substitution() -> None:
     for path in (*(AGENTS / n for n in ("builder.md", "reviewer-behaviour.md", "resolver.md")),
                  AGENTS.parent / "prompts" / "mend.md"):  # fmt: skip
         assert said in " ".join(path.read_text(encoding="utf-8").split()), path.name
+
+
+# ---------------------------------------------------------------- 477: an ANSI-C escape's citation
+
+NBSP = "\u00a0"
+
+
+@pytest.mark.portable
+def test_an_ansi_c_word_keys_by_its_value() -> None:
+    """477: a `$'…'` word keys by what bash makes of it, so each escape and the character it
+    stands for key alike, either way round; a near miss never does; an open `$'` and a command
+    with no `$'` and no non-ASCII space key as they always did."""
+    key = factory.evidence._command_key
+    same = [
+        ("\\u00a0", NBSP), ("\\u00A0", NBSP), ("\\U000000a0", NBSP), ("\\xc2\\xa0", NBSP),
+        ("\\302\\240", NBSP), ("\\x41", "A"), ("\\101", "A"), ("\\t", "\t"), ("\\n", "\n"),
+        ("\\'", "\\x27"), ("\\\\", "\\x5c"), ("\\U0001F600", "\U0001f600"), ("\\cA", "\x01"),
+        ("\\e", "\\E"), ("\\q", "\\\\q"), ("\\x", "\\\\x"), ("a  b", "a b"), ("\\t", " "),
+    ]  # fmt: skip
+    for escaped, plain in same:
+        cited, ran = f"printf '%s' $'{escaped}' x", f"printf '%s' $'{plain}' x"
+        assert key(cited) == key(ran), (escaped, plain, key(cited), key(ran))
+        assert key(ran) == key(cited)
+    differ = [("\\u00a0", "\\u00a1"), ("\\u00a0", " "), ("\\\\", "\\x5c\\x5c"), ("\\x41", "B")]
+    for one, other in differ:
+        assert key(f"echo $'{one}'") != key(f"echo $'{other}'"), (one, other)
+    assert key(f"echo $'{NBSP}'") == "echo $'\\u00a0'", "a non-ASCII space keys as its escape"
+    for today in ("echo $'abc", "ls   -la  'a  b'", 'grep "x  y" f', "echo it's", "a\\ b"):
+        assert key(today) == " ".join(today.split()), today
+    assert key("echo $'a b'; echo \"exit: $?\"") == "echo $'a b'"
+
+
+@pytest.mark.portable
+def test_a_quoted_non_ascii_space_is_part_of_its_word() -> None:
+    """477: a non-breaking space inside `'…'`, `"…"` or `$'…'` is part of its word, never a break,
+    so it no longer keys as a plain space; one outside quotes breaks words, as `split()` did, and
+    runs of ASCII whitespace still collapse, inside quotes too."""
+    key = factory.evidence._command_key
+    for quoted in (f"'a{NBSP}b'", f'"a{NBSP}b"'):
+        assert key(f"grep  {quoted}  f") == f"grep {quoted} f", quoted
+        assert key(f"grep {quoted} f") != key(f"grep {quoted.replace(NBSP, ' ')} f"), quoted
+    assert key(f"grep $'a{NBSP}b' f") != key("grep $'a b' f")
+    assert key(f"echo a{NBSP}b 'c{NBSP}d'") == f"echo a b 'c{NBSP}d'"
+    assert key(f"echo 'a{NBSP}b   c'") == f"echo 'a{NBSP}b c'"
+    words = factory.evidence._command_words(f"ls && grep 'a{NBSP}b' f")
+    assert words == ["ls", "&&", "grep", f"'a{NBSP}b'", "f"], words
+
+
+def test_a_citation_with_an_ansi_c_escape_matches_its_call(tmp_path) -> None:
+    """477 (#474): a citation of `$'\\u00a0'` matches the call the session recorded with the
+    character itself, whole or as a part, and the reverse; a near miss is still refused as never
+    run, its refusal showing the call's non-ASCII space as its escape."""
+    ev = factory.evidence
+    escaped = "printf '%s\\n' $'\\u00a0' | od -c"
+    decoded = f"printf '%s\\n' $'{NBSP}' | od -c"
+    assert _parted(tmp_path, escaped, [_call(decoded, 0)], "behaviour") == []
+    assert _parted(tmp_path, decoded, [_call(escaped, 0)], "behaviour") == []
+    assert _parted(tmp_path, "grep -c $'\\u00a0' f", [_call(f"ls && grep -c $'{NBSP}' f", 0)]) == []
+    quoted = f"grep -c 'a{NBSP}b' f"
+    assert _parted(tmp_path, quoted, [_call(f"ls && {quoted}", 0)]) == []
+    found = _parted(tmp_path, "grep -c $'\\u00a1' f", [_call(f"grep -c $'{NBSP}' f", 0)])
+    assert found == [
+        f"build/round-1.md: `grep -c $'\\u00a1' f`: {ev.CITED_NEVER_RAN}; it ran "
+        "`grep -c $'\\u00a0' f`"
+    ], found
+    found = _parted(tmp_path, "grep -c 'a b' f", [_call(quoted, 0)])
+    assert found == [
+        f"build/round-1.md: `grep -c 'a b' f`: {ev.CITED_NEVER_RAN}; it ran `grep -c 'a\\u00a0b' f`"
+    ], found
+    found = _parted(tmp_path, quoted, [_call(f"n=$({quoted})", 0)])
+    assert len(found) == 1 and ev.CITED_UNSPLIT in found[0], found
+    assert found[0].startswith("build/round-1.md: `grep -c 'a\\u00a0b' f`: "), found
+    assert "`n=$(grep -c 'a\\u00a0b' f)`" in found[0], found
+    shown = _parted(tmp_path, f"grep -c 'x{NBSP}y' f", [_call("ls", 0)])
+    assert shown == [f"build/round-1.md: `grep -c 'x\\u00a0y' f`: {ev.CITED_NEVER_RAN}"], shown

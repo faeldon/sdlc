@@ -1,0 +1,14 @@
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:01:07Z", "until": "2026-12-19T16:01:27Z", "pool": 20.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:01:36Z", "until": "2026-12-19T16:01:46Z", "pool": 10.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:02:10Z", "until": "2026-12-19T16:02:25Z", "pool": 15.1, "memory": 0.0, "took": true}
+{"step": "gate", "kind": "gate", "since": "2026-12-19T16:03:29Z", "until": "2026-12-19T16:03:49Z", "pool": 20.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:08:10Z", "until": "2026-12-19T16:12:12Z", "pool": 241.8, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:08:10Z", "until": "2026-12-19T16:12:12Z", "pool": 242.4, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:08:10Z", "until": "2026-12-19T16:12:17Z", "pool": 247.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:12:15Z", "until": "2026-12-19T16:12:25Z", "pool": 10.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:12:15Z", "until": "2026-12-19T16:12:25Z", "pool": 10.3, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:12:19Z", "until": "2026-12-19T16:12:30Z", "pool": 10.3, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:12:29Z", "until": "2026-12-19T16:13:39Z", "pool": 70.6, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:12:35Z", "until": "2026-12-19T16:13:40Z", "pool": 65.6, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:13:40Z", "until": "2026-12-19T16:13:56Z", "pool": 15.3, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-19T16:13:59Z", "until": "2026-12-19T16:14:09Z", "pool": 10.3, "memory": 0.0, "took": true}

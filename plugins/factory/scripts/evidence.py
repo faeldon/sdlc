@@ -121,6 +121,14 @@ that is a whole-word run inside a call `command_parts()` kept whole (`_unsplit_r
 (`CITED_UNSPLIT`): it names that call, the reason, and to run the command on its own. Only the
 words change: nothing refused passes, and a copied reply's refusal (above) still comes first.
 
+Quoted words (477). A command holding a `$'…'` word or a non-ASCII space keys by its words as
+the shell reads them (`_command_words()`): a `$'…'` word by its value, bash's ANSI-C escapes
+decoded and written back in one form, so a citation of `$'\\u00a0'` names the call the harness
+recorded with the character itself, and the reverse; a non-ASCII space inside quotes is part of
+its word, never a break. Runs of ASCII whitespace still collapse, and any other command, or one
+with a quote left open, keys as ever. A refusal shows each non-ASCII space as its escape
+(`_shown()`).
+
 Multi-line citations (263). A citation whose quote or heredoc is still open at a line's end, or
 whose line ends in `\\`, reads on through the lines after it, as the shell would.
 
@@ -447,8 +455,141 @@ def citations_digest(cited: list[str]) -> str:
 def _command_key(command: str) -> str:
     """A command as a citation matches it: runs of whitespace collapsed, and an echoed exit
     (`ECHO_EXIT_RE`) dropped, so a citation with or without it names the same call (R3, R8), and
-    any credential redacted as the record redacts it, so a citation still names its call."""
-    return " ".join(ECHO_EXIT_RE.sub("", _redacted(command)).split())
+    any credential redacted as the record redacts it, so a citation still names its call. Its
+    words are `_command_words()`'s (477)."""
+    return " ".join(_command_words(command))
+
+
+# The whitespace `str.split()` breaks on that is ASCII (477): the runs a key collapses, inside
+# quotes too. Any other (a non-breaking space) is part of its word inside quotes.
+ASCII_SPACE = " \t\n\r\x0b\x0c\x1c\x1d\x1e\x1f"
+ASCII_SPACE_RE = re.compile(f"[{re.escape(ASCII_SPACE)}]+")
+
+
+def _command_words(command: str) -> list[str]:
+    """`_command_key()`'s words of `command` (477): with no `$'` and no non-ASCII space in it,
+    `str.split()`'s, as ever; else quotes read as the shell reads them (`_quoted_words()`), a
+    `$'…'` word by its value and a quoted non-ASCII space part of its word. An open quote reads
+    as `str.split()` reads it."""
+    text = ECHO_EXIT_RE.sub("", _redacted(command))
+    if "$'" not in text and not any(c.isspace() and c not in ASCII_SPACE for c in text):
+        return text.split()
+    words = _quoted_words(text)
+    return text.split() if words is None else words
+
+
+def _quoted_words(text: str) -> list[str] | None:
+    """`text`'s words, quotes kept whole (477): outside them any whitespace a break, as
+    `str.split()` makes it; inside `'…'` and `"…"` runs of ASCII whitespace one space and any other
+    kept; a `$'…'` word decoded by bash's ANSI-C rules (`_ansi_c()`) and written back in one form
+    (`_ansi_c_word()`), so its escape and its character key alike. None when a quote stays open."""
+    words: list[str] = []
+    word: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            if word:
+                words.append("".join(word))
+                word.clear()
+            i += 1
+            continue
+        if ch == "\\":
+            end = i + (2 if i + 1 < n and not text[i + 1].isspace() else 1)
+            word.append(text[i:end])
+            i = end
+            continue
+        if ch not in "'\"" and not text.startswith("$'", i):
+            word.append(ch)
+            i += 1
+            continue
+        ansi = ch == "$"
+        j = i + 1 + ansi
+        close = "'" if ansi or ch == "'" else '"'
+        escapes = ansi or close == '"'
+        while j < n and text[j] != close:
+            j += 2 if escapes and text[j] == "\\" else 1
+        if j >= n:
+            return None
+        body = text[i + 1 + ansi : j]
+        if ansi:
+            word.append(_ansi_c_word(_ansi_c(body)))
+        else:
+            word.append(f"{close}{ASCII_SPACE_RE.sub(' ', body)}{close}")
+        i = j + 1
+    if word:
+        words.append("".join(word))
+    return words
+
+
+# Bash's one-character ANSI-C escapes (477), each to its byte.
+ANSI_C_ESCAPES = {
+    "a": 7, "b": 8, "e": 27, "E": 27, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92,
+    "'": 39, '"': 34, "?": 63,
+}  # fmt: skip
+# The rest, each a letter and its digits: octal (one to three), `\xHH`, `\uHHHH`, `\UHHHHHHHH`.
+ANSI_C_NUMBER_RE = re.compile(
+    r"([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})"
+)
+
+
+def _ansi_c(body: str) -> bytes:
+    """The bytes bash makes of a `$'…'` word's `body` (477): each escape bash reads decoded (the
+    one-character ones, `ANSI_C_ESCAPES`; octal, `\\xHH`, `\\uHHHH`, `\\UHHHHHHHH`; `\\cX`, the
+    control character), a `\\u` or `\\U` as UTF-8, and any other backslash kept with the character
+    after it, as bash keeps it."""
+    out = bytearray()
+    i, n = 0, len(body)
+    while i < n:
+        ch = body[i]
+        if ch != "\\" or i + 1 == n:
+            out += ch.encode("utf-8", "surrogatepass")
+            i += 1
+            continue
+        e = body[i + 1]
+        m = ANSI_C_NUMBER_RE.match(body, i + 1)
+        if e in ANSI_C_ESCAPES:
+            out.append(ANSI_C_ESCAPES[e])
+            i += 2
+        elif m and (m.group(1) or m.group(2)):
+            out.append(int(m.group(1), 8) & 0xFF if m.group(1) else int(m.group(2), 16))
+            i = m.end()
+        elif m and int(m.group(3) or m.group(4), 16) <= 0x10FFFF:
+            out += chr(int(m.group(3) or m.group(4), 16)).encode("utf-8", "surrogatepass")
+            i = m.end()
+        elif e == "c" and i + 2 < n:
+            out.append(ord(body[i + 2]) & 0x1F)
+            i += 3
+        else:
+            out += body[i : i + 2].encode("utf-8", "surrogatepass")
+            i += 2
+    return bytes(out)
+
+
+def _ansi_c_word(value: bytes) -> str:
+    """`value` as one `$'…'` word (477), the one form every spelling of it keys as: runs of ASCII
+    whitespace one space, as everywhere in a key; a printable character itself, `\\` and `'`
+    escaped; any other character as `\\uHHHH` or `\\UHHHHHHHH`, a non-ASCII space included; a
+    byte that is no UTF-8 as `\\xHH`."""
+    out = []
+    for ch in ASCII_SPACE_RE.sub(" ", value.decode("utf-8", "surrogateescape")):
+        o = ord(ch)
+        if 0xDC80 <= o <= 0xDCFF:
+            out.append(f"\\x{o - 0xDC00:02x}")
+        elif ch in "\\'":
+            out.append(f"\\{ch}")
+        elif ch == " " or (ch.isprintable() and not ch.isspace()):
+            out.append(ch)
+        else:
+            out.append(f"\\u{o:04x}" if o <= 0xFFFF else f"\\U{o:08x}")
+    return f"$'{''.join(out)}'"
+
+
+def _shown(text: str) -> str:
+    """`text` as a refusal quotes it (477): runs of ASCII whitespace one space, as ever, and each
+    other space shown as its `\\uHHHH` escape, so the reader sees what the session ran."""
+    spaced = ASCII_SPACE_RE.sub(" ", text).strip(ASCII_SPACE)
+    return "".join(f"\\u{ord(c):04x}" if c.isspace() and c != " " else c for c in spaced)
 
 
 def _undoubled(key: str) -> str:
@@ -898,7 +1039,7 @@ def _part_run(
         if len(parts) == 1 and parts[0][1] == text.strip():
             continue
         for i in reversed(range(len(parts))):
-            words = _command_key(parts[i][1]).split()
+            words = _command_words(parts[i][1])
             if key in (" ".join(words), " ".join(w for w in words if w != "2>&1")):
                 exit = call["exit"]
                 known = None if exit is None else _part_exit(parts, i, exit, negated)
@@ -1170,14 +1311,14 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         if unrun and why is None and _command_key(f"$ {command}") in printed:
             continue
         citing += 1
-        shown = " ".join(command.split())
+        shown = _shown(command)
         if why is not None:
             problems.append(f"{where}: `{shown}`: {CITED_REFUSED} ({why}): run it again in a "
                             "response of its own, with no other call beside it")  # fmt: skip
             continue
         if part is not None:
             call, known, piped = part
-            whole = " ".join(call["command"].split())
+            whole = _shown(call["command"])
             if _hook_refused(call):
                 # Only a call refused whole is a refusal of the citation (402).
                 problems.append(f"{where}: `{shown}`: {CITED_HOOK_REFUSED} ({call['why']}), "
@@ -1201,7 +1342,7 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         if call is None and copied:
             problems.append(f"{where}: `{shown}`: {CITED_COPIED}")
         elif call is None and (inside := _unsplit_run(calls, key, folder.name)):
-            whole = " ".join(inside[0]["command"].split())
+            whole = _shown(inside[0]["command"])
             problems.append(f"{where}: `{shown}`: {CITED_NEVER_RAN} on its own: it ran inside "
                             f"`{whole}`, {CITED_UNSPLIT} ({inside[1]}): run it on its own and "
                             "cite that run")  # fmt: skip
@@ -1209,7 +1350,7 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
             first = key.removeprefix(NEGATED).split()[:1]
             alike = [k for k in dict.fromkeys(reversed(last))
                      if k.removeprefix(NEGATED).split()[:1] == first]  # fmt: skip
-            ran = f"; it ran {', '.join(f'`{k}`' for k in alike[:3])}" if alike else ""
+            ran = f"; it ran {', '.join(f'`{_shown(k)}`' for k in alike[:3])}" if alike else ""
             read = f"; {READ_NOT_RUN}" if _reads_a_file(command) else ""
             problems.append(f"{where}: `{shown}`: {CITED_NEVER_RAN}{ran}{read}")
         elif _hook_refused(call):
