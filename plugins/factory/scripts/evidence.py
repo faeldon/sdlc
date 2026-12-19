@@ -185,7 +185,7 @@ EVIDENCE_NOTE = (
     "each against this record's last run of it. Never edited: `land` refuses a record it didn't "
     "write."
 )
-REPLY_RE = re.compile(r"^(build|reviews)/(round|land)-(\d+)(?:\.md|/([a-z-]+)\.md)$")
+REPLY_RE = re.compile(r"^(build|reviews)/(round|land|patch)-(\d+)(?:\.md|/([a-z-]+)\.md)$")
 RECORD_EXIT_RE = re.compile(r"^Exit: (?:(-?\d+)|none \((.*)\))$")
 
 
@@ -335,8 +335,8 @@ def unrecorded(root: Path, folder: Path, reply: Path) -> str | None:
 def evidence_record(folder: Path, target: Path) -> Path | None:
     """The evidence record of the reply at `target` in change `folder`: `build/<kind>-<n>.md`'s is
     `build/<kind>-<n>.evidence.md`, `reviews/<kind>-<n>/<role>.md`'s is
-    `build/<kind>-<n>.<role>.evidence.md` for a role that runs the change, `<kind>` `round` or
-    `land`. None for any other file."""
+    `build/<kind>-<n>.<role>.evidence.md` for a role that runs the change, `<kind>` `round`,
+    `land` or `patch` (456). None for any other file."""
     m = REPLY_RE.match(target.relative_to(folder).as_posix())
     if not m or (m.group(1) == "build") == bool(m.group(4)):
         return None

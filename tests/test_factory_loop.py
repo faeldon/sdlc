@@ -70,6 +70,7 @@ def test_config_defaults_and_its_warnings(tmp_path: Path, monkeypatch) -> None:
         "machine": {"slots": 8, "gate_jobs": 1, "gate_weight": 6},
         "park": {"exit": None, "deadline": 60, "retry": 5},
         "evidence": {"redact": []},
+        "patch": {"review_lines": 200},  # 456 R13
     }
     assert warnings == []
     (tmp_path / ".sdlc").mkdir(exist_ok=True)
@@ -2444,7 +2445,10 @@ def test_a_blocking_reraise_resumes_the_builder_with_the_answer(tmp_path, capsys
     seen = _session(root, monkeypatch, reply=REASKED.replace("at 50?", "at fifty?"))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "direct", None, None)
     assert code == 0 and out["directed"] == ["D1"], out
-    assert "D1 is decided in decisions.md: 50. Build on it; never raise it again." in seen[-1]
+    # 456 R8: and the builder is asked to say it built it.
+    told = seen[-1]
+    assert "D1 is decided in decisions.md: 50. Build on it; never raise it again, and once" in told
+    assert "`- BUILT: D1: <what you built>`" in told
     _, out = _run(capsys, factory.cmd_decisions, root, "008")
     assert out["added"] == [] and out["pending"] == []
     assert _verdicts(root, capsys)["next"] == "gate", "a third raise moves the run on"

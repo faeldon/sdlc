@@ -21,7 +21,7 @@ from factory_helpers import _recorded
 # Every `next` a reading names that the driver takes, `done` and `stop` included.
 DRIVER_STEPS = frozenset(
     {"commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-     "arbitrate", "mend", "reask", "fix", "close", "stop", "done"}
+     "arbitrate", "mend", "reask", "close", "stop", "done"}
 )  # fmt: skip
 
 
@@ -72,7 +72,6 @@ def drive_train(
     arbitrate=None,
     mend=None,
     reask=None,
-    fix=None,
     checks=None,
     strict: bool = False,
     limit: int = 80,
@@ -86,8 +85,7 @@ def drive_train(
     `mend(folder, n, role)` the role's reply again (a passing one by default), recorded in
     `runs/mended` as `agent --task land-mend` records it; `reask(folder, n, role)` the reply a
     fresh session gives when the person chose to ask it afresh (`mend`'s by default), recorded as
-    `agent --task land-reask` records it (264); `fix(tree)` the builder's edit for a
-    stored fix, between `land-fix --ask` and `--commit`; `checks(folder, n)` the approver's
+    `agent --task land-reask` records it (264); `checks(folder, n)` the approver's
     judgement of a changed `checks.md` under the `Judged:` line the script writes (`CHECKS:
     HARMLESS` by default). A `commit` runs what the reading says
     comes `before` it (`accept`, `cases`); an `eject` runs `--eject` whatever its cause. With
@@ -193,16 +191,6 @@ def drive_train(
                     reply.write_text(verdict(factory, role), encoding="utf-8")
                 with (folder / factory.MENDED).open("a", encoding="utf-8") as f:
                     f.write(f"{role} land-{n} reask\n")
-        elif nxt == "fix":
-            assert fix is not None, out
-            if not out["asked"]:
-                code, done = _run(
-                    capsys, factory.landing.cmd_land_fix, tree, num, out["ask"], False
-                )
-                assert code == 0, done
-            fix(tree)
-            code, done = _run(capsys, factory.landing.cmd_land_fix, tree, num, None, True)
-            assert code == 0, done
         elif nxt == "close":
             code, done = _run(capsys, factory.landing.cmd_land_close, tree, num)
             assert code == 0, done

@@ -350,19 +350,11 @@ def _resolve(c: Case, gone: bool) -> str:
     return c.land("resolve", "builder")
 
 
-def _land_fix(c: Case) -> str:
-    c.write("build/land-1.ask.md", "Name the flag `keep_drafts`.\n")
-    assert factory.land_ask_path(c.folder, 1) == c.folder / "build" / "land-1.ask.md"
-    return c.land("land-fix", "builder")
-
-
 def _land_review(c: Case, how: str) -> str:
     if how == "resolved":
         c.write("runs/land-resolved", "")
     if how == "replayed":  # 289 R7: no resolver ran, so no build/land-<n>.md to read
         c.write("runs/land-resolved", f"land-1\nREADME.md\n{factory.landing.REPLAYED}\n")
-    if how == "asked":
-        c.write("build/land-1.ask.md", "Name the flag `keep_drafts`.\n")
     return c.land("land-review", "code")
 
 
@@ -387,6 +379,28 @@ def _land_mend(c: Case, role: str) -> str:
                 "reviews/land-1/behaviour.md: `npm test` has no `exit:` line"]  # fmt: skip
     c.verdict = {"next": "mend", "mend": [role], "problems": problems}
     return c.land("land-mend", role)
+
+
+PATCH_ASK = {
+    "answers": ["D1"], "kept": [{"round": "land-1", "role": "code", "change": "src/a.py:1: x"}],
+    "directions": ["R1"], "base": "b" * 40, "untracked": [],
+}  # fmt: skip
+
+
+def _patch(c: Case, task: str, role: str, problems: tuple = ()) -> str:
+    """456 R11: a patch round's prompts, each at the step `patch-verdicts` names, round 1 sent an
+    answer, a kept line and the person's words."""
+    step = factory.PATCH_TASK_STEP[task]
+    reading = {"change": NAME, "round": 1, "next": step, "why": None, "problems": list(problems),
+               "missing": ["code"], "mend": [role], "review": None,
+               "recorded": False}  # fmt: skip
+    c.mp.setattr(factory, "patch_verdicts", lambda root, folder, cfg: reading)
+    c.mp.setattr(factory, "patch_asks", lambda root, folder: {1: PATCH_ASK})
+    c.mp.setattr(factory, "_patch_diff", lambda root, base: ("c" * 40, ["src/a.py", "src/b.py"]))
+    c.ledger = [{**LEDGER[0], "text": "Page at 50?", "answer": "100", "decided": True,
+                 "open": False}]  # fmt: skip
+    c.write("decisions.md", "# Decisions\n\n- [x] R1 (person, patch): name the flag keep_drafts\n")
+    return c.task({"round": None}, task, role)
 
 
 DIRECTIONS = (
@@ -516,16 +530,24 @@ CASES: dict[str, Callable[[Case], str]] = {
     "resolve-inbox": lambda c: _resolve(c, gone=True),
     "train-resolve": lambda c: c.land("train-resolve", "resolver"),
     "train-resolve-deleted": _train_resolve_deleted,
-    "land-fix": _land_fix,
     "land-review": lambda c: _land_review(c, "clean"),
     "land-review-resolved": lambda c: _land_review(c, "resolved"),
     "land-review-replayed": lambda c: _land_review(c, "replayed"),
-    "land-review-asked": lambda c: _land_review(c, "asked"),
     "land-arbitrate": _land_arbitrate,
     "land-checks": _land_checks,
     "land-mend-arbiter": lambda c: _land_mend(c, "arbiter"),
     "land-mend-verdict": lambda c: _land_mend(c, "code"),
     "land-mend-evidence": lambda c: _land_mend(c, "behaviour"),
+    "patch": lambda c: _patch(c, "patch", "builder"),
+    "patch-fix": lambda c: _patch(c, "patch-fix", "builder"),
+    "patch-review": lambda c: _patch(c, "patch-review", "code"),
+    "patch-mend-builder": lambda c: _patch(
+        c, "patch-mend", "builder", ("build/patch-1.md: `npm test` has no `exit:` line",)
+    ),
+    "patch-mend-verdict": lambda c: (
+        c.write("reviews/patch-1/code.md", "It looks fine to me.\n"),
+        _patch(c, "patch-mend", "code", ("reviews/patch-1/code.md: no verdict reads",)),
+    )[1],
     # 216 R20: under autopilot alone, the spec-writer, builder and approver are asked for the
     # contracts they'd break or relax; and autopilot's own two agents, the planner and the
     # intent-writer, each told its brief.
@@ -592,7 +614,6 @@ PROSE = (
     "The script couldn't read your answers",
     "Your draft is missing one of these",
     "A landing train stacks",
-    "The person asked for a fix while landing",
     "Review landing round",
     "Verify landing round",
     "from the commit this round rebased the change onto",
@@ -741,19 +762,6 @@ def test_filled_text_is_never_read_as_a_placeholder(tmp_path, monkeypatch) -> No
     handed = [{"role": "code", "text": words}]
     told = case.task(_reviewed(1, next="rework", handed=handed), "rework", "builder")
     assert f"- code: {words}\n" in told
-    case.write("build/land-1.ask.md", words)
-    assert f"landing this change: {words} Make it" in case.land("land-fix", "builder")
-
-
-@needs_files
-def test_the_land_fix_prompt_tells_a_fix_already_made(tmp_path, monkeypatch) -> None:
-    """181 R10: the builder asked for a fix at landing is told what to do when it already holds:
-    edit nothing, answer `FIX: ALREADY MADE`, and prove it under `## Evidence`."""
-    case = Case(tmp_path, monkeypatch)
-    case.write("build/land-1.ask.md", "say it louder")
-    told = case.land("land-fix", "builder")
-    assert "already holds" in told and "edit nothing" in told, told
-    assert "FIX: ALREADY MADE" in told and "## Evidence" in told, told
 
 
 @needs_files

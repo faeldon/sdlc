@@ -157,8 +157,9 @@ Say its `next` in the person's words, naming the change:
   or a default kept was a reviewer's or the approver's, which no builder round after it says it
   built (`unbuilt`, each by its id, source and question): confirming it chose something the code
   doesn't do yet. Name each `unbuilt` line, and say so.
-  Run `then`: `/sdlc-factory:build NNN` sends an escalated change back for another build, told the
-  answers; for a READY change, `/sdlc:ship NNN` from its worktree, where the rework is done by hand.
+  Run `then`, `/sdlc-factory:build NNN`, for a READY and an ESCALATE alike: its patch round builds
+  the answers on the change's branch, its decision standing (an escalation with more than answers
+  open is sent back for another build instead), and the change lands after.
 - `gate`: every item is answered, and a `gate` reason isn't cleared yet. `then` names the hand
   gate's command, for the person to run from the change's worktree once its fault is fixed.
 - `ship`: every answer kept what was built. `/sdlc-factory:land`, from the main checkout;

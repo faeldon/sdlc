@@ -24,7 +24,3 @@ its conflicts resolved while landing by replaying, unchanged, the resolution an 
 ## clean
 
 with no conflict
-
-## asked
-
-the builder made a fix the person asked for while landing, in build/land-${round}.md. The person asked: ${ask}

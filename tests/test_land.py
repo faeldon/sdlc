@@ -52,13 +52,6 @@ def _in_process(request, monkeypatch) -> None:
 
 
 needs_uv = pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv, as the skills do")
-# A landing fix's builder report that the fix was already made, with its evidence and no edit:
-# the answer line alone, and the whole report (`test_train.py`'s copy is its own change's).
-ALREADY_MADE = "FIX: ALREADY MADE"
-MADE_REPORT = (
-    f"{ALREADY_MADE}\n\nREADME.md already says it.\n\n"
-    "## Evidence\n$ grep -c one README.md\n1\nexit: 0\n"
-)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -1182,7 +1175,7 @@ def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     assert "Acceptance checks" not in batch["shown"] and "acceptance" not in batch["question"]
     assert set(factory.landing.RUN_STEPS) == {
         "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-        "arbitrate", "mend", "fix", "close",
+        "arbitrate", "mend", "close",
     }  # fmt: skip
 
 
@@ -4945,6 +4938,27 @@ def test_the_bound_on_following_main_is_the_base_branchs(tmp_path) -> None:
 
 
 @needs_uv
+@pytest.mark.parametrize("reviewed", [False, True], ids=["unreviewed", "reviewed"])
+def test_an_unreviewed_patch_is_unreviewed_at_the_landing(tmp_path, reviewed) -> None:
+    """456 R17: a done patch round's paths are unreviewed at the landing unless the round was
+    reviewed, when its snapshot, newer than every build round's, is what the landing compares."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    cfg = factory.load_config(tree)[0]
+    ask = factory.patch_path(folder, 1, "ask")
+    text = f"ANSWER: D1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+    factory._vouch(tree, folder, ask, text)
+    ask.parent.mkdir(parents=True, exist_ok=True)
+    ask.write_text(text, encoding="utf-8", newline="\n")
+    (tree / "README.md").write_text("patched's one, patched\n", encoding="utf-8")
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md"], "running"
+    ended = {"round": 1, "next": "done", "review": {"due": reviewed}}
+    assert factory._record_patch_end(tree, folder, ended) is None
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ([] if reviewed else ["README.md"])
+
+
+@needs_uv
 def test_a_hand_edit_after_the_approver_is_a_signal_and_recorded(tmp_path, capsys) -> None:
     """R13, R14: a path that hashes otherwise than in the newest complete build round's snapshot
     was changed after its review. It is a signal, so `auto` is refused. The person's landing says
@@ -5043,61 +5057,6 @@ def test_a_landing_rerun_after_a_failed_commit_keeps_what_no_review_read(tmp_pat
 
 # ---------------------------------------------------------------- a fix asked at landing (104)
 
-FIX_WORDS = "keep the second line as TWO"
-
-
-def _asked(folder: Path, words: str = FIX_WORDS, ident: str = "R1", kind: str = "fix") -> str:
-    """The person's words for a fix, as the land skill writes them: a ticked line at the end of
-    the change's `decisions.md`, whose id, never the words, reaches the command line."""
-    path = folder / "decisions.md"
-    head = path.read_text(encoding="utf-8") if path.is_file() else "# Decisions\n\n"
-    line = f"- [x] {ident} (person, {kind}): {words}\n"
-    if line not in head:
-        path.write_text(head + line, encoding="utf-8", newline="\n")
-    return ident
-
-
-def _builder_edits(tree: Path, captured: dict):
-    """A stand-in for `claude -p`: the builder's session edits README.md and replies."""
-
-    def fake(argv: list[str], cwd: Path):
-        captured["argv"] = argv
-        (tree / "README.md").write_text("fixed's one\nTWO\nthree\n", encoding="utf-8")
-        reply = "Kept TWO.\n\n## Evidence\n$ true\nexit: 0\n"
-        return 0, [reply], None, None, said_calls(reply)
-
-    return fake
-
-
-@needs_uv
-def test_a_landing_fix_resumes_the_builder_as_it_started(tmp_path, capsys, monkeypatch) -> None:
-    """454 R5: the landing's `land-fix` resumes the change's builder on the model and effort its
-    vouched start row names, never the base branch's `[models]` and `[effort]` as they are now."""
-    root = _gated(tmp_path)
-    tree = _ready(root, "fixed", "fixed's one")
-    folder = tree / ".sdlc" / "work" / tree.name
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert (code, out["state"]) == (0, "committed"), out
-    assert _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
-    (folder / "runs").mkdir(exist_ok=True)
-    (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
-    factory.record_session_start(tree, folder, {
-        "session": "a-builder-session", "role": "builder", "model": "opus", "effort": "high",
-        "model_from": "config"})  # fmt: skip
-    (root / ".sdlc" / "factory.toml").write_text(
-        '[models]\nbuilder = "haiku"\n\n[effort]\nbuilder = "low"\n', encoding="utf-8"
-    )
-    _git(root, "add", ".sdlc/factory.toml")
-    _git(root, "commit", "-q", "-m", "other models")
-    assert factory.load_config(tree)[0]["models"]["builder"] == "haiku"
-    captured: dict = {}
-    monkeypatch.setattr(factory, "_claude", _builder_edits(tree, captured))
-    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-fix", None, None)
-    assert code == 0, out
-    argv = captured["argv"]
-    assert argv[argv.index("--resume") + 1] == "a-builder-session"
-    assert argv[argv.index("--model") + 1] == "opus" and argv[argv.index("--effort") + 1] == "high"
-
 
 @needs_uv
 def test_an_agent_refused_on_its_closes_leaves_nothing_recorded(
@@ -5109,7 +5068,7 @@ def test_an_agent_refused_on_its_closes_leaves_nothing_recorded(
     tree = _ready(root, "fixed", "fixed's one")
     folder = tree / ".sdlc" / "work" / tree.name
     assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[0] == 0
-    assert _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
+    (folder / "reviews" / "land-1").mkdir(parents=True, exist_ok=True)
     intent = folder / "intent.md"
     intent.write_text(intent.read_text(encoding="utf-8").replace("\nid:", "\ncloses: [12]\nid:"))
     (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
@@ -5122,171 +5081,11 @@ def test_an_agent_refused_on_its_closes_leaves_nothing_recorded(
     started: list = []
     monkeypatch.setattr(factory, "_append_ledger", refuse)
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: started.append(argv))
-    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-fix", None, None)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-review", "behaviour", None)
     assert code == 1, out
     assert out["refusals"][0].startswith("couldn't record the intent's closes: in the ledger:")
     assert {p: p.read_bytes() if p.is_file() else None for p in (step, sessions)} == before
     assert started == [], "no session started"
-
-
-@needs_uv
-def test_a_fix_asked_at_landing_is_built_gated_and_reviewed_at_depth(
-    tmp_path, capsys, monkeypatch
-) -> None:
-    """R8–R11: the person's words open round `land-1` beside the builder's reports; the builder,
-    resumed, gets them; the script amends its edits into the change's commit; the new `HEAD` is
-    gated, then reviewed by every reviewer at the run's depth, before the close."""
-    root = _gated(tmp_path)
-    tree = _ready(root, "fixed", "fixed's one")
-    folder = tree / ".sdlc" / "work" / tree.name
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert (code, out["state"]) == (0, "committed"), out
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert (code, out["round"]) == (0, 1), out
-    assert FIX_WORDS in (folder / "build" / "land-1.ask.md").read_text(encoding="utf-8")
-    assert list((folder / "reviews" / "land-1").iterdir()) == [], "never read as a review"
-
-    (folder / "runs").mkdir(exist_ok=True)
-    (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
-    captured: dict = {}
-    monkeypatch.setattr(factory, "_claude", _builder_edits(tree, captured))
-    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-fix", None, None)
-    assert (code, out["to"]) == (0, f".sdlc/work/{tree.name}/build/land-1.md"), out
-    assert out["role"] == "builder", "149 R11: a fix stays the builder's, never the resolver's"
-    argv = captured["argv"]
-    prompt = argv[argv.index("-p") + 1]
-    assert FIX_WORDS in prompt and "run no git command" in prompt and "## Evidence" in prompt
-    assert argv[argv.index("--resume") + 1] == "a-builder-session", "the change's own builder"
-
-    before = _git(tree, "rev-parse", "HEAD")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert (code, out["fixed"], out["already_made"]) == (0, ["README.md"], False), out
-    assert _git(tree, "rev-parse", "HEAD") != before and _git(tree, "status", "--porcelain") == ""
-    assert _git(tree, "show", "HEAD:README.md").startswith("fixed's one\nTWO")
-    assert "Sdlc-Landed: by=person" in _git(tree, "log", "-1", "--format=%B"), "one commit"
-    assert _git(tree, "rev-list", "--count", "main..HEAD") == "1"
-
-    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
-    assert out["next"] == "gate" and out["fixed"] is True, out
-    code, out = _run(capsys, factory.cmd_gate, tree, "001", True)
-    assert out["verdict"] == "PASS", out
-    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
-    roles = factory._rounds_at_depth(tree, folder, factory.load_config(tree)[0])[2]["reviewers"]
-    assert out["next"] == "review" and out["missing"] == roles and len(roles) > 1, out
-    review = factory._land_task(tree, folder, "land-review", "code")
-    assert FIX_WORDS in review[0] and "the person asked for" in review[0], review
-    for role in roles:
-        (folder / "reviews" / "land-1" / f"{role}.md").write_text(_verdict(role), encoding="utf-8")
-        _recorded(folder / "reviews" / "land-1" / f"{role}.md")
-    assert _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")[1]["next"] == "pass"
-    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
-    assert code == 0 and "merge" in out["done"], out
-    assert (root / "README.md").read_text(encoding="utf-8").startswith("fixed's one\nTWO")
-
-
-@needs_uv
-def test_a_fix_amends_the_builders_new_files_and_refuses_a_stray(
-    tmp_path, capsys, monkeypatch
-) -> None:
-    """252: `--ask` lists the untracked files outside the change's folder; `--commit` amends a
-    file the builder wrote in the round, refuses one that was there before the ask, naming it,
-    and amends nothing while it stays. With no list, any untracked file outside is refused."""
-    root = _repo(tmp_path)
-    tree = _ready(root, "strays", "strays' one")
-    folder = _folder(tree)
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert (code, out["state"]) == (0, "committed"), out
-    (tree / "stray.txt").write_text("a gate run's leftover\n", encoding="utf-8")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert (code, out["round"]) == (0, 1), out
-    listed = folder / "build" / "land-1.untracked"
-    assert listed.read_text(encoding="utf-8").splitlines() == ["stray.txt"]
-
-    def fake(argv: list[str], cwd: Path):
-        (tree / "README.md").write_text("strays' one\nTWO\nthree\n", encoding="utf-8")
-        (tree / "new.txt").write_text("the builder's own\n", encoding="utf-8")
-        reply = "Kept TWO.\n\n## Evidence\n$ true\nexit: 0\n"
-        return 0, [reply], None, None, said_calls(reply)
-
-    (folder / "runs").mkdir(exist_ok=True)
-    (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
-    monkeypatch.setattr(factory, "_claude", fake)
-    assert _run(capsys, factory.cmd_agent, tree, "001", "land-fix", None, None)[0] == 0
-    head = _git(tree, "rev-parse", "HEAD")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert code == 1, out
-    said = " ".join(out["refusals"])
-    assert "stray.txt" in said and "new.txt" not in said and "git add" in said, out
-    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-
-    listed.unlink()  # a round opened before the list: every untracked file is a stray
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert code == 1, out
-    said = " ".join(out["refusals"])
-    assert "stray.txt" in said and "new.txt" in said, out
-    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-
-    listed.write_text("stray.txt\n", encoding="utf-8", newline="\n")
-    (tree / "stray.txt").unlink()
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert (code, sorted(out["fixed"])) == (0, ["README.md", "new.txt"]), out
-    assert _git(tree, "show", "HEAD:new.txt") == "the builder's own"
-    assert _git(tree, "status", "--porcelain") == ""
-    assert _git(tree, "rev-list", "--count", "main..HEAD") == "1", "one commit"
-
-
-@needs_uv
-def test_a_fix_reads_an_untracked_list_it_didnt_write_as_none(tmp_path, capsys) -> None:
-    """298 R3 (2026-12-04-36): `--ask` vouches its untracked list before writing it, and
-    `--commit` reads a list the ledger doesn't vouch for as none: with `stray.txt` dropped from
-    it, every untracked file outside the folder is a stray, named, and nothing is amended."""
-    root = _repo(tmp_path)
-    tree = _ready(root, "listed", "listed's one")
-    folder = _folder(tree)
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert (code, out["state"]) == (0, "committed"), out
-    (tree / "stray.txt").write_text("a gate run's leftover\n", encoding="utf-8")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert (code, out["round"]) == (0, 1), out
-    listed = folder / "build" / "land-1.untracked"
-    assert factory.vouched(tree, folder, listed), "vouched before it is written"
-    (tree / "README.md").write_text("listed's one\nTWO\nthree\n", encoding="utf-8")
-    (tree / "new.txt").write_text("the builder's own\n", encoding="utf-8")
-    listed.write_text("", encoding="utf-8", newline="\n")  # stray.txt dropped from the list
-    head = _git(tree, "rev-parse", "HEAD")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert code == 1, out
-    said = " ".join(out["refusals"])
-    assert "stray.txt" in said and "new.txt" in said, out
-    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-    assert "build/land-*.untracked" in factory.RECORD_GLOBS
-
-
-@needs_uv
-def test_a_fix_list_that_cant_be_vouched_is_never_written(tmp_path, capsys, monkeypatch) -> None:
-    """298 R3: when the records ledger can't take `--ask`'s untracked list, the ask still opens
-    its round and writes no list, and `--commit` refuses every untracked file outside the folder
-    as a stray."""
-    root = _repo(tmp_path)
-    tree = _ready(root, "unlisted", "unlisted's one")
-    folder = _folder(tree)
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert (code, out["state"]) == (0, "committed"), out
-    (tree / "stray.txt").write_text("a gate run's leftover\n", encoding="utf-8")
-
-    def refuse(*args, **kwargs):
-        raise OSError("the ledger is locked")
-
-    monkeypatch.setattr(factory, "_vouch", refuse)
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert (code, out["round"]) == (0, 1), out
-    assert not (folder / "build" / "land-1.untracked").exists(), "never written unvouched"
-    monkeypatch.undo()
-    (tree / "README.md").write_text("unlisted's one\nTWO\nthree\n", encoding="utf-8")
-    head = _git(tree, "rev-parse", "HEAD")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert code == 1 and "stray.txt" in " ".join(out["refusals"]), out
-    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
 
 
 @needs_uv
@@ -5324,188 +5123,6 @@ def test_ship_args_and_the_fix_share_one_untracked_list(tmp_path) -> None:
     entries = [("??", ".sdlc/work/001-x/notes.md"), ("??", "new.txt"), (" M", "README.md")]
     found = factory.landing._untracked_outside(entries, link / ".sdlc" / "work" / "001-x", real)
     assert found == ["new.txt"], found
-
-
-@needs_uv
-def test_a_fix_commit_needs_an_ask(tmp_path, capsys) -> None:
-    """R8, R10: a fix is asked only of a shipped change whose landing round passed, no reviewer
-    has answered yet (154), or none is open; `--commit` amends nothing in a round with no ask, or
-    with nothing the builder edited. The builder's task refuses with no ask."""
-    root = _repo(tmp_path)
-    tree = _ready(root, "asked", "asked's one")
-    folder = tree / ".sdlc" / "work" / tree.name
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert code == 1 and "isn't shipped" in out["refusals"][0], out
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert (code, out["state"]) == (0, "committed"), out
-    head = _git(tree, "rev-parse", "HEAD")
-    (tree / "README.md").write_text("by hand\ntwo\nthree\n", encoding="utf-8")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert code == 1 and "no fix was asked" in out["refusals"][0], out
-    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-    _git(tree, "checkout", "--", "README.md")
-    (folder / "reviews" / "land-1").mkdir(parents=True)
-    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-fix", None, None)
-    assert code == 1 and "no fix was asked" in out["refusals"][0], out
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert code == 1 and "no fix was asked" in out["refusals"][0], "a round, but no ask"
-    reply = folder / "reviews" / "land-1" / "behaviour.md"
-    reply.write_text("VERDICT: CHANGES\n- CHANGE: README.md:1: say more\n", encoding="utf-8")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert code == 1 and "landing round 1 hasn't passed" in out["refusals"][0], out
-    reply.unlink()
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert (code, out["round"]) == (0, 1), "a round no reviewer has answered takes the fix (154)"
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert code == 1 and "changed nothing" in out["refusals"][0], out
-    assert "wrote no report" in out["refusals"][0], "181 R6: no report"
-    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-    # 181 R6: a report that claims nothing, claims with lines that disagree, or shows no evidence.
-    report = folder / "build" / "land-1.md"
-    # Each report recorded as its session ran it (280): the last ran nothing it cites.
-    for text, said, ran in (
-        ("Done.\n\n## Evidence\n$ true\nexit: 0\n", "doesn't say `FIX: ALREADY MADE`", None),
-        (f"Hm.\n{ALREADY_MADE}\nFIX: NOT MADE\n\n## Evidence\n$ true\n", "first", None),
-        (f"{ALREADY_MADE}\n\nIt holds.\n", "## Evidence", None),
-        (f"{ALREADY_MADE}\n\n## Evidence\n$ grep -c TWO README.md\n", "never ran it", ""),
-    ):
-        report.write_text(text, encoding="utf-8")
-        _recorded(report, ran)
-        code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-        assert code == 1 and "changed nothing" in out["refusals"][0], out
-        assert said in " ".join(out["refusals"]), (text, out)
-        # 185 R17: `FIX: ALREADY MADE` named once across the refusals, each line short.
-        assert " ".join(out["refusals"]).count(ALREADY_MADE) <= 1, out["refusals"]
-        assert all(len(line) < 160 for line in out["refusals"]), out["refusals"]
-        assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-
-
-def _already_made(root: Path, capsys, slug: str, by: str = "person") -> tuple[Path, Path, dict]:
-    """A change landed in a train of one `by`, a fix stored and asked (`land-1`), and the
-    builder's report that the fix is already made, with its evidence and no edit."""
-    tree = _ready(root, slug, f"{slug}'s one")
-    folder = _folder(tree)
-    _asked(folder)
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=[tree.name], by="person", fix=["1=R1"]
-    )
-    assert code == 0 and out["state"] == "begun", out
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", by)
-    assert (code, out["state"]) == (0, "committed"), out
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", "R1", False)
-    assert (code, out["round"]) == (0, 1), out
-    (folder / "build" / "land-1.md").write_text(MADE_REPORT, encoding="utf-8")
-    _recorded(folder / "build" / "land-1.md")
-    return tree, folder, out
-
-
-@needs_uv
-def test_a_fix_already_made_goes_on_without_a_commit(tmp_path, capsys) -> None:
-    """181 R5: nothing edited, and the builder's report answers `FIX: ALREADY MADE` with its
-    evidence: `--commit` exits 0 with nothing fixed, leaves `HEAD` as it was, and marks the
-    train's stored fix done."""
-    root = _repo(tmp_path)
-    tree, folder, _ = _already_made(root, capsys, "made")
-    head = _git(tree, "rev-parse", "HEAD")
-    assert not factory.read_train(root)["changes"][tree.name]["fix"].get("done")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert code == 0, out
-    assert (out["fixed"], out["already_made"], out["round"]) == ([], True, 1), out
-    assert out["head"] == _git(tree, "rev-parse", "--short", "HEAD")
-    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-    assert factory.read_train(root)["changes"][tree.name]["fix"]["done"] is True
-
-
-@needs_uv
-def test_a_fix_already_made_is_still_a_signal(tmp_path, capsys) -> None:
-    """181 R9: a fix already made is a fix made while landing: a signal, `fixed` in the landing
-    verdict, and `land --close` refuses a commit that landed by=auto."""
-    root = _repo(tmp_path)
-    tree, folder, _ = _already_made(root, capsys, "still", by="auto")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", None, True)
-    assert (code, out["already_made"]) == (0, True), out
-    cfg = factory.load_config(tree)[0]
-    said = "a fix was made while landing"
-    assert said in factory.landing.land_signals(folder, tree, "READY", cfg)[0]
-    assert factory.landing.land_verdict(tree, folder, cfg, 1)["fixed"] is True
-    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
-    assert code == 1 and said in " ".join(out["refusals"]), out
-
-
-@needs_uv
-def test_a_fix_asked_with_its_land_round_folder_gone_is_not_a_traceback(
-    tmp_path, capsys, monkeypatch
-) -> None:
-    """171 R9 (nit 2026-11-18-80): a landing round counted with its `reviews/land-<n>/` folder
-    gone by the time the ask reads it is one no reviewer has answered: the ask opens it, never a
-    `FileNotFoundError`. `land_round()` counts only folders that exist, so it is stood in for."""
-    root = _repo(tmp_path)
-    tree = _ready(root, "gone", "gone's one")
-    folder = tree / ".sdlc" / "work" / tree.name
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert (code, out["state"]) == (0, "committed"), out
-    assert not (folder / "reviews" / "land-1").exists()
-    monkeypatch.setattr(factory, "land_round", lambda folder: 1)
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert (code, out["round"]) == (0, 1), out
-    assert FIX_WORDS in (folder / "build" / "land-1.ask.md").read_text(encoding="utf-8")
-
-
-@needs_uv
-def test_a_fix_is_asked_by_its_line_in_decisions_md_never_on_a_command_line(
-    tmp_path, capsys
-) -> None:
-    """R8: `--ask` takes the id of a ticked `(person, fix)` line in `decisions.md`, never the
-    words, so a quote or `$(` in them never reaches a shell. An id with no such line, an unticked
-    one, or another kind's, opens no round; the words reach the ask file byte for byte, and the
-    ledger reads past the line."""
-    root = _repo(tmp_path)
-    tree = _ready(root, "quoted", "quoted's one")
-    folder = tree / ".sdlc" / "work" / tree.name
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-    assert (code, out["state"]) == (0, "committed"), out
-    words = """keep "TWO" as it's written, and never run $(rm -rf ~) or `id`"""
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", "R1", False)
-    assert code == 1 and "(person, fix)" in out["refusals"][0], "no decisions.md line"
-    (folder / "decisions.md").write_text(
-        f"# Decisions\n\n- [ ] R1 (person, fix): {words}\n", encoding="utf-8", newline="\n"
-    )
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", "R1", False)
-    assert code == 1 and "(person, fix)" in out["refusals"][0], "an unticked line"
-    _asked(folder, words, "R2", kind="revise")
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", "R2", False)
-    assert code == 1 and "(person, fix)" in out["refusals"][0], "another kind's line"
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", words, False)
-    assert code == 1 and "(person, fix)" in out["refusals"][0], "words, not an id"
-    assert not (folder / "reviews" / "land-1").exists(), "no round opened by a refusal"
-    code, out = _run(
-        capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder, words, "R3"), False
-    )
-    assert (code, out["round"]) == (0, 1), out
-    assert factory.land_ask(folder, 1) == words
-    assert factory.read_ledger(folder) == [], "the ledger reads past the person's lines"
-
-
-@needs_uv
-def test_a_fix_at_landing_is_never_landed_by_auto_later(tmp_path, capsys) -> None:
-    """R12: a fix made while landing is a signal for the rest of the change's life: a later
-    landing that passed itself is refused on it, at `land` and at `land --close`."""
-    root = _repo(tmp_path)
-    tree = _ready(root, "later", "later's one")
-    folder = tree / ".sdlc" / "work" / tree.name
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
-    assert (code, out["state"]) == (0, "committed"), out
-    code, out = _run(capsys, factory.landing.cmd_land_fix, tree, "001", _asked(folder), False)
-    assert code == 0, out
-    said = "a fix was made while landing"
-    assert (
-        said in factory.landing.land_signals(folder, tree, "READY", factory.load_config(tree)[0])[0]
-    )
-    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
-    assert code == 1 and said in out["refusals"][0], out
-    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
-    assert code == 1 and said in out["refusals"][0], out
-    assert tree.exists() and _git(root, "log", "-1", "--format=%s", "main") == "init"
 
 
 def test_a_conflict_marker_is_matched_only_as_a_whole_line() -> None:
@@ -6194,28 +5811,19 @@ KEPT_ONE, KEPT_TWO = "README.md:1: say more", "README.md:2: and why"
 
 @pytest.mark.portable
 def test_kept_at_landing_reads_the_newest_answered_round(tmp_path) -> None:
-    """311 R1: the newest landing round with a reply, its kept changes as `<role>: <change>`, and
-    the offer, one line that reads back through `read_fix_words()` exactly."""
+    """311 R1, 456 R9: the newest landing round with a reply, its kept changes as `<role>:
+    <change>`, for a patch round to build."""
     L, folder = factory.landing, tmp_path / "001-kept"
     folder.mkdir()
     assert L.kept_at_landing(folder) is None, "no landing round"
     _land_round(folder, 1, (KEPT_ONE, KEPT_TWO), kept=(f"behaviour: {KEPT_ONE}",),
                 dropped=(f"behaviour: {KEPT_TWO}",))  # fmt: skip
     got = L.kept_at_landing(folder)
-    assert got == {
-        "round": 1,
-        "lines": [f"behaviour: {KEPT_ONE}"],
-        "offer": f"behaviour: {KEPT_ONE}",
-        "tried": False,
-    }, got
+    assert got == {"round": 1, "lines": [f"behaviour: {KEPT_ONE}"]}, got
     _land_round(folder, 1, (KEPT_ONE, KEPT_TWO), kept=(f"behaviour: {KEPT_ONE}",
                                                        f"behaviour: {KEPT_TWO}"))  # fmt: skip
     got = L.kept_at_landing(folder)
-    assert got["offer"] == f"behaviour: {KEPT_ONE}; behaviour: {KEPT_TWO}", got
-    (folder / "decisions.md").write_text(
-        f"# Decisions\n\n- [x] R1 (person, fix): {got['offer']}\n", encoding="utf-8"
-    )
-    assert L.read_fix_words(folder, "R1") == got["offer"], "the offer reads back exactly"
+    assert got["lines"] == [f"behaviour: {KEPT_ONE}", f"behaviour: {KEPT_TWO}"], got
     (folder / "reviews" / "land-2").mkdir()
     assert L.kept_at_landing(folder)["round"] == 1, "an empty round a stack opened is skipped"
     _land_round(folder, 2)
@@ -6226,24 +5834,6 @@ def test_kept_at_landing_reads_the_newest_answered_round(tmp_path) -> None:
     unread = tmp_path / "003-unread"
     _land_round(unread, 1, (KEPT_ONE,), kept=("behaviour: nothing it asked",))
     assert L.kept_at_landing(unread) is None, "an arbitration the script can't read"
-
-
-@pytest.mark.portable
-def test_a_fix_after_a_kept_round_counts_as_tried(tmp_path) -> None:
-    """311 R2: a kept round is tried only when it has its own ask and an earlier landing round
-    kept a change."""
-    L, folder = factory.landing, tmp_path / "001-tried"
-    _land_round(folder, 1, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",))
-    assert L.kept_at_landing(folder)["tried"] is False, "no ask"
-    _land_round(folder, 2, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
-    assert L.kept_at_landing(folder)["tried"] is True, "a fix after a kept round"
-    fresh = tmp_path / "002-fresh"
-    _land_round(fresh, 1, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
-    assert L.kept_at_landing(fresh)["tried"] is False, "an ask with no kept round before it"
-    passed = tmp_path / "003-passed"
-    _land_round(passed, 1)
-    _land_round(passed, 2, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
-    assert L.kept_at_landing(passed)["tried"] is False, "the round before it kept nothing"
 
 
 def _verdict_alone(monkeypatch) -> None:
@@ -6257,23 +5847,33 @@ def _verdict_alone(monkeypatch) -> None:
 
 
 @pytest.mark.portable
-def test_a_kept_landing_round_points_back_to_the_factory(tmp_path, monkeypatch) -> None:
-    """311 R5: a kept landing round names `/sdlc-factory:land <NNN>` and `yes, with a change`,
-    never `ship it by hand`; kept again after a fix, it is shipped by hand."""
+def test_a_kept_landing_names_the_patch_round_and_only_a_resolution_gets_a_full_review(
+    tmp_path, monkeypatch
+) -> None:
+    """456 R19: a kept landing round names the patch round, `/sdlc-factory:build <NNN>`, then the
+    landing, every time, never `yes, with a change` or a ship by hand; a landing round's full set
+    of reviewers is wanted only with `runs/land-resolved`, never for an old fix's ask file."""
     _verdict_alone(monkeypatch)
     L, folder = factory.landing, tmp_path / "007-kept"
     _land_round(folder, 1, (KEPT_ONE, KEPT_TWO), kept=(f"behaviour: {KEPT_ONE}",
                                                        f"behaviour: {KEPT_TWO}"))  # fmt: skip
+    said = (
+        "the landing review kept {} change(s): build them with /sdlc-factory:build 007, then "
+        "land it"
+    )
     out = L.land_verdict(tmp_path, folder, {}, 1)
-    assert out["next"] == "stop" and out["problems"] == [
-        "the landing review kept 2 change(s): rerun /sdlc-factory:land 007 and answer yes, with "
-        "a change, which offers them as the fix"
-    ], out
+    assert out["next"] == "stop" and out["problems"] == [said.format(2)], out
     _land_round(folder, 2, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
     out = L.land_verdict(tmp_path, folder, {}, 2)
-    assert out["next"] == "stop" and out["problems"] == [
-        "the landing review kept 1 change(s) again after a fix: ship it by hand with /sdlc:ship 007"
-    ], out
+    assert out["next"] == "stop" and out["problems"] == [said.format(1)], out
+    fresh = tmp_path / "008-fresh"
+    (fresh / "reviews" / "land-1").mkdir(parents=True)
+    factory.land_ask_path(fresh, 1).parent.mkdir(parents=True)
+    factory.land_ask_path(fresh, 1).write_text("say more\n", encoding="utf-8")
+    assert L.land_verdict(tmp_path, fresh, {}, 1)["missing"] == ["behaviour"], "an old ask: none"
+    (fresh / "runs").mkdir()
+    (fresh / "runs" / "land-resolved").write_text("land-1\n", encoding="utf-8")
+    assert L.land_verdict(tmp_path, fresh, {}, 1)["missing"] == ["behaviour", "code"]
 
 
 def _checked_alone(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
@@ -6322,29 +5922,11 @@ def _carrying(folder: Path, monkeypatch, vouch: bool = True, ticked: bool = True
     )
 
 
-def test_land_check_shows_a_carried_fix_and_is_never_clear(tmp_path, capsys, monkeypatch) -> None:
-    """400 R3: a change carrying a fix from an earlier landing gets `carried` on its entry, a
-    `fixed` signal naming the id, a `Carried fix:` line in `shown` and the question's clause, so
-    the batch is never clear."""
-    L = factory.landing
-    root, folder = _checked_alone(tmp_path, monkeypatch)
-    _carrying(folder, monkeypatch)
-    code, out = _run(capsys, L.cmd_land_check, root, [])
-    entry = out["batch"][0]
-    assert entry["carried"] == {"ask": "R1", "words": CARRIED_WORDS}, entry
-    said = "a fix asked at an earlier landing is carried, to be made again: R1"
-    assert said in entry["signals"], entry
-    assert entry["signal_kinds"][entry["signals"].index(said)] == "fixed", entry
-    assert f"  Carried fix: R1: {CARRIED_WORDS}" in out["shown"].splitlines(), out["shown"]
-    assert "its carried fixes made again as shown" in out["question"], out["question"]
-    assert out["clear"] is False
-
-
 @pytest.mark.parametrize("vouch, ticked", [(False, True), (True, False)],
                          ids=["unvouched", "unticked"])  # fmt: skip
 def test_a_carried_fix_it_cant_vouch_for_is_none(tmp_path, capsys, monkeypatch, vouch, ticked):
-    """400 R3: a carried file the ledger doesn't vouch for, or one naming no ticked `(person,
-    fix)` line, is no carry: no `carried`, no signal, and the batch clear."""
+    """400 R3, 456 R7: a carried file the ledger doesn't vouch for, or one naming no ticked
+    `(person, fix)` line, is no carry: no `unbuilt` signal, and the batch clear."""
     L = factory.landing
     root, folder = _checked_alone(tmp_path, monkeypatch)
     _carrying(folder, monkeypatch, vouch=vouch, ticked=ticked)
@@ -6354,25 +5936,13 @@ def test_a_carried_fix_it_cant_vouch_for_is_none(tmp_path, capsys, monkeypatch, 
         return
     code, out = _run(capsys, L.cmd_land_check, root, [])
     entry = out["batch"][0]
-    assert entry["carried"] is None and entry["signals"] == [], entry
+    assert "carried" not in entry and entry["signals"] == [], entry
     assert "Carried fix" not in out["shown"] and out["clear"] is True, out
 
 
-@pytest.mark.portable
-def test_the_question_names_a_carried_fix_only_with_one() -> None:
-    """400 R3: the question's clause for a carried fix is there only when some change in the
-    batch carries one."""
-    base = {"checks": [], "cases": {}, "undone": [], "assumed": [], "recover": []}
-    plain = [{**base, "change": "001-a"}, {**base, "change": "002-b", "carried": None}]
-    carrying = [plain[0], {**plain[1], "carried": {"ask": "R1", "words": "w"}}]
-    clause = "its carried fixes made again as shown"
-    assert clause not in factory.landing.land_question(plain, "main")
-    assert clause in factory.landing.land_question(carrying, "main")
-
-
 def test_land_check_signals_or_excludes_a_kept_change(tmp_path, capsys, monkeypatch) -> None:
-    """311 R3: a change whose landing review kept changes, no fix tried, is a `kept` signal, so
-    the batch is never clear; one kept again after a fix is excluded, for a ship by hand."""
+    """456 R7: a change whose landing review kept changes is an `unbuilt` signal, so the batch is
+    never clear, until a patch round opened since names that round; never an exclusion."""
     L = factory.landing
     root, folder = _checked_alone(tmp_path, monkeypatch)
     code, out = _run(capsys, L.cmd_land_check, root, [])
@@ -6380,39 +5950,54 @@ def test_land_check_signals_or_excludes_a_kept_change(tmp_path, capsys, monkeypa
     _land_round(folder, 1, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",))
     code, out = _run(capsys, L.cmd_land_check, root, [])
     entry = out["batch"][0]
-    said = ("the landing review kept 1 change(s) in land-1: answer yes, with a change to send "
-            "them to its builder")  # fmt: skip
-    assert entry["signals"] == [said] and entry["signal_kinds"] == ["kept"], entry
+    said = "the landing review kept 1 change(s) in land-1: /sdlc-factory:build 001 builds them"
+    assert entry["signals"] == [said] and entry["signal_kinds"] == ["unbuilt"], entry
     assert out["clear"] is False and not out["excluded"], out
-    _land_round(folder, 2, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",), ask="say more")
+    ask = factory.patch_path(folder, 1, "ask")
+    ask.parent.mkdir(parents=True, exist_ok=True)
+    kept = f"KEPT: land-1: behaviour: {KEPT_ONE}\nBASE-TREE: {'b' * 40}\n"
+    ask.write_text(kept, encoding="utf-8", newline="\n")
+    real = factory.vouched
+    monkeypatch.setattr(factory, "vouched", lambda r, f, p: p == ask or real(r, f, p))
     code, out = _run(capsys, L.cmd_land_check, root, [])
-    assert out["batch"] == [], out
-    assert out["excluded"][0]["excluded"] == [
-        "the landing review kept 1 change(s) in land-2 after a fix asked for those of land-1: "
-        "ship it by hand"
-    ], out["excluded"]
-    assert "kept" not in out["excluded"][0]["signal_kinds"], "excluded, never a signal too"
+    assert out["batch"][0]["signals"] == [] and out["clear"] is True, out
 
 
-def test_land_shown_offers_the_kept_lines(tmp_path, capsys, monkeypatch) -> None:
-    """311 R4: each entry carries `kept`, and the preview lists the kept lines and the offer
-    under that change alone."""
+def test_an_unbuilt_answer_is_a_signal_and_the_batch_never_passes_itself(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """456 R7: an answer the build doesn't follow is an `unbuilt` signal naming its id and the
+    patch round, so the batch is never clear; a builder report of a later round saying `BUILT` for
+    it clears it. A patch round that stopped is one too, until a later round is done."""
     L = factory.landing
     root, folder = _checked_alone(tmp_path, monkeypatch)
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] D1 (code round 1, default): Page at 50? → decided: 100\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     code, out = _run(capsys, L.cmd_land_check, root, [])
-    assert out["batch"][0]["kept"] is None and "Kept by" not in out["shown"], out["shown"]
-    _land_round(folder, 1, (KEPT_ONE, KEPT_TWO), kept=(f"behaviour: {KEPT_ONE}",
-                                                       f"behaviour: {KEPT_TWO}"))  # fmt: skip
+    entry = out["batch"][0]
+    said = "answers the build doesn't follow: D1: /sdlc-factory:build 001 builds them"
+    assert code == 0 and entry["signals"] == [said], entry
+    assert entry["signal_kinds"] == ["unbuilt"] and out["clear"] is False, out
+    (folder / "build").mkdir(exist_ok=True)
+    (folder / "build" / "round-2.md").write_text("- BUILT: D1: pages at 100\n", encoding="utf-8")
     code, out = _run(capsys, L.cmd_land_check, root, [])
-    assert out["batch"][0]["kept"] == L.kept_at_landing(folder), out["batch"][0]
-    assert (
-        "  Kept by the landing review (land-1):\n"
-        f"  - behaviour: {KEPT_ONE}\n"
-        f"  - behaviour: {KEPT_TWO}\n"
-        f"  Offered as the fix: behaviour: {KEPT_ONE}; behaviour: {KEPT_TWO}"
-    ) in out["shown"], out["shown"]
-    plain = L.land_shown([{**out["batch"][0], "change": "002-plain", "kept": None}])
-    assert "Kept by" not in plain and "Offered as the fix" not in plain, plain
+    assert out["batch"][0]["signals"] == [] and out["clear"] is True, out
+
+    written = set()
+    for kind, text in (("ask", "BASE-TREE: " + "b" * 40 + "\n"), ("stop", "STOP\nWHY: red\n")):
+        path = factory.patch_path(folder, 1, kind)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        written.add(path)
+    real = factory.vouched
+    monkeypatch.setattr(factory, "vouched", lambda r, f, p: p in written or real(r, f, p))
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    entry = out["batch"][0]
+    said = "patch round 1 stopped: red: /sdlc-factory:build 001 again"
+    assert entry["signals"] == [said] and entry["signal_kinds"] == ["unbuilt"], entry
+    assert out["clear"] is False, out
 
 
 def test_only_a_kept_change_goes_back_to_the_factory(tmp_path, capsys, monkeypatch) -> None:
@@ -6467,106 +6052,6 @@ def test_only_a_kept_change_goes_back_to_the_factory(tmp_path, capsys, monkeypat
     for why, text in said.items():
         assert "ship it by hand" in text, (why, text)
         assert "yes, with a change" not in text and "/sdlc-factory:land" not in text, (why, text)
-
-
-@needs_uv
-def test_a_landing_fix_is_said_in_the_commit(tmp_path, capsys) -> None:
-    """311 R8: `land-fix --commit` says the fix in the change's commit, `Fixed while landing
-    (land-<k>): <the ask>`, just before the paragraph holding `Sdlc-Landed:`, which stays last and
-    reads as before; never twice, and not at all for a fix already made."""
-    L = factory.landing
-    root = _repo(tmp_path)
-    tree = _ready(root, "said", "said's one")
-    folder = _folder(tree)
-    assert _run(capsys, L.cmd_land, tree, "001", "person")[0] == 0
-    before = _git(tree, "log", "-1", "--format=%B")
-    assert _run(capsys, L.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
-    (tree / "README.md").write_text("said's one\nTWO\nthree\n", encoding="utf-8")
-    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
-    assert (code, out["fixed"]) == (0, ["README.md"]), out
-    said = f"Fixed while landing (land-1): {FIX_WORDS}"
-    message = _git(tree, "log", "-1", "--format=%B")
-    paragraphs = message.split("\n\n")
-    assert paragraphs[-2] == said and paragraphs[-1] == before.split("\n\n")[-1], message
-    assert paragraphs[:-2] == before.split("\n\n")[:-1], "the rest as it was"
-    assert sdlc.metrics.parse_trailers(message) == sdlc.metrics.parse_trailers(before)
-    assert L._say_fixed(tree, folder, 1, FIX_WORDS) is None
-    assert _git(tree, "log", "-1", "--format=%B") == message, "never twice"
-    assert _git(tree, "status", "--porcelain") == "" and _git(tree, "rev-list", "--count",
-                                                               "main..HEAD") == "1"  # fmt: skip
-    (tmp_path / "made").mkdir()
-    made_root = _repo(tmp_path / "made")
-    made, _, _ = _already_made(made_root, capsys, "made")
-    code, out = _run(capsys, L.cmd_land_fix, made, "001", None, True)
-    assert (code, out["already_made"]) == (0, True), out
-    assert "Fixed while landing" not in _git(made, "log", "-1", "--format=%B"), "nothing amended"
-
-
-@needs_uv
-def test_a_retried_fix_commit_says_the_fix_once(tmp_path, capsys, monkeypatch) -> None:
-    """415: a `land-fix --commit` that amended the fix in but stopped before saying it leaves its
-    paragraph to the rerun, which finds nothing changed: the rerun says it, once, and reports the
-    fix as made, never already made; a run after both adds nothing."""
-    L = factory.landing
-    root = _repo(tmp_path)
-    tree = _ready(root, "retry", "retry's one")
-    folder = _folder(tree)
-    assert _run(capsys, L.cmd_land, tree, "001", "person")[0] == 0
-    assert _run(capsys, L.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
-    (tree / "README.md").write_text("retry's one\nTWO\nthree\n", encoding="utf-8")
-    real = L._say_fixed
-    monkeypatch.setattr(L, "_say_fixed", lambda *a: "the process stopped here")
-    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
-    assert code == 1 and out["refusals"] == ["the process stopped here"], out
-    assert _git(tree, "show", "HEAD:README.md").splitlines()[1] == "TWO", "the fix amended in"
-    assert "Fixed while landing" not in _git(tree, "log", "-1", "--format=%B")
-    monkeypatch.setattr(L, "_say_fixed", real)
-    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
-    assert (code, out["fixed"], out["already_made"]) == (0, ["README.md"], False), out
-    message = _git(tree, "log", "-1", "--format=%B")
-    assert message.count(f"Fixed while landing (land-1): {FIX_WORDS}") == 1, message
-    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
-    assert code == 0 and _git(tree, "log", "-1", "--format=%B") == message, out
-    assert _git(tree, "status", "--porcelain") == ""
-    assert _git(tree, "rev-list", "--count", "main..HEAD") == "1"
-
-
-@pytest.mark.parametrize("doc, new", [("intent.md", False), ("plan.md", True), ("spec.md", True)])
-def test_a_fix_to_the_changes_own_documents_is_a_fix(tmp_path, capsys, doc, new) -> None:
-    """350: a fix whose whole edit is one of the change's own documents (its `intent.md`, tracked,
-    or a `plan.md` it adds) is amended into the change's commit and said there; one that changed
-    only the landing's run records (`runs/`, `build/`, `decisions.md`) still changed nothing.
-    400 R12: nor does an edit to `spec.md` alone, which no builder may make (`session_edits()`)."""
-    L = factory.landing
-    root = _repo(tmp_path)
-    tree = _ready(root, "docs", "docs' one")
-    folder = _folder(tree)
-    assert _run(capsys, L.cmd_land, tree, "001", "person")[0] == 0
-    head = _git(tree, "rev-parse", "HEAD")
-    assert _run(capsys, L.cmd_land_fix, tree, "001", _asked(folder), False)[0] == 0
-    (folder / "runs").mkdir(exist_ok=True)
-    (folder / "runs" / "builder.sessions").write_text("s-9\n", encoding="utf-8")
-    (folder / "build" / "land-1.notes").write_text("a record\n", encoding="utf-8")
-    _asked(folder, "a later word", "R2", "direction")
-    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
-    assert code == 1 and "changed nothing but" in out["refusals"][0], out
-    assert all(len(line) < 160 for line in out["refusals"]), out["refusals"]
-    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-    path = folder / doc
-    assert path.is_file() != new
-    path.write_text((path.read_text(encoding="utf-8") if not new else "# plan\n") + "\nFixed.\n",
-                    encoding="utf-8", newline="\n")  # fmt: skip
-    code, out = _run(capsys, L.cmd_land_fix, tree, "001", None, True)
-    if doc == "spec.md":
-        assert code == 1 and "changed nothing but" in out["refusals"][0], out
-        assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
-        return
-    rel = path.relative_to(tree).as_posix()
-    assert (code, out["fixed"], out["already_made"]) == (0, [rel], False), out
-    assert f"Fixed while landing (land-1): {FIX_WORDS}" in _git(tree, "log", "-1", "--format=%B")
-    assert _git(tree, "show", f"HEAD:{rel}").endswith("Fixed."), "amended into the commit"
-    assert _git(tree, "status", "--porcelain") == ""
-    assert _git(tree, "rev-list", "--count", "main..HEAD") == "1"
 
 
 @pytest.mark.portable
@@ -7179,6 +6664,16 @@ def test_a_close_value_escapes_hidden_characters() -> None:
     plain = {"release": {"remote": "ürsprung — 起源"}}
     assert factory.landing._close_value(plain, "release", "remote") == '"ürsprung — 起源"'
     assert factory.landing._close_value(plain, "git", "push") == factory.landing.CLOSE_UNSET
+
+
+def test_a_close_key_shows_its_control_characters_escaped() -> None:
+    """456 R25: a control character `json.dumps` lets through, DEL (`\\x7f`) or a C1 control
+    (`\\x85`), is shown as its escape too; those it escapes itself render as it writes them."""
+    got = factory.landing._close_value(
+        {"commands": {"land_deploy": "make\x7fdeploy\x85 {id}\tthen"}}, "commands", "land_deploy"
+    )
+    assert got == '"make\\u007fdeploy\\u0085 {id}\\tthen"', got
+    assert not any(c in got for c in "\x7f\x85\t")
 
 
 @needs_uv

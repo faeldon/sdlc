@@ -117,6 +117,7 @@ def repo(tmp_path: Path) -> Path:
     _write(three / "decisions.md", "# Decisions\n\n"
            "- [x] D1 (code round 1, default): CSV or JSON → decided: CSV\n"
            "- [ ] D2 (builder round 2, default): keep the old flag\n")  # fmt: skip
+    _patched(root, three)  # its answer built (456)
 
     four = _change(root, "004-draft-purge", 1, "build", "Draft purge")
     _write(four / "runs" / "builder.sessions", "s-2\n")
@@ -1422,7 +1423,21 @@ def _escalated(root: Path, name: str, stage: str, commit=()) -> Path:
     _write(folder / "build" / "round-1.md", "Built.\n\n## Evidence\n\n$ ./check.sh\nexit: 0\n")
     _write(folder / "reviews" / "round-1" / "code.md", "VERDICT: PASS\n")
     _write(folder / "decision.md", "DECISION: ESCALATE\n\nThe spec leaves the retention open.\n")
+    _patched(root, folder)
     return folder
+
+
+# A patch report saying the answers `TICKED` and its kin give are built (456 R1), so a fixture's
+# ticked answers read as the build's, not as answers it doesn't follow.
+BUILT_ALL = "Patched.\n" + "".join(f"- BUILT: D{n}: built\n" for n in range(1, 10))
+
+
+def _patched(root: Path, folder: Path, k: int = 1, report: str = BUILT_ALL) -> None:
+    """Patch round `k` of change `folder` done, its ask and done records vouched in `root`'s
+    records ledger, its report `report` (R15: only a done round's `BUILT` lines count)."""
+    _vouch(root, folder, f"build/patch-{k}.ask.md", "BASE-TREE: " + "a" * 40 + "\n")
+    _vouch(root, folder, f"build/patch-{k}.done.md", "DONE\nREVIEWED: no\n")
+    _write(folder / "build" / f"patch-{k}.md", report)
 
 
 @pytest.mark.portable
@@ -2593,7 +2608,6 @@ LANDS = {
     "ship": ["current", "todo", "todo", "todo", "todo", "todo", "todo"],
     "rebase": ["done", "current", "todo", "todo", "todo", "todo", "todo"],
     "resolve": ["done", "current", "todo", "todo", "todo", "todo", "todo"],
-    "fix": ["done", "current", "todo", "todo", "todo", "todo", "todo"],
     "gate": ["done", "done", "current", "todo", "todo", "todo", "todo"],
     # 145 R26: the acceptance checks rerun after the commit, a position of their own.
     "recheck": ["done", "done", "done", "current", "todo", "todo", "todo"],
@@ -2607,7 +2621,7 @@ LANDS = {
     "wait": ["done", "current", "todo", "todo", "todo", "todo", "todo"],
     "eject": ["done", "done", "stopped", "todo", "todo", "todo", "todo"],
 }
-LABELS = {"resolve": ("rebase", "resolving"), "fix": ("rebase", "fixing"),
+LABELS = {"resolve": ("rebase", "resolving"),
           "mend": ("review", "mending"), "stack": ("rebase", "stacking"),
           "checks": ("ship", "acceptance"), "cases": ("ship", "cases"),
           "wait": ("rebase", "waiting"), "recheck": ("acceptance", "acceptance")}  # fmt: skip
@@ -3331,7 +3345,19 @@ def test_an_open_ended_step_never_shows_a_fraction(repo) -> None:
         assert found["elapsed"] > 0
         bare = board._land_progress(entry, folder, [], {}, 1e9)
         assert (bare["fraction"], bare["running"]) == (None, True), step
-    assert set(board.LAND_OPEN) == {"resolve", "fix", "mend", "cases", "wait"}
+    assert set(board.LAND_OPEN) == {"resolve", "mend", "cases", "wait"}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("stage", ["test", "shipped"])
+def test_a_landing_record_naming_fix_is_not_in_flight(tmp_path, stage) -> None:
+    """456 R21: a `runs/land-step.md` an old landing left naming `fix`, a step the landing no
+    longer takes, reads as no landing in flight, with no problem, for the board and `status`."""
+    folder = tmp_path / "030-draft-land"
+    out = {"step": "fix", "round": 1, "moves": 0, "limit": 3}
+    _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z"))
+    assert "fix" not in factory.LAND_STEPS and "fix" not in sdlc.factory_records.LAND_STEPS
+    assert sdlc.factory_records.landing(folder, stage) == (False, None)
 
 
 @pytest.mark.portable
@@ -5308,6 +5334,8 @@ def test_card_reading_reads_each_rounds_gate_and_the_landing_rounds(repo) -> Non
     _gate_file(folder, "build/land-1.gate.md", ["FAIL"], vouched)
     _gate_file(folder, "build/land-2.gate.md", ["PASS"], vouched)
     (repo / ".git" / records.RECORDS_LEDGER).write_text("".join(vouched), encoding="utf-8")
+    # The ledger above replaced the fixture's vouch of its built answer (456).
+    _patched(repo, folder)
     card = _cards(repo)["003-draft-export"]
     assert [(r["round"], r["gate"]) for r in card["rounds"]] == [(1, "PASS"), (2, None)]
     assert card["land_rounds"] == [
@@ -5953,3 +5981,88 @@ def test_the_new_colours_meet_contrast() -> None:
         for stripe in ("stop", "stall", "accent", "slot-gate"):
             ratio = _contrast(props[stripe], props["panel"])
             assert ratio >= 3, (stripe, ratio)
+
+
+# ---------------------------------------------------------------- answers the build doesn't follow
+
+
+def _vouch(repo: Path, folder: Path, rel: str, text: str) -> None:
+    """Record `rel` written in change `folder`, vouched in the records ledger as the script does."""
+    records = sdlc.factory_records
+    _write(folder / rel, text)
+    with (repo / ".git" / records.RECORDS_LEDGER).open("a", encoding="utf-8", newline="\n") as f:
+        f.write(records.ledger_line(folder.name, rel, text))
+
+
+def _unbuilt_ready(repo: Path, name: str) -> Path:
+    """A READY at `test` whose reviewer's default the person answered otherwise at decide."""
+    folder = _worktree(repo, name, 2, "test", commit=["src/ready.py"], factory=True)
+    _write(folder / "build" / "round-1.md", "Built.\n\n## Evidence\n\n$ ./check.sh\nexit: 0\n")
+    _write(folder / "reviews" / "round-1" / "code.md", "VERDICT: PASS\n")
+    _write(folder / "decision.md", "DECISION: READY\n\nIt does what the spec says.\n")
+    _write(folder / "decisions.md", "# Decisions\n\n"
+           "- [x] D1 (code round 1, default): page at 50 → decided: 100\n")  # fmt: skip
+    return folder
+
+
+@pytest.mark.portable
+def test_unbuilt_answers_send_a_ready_and_an_escalate_to_needs_you(
+    repo, monkeypatch, capsys
+) -> None:
+    """456 R5: at `test`, an answer the build doesn't follow is `build answers D<n>` for a READY
+    and an ESCALATE alike, so neither is Ready nor answered; a patch round running silences it
+    and makes the column Building; a stopped one is `patch round <k> stopped: <why>`. `status`
+    reads the same needs."""
+    ready = _unbuilt_ready(repo, "050-ready-unbuilt")
+    esc = _escalated(repo, "051-esc-unbuilt", "test", commit=["src/esc.py"])
+    _write(
+        esc / "decisions.md", TICKED + "- [x] D12 (code round 1, blocking): Bold? → decided: no\n"
+    )
+    cards = _cards(repo)
+    for name, ids in (("050-ready-unbuilt", "D1"), ("051-esc-unbuilt", "D12")):
+        card = cards[name]
+        assert card["needs"] == [f"build answers {ids}"], card["needs"]
+        assert (card["column"], card["answered"]) == ("needs-you", False), card
+    _, a = _status(repo, monkeypatch, capsys)
+    seen = {r["dir"].rsplit("/", 1)[-1]: r for r in a["changes"]}
+    assert seen["050-ready-unbuilt"]["needs"] == ["build answers D1"]
+    assert seen["051-esc-unbuilt"]["needs"] == ["build answers D12"]
+
+    _vouch(repo, ready, "build/patch-1.ask.md", "ANSWER: D1\nBASE-TREE: " + "a" * 40 + "\n")
+    card = _cards(repo)["050-ready-unbuilt"]
+    assert (card["column"], card["needs"]) == ("building", []), card
+    assert card["next"].startswith("the factory is patching it, in patch round 1"), card["next"]
+    unvouched = "build/patch-2.ask.md"
+    _write(ready / unvouched, "ANSWER: D1\n")
+    assert _cards(repo)["050-ready-unbuilt"]["patch"]["round"] == 1, "an unvouched ask opens none"
+
+    _vouch(repo, ready, "build/patch-1.stop.md", "STOP\nWHY: the gate was red three times\n")
+    card = _cards(repo)["050-ready-unbuilt"]
+    assert card["needs"] == [
+        "patch round 1 stopped: the gate was red three times",
+        "build answers D1",
+    ], card["needs"]
+    assert card["column"] == "needs-you"
+
+
+@pytest.mark.portable
+def test_the_card_names_its_unbuilt_answers(repo) -> None:
+    """456 R6: the card's row reads `Answers not built · build it first`, its hover one line an
+    answer, `D<n> (<source>): <question>`, and its next step names the build then the landing;
+    a decision still to make comes first."""
+    folder = _unbuilt_ready(repo, "052-ready-row")
+    card = _cards(repo)["052-ready-row"]
+    assert card["unbuilt_row"] == "Answers not built · build it first"
+    assert card["unbuilt_hover"] == ["D1 (code round 1): page at 50"]
+    assert card["next"] == "/sdlc-factory:build 052 builds them, then /sdlc-factory:land"
+    with (folder / "decisions.md").open("a", encoding="utf-8") as f:
+        f.write("- [ ] D2 (code round 1, finding): R4 names no table.\n")
+    card = _cards(repo)["052-ready-row"]
+    assert card["next"].startswith("/sdlc-factory:decide 052"), card["next"]
+    _write(folder / "build" / "patch-1.md", "Patched.\n- BUILT: D1: paged at 100\n")
+    assert _cards(repo)["052-ready-row"]["unbuilt_row"], "R15: a round not done builds nothing"
+    _patched(repo, folder, report="Patched.\n- BUILT: D1: paged at 100\n")
+    _write(folder / "decisions.md", "# Decisions\n\n"
+           "- [x] D1 (code round 1, default): page at 50 → decided: 100\n")  # fmt: skip
+    card = _cards(repo)["052-ready-row"]
+    assert (card["unbuilt_row"], card["unbuilt_hover"], card["column"]) == (None, [], "ready")

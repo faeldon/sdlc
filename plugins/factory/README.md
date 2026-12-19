@@ -186,7 +186,7 @@ reviewing, and deciding whether to escalate.
   one your yes covered, runs the base branch's `[commands] build` once at the tip when a change
   calls for it (a path its `build_when` matches, or a `[review] sensitive` one, as `/sdlc:ship`
   does by hand), reusing an earlier landing's green build instead when the tip differs from it
-  only by a landing fix whose paths `build_when` and `[review] sensitive` both miss, on the same
+  only by paths (a patch round's, amended in) that `build_when` and `[review] sensitive` both miss, on the same
   base commit with the same changes in the same order (its build record says `build: reused from
   land-<n>`, and the loop's output says so), and stops only where you're needed (any other ejection, a train stop, a red
   build, checks changed since your yes that the script's read-only list and the approver haven't
@@ -211,28 +211,17 @@ reviewing, and deciding whether to escalate.
   step that fails on git's lock (another git process holding `index.lock`) is tried again after a
   short wait, a few times, before it stops, and that stop names the lock and never ejects; rerun
   `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
-  in flight, and one loop runs at a time, under a run lock in the git common dir. Answer
-  `yes, with a change` and name the change and a fix, and the fix goes to its own builder, is gated,
-  and every reviewer at its depth reads it before it lands; a builder that finds it already made
-  edits nothing, answers `FIX: ALREADY MADE` with its evidence, and the train goes on to the gate
-  and that review all the same. An edit to the change's own `checks.md`, `plan.md` or `intent.md`
-  is a fix like any other (its run records never are; `spec.md` stops the run, as any agent's
-  edit to it does), and a changed `checks.md` goes to the approver before it runs. Your words for it go into the change's
-  `decisions.md` as a ticked `(person, fix)` line, never on a command line, and a fix that
-  changed something is said in its commit, `Fixed while landing (land-<n>): <the words>`. A
-  change ejected because its landing review kept changes isn't shipped by hand: its next landing
-  shows the kept lines, offered as the fix, and is never clear; `yes, with a change` sends them,
-  as written or as you edit them, to its builder. Its commit, made by the landing that ejected
-  it, is recorded as yours (`Sdlc-Landed: by=person`) when it closes, even if that first landing
-  passed itself, since your yes passed the fix. A change kept again after that fix is shipped by
-  hand. A train that ejects or stops a change puts it back at its commit as it was before the
-  train: its landing records come back into its folder, but not a fix's edit to its own
-  documents (`checks.md`, `plan.md`, `intent.md`), which goes with the fix's code, so the two
-  never disagree. The fix is carried instead (`runs/land-fix-carried`): its next landing shows it
-  under the change (`Carried fix:`), is never clear, and a plain yes makes it again with no
-  words retyped; `yes, with a change` naming that change replaces it with your new words, the
-  carried ones offered to edit, then any kept lines. Only your yes makes a carried fix:
-  `train --begin` refuses any other `--by` over it, and autopilot holds the change for you. A
+  in flight, and one loop runs at a time, under a run lock in the git common dir. **The landing
+  never edits code.** A change ejected because its landing review kept changes is built again by
+  a patch round (below): `/sdlc-factory:build NNN` offers the kept lines, and its next landing is
+  never clear until a patch round opened since names them (an `unbuilt` signal). The same holds
+  for an answer the build doesn't follow, a fix an earlier landing carried
+  (`runs/land-fix-carried`), and a patch round that stopped. A train that ejects or stops a
+  change puts it back at its commit as it was before the train, its landing records back in its
+  folder; a done patch round on it is amended into that commit (`Patched (patch-<k>): …`) when
+  the next train names `commit` for it, before the train records its pre-train commit, so a later
+  put-back keeps it. A train state written before this held a fix the landing no longer makes:
+  its reading stops, naming it, and `train --stop` carries it for a patch round. A
   landing command's refusal (a stray file, a refused commit) stops the train at that change; a
   rerun after you fix the cause in its worktree goes on at the step that refused, with no
   ejection and no new question, and a rerun with nothing in its worktree changed reads it as an
@@ -245,8 +234,8 @@ reviewing, and deciding whether to escalate.
   One approval covers the batch, and it **passes itself when no change in it carries a risk
   signal** (a sensitive or irreversible path, `impact: major`, an ESCALATE, an open or assumed
   decision, a finding no person has read, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
-  has seen, a path no review read, a fix made while landing, changes the last landing review
-  kept, acceptance checks not already
+  has seen, a path no review read, what the build doesn't follow yet (an answer, changes the last
+  landing review kept, a carried fix, a stopped patch round), acceptance checks not already
   passed on the build as it stands, a person's step, a change at least `[land] behind` commits
   behind the base branch, skills' cases in
   scope (and any that failed, hit the sandbox, were inconclusive or skipped, or a host scope
@@ -705,6 +694,47 @@ A builder report written after the approver's decision is a `stop` too, at `stag
 `stage: test`: it names that `build/round-<N>.md`, which no gate or reviewer has read, and its way
 out is `/sdlc:ship <NNN>`, which reviews the change afresh. Never `handback` or `done` on it.
 
+### The patch round
+
+An answer you give at `stage: test`, through `/sdlc-factory:decide`, is one no builder was sent,
+and a change its landing review kept changes in, or that carries a fix from an earlier landing,
+waits on code no one has written. Each is **unbuilt**: an answer no builder report says
+`- BUILT: D<n>` for since it was raised (or, for a run from before that rule, no builder was sent
+in the loop), a kept landing line no patch round has named since, a carried fix no done patch round
+made. `ask`, `/sdlc:status` and the board name them (`build answers D<n>`, the card's
+`Answers not built · build it first`), the landing gives an `unbuilt` signal for each, so a batch
+holding one never approves itself, and the way on is `/sdlc-factory:build NNN`.
+
+On a change at `stage: test`, `start --for build` offers a **patch round** in place of a restart:
+always for a READY (with nothing to build, your words are the round's, `yes, <words>`), for an
+ESCALATE whose only reasons are answers to build (nothing open, no `## Reconsider the approach`),
+and at `stage: shipped` for a change a train put back. Its question and preview name each answer
+with your words for it, each kept line, a carried fix and the round's gate and review. After your
+yes, `patch` records what the round is sent and the tree it opens on, `build/patch-<k>.ask.md`,
+then the builder, resumed, builds it and says `- BUILT:` for each answer it built. The base
+branch's `round_check` gates the round's own paths, the run's full-depth reviewers read its diff
+only when it touches a `[review] sensitive` path or passes `[patch] review_lines`, and
+`patch-verdicts --record` ends it, `done` or `stop`. No arbiter runs: changes a reviewer asks for
+stop the round, and the next one offers them as kept. No approver runs either: `decision.md`,
+`spec.md`, the stage and every archived decision stay as they were, and autopilot never opens or
+steps a patch round. A done round's `BUILT` lines count; a round that reads as unreviewed leaves
+its paths in the landing's `unreviewed` signal. The landing then commits the patch with the rest
+of the change, or, for a change a train put back, amends it into the landing commit.
+
+<!-- patch steps -->
+
+| Step | What moves it on | Bound |
+| --- | --- | --- |
+| `build` | the builder's report, `build/patch-<k>.md` (`agent --task patch`) | `AGENT_TIMEOUT` |
+| `gate` | `gate --patch`'s attempt on the round's build | `GATE_TIMEOUT` plus `SLOT_WAIT` |
+| `fix` | the builder's fix (`agent --task patch-fix`), gated again; a third red gate is a `stop` | `AGENT_TIMEOUT`, twice a round |
+| `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due | `AGENT_TIMEOUT`, the reviewers together |
+| `mend` | one mend of a reply whose evidence or verdict won't read (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
+| `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot | terminal |
+| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for, a reply still unread after its mend, an agent's edit of `decisions.md` or `spec.md`, or a record the script didn't write; written as `build/patch-<k>.stop.md` | you |
+
+<!-- patch steps -->
+
 ## Decisions that are yours
 
 An agent that reaches a call that is yours (a trade-off the spec leaves open, a policy, scope)
@@ -1003,10 +1033,23 @@ sets a session's effort.
                                 retrospective counts that landing's runs as waste, and its
                                 ejections and stops as overrides; a row that can't be written
                                 is a problem in the eject's or stop's output, never a refusal
-  runs/land-fix-carried         R<n>: the person's landing fix a train's eject or stop took off
-                                the branch, its words read from decisions.md, written vouched;
-                                the next landing shows it and makes it again, and land-fix
-                                --commit removes it; read only while the ledger vouches for it
+  runs/land-fix-carried         R<n>: a fix a landing from before 456 stored, which a train's
+                                eject or stop took off the branch, its words read from
+                                decisions.md, written vouched; the next build offers it as a
+                                patch round's direction, and the landing's unbuilt signal
+                                names it until a done patch round does; read only while the
+                                ledger vouches for it
+  build/patch-<k>.ask.md        a patch round's opening, vouched: ANSWER: D<n>, KEPT: <round>:
+                                <role>: <change>, DIRECTION: R<n>, BASE-TREE: <the tree it
+                                opened on> and UNTRACKED: <path>, a line each
+  build/patch-<k>.md            its builder's report, with a BUILT: line for each answer built
+                                and its ## Evidence; build/patch-<k>.evidence.md its record
+  build/patch-<k>.gate.md       its gate's attempts, in a build round's shape; .fixes, one line
+                                for each time its red gate went back to the builder
+  build/patch-<k>.done.md       DONE and REVIEWED: yes or no, with build/patch-<k>.snapshot, the
+                                round's hashes; or build/patch-<k>.stop.md, STOP and WHY:
+  build/patch-<k>.amended       the paths a landing amended into a put-back change's commit
+  reviews/patch-<k>/<role>.md   each reviewer's reply, when the round's review was due
   runs/stopped.md               while the run is stopped: STOPPED: ship, mend, reask, hand,
                                 parked or rerun, the NEXT: step in a few words, a longer
                                 sentence saying why, each
@@ -1110,6 +1153,10 @@ deadline = 60                              # minutes a park may last, from its f
 retry = 5                                  # minutes to the next try when the host gives no
                                            # SDLC-BUSY-UNTIL (1-1440)
 
+[patch]                                    # a patch round's review, read from the base branch
+review_lines = 200                         # reviewed past this many lines added and removed,
+                                           # or on a [review] sensitive path; 0: every round
+
 [evidence]                                 # what an evidence record never holds, beyond a
                                            # credential, read from the base branch
 # redact = ['(?i)\bwidget-\d+\b']          # each match written as <redacted> in a record's
@@ -1159,7 +1206,8 @@ sensitive = 3
 impact = 3                                 # a major impact; any other impact signal is 1
 escalated = 3
 resolved = 2
-fixed = 2
+unbuilt = 3                                # what the build doesn't follow yet; fixed and kept
+                                           # are retired, a warning if set
 unreviewed = 2
 issue = 2
 pushed = 2                                 # times this when its close pushed
@@ -1287,7 +1335,10 @@ outside a code fence), which answering would land unbuilt; a `verdicts` stop; on
 excludes or the train stops on; one with an acceptance check the read-only list refuses, or with
 skills' cases in scope, since neither runs unattended; one your `[land] probe` refuses or can't
 read, which only you weigh; one whose own diff sets what a close runs (a `commands` signal), held
-as `it sets what a close runs: only the person's yes lands it`; an open finding (`- FINDING:`), which no person has seen, held as `a
+as `it sets what a close runs: only the person's yes lands it`; one with an `unbuilt` signal (an
+answer, kept change, carried fix or stopped patch round the build doesn't follow yet), held as
+`an answer, kept change or patch round the build doesn't follow yet: <the signal>; only the
+person's patch round builds it`, since autopilot never runs a patch round; an open finding (`- FINDING:`), which no person has seen, held as `a
 finding no person has seen: D<n>`; a blocking line autopilot itself answered `add a requirement:`,
 held as `a requirement only the person adds: D<n>`, and a run that names `amend`; and a blocking
 call with no recommendation, or one recommending `upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE,
@@ -1372,9 +1423,10 @@ build`, the step its supervisor owes it, whether anything runs on it and whether
 context summary); the landing's batch, its
 signals and its question (`land-check`, whose `sdlc.py preflight` runs a host's `[cases] scope`, offline
 and free by the host's contract, inside `sdlc.py`, never `factory.py`), the train and its next step (`train`, with `--begin`, its
-`--fix`, once for each change, `--eject` and `--stop`; `train --run`, the loop that takes each step,
-under the run lock, and `--cancel`), each change's landing (`land`, `resolve --onto`, `land-fix`,
-`land-verdicts`), each landing step recorded as it starts in `runs/land-step.md` for the board's
+`--eject` and `--stop`; `train --run`, the loop that takes each step,
+under the run lock, and `--cancel`), each change's landing (`land`, `resolve --onto`,
+`land-verdicts`), a patch round (`patch`, `gate --patch`, `patch-verdicts`, and `agent`'s
+`patch`, `patch-fix`, `patch-review` and `patch-mend`), each landing step recorded as it starts in `runs/land-step.md` for the board's
 landing track (`land-verdicts --record` adds a stop and why, a plain line over the tool's words),
 its acceptance checks and skills' cases (`accept`, `cases` and `cases --skip`, never pre-approved,
 each recording its step before the commit; the loop runs `accept` itself only as stacked and

@@ -451,8 +451,9 @@ tell from its child.
 Its calls are always its own: `Sdlc-Landed: by=autopilot`, a third value beside `auto` and
 `person` that no reader folds into either, `→ decided by autopilot:` on the ledger
 (`DECIDED_AUTOPILOT`, never `DECIDED`), `opened_by: autopilot` on an intent; it never upgrades a
-change, moves a requirement, runs cases, reasks an agent, starts a session on Fable, marks a
-change urgent in the gate queue (`cmd_urgent()`), or runs a check the read-only list refuses, and
+change, moves a requirement, runs cases, reasks an agent, starts a session on Fable, opens or
+steps a patch round (`NO_PATCH_AUTOPILOT`), marks a change urgent in the gate queue
+(`cmd_urgent()`), or runs a check the read-only list refuses, and
 it holds (`hold_causes()`) what touches `[autopilot] guards` (unset, the docs and `[review]
 irreversible` and `sensitive`), the running plugin's own code whatever `guards` says
 (`own_paths()`), or a reply's `- CONTRACT:`/`- RELAX:` line, ends a run whose own code changes

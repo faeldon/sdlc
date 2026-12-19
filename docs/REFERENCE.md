@@ -491,8 +491,9 @@ back to `check` when a path holds a newline, the list passes 16 KB, or there is 
 is read from the base branch alone, and the landing's gate, ship, the hand gate and
 `factory.py check` still run `check`, so nothing lands less checked. `commands.build` is the slow
 gate, run when a changed path matches `build_when`. A factory landing reuses its own earlier green
-build when a landing fix is all that changed since and touches no `build_when` or `[review]
-sensitive` path, on the same base with the same changes; `check` always runs. `commands.scan` looks for drift across the
+build when a patch round's paths, amended in, are all that changed since and touch no
+`build_when` or `[review] sensitive` path, on the same base with the same changes; `check` always
+runs. `commands.scan` looks for drift across the
 whole repo: `/sdlc:health` runs it,
 and it produces findings rather than a pass or fail. A task of your own named `doctor` or `health`
 is usually your scan; setup proposes it for `commands.scan`. It is unrelated to the plugin's
@@ -1128,7 +1129,7 @@ often the base branch has moved out of `[land] moves`, register-only moves aside
 place in a train (`2 of 3`) and
 what it waits on there (`waiting to stack on 140`), the current step timed against closed
 changes' landings (each step's time is kept in `runs/land-times.jsonl` as the next replaces it),
-or, for a step with no history or one that is open-ended (a conflict, a fix, a mend, a paid case
+or, for a step with no history or one that is open-ended (a conflict, a mend, a paid case
 run, a turn in a train), its elapsed time and `running`, never a made-up bar; and a stopped
 landing marked at its step with why, in Landing before its commit and after. Its next step names the
 landing, not `/sdlc:close` or `/sdlc:ship`, while it runs; once it stops, the card is in Needs you
@@ -1138,7 +1139,10 @@ on: fix what it names, then `/sdlc-factory:land`, or by hand `/sdlc:ship` before
 started in the background by `/sdlc-factory:land`, takes each step itself, ejects a change the gate
 found at fault and lands the rest, and stops at any other ejection, a train stop, checks to run
 again as stacked or a refused push, recording the stop and the way on in the change's
-`runs/land-step.md`. One loop runs at a time, under a run lock in the git common dir
+`runs/land-step.md`. The landing never edits code: a change whose landing review kept changes, or
+whose build doesn't follow an answer yet (the card's `unbuilt` row, an `unbuilt` signal at the
+landing), goes back to `/sdlc-factory:build NNN`, whose patch round builds them on its branch
+behind the person's yes, its decision standing, and lands after. One loop runs at a time, under a run lock in the git common dir
 (`sdlc-factory-train-run.lock`), and `train --cancel` stops it after the step in flight. While
 a loop holds that lock, each train card not stopped says `running unattended: train --run takes
 each step`; the board reads the lock only while a train card is under way, opening it read-only
@@ -2102,7 +2106,8 @@ changes a factory run built (`n`): `ejections`, the landing train's ejections by
 `review` or `refusal`; a `gate` one is a fault the train found, not the person's call), `stops`,
 the trains stopped, each once by the `train` its rows name (a row from before rows named their
 train counts once per change), and `fixes`, the fixes the person asked for at landing
-(`build/land-<n>.ask.md`). A stop before any change was committed records nothing. Each count is
+(`build/land-<n>.ask.md`, which a landing from before the patch round wrote; the landing no longer
+edits code, so a change since counts none there). A stop before any change was committed records nothing. Each count is
 null, never 0, when its `n` is 0. It is a reading, not a guard: a hand commit worded as a
 command's counts as the command's, and an edit to a change's own records on its branch is the
 change's, which `unmeasured` names.
@@ -2481,7 +2486,7 @@ the arbiter `dropped`; a run from before that has no `dropped`, read as unknown;
 build round, `round_check` when set) from the base branch's `.sdlc/config.toml` on each build
 before its review, and `check` on every change a landing gates, absent for a run with no gate
 file and read as unknown). The spec edits are read from the session transcripts, so a spec that a
-factory agent or a landing fixed counts none there; `Sdlc-Spec` measures that from git. Exploration
+factory agent or a landing from before the patch round fixed counts none there; `Sdlc-Spec` measures that from git. Exploration
 you mean to throw
 away goes under `stage: spike`, which owes no artifact; its cost is reported apart as
 `Sdlc-Spike`, never as rework.

@@ -240,11 +240,14 @@ per `- KEPT:` change saying what you did about it. Then every `- DECISION:` line
 time. The skill writes the report to `.sdlc/work/NNN-slug/build/round-N.md`, where the decisions are
 collected.
 
-A default a reviewer or the approver raised (a ledger line in `decisions.md` whose source isn't
-`builder`) that this round builds gets one line, `- BUILT: D<n>: <what you built>`. Only that line
-tells `factory.py ask` the build made the call: a reviewer's default the person confirms with no
-later round saying `- BUILT:` for it sends the change back for another build. Write it only for
-what the code now does, never for a default you left alone.
+Every answer a round builds gets one line, `- BUILT: D<n>: <what you built>`: an answer the
+person gave that changed a call (yours or another role's), a default a reviewer or the approver
+raised (a ledger line in `decisions.md` whose source isn't `builder`), and each answer a patch round
+sends you. Only that line tells `factory.py ask`, `status` and the board the build made the call:
+an answer no later round says `- BUILT:` for (or, for a line you raised, your reply once it is
+answered, which goes in the same round's report after it) reads as one the build doesn't follow,
+and sends the change back for another build, a patch round once it is at `stage: test`. Write it
+only for what the code now does, never for an answer you left alone.
 
 A requirement no test the repo can run could show (one judged by eye, or one that needs a live
 service the repo can't start) gets one line, `- UNTESTABLE: R<n>: <why>`. Once its round is

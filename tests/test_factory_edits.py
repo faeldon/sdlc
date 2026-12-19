@@ -173,7 +173,7 @@ def test_a_landing_stops_on_an_agent_s_edit(tmp_path, capsys):
     assert out["next"] != "stop", out
     before = factory.watched_texts(folder)
     (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
-    assert factory.session_edits(root, folder, "builder", "land-fix", "s-1", before)
+    assert factory.session_edits(root, folder, "resolver", "train-resolve", "s-1", before)
     _, out = _run(capsys, factory.landing.cmd_land_verdicts, root, "008")
     assert out["next"] == "stop" and any("decisions.md" in p for p in out["problems"]), out
 

@@ -322,7 +322,9 @@ def test_the_readme_names_every_way() -> None:
     """264 R15: the factory README's account of a stopped run, its `stop` row and its
     `runs/stopped.md` line, names every way `WAYS` holds."""
     lines = (ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").splitlines()
-    [row] = [line for line in lines if line.startswith("| `stop` |")]
+    # 456 R14: the patch round's table, after the loop's, has a `stop` row of its own.
+    loop = "\n".join(lines).split("<!-- patch steps -->")[0].splitlines()
+    [row] = [line for line in loop if line.startswith("| `stop` |")]
     at = next(i for i, line in enumerate(lines) if line.strip().startswith("runs/stopped.md"))
     record = " ".join(lines[at : at + 3])
     assert [w for w in factory.WAYS if f"`{w}`" not in row] == [], row

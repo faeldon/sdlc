@@ -1,0 +1,7 @@
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. This change is at stage: test, its decision made, and the person opened patch round 1 on it: build what follows, editing only what it needs, and run no git command. The decision, spec.md and decisions.md stay as they are. Report what you built in .sdlc/work/008-reopen-drafts/build/patch-1.md's reply, with one `- BUILT: D<n>: <what you built>` line for each answer below that the code now follows, and end it with ## Evidence. The person answered these in decisions.md, and the build doesn't follow them yet:
+D1: Page at 50? → 100
+Build each as answered. A review kept these changes, each `<round>: <role>: <change>`:
+land-1: code: src/a.py:1: x
+Make each. The person's words for this round, R1: name the flag keep_drafts
+
+A full run of the suite, when you want one, is `uv run --quiet --script <factory-script> check 008`: it waits for a gate slot.

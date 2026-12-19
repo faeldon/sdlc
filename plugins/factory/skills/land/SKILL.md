@@ -4,8 +4,6 @@ description: Land a batch of factory changes that are ready to land as one train
 argument-hint: "[NNN… — the ready changes to land; every one when none is named]"
 allowed-tools:
   - Read
-  - Write
-  - Edit
   - AskUserQuestion
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py config *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sdlc-path *)'
@@ -112,9 +110,7 @@ nit to file, its `shown` line, `[nit] <title> (<theme>, <cost>, <value>; <paths>
 its `close_cleanup_runs` is true, its cleanup, as its close runs each (`Deploy after its close:`,
 `Cleanup after its close:`); its `commands`, each close key its own `.sdlc/config.toml` sets,
 changes or removes (`key`, its `base` value and the value it `lands` with, under `What a close
-runs, as it sets it:`); and, for a change with `kept` (its last landing review kept changes, which
-ejected it), each of its `lines` and its `offer`, the words `yes, with a change` sends to its
-builder as the fix. Then the changes `excluded`, each with why and that `/sdlc:ship` from its
+runs, as it sets it:`). Then the changes `excluded`, each with why and that `/sdlc:ship` from its
 worktree lands it, and any `over_limit`, which the next landing takes.
 With an empty batch, say why and stop.
 
@@ -144,9 +140,11 @@ decision still open or assumed, an issue someone filed (`closes:`), a branch at 
 behind` commits behind the base branch (`behind`, with the paths both changed: the yes brings it
 up to date on the base at `train --begin`, before its first stack, and leaves out one whose
 conflict git can't settle, for the person), a resolved conflict no
-reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), a fix
-made while landing, a fix carried from an earlier landing (`carried`, shown as `Carried fix:`,
-which autopilot never lands), changes its last landing review kept (`kept`), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
+reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), what
+the build doesn't follow yet (`unbuilt`: an answer no build round built, changes its last landing
+review kept, a fix carried from a landing before the patch round, or a patch round that stopped,
+each naming `/sdlc-factory:build <NNN>`, whose patch round builds them; the landing never edits
+code), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
 skills' cases in scope (and any that failed, hit the
 environment, were inconclusive or skipped, or a host scope that didn't read), the host's probe
 refusing it or not reading (`probe`: the base branch's `[land] probe`, run by `land-check` for
@@ -169,7 +167,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its carried fixes made again as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 
@@ -185,16 +183,9 @@ right after what the preview holds, and stop.
 **Do nothing until the person says yes.** Approval is for this batch only. `leave one out` is
 the person naming which: run Step 0 again with the rest, and ask again. To change a proposed
 disposition, leave that change out and ship it with `/sdlc:ship`. `yes, with a change` approves
-the batch too, and asks for a fix for one or more changes in it before they are gated, another
-impact for one or more changes than its approver's, or both. For each fix, take the change and the
-person's words for it from what they typed in Other, or else ask for both as plain text. A change
-with `kept` is one to name here: when the person names it without words of their own, show its
-`offer` as plain text, for them to accept as written or edit, and take what they settle on as the
-fix's words. A change with `carried` (a fix the person asked for at an earlier landing, which a
-put-back took off its branch) is made again on a plain yes, as `Carried fix:` shows; when the
-person names it in `yes, with a change`, their words replace the carried fix: show the carried
-`words` as plain text first, for them to accept as written or edit, then its `kept` offer if it
-has one, and take what they settle on as the fix's words. For an impact, take each
+the batch too, with another impact for one or more changes than its approver's; it never asks for
+code. A change that needs code changed goes back to `/sdlc-factory:build <NNN>`, whose patch round
+builds it on the same branch, and lands after. For an impact, take each
 change and its impact from what they typed, each impact one of `major`, `minor`, `patch` or
 `none`; when a change or its impact is unclear, or what they typed isn't one of the four, ask for
 it as plain text. That is not a second approval, and nothing is written until Step 3. Then Step 3,
@@ -222,21 +213,13 @@ change's acceptance checks itself while its `checks.md` is the file this yes cov
 when every added or edited command passes the script's read-only list and the approver judges it
 harmless, and otherwise stops at `accept` for you.
 
-**Each fix the person asked for** (`yes, with a change`), one for each change they named: write
-their words at the end of that change's `decisions.md`, in its folder in its worktree (`Write` it
-with a `# Decisions` heading first when it doesn't exist), as one ticked line for the change,
-`- [x] R<n> (person, fix): <their words, as they gave them>`, `<n>` one past the highest `R`
-there, and pass one `--fix <NNN>=R<n>` to `--begin` for each change. The words never go on the
-command line, only their id. A carried fix needs no `--fix`: `--begin --by person` stores it
-itself, a `--fix` for that change replaces it, and any other `--by` over it is refused.
-
 **An impact the person gave** (`yes, with a change`), for each change they named: pass
 `--impact <NNN>=<part>` to `--begin`, `<part>` the one of `major`, `minor`, `patch` or `none` you
 took from their answer, never their words. `--begin` checks each against the batch and the four,
 and refuses any other `--by` than `person`; one equal to the approver's changes nothing.
 
 Then begin the train over the batch, in `land-check`'s order, with who passed the gate (and the
-fixes and the impacts, with `--by person` only):
+impacts, with `--by person` only):
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --begin <NNN…> --by <auto or person>
@@ -311,8 +294,8 @@ commands, and only one loop runs at a time (the run lock). The steps:
   (`train --eject <NNN>`): its branch goes back to its pre-train commit (`git reset --keep`; the
   `undo` is kept in the loop's output), with the reason and the gate file amended into its
   commit; the rest re-stack and the new tip is gated again. A put-back keeps the landing's
-  records, but not a fix's edit to the change's own documents, which goes with the fix's code; the
-  fix is carried (`runs/land-fix-carried`) for its next landing to show and make again. When the first change is at fault
+  records, and a patch round built since the change's own commit is amended into it at its next
+  `commit`. When the first change is at fault
   twice in a row, the base branch's own check is the likelier fault: the train stops.
 - **`review`**, **`arbitrate`**, **`mend`**: the change's landing round, as `land-verdicts` reads it:
   each missing reviewer, started together (`agent <NNN> --task land-review --role <role>`), the
@@ -325,17 +308,6 @@ commands, and only one loop runs at a time (the run lock). The steps:
   read-only list: the approver, in a fresh session, judges the changes (`agent <NNN> --task
   land-checks`), its reply filed in `.sdlc/work/NNN-slug/build/land-<n>.checks.md` under the hash
   of the file it judged; `CHECKS: HARMLESS` clears them, anything else stops at `accept`.
-- **`fix`**: each stored fix, once, as soon as its change sits in the stack (after its conflict's
-  resolution, if it had one), before any gate: `land-fix <NNN> --ask R<n>`, the change's own
-  builder (`agent <NNN> --task land-fix`), `land-fix <NNN> --commit`; the train then stacks what
-  is above it on the fixed commit, so the tip's gate and every reviewer at the run's depth read it.
-  A builder that finds the fix already made edits nothing and answers `FIX: ALREADY MADE` with its
-  `## Evidence`: `--commit` then amends nothing (`already_made`) and the train goes on to the gate
-  and the review as for any fix; with no such answer, an empty fix still stops. An edit to the
-  change's own `checks.md`, `plan.md` or `intent.md` is a fix, never its run records; a
-  `checks.md` it changed goes through `checks` before any `accept`.
-  A fix made while landing stays a signal for the change, so a later landing never passes it by
-  itself.
 - **`close`**: `land <NNN> --close`, from the main checkout: its own commits rebased onto the base
   past the `Close` commits before it, its `runs/land-train.md` and the landing's record amended
   in, and `sdlc.py close` merges, archives, removes its folder, worktree and branch, and pushes as
@@ -377,13 +349,13 @@ for, and this skill runs that one command, then the loop again in the background
   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --eject <NNN>
   ```
 
-  Its branch goes back to its pre-train commit with the reason amended in, and a fix the train
-  stored is carried, as for a gate's ejection. A `cause` `refusal` reads `eject` only while nothing
+  Its branch goes back to its pre-train commit with the reason amended in, as for a gate's
+  ejection. A `cause` `refusal` reads `eject` only while nothing
   in the change's worktree changed since it refused, its reason saying so: once the person fixed
   the cause there, the rerun's reading goes on at the step that refused, with no ejection and no
   new question, and the loop takes it. A change ejected for
-  changes its landing review kept lands through `/sdlc-factory:land <NNN>`, answered `yes, with a
-  change`, which offers them as the fix for its builder; otherwise the person lands it later with
+  changes its landing review kept goes back to `/sdlc-factory:build <NNN>`, whose patch round
+  builds them, then lands; otherwise the person lands it later with
   `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship` from its worktree only where the reason
   says `ship it by hand`.
 - `stop`: every change not landed goes back to its pre-train commit, and the train ends; then
@@ -431,8 +403,8 @@ Say whether the WAIT approved itself or the person approved it, how many times t
 and the base branch moved. When `ungated` is set, say that no gate ran and why, in its words. Then each change: landed (its `Close` commit and where it was
 archived), ejected (why, in the script's words; whether the loop made it on a gate fault, its
 `cause` `gate`, with its undo, or the person resumed past it; and what the person does next: for
-changes its landing review kept, `/sdlc-factory:land <NNN>`, answered `yes, with a change`, which
-offers them as the fix; otherwise `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship <NNN>`
+changes its landing review kept, `/sdlc-factory:build <NNN>`, whose patch round builds them,
+then `/sdlc-factory:land <NNN>`; otherwise `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship <NNN>`
 from its worktree only where the reason says `ship it by hand`), put back by a stop,
 excluded, or not reached. For a landed change, each acceptance check and its result (and again as stacked), the
 cases' score or why they were skipped (run before any stack), each undone item's disposition and

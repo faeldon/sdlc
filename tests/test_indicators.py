@@ -463,7 +463,7 @@ def test_a_test_drifts_only_with_the_code_it_loads() -> None:
 def test_a_golden_never_drifts() -> None:
     """200: a fixture or a prompt an exact test compares against loads nothing, whatever it names,
     and is never read."""
-    goldens = ["tests/fixtures/close-output.json", "tests/prompts/land-fix.txt"]
+    goldens = ["tests/fixtures/close-output.json", "tests/prompts/land-review.txt"]
     lookback = [("001-a", _change(*goldens, "src/drafts.py"))]
     lookback += [(f"00{n}-x", _change("src/drafts.py")) for n in range(2, 6)]
     asked: list[str] = []

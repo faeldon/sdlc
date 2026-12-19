@@ -231,7 +231,7 @@ HELP_ORDER = (
     "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "hold",
     "urgent", "restart", "upgrade", "move", "precheck",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
-    "cases", "land-fix", "ready", "sweep", "escapes", "report-dir", "score", "slice", "answer",
+    "cases", "ready", "sweep", "escapes", "report-dir", "score", "slice", "answer",
     "autopilot",
 )  # fmt: skip
 
@@ -293,6 +293,9 @@ DEFAULTS: dict = {
     # (`_evidence()`): regular expressions a host's own content check refuses, each match written
     # as `evidence.REDACTED` (`evidence_redact()`). Unset, only the credential shapes are.
     "evidence": {"redact": []},
+    # A patch round's review (456 R13), the base branch's alone (`_patch_cfg()`): reviewed past
+    # this many lines added and removed, 0 for every round.
+    "patch": {"review_lines": 200},
 }  # fmt: skip
 # A top-level key of `factory.toml` the factory still reads but is dropping (357 R1): what
 # replaces it, the release that stops reading it, and the value that makes its line a no-op. Its
@@ -345,10 +348,6 @@ STARTS = {
 }
 # First lines the loop reads, and each required change a reviewer lists below its verdict.
 VERDICT_RE = re.compile(r"^VERDICT: (PASS|CHANGES)\s*$")
-# The land-fix builder's answer, any `FIX:` line, so two that disagree are no answer; only
-# `FIX_MADE` goes on, when the fix it was asked for already holds and it edited nothing.
-FIX_RE = re.compile(r"^FIX: (\S.*?)\s*$")
-FIX_MADE = "ALREADY MADE"
 # The approver's answer on a `checks.md` changed since the person's yes (`--task land-checks`).
 CHECKS_RE = re.compile(r"^CHECKS: (HARMLESS|ESCALATE)\s*$")
 DECISION_RE = re.compile(r"^DECISION: (READY|ESCALATE)\s*$")
@@ -999,6 +998,8 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     warnings += park_warnings
     cfg["evidence"], evidence_warnings = _evidence(root)
     warnings += evidence_warnings
+    cfg["patch"], patch_warnings = _patch_cfg(root)
+    warnings += patch_warnings
     base_models = _base_factory(root).get("models", {})
     cfg["models"], models_warnings = _models(base_models)
     warnings += models_warnings
@@ -1051,6 +1052,11 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
         warnings.append(
             f"park is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
             "[park] applies once it lands"
+        )
+    if "patch" in data and data.get("patch") != _base_factory(root).get("patch"):
+        warnings.append(
+            f"patch is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
+            "[patch] applies once it lands"
         )
     if "evidence" in data and _evidence_table(data.get("evidence"))[0] != cfg["evidence"]:
         warnings.append(
@@ -1725,6 +1731,28 @@ def _round_command(root: Path, base: str, check: str) -> tuple[str, str, str | N
     return check, "full", f"ran [commands] check: {why}", None
 
 
+def _patch_command(
+    root: Path, base: str, check: str, base_tree: str
+) -> tuple[str, str, str | None, dict | None]:
+    """`_round_command()` for a patch round (456 R12): `round_check`, told in `ROUND_ENV` the paths
+    that differ from the round's `base_tree` and the change's fork, else `check`."""
+    fast = _base_command(root, base, "round_check")
+    if fast is None:
+        return check, "full", None, None
+    fork = _git(root, "merge-base", base, "HEAD")
+    _, paths = _patch_diff(root, base_tree)
+    joined = "\n".join(paths or [])
+    if fork is None or paths is None:
+        why = "no merge base with the base branch, or no diff git could read"
+    elif any("\n" in p for p in paths):
+        why = "a changed path holds a newline"
+    elif len(joined.encode("utf-8")) > CHANGED_MAX:
+        why = f"the changed paths are longer than {CHANGED_MAX} bytes"
+    else:
+        return fast, "round", None, dict(zip(ROUND_ENV, (joined, fork), strict=True))
+    return check, "full", f"ran [commands] check: {why}", None
+
+
 def risk_paths(paths: list[str], patterns: list[str]) -> list[str]:
     """The `paths` any of `patterns` names, in order: an entry ending in `/` names every path under
     it, any other is an fnmatch glob over the repo-relative path, its `*` crossing `/`. Copied
@@ -1795,7 +1823,11 @@ def snapshot_path(folder: Path, n: int) -> Path:
 
 def read_snapshot(folder: Path, n: int) -> dict[str, str] | None:
     """`build/round-<N>.files` as path → hash, or None when there is none."""
-    path = snapshot_path(folder, n)
+    return read_snapshot_file(snapshot_path(folder, n))
+
+
+def read_snapshot_file(path: Path) -> dict[str, str] | None:
+    """A snapshot file as path → hash, or None when there is none."""
     if not path.is_file():
         return None
     found = {}
@@ -1851,6 +1883,21 @@ def read_answered(folder: Path, n: int) -> dict | None:
     if not ids or None in ids:
         return None
     return {"decisions": ids, "report": last.group(1)}
+
+
+def answered_ids(root: Path, folder: Path) -> list[str]:
+    """Every id a vouched answered record of any round names (`read_answered()`), each once, by
+    round: the answers `agent --task decided` sent a builder session in the loop (456 R2)."""
+    rounds = []
+    for path in (folder / "build").glob("round-*.answered.md"):
+        if (n := path.name[len("round-") : -len(".answered.md")]).isdigit():
+            rounds.append(int(n))
+    found: list[str] = []
+    for n in sorted(rounds):
+        got = read_answered(folder, n)
+        if got and vouched(root, folder, answered_path(folder, n)):
+            found += got["decisions"]
+    return list(dict.fromkeys(found))
 
 
 def record_answer(root: Path, folder: Path, report: Path, decided: str, before: str | None) -> bool:
@@ -2486,6 +2533,7 @@ def _start_out(
     out.update(behind_base(root), warnings=warnings, refusals=[], question=None, preview=None)
     out["instructions"] = []
     out["fable"] = None
+    out["patch"] = None
     # A `claude` newer than the one whose rule matching was rechecked, as the last per-command
     # session found it (425): said once, never a refusal.
     where = _slot_dir(root)
@@ -2516,13 +2564,22 @@ def _start_out(
     # A park the run left (222 R11): reported, with whether it is past its deadline, so the skill
     # clears an expired one after the yes; written by nothing here.
     out["parked"] = parking.park_now(root, folder, cfg, _clock()) if purpose == "build" else None
-    if purpose == "build" and stage == "test" and tier in (1, 2):
-        # An escalated change, sent back: reported here, written only by `restart`, after the yes.
-        restart, why = restart_state(folder)
-        if restart:
-            out["restart"] = restart
+    if purpose == "build" and stage in ("test", "shipped") and tier in (1, 2):
+        # Another build round, a patch round (456 R9): a READY, an ESCALATE with only answers to
+        # build, or a change a train put back; written only by `patch`, after the yes.
+        patch, why = patch_offer(root, folder, stage)
+        if patch:
+            out["patch"] = patch
+        elif stage == "shipped":
+            out["refusals"].append(why or f"{folder.name} is shipped: there is nothing to build")
         else:
-            out["refusals"].append(why)
+            # An escalated change, sent back: reported here, written only by `restart`, after
+            # the yes.
+            restart, why = restart_state(folder)
+            if restart:
+                out["restart"] = restart
+            else:
+                out["refusals"].append(why)
     elif (tier, stage) not in STARTS[purpose]:
         allowed = " or ".join(f"tier {t} at stage: {s}" for t, s in sorted(STARTS[purpose]))
         out["refusals"].append(
@@ -2540,8 +2597,9 @@ def _start_out(
     chosen = fable or (purpose == "build" and fable_recorded(root, folder, first))
     out["models_at"], out["efforts_at"] = run_models(root, folder, cfg, tier, chosen)
     if fable:
-        rnd = restart["round"] if restart else newest_round(folder) + 1
-        out["fable"] = fable_offer(True, rnd)
+        # The round `fable_recorded()` is asked about above, so what `fable` records is read back
+        # (456 R26): the restart's round, else the run's first, never one past the newest.
+        out["fable"] = fable_offer(True, first)
     elif restart and purpose == "build":
         offered = not chosen and not is_fable(model_for("builder", cfg, tier, "full"))
         why = fable_reasons(root, ident, folder, restart) if offered else []
@@ -2557,7 +2615,12 @@ def _start_out(
     if building and (reask := start_reask(root, ident)):
         out[REASK] = reask
     out["waits_on"], out["hold"], out["released"] = [], None, None
-    if purpose == "build" and not out["refusals"]:
+    if purpose == "build" and not out["refusals"] and out["patch"]:
+        base = out["base"]
+        check = _base_command(root, base, "round_check") or _base_check(root, base)
+        out["question"] = patch_question(folder.name, out["patch"], check)
+        out["preview"] = patch_preview(folder.name, out["patch"], check)
+    elif purpose == "build" and not out["refusals"]:
         base = out["base"]
         check = _base_check(root, base)
         deps = depends_ids((folder / "intent.md").read_text(encoding="utf-8"))
@@ -3986,30 +4049,190 @@ def reply_path(source: str) -> str | None:
     return f"reviews/round-{m.group(2)}/{m.group(1)}.md"
 
 
-def unbuilt_defaults(folder: Path, lines: list[dict]) -> list[dict]:
-    """The defaults among the ledger's `lines` the build never made (218): a line a builder raised
-    is its own build, but one a reviewer or the approver raised counts as built only when a
-    builder report of a later round (`build/round-<R>.md`, R past the round its `source` names)
-    holds a `- BUILT: D<n>` line for it, outside a code fence (`unfenced_lines()`, 228 R8).
-    `cmd_ask()` passes the defaults the person kept (`KEPT_ANSWER`), autopilot's `hold_causes()`
-    the open ones it would answer. Each as its id, source and question."""
-    built: dict[str, int] = {}
-    for path in sorted((folder / "build").glob("round-*.md")):
-        m = re.fullmatch(r"round-(\d+)\.md", path.name)
-        if not m:
+# A patch round (456): another build round at `stage: test`, or on a change a train put back,
+# started only from the person's words, its files named apart from the loop's rounds
+# (`build/patch-<k>.*`, `reviews/patch-<k>/`), so `verdicts`, `newest_round()` and the round counts
+# never read one. Its ask record opens it (`cmd_patch()`), and a done or a stop record ends it
+# (`patch-verdicts --record`), each vouched before it is written; its builder report is
+# `build/patch-<k>.md`. `sdlc`'s `factory_records.py` keeps copies, pinned.
+PATCH_REPORT_RE = re.compile(r"^patch-(\d+)\.md$")
+PATCH_ASK_RE = re.compile(r"^patch-(\d+)\.ask\.md$")
+PATCH_RECORDS = {
+    "ask": "build/patch-{k}.ask.md", "report": "build/patch-{k}.md",
+    "gate": "build/patch-{k}.gate.md", "done": "build/patch-{k}.done.md",
+    "stop": "build/patch-{k}.stop.md", "snapshot": "build/patch-{k}.snapshot",
+    "amended": "build/patch-{k}.amended", "fixes": "build/patch-{k}.fixes",
+    "reviews": "reviews/patch-{k}",
+}  # fmt: skip
+# The ask record's lines (R10), and the end records' (R14).
+PATCH_ANSWER_RE = re.compile(r"^ANSWER: (D\d+)\s*$")
+PATCH_KEPT_RE = re.compile(r"^KEPT: ((?:land|patch)-\d+): ([a-z]+): (.+?)\s*$")
+PATCH_DIRECTION_RE = re.compile(r"^DIRECTION: (R\d+)\s*$")
+PATCH_BASE_RE = re.compile(r"^BASE-TREE: ([0-9a-f]{40,64})\s*$")
+PATCH_UNTRACKED_RE = re.compile(r"^UNTRACKED: (.+?)\s*$")
+PATCH_WHY_RE = re.compile(r"^WHY: (.+?)\s*$")
+PATCH_REVIEWED_RE = re.compile(r"^REVIEWED: (yes|no)\s*$")
+
+
+def patch_path(folder: Path, k: int, record: str) -> Path:
+    """Patch round `k`'s record `record` (a `PATCH_RECORDS` key) in change `folder`."""
+    return folder / PATCH_RECORDS[record].format(k=k)
+
+
+def patch_rounds(folder: Path) -> list[int]:
+    """Every patch round an ask record names, in order, vouched or not."""
+    found = [PATCH_ASK_RE.match(p.name) for p in (folder / "build").glob("patch-*.ask.md")]
+    return sorted(int(m.group(1)) for m in found if m)
+
+
+def read_patch_ask(folder: Path, k: int) -> dict | None:
+    """Patch round `k`'s ask record (R10) as `{answers, kept, directions, base, untracked}`, `kept`
+    each `{round, role, change}`; None when it is missing, a line of it won't read, or it holds
+    other than exactly one `BASE-TREE:` line."""
+    try:
+        lines = patch_path(folder, k, "ask").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    out: dict = {"answers": [], "kept": [], "directions": [], "base": None, "untracked": []}
+    for line in filter(None, lines):
+        if m := PATCH_ANSWER_RE.match(line):
+            out["answers"].append(m.group(1))
+        elif m := PATCH_KEPT_RE.match(line):
+            out["kept"].append({"round": m.group(1), "role": m.group(2), "change": m.group(3)})
+        elif m := PATCH_DIRECTION_RE.match(line):
+            out["directions"].append(m.group(1))
+        elif m := PATCH_BASE_RE.match(line):
+            if out["base"] is not None:
+                return None
+            out["base"] = m.group(1)
+        elif m := PATCH_UNTRACKED_RE.match(line):
+            out["untracked"].append(m.group(1))
+        else:
+            return None
+    return out if out["base"] is not None else None
+
+
+def patch_asks(root: Path, folder: Path) -> dict[int, dict]:
+    """Every patch round's ask record the records ledger vouches for, by round."""
+    found = {}
+    for k in patch_rounds(folder):
+        if vouched(root, folder, patch_path(folder, k, "ask")) and (
+            ask := read_patch_ask(folder, k)
+        ):
+            found[k] = ask
+    return found
+
+
+def patch_state(root: Path, folder: Path) -> dict | None:
+    """The newest patch round whose ask record the records ledger vouches for, as `{round, state,
+    why}`: `done` with a vouched done record, `stopped` with a vouched stop record (its `WHY:`),
+    else `running`; None with none. An ask record the ledger doesn't vouch for opens nothing."""
+    for k in reversed(patch_rounds(folder)):
+        if not vouched(root, folder, patch_path(folder, k, "ask")):
             continue
-        for line in unfenced_lines(path.read_text(encoding="utf-8")):
+        if vouched(root, folder, patch_path(folder, k, "done")):
+            return {"round": k, "state": "done", "why": None}
+        stop = patch_path(folder, k, "stop")
+        if vouched(root, folder, stop):
+            lines = stop.read_text(encoding="utf-8").splitlines()
+            why = next((m.group(1) for x in lines if (m := PATCH_WHY_RE.match(x))), None)
+            return {"round": k, "state": "stopped", "why": why or "no WHY: line"}
+        return {"round": k, "state": "running", "why": None}
+    return None
+
+
+def done_patches(root: Path, folder: Path) -> set[int]:
+    """The patch rounds that ended `done`: a vouched ask record and a vouched done record."""
+    return {
+        k
+        for k in patch_rounds(folder)
+        if vouched(root, folder, patch_path(folder, k, "ask"))
+        and vouched(root, folder, patch_path(folder, k, "done"))
+    }
+
+
+def built_lines(folder: Path, done: set[int]) -> tuple[dict[str, int], set[str]]:
+    """Every unfenced `- BUILT: D<n>` line the builder wrote (`unfenced_lines()`): by id, the newest
+    loop round whose report (`build/round-<R>.md`) holds one, and the ids the report of a patch
+    round in `done` (`build/patch-<k>.md`) holds (R15): a running or stopped round's builds
+    nothing yet."""
+    rounds: dict[str, int] = {}
+    patched: set[str] = set()
+    for path in (folder / "build").glob("*.md"):
+        m, p = re.fullmatch(r"round-(\d+)\.md", path.name), PATCH_REPORT_RE.match(path.name)
+        if not (m or (p and int(p.group(1)) in done)):
+            continue
+        for line in unfenced_lines(path.read_text(encoding="utf-8", errors="replace")):
             if b := BUILT_RE.match(line):
-                built[b.group(1)] = max(built.get(b.group(1), 0), int(m.group(1)))
+                if p:
+                    patched.add(b.group(1))
+                else:
+                    rounds[b.group(1)] = max(rounds.get(b.group(1), 0), int(m.group(1)))
+    return rounds, patched
+
+
+def built_after_raise(folder: Path, d: dict) -> bool:
+    """Whether ledger line `d`, one the builder raised (`builder round <N>`), is built in its own
+    round (456 R28): the round's report, `build/round-<N>.md`, holds an unfenced `- BUILT: D<n>`
+    line after the unfenced `- DECISION:` line of `d`'s kind that raised it, its first line's text
+    (any `(supersedes D<n>)` taken off) the start of `d`'s question, as the builder's reply to
+    `agent --task decided` is appended there."""
+    raised = re.fullmatch(r"builder round (\d+)", d["source"])
+    try:
+        text = (folder / "build" / f"round-{raised.group(1)}.md").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except (AttributeError, OSError):
+        return False
+    seen = False
+    for line in unfenced_lines(text):
+        if not seen and (m := RAISED_RE.match(line)) and m.group(1) == d["kind"]:
+            named = SUPERSEDES_RE.match(m.group(3))
+            first = named.group(2) if named else m.group(3)
+            seen = d["text"] == first or d["text"].startswith(first + " ")
+        elif seen and (b := BUILT_RE.match(line)) and b.group(1) == d["id"]:
+            return True
+    return False
+
+
+def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
+    """The decided lines whose answer the build doesn't follow (456 R1), read from disk alone: a
+    blocking or default line the person or autopilot decided that is a *changed answer* (its words,
+    any ` @ <version>` dropped, neither `KEPT_ANSWER` nor `CONFIRMED`) or a *kept default* a role
+    other than the builder raised (218). Built when a builder report of a round past the one its
+    `source` names, or a `done` patch round's report (`done_patches()`, R15), holds an unfenced
+    `- BUILT: D<n>` line for it, or, for a line the builder raised, its own round's report after
+    the line that raised it (`built_after_raise()`, R28); a changed answer also when a vouched
+    directed record names it (`record_directed()`), or a vouched answered record
+    (`record_answer()`, which a first `agent --task decided` writes in its place, 456 R2): the
+    answer a builder was sent in the loop, which is how a run from before the `BUILT` rule reads
+    its loop answers built (R2). Settled, superseded, look and finding lines never are. Each as
+    `{id, source, question, why}`, `why` `changed` or `kept`, in id order."""
+    rounds, patched = built_lines(folder, done_patches(root, folder))
+    directed: set[str] | None = None
     found = []
-    for d in lines:
-        if d["kind"] != "default" or d["source"].startswith("builder"):
+    for d in sorted(read_ledger(folder), key=lambda d: int(d["id"][1:])):
+        if not d["decided"] or d["kind"] not in ("blocking", "default"):
+            continue
+        words = answer_version(d["answer"] or "")[0]
+        if words not in (KEPT_ANSWER, CONFIRMED):
+            why = "changed"
+        elif d["kind"] == "default" and not d["source"].startswith("builder"):
+            why = "kept"
+        else:
             continue
         # A source naming no round (a supervisor's) reads as round 0: any `- BUILT:` line counts.
         raised = re.search(r"round (\d+)$", d["source"])
-        if built.get(d["id"], 0) > (int(raised.group(1)) if raised else 0):
+        if rounds.get(d["id"], 0) > (int(raised.group(1)) if raised else 0) or d["id"] in patched:
             continue
-        found.append({"id": d["id"], "source": d["source"], "question": d["text"]})
+        if built_after_raise(folder, d):
+            continue
+        if why == "changed":
+            if directed is None:
+                directed = {*directed_ids(root, folder, 1), *answered_ids(root, folder)}
+            if d["id"] in directed:
+                continue
+        found.append({"id": d["id"], "source": d["source"], "question": d["text"], "why": why})
     return found
 
 
@@ -4063,12 +4286,11 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     refused.
 
     With `answered`, the ids the person just answered, comma-separated (never their words), it
-    also says `next`: `decide` while any line is open; `rebuild` when an answer (a look's aside)
-    isn't `KEPT_ANSWER`, so the build doesn't follow it, or one that is kept a default the build
-    never made (`unbuilt`, `unbuilt_defaults()`, listed with any `next`), `then` naming how
-    (`/sdlc-factory:build NNN` for an ESCALATE, `/sdlc:ship NNN` for a READY, which `restart`
-    refuses); `gate` while a `gate` reason isn't cleared, `then` `sdlc.py gate NNN`; `ship`
-    otherwise. An id that isn't a decided line is refused."""
+    also says `next`: `decide` while any line is open; `rebuild` while any answer in the whole
+    ledger is one the build doesn't follow (`unbuilt`, `unbuilt_answers()`, listed with any
+    `next`, 456 R3), `then` naming `/sdlc-factory:build NNN`, whose patch round builds it, for a
+    READY as for an ESCALATE; `gate` while a `gate` reason isn't cleared, `then` `sdlc.py gate
+    NNN`; `ship` otherwise. An id that isn't a decided line is refused."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -4110,19 +4332,14 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
             return emit({"refusals": [f"{said} isn't a decided line in decisions.md"]}, 1)
         number = folder.name.split("-", 1)[0]
         gate = out["gate"]
-        # A default kept `@ <version>` is kept: its words decide (274 R3).
-        words = {d["id"]: answer_version(d["answer"] or "")[0] for d in ledger}
-        kept = [d for d in ledger if d["id"] in ids and words[d["id"]] == KEPT_ANSWER]
-        out["unbuilt"] = unbuilt_defaults(folder, kept)
+        # The whole ledger's, never only the ids passed (456 R3): an answer given at an earlier
+        # decide, never built, is still one the build doesn't follow.
+        out["unbuilt"] = unbuilt_answers(root, folder)
         if items:
             out["next"] = "decide"
-        elif out["unbuilt"] or any(
-            by_id[i]["kind"] in ("blocking", "default") and words[i] != KEPT_ANSWER for i in ids
-        ):
-            out["next"] = "rebuild"
-            out["then"] = (
-                f"/sdlc:ship {number}" if decision == "READY" else f"/sdlc-factory:build {number}"
-            )
+        elif out["unbuilt"]:
+            # A patch round builds them, for a READY as for an ESCALATE (R9).
+            out["next"], out["then"] = "rebuild", f"/sdlc-factory:build {number}"
         elif gate and not all(r["cleared"] for r in gate["reasons"]):
             out["next"], out["then"] = "gate", f"sdlc.py gate {number}"
         else:
@@ -5556,14 +5773,15 @@ def fable_offer(chosen: bool, rnd: int, offered: bool = False, why: list[str] = 
 
 def fable_refusals(root: Path, purpose: str, stage: str | None, start: dict) -> list[str]:
     """Why `--model fable` can't name Fable for this run (454 R8): autopilot's run, a spec's
-    gate, or a next builder session that would be resumed, not new."""
+    gate, or a next builder session that would be resumed, not new: a patch round's always is
+    (456 R9)."""
     out = []
     if autopilot_running(root):
         out.append("autopilot never runs a session on Fable: only the person's word puts one there")
     if purpose != "build":
         out.append(f"--model fable is for --for build: the builder alone runs on Fable, not a "
                    f"{purpose}")  # fmt: skip
-    if stage == "build" or start.get("upgraded") or start.get(REASK):
+    if stage == "build" or start.get("upgraded") or start.get(REASK) or start.get("patch"):
         out.append(
             "the run's next builder session would be resumed, not new: Fable starts only with a "
             "new session"
@@ -7437,11 +7655,15 @@ def cli_check(root: Path, args) -> int:
     return cmd_check(root, args.id)
 
 
-def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
+def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = False) -> int:
     """`cmd_gate()`'s body, under its command's memo (`memo_call`)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
+    if patch and (land or build):
+        return emit({"refusals": ["--patch gates a patch round: never with --land or --build"]}, 1)
+    if patch and autopilot_running(root):
+        return emit({"refusals": [NO_PATCH_AUTOPILOT]}, 1)
     if build and not land:
         why = "--build runs only with --land: the build runs once at a landing train's tip"
         return emit({"refusals": [why]}, 1)
@@ -7454,7 +7676,21 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
         why = f"the base branch's .sdlc/config.toml has no [commands] {key}"
         return emit({"refusals": [why]}, 1)
     scope, fallback, extra = "full", None, None
-    if not land:
+    if patch:
+        # A patch round's gate (456 R12): `round_check`, told the paths that differ from the
+        # round's `BASE-TREE`, else `check`; its build the round's own diff.
+        state = patch_state(root, folder)
+        if not state or state["state"] != "running":
+            return emit({"refusals": ["no patch round is running: patch opens one"]}, 1)
+        n = state["round"]
+        ask = patch_asks(root, folder)[n]
+        path, built = patch_path(folder, n, "gate"), patch_build_id(root, ask["base"])
+        if built is None:
+            return emit({"refusals": ["git couldn't read the patch round's diff"]}, 1)
+        if why := _unvouched_refusal(root, folder, path):
+            return emit({"change": folder.name, "refusals": [why]}, 1)
+        command, scope, fallback, extra = _patch_command(root, base, command, ask["base"])
+    elif not land:
         # A build round runs the base branch's `round_check` when it names one (321 R2).
         command, scope, fallback, extra = _round_command(root, base, command)
     if land:
@@ -7472,7 +7708,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
         built = landed_build(root)
         # Before the tree is hashed, so the gate finds it as the record leaves it.
         _record_land(root, folder, "gate")
-    else:
+    elif not patch:
         n = build_round(folder)
         if n == 0:
             return emit({"refusals": ["no builder report yet: build/round-1.md comes first"]}, 1)
@@ -7521,6 +7757,10 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
     # Busy only with the tree as the check found it: a check that edited the change and answered
     # busy is a failed attempt, or the next attempt's snapshot would take the edit in unseen.
+    if busy and not changed and patch:
+        # A patch round never parks: the person reruns it once the resource is free.
+        why = f"the check said its resource is busy: rerun gate {ident} --patch once it is free"
+        return emit({"change": folder.name, "refusals": [why]}, 1)
     if busy and not changed:
         return parking._gate_busy(root, folder, n, busy, cfg, land)
     verdict = "PASS" if code == 0 and not changed else "FAIL"
@@ -7559,10 +7799,12 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
         why = f"couldn't vouch for {path.relative_to(folder).as_posix()}, so wrote nothing: {e}"
         return emit({"change": folder.name, "refusals": [why]}, 1)
     path.write_text(text, encoding="utf-8", newline="\n")
-    if not land:
+    if not land and not patch:
         # An attempt that wasn't busy ends a build round's park (R5).
         (folder / PARKED).unlink(missing_ok=True)
     out = {"change": folder.name, "round": n, "attempt": attempt, "verdict": verdict}
+    if patch:
+        out.update(round=None, patch=n)
     out.update(exit=exit_text, seconds=seconds, waited=waited, slot=slot, tree=tree, scope=scope)
     if fallback:
         out["why"] = fallback
@@ -7571,7 +7813,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool) -> int:
 
 
 @memo_call
-def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) -> int:
+def cmd_gate(
+    root: Path, ident: str, land: bool = False, build: bool = False, patch: bool = False
+) -> int:
     """Run the base branch's `[commands] check` in the change's worktree on its newest build, and
     add the attempt to `build/round-<N>.gate.md`; with `land`, on the change as a landing rebased
     it, into `build/land-<n>.gate.md`. With `land` and `build`, its `[commands] build` instead,
@@ -7582,8 +7826,9 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
     `check`). PASS only on exit 0, within `GATE_TIMEOUT`, with
     the tree as it found it. Writes only that file, its copy of the output holding no path of
     this machine's (`_placeholders()`): the record is committed with the change. git's answers
-    are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken."""
-    return _gate_step(root, ident, land, build)
+    are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken. With
+    `patch`, on the running patch round's build, into `build/patch-<k>.gate.md` (456 R12)."""
+    return _gate_step(root, ident, land, build, patch)
 
 
 @command(
@@ -7592,9 +7837,10 @@ def cmd_gate(root: Path, ident: str, land: bool = False, build: bool = False) ->
     arg("id"),
     arg("--land", action="store_true", help="on the change as a landing rebased it"),
     arg("--build", action="store_true", help="with --land: [commands] build, at a train's tip"),
+    arg("--patch", action="store_true", help="on the running patch round's build (456)"),
 )
 def cli_gate(root: Path, args) -> int:
-    return cmd_gate(root, args.id, args.land, args.build)
+    return cmd_gate(root, args.id, args.land, args.build, args.patch)
 
 
 # How often `park --wait` reads the record again, in seconds.
@@ -8359,6 +8605,587 @@ def cli_restart(root: Path, args) -> int:
     return cmd_restart(root, args.id, args.words)
 
 
+# ---------------------------------------------------------------- the patch round (456)
+#
+# Another build round at `stage: test`, or on a change a train put back, opened only by the
+# person's yes to the build skill's question (`start`'s `patch`, R9): the builder resumed on the
+# answers the build doesn't follow (`unbuilt_answers()`), the landing's kept lines, a carried fix,
+# or the person's words; the base branch's round check on its own paths; a review only when due
+# (`patch_review_due()`); and a done or a stop record. `decision.md`, `spec.md` and the stage are
+# never touched (R16), and no approver runs. Its steps are `patch-verdicts`' (`PATCH_STEPS`), each
+# a row of the factory README's patch table, and autopilot takes none of them (R23).
+PATCH_TASKS = ("patch", "patch-fix", "patch-review", "patch-mend")
+PATCH_STEPS = ("build", "gate", "fix", "review", "mend", "done", "stop")
+# The step `patch-verdicts` must name for each task to run.
+PATCH_TASK_STEP = {"patch": "build", "patch-fix": "fix", "patch-review": "review",
+                   "patch-mend": "mend"}  # fmt: skip
+# The person's words for a patch round, written by the build skill after the yes (R10).
+PATCH_WORDS_RE = re.compile(r"^- \[x\] (R\d+) \(person, patch\): (.+?)\s*$")
+# A red patch gate goes back to the builder this many times; the next red stops the round (R12).
+PATCH_FIXES = 2
+PATCH_DONE, PATCH_STOP = "DONE", "STOP"
+NO_PATCH_AUTOPILOT = "autopilot never runs a patch round: it is the person's, behind their yes"
+
+
+def read_patch_words(folder: Path, ident: str) -> str | None:
+    """The words of `ident` (`R3`) for a patch round: the person's `(person, patch)` line, or a
+    carried fix's `(person, fix)` line (`landing.read_fix_words()`); None for neither."""
+    path = folder / "decisions.md"
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        m = PATCH_WORDS_RE.match(line)
+        if m and m.group(1) == ident:
+            return m.group(2)
+    return landing.read_fix_words(folder, ident)
+
+
+def worktree_tree(root: Path) -> str | None:
+    """The worktree as git would commit it with every change staged, untracked files included and
+    ignored ones not: a tree object written through a temporary index, a copy of the real one so
+    an unchanged file isn't hashed again, never the real index. Unreferenced, so `git gc` prunes
+    it; it dirties no checkout and moves no ref (R10). None when git can't write it."""
+    index = _git(root, "rev-parse", "--git-path", "index")
+    if index is None:
+        return None
+    real = Path(index) if Path(index).is_absolute() else root / index
+    with tempfile.TemporaryDirectory() as tmp:
+        temp = Path(tmp) / "index"
+        steps = [["add", "-A"], ["write-tree"]]
+        if real.is_file():
+            shutil.copyfile(real, temp)
+        else:
+            steps.insert(0, ["read-tree", "HEAD"])
+        done = None
+        for step in steps:
+            _git_forget()
+            try:
+                done = subprocess.run(
+                    ["git", "-C", str(root), *step], capture_output=True, encoding="utf-8",
+                    env=git_env({"GIT_INDEX_FILE": str(temp)}),
+                )  # fmt: skip
+            except OSError:
+                return None
+            if done.returncode:
+                return None
+    return done.stdout.strip() or None if done else None
+
+
+def _patch_diff(root: Path, base_tree: str) -> tuple[str | None, list[str] | None]:
+    """The worktree's tree now (`worktree_tree()`) and the paths that differ from `base_tree`
+    outside the change folders, or `(None, None)` when git can't say."""
+    now = worktree_tree(root)
+    if now is None:
+        return None, None
+    names = _git_z(root, "diff-tree", "-r", "--name-only", "-z", "--no-renames", base_tree, now)
+    if names is None:
+        return now, None
+    work = work_rel(root) + "/"
+    return now, sorted(p for p in names if not p.startswith(work))
+
+
+def patch_build_id(root: Path, base_tree: str) -> str | None:
+    """A patch round's build as its gate judges it (R12): a hash of its diff from `base_tree`
+    outside the change folders, so its own records never make it a new build."""
+    now = worktree_tree(root)
+    if now is None:
+        return None
+    raw = _git(
+        root, "diff-tree", "-r", "--no-renames", base_tree, now, "--", ".",
+        f":(exclude){work_rel(root)}",
+    )  # fmt: skip
+    if raw is None:
+        return None
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def patch_lines(root: Path, base_tree: str, now: str) -> int | None:
+    """The lines a patch round added and removed outside the change folders (`--numstat`), or None
+    when a binary file is among them, which counts as past any limit (R13), or git can't say."""
+    out = _git(
+        root, "diff-tree", "-r", "--numstat", "--no-renames", base_tree, now, "--", ".",
+        f":(exclude){work_rel(root)}",
+    )  # fmt: skip
+    if out is None:
+        return None
+    total = 0
+    for line in out.splitlines():
+        added, _, rest = line.partition("\t")
+        removed = rest.partition("\t")[0]
+        if not (added.isdigit() and removed.isdigit()):
+            return None
+        total += int(added) + int(removed)
+    return total
+
+
+def _patch_cfg(root: Path) -> tuple[dict, list[str]]:
+    """`[patch]`, the base branch's alone (R13): `review_lines`, a whole number, 0 for always."""
+    table = _base_factory(root).get("patch", {})
+    out = dict(DEFAULTS["patch"])
+    if not isinstance(table, dict):
+        return out, ["patch must be a table: review_lines"]
+    warnings = [f"unknown key patch.{k}" for k in table if k not in out]
+    lines = table.get("review_lines", out["review_lines"])
+    if isinstance(lines, int) and not isinstance(lines, bool) and lines >= 0:
+        out["review_lines"] = lines
+    else:
+        warnings.append("patch.review_lines must be a whole number, 0 for every round")
+    return out, warnings
+
+
+def patch_review_due(
+    root: Path, cfg: dict, paths: list[str], lines: int | None
+) -> tuple[bool, str]:
+    """Whether a patch round's diff is reviewed (R13), and why: its `paths` match the base
+    branch's `[review] sensitive`, or its `lines` (`patch_lines()`, None past any limit) exceed the
+    base branch's `[patch] review_lines`, 0 meaning always. The change's own `factory.toml` is
+    never read for it."""
+    base = _base(root)
+    hit = risk_paths(paths, _sensitive(root, base)) if base else []
+    if hit:
+        return True, f"it touches a sensitive path: {', '.join(hit)}"
+    limit = cfg["patch"]["review_lines"]
+    if limit == 0:
+        return True, "the base branch's [patch] review_lines is 0: every patch round is reviewed"
+    if lines is None:
+        return True, "it changes a binary file, which counts as past [patch] review_lines"
+    if lines > limit:
+        return (
+            True,
+            f"it changes {lines} lines, past the base branch's [patch] review_lines {limit}",
+        )
+    return False, f"it changes {lines} lines and no sensitive path"
+
+
+def patch_mended(folder: Path, k: int) -> set[str]:
+    """The roles mended once in patch round `k`, from `runs/mended`'s `<role> patch-<k>` lines,
+    which `mended()` and `reasked()` skip."""
+    path = folder / MENDED
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return {role for role, _, rnd in (ln.partition(" ") for ln in lines) if rnd == f"patch-{k}"}
+
+
+def patch_fixes(folder: Path, k: int) -> int:
+    """How many times patch round `k`'s builder was sent its red gate (`build/patch-<k>.fixes`)."""
+    path = patch_path(folder, k, "fixes")
+    return len(path.read_text(encoding="utf-8").split()) if path.is_file() else 0
+
+
+def patch_reviews(folder: Path, k: int, roles: list[str]) -> dict[str, dict]:
+    """Patch round `k`'s replies by role, each `{verdict, changes}` as `opening()` reads it, its
+    verdict None when it reads none."""
+    found = {}
+    for role in roles:
+        path = patch_path(folder, k, "reviews") / f"{role}.md"
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        hit = opening(lines, VERDICT_RE)
+        changes = (
+            [c.group(1) for c in map(CHANGE_RE.match, lines[hit[0] + 1 :]) if c] if hit else []
+        )
+        found[role] = {"verdict": hit[1].group(1) if hit else None, "changes": changes}
+    return found
+
+
+def patch_kept(root: Path, folder: Path, asks: dict[int, dict]) -> list[str]:
+    """The kept lines a patch round is offered (R9), `<round>: <role>: <change>`: the newest
+    landing round's kept lines (`landing.kept_at_landing()`) while no ask names that round, and
+    the changes a stopped patch round's review asked for while no later ask names that round."""
+    named = {kept["round"] for ask in asks.values() for kept in ask["kept"]}
+    out = []
+    seen = landing.kept_at_landing(folder)
+    if seen and f"land-{seen['round']}" not in named:
+        out += [f"land-{seen['round']}: {line}" for line in seen["lines"]]
+    for k in sorted(asks, reverse=True):
+        if not vouched(root, folder, patch_path(folder, k, "stop")):
+            break
+        if f"patch-{k}" in named:
+            break
+        reviews = patch_reviews(folder, k, list(REVIEWERS))
+        asked = [f"patch-{k}: {role}: {c}" for role, r in reviews.items() for c in r["changes"]]
+        if asked:
+            out += asked
+            break
+    return out
+
+
+def _unlanded_shipped(root: Path, folder: Path) -> bool:
+    """Whether a change at `stage: shipped` is one a train put back: no `Close` commit for it on
+    the base branch, and its landing commit (`landing._landing_commit()`) in its worktree."""
+    base = _base(root)
+    if base is None:
+        return False
+    closed = _git(root, "log", f"refs/heads/{base}", "--first-parent", "--format=%s",
+                  f"--grep=^Close {folder.name}$")  # fmt: skip
+    return not closed and landing._landing_commit(root, folder.name) is not None
+
+
+def patch_offer(root: Path, folder: Path, stage: str | None) -> tuple[dict | None, str | None]:
+    """The patch round `start --for build` offers (R9), or None and why not, writing nothing:
+    `{round, answers, kept, carried, words_required, review, running}`. At `stage: test` for a READY
+    always; for an ESCALATE only with answers the build doesn't follow, nothing open (no pending
+    or assumed line, no current look) and no `## Reconsider the approach`, else None (a restart);
+    at `stage: shipped` for a change a train put back (`_unlanded_shipped()`). `words_required`
+    when there is nothing to build: no answer, no kept line and no carried fix. A round already
+    running is offered again to resume, `running` true."""
+    if stage == "shipped":
+        if not _unlanded_shipped(root, folder):
+            return None, f"{folder.name} is shipped and landed: there is nothing to patch"
+    elif stage == "test":
+        decision, problem = read_decision(folder)
+        if problem or decision not in ("READY", "ESCALATE"):
+            return None, None  # `restart_state()` says why
+        if decision == "ESCALATE":
+            ledger = read_ledger(folder)
+            opened = [
+                d for d in ledger if d["open"] and d["kind"] in ("blocking", "default", "look")
+            ]
+            text = (folder / "decision.md").read_text(encoding="utf-8")
+            if opened or reconsider_section(text) is not None or not unbuilt_answers(root, folder):
+                return None, None
+    else:
+        return None, None
+    asks = patch_asks(root, folder)
+    state = patch_state(root, folder)
+    running = bool(state and state["state"] == "running")
+    ledger = {d["id"]: d for d in read_ledger(folder)}
+    answers = [{**u, "answer": ledger[u["id"]]["answer"]} for u in unbuilt_answers(root, folder)]
+    carried = landing.carried_fix(root, folder)
+    if carried:
+        done = done_patches(root, folder)
+        if any(carried["ask"] in asks[k]["directions"] for k in done if k in asks):
+            carried = None
+    kept = patch_kept(root, folder, asks)
+    base = _base(root)
+    sensitive = bool(base and risk_paths(_changed_paths(root, base), _sensitive(root, base)))
+    rnd = state["round"] if running else max(patch_rounds(folder), default=0) + 1
+    out = {
+        "round": rnd, "answers": answers, "kept": kept, "carried": carried,
+        "words_required": not (answers or kept or carried), "running": running,
+        "review": {"sensitive": sensitive, "lines": _patch_cfg(root)[0]["review_lines"]},
+    }  # fmt: skip
+    return out, None
+
+
+def patch_question(name: str, patch: dict, check: str | None) -> str:
+    """The build skill's question for a patch round (R9), worded by the script."""
+    if patch["running"]:
+        return (f"Go on with patch round {patch['round']} on {name}, where its steps stopped? "
+                "(yes / no)")  # fmt: skip
+    built = [u["id"] for u in patch["answers"]]
+    what = []
+    if built:
+        what.append(f"the answers {', '.join(built)}")
+    if patch["kept"]:
+        what.append(f"{len(patch['kept'])} kept change(s)")
+    if patch["carried"]:
+        what.append(f"the carried fix {patch['carried']['ask']}")
+    builds = " and ".join(what) or "your words"
+    gate = f"the base branch's round check ({check})" if check else "no gate"
+    review = (
+        "reviewed at full depth"
+        if patch["review"]["sensitive"] or patch["review"]["lines"] == 0
+        else f"reviewed only past {patch['review']['lines']} lines or on a sensitive path"
+    )
+    answers = "(yes, <words> / no)" if patch["words_required"] else "(yes / yes, <words> / no)"
+    return (
+        f"Patch {name} in patch round {patch['round']}: the builder, resumed, builds {builds}, "
+        f"{gate} gates it (up to {PATCH_FIXES} fixes), {review}, the decision and the stage "
+        f"stand, all left uncommitted? {answers}"
+    )
+
+
+def patch_preview(name: str, patch: dict, check: str | None) -> str:
+    """What a patch round's yes approves, for the question's preview."""
+    lines = [f"Patch round {patch['round']} on {name}", ""]
+    if patch["running"]:
+        lines += ["Resumes the round where its steps stopped.", ""]
+    lines.append("Answers the build doesn't follow:")
+    lines += [f"  {u['id']} ({u['source']}): {u['question']} → {u['answer']}"
+              for u in patch["answers"]] or ["  none"]  # fmt: skip
+    lines.append("Kept changes:")
+    lines += [f"  {k}" for k in patch["kept"]] or ["  none"]
+    carried = patch["carried"]
+    lines.append(f"Carried fix: {carried['ask']}: {carried['words']}" if carried else
+                 "Carried fix: none")  # fmt: skip
+    if patch["words_required"]:
+        lines.append("Nothing to build: the yes needs your words, `yes, <words>`.")
+    lines += [
+        "",
+        f"Gate: {check or 'none'}, on the round's own paths, up to {PATCH_FIXES} fixes",
+        f"Review: full depth on a sensitive path or past {patch['review']['lines']} lines "
+        "(0: always)",
+        "Writes: code by the builder; build/patch-<k>.ask.md, .md, .gate.md, .fixes, "
+        ".done.md or .stop.md, .snapshot; reviews/patch-<k>/ when reviewed",
+        "Never: decision.md, spec.md, the stage, an approver",
+    ]
+    return "\n".join(lines)
+
+
+@memo_call
+def cmd_patch(root: Path, ident: str, words: str | None) -> int:
+    """Open a patch round, once the person said yes (R10): `build/patch-<k>.ask.md`, vouched before
+    it is written, naming each answer the build doesn't follow (`ANSWER:`), each kept line
+    (`KEPT:`), the direction (`DIRECTION:`, the person's words `words` or a carried fix), the
+    worktree's tree as the round opens (`BASE-TREE:`, `worktree_tree()`) and each untracked path
+    outside the folder (`UNTRACKED:`). Writes nothing else. Refused, writing nothing, in an
+    agent's session, under autopilot, while a round runs, and wherever `start` offers none."""
+    if os.environ.get(AGENT_SESSION_ENV):
+        why = f"a patch round is the person's, never an agent's: {AGENT_SESSION_ENV} is set"
+        return emit({"refusals": [why]}, 1)
+    if autopilot_running(root):
+        return emit({"refusals": [NO_PATCH_AUTOPILOT]}, 1)
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    patch, why = patch_offer(root, folder, meta.get("stage") or None)
+    if patch is None:
+        return emit({"refusals": [why or f"start offers no patch round on {folder.name}"]}, 1)
+    if patch["running"]:
+        why = f"patch round {patch['round']} is running: go on with patch-verdicts"
+        return emit({"refusals": [why]}, 1)
+    if words and read_patch_words(folder, words) is None:
+        why = f"{words} isn't a `- [x] {words} (person, patch): …` line in decisions.md"
+        return emit({"refusals": [why]}, 1)
+    if patch["words_required"] and not words:
+        why = "there is nothing to build: the round needs the person's words (--words R<n>)"
+        return emit({"refusals": [why]}, 1)
+    tree = worktree_tree(root)
+    if tree is None:
+        return emit({"refusals": ["git couldn't write the worktree's tree"]}, 1)
+    untracked = _git_z(root, "ls-files", "-z", "--others", "--exclude-standard") or []
+    work = work_rel(root) + "/"
+    directions = [d for d in (words, (patch["carried"] or {}).get("ask")) if d]
+    lines = [f"ANSWER: {u['id']}" for u in patch["answers"]]
+    lines += [f"KEPT: {k}" for k in patch["kept"]]
+    lines += [f"DIRECTION: {d}" for d in dict.fromkeys(directions)]
+    lines.append(f"BASE-TREE: {tree}")
+    lines += [f"UNTRACKED: {p}" for p in sorted(untracked) if not p.startswith(work)]
+    text = "\n".join(lines) + "\n"
+    path = patch_path(folder, patch["round"], "ask")
+    try:
+        _vouch(root, folder, path, text)
+    except OSError as e:
+        return emit({"refusals": [f"couldn't vouch for the ask record, so wrote nothing: {e}"]}, 1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    out = {"change": folder.name, "round": patch["round"], "to": path.relative_to(root).as_posix()}
+    out.update(answers=[u["id"] for u in patch["answers"]], kept=patch["kept"],
+               directions=list(dict.fromkeys(directions)))  # fmt: skip
+    return emit(out)
+
+
+@command(
+    "patch",
+    "open a patch round on a change at stage test, after the person's yes",
+    arg("id"),
+    arg("--words", help="the person's words in decisions.md (R1), if any"),
+)
+def cli_patch(root: Path, args) -> int:
+    return cmd_patch(root, args.id, args.words)
+
+
+def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
+    """A patch round's next step (R14), one of `PATCH_STEPS`, from its records alone: `build` with
+    no report; `mend` once (`patch_mended()`) for a report whose evidence fails, or a reviewer's
+    reply with no verdict or failing evidence; `gate` while no attempt judges the build as it
+    stands; `fix` after a red attempt, at most `PATCH_FIXES` times; `review` while a due review
+    (`patch_review_due()`) lacks a reviewer at the run's full depth; `done` once the report reads,
+    the gate's newest attempt is a vouched PASS on this build and every due reviewer passed; else
+    `stop`, with `why`: an agent's edit of `decisions.md` or `spec.md` (`edit_problems()`), an
+    unvouched record, a reply still unread after its mend, a third red gate, or a review that asked
+    for changes, which the next round is offered as kept. A round already ended reads as its
+    record. Writes nothing."""
+    out: dict = {"change": folder.name, "round": None, "next": None, "why": None,
+                 "problems": [], "missing": [], "mend": [], "review": None,
+                 "recorded": False}  # fmt: skip
+    state = patch_state(root, folder)
+    if state is None:
+        num = folder.name.split("-")[0]
+        return {**out, "next": "stop", "why": f"no patch round is open: /sdlc-factory:build {num}"}
+    k = out["round"] = state["round"]
+    if state["state"] != "running":
+        nxt = "done" if state["state"] == "done" else "stop"
+        return {**out, "next": nxt, "why": state["why"], "recorded": True}
+
+    def stop(why: str, problems: list[str] = ()) -> dict:
+        return {**out, "next": "stop", "why": why, "problems": list(problems) or [why]}
+
+    ask = patch_asks(root, folder)[k]
+    if edits := edit_problems(root, folder):
+        return stop(edits[0], edits)
+    report = patch_path(folder, k, "report")
+    if not report.is_file():
+        return {**out, "next": "build"}
+    mended_ = patch_mended(folder, k)
+    if problems := evidence.evidence_problems(root, folder, report, "builder"):
+        if "builder" in mended_:
+            return stop(f"the builder's report still fails its evidence after its mend: "
+                        f"{problems[0]}", problems)  # fmt: skip
+        return {**out, "next": "mend", "mend": ["builder"], "problems": problems}
+    gate = patch_path(folder, k, "gate")
+    if gate.is_file() and not vouched(root, folder, gate):
+        return stop(f"{gate.relative_to(folder).as_posix()} isn't a record the script wrote")
+    attempts = (read_gate_file(gate) or {"attempts": []})["attempts"]
+    built = patch_build_id(root, ask["base"])
+    last = attempts[-1] if attempts else None
+    if last is None:
+        return {**out, "next": "gate"}
+    if last["verdict"] != "PASS":
+        if patch_fixes(folder, k) >= len(attempts):
+            return {**out, "next": "gate"}
+        if len(attempts) > PATCH_FIXES:
+            return stop(f"the gate was red {len(attempts)} times")
+        return {**out, "next": "fix"}
+    if last["build"] != built:
+        return {**out, "next": "gate"}
+    now, paths = _patch_diff(root, ask["base"])
+    if paths is None:
+        return stop("git couldn't read the patch round's diff")
+    due, why = patch_review_due(root, cfg, paths, patch_lines(root, ask["base"], now))
+    out["review"] = {"due": due, "why": why}
+    if due:
+        roles = list(cfg["reviewers"])
+        where = patch_path(folder, k, "reviews")
+        missing = [r for r in roles if not (where / f"{r}.md").is_file()]
+        if missing:
+            return {**out, "next": "review", "missing": missing}
+        unread, problems = [], []
+        for role in roles:
+            reply = where / f"{role}.md"
+            said = []
+            if verdict_unread(reply):
+                said = [f"{reply.relative_to(folder).as_posix()}: no verdict reads"]
+            elif role in evidence.RUNS_THE_CHANGE:
+                said = evidence.evidence_problems(root, folder, reply, role)
+            if said:
+                unread.append(role)
+                problems += said
+        if again := [r for r in unread if r in mended_]:
+            return stop(f"the {', '.join(again)} reply still won't read after its mend", problems)
+        if unread:
+            return {**out, "next": "mend", "mend": unread, "problems": problems}
+        reviews = patch_reviews(folder, k, roles)
+        asked = sum(len(r["changes"]) for r in reviews.values() if r["verdict"] == "CHANGES")
+        if asked:
+            num = folder.name.split("-")[0]
+            return stop(f"the review asked for {asked} change(s): /sdlc-factory:build {num} "
+                        "offers them in the next patch round")  # fmt: skip
+    return {**out, "next": "done"}
+
+
+def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
+    """`patch-verdicts --record`'s writes (R14), each vouched before it is written: on `done`, the
+    round's snapshot (`build/patch-<k>.snapshot`, `_landing_hashes()`, a build round's shape) and
+    `build/patch-<k>.done.md` saying whether it was reviewed; on `stop`,
+    `build/patch-<k>.stop.md` with its `WHY:`. Why not, or None."""
+    k = out["round"]
+    base = _base(root)
+    if out["next"] == "done":
+        if base is None:
+            return "no base branch: set [git] base in .sdlc/config.toml"
+        snap = "".join(f"{d}  {p}\n" for p, d in _landing_hashes(root, base).items())
+        reviewed = "yes" if (out["review"] or {}).get("due") else "no"
+        done = f"{PATCH_DONE}\nREVIEWED: {reviewed}\n"
+        writes = [(patch_path(folder, k, "snapshot"), snap), (patch_path(folder, k, "done"), done)]
+    else:
+        why = " ".join((out["why"] or "stopped").split())
+        writes = [(patch_path(folder, k, "stop"), f"{PATCH_STOP}\nWHY: {why}\n")]
+    for path, text in writes:
+        try:
+            _vouch(root, folder, path, text)
+        except OSError as e:
+            return f"couldn't vouch for {path.relative_to(folder).as_posix()}: {e}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return None
+
+
+@memo_call
+def cmd_patch_verdicts(root: Path, ident: str, record: bool) -> int:
+    """Print the patch round's next step (`patch_verdicts()`); with `record`, write its end on
+    `done` or `stop` (`_record_patch_end()`), never under autopilot (R23)."""
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    if record and autopilot_running(root):
+        return emit({"refusals": [NO_PATCH_AUTOPILOT]}, 1)
+    cfg, _ = load_config(root)
+    out = patch_verdicts(root, folder, cfg)
+    if record and out["next"] in ("done", "stop") and not out["recorded"] and out["round"]:
+        if why := _record_patch_end(root, folder, out):
+            return emit({**out, "refusals": [why]}, 1)
+        out["recorded"] = True
+    return emit(out)
+
+
+@command(
+    "patch-verdicts",
+    "name a patch round's next step",
+    arg("id"),
+    arg("--record", action="store_true", help="write its done or stop record"),
+)
+def cli_patch_verdicts(root: Path, args) -> int:
+    return cmd_patch_verdicts(root, args.id, args.record)
+
+
+def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Path, bool] | str:
+    """A patch round's prompts (R11), each only at the step `patch-verdicts` names: the builder
+    resumed on the round's answers, kept lines and direction (`patch`), on its red gate
+    (`patch-fix`, added to its report), a reviewer of the run's full depth reading the round's diff
+    against its `BASE-TREE` (`patch-review`), and one mend of a reply (`patch-mend`)."""
+    cfg, _ = load_config(root)
+    v = patch_verdicts(root, folder, cfg)
+    step = PATCH_TASK_STEP[task]
+    if v["next"] != step or v["recorded"]:
+        return f"patch-verdicts says {v['next']!r}, not {step!r}"
+    if task == "patch-review" and role not in v["missing"]:
+        return f"patch-verdicts names no review by {role}: {', '.join(v['missing'])}"
+    if task == "patch-mend" and role not in v["mend"]:
+        return f"patch-verdicts names no mend for {role}: {', '.join(v['mend'])}"
+    k = v["round"]
+    ask = patch_asks(root, folder)[k]
+    rel = folder.relative_to(root).as_posix()
+    head = prompt_part("common", "head", rel=rel, root=root) + " "
+    report = patch_path(folder, k, "report")
+    where = patch_path(folder, k, "reviews")
+    if task == "patch":
+        ledger = {d["id"]: d for d in read_ledger(folder)}
+        told = [head + prompt_part("patch", "main", round=k, rel=rel)]
+        if ask["answers"]:
+            answers = "".join(
+                f"\n{i}: {ledger[i]['text']} → {ledger[i]['answer']}"
+                for i in ask["answers"]
+                if i in ledger
+            )
+            told.append(prompt_part("patch", "answers", answers=answers + "\n"))
+        if ask["kept"]:
+            kept = "".join(f"\n{c['round']}: {c['role']}: {c['change']}" for c in ask["kept"])
+            told.append(prompt_part("patch", "kept", kept=kept + "\n"))
+        for d in ask["directions"]:
+            if (words := read_patch_words(folder, d)) is not None:
+                told.append(prompt_part("patch", "direction", id=d, words=words))
+        prompt = " ".join(told)
+        if versions := approved_versions(folder):
+            prompt += "\n\n" + prompt_part("common", "versions", versions=versions)
+        return f"{prompt}\n\n{check_line(folder)}", report, False
+    if task == "patch-fix":
+        told = prompt_part("patch", "fix", round=k, rel=rel)
+        return f"{told}\n\n{check_line(folder)}", report, True
+    if task == "patch-review":
+        _, paths = _patch_diff(root, ask["base"])
+        listed = ", ".join(paths or []) or "none"
+        told = prompt_part("patch-review", "main", round=k, base=ask["base"], paths=listed)
+        return head + told, where / f"{role}.md", False
+    reply = report if role == "builder" else where / f"{role}.md"
+    told = (
+        reviewer_told(v["problems"], folder, reply)
+        if role != "builder"
+        else evidence_mend(v["problems"], reply.relative_to(folder).as_posix())
+    )
+    return told, reply, False
+
+
 # ---------------------------------------------------------------- the agents, as sessions
 #
 # The supervisor starts each agent as a headless session of its own in the change's worktree, in
@@ -8446,17 +9273,17 @@ AUTOPILOT_BY = "By: autopilot"
 # The steps a landing records: `checks` and `cases` (its acceptance checks and skills' cases,
 # before its commit; after a rebase the checks run inside the gate's step), `ship` (its commit),
 # `rebase` (a landing again), `stack` (the train stacking it), `wait` (a train's change waiting its
-# turn), `resolve` (an agent on a conflict), `fix` (the builder on the person's fix), `gate`,
+# turn), `resolve` (an agent on a conflict), `gate`,
 # `recheck` (the acceptance checks again, after the commit), `review`, `mend`, `arbitrate`, `close`,
 # `eject` (the train put it back, a stop with its reason) and `stop`.
 LAND_STEPS = (
-    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "fix", "gate", "recheck",
+    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "recheck",
     "review", "mend", "arbitrate", "close", "eject",
 )  # fmt: skip
 # The landing tasks `agent` runs, and the step each records as it starts: the approver judging a
 # changed `checks.md` is the checks' own step after the commit, `recheck`.
 LAND_TASK_STEP = {
-    "resolve": "resolve", "train-resolve": "resolve", "land-fix": "fix", "land-review": "review",
+    "resolve": "resolve", "train-resolve": "resolve", "land-review": "review",
     "land-arbitrate": "arbitrate", "land-mend": "mend", "land-checks": "recheck",
     "land-reask": "mend",
 }  # fmt: skip
@@ -8541,32 +9368,34 @@ USAGE_FIELDS = {
 }  # fmt: skip
 TASKS = (
     "spec", "build", "fix", "review", "arbitrate", "rework", "decided", "direct", "mend", "approve",
-    "resolve", "train-resolve", "land-fix", "land-review", "land-arbitrate", "land-mend",
-    "land-checks", "reask", "land-reask",
+    "resolve", "train-resolve", "land-review", "land-arbitrate", "land-mend",
+    "land-checks", "reask", "land-reask", "patch", "patch-fix", "patch-review", "patch-mend",
 )  # fmt: skip
 # The role each task runs as; `review`, `mend` and `land-review` are told theirs.
 TASK_ROLE = {
     "spec": "spec-writer", "build": "builder", "fix": "builder", "arbitrate": "arbiter",
     "rework": "builder", "decided": "builder", "direct": "builder", "approve": "approver",
     "resolve": "builder",
-    "train-resolve": "resolver", "land-fix": "builder", "land-arbitrate": "arbiter",
-    "land-checks": "approver",
+    "train-resolve": "resolver", "land-arbitrate": "arbiter",
+    "land-checks": "approver", "patch": "builder", "patch-fix": "builder",
 }  # fmt: skip
 # Each task's purpose, but those `purpose_of()` reads from the round (`ROUND_PURPOSE`).
 TASK_PURPOSE = {
     "spec": "spec", "approve": "build", "rework": "rework", "fix": "gate-fix", "mend": "mend",
-    "land-mend": "mend", "resolve": "land", "train-resolve": "land", "land-fix": "land",
+    "land-mend": "mend", "resolve": "land", "train-resolve": "land",
     "land-review": "land", "land-arbitrate": "land", "land-checks": "land",
     "reask": "rerun", "land-reask": "rerun",
+    # A patch round's (456 R11): the purposes a build's rework, fix and mend already have.
+    "patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework", "patch-mend": "mend",
 }  # fmt: skip
 # The tasks that are the build in the run's first round and rework after it.
 ROUND_PURPOSE = ("build", "review", "arbitrate", "decided", "direct")
-# The landing's tasks: the builder resolving a rebase's conflicts or making a fix the person asked
-# for, the resolver resolving a train's, the review of the change as it now stands on the base
-# branch, and the mend and the reask of a landing reply `land-verdicts` names. Never steps of the
-# build's loop, so `verdicts` names none.
+# The landing's tasks: the builder resolving a rebase's conflicts, the resolver resolving a
+# train's, the review of the change as it now stands on the base branch, and the mend and the
+# reask of a landing reply `land-verdicts` names. Never steps of the build's loop, so `verdicts`
+# names none.
 LAND_TASKS = (
-    "resolve", "train-resolve", "land-fix", "land-review", "land-arbitrate", "land-mend",
+    "resolve", "train-resolve", "land-review", "land-arbitrate", "land-mend",
     "land-checks", "land-reask",
 )  # fmt: skip
 # The step `verdicts` must name for a task to run, so no step is taken out of turn.
@@ -8574,7 +9403,7 @@ TASK_STEP = {"build": "build", "fix": "fix", "review": "review", "arbitrate": "a
              "rework": "rework", "approve": "approve", "direct": "direct"}  # fmt: skip
 # What the builder resumes on when a task carries on its own session. Never `train-resolve`: the
 # resolver is a session of its own, with every change in the train, not one change's builder.
-RESUMES = ("fix", "rework", "decided", "direct", "mend", "resolve", "land-fix")
+RESUMES = ("fix", "rework", "decided", "direct", "mend", "resolve", "patch", "patch-fix")
 # The mends `agent` has filed, `<role> <round>` a line: the record that holds each to once a round;
 # and its reasks (264), `<role> <round> reask` (`<role> land-<n> reask` at landing), once a round
 # too, which the mends' readers skip.
@@ -8638,11 +9467,13 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
         "train-resolve": {"main": "count base change files",
                           "change": "name this title pre rel spec", "this": "",
                           "deleted": "path side commit base kept stage moved"},
-        "land-fix": {"main": "ask"},
         "land-review": {"main": "round what diff", "rebased": "base why", "resolved": "round",
-                        "replayed": "", "clean": "", "asked": "round ask"},
+                        "replayed": "", "clean": ""},
         "land-arbitrate": {"main": "round diff"},
         "land-checks": {"main": "approved current changed removed"},
+        "patch": {"main": "round rel", "answers": "answers", "kept": "kept",
+                  "direction": "id words", "fix": "round rel"},
+        "patch-review": {"main": "round base paths"},
         "autopilot": {"wave": "brief", "intent": "brief seed template"},
     }.items()
 }  # fmt: skip
@@ -8652,8 +9483,10 @@ TASK_PROMPTS = {
     "land-mend": ("mend", "land-review"), "mend": ("mend", "review"), "direct": ("decided",),
     "reask": ("reask", "mend", "review", "approve", "arbitrate"),
     "land-reask": ("mend", "land-review", "land-arbitrate"),
+    "patch": ("patch",), "patch-fix": ("patch",), "patch-review": ("patch-review",),
+    "patch-mend": ("mend", "patch-review"),
     **{t: (t,) for t in ("spec", "build", "fix", "review", "arbitrate", "rework", "approve",
-                         "decided", "resolve", "train-resolve", "land-fix", "land-review",
+                         "decided", "resolve", "train-resolve", "land-review",
                          "land-arbitrate", "land-checks")},
     "wave": ("autopilot",), "intent": ("autopilot",),
 }  # fmt: skip
@@ -9839,10 +10672,11 @@ def followed(root: Path, folder: Path, state: dict, upto: int | None = None) -> 
 
 
 def _builds(task: str, role: str | None) -> bool:
-    """Whether `task` run as `role` is a builder step of the build's loop, never the landing's:
-    the steps that carry the person's directions (273 R2)."""
+    """Whether `task` run as `role` is a builder step of the build's loop, never the landing's or a
+    patch round's, which names its own direction (456): the steps that carry the person's
+    directions (273 R2)."""
     builder = TASK_ROLE.get(task) == "builder" or (task in ("mend", REASK) and role == "builder")
-    return builder and task not in LAND_TASKS
+    return builder and task not in LAND_TASKS and task not in PATCH_TASKS
 
 
 def decided_after_decision(folder: Path, decided: str) -> str:
@@ -9920,6 +10754,8 @@ def _task_prompt(
     reviews_dir = folder / "reviews" / f"round-{rnd}"
     if task in LAND_TASKS:
         return _land_task(root, folder, task, role)
+    if task in PATCH_TASKS:
+        return _patch_task(root, folder, task, role)
     if task == REASK:
         return _reask_prompt(root, folder, state, role, head, rel)
     if task == "spec" and revise:
@@ -10267,6 +11103,8 @@ def mend_problems(
     start with its path, the rule `evidence_mend()` keeps (290 R3)."""
     if task in LAND_TASKS:
         state = landing.land_verdict(root, folder, cfg, land_round(folder))
+    if task in PATCH_TASKS:
+        state = patch_verdicts(root, folder, cfg)
     where = target.relative_to(folder).as_posix()
     return [p for p in state["problems"] if p.startswith(where)]
 
@@ -10379,15 +11217,6 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
             removed=listed(cleared["removed"]),
         )  # fmt: skip
         return head + main, land_checks_path(folder, n), False
-    ask = land_ask(folder, n)
-    if task == "land-fix":
-        if ask is None:
-            return f"no fix was asked for in landing round {n}: run land-fix --ask first"
-        return (
-            head + prompt_part("land-fix", "main", ask=ask) + f"\n\n{check_line(folder)}",
-            folder / "build" / f"land-{n}.md",
-            False,
-        )
     if task == "land-mend":
         cfg, _ = load_config(root)
         state = landing.land_verdict(root, folder, cfg, n)
@@ -10435,8 +11264,6 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
         else:
             why = prompt_part("land-review", "clean")
         what = prompt_part("land-review", "rebased", base=base, why=why)
-        if ask is not None:
-            what = prompt_part("land-review", "asked", round=n, ask=ask)
         if (diff := _land_diff(root, base)) is None:
             return _NO_FORK.format(base=base)
         return (
@@ -10560,6 +11387,16 @@ def cmd_agent(
     if task == "mend" and role is None:
         why = "mend needs --role: one `verdicts` names in `mend`"
         return emit({"refusals": [why]}, 1)
+    # A patch round is the person's (456 R11, R23): never autopilot's, each step in its turn.
+    if task in PATCH_TASKS:
+        if autopilot_running(root):
+            return emit({"refusals": [NO_PATCH_AUTOPILOT]}, 1)
+        if task == "patch-review" and role not in REVIEWERS:
+            why = f"patch-review needs --role, one of {', '.join(REVIEWERS)}"
+            return emit({"refusals": [why]}, 1)
+        if task == "patch-mend" and role is None:
+            why = "patch-mend needs --role: one `patch-verdicts` names in `mend`"
+            return emit({"refusals": [why]}, 1)
     # A reask is a paid session the person's yes named (264 R6): never autopilot's, never out of
     # turn, and once a role a round.
     if task in (REASK, "land-reask"):
@@ -10590,7 +11427,9 @@ def cmd_agent(
         return emit({"refusals": [planned]}, 1)
     prompt, target, append = planned
     # A mend's causes are the stop it answers, read before its session changes the reply (290).
-    mending = task in ("mend", "land-mend", REASK, "land-reask")
+    mending = task in ("mend", "land-mend", REASK, "land-reask", "patch-mend")
+    # The patch round a patch task works on (456).
+    patching = (patch_state(root, folder) or {}).get("round") if task in PATCH_TASKS else None
     # And what it writes over, known by its citations' digest before it is gone, so the judge can
     # tell a reply that repeats it (337 R6).
     replaced = replaced_digest(target, root) if mending else None
@@ -10628,6 +11467,8 @@ def cmd_agent(
     resumed = resumed or bool(
         task == "land-mend" and (role == "arbiter" or starved or verdict_unread(target))
     )
+    # A patch round's mend resumes the session that wrote the reply (456 R11).
+    resumed = resumed or task == "patch-mend"
     if resumed:
         # A run in flight across the rename holds its arbiter's session under the old name.
         old = [k for k, v in RENAMED.items() if v == agent_name(role)]
@@ -10643,8 +11484,8 @@ def cmd_agent(
         session, how = str(uuid.uuid4()), "--session-id"
     meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
-    # The round the session works on, none at the landing.
-    if task in LAND_TASKS:
+    # The round the session works on, none at the landing or in a patch round.
+    if task in LAND_TASKS or task in PATCH_TASKS:
         rnd = None
     elif task in ("mend", REASK):
         rnd = mend_round(state, role)
@@ -10750,6 +11591,8 @@ def cmd_agent(
         argv += ["--output-format", "stream-json", "--verbose", how, session]
         # What the run is for, fixed now, from the task, its round and the rows before it (174).
         where = {"land": land_round(folder)} if task in LAND_TASKS else {"round": rnd}
+        if patching is not None:
+            where = {"round": None, "patch": patching}
         first = state.get("first") or 1
         rnd, land = where.get("round"), where.get("land")
         purpose = purpose_of(task, role, rnd, first, land, cost_rows(folder))
@@ -10821,9 +11664,14 @@ def cmd_agent(
         _note_unrun(root, folder, target, why)
         if why:
             out["unrun"] = why
+    # A patch round's fix, counted so its next red gate goes back to the builder at most twice.
+    if task == "patch-fix":
+        with patch_path(folder, patching, "fixes").open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"fix-{patch_fixes(folder, patching) + 1}\n")
     if mending:
         landed = task in LAND_TASKS
         rnd = f"land-{land_round(folder)}" if landed else mend_round(state, role)
+        rnd = f"patch-{patching}" if patching is not None else rnd
         kind = f" {REASK}" if task in (REASK, "land-reask") else ""
         with (folder / MEND_CAUSES).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}{kind} {','.join(causes)}\n")
@@ -11239,7 +12087,8 @@ def cmd_fresh(root: Path, ident: str) -> int:
     conflict it can take on: so `base`'s and `resolve`'s rules (only the change's own branch
     moves; never a stash, a merge of the base or a force) stay in one implementation. Its `state`:
     `current`, `fast-forwarded`, `rebased` or `resolved`, each with the `undo`; `held` for a run
-    that stopped part way, whose rounds were gated and reviewed on the base they had; or `refused`,
+    that stopped part way, or a change `start` offers a patch round (456 R9), whose rounds were
+    gated and reviewed on the base they had; or `refused`,
     with why, the worktree as `fresh` found it. A real conflict is aborted (`resolve --abort`),
     left for the person: no agent runs before the run's yes."""
     out: dict = {"change": None, "state": "refused", **behind_base(root), "from": None}
@@ -11269,6 +12118,14 @@ def cmd_fresh(root: Path, ident: str) -> int:
         out.update(state="held", reason=(
             f"{folder.name} stopped part way at stage: build: its rounds were gated and reviewed "
             "on the base they had, so it resumes there, and landing rebases and gates it again"
+        ))  # fmt: skip
+        return emit(out)
+    if stage in ("test", "shipped") and patch_offer(root, folder, stage)[0] is not None:
+        # 456 R9: a patch round builds on the branch as its rounds left it, as a stopped run does.
+        out.update(state="held", reason=(
+            f"{folder.name} takes a patch round at stage: {stage}: its rounds were gated and "
+            "reviewed on the base they had, so it is patched there, and landing rebases and gates "
+            "it again"
         ))  # fmt: skip
         return emit(out)
     if stage == "test" and tier in (1, 2):
@@ -12773,7 +13630,8 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     out: dict = {"seed": seed, "folder": folder.relative_to(main).as_posix(), "for": purpose,
                  "tier": tier, "slug": meta.get("slug") or None, "spec": tier == 2}  # fmt: skip
     out.update(**cfg, max_runs=max_runs(cfg), base=_base(main), warnings=warnings)
-    out.update(refusals=[], question=None, preview=None, waits_on=[], hold=None)
+    # A seed has no patch round (456 R9): `patch` is `start`'s offer, never the `[patch]` config.
+    out.update(refusals=[], question=None, preview=None, waits_on=[], hold=None, patch=None)
     # The person's open instructions naming the seed (434 R10): read, and never acted on.
     lines, problems = open_instructions(main, out["base"])
     out["instructions"] = instructions_naming(lines, None, [seed])
@@ -13747,12 +14605,6 @@ def cli_resolve(root: Path, args) -> int:
     arg("--run", action="store_true", help="take every step until done or a stop"),
     arg("--cancel", action="store_true", help="stop a running loop between steps"),
     arg(
-        "--fix",
-        action="append",
-        metavar="NNN=R<n>",
-        help="with --begin: the person's fix to make, once for each change",
-    ),
-    arg(
         "--impact",
         action="append",
         metavar="NNN=<part>",
@@ -13768,7 +14620,6 @@ def cli_train(root: Path, args) -> int:
         args.stop,
         args.run,
         args.cancel,
-        args.fix,
         args.impact,
     )
 
@@ -13781,20 +14632,6 @@ def cli_train(root: Path, args) -> int:
 )
 def cli_land_verdicts(root: Path, args) -> int:
     return landing.cmd_land_verdicts(root, args.id, args.record)
-
-
-@command(
-    "land-fix",
-    "a fix the person asked for at landing",
-    arg("id"),
-    exclusive(
-        arg("--ask", help="the person's fix in decisions.md (R1): open its round"),
-        arg("--commit", action="store_true", help="amend the builder's fix in"),
-        required=True,
-    ),
-)
-def cli_land_fix(root: Path, args) -> int:
-    return landing.cmd_land_fix(root, args.id, args.ask, args.commit)
 
 
 def main() -> int:

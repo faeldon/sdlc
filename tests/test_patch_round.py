@@ -1,0 +1,526 @@
+"""The patch round (456 R9–R16, R21): another build round on a change at `stage: test`, opened only
+by the person's yes, gated on its own paths, reviewed only when due, and ended by a done or a stop
+record, the decision and the stage left as they were."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from factory_helpers import (
+    NAME,
+    RECONSIDERED,
+    _change,
+    _escalated,
+    _gate_config,
+    _git,
+    _on_main,
+    _run,
+    factory,
+)
+
+# A patch round is the person's (R10): this suite may run inside a builder's own session.
+pytestmark = pytest.mark.usefixtures("as_the_person")
+ROOT = Path(__file__).resolve().parents[1]
+CHANGED = "- [x] D1 (code round 1, default): Page at 50? → decided: 100\n"
+LEDGER = "# Decisions\n\n" + CHANGED
+WORDS = "- [x] R1 (person, patch): name the flag keep_drafts\n"
+
+
+def _ready(tmp_path: Path, ledger: str = LEDGER, check: str = "true", extra: str = "") -> Path:
+    """Change 008 at `stage: test`, READY, its ledger `ledger`, a gate on the base branch."""
+    root = _change(tmp_path, 2, "test")
+    _gate_config(root, check, extra)
+    folder = _folder(root)
+    (folder / "decision.md").write_text("DECISION: READY\n\nIt does.\n", encoding="utf-8")
+    (folder / "decisions.md").write_text(ledger, encoding="utf-8")
+    return root
+
+
+def _folder(root: Path) -> Path:
+    return root / ".sdlc" / "work" / NAME
+
+
+def _start(root: Path, capsys, model: str | None = None) -> tuple[int, dict]:
+    return _run(capsys, factory.cmd_start, root, "008", "build", model)
+
+
+def _patch(root: Path, capsys, words: str | None = None) -> tuple[int, dict]:
+    return _run(capsys, factory.cmd_patch, root, "008", words)
+
+
+def _verdicts(root: Path, capsys, record: bool = False) -> dict:
+    return _run(capsys, factory.cmd_patch_verdicts, root, "008", record)[1]
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*")
+            if p.is_file()}  # fmt: skip
+
+
+def _report(root: Path, k: int, *built: str) -> Path:
+    path = factory.patch_path(_folder(root), k, "report")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = "".join(f"- BUILT: {d}: built\n" for d in built)
+    path.write_text(f"Patched.\n{lines}\n## Evidence\n\n$ ./check.sh\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def no_evidence_check(monkeypatch):
+    """The evidence judge, which reads a session's own stream, stood in for: every reply holds."""
+    monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a, **k: [])
+
+
+# ---------------------------------------------------------------- R9: what start offers
+
+
+def test_start_offers_a_patch_round_where_the_build_is_behind_an_answer(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """R9: at `stage: test` a READY always gets `patch`, never `restart`: with an answer the build
+    doesn't follow, its question offers `yes, <words>` beside `yes`; with nothing to build, only
+    `yes, <words>`. An ESCALATE whose only reason is answers to build gets it too; a change a
+    train put back gets it at `stage: shipped`; `--model fable` is refused on one."""
+    root = _ready(tmp_path)
+    code, out = _start(root, capsys)
+    patch = out["patch"]
+    assert code == 0 and "restart" not in out, out
+    assert [u["id"] for u in patch["answers"]] == ["D1"] and patch["answers"][0]["answer"] == "100"
+    assert (patch["round"], patch["running"], patch["words_required"]) == (1, False, False)
+    assert out["question"].startswith(f"Patch {NAME} in patch round 1: the builder, resumed, ")
+    assert out["question"].endswith("(yes / yes, <words> / no)"), out["question"]
+    assert "D1 (code round 1): Page at 50? → 100" in out["preview"], out["preview"]
+
+    (_folder(root) / "decisions.md").write_text("# Decisions\n", encoding="utf-8")
+    code, out = _start(root, capsys)
+    assert out["patch"]["words_required"] and out["question"].endswith("(yes, <words> / no)")
+
+    code, out = _start(root, capsys, "fable")
+    assert code == 1 and any("Fable starts only with a new session" in r
+                             for r in out["refusals"]), out  # fmt: skip
+
+    (_folder(root) / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    (_folder(root) / "decision.md").write_text("DECISION: ESCALATE\n\nD1 is unbuilt.\n", "utf-8")
+    code, out = _start(root, capsys)
+    assert code == 0 and out["patch"]["answers"] and "restart" not in out, out
+
+    intent = _folder(root) / "intent.md"
+    intent.write_text(re.sub(r"(?m)^stage: test$", "stage: shipped", intent.read_text()), "utf-8")
+    monkeypatch.setattr(factory, "_unlanded_shipped", lambda root, folder: True)
+    code, out = _start(root, capsys)
+    assert code == 0 and out["patch"] is not None, out
+    monkeypatch.setattr(factory, "_unlanded_shipped", lambda root, folder: False)
+    code, out = _start(root, capsys)
+    assert code == 1 and any("nothing to patch" in r for r in out["refusals"]), out
+
+
+def test_fresh_holds_a_change_a_patch_round_takes(tmp_path, capsys, monkeypatch) -> None:
+    """R9, R24: the build skill runs `fresh` after `start`, so a change `start` offers a patch round
+    is `held` there, its branch left where it was, as a run stopped part way is; a READY with no
+    offer (a change a train put back that has landed) is still refused."""
+    root = _ready(tmp_path)
+    head = _git(root, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.cmd_fresh, root, "008")
+    assert code == 0 and out["state"] == "held" and "patch round" in out["reason"], out
+    assert _git(root, "rev-parse", "HEAD") == head
+    intent = _folder(root) / "intent.md"
+    intent.write_text(re.sub(r"(?m)^stage: test$", "stage: shipped", intent.read_text()), "utf-8")
+    monkeypatch.setattr(factory, "_unlanded_shipped", lambda root, folder: True)
+    code, out = _run(capsys, factory.cmd_fresh, root, "008")
+    assert code == 0 and out["state"] == "held", out
+    monkeypatch.setattr(factory, "_unlanded_shipped", lambda root, folder: False)
+    code, out = _run(capsys, factory.cmd_fresh, root, "008")
+    assert code == 1, out
+
+
+def test_start_keeps_restart_for_an_escalate_with_nothing_to_patch(tmp_path, capsys) -> None:
+    """R9: an ESCALATE gets `restart`, as before, when it has nothing to build, when anything is
+    open (a pending or assumed line), or when it has a `## Reconsider the approach` section."""
+    root = _change(tmp_path, 2, "test")
+    folder = _escalated(root, decision="DECISION: ESCALATE\n\nIt kept failing.\n")
+    code, out = _start(root, capsys)
+    assert code == 0 and out["restart"] and out["patch"] is None, out
+    (folder / "decisions.md").write_text(LEDGER + "- [ ] D2 (code round 1, default): Log?\n")
+    code, out = _start(root, capsys)
+    assert out["restart"] and out["patch"] is None, "an assumed line is open"
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+    code, out = _start(root, capsys)
+    assert out["patch"] and "restart" not in out, "answers alone: a patch"
+    (folder / "decision.md").write_text(RECONSIDERED, encoding="utf-8")
+    code, out = _start(root, capsys)
+    assert out["restart"] and out["patch"] is None, "a reconsider is a restart's"
+
+
+# ---------------------------------------------------------------- R10: the ask record
+
+
+def test_patch_records_what_the_round_is_sent_and_nothing_else(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """R10: `patch` writes `build/patch-<k>.ask.md` alone, vouched: each unbuilt answer, each kept
+    landing line, the person's words, the worktree's tree as the round opens (which the round's
+    diff is read against) and each untracked path outside the folder. Refused, writing nothing,
+    in an agent's session, under autopilot, with words that aren't a ticked `(person, patch)`
+    line, without words when there is nothing to build, while a round runs, and where `start`
+    offers none."""
+    root = _ready(tmp_path, LEDGER + WORDS)
+    folder = _folder(root)
+    kept = folder / "reviews" / "land-1"
+    kept.mkdir(parents=True)
+    (kept / "behaviour.md").write_text("VERDICT: CHANGES\n- CHANGE: a.py:1: say more\n", "utf-8")
+    (kept / "verified.md").write_text("- KEPT: behaviour: a.py:1: say more\n", encoding="utf-8")
+    (root / "stray.txt").write_text("there before\n", encoding="utf-8")
+    before = _files(folder)
+
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "s-1")
+    assert _patch(root, capsys, "R1")[0] == 1
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV)
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    code, out = _patch(root, capsys, "R1")
+    assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT]
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: False)
+    code, out = _patch(root, capsys, "R9")
+    assert code == 1 and "R9 isn't" in out["refusals"][0], out
+    assert _files(folder) == before, "every refusal writes nothing"
+
+    code, out = _patch(root, capsys, "R1")
+    assert code == 0 and out["round"] == 1, out
+    ask = factory.patch_path(folder, 1, "ask")
+    assert set(_files(folder)) - set(before) == {"build/patch-1.ask.md"}
+    lines = ask.read_text(encoding="utf-8").splitlines()
+    base = next(x.split(": ", 1)[1] for x in lines if x.startswith("BASE-TREE: "))
+    assert lines == [
+        "ANSWER: D1",
+        "KEPT: land-1: behaviour: a.py:1: say more",
+        "DIRECTION: R1",
+        f"BASE-TREE: {base}",
+        "UNTRACKED: stray.txt",
+    ], lines
+    assert factory.vouched(root, folder, ask)
+    assert factory._patch_diff(root, base)[1] == [], "the tree as the round opened"
+    (root / "src").mkdir()
+    (root / "src" / "a.py").write_text("a = 1\n", encoding="utf-8")
+    assert factory._patch_diff(root, base)[1] == ["src/a.py"], "a new file is the round's path"
+    assert _git(root, "status", "--porcelain", "--", ".git") == "", "the real index untouched"
+    assert factory.read_patch_ask(folder, 1)["base"] == base
+    # The round's opening tree is one line, exactly: two (or none) make the record unreadable.
+    text = ask.read_text(encoding="utf-8")
+    for bad in (text + f"BASE-TREE: {'c' * 40}\n", text.replace(f"BASE-TREE: {base}\n", "")):
+        ask.write_text(bad, encoding="utf-8", newline="\n")
+        assert factory.read_patch_ask(folder, 1) is None, bad
+    ask.write_text(text, encoding="utf-8", newline="\n")
+
+    code, out = _patch(root, capsys, "R1")
+    assert code == 1 and "is running" in out["refusals"][0], out
+
+    other = _ready(tmp_path / "bare", "# Decisions\n")
+    code, out = _patch(other, capsys)
+    assert code == 1 and "nothing to build" in out["refusals"][0], out
+    (_folder(other) / "decision.md").write_text(RECONSIDERED, encoding="utf-8")
+    code, out = _patch(other, capsys)
+    assert code == 1 and out["refusals"], "no patch where start offers none"
+
+
+# ---------------------------------------------------------------- R11: the tasks
+
+
+def test_patch_tasks_run_only_in_turn_and_never_under_autopilot(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """R11: each patch task runs only at the step `patch-verdicts` names, the builder's prompt
+    naming each answer with its words, the kept lines and the direction's words, and asking for a
+    `BUILT` line; each is refused under autopilot; their purposes are the existing ones."""
+    root = _ready(tmp_path, LEDGER + WORDS)
+    folder = _folder(root)
+    assert _patch(root, capsys, "R1")[0] == 0
+    planned = factory._task(root, folder, {"round": None}, "patch", "builder", None)
+    assert not isinstance(planned, str), planned
+    prompt, target, append = planned
+    assert target == factory.patch_path(folder, 1, "report") and append is False
+    assert "\nD1: Page at 50? → 100\n" in prompt, prompt
+    assert "R1: name the flag keep_drafts" in prompt and "- BUILT: D<n>" in prompt, prompt
+    for task, role in (("patch-fix", "builder"), ("patch-review", "code"),
+                       ("patch-mend", "builder")):  # fmt: skip
+        told = factory._task(root, folder, {"round": None}, task, role, None)
+        assert isinstance(told, str) and "patch-verdicts says 'build'" in told, told
+
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    for task in factory.PATCH_TASKS:
+        code, out = _run(
+            capsys, factory.cmd_agent, root, "008", task,
+            "code" if task.endswith(("review", "mend")) else None, None,
+        )  # fmt: skip
+        assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], (task, out)
+    purposes = {t: factory.purpose_of(t, "builder", None, 1, None, []) for t in factory.PATCH_TASKS}
+    assert purposes == {"patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework",
+                        "patch-mend": "mend"}  # fmt: skip
+    assert set(purposes.values()) <= set(factory.PURPOSES)
+
+
+# ---------------------------------------------------------------- R12: the gate
+
+
+def test_the_patch_gate_runs_round_check_on_its_own_paths(tmp_path, capsys) -> None:
+    """R12: `gate --patch` runs the base branch's `round_check`, told in `SDLC_CHANGED` the paths
+    that differ from the round's `BASE-TREE` (never the change's folder, never a path the change
+    touched before the round), each attempt in `build/patch-<k>.gate.md`, vouched."""
+    root = _ready(tmp_path, extra='round_check = "echo CHANGED=$SDLC_CHANGED"\n')
+    (root / "before.py").write_text("x = 0\n", encoding="utf-8")
+    assert _patch(root, capsys)[0] == 0
+    (root / "after.py").write_text("x = 1\n", encoding="utf-8")
+    _report(root, 1, "D1")
+    code, out = _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    assert (code, out["verdict"], out["scope"], out["patch"]) == (0, "PASS", "round", 1), out
+    record = factory.patch_path(_folder(root), 1, "gate")
+    assert out["to"].endswith("build/patch-1.gate.md") and factory.vouched(root, _folder(root),
+                                                                           record)  # fmt: skip
+    text = record.read_text(encoding="utf-8")
+    assert "CHANGED=after.py" in text and "before.py" not in text, text
+    assert text.startswith("GATE: PASS\n") and "Scope: round" in text
+    code, out = _run(capsys, factory.cmd_gate, root, "008", True, False, True)
+    assert code == 1 and "never with --land" in out["refusals"][0]
+
+
+# ---------------------------------------------------------------- R13: when it is reviewed
+
+
+def test_a_review_is_due_on_a_sensitive_path_or_past_the_base_branchs_size(tmp_path) -> None:
+    """R13: due on a path the base branch's `[review] sensitive` names, past the base branch's
+    `[patch] review_lines` (a binary file counting as past), and always at 0; the change's own
+    `factory.toml` raising the limit changes nothing."""
+    root = _ready(tmp_path, extra='[review]\nsensitive = ["src/secret/"]\n')
+    _on_main(root, "[patch]\nreview_lines = 5\n")
+    (root / ".sdlc" / "factory.toml").write_text("[patch]\nreview_lines = 999\n", "utf-8")
+    cfg, warnings = factory.load_config(root)
+    assert cfg["patch"]["review_lines"] == 5, "the base branch's, never the change's"
+    assert any("patch is read from the base branch's" in w for w in warnings), warnings
+    due = factory.patch_review_due
+    assert due(root, cfg, ["src/secret/k.py"], 1)[0] is True
+    assert due(root, cfg, ["src/a.py"], 5) == (False, "it changes 5 lines and no sensitive path")
+    assert due(root, cfg, ["src/a.py"], 6)[0] is True
+    assert due(root, cfg, ["img.png"], None)[0] is True, "a binary file counts as past"
+    assert due(root, {"patch": {"review_lines": 0}}, ["src/a.py"], 1)[0] is True
+
+    base = factory.worktree_tree(root)
+    (root / "src").mkdir()
+    (root / "src" / "a.py").write_text("a\nb\nc\n", encoding="utf-8")
+    (root / "img.png").write_bytes(b"\x89PNG\0\0\1")
+    now = factory.worktree_tree(root)
+    assert factory.patch_lines(root, base, now) is None, "the binary file"
+    (root / "img.png").unlink()
+    assert factory.patch_lines(root, base, factory.worktree_tree(root)) == 3
+
+
+# ---------------------------------------------------------------- R14: the steps
+
+
+def test_patch_verdicts_walks_a_round_to_done_and_to_each_stop(
+    tmp_path, capsys, monkeypatch, no_evidence_check
+) -> None:
+    """R14: `build`, `gate`, then `done` on a small diff, recorded with a snapshot and a done
+    record, vouched; and each stop: a third red gate, a review that asked for changes, a reply
+    still unread after its mend, an agent's edit of decisions.md, an unvouched record."""
+    root = _ready(tmp_path)
+    folder = _folder(root)
+    assert _verdicts(root, capsys)["next"] == "stop", "no round open"
+    assert _patch(root, capsys)[0] == 0
+    assert _verdicts(root, capsys)["next"] == "build"
+    _report(root, 1, "D1")
+    assert _verdicts(root, capsys)["next"] == "gate"
+    assert _run(capsys, factory.cmd_gate, root, "008", False, False, True)[0] == 0
+    out = _verdicts(root, capsys, record=True)
+    assert (out["next"], out["recorded"], out["review"]["due"]) == ("done", True, False), out
+    assert factory.patch_state(root, folder) == {"round": 1, "state": "done", "why": None}
+    done = factory.patch_path(folder, 1, "done")
+    assert done.read_text(encoding="utf-8") == "DONE\nREVIEWED: no\n"
+    assert factory.vouched(root, folder, factory.patch_path(folder, 1, "snapshot"))
+
+    # A third red gate.
+    red = _ready(tmp_path / "red", check="false")
+    assert _patch(red, capsys)[0] == 0
+    _report(red, 1, "D1")
+    steps = []
+    for _ in range(6):
+        out = _verdicts(red, capsys)
+        steps.append(out["next"])
+        if out["next"] == "gate":
+            _run(capsys, factory.cmd_gate, red, "008", False, False, True)
+        elif out["next"] == "fix":
+            with factory.patch_path(_folder(red), 1, "fixes").open("a") as f:
+                f.write("fix\n")
+        else:
+            break
+    assert steps == ["gate", "fix", "gate", "fix", "gate", "stop"], steps
+    assert out["why"] == "the gate was red 3 times"
+    assert _verdicts(red, capsys, record=True)["recorded"]
+    assert factory.patch_state(red, _folder(red))["why"] == "the gate was red 3 times"
+
+    # A review due and asking for a change; one reply unread after its mend.
+    for name, reply, why in (
+        ("asks", "VERDICT: CHANGES\n- CHANGE: a.py:1: say more\n", "the review asked for 1"),
+        ("unread", "I looked.\n", "the code reply still won't read after its mend"),
+    ):
+        one = _ready(tmp_path / name)
+        _on_main(one, "[patch]\nreview_lines = 0\n")
+        assert _patch(one, capsys)[0] == 0
+        _report(one, 1, "D1")
+        _run(capsys, factory.cmd_gate, one, "008", False, False, True)
+        out = _verdicts(one, capsys)
+        assert out["next"] == "review" and out["missing"] == ["code", "security", "test",
+                                                              "behaviour"], out  # fmt: skip
+        where = factory.patch_path(_folder(one), 1, "reviews")
+        where.mkdir(parents=True)
+        for role in out["missing"]:
+            (where / f"{role}.md").write_text("VERDICT: PASS\n", encoding="utf-8")
+        (where / "code.md").write_text(reply, encoding="utf-8")
+        out = _verdicts(one, capsys)
+        if name == "unread":
+            assert (out["next"], out["mend"]) == ("mend", ["code"]), out
+            (_folder(one) / factory.MENDED).parent.mkdir(exist_ok=True)
+            with (_folder(one) / factory.MENDED).open("a") as f:
+                f.write("code patch-1\n")
+            out = _verdicts(one, capsys)
+        assert out["next"] == "stop" and out["why"].startswith(why), out
+    kept = factory.patch_kept(one, _folder(one), factory.patch_asks(one, _folder(one)))
+    assert kept == [], "an unread reply asks for nothing"
+
+    # An agent's edit, and an unvouched gate record.
+    edited = _ready(tmp_path / "edited")
+    assert _patch(edited, capsys)[0] == 0
+    _report(edited, 1, "D1")
+    monkeypatch.setattr(factory, "edit_problems", lambda r, f: ["runs/edited.md: decisions.md"])
+    assert _verdicts(edited, capsys)["why"] == "runs/edited.md: decisions.md"
+    monkeypatch.undo()
+    monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a, **k: [])
+    factory.patch_path(_folder(edited), 1, "gate").write_text("GATE: PASS\n", encoding="utf-8")
+    assert "isn't a record the script wrote" in _verdicts(edited, capsys)["why"]
+
+
+def test_a_stopped_reviews_changes_are_offered_as_the_next_rounds_kept(
+    tmp_path, capsys, no_evidence_check
+) -> None:
+    """R9, R14: a patch round stopped on a review's changes offers them to the next as kept lines,
+    `patch-<k>: <role>: <change>`, until a round's ask names them."""
+    root = _ready(tmp_path)
+    _on_main(root, "[patch]\nreview_lines = 0\n")
+    assert _patch(root, capsys)[0] == 0
+    _report(root, 1, "D1")
+    _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    where = factory.patch_path(_folder(root), 1, "reviews")
+    where.mkdir(parents=True)
+    for role in ("code", "security", "test", "behaviour"):
+        (where / f"{role}.md").write_text("VERDICT: PASS\n", encoding="utf-8")
+    (where / "code.md").write_text("VERDICT: CHANGES\n- CHANGE: a.py:1: say more\n", "utf-8")
+    assert _verdicts(root, capsys, record=True)["next"] == "stop"
+    code, out = _start(root, capsys)
+    assert out["patch"]["kept"] == ["patch-1: code: a.py:1: say more"], out["patch"]
+    assert out["patch"]["round"] == 2
+    assert _patch(root, capsys)[0] == 0
+    ask = factory.read_patch_ask(_folder(root), 2)
+    assert ask["kept"] == [{"round": "patch-1", "role": "code", "change": "a.py:1: say more"}]
+
+
+@pytest.mark.portable
+def test_every_patch_step_has_a_readme_row() -> None:
+    """R14: the factory README's patch table has one row for each of `PATCH_STEPS`, and no other."""
+    text = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+    table = text.split("<!-- patch steps -->", 2)
+    assert len(table) == 3, "the README marks its patch table"
+    rows = re.findall(r"^\| `([a-z]+)` \|", table[1], re.M)
+    assert rows == list(factory.PATCH_STEPS), rows
+
+
+# ---------------------------------------------------------------- R15, R16
+
+
+def test_a_done_patch_builds_only_what_it_says_it_built(
+    tmp_path, capsys, no_evidence_check
+) -> None:
+    """R15: a patch round sent D1 and D2 whose report says `BUILT` for D1 alone builds D1 once it is
+    done, and only then; D2 stays unbuilt for `ask --answered`, `status` and the board alike."""
+    ledger = LEDGER + "- [x] D2 (test round 1, default): Log it? → decided: no\n"
+    root = _ready(tmp_path, ledger)
+    folder = _folder(root)
+    assert _patch(root, capsys)[0] == 0
+    _report(root, 1, "D1")
+    assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D1", "D2"], "running"
+    _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    assert _verdicts(root, capsys, record=True)["next"] == "done"
+    assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D2"]
+    code, out = _run(capsys, factory.cmd_ask, root, "008", "D1")
+    assert [u["id"] for u in out["unbuilt"]] == ["D2"], out
+    core = _core()
+    ledger_path = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    assert [u["id"] for u in core.unbuilt(folder, ledger_path)] == ["D2"]
+    assert core.patch_reading(folder, ledger_path)["state"] == "done"
+
+
+def _core():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "factory_records_patch_round", ROOT / "scripts" / "factory_records.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_decision_stands(tmp_path, capsys, monkeypatch, no_evidence_check) -> None:
+    """R16: a whole patch round, to `done` and to a stop, leaves `decision.md`, `spec.md`, the
+    intent's `stage:` and an archived `decision-<n>.md` byte for byte as they were, and starts no
+    approver session."""
+    started = []
+    monkeypatch.setattr(factory, "_claude", lambda argv, root: started.append(argv))
+    for name, check in (("done", "true"), ("stop", "false")):
+        root = _ready(tmp_path / name, check=check)
+        folder = _folder(root)
+        (folder / "decision-1.md").write_text("DECISION: ESCALATE\n\nOld.\n", encoding="utf-8")
+        kept = {p: (folder / p).read_bytes() for p in ("decision.md", "spec.md", "decision-1.md")}
+        stage = re.search(r"(?m)^stage: .*$", (folder / "intent.md").read_text()).group(0)
+        assert _patch(root, capsys)[0] == 0
+        _report(root, 1, "D1")
+        for _ in range(8):
+            out = _verdicts(root, capsys, record=True)
+            if out["next"] == "gate":
+                _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+            elif out["next"] == "fix":
+                with factory.patch_path(folder, 1, "fixes").open("a") as f:
+                    f.write("fix\n")
+            else:
+                break
+        assert out["next"] == name and out["recorded"], out
+        assert {p: (folder / p).read_bytes() for p in kept} == kept
+        assert re.search(r"(?m)^stage: .*$", (folder / "intent.md").read_text()).group(0) == stage
+        assert not (folder / "runs" / "approver.sessions").exists()
+    assert started == [], "no session at all, the approver's included"
+
+
+# ---------------------------------------------------------------- R21: a carried fix
+
+
+def test_a_carried_fix_is_offered_as_a_patch(tmp_path, capsys, no_evidence_check) -> None:
+    """R21: a vouched `runs/land-fix-carried` makes `start` offer a patch round with the fix as its
+    direction, its words read from the person's `(person, fix)` line; `patch` writes it as the
+    round's `DIRECTION:` and the builder is told its words; once that round is done the landing's
+    `unbuilt` signal for it is gone."""
+    root = _ready(tmp_path, "# Decisions\n\n- [x] R1 (person, fix): say it louder\n")
+    folder = _folder(root)
+    assert factory.landing._carry_fix(root, folder, {"ask": "R1"}) is None
+    code, out = _start(root, capsys)
+    assert out["patch"]["carried"] == {"ask": "R1", "words": "say it louder"}, out["patch"]
+    assert not out["patch"]["words_required"] and "the carried fix R1" in out["question"]
+    signals = factory.landing.unbuilt_signals(root, folder)
+    assert any("a fix asked at an earlier landing is carried, R1" in s for s in signals), signals
+    assert _patch(root, capsys)[0] == 0
+    assert factory.read_patch_ask(folder, 1)["directions"] == ["R1"]
+    prompt = factory._task(root, folder, {"round": None}, "patch", "builder", None)[0]
+    assert "R1: say it louder" in prompt, prompt
+    _report(root, 1)
+    _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    assert _verdicts(root, capsys, record=True)["next"] == "done"
+    assert not any("carried" in s for s in factory.landing.unbuilt_signals(root, folder))
+    code, out = _start(root, capsys)
+    assert out["patch"]["carried"] is None, "done with"

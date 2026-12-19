@@ -48,6 +48,7 @@ import re
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -206,7 +207,7 @@ UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")
 LAND_STEP = Path("runs") / "land-step.md"
 LAND_STOPS = ("stop", "eject")
 LAND_STEPS = (
-    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "fix", "gate", "recheck",
+    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "recheck",
     "review", "mend", "arbitrate", "close", "eject",
 )  # fmt: skip
 # The lock a `train --run` holds in the git common dir for its whole life (`landing.py`'s, pinned
@@ -746,7 +747,7 @@ def reasons(lines: list[str]) -> list[dict]:
     return found
 
 
-def reading(folder: Path) -> dict:
+def reading(folder: Path, ledger: Path | None = None) -> dict:
     """What `needs_of()` reads from a factory run's folder, as the board reads it: the approver's
     decision, whether it still asks to reconsider the approach (a `RECONSIDER` section whose look,
     `reconsider_look()`, the person hasn't acknowledged), the ledger's open blocking (`pending`)
@@ -758,10 +759,13 @@ def reading(folder: Path) -> dict:
     `looks` the current look lines still open, `findings` the open finding lines (378 R9), never
     pending, assumed or a decision line, and `specifying`, whether its spec is under way
     (`specifying()`). A look line is current only while it names the newest round and the
-    current decision gives it word for word. Never raises."""
+    current decision gives it word for word. `unbuilt`, the answers the build doesn't follow
+    (`unbuilt()`), and `patch`, the newest patch round (`patch_reading()`), each read with the
+    records `ledger` (456 R4): with none, no directed record or patch round counts. Never
+    raises."""
     found = {"decision": None, "reconsider": False, "pending": [], "assumed": [],
              "ledger_lines": 0, "problems": [], "reasons": [], "looks": [],
-             "specifying": False, "findings": []}  # fmt: skip
+             "specifying": False, "findings": [], "unbuilt": [], "patch": None}  # fmt: skip
     try:
         lines = _text_or_empty(folder / DECISION_FILE).splitlines()
         answer = opening(lines, DECISION_RE)
@@ -810,7 +814,200 @@ def reading(folder: Path) -> dict:
     if garbled:
         found["problems"].append(GARBLED_LEDGER)
     found["specifying"] = specifying(folder)
+    found["unbuilt"] = unbuilt(folder, ledger)
+    found["patch"] = patch_reading(folder, ledger)
     return found
+
+
+# Which answers the build doesn't follow (456 R4): copies of `factory.py`'s names, pinned by
+# `tests/test_modules.py`, read by `unbuilt()` and `patch_reading()`.
+BUILT_RE = re.compile(r"^\s*- BUILT:\s*(D\d+)\b")
+RAISED_RE = re.compile(r"^\s*- DECISION:\s*\[(blocking|default)(?:\s*:\s*([^\]]*))?\]\s*(.+?)\s*$")
+SUPERSEDES_RE = re.compile(r"^\(supersedes (D\d+)\)\s*(.+)$")
+DIRECTED_RE = re.compile(r"^DIRECTED: ([RD]\d+)\s*$")
+ANSWERED_RE = re.compile(r"^ANSWERED: (D\d+)\s*$")
+ANSWER_REPORT_RE = re.compile(r"^REPORT: ([0-9a-f]{64})\s*$")
+VERSION_RE = re.compile(r"^(.*\S) @ (\S+)$")
+FENCE_MARK_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+PATCH_REPORT_RE = re.compile(r"^patch-(\d+)\.md$")
+PATCH_ASK_RE = re.compile(r"^patch-(\d+)\.ask\.md$")
+PATCH_WHY_RE = re.compile(r"^WHY: (.+?)\s*$")
+PATCH_RECORDS = {
+    "ask": "build/patch-{k}.ask.md", "report": "build/patch-{k}.md",
+    "gate": "build/patch-{k}.gate.md", "done": "build/patch-{k}.done.md",
+    "stop": "build/patch-{k}.stop.md", "snapshot": "build/patch-{k}.snapshot",
+    "amended": "build/patch-{k}.amended", "fixes": "build/patch-{k}.fixes",
+    "reviews": "reviews/patch-{k}",
+}  # fmt: skip
+
+
+def unfenced_lines(text: str) -> Iterator[str]:
+    """Each line of `text` outside a fenced code block: a copy of `factory.py`'s, pinned."""
+    fence = None
+    for line in text.splitlines():
+        m = FENCE_MARK_RE.match(line)
+        if fence:
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= len(fence)
+                and not m.group(2).strip()
+            ):
+                fence = None
+        elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = m.group(1)
+        else:
+            yield line
+
+
+def _vouched_record(folder: Path, rel: str, ledger: Path | None) -> str | None:
+    """Record `rel` of change `folder` as it stands, only while `ledger` vouches for it; None with
+    no ledger, which errs towards Needs you, never Ready (R4)."""
+    if ledger is None:
+        return None
+    try:
+        text = (folder / rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return text if vouched_in(ledger, folder.name, rel, text) else None
+
+
+def _sent_answers(folder: Path, ledger: Path | None) -> set[str]:
+    """The ids a vouched directed or answered record names: `factory.py`'s `directed_ids()` and
+    `answered_ids()` together, the answers a builder was sent in the loop."""
+    found: set[str] = set()
+    for path in (folder / "build").glob("round-*.md"):
+        name = path.name
+        if name.endswith(".directed.md"):
+            text = _vouched_record(folder, f"build/{name}", ledger)
+            ids = [DIRECTED_RE.match(x) for x in (text or "").splitlines() if x]
+            if ids and None not in ids:
+                found |= {m.group(1) for m in ids}
+        elif name.endswith(".answered.md"):
+            text = _vouched_record(folder, f"build/{name}", ledger)
+            lines = [x for x in (text or "").splitlines() if x.strip()]
+            if not lines or not ANSWER_REPORT_RE.match(lines[-1]):
+                continue
+            ids = [ANSWERED_RE.match(x) for x in lines[:-1]]
+            if ids and None not in ids:
+                found |= {m.group(1) for m in ids}
+    return found
+
+
+def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
+    """The decided lines whose answer the build doesn't follow: a copy of `factory.py`'s
+    `unbuilt_answers()` (456 R4), pinned by `tests/test_modules.py` over the same fixtures, but
+    that its directed and answered records, and a patch round's ask and done records, count only
+    while `ledger` vouches for them, and none with no ledger. Each `{id, source, question, why}`."""
+    try:
+        text = _text_or_empty(folder / LEDGER_FILE)
+    except OSError:
+        return []
+    done = _done_patches(folder, ledger)
+    rounds: dict[str, int] = {}
+    patched: set[str] = set()
+    for path in (folder / "build").glob("*.md"):
+        m, p = re.fullmatch(r"round-(\d+)\.md", path.name), PATCH_REPORT_RE.match(path.name)
+        if not (m or (p and int(p.group(1)) in done)):
+            continue
+        try:
+            body = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in unfenced_lines(body):
+            if b := BUILT_RE.match(line):
+                if p:
+                    patched.add(b.group(1))
+                else:
+                    rounds[b.group(1)] = max(rounds.get(b.group(1), 0), int(m.group(1)))
+    sent: set[str] | None = None
+    found = []
+    for line in text.splitlines():
+        m = LEDGER_RE.match(line)
+        if not m or m.group(1) != "x" or m.group(4) not in ("blocking", "default"):
+            continue
+        rest, _, settled = m.group(5).partition(SETTLED)
+        rest, robot, answer = rest.partition(DECIDED_AUTOPILOT)
+        if not robot:
+            rest, _, answer = rest.partition(DECIDED)
+        rest, _, by = rest.partition(SUPERSEDED)
+        if by.strip() or settled.strip():
+            continue
+        words = answer.strip()
+        if v := VERSION_RE.match(words):
+            words = v.group(1)
+        source = m.group(3)
+        if words not in (KEPT_ANSWER, CONFIRMED):
+            why = "changed"
+        elif m.group(4) == "default" and not source.startswith("builder"):
+            why = "kept"
+        else:
+            continue
+        raised = re.search(r"round (\d+)$", source)
+        if rounds.get(m.group(2), 0) > (int(raised.group(1)) if raised else 0):
+            continue
+        if m.group(2) in patched:
+            continue
+        if _built_after_raise(folder, m.group(2), source, m.group(4), rest.strip()):
+            continue
+        if why == "changed":
+            sent = _sent_answers(folder, ledger) if sent is None else sent
+            if m.group(2) in sent:
+                continue
+        found.append({"id": m.group(2), "source": source, "question": rest.strip(), "why": why})
+    return sorted(found, key=lambda d: int(d["id"][1:]))
+
+
+def _built_after_raise(folder: Path, did: str, source: str, kind: str, question: str) -> bool:
+    """Whether line `did`, one the builder raised, is built in its own round's report, after the
+    line that raised it: a copy of `factory.py`'s `built_after_raise()` (456 R28), pinned."""
+    raised = re.fullmatch(r"builder round (\d+)", source)
+    try:
+        text = (folder / "build" / f"round-{raised.group(1)}.md").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except (AttributeError, OSError):
+        return False
+    seen = False
+    for line in unfenced_lines(text):
+        if not seen and (m := RAISED_RE.match(line)) and m.group(1) == kind:
+            named = SUPERSEDES_RE.match(m.group(3))
+            first = named.group(2) if named else m.group(3)
+            seen = question == first or question.startswith(first + " ")
+        elif seen and (b := BUILT_RE.match(line)) and b.group(1) == did:
+            return True
+    return False
+
+
+def _done_patches(folder: Path, ledger: Path | None) -> set[int]:
+    """The patch rounds `ledger` vouches ended `done`: `factory.py`'s `done_patches()`."""
+    found = [PATCH_ASK_RE.match(p.name) for p in (folder / "build").glob("patch-*.ask.md")]
+    done = set()
+    for k in (int(m.group(1)) for m in found if m):
+        name = {key: rel.format(k=k) for key, rel in PATCH_RECORDS.items()}
+        if all(_vouched_record(folder, name[r], ledger) is not None for r in ("ask", "done")):
+            done.add(k)
+    return done
+
+
+def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:
+    """The newest patch round whose ask record `ledger` vouches for, `{round, state, why}`: a copy
+    of `factory.py`'s `patch_state()`, pinned; None with none, or with no ledger (456 R4)."""
+    found = [PATCH_ASK_RE.match(p.name) for p in (folder / "build").glob("patch-*.ask.md")]
+    for k in sorted((int(m.group(1)) for m in found if m), reverse=True):
+        name = {key: rel.format(k=k) for key, rel in PATCH_RECORDS.items()}
+        if _vouched_record(folder, name["ask"], ledger) is None:
+            continue
+        if _vouched_record(folder, name["done"], ledger) is not None:
+            return {"round": k, "state": "done", "why": None}
+        stop = _vouched_record(folder, name["stop"], ledger)
+        if stop is not None:
+            why = next(
+                (m.group(1) for x in stop.splitlines() if (m := PATCH_WHY_RE.match(x))), None
+            )
+            return {"round": k, "state": "stopped", "why": why or "no WHY: line"}
+        return {"round": k, "state": "running", "why": None}
+    return None
 
 
 def sub_lines(lines: list[str]) -> tuple[list[dict], str | None]:
@@ -985,13 +1182,14 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
     # The approver's `gate` and `look` reasons, the look lines still open and whether it still
     # asks to reconsider the approach, as `status` reads them: `reading()` itself, so the card
     # and `status` can't say two things.
-    read = reading(folder)
+    read = reading(folder, ledger)
     return {
         "rounds": rounds, "built": built, "decision": decision, "pending": pending,
         "assumed": assumed, "cost": cost(folder), "reconsider": read["reconsider"],
         "ledger_lines": ledger_lines, "reasons": read["reasons"], "looks": read["looks"],
         "accept": accept_verdict(folder), "specifying": read["specifying"],
         "findings": read["findings"], "land_rounds": land_rounds,
+        "unbuilt": read["unbuilt"], "patch": read["patch"],
     }  # fmt: skip
 
 

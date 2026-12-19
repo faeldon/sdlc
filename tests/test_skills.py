@@ -1988,17 +1988,18 @@ def test_the_gate_and_ci_never_run_the_skills_cases() -> None:
         assert "run-cases" not in text and "plugin eval" not in text, path.name
 
 
-def test_the_land_skill_passes_a_fixs_id_never_its_words() -> None:
-    """A person's words never go in a command line, where a quote or `$(` breaks the command or
-    runs: a fix asked at landing is a ticked `(person, fix)` line the skill writes in the change's
-    `decisions.md`, after the yes, and `land-fix --ask` takes its id, as build's `--revise` and
-    `--words` do."""
+def test_the_land_skill_asks_for_no_code() -> None:
+    """456 R20, R24: the landing never edits code, so the land skill writes no fix line, passes no
+    `--fix`, runs no `land-fix` and offers no kept change as a fix; `yes, with a change` is an
+    impact alone, and the skill writes no file itself."""
     land = frontmatter.load(BY_ID["sdlc-factory:land"])
-    assert "Write" in land["allowed-tools"] and "Edit" in land["allowed-tools"]
-    assert "--fix <NNN>=R<n>" in land.content and '--fix "' not in land.content
+    assert "Write" not in land["allowed-tools"] and "Edit" not in land["allowed-tools"]
     flat = " ".join(land.content.split())
-    assert "- [x] R<n> (person, fix): <their words, as they gave them>" in flat
-    assert "The words never go on the command line, only their id" in flat
+    for gone in ("--fix", "land-fix", "(person, fix)", "`offer`", "Carried fix:", "FIX: ALREADY"):
+        assert gone not in flat, gone
+    step2 = flat.split("## Step 2")[1].split("## Step 3")[0]
+    assert "`yes, with a change` approves the batch too, with another impact" in step2, step2
+    assert "it never asks for code" in step2, step2
 
 
 def test_land_runs_the_train_unattended() -> None:
@@ -2033,26 +2034,47 @@ def test_land_runs_the_train_unattended() -> None:
             assert word in text, (doc.name, word)
 
 
-def test_land_sends_a_kept_change_back_to_its_builder() -> None:
-    """311 R9, R10: a change its landing review kept is shown with its kept lines and offer
-    (Step 1), the offer shown for the person to accept or edit under `yes, with a change`
-    (Step 2), and its way on is `/sdlc-factory:land <NNN>` answered `yes, with a change` (Step 3's
-    *Resuming* and Step 4), `/sdlc:ship` only where the reason says `ship it by hand`. One WAIT
-    still; the README says the same."""
+def test_land_sends_a_kept_change_back_to_the_patch_round() -> None:
+    """456 R19, R24 (was 311 R9, R10): a change its landing review kept goes back to
+    `/sdlc-factory:build <NNN>`, whose patch round builds the kept lines (Step 3's *Resuming* and
+    Step 4), `/sdlc:ship` only where the reason says `ship it by hand`; Step 1 names the `unbuilt`
+    signal. One WAIT still; the README says the same."""
     land = frontmatter.load(BY_ID["sdlc-factory:land"]).content
     step = {
         k: " ".join(land.split(f"## Step {k}")[1].split("\n## ")[0].split()) for k in (1, 2, 3, 4)
     }
-    assert "`kept`" in step[1] and "`offer`" in step[1], step[1]
-    assert "its `offer`" in step[2] and "accept as written or edit" in step[2], step[2]
+    assert "(`unbuilt`:" in step[1], step[1]
     resuming = step[3].split("### Resuming")[1]
     for text in (resuming, step[4]):
-        assert "`/sdlc-factory:land <NNN>`, answered `yes, with a change`" in text, text
+        assert "`/sdlc-factory:build <NNN>`, whose patch round builds them" in text, text
         assert "only where the reason says `ship it by hand`" in text, text
     assert sum("WAIT" in ln for ln in land.splitlines() if ln.startswith("#")) == 1
     readme = " ".join((ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").split())
-    assert "offered as the fix" in readme
-    assert "kept again after that fix is shipped by hand" in readme
+    assert "The landing never edits code" in readme
+    assert "offered as the fix" not in readme
+
+
+def test_the_build_skill_runs_the_patch_round() -> None:
+    """456 R24: the build skill shows a patch round's question and preview, writes the person's
+    words as a `(person, patch)` line and passes its id, and steps the round by `patch-verdicts`
+    through `gate --patch` and the four patch tasks, recording its end; each command has a rule."""
+    build = frontmatter.load(BY_ID["sdlc-factory:build"])
+    prefix = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py '
+    rules = _bash_rules(BY_ID["sdlc-factory:build"])
+    for cmd in ("patch", "patch-verdicts"):
+        assert f"{prefix}{cmd} *)" in rules, cmd
+    patch = " ".join(build.content.split("## A patch round")[1].split("\n## ")[0].split())
+    said = (
+        "`- [x] R<n> (person, patch): <their words, as they gave them>`",
+        "factory.py patch <NNN> --words <R1>", "factory.py patch-verdicts <NNN>",
+        "patch-verdicts <NNN> --record", "gate <NNN> --patch", "--task patch`",
+        "--task patch-fix", "--task patch-review --role <role>",
+        "--task patch-mend --role <role>", "(yes / yes, <words> / no)",
+        "(yes, <words> / no)", "Autopilot never opens or steps a patch round",
+    )  # fmt: skip
+    assert [s for s in said if s not in patch] == [], patch
+    step2 = build.content.split("## Step 2")[1].split("\n## ")[0]
+    assert "a `patch` round" in step2
 
 
 def test_land_reports_an_ungated_landing() -> None:
@@ -2304,6 +2326,9 @@ def test_a_reviewer_s_default_is_built_before_it_ships() -> None:
     decide = " ".join(BY_ID["sdlc-factory:decide"].read_text(encoding="utf-8").split())
     rebuild = decide.split("- `rebuild`:", 1)[1].split("- `gate`:", 1)[0]
     assert "`unbuilt`" in rebuild and "a reviewer's or the approver's" in rebuild, rebuild
+    # 456 R24: a READY's answers go back to the factory's patch round, never to a ship by hand.
+    assert "`/sdlc-factory:build NNN`, for a READY and an ESCALATE alike" in rebuild, rebuild
+    assert "/sdlc:ship" not in rebuild, rebuild
 
 
 def test_decide_never_takes_words_on_a_command_line() -> None:

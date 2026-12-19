@@ -472,6 +472,22 @@ def test_a_restart_on_fable_records_the_new_runs_first_round(
     assert factory.run_model(root, folder, "builder", cfg, 1, "full", 1) == ("opus", "config")
 
 
+def test_fable_records_the_round_start_reads(tmp_path, capsys, as_the_person) -> None:
+    """456 R26: `start --model fable` and `fable` record the round `start` asks
+    `fable_recorded()` about, the run's first (`next_first()`), never one past the newest: a change
+    whose newest round is past 1 with no restart shows its builder on Fable once `fable` writes."""
+    root = _change(tmp_path, tier=1, stage="plan")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "build").mkdir(parents=True, exist_ok=True)
+    (folder / "build" / "round-2.md").write_text("built\n", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")
+    assert code == 0 and out["fable"]["round"] == factory.next_first(folder) == 1, out
+    code, out = _run(capsys, factory.cmd_fable, root, "008")
+    assert code == 0 and (out["round"], out["written"]) == (1, True), out
+    code, out = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert code == 0 and out["models_at"]["full"]["builder"] == "fable", out
+
+
 @pytest.mark.parametrize("bad", ["0", "true", '"two"', "1.5"])
 def test_gate_jobs_is_read_from_the_base_branch_and_checked(tmp_path, capsys, bad) -> None:
     """101 R7: how many gates run at once is the base branch's to set, never the change's own,
@@ -1469,7 +1485,7 @@ def test_every_task_has_a_purpose() -> None:
         ("rework", "builder", 1, 1, "rework"), ("fix", "builder", 1, 1, "gate-fix"),
         ("mend", "code", 1, 1, "mend"), ("land-mend", "arbiter", None, 1, "mend"),
         ("resolve", "builder", None, 1, "land"), ("train-resolve", "resolver", None, 1, "land"),
-        ("land-fix", "builder", None, 1, "land"), ("land-review", "code", None, 1, "land"),
+        ("land-review", "code", None, 1, "land"),
         ("land-arbitrate", "arbiter", None, 1, "land"),
     ],
 )  # fmt: skip

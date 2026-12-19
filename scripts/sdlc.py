@@ -7579,7 +7579,10 @@ def needs_of(rec: dict) -> list[str]:
     no ledger line at all, or a look reason not yet filed, the escalation itself; a Tier 2 at
     `plan` whose `spec.md` is written but whose stage never moved, its approval; and last, at
     `build` (stopped or not) and at `test` (READY or ESCALATE), each open finding in `findings`,
-    `read finding D<n>`, which stops nothing but is the person's to read (378 R9)."""
+    `read finding D<n>`, which stops nothing but is the person's to read (378 R9). Before the
+    findings, at `test` for either decision (456 R5): a stopped patch round (`patch`,
+    `factory_records.patch_reading()`), `patch round <k> stopped: <why>`, and, while no patch round
+    runs, the answers the build doesn't follow (`unbuilt`), `build answers D<n>, …`."""
     needs = [f"fix: {p}" for p in rec.get("problems") or []]
     stage = rec.get("stage")
     if ship := rec.get("shipping"):
@@ -7628,6 +7631,14 @@ def needs_of(rec: dict) -> list[str]:
             needs.append("read the escalation")
     elif stage == "plan" and rec.get("tier") == 2 and rec.get("spec_filled"):
         needs.append("approve its spec")
+    if stage == "test":
+        # An answer the build doesn't follow, READY or ESCALATE alike (456 R5): a patch round
+        # builds it, so none is the person's while one runs; a stopped one is.
+        patch = rec.get("patch") or {}
+        if patch.get("state") == "stopped":
+            needs.append(f"patch round {patch['round']} stopped: {patch.get('why')}")
+        if (unbuilt := rec.get("unbuilt")) and patch.get("state") != "running":
+            needs.append("build answers " + ", ".join(u["id"] for u in unbuilt))
     if stage in ("build", "test"):
         needs += findings
     return needs
@@ -7738,7 +7749,8 @@ def column(entry: dict) -> str:
     for a factory change at `test` the approver called READY, or whose escalation is answered,
     and a change built by hand whose review is written or whose gate is green (`seen_stage()`);
     else by how far it has got: Planned, Designing or Building (a
-    factory change at `test` with no decision, a restart cut short, too; a factory change at
+    factory change at `test` with no decision, a restart cut short, or a patch round running, 456,
+    too; a factory change at
     `plan` whose spec is under way, `specifying` from `factory_records.specifying()`, is
     Designing, its `stage:` line untouched). The one rule: the board and `status` both call it."""
     stage = entry["stage"]
@@ -7749,6 +7761,9 @@ def column(entry: dict) -> str:
     if stage in ("shipped", "dropped") or entry.get("in_flight") or entry.get("shipping"):
         return "landing"
     if stage == "test" and entry["mode"] == "factory":
+        # A patch round under way builds the person's answers (456 R5): the factory's, not theirs.
+        if (entry.get("patch") or {}).get("state") == "running":
+            return "building"
         ready = entry.get("decision") == "READY" or answered(entry)
         return "ready" if ready else "building"
     if stage == "plan" and entry["mode"] == "factory" and entry.get("specifying"):
@@ -14105,7 +14120,14 @@ def cli_status(root: Path, home: Path, args) -> int:
         rec["gate"] = hand_gate(folder, home, a["trunk"]) if hand else None
         # What it needs from the person, by the rules the board reads (`needs_of()`); a factory
         # run's decision and ledger only where it ran, and nothing but the two answers kept.
-        seen = factory_records.reading(folder) if (folder / "runs").is_dir() else {"problems": []}
+        # The records ledger vouches for what the build was sent and a patch round (456 R4).
+        where = _ledger_dir(home)
+        ledger = where / factory_records.RECORDS_LEDGER if where else None
+        seen = (
+            factory_records.reading(folder, ledger)
+            if (folder / "runs").is_dir()
+            else {"problems": []}
+        )
         reading = rec | seen | {
             "problems": rec["errors"] + seen["problems"],
             "spec_filled": "spec.md" in rec["artifacts"] and "spec.md" not in rec["unfilled"],

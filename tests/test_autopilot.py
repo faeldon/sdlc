@@ -277,9 +277,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
         "- [x] D2 (code round 1, default): Log it? → settled by the approver: the spec says",
         "- [ ] D3 (code round 1, finding): The spec's R2 assumes one draft per user.",
     )
-    (folder / "build").mkdir()
-    (folder / "build" / "land-1.ask.md").write_text("Rename it.\n", encoding="utf-8")
-    # 311 R3: landing round 2 kept a change, no fix asked for in it.
+    # 456 R7: landing round 2 kept a change no patch round has built.
     kept = folder / "reviews" / "land-2"
     kept.mkdir(parents=True)
     (kept / "behaviour.md").write_text("VERDICT: CHANGES\n- CHANGE: a.py:1: say more\n", "utf-8")
@@ -314,7 +312,8 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     assert L.SIGNAL_KINDS.index("commands") == L.SIGNAL_KINDS.index("deploy") + 1
     assert kinds[signals.index('sets what a close runs: git.push: unset → ["close"]')] == "commands"
     assert kinds[signals.index("impact: major")] == "impact"
-    assert kinds[signals.index(L.LANDING_FIXED)] == "fixed"
+    kept = "the landing review kept 1 change(s) in land-2: /sdlc-factory:build 008 builds them"
+    assert kinds[signals.index(kept)] == "unbuilt", signals
     monkeypatch.setattr(L, "_preflight", lambda folder, tree: (None, "boom"))
     kinds = []
     signals, _ = L.land_signals(folder, root, "READY", {"land": {"auto": True}}, kinds=kinds)
@@ -395,17 +394,19 @@ def test_autopilot_holds_a_change_the_probe_flags(tmp_path, monkeypatch) -> None
     assert "probe" in factory.landing.SIGNAL_KINDS
 
 
-def test_autopilot_holds_a_change_carrying_a_fix(tmp_path, monkeypatch) -> None:
-    """400 R6: a change whose `land-check` entry carries a fix from an earlier landing is held
-    before any `train --begin`, since only the person's yes makes it; the rest lands."""
-    carrying, plain = "008-carrying", "009-plain"
-    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (carrying, plain)}}
+def test_autopilot_holds_a_change_with_an_unbuilt_signal(tmp_path, monkeypatch) -> None:
+    """456 R27 (was 400 R6's carried-fix hold): a change whose `land-check` entry has an `unbuilt`
+    signal (an answer, kept change, carried fix or stopped patch round the build doesn't follow
+    yet) is held before any `train --begin`, its reason naming the signal, since only the
+    person's patch round builds it; the rest of the batch lands."""
+    unbuilt, plain = "008-unbuilt", "009-plain"
+    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (unbuilt, plain)}}
     monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
-    said = "a fix asked at an earlier landing is carried, to be made again: R1"
+    said = "answers the build doesn't follow: D1: /sdlc-factory:build 008 builds them"
     batch = [
-        {"change": carrying, "signal_kinds": ["fixed"], "signals": [said],
-         "carried": {"ask": "R1", "words": "add the fixed file"}},
-        {"change": plain, "signal_kinds": [], "signals": [], "carried": None},
+        {"change": unbuilt, "signal_kinds": ["sensitive", "unbuilt"],
+         "signals": ["a sensitive path: src/a.py", said]},
+        {"change": plain, "signal_kinds": [], "signals": []},
     ]  # fmt: skip
     outs = {"land-check": {"batch": batch}, "train": {"landed": [plain]}}
     calls: list[list[str]] = []
@@ -415,9 +416,12 @@ def test_autopilot_holds_a_change_carrying_a_fix(tmp_path, monkeypatch) -> None:
         return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
 
     monkeypatch.setattr(ap, "run_step", step)
-    got = ap.land_batch(tmp_path, state, [carrying, plain])
-    why = "a fix asked at an earlier landing is carried: only the person's yes makes it"
-    assert got["held"] == {carrying: why}, got["held"]
+    got = ap.land_batch(tmp_path, state, [unbuilt, plain])
+    why = (
+        f"an answer, kept change or patch round the build doesn't follow yet: {said}; only the "
+        "person's patch round builds it"
+    )
+    assert got["held"] == {unbuilt: why}, got["held"]
     begun = next(c for c in calls if c[:2] == ["train", "--begin"])
     assert "008" not in begun and "009" in begun, begun
     assert got["landed"] == [plain]
@@ -734,6 +738,62 @@ def test_autopilot_config_is_read_from_the_base_branch(tmp_path, capsys, fake_sd
     code, out = _run(capsys, ap.cmd_autopilot, root, "begin", None, None, 10.0, 2.0, None, "Go")
     assert code == 0, out
     assert ap.read_state(root)["config"]["debt"] == 12
+
+
+def test_a_retired_risk_weight_is_a_warning(tmp_path, fake_sdlc, no_env) -> None:
+    """456 R7, R20: a host's weight for `fixed` or `kept`, kinds the landing no longer gives, is a
+    warning naming it retired, never a refusal and never a weight; `unbuilt` weighs 3."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED + "[autopilot.risk_weights]\nfixed = 4\nkept = 5\nsensitive = 5\n")
+    cfg, warnings = ap.autopilot_config(root)
+    assert [w.split(" is retired")[0] for w in warnings] == [
+        "autopilot.risk_weights.fixed",
+        "autopilot.risk_weights.kept",
+    ], warnings
+    assert "fixed" not in cfg["risk_weights"] and "kept" not in cfg["risk_weights"]
+    assert cfg["risk_weights"]["sensitive"] == 5 and cfg["risk_weights"]["unbuilt"] == 3
+
+
+def test_autopilot_never_runs_a_patch_round(tmp_path, capsys, monkeypatch, as_the_person) -> None:
+    """456 R23: a patch round is the person's: under autopilot `patch`, `gate --patch`,
+    `patch-verdicts --record` and every patch task are refused, writing nothing, and the loop's
+    step table names none of them. A plain `patch-verdicts` still reads."""
+    root = _change(tmp_path, 2, "test")
+    _gate_config(root, "true")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decision.md").write_text("DECISION: READY\n\nIt does.\n", encoding="utf-8")
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] D1 (code round 1, default): Page at 50? → decided: 100\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    before = _files(folder)
+    code, out = _run(capsys, factory.cmd_patch, root, "008", None)
+    assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], out
+    assert _files(folder) == before, "a refused patch writes nothing"
+
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: False)
+    assert _run(capsys, factory.cmd_patch, root, "008", None)[0] == 0
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    before = _files(folder)
+    code, out = _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], out
+    for task in factory.PATCH_TASKS:
+        role = "code" if task.endswith(("review", "mend")) else None
+        code, out = _run(capsys, factory.cmd_agent, root, "008", task, role, None)
+        assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], (task, out)
+    code, out = _run(capsys, factory.cmd_patch_verdicts, root, "008", True)
+    assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], out
+    code, out = _run(capsys, factory.cmd_patch_verdicts, root, "008", False)
+    assert code == 0 and out["next"] == "build", out
+    assert _files(folder) == before, "nothing a refusal reached was written"
+
+    named = {t[0] for steps in ap.AUTOPILOT_STEPS.values() for t in steps}
+    tasks = {t[t.index("--task") + 1] for steps in ap.AUTOPILOT_STEPS.values() for t in steps
+             if "--task" in t}  # fmt: skip
+    assert not named & {"patch", "patch-verdicts"}, named
+    assert not tasks & set(factory.PATCH_TASKS), tasks
+    assert all("--patch" not in t for steps in ap.AUTOPILOT_STEPS.values() for t in steps)
 
 
 def test_default_guards_hold_the_sensitive_paths(tmp_path, fake_sdlc, no_env) -> None:
@@ -2281,6 +2341,7 @@ BUILDER_RAISES = (
     "  - WHY: the intent says nothing is lost\n\n"
     "## Evidence\n\n$ true\nexit: 0\n"
 )
+BUILDER_BUILT = "Done.\n\n- BUILT: D1: a crashed draft is kept\n\n## Evidence\n\n$ true\nexit: 0\n"
 
 
 def _whole_host(tmp_path: Path) -> tuple[Path, Path]:
@@ -2343,7 +2404,14 @@ def test_autopilot_run_lands_a_seed_through_real_subprocesses(tmp_path, monkeypa
         {
             "autopilot-planner": {"reply": PLAN, "once": True, "then_reply": "NONE\n"},
             "intent-writer": {"reply": _draft("drafts-crash")},
-            "builder": {"once": True, "write": {"keep.txt": "kept\n"}, "reply": BUILDER_RAISES},
+            # 456 R8: resumed with autopilot's answer, it says it built it, or the landing holds
+            # the change on an `unbuilt` signal (R27).
+            "builder": {
+                "once": True,
+                "write": {"keep.txt": "kept\n"},
+                "reply": BUILDER_RAISES,
+                "then_reply": BUILDER_BUILT,
+            },  # fmt: skip
             "approver": {"reply": READY_DECISION},
         },
     )

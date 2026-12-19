@@ -2769,7 +2769,7 @@ def test_the_train_driver_takes_every_step_a_reading_names() -> None:
     emitted |= set(re.findall(r'out\["next"\](?:, out\["\w+"\])? = \(?\s*"(\w+)"', verdicts))
     emitted |= {"eject", "stop"}  # `ejecting()` and `stopping()`
     emitted.discard("pass")  # a passing round goes on to the next change, never a step
-    assert {"commit", "stack", "gate", "build", "review", "close", "fix", "done"} <= emitted
+    assert {"commit", "stack", "gate", "build", "review", "close", "done"} <= emitted
     assert emitted <= set(factory.landing.TRAIN_STEPS), emitted - set(factory.landing.TRAIN_STEPS)
     assert set(factory.landing.TRAIN_STEPS) <= DRIVER_STEPS
     covered = set(factory.landing.RUN_STEPS) | set(factory.landing.RUN_STOPS) | {"done"}
@@ -2897,9 +2897,6 @@ def test_the_loop_runs_only_its_named_commands() -> None:
         "agent {change} --task land-review --role {role}",
         "agent {change} --task land-arbitrate",
         "agent {change} --task land-mend --role {role}",
-        "land-fix {change} --ask {ask}",
-        "agent {change} --task land-fix",
-        "land-fix {change} --commit",
         "land {change} --close",
         "accept {change}",
         "agent {change} --task land-checks",
@@ -3512,218 +3509,6 @@ def test_train_run_cancels_between_steps(tmp_path, capsys, monkeypatch) -> None:
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
     assert out["landed"] == [t.name for t in trees], out
-
-
-@needs_uv
-def test_train_run_makes_the_stored_fix_once(tmp_path, capsys, monkeypatch) -> None:
-    """147 R9: `--begin … --fix 001=R1` stores the person's fix; the loop makes it once, as
-    soon as change one sits in the stack (154): `land-fix --ask`, the builder, `land-fix
-    --commit`, then the train stacks two on it, gates the tip once, and every reviewer at one's
-    depth reads the fix.
-
-    154: the check fails until change one's file says `AA`, and the person's fix makes it so: the
-    reading names `fix` for one as soon as it is stacked, before any gate, so the tip's first gate
-    is green and both land, none ejected, the fix in one's own commit (folded in by 416)."""
-    root = _repo(tmp_path, check="grep -qx AA aa.txt")
-    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
-    (_folder(trees[0]) / "decisions.md").write_text(
-        "# Decisions\n\n- [x] R1 (person, fix): say it louder\n", encoding="utf-8"
-    )
-    (_folder(trees[0]) / "runs").mkdir()  # the builder's session, as its build left it
-    (_folder(trees[0]) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    calls = fake_claude(
-        tmp_path,
-        monkeypatch,
-        {
-            f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
-        },
-    )
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="auto", fix=["1=R1"]
-    )
-    assert code == 1 and "--by person" in out["refusals"][0], out
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R9"]
-    )
-    assert code == 1 and "R9" in out["refusals"][0], out
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"]
-    )
-    assert code == 0 and out["fixes"] == [{"change": trees[0].name, "ask": "R1"}], out
-    assert "fix" not in out, "289 R11: the old key is gone"
-    # 154: stacked, then `fix` for one before any gate.
-    steps = []
-    while (out := _run(capsys, factory.landing.cmd_train, root)[1])["next"] in ("commit", "stack"):
-        steps.append((out["next"], out["change"]))
-        if out["next"] == "commit":
-            code, said = _run(
-                capsys, factory.landing.cmd_land, Path(out["worktree"]), out["change"][:3], "person"
-            )
-        else:
-            code, said = _run(
-                capsys,
-                factory.landing.cmd_resolve,
-                Path(out["worktree"]),
-                out["change"][:3],
-                False,
-                onto=out["onto"],
-            )
-        assert code == 0, said
-    assert (out["next"], out["change"]) == ("fix", trees[0].name), (steps, out)
-    assert not factory.read_train(root)["gates"], "no gate before the fix"
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), (out, err)
-    assert out["ejected"] == [] and len(out["landed"]) == 2, out
-    gates = [ln for ln in err.splitlines() if ln.startswith("train: gate ")]
-    assert len(gates) == 1, gates
-    builders = [c for c in calls() if c["agent"] == "builder"]
-    assert len(builders) == 1 and builders[0]["change"] == trees[0].name, "made once"
-    own = _closes(root)
-    assert _git(root, "show", f"{own[trees[0].name]}:aa.txt") == "AA"
-    rel = f".sdlc/work/{trees[0].name}"
-    assert _git(root, "show", f"{own[trees[0].name]}:{rel}/build/land-1.ask.md") == "say it louder"
-    reviewed = {c["agent"] for c in calls() if c["change"] == trees[0].name}
-    assert reviewed >= {f"reviewer-{r}" for r in REVIEWED}, reviewed
-    assert sum(ln.startswith(f"train: gate {trees[1].name}") for ln in err.splitlines()) == 1
-
-
-# The builder's report that a landing fix was already made, for change `aa`.
-ALREADY_MADE_REPLY = (
-    "FIX: ALREADY MADE\n\naa.txt says it.\n\n## Evidence\n$ grep -c aa aa.txt\n1\nexit: 0\n"
-)
-
-
-def _fix_stored(tmp_path: Path, capsys) -> tuple[Path, list[Path]]:
-    """Two changes, a train begun by the person with a fix stored for the first."""
-    root = _repo(tmp_path, check="true")
-    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
-    (_folder(trees[0]) / "decisions.md").write_text(
-        "# Decisions\n\n- [x] R1 (person, fix): say aa\n", encoding="utf-8"
-    )
-    (_folder(trees[0]) / "runs").mkdir()
-    (_folder(trees[0]) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"]
-    )
-    assert code == 0, out
-    return root, trees
-
-
-@needs_uv
-def test_a_train_fix_already_made_goes_on_to_the_gate(tmp_path, capsys, monkeypatch) -> None:
-    """181 R8: a stored fix the builder reports already made, with its evidence and no edit,
-    goes on to the tip's gate and then the landing review at the run's full depth, with no stop,
-    through `train --run`."""
-    root, trees = _fix_stored(tmp_path, capsys)
-    calls = fake_claude(
-        tmp_path,
-        monkeypatch,
-        {
-            f"{trees[0].name}:builder": {"reply": ALREADY_MADE_REPLY},
-        },
-    )
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), (out, err)
-    assert len(out["landed"]) == 2 and out["ejected"] == [], out
-    one = trees[0].name
-    steps = [ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")]
-    rest = steps[steps.index(f"fix {one}") + 1 :]
-    kinds = [step.split()[0] for step in rest]
-    assert "gate" in kinds and kinds.index("gate") < rest.index(f"review {one}"), steps
-    assert "stopped" not in kinds, steps
-    reviewed = {c["agent"] for c in calls() if c["change"] == trees[0].name}
-    assert reviewed >= {f"reviewer-{r}" for r in REVIEWED}, reviewed
-    assert _git(root, "show", f"{_closes(root)[trees[0].name]}:aa.txt") == "aa"
-
-
-def _two_asked(tmp_path: Path, check: str = "true") -> tuple[Path, list[Path]]:
-    """Two ready changes, aa and bb, each with the person's ticked fix `R1` in its ledger and its
-    builder's session, as its build left it."""
-    root = _repo(tmp_path, check=check)
-    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
-    for tree, words in zip(trees, ("say aa louder", "say bb louder"), strict=True):
-        (_folder(tree) / "decisions.md").write_text(
-            f"# Decisions\n\n- [x] R1 (person, fix): {words}\n", encoding="utf-8"
-        )
-        (_folder(tree) / "runs").mkdir()
-        (_folder(tree) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    return root, trees
-
-
-@needs_uv
-def test_a_train_makes_a_fix_for_each_change_before_the_gate(tmp_path, capsys, monkeypatch):
-    """289 R8: `--begin` takes one `--fix` for each change; each is made as soon as its change
-    sits in the stack, both before the tip's one gate, which is green only with both made."""
-    root, trees = _two_asked(tmp_path, check="grep -qx AA aa.txt && grep -qx BB bb.txt")
-    calls = fake_claude(
-        tmp_path,
-        monkeypatch,
-        {
-            f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
-            f"{trees[1].name}:builder": {"write": {"bb.txt": "BB\n"}},
-        },
-    )
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1", "2=R1"]
-    )
-    assert code == 0, out
-    assert out["fixes"] == [{"change": t.name, "ask": "R1"} for t in trees], out
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), (out, err)
-    assert out["ejected"] == [] and len(out["landed"]) == 2, out
-    builders = sorted(c["change"] for c in calls() if c["agent"] == "builder")
-    assert builders == [trees[0].name, trees[1].name], "each fix made, once"
-    steps = [ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")]
-    first_gate = next(i for i, s in enumerate(steps) if s.startswith("gate "))
-    assert {f"fix {trees[0].name}", f"fix {trees[1].name}"} <= set(steps[:first_gate]), steps
-    assert sum(s.startswith("gate ") for s in steps) == 1, steps
-    own = _closes(root)
-    assert _git(root, "show", f"{own[trees[0].name]}:aa.txt") == "AA"
-    assert _git(root, "show", f"{own[trees[1].name]}:bb.txt") == "BB"
-
-
-@needs_uv
-@pytest.mark.parametrize(
-    "by, fixes, says",
-    [
-        ("person", ["1=R1", "1=R1"], "two fixes"),
-        ("person", ["3=R1"], "isn't in the batch"),
-        ("auto", ["1=R1"], "--by person"),
-        ("person", ["1=R1", "2=R9"], "R9 isn't"),
-    ],
-    ids=["twice", "outsider", "not-person", "unticked"],
-)
-def test_train_begin_refuses_a_bad_fix(tmp_path, capsys, by, fixes, says) -> None:
-    """289 R9: one reason for each bad `--fix`, and nothing written."""
-    root, trees = _two_asked(tmp_path)
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by=by, fix=fixes)
-    assert code == 1 and len(out["refusals"]) == 1 and says in out["refusals"][0], out
-    assert not _state_file(root).exists(), "nothing written"
-
-
-@needs_uv
-def test_a_train_state_with_one_top_level_fix_still_makes_it(tmp_path, capsys, monkeypatch):
-    """289 R10: a state written before fixes were kept per change, its one `fix` at the top, still
-    resumes: the fix is made, once."""
-    root, trees = _two_asked(tmp_path)
-    calls = fake_claude(
-        tmp_path,
-        monkeypatch,
-        {
-            f"{trees[0].name}:builder": {"write": {"aa.txt": "AA\n"}},
-        },
-    )
-    _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"])
-    path = _state_file(root)
-    state = json.loads(path.read_text(encoding="utf-8"))
-    stored = state["changes"][trees[0].name].pop("fix")
-    state["fix"] = {"change": trees[0].name, **stored}
-    path.write_text(json.dumps(state), encoding="utf-8")
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), (out, err)
-    builders = [c["change"] for c in calls() if c["agent"] == "builder"]
-    assert builders == [trees[0].name], "made once"
-    assert _git(root, "show", f"{_closes(root)[trees[0].name]}:aa.txt") == "AA"
 
 
 @needs_uv
@@ -4390,93 +4175,6 @@ def test_changed_read_only_checks_go_to_the_approver(tmp_path, capsys, monkeypat
 
 
 @needs_uv
-def test_a_train_fix_that_removes_a_check_reaches_the_gate(tmp_path, capsys, monkeypatch) -> None:
-    """350: the person's stored fix removes a section from change one's own `checks.md`, and the
-    builder edits nothing else: `land-fix --commit` amends it in, said in the commit, and the
-    loop goes on to the tip's gate, the approver's judgement of the changed `checks.md` before any
-    `accept`, the landing review, and lands both, none stopped."""
-    root = _repo(tmp_path, check="true")
-    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
-    one = trees[0].name
-    _checks(trees[0], ("Its file", "test -f aa.txt"), ("Says it", "grep -q aa aa.txt"))
-    (_folder(trees[0]) / "decisions.md").write_text(
-        "# Decisions\n\n- [x] R1 (person, fix): remove the Says it check\n", encoding="utf-8"
-    )
-    (_folder(trees[0]) / "runs").mkdir()
-    (_folder(trees[0]) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person", fix=["1=R1"]
-    )
-    assert code == 0, out
-    # Each committed, its checks run first, as the land skill does; up to the fix.
-    drive_train(factory, root, capsys, until=lambda o: o.get("next") in ("stack", "fix"))
-    shorter = CHECKS_HEAD + "\n## Its file\n\n```sh\ntest -f aa.txt\n```\n"
-    calls = fake_claude(
-        tmp_path,
-        monkeypatch,
-        {
-            f"{one}:builder": {"write": {f".sdlc/work/{one}/checks.md": shorter}},
-            "approver": {"reply": "CHECKS: HARMLESS\n\nA check removed; the rest only tests.\n"},
-        },
-    )
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), (out, err)
-    assert len(out["landed"]) == 2 and out["ejected"] == [], out
-    steps = [ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")]
-    rest = [step.split()[0] for step in steps[steps.index(f"fix {one}") + 1 :]]
-    assert "stopped" not in rest and "gate" in rest, steps
-    assert rest.index("gate") < rest.index("checks") < rest.index("review"), steps
-    assert [c["change"] for c in calls() if c["agent"] == "approver"] == [one], calls()
-    own = _closes(root)[one]
-    assert _git(root, "show", f"{own}:.sdlc/work/{one}/checks.md") == shorter.strip()
-    said = "Fixed while landing (land-1): remove the Says it check"
-    assert said in _git(root, "log", "-1", "--format=%B", own), "said in the change's commit"
-
-
-@needs_uv
-def test_a_train_of_one_whose_fix_edits_only_its_checks_reaches_the_gate(
-    tmp_path, capsys, monkeypatch
-) -> None:
-    """418 (bug 2026-12-17-8): a train of one whose stored fix edits only the change's own
-    `checks.md`: the amended commit is taken as stacked, so the checks are judged, the tip's gate
-    runs once after the fix and is found, nothing stops, and the `Close` commit carries the
-    shorter `checks.md`."""
-    root = _repo(tmp_path, check="true")
-    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
-    one = tree.name
-    _checks(tree, ("Its file", "test -f aa.txt"), ("Says it", "grep -q aa aa.txt"))
-    (_folder(tree) / "decisions.md").write_text(
-        "# Decisions\n\n- [x] R1 (person, fix): remove the Says it check\n", encoding="utf-8"
-    )
-    (_folder(tree) / "runs").mkdir()
-    (_folder(tree) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["1"], by="person", fix=["1=R1"]
-    )
-    assert code == 0, out
-    drive_train(factory, root, capsys, until=lambda o: o.get("next") in ("stack", "fix"))
-    shorter = CHECKS_HEAD + "\n## Its file\n\n```sh\ntest -f aa.txt\n```\n"
-    calls = fake_claude(
-        tmp_path,
-        monkeypatch,
-        {
-            f"{one}:builder": {"write": {f".sdlc/work/{one}/checks.md": shorter}},
-            "approver": {"reply": "CHECKS: HARMLESS\n\nA check removed; the rest only tests.\n"},
-        },
-    )
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), (out, err)
-    assert out["landed"] == [one] and out["ejected"] == [], out
-    steps = [ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")]
-    rest = [step.split()[0] for step in steps[steps.index(f"fix {one}") + 1 :]]
-    assert "stopped" not in rest and rest.count("gate") == 1, steps
-    assert rest.index("gate") < rest.index("checks"), steps
-    assert [c["change"] for c in calls() if c["agent"] == "approver"] == [one], calls()
-    own = _closes(root)[one]
-    assert _git(root, "show", f"{own}:.sdlc/work/{one}/checks.md") == shorter.strip()
-
-
-@needs_uv
 def test_land_checks_refuses_outside_a_changed_train_change(tmp_path, capsys, monkeypatch):
     """185 R6: `agent --task land-checks` refuses a change no live train names, and one whose
     `checks.md` still hashes to what the yes covered; no session starts."""
@@ -4649,7 +4347,51 @@ def test_a_build_rounds_gate_never_runs_the_build(tmp_path, capsys) -> None:
     assert out["to"].endswith("build/round-1.gate.md"), out
 
 
-# ------------------------------------------------- a green build reused past a landing fix (427)
+# ------------------------------------------------- a green build reused past a patch round (427)
+
+
+@contextlib.contextmanager
+def _as_person():
+    """The person's own commands, `patch` among them, refused inside an agent's session (456 R10):
+    this suite may run in a builder's, so the marker is taken out for the block."""
+    said = os.environ.pop(factory.AGENT_SESSION_ENV, None)
+    try:
+        yield
+    finally:
+        if said is not None:
+            os.environ[factory.AGENT_SESSION_ENV] = said
+
+
+def _patched(tree: Path, capsys, fixed: str, text: str = "said more\n") -> None:
+    """The person's patch round on change `tree`, put back by a train, through `done`: `start`
+    offers its kept landing line, `patch` opens it, the builder's edit writes `text` to `fixed`
+    and its report, the patch gate passes, each reviewer passes when a review is due, and
+    `patch-verdicts --record` ends it. The evidence
+    judge, which reads a session's own stream, is stood in for."""
+    num = tree.name.split("-")[0]
+    real = factory.evidence.evidence_problems
+    factory.evidence.evidence_problems = lambda *a, **k: []
+    try:
+        with _as_person():
+            code, out = _run(capsys, factory.cmd_start, tree, num, "build")
+            assert code == 0 and out["patch"]["kept"], out
+            assert _run(capsys, factory.cmd_patch, tree, num, None)[0] == 0
+        (tree / fixed).parent.mkdir(parents=True, exist_ok=True)
+        (tree / fixed).write_text(text, encoding="utf-8", newline="\n")
+        report = factory.patch_path(_folder(tree), 1, "report")
+        report.write_text("Patched.\n\n## Evidence\n\n$ true\n", encoding="utf-8")
+        code, out = _run(capsys, factory.cmd_gate, tree, num, False, False, True)
+        assert code == 0, out
+        code, out = _run(capsys, factory.cmd_patch_verdicts, tree, num, True)
+        if out["next"] == "review":  # due on a sensitive path: every reviewer passes
+            where = factory.patch_path(_folder(tree), 1, "reviews")
+            where.mkdir(parents=True, exist_ok=True)
+            for role in out["missing"]:
+                (where / f"{role}.md").write_text(verdict(factory, role), encoding="utf-8")
+            code, out = _run(capsys, factory.cmd_patch_verdicts, tree, num, True)
+        assert out["next"] == "done" and out["recorded"], out
+    finally:
+        factory.evidence.evidence_problems = real
 
 
 def _kept_then_fixed(
@@ -4663,10 +4405,11 @@ def _kept_then_fixed(
 ) -> tuple[Path, list[dict]]:
     """Change bb (002), editing `src/`, which `build_when` (`^src/` unless given) calls the build
     for, lands alone on a base that moved, so its landing round is reviewed: the build passes at
-    the tip, the review keeps a change and the train ejects it. The person's rerun gives the kept
-    line as the fix, which edits `fixed`. `how`: `same` reruns bb alone on the same base, `moved`
-    after the base moves, `batch` with aa (001) stacked under it. `before(tree)` runs on bb's
-    worktree before the rerun begins. Returns bb's worktree and the second train's readings."""
+    the tip, the review keeps a change and the train puts it back. The person's patch round builds
+    the kept line by editing `fixed` (456). `how`: `same` reruns bb alone on the same base,
+    `moved` after the base moves, `batch` with aa (001) stacked under it. `before(tree)` runs on
+    bb's worktree before the rerun begins. Returns bb's worktree and the second train's
+    readings."""
     root = _build_repo(tmp_path, build="true", when=when, sensitive=sensitive)
     aa = _ready(root, "aa", {"aa.txt": "aa\n"})
     bb = _ready(root, "bb", {"src/bb.py": "bb = 1\n"})
@@ -4676,25 +4419,74 @@ def _kept_then_fixed(
     first = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)
     assert ("build", bb.name) in [(r["next"], r.get("change")) for r in first], "built once"
     assert [e["change"] for e in first[-1]["ejected"]] == [bb.name], first[-1]
-    code, checked = _run(capsys, factory.landing.cmd_land_check, root, ["002"])
-    offer = checked["batch"][0]["kept"]["offer"]
-    decisions = _folder(bb) / "decisions.md"
-    decisions.write_text(f"# Decisions\n\n- [x] R1 (person, fix): {offer}\n", encoding="utf-8")
+    _patched(bb, capsys, fixed)
     if how == "moved":
         _move(root, 2)
     if before is not None:
         before(bb)
     names = ["1", "2"] if how == "batch" else ["2"]
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=names, by="person",
-                     fix=["2=R1"])  # fmt: skip
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=names, by="person")
     assert code == 0 and out["order"][-1] == bb.name, out
-
-    def fix(tree: Path) -> None:
-        (tree / fixed).parent.mkdir(parents=True, exist_ok=True)
-        (tree / fixed).write_text("said more\n", encoding="utf-8", newline="\n")
-
     del aa
-    return bb, drive_train(factory, root, capsys, fix=fix)
+    return bb, drive_train(factory, root, capsys)
+
+
+@needs_uv
+def test_a_put_back_change_takes_its_patch_into_its_landing_commit(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """456 R18: a change a train put back keeps its landing commit; the person's done patch round
+    on it is amended into that commit when the next train names `commit` for it, before it sets
+    `pre`: its paths, and a `Patched (patch-1): …` paragraph just before the trailers, once. An
+    untracked path the ask record listed as there before the round is refused, named, until it is
+    gone; `build/patch-1.amended`, vouched, keeps a rerun from amending twice; and it lands."""
+    root = _build_repo(tmp_path, build=None)
+    bb = _ready(root, "bb", {"bb.txt": "bb\n"})
+    folder = _folder(bb)
+    _move(root, 1)
+    _begin(root, capsys, "auto")
+    review, arbitrate = _keeping(bb.name)
+    first = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)
+    assert [e["change"] for e in first[-1]["ejected"]] == [bb.name], first[-1]
+    (bb / "stray.txt").write_text("there before\n", encoding="utf-8")
+    _patched(bb, capsys, "bb.txt")
+    _begin(root, capsys, "person", "001")
+    reading = _run(capsys, factory.landing.cmd_train, root)[1]
+    assert (reading["next"], reading["change"]) == ("commit", bb.name), reading
+    assert reading["changes"][bb.name]["pre"] is None, "named before pre is set"
+
+    code, out = _run(capsys, factory.landing.cmd_land, bb, "001", "person")
+    assert code == 1 and "stray.txt" in out["refusals"][0], out
+    (bb / "stray.txt").unlink()
+    # Every path the landing stages is a literal pathspec, never a glob git expands.
+    added, real = [], factory._git
+
+    def spy(where, *args):
+        if "add" in args[:2]:
+            added.append(args)
+        return real(where, *args)
+
+    monkeypatch.setattr(factory, "_git", spy)
+    code, out = _run(capsys, factory.landing.cmd_land, bb, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert added and all(a[:2] == ("--literal-pathspecs", "add") for a in added), added
+    monkeypatch.setattr(factory, "_git", real)
+    body = _git(bb, "log", "-1", "--format=%B")
+    paragraphs = body.split("\n\n")
+    line = "Patched (patch-1): land-1: behaviour: bb.txt:1: say more"
+    assert paragraphs[-2] == line and paragraphs[-1].startswith("Sdlc-"), paragraphs
+    assert _git(bb, "show", "HEAD:bb.txt") == "said more"
+    amended = factory.patch_path(folder, 1, "amended")
+    assert amended.read_text(encoding="utf-8") == "bb.txt\n"
+    assert factory.vouched(bb, folder, amended)
+    head = _git(bb, "rev-parse", "HEAD")
+    assert _run(capsys, factory.landing.cmd_land, bb, "001", "person")[0] == 0
+    assert _git(bb, "rev-parse", "HEAD") == head and body.count("Patched (patch-1)") == 1
+    assert _git(bb, "status", "--porcelain") == ""
+
+    last = drive_train(factory, root, capsys)[-1]
+    assert last["next"] == "done" and last["landed"] == [bb.name], last
+    assert _git(root, "show", "main:bb.txt") == "said more"
 
 
 def _newest_build_record(tree: Path) -> tuple[str, str]:
@@ -5457,60 +5249,6 @@ STEP_GIT_BOUND = 156
 # ---------------------------------------------------------------- a kept change at landing (311)
 
 
-@needs_uv
-def test_a_kept_change_lands_through_a_fix_at_its_next_landing(tmp_path, capsys) -> None:
-    """311 R7: change two's landing review keeps a change, and two is ejected naming the
-    factory's way on; `land-check 2` shows what was kept and signals it; the person's
-    `yes, with a change` takes the offer as the fix, which its builder makes, the tip is gated,
-    every reviewer at the run's depth reads a new round, and two lands, its commit saying so.
-    The first train passed itself: the person's rerun records two's landing as theirs,
-    `Sdlc-Landed: by=person`, so `land --close` takes the fix (D2). Two changes, the second
-    ejected, are enough (416)."""
-    root, trees = _three(tmp_path, check="true", n=2)
-    two, folder = trees[1].name, _folder(trees[1])
-    _begin(root, capsys, "auto")
-    review, arbitrate = _keeping(two)
-    first = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)[-1]
-    assert [e["change"] for e in first["ejected"]] == [two], first
-    reason = first["ejected"][0]["reason"]
-    assert "rerun /sdlc-factory:land 002 and answer yes, with a change" in reason, reason
-    assert "ship it by hand" not in reason, reason
-    kept_round = factory.land_round(folder)
-
-    code, checked = _run(capsys, factory.landing.cmd_land_check, root, ["002"])
-    entry = checked["batch"][0]
-    assert entry["kept"]["round"] == kept_round and not entry["kept"]["tried"], entry["kept"]
-    assert "kept" in entry["signal_kinds"] and checked["clear"] is False, checked
-    assert "Offered as the fix: " in checked["shown"], checked["shown"]
-    offer = entry["kept"]["offer"]
-    decisions = folder / "decisions.md"
-    decisions.write_text(f"# Decisions\n\n- [x] R1 (person, fix): {offer}\n", encoding="utf-8")
-
-    def fix(tree: Path) -> None:
-        (tree / "bb.txt").write_text("bb, and more\n", encoding="utf-8")
-
-    code, out = _run(
-        capsys, factory.landing.cmd_train, root, begin=["2"], by="person", fix=["2=R1"]
-    )
-    assert code == 0 and out["fixes"] == [{"change": two, "ask": "R1"}], out
-    readings = drive_train(factory, root, capsys, fix=fix)
-    last = readings[-1]
-    assert last["next"] == "done" and last["landed"] == [two] and not last["ejected"], last
-    steps = [(r["next"], r.get("change")) for r in readings]
-    at = steps.index(("fix", two))
-    assert ("gate", two) in steps[at:], steps
-    reviews = [r["verdict"] for r in readings if r.get("next") == "review"]
-    assert {v["round"] for v in reviews} == {kept_round + 1}, "a new round, never the ejected one"
-    assert reviews[0]["fixed"] and set(reviews[0]["missing"]) == set(REVIEWED), reviews[0]
-    close = next(c for c in _git(root, "log", "--format=%H %s", "main").splitlines()
-                 if c.endswith(f"Close {two}"))  # fmt: skip
-    landed = _git(root, "log", "-1", "--format=%B", close.split()[0] + "^")
-    assert f"Fixed while landing (land-{kept_round + 1}): {offer}" in landed, landed
-    assert re.search(r"^Sdlc-Landed: by=person\b", landed, re.M), landed
-    assert "by=auto" not in landed, "the person's rerun, never the first train's word"
-    assert _git(root, "show", f"{close.split()[0]}^:bb.txt") == "bb, and more"
-
-
 def _landed_alone(tmp_path: Path, line: str) -> tuple[Path, Path]:
     """A repo whose `HEAD` is a landing commit ending in `line`, and change `001-alone`'s folder."""
     tmp_path.mkdir(parents=True)
@@ -5570,196 +5308,44 @@ def test_a_relanded_close_never_commits_a_staged_stray(tmp_path, capsys) -> None
     assert "stray.txt" not in _git(root, "ls-tree", "-r", "--name-only", "main").splitlines()
 
 
-# ------------------------------------------------- a fix kept through a put-back (400 R1–R5)
-
-# The section a landing fix adds to the change's `checks.md`, proving the code file it adds.
-FIX_CHECK = "# Checks\n\n## The fix's file is there\n\nWhy.\n\n```sh\ntest -f fixed.txt\n```\n"
-
-
-def _fixing(tree: Path) -> None:
-    """The builder's edit for the stored fix: a code file and a `checks.md` section for it."""
-    (tree / "fixed.txt").write_text("fixed\n", encoding="utf-8", newline="\n")
-    (_folder(tree) / "checks.md").write_text(FIX_CHECK, encoding="utf-8", newline="\n")
-
-
-def _fix_made_then_ejected(tmp_path: Path, capsys) -> tuple[Path, Path]:
-    """One change, aa, landed by the person with a stored fix `R1` that `_fixing()` makes, whose
-    landing review then keeps a change, so the train ejects it. Returns the host and its tree."""
-    root = _repo(tmp_path, check="true")
-    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
-    (_folder(tree) / "decisions.md").write_text(
-        "# Decisions\n\n- [x] R1 (person, fix): add the fixed file\n", encoding="utf-8"
-    )
-    (_folder(tree) / "runs").mkdir()
-    (_folder(tree) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1"], by="person",
-                     fix=["1=R1"])  # fmt: skip
-    assert code == 0, out
-    review, arbitrate = _keeping(tree.name)
-    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate, fix=_fixing)
-    assert [e["change"] for e in readings[-1]["ejected"]] == [tree.name], readings[-1]
-    assert ("fix", tree.name) in [(r.get("next"), r.get("change")) for r in readings]
-    return root, tree
+# ------------------------------------------------- a fix a train stored before 456 (R21)
 
 
 @needs_uv
-def test_a_put_back_takes_a_landing_fixs_documents_with_its_code(tmp_path, capsys) -> None:
-    """400 R1: after a `land-fix --commit` that added a code file and a `checks.md` section, the
-    ejection takes both: `checks.md` is as the pre-train commit had it (none), the code file is
-    gone, the landing's run records still came back, and the worktree is clean."""
-    root, tree = _fix_made_then_ejected(tmp_path, capsys)
-    folder = _folder(tree)
-    assert not (tree / "fixed.txt").exists(), "the fix's code went with the reset"
-    assert not (folder / "checks.md").exists(), "and its checks.md section with it"
-    assert (folder / "build" / "land-1.ask.md").is_file(), "the run records came back"
-    assert _git(tree, "status", "--porcelain") == ""
-
-
-def _fix_begun(tmp_path: Path, capsys) -> tuple[Path, Path]:
-    """One change, aa, its person's ticked fix `R1` and its builder's session, in a train the
-    person began with that fix stored. Returns the host and its tree."""
-    root = _repo(tmp_path, check="true")
-    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
-    (_folder(tree) / "decisions.md").write_text(
-        "# Decisions\n\n- [x] R1 (person, fix): add the fixed file\n", encoding="utf-8"
+@pytest.mark.parametrize("how", ["stop", "eject"])
+def test_a_train_holding_an_unmade_fix_stops_and_carries_it(tmp_path, capsys, how) -> None:
+    """456 R21: a train state written before 456, holding a fix for change one the landing no
+    longer makes, stops its reading as soon as one is stacked, naming the fix and the way on;
+    `--stop`, or `--eject` of the change, still carries the fix in `runs/land-fix-carried`,
+    vouched and amended into the change's commit, for a patch round to build."""
+    root, trees = _three(tmp_path, check="true", n=2)
+    one = trees[0].name
+    (_folder(trees[0]) / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, fix): say it louder\n", encoding="utf-8"
     )
-    (_folder(tree) / "runs").mkdir()
-    (_folder(tree) / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1"], by="person",
-                     fix=["1=R1"])  # fmt: skip
-    assert code == 0, out
-    return root, tree
-
-
-@needs_uv
-@pytest.mark.parametrize("made", [True, False], ids=["made", "unreached"])
-@pytest.mark.parametrize("how", ["eject", "stop"])
-def test_a_put_back_carries_its_fix(tmp_path, capsys, how, made) -> None:
-    """400 R2: a put-back of a change whose train stores a fix, made or not yet reached, writes
-    `runs/land-fix-carried` naming the fix's id, vouched by the ledger, amended into the change's
-    commit with the rest of its records."""
-    root, tree = _fix_begun(tmp_path, capsys)
-    folder = _folder(tree)
-    stop_at = "gate" if made else "fix"
-    drive_train(factory, root, capsys, fix=_fixing, until=lambda r: r.get("next") == stop_at)
-    if how == "eject":
-        factory.landing._train_fail(tree, folder, "a refusal for the test")
-        code, out = _run(capsys, factory.landing.cmd_train, root, eject="001")
-    else:
+    _begin(root, capsys, "person")
+    path = _state_file(root)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["changes"][one]["fix"] = {"ask": "R1", "round": None, "done": False}
+    path.write_text(json.dumps(state), encoding="utf-8")
+    readings = drive_train(factory, root, capsys, until=lambda r: r.get("next") == "stop")
+    said = f"{one} holds the fix R1 the landing no longer makes: train --stop, then " \
+        "/sdlc-factory:build 001"  # fmt: skip
+    assert readings[-1]["next"] == "stop" and readings[-1]["reason"] == said, readings[-1]
+    assert not factory.read_train(root)["gates"], "no gate past it"
+    if how == "stop":
         code, out = _run(capsys, factory.landing.cmd_train, root, stop=True)
+    else:
+        factory.landing._train_fail(trees[0], _folder(trees[0]), "a refusal for the test")
+        code, out = _run(capsys, factory.landing.cmd_train, root, eject=one)
     assert code == 0, out
+    folder = _folder(trees[0])
     carried = folder / factory.landing.LAND_FIX_CARRIED
     assert carried.read_text(encoding="utf-8") == "R1\n"
-    assert factory.vouched(tree, folder, carried), "the ledger vouches for it"
-    rel = carried.relative_to(tree).as_posix()
-    assert _git(tree, "show", f"HEAD:{rel}") == "R1", "amended in with the records"
-    assert _git(tree, "status", "--porcelain") == ""
-
-
-def _carries(tree: Path, ask: str = "R1") -> None:
-    """Change `tree`'s folder carries fix `ask` from an earlier landing, vouched, as a put-back
-    writes it, beside the person's ticked lines `R1` and `R2`."""
-    folder = _folder(tree)
-    (folder / "decisions.md").write_text(
-        "# Decisions\n\n- [x] R1 (person, fix): add the fixed file\n"
-        "- [x] R2 (person, fix): add it louder\n",
-        encoding="utf-8",
-    )
-    factory.landing._carry_fix(tree, folder, {"ask": ask})
-
-
-@needs_uv
-def test_train_begin_stores_a_carried_fix_and_a_given_fix_replaces_it(tmp_path, capsys) -> None:
-    """400 R4: `--begin --by person` stores a picked change's carried fix as its fix, not yet
-    asked; a `--fix` naming that change replaces it with the person's new line."""
-    root, trees = _three(tmp_path, n=2)
-    one = trees[0].name
-    _carries(trees[0])
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person")
-    assert code == 0 and out["fixes"] == [{"change": one, "ask": "R1"}], out
-    changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
-    assert changes[one]["fix"] == {"ask": "R1", "round": None, "done": False}
-    assert "fix" not in changes[trees[1].name]
-    assert _run(capsys, factory.landing.cmd_train, root, stop=True)[0] == 0
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by="person",
-                     fix=["1=R2"])  # fmt: skip
-    assert code == 0 and out["fixes"] == [{"change": one, "ask": "R2"}], out
-    changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
-    assert changes[one]["fix"]["ask"] == "R2", "the person's newest words take its place"
-
-
-@needs_uv
-@pytest.mark.parametrize("by", ["auto", "autopilot"])
-def test_train_begin_refuses_a_carried_fix_not_by_person(tmp_path, capsys, monkeypatch, by):
-    """400 R4: a carried fix is made only after the person's yes: `--begin --by auto` or
-    `autopilot` over a change carrying one is refused, naming the change and the id, and no
-    state is written."""
-    root, trees = _three(tmp_path, n=2)
-    _carries(trees[0])
-    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1", "2"], by=by)
-    assert code == 1 and len(out["refusals"]) == 1, out
-    assert trees[0].name in out["refusals"][0] and "R1" in out["refusals"][0], out
-    assert not _state_file(root).exists()
-
-
-@needs_uv
-def test_an_ejected_fix_is_made_again_at_the_next_landing(tmp_path, capsys, monkeypatch) -> None:
-    """400 R5: a fix made at landing, then lost to the train ejecting its change, is made again
-    at the next landing the person begins with no `--fix`: the builder is asked it again, and the
-    change closes with the fix's code and its `checks.md` section together, the carried file
-    gone from its commit."""
-    root, tree = _fix_made_then_ejected(tmp_path, capsys)
-    folder = _folder(tree)
-    assert (folder / factory.landing.LAND_FIX_CARRIED).is_file()
-    rel = folder.relative_to(tree).as_posix()
-    calls = fake_claude(
-        tmp_path,
-        monkeypatch,
-        {
-            f"{tree.name}:builder": {
-                "write": {"fixed.txt": "fixed\n", f"{rel}/checks.md": FIX_CHECK}
-            },
-            "approver": {"reply": "CHECKS: HARMLESS\n\nThe fix's check only tests a file.\n"},
-        },
-    )
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1"], by="person")
-    assert code == 0 and out["fixes"] == [{"change": tree.name, "ask": "R1"}], out
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), (out, err)
-    assert out["landed"] == [tree.name] and not out["ejected"], out
-    assert [c["change"] for c in calls() if c["agent"] == "builder"] == [tree.name], "asked again"
-    own = _closes(root)[tree.name]
-    assert _git(root, "show", f"{own}:fixed.txt") == "fixed"
-    assert "test -f fixed.txt" in _git(root, "show", f"{own}:{rel}/checks.md")
-    landed = _git(root, "ls-tree", "-r", "--name-only", own).splitlines()
-    assert f"{rel}/{factory.landing.LAND_FIX_CARRIED}" not in landed, "the carry is done with"
-
-
-@needs_uv
-def test_a_carried_fix_already_made_is_done_with(tmp_path, capsys, monkeypatch) -> None:
-    """407 R8 (nit 2026-12-16-15): a carried fix the builder reports `FIX: ALREADY MADE` is done
-    with: the person's train over the change carrying it lands it, and `runs/land-fix-carried` is
-    gone from its worktree, from its own commit and from its `Close` commit's tree."""
-    root = _repo(tmp_path, check="true")
-    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
-    folder = _folder(tree)
-    _carries(tree)
-    (folder / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    fake_claude(tmp_path, monkeypatch, {f"{tree.name}:builder": {"reply": ALREADY_MADE_REPLY}})
-    code, out = _run(capsys, factory.landing.cmd_train, root, begin=["1"], by="person")
-    assert code == 0 and out["fixes"] == [{"change": tree.name, "ask": "R1"}], out
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), (out, err)
-    assert out["landed"] == [tree.name] and not out["ejected"], out
-    carried = folder / factory.landing.LAND_FIX_CARRIED
-    assert not carried.exists(), "gone from the worktree"
-    rel = carried.relative_to(tree).as_posix()
-    own = _closes(root)[tree.name]
-    close = _git(root, "log", "--first-parent", "-1", "--format=%H", "main")
-    for commit in (own, close):
-        listed = _git(root, "ls-tree", "-r", "--name-only", commit).splitlines()
-        assert rel not in listed, f"{rel} in {commit[:12]}'s tree"
+    assert factory.vouched(trees[0], folder, carried), "the ledger vouches for it"
+    rel = carried.relative_to(trees[0]).as_posix()
+    assert _git(trees[0], "show", f"HEAD:{rel}") == "R1", "amended in with the records"
+    assert factory.landing.carried_fix(trees[0], folder) == {"ask": "R1", "words": "say it louder"}
 
 
 # ---------------------------------------------------------------- the host's deploy (448)

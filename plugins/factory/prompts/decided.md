@@ -7,7 +7,7 @@
 
 ## main
 
-${decided} is decided in decisions.md: ${answer}. Continue. Every other ticked line in decisions.md is settled: build on it, never raise it again.
+${decided} is decided in decisions.md: ${answer}. Continue. Every other ticked line in decisions.md is settled: build on it, never raise it again. Once the code follows ${decided}, say so in your report on its own line, `- BUILT: ${decided}: <what you built>`.
 
 ## reviews
 
@@ -19,4 +19,4 @@ ${decided} approved version ${version}: build from that version, and name it in 
 
 ## again
 
-${decided} is decided in decisions.md: ${answer}. Build on it; never raise it again.
+${decided} is decided in decisions.md: ${answer}. Build on it; never raise it again, and once the code follows it, say so in your report, `- BUILT: ${decided}: <what you built>`.

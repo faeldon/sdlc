@@ -944,7 +944,7 @@ def test_confirm_on_an_escalate_still_needs_deciding(tmp_path, capsys) -> None:
 def test_decide_answers_a_ready_changes_carried_defaults(tmp_path, capsys, answer) -> None:
     """202 R10: `ask` lists a READY change's carried default with the approver's CONFIRM reason
     (`confirm`), never as escalated; the kept default answered means ship, any other rebuild,
-    then `/sdlc:ship`."""
+    then, 456 R3, `/sdlc-factory:build`."""
     root = _carried(tmp_path, capsys, "- CONFIRM: D1: 50 a page; the landing's yes is enough\n")
     intent = root / ".sdlc" / "work" / NAME / "intent.md"
     intent.write_text(intent.read_text().replace("stage: design", "stage: test"))
@@ -962,7 +962,7 @@ def test_decide_answers_a_ready_changes_carried_defaults(tmp_path, capsys, answe
     if answer == "kept":
         assert out["next"] == "ship", out
     else:
-        assert (out["next"], out["then"]) == ("rebuild", "/sdlc:ship 008"), out
+        assert (out["next"], out["then"]) == ("rebuild", "/sdlc-factory:build 008"), out
 
 
 # ---------------------------------------------------------------- what the person decides (ask)
@@ -1040,7 +1040,7 @@ def _answer(root: Path, ident: str, answer: str) -> None:
 
 def test_ask_says_rebuild_when_an_answer_overturns_a_default(tmp_path, capsys) -> None:
     """137 R14: with a line open, `decide`; once all are answered, an answer that isn't the kept
-    default means a rebuild, by `build` for an ESCALATE and by ship for a READY."""
+    default means a rebuild, by `build` for an ESCALATE and, 456 R3, for a READY too."""
     root = _weighed(tmp_path, capsys)
     _answer(root, "D1", factory.KEPT_ANSWER)
     out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
@@ -1051,7 +1051,7 @@ def test_ask_says_rebuild_when_an_answer_overturns_a_default(tmp_path, capsys) -
     path = root / ".sdlc" / "work" / NAME / "decision.md"
     path.write_text(path.read_text().replace("DECISION: ESCALATE", "DECISION: READY"))
     out = _run(capsys, factory.cmd_ask, root, "008", "D1,D3")[1]
-    assert out["next"] == "rebuild" and out["then"] == "/sdlc:ship 008", out
+    assert out["next"] == "rebuild" and out["then"] == "/sdlc-factory:build 008", out
 
 
 def test_ask_says_ship_when_every_default_is_kept(tmp_path, capsys) -> None:
@@ -1085,24 +1085,22 @@ def _reviewer_default(tmp_path: Path, capsys) -> Path:
 
 def test_ask_says_rebuild_for_a_reviewer_s_default_never_built(tmp_path, capsys) -> None:
     """218: a reviewer's default confirmed, with no later builder report saying it built it, is a
-    call the build never made: `rebuild`, naming it, by `build` for an ESCALATE and by ship for a
-    READY. The builder's own default confirmed still means ship."""
+    call the build never made: `rebuild`, naming it, by `build` for an ESCALATE and, 456 R3, for a
+    READY too. The builder's own default confirmed is never unbuilt."""
     root = _reviewer_default(tmp_path, capsys)
     _answer(root, "D1", factory.KEPT_ANSWER)
     _answer(root, "D2", factory.KEPT_ANSWER)
-    out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
-    assert out["next"] == "ship" and out["unbuilt"] == [], out
     code, out = _run(capsys, factory.cmd_ask, root, "008", "D1,D2")
     assert code == 0 and out["next"] == "rebuild", out
     assert out["then"] == "/sdlc-factory:build 008", out
     assert out["unbuilt"] == [
         {"id": "D2", "source": "security round 1", "question": "Guard the sensitive paths? "
-         "Assuming yes."}
+         "Assuming yes.", "why": "kept"}
     ], out  # fmt: skip
     path = root / ".sdlc" / "work" / NAME / "decision.md"
     path.write_text(path.read_text().replace("DECISION: ESCALATE", "DECISION: READY"))
     out = _run(capsys, factory.cmd_ask, root, "008", "D1,D2")[1]
-    assert (out["next"], out["then"]) == ("rebuild", "/sdlc:ship 008"), out
+    assert (out["next"], out["then"]) == ("rebuild", "/sdlc-factory:build 008"), out
 
 
 @pytest.mark.parametrize(
@@ -1139,6 +1137,196 @@ def test_ask_says_ship_once_a_later_builder_report_built_it(tmp_path, capsys, rn
     assert out["next"] == then, out
 
 
+# ---------------------------------------------------------------- answers the build doesn't follow
+
+KEPT = factory.KEPT_ANSWER
+UNBUILT_LEDGER = (
+    "# Decisions\n\n"
+    f"- [x] D1 (builder round 1, default): Page at 50? → decided: 100\n"
+    f"- [x] D2 (security round 1, default): Guard the paths? → decided: {KEPT}\n"
+    f"- [x] D3 (builder round 1, default): Log the id? → decided: {KEPT}\n"
+    "- [x] D4 (code round 1, blocking): Keep 30 days? → decided: forever\n"
+    f"- [x] D5 (approver round 2, default): Cap at 9? → decided: {factory.CONFIRMED}\n"
+    "- [x] D6 (builder round 1, blocking): Retry twice? → decided: three times\n"
+    "- [x] D7 (builder round 1, blocking): Notify by mail? → decided: by text\n"
+    f"- [x] D8 (code round 1, default): Sort by date? → decided: {KEPT}\n"
+    f"- [x] D9 (code round 1, default): Trim the title? → decided: {KEPT}\n"
+    "- [x] D10 (builder round 1, default): Old page size? → superseded by D1\n"
+    "- [x] D11 (builder round 1, default): Cache it? → settled by the approver: spec R2\n"
+    "- [ ] D12 (approver round 2, look): read the drawer\n"
+    "- [x] D13 (code round 1, finding): the spec's scope is wide → decided: seen\n"
+    f"- [x] D14 (code round 1, default): Wrap the list? → decided: {KEPT}\n"
+    "- [x] D15 (builder round 1, default): Page at 20? → decided by autopilot: 200\n"
+    "- [ ] D16 (code round 1, blocking): Keep forever?\n"
+    "- [x] D17 (builder round 1, blocking): Use v2? → decided: approved @ fig-v12\n"
+    "- [x] D18 (code round 1, blocking): Hide the badge? → decided: yes\n"
+    "- [x] D19 (code round 1, blocking): Bold the title? → decided: no\n"
+)
+
+
+def _unbuilt_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """Every case `unbuilt_answers()` reads (456 R1), at `stage: test`: changed answers and kept
+    defaults, built by a later round's `BUILT` line, a patch report's, or a vouched directed record,
+    and each way a line fails to count."""
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decisions.md").write_text(UNBUILT_LEDGER, encoding="utf-8", newline="\n")
+    _build_report(root, 1)
+    _build_report(
+        root, 2, "- BUILT: D4: kept forever\n", "- BUILT: D5: capped at 9\n",
+        "```\n- BUILT: D8: quoted\n```\n",
+    )  # fmt: skip
+    (folder / "build" / "patch-1.md").write_text(
+        "Patched.\n- BUILT: D9: trimmed\n", encoding="utf-8", newline="\n"
+    )
+    for record, text in (("ask", "BASE-TREE: " + "a" * 40 + "\n"), ("done", "DONE\n")):
+        path = factory.patch_path(folder, 1, record)
+        factory._vouch(root, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    # R15: a round with no done record builds nothing, whatever its report says.
+    factory._vouch(root, folder, factory.patch_path(folder, 2, "ask"), "BASE-TREE: " + "b" * 40)
+    factory.patch_path(folder, 2, "ask").write_text("BASE-TREE: " + "b" * 40, encoding="utf-8")
+    (folder / "build" / "patch-2.md").write_text("- BUILT: D17: done\n", encoding="utf-8")
+    assert factory.record_directed(root, folder, 1, ["D6", "D14"])
+    (folder / "build" / "round-3.directed.md").write_text("DIRECTED: D7\n", encoding="utf-8")
+    # What a first `agent --task decided` leaves (456 R2): an answered record, vouched or not.
+    answered = factory.answered_text(["D18"], "report")
+    factory._vouch(root, folder, factory.answered_path(folder, 2), answered)
+    factory.answered_path(folder, 2).write_text(answered, encoding="utf-8", newline="\n")
+    factory.answered_path(folder, 3).write_text(
+        factory.answered_text(["D19"], "report"), encoding="utf-8", newline="\n"
+    )
+    return root, folder
+
+
+def test_unbuilt_answers_reads_both_halves_from_disk(tmp_path) -> None:
+    """456 R1: a decided blocking or default line is unbuilt when its answer changed (neither kept
+    nor confirmed, its version token stripped) or it is a kept default another role raised, until
+    a later round's unfenced `BUILT` line, any patch report's, or (a changed answer only) a vouched
+    directed record names it. Settled, superseded, look, finding and open lines never are, nor the
+    builder's own kept default. D1: a vouched answered record builds a changed answer too."""
+    root, folder = _unbuilt_fixture(tmp_path)
+    got = factory.unbuilt_answers(root, folder)
+    assert [(u["id"], u["why"]) for u in got] == [
+        ("D1", "changed"),  # no BUILT line, no directed record
+        ("D2", "kept"),  # a reviewer's default, never built
+        ("D5", "kept"),  # confirmed at a landing; BUILT in its own raised round 2
+        ("D7", "changed"),  # its directed record is unvouched
+        ("D8", "kept"),  # BUILT only inside a fence
+        ("D14", "kept"),  # a directed record builds no kept default
+        ("D15", "changed"),  # autopilot's answer
+        ("D17", "changed"),  # a version approved is an answer
+        ("D19", "changed"),  # its answered record is unvouched
+    ], got
+    assert got[0] == {"id": "D1", "source": "builder round 1", "question": "Page at 50?",
+                      "why": "changed"}  # fmt: skip
+
+
+RAISED_LEDGER = (
+    "# Decisions\n\n"
+    "- [x] D1 (builder round 1, blocking): Page at 50 or 100? Recommend 50. → decided: 100\n"
+    "- [x] D2 (builder round 1, blocking): Soft delete or hard? → decided: hard\n"
+    "- [x] D3 (builder round 1, blocking): Retry twice? → decided: three times\n"
+    "- [x] D4 (builder round 1, blocking): Notify by mail? → decided: by text\n"
+    f"- [x] D5 (security round 1, default): Guard the paths? → decided: {KEPT}\n"
+    "- [x] D6 (builder round 1, default): Sort by date? Going ahead with date. → decided: by name\n"
+)
+
+
+def _raised_and_built_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """Every case R28 reads (456): a line the builder raised in round 1, `BUILT` in round 1's own
+    report after the line that raised it, before it, inside a fence, with no raising line, by
+    another role, and raised over two lines with a `(supersedes D<n>)` default."""
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decisions.md").write_text(RAISED_LEDGER, encoding="utf-8", newline="\n")
+    _build_report(
+        root, 1,
+        "- BUILT: D2: hard\n",
+        "- DECISION: [blocking: spec] Page at 50 or 100? Recommend 50.\n",
+        "  - OPTION: 50 — one screen\n",
+        "- DECISION: [blocking] Soft delete or hard?\n",
+        "- DECISION: [blocking] Notify by mail?\n",
+        "- DECISION: [default] (supersedes D9) Sort by date?\n  Going ahead with date.\n",
+        "\nAnswered.\n\n- BUILT: D1: paged at 100\n",
+        "```\n- BUILT: D4: by text\n```\n",
+        "- BUILT: D3: three times\n- BUILT: D5: guarded\n- BUILT: D6: by name\n",
+    )  # fmt: skip
+    return root, folder
+
+
+def test_a_built_line_after_the_raise_in_its_own_round_counts(tmp_path) -> None:
+    """456 R28: a line the builder raised counts as built when the report of the round that raised
+    it holds an unfenced `- BUILT: D<n>` line after the line that raised it, as the builder's
+    reply to `agent --task decided` appends it; one before the raise, inside a fence, with no
+    raising line in that report, or for a line another role raised doesn't."""
+    root, folder = _raised_and_built_fixture(tmp_path)
+    got = [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)]
+    assert got == [
+        ("D2", "changed"),  # BUILT before the line that raised it
+        ("D3", "changed"),  # no line in round 1's report raised it
+        ("D4", "changed"),  # BUILT only inside a fence
+        ("D5", "kept"),  # a reviewer raised it: only a later round's BUILT counts
+    ], got
+
+
+def test_a_run_from_before_built_lines_reads_its_loop_answers_built(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """456 R2: a run from before the `BUILT` rule, its blocking lines answered during the build
+    and sent through `agent --task decided`, reads none of them unbuilt, by the vouched directed
+    records `agent` left; a line answered at `stage: test`, which no builder was sent, still is."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n"
+        "- [x] D1 (code round 1, blocking): Soft delete or hard? → decided: soft\n"
+        "- [x] D2 (code round 1, blocking): Page at 50 or 100? → decided: 50\n",
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8", newline="\n")
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered it."], None, None))
+    for decided in ("D1", "D2"):
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, decided)
+        assert code == 0, out
+    assert not any("BUILT" in p.read_text() for p in (folder / "build").glob("round-*.md"))
+    assert factory.unbuilt_answers(root, folder) == []
+    with (folder / "decisions.md").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("- [x] D3 (approver round 2, blocking): Log it? → decided: no\n")
+    intent = folder / "intent.md"
+    intent.write_text(re.sub(r"(?m)^stage: \S+$", "stage: test", intent.read_text()))
+    assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D3"]
+
+
+def test_ask_reads_an_unbuilt_answer_it_was_not_passed(tmp_path, capsys) -> None:
+    """456 R3: `ask --answered` reads the whole ledger's unbuilt answers, not only the ids it is
+    passed: one answered before, never built, still says `rebuild`; the ids passed are still
+    checked as decided lines."""
+    root = _reviewer_default(tmp_path, capsys)
+    _answer(root, "D1", factory.KEPT_ANSWER)
+    _answer(root, "D2", factory.KEPT_ANSWER)
+    code, out = _run(capsys, factory.cmd_ask, root, "008", "D1")
+    assert code == 0 and out["next"] == "rebuild", out
+    assert [(u["id"], u["why"]) for u in out["unbuilt"]] == [("D2", "kept")], out
+    code, out = _run(capsys, factory.cmd_ask, root, "008", "D1,D9")
+    assert code == 1 and "D9 isn't a decided line" in out["refusals"][0], out
+
+
+def test_ask_names_the_build_for_a_ready_too(tmp_path, capsys) -> None:
+    """456 R3: an unbuilt answer on a READY is built by `/sdlc-factory:build NNN`, as an
+    ESCALATE's is, never by a ship by hand."""
+    root = _reviewer_default(tmp_path, capsys)
+    _answer(root, "D1", factory.KEPT_ANSWER)
+    _answer(root, "D2", "no guard")
+    path = root / ".sdlc" / "work" / NAME / "decision.md"
+    path.write_text(path.read_text().replace("DECISION: ESCALATE", "DECISION: READY"))
+    out = _run(capsys, factory.cmd_ask, root, "008", "D2")[1]
+    assert (out["next"], out["then"]) == ("rebuild", "/sdlc-factory:build 008"), out
+    assert [(u["id"], u["why"]) for u in out["unbuilt"]] == [("D2", "changed")], out
+
+
 # ---------------------------------------------------------------- an escalated change sent back
 
 
@@ -1171,14 +1359,14 @@ def test_start_takes_back_an_escalated_change(tmp_path, capsys, tier) -> None:
 
 
 def test_start_refuses_a_ready_or_unreadable_test_change(tmp_path, capsys) -> None:
-    """R2: only an ESCALATE is taken back; a READY is ship's, and no decision is no restart."""
+    """R2: only an ESCALATE is taken back; a READY gets a patch round instead (456 R9), never a
+    restart, and no decision is no restart."""
     root = _change(tmp_path, 2, "test")
     folder = _escalated(root)
     decision = folder / "decision.md"
     decision.write_text("DECISION: READY\n\nFine.\n", encoding="utf-8")
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
-    assert code == 1 and "restart" not in out
-    assert any("/sdlc:ship" in r and "/sdlc-factory:land" in r for r in out["refusals"])
+    assert code == 0 and "restart" not in out and out["patch"]["words_required"], out
     decision.write_text("I think it's fine.\n", encoding="utf-8")
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert code == 1 and any(factory.NO_DECISION in r for r in out["refusals"]), out

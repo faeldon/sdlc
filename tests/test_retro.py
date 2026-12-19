@@ -5922,6 +5922,19 @@ def test_overrides_are_read_from_each_factory_changes_commit(tmp_path: Path) -> 
     assert over["fixes"] == {"count": 2, "n": 5}
 
 
+def test_landing_asks_from_history_still_count(tmp_path: Path) -> None:
+    """456 R22: the landing no longer asks for fixes, but a change closed before it did still has
+    its `build/land-<n>.ask.md` in its commit, and `fixes` counts them for good; a patch round's
+    ask record (`build/patch-<k>.ask.md`) is no fix asked at landing and counts none."""
+    root = _repo(tmp_path)
+    old = _factory_texts("001-reopen-drafts", [], asks=2)
+    _close(root, "001-reopen-drafts", based=True, texts=old)
+    new = _factory_texts("002-keep-one-draft", [])
+    new[".sdlc/work/002-keep-one-draft/build/patch-1.ask.md"] = "ANSWER: D1\nBASE-TREE: " + "a" * 40
+    _close(root, "002-keep-one-draft", based=True, texts=new)
+    assert _workarounds(root)["overrides"]["fixes"] == {"count": 2, "n": 2}
+
+
 # ---------------------------------------------------------------- the scorecard report (184)
 
 

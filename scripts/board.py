@@ -103,33 +103,32 @@ MEND_AT = {"arbiter": "arbitrate", "approver": "approve"}
 # names sits (`factory.py`'s `LAND_STEPS`, pinned by a test), labelled `acceptance` where the
 # record says `checks` or `recheck`, which the landing writes. The acceptance checks and the
 # skills' cases run before the commit, at the ship's position, and the checks again after the
-# commit (`recheck`) at a position of their own after the gate; an agent resolving a conflict or
-# making the person's fix sits at the rebase, as does a train stacking the change or a change
+# commit (`recheck`) at a position of their own after the gate; an agent resolving a conflict
+# sits at the rebase, as does a train stacking the change or a change
 # waiting its turn in one, a mend at the review, each with its own label. A `stop`, and a train's
 # `eject`, mark the step it stopped after (an `eject` naming none sits at the gate, where most
 # come from).
 LAND_TRACK = ("ship", "rebase", "gate", "acceptance", "review", "arbitrate", "close")
 LAND_AT = {
     "checks": 0, "cases": 0, "ship": 0, "rebase": 1, "stack": 1, "wait": 1, "resolve": 1,
-    "fix": 1, "gate": 2, "recheck": 3, "review": 4, "mend": 4, "arbitrate": 5, "close": 6,
+    "gate": 2, "recheck": 3, "review": 4, "mend": 4, "arbitrate": 5, "close": 6,
     "eject": 2,
 }  # fmt: skip
 LAND_LABEL = {
     "checks": "acceptance",
     "cases": "cases",
     "resolve": "resolving",
-    "fix": "fixing",
     "mend": "mending",
     "stack": "stacking",
     "wait": "waiting",
     "recheck": "acceptance",
 }
 # The steps whose figures come from the review and gate records history already holds, and those
-# `runs/land-times.jsonl` times. An open-ended step (a conflict, a fix, a mend, a paid case run, a
+# `runs/land-times.jsonl` times. An open-ended step (a conflict, a mend, a paid case run, a
 # turn in a train) has no typical length: its card shows elapsed time and `running`, never a bar.
 LAND_TIMED = ("gate", "review", "arbitrate")
 LAND_TIMES_STEPS = ("ship", "rebase", "stack", "checks", "recheck", "close")
-LAND_OPEN = ("resolve", "fix", "mend", "cases", "wait")
+LAND_OPEN = ("resolve", "mend", "cases", "wait")
 # Typical times come from the newest `WINDOW` closed factory changes, and a step's figure at a tier
 # only from `MIN_CHANGES` of them or more. Read once per base-branch tip, kept in memory only.
 WINDOW = 20
@@ -634,6 +633,7 @@ def _entry(
     # is answered: read from its files on every request, never stamped.
     entry["needs"] = sdlc.needs_of(entry)
     entry["answered"] = sdlc.answered(entry)
+    entry.update(unbuilt_row(entry))
     entry["next"] = next_action(entry)
     entry["column"] = sdlc.column(entry)
     return entry
@@ -676,6 +676,20 @@ def _size(folder: Path, rec: dict, factory: bool) -> dict:
         depth = found["depth"] if found else None
     return {"tier": rec["tier"], "requirements": count or None, "depth": depth,
             "model": (model or {}).get("model"), "effort": (model or {}).get("effort")}  # fmt: skip
+
+
+# The card's row for answers the build doesn't follow (456 R6), and its hover, one line an answer.
+UNBUILT_ROW = "Answers not built · build it first"
+
+
+def unbuilt_row(entry: dict) -> dict:
+    """`unbuilt_row`, the row's text, and `unbuilt_hover`, `D<n> (<source>): <question>` for each
+    answer, at `test` while `unbuilt` (`factory_records.unbuilt()`) names any; None and [] else."""
+    found = (entry.get("unbuilt") or []) if entry.get("stage") == "test" else []
+    return {
+        "unbuilt_row": UNBUILT_ROW if found else None,
+        "unbuilt_hover": [f"{u['id']} ({u['source']}): {u['question']}" for u in found],
+    }
 
 
 def _plan_named(text: str) -> list[str]:
@@ -1212,6 +1226,15 @@ def next_action(entry: dict) -> str:
         asked = [n.removeprefix("confirm ") for n in entry["needs"] if n.startswith("confirm ")]
         what = " and ".join(filter(None, [", ".join(ids + seen), *asked]))
         return f"{step} for {what}, then /sdlc:ship, or /sdlc-factory:land with the others ready"
+    if stage == "test" and (entry.get("patch") or {}).get("state") == "running":
+        # A patch round under way (456 R5): the factory's, as a landing in flight is.
+        return (
+            f"the factory is patching it, in patch round {entry['patch']['round']}: wait for it, "
+            f"or /sdlc-factory:build {entry['id']} if its session ended"
+        )
+    if stage == "test" and entry.get("unbuilt"):
+        # Answers the build doesn't follow (456 R6): a patch round builds them first.
+        return f"/sdlc-factory:build {entry['id']} builds them, then /sdlc-factory:land"
     if "gate it green" in (entry.get("needs") or []):
         # A `gate` reason alone is left: the hand gate, green on the change as it stands, clears it.
         return f"sdlc.py gate {entry['id']}, once its gate's fault is fixed"

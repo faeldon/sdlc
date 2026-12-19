@@ -63,8 +63,11 @@ DEBT_WEIGHTS = {"default": 1, "look": 2, "blocking": 3, "spec": 2, "intent": 1}
 # Change risk's weight for each signal kind (R26), every other kind 1, and the factors a landing
 # is multiplied by when its close pushed and when its train held more than one change:
 # `[autopilot.risk_weights]`. `impact` weighs 3 only for a major impact.
-RISK_WEIGHTS = {"sensitive": 3, "impact": 3, "escalated": 3, "resolved": 2, "fixed": 2,
+RISK_WEIGHTS = {"sensitive": 3, "impact": 3, "escalated": 3, "resolved": 2, "unbuilt": 3,
                 "unreviewed": 2, "issue": 2}  # fmt: skip
+# The kinds the landing no longer gives, since it never edits code (456 R7): a host's weight for
+# one is a warning naming it retired, never a refusal.
+RETIRED_RISK = ("fixed", "kept")
 RISK_OTHER = 1
 RISK_FACTORS = {"pushed": 2.0, "stacked": 1.5}
 
@@ -194,6 +197,13 @@ def autopilot_config(root: Path) -> tuple[dict, list[str]]:
     warnings += more
     kinds = {*factory.landing.SIGNAL_KINDS, *RISK_FACTORS}
     base_risk = {**{k: RISK_OTHER for k in factory.landing.SIGNAL_KINDS}, **RISK_WEIGHTS}
+    retired = {k: v for k, v in risk.items() if k in RETIRED_RISK}
+    warnings += [
+        f"autopilot.risk_weights.{k} is retired: the landing no longer makes a fix, and what it "
+        "weighed is an `unbuilt` signal now (456)"
+        for k in retired
+    ]
+    risk = {k: v for k, v in risk.items() if k not in RETIRED_RISK}
     cfg["risk_weights"], more = _weights({**base_risk, **RISK_FACTORS}, risk, "risk_weights", kinds)
     warnings += more
     if cfg["guards"] is None:
@@ -835,6 +845,33 @@ def finish(main: Path, name: str, mine: dict, tree: Path, num: str) -> dict:
     return {**out, "results": results, "place": "ready"}
 
 
+def unbuilt_defaults(folder: Path, lines: list[dict]) -> list[dict]:
+    """The defaults among the ledger's `lines` the build never made (218): a line a builder raised
+    is its own build, but one a reviewer or the approver raised counts as built only when a
+    builder report of a later round (`build/round-<R>.md`, R past the round its `source` names)
+    holds a `- BUILT: D<n>` line for it, outside a code fence (`factory.unfenced_lines()`, 228 R8).
+    `hold_causes()` passes the open ones autopilot would answer, kept here, its one caller, since
+    `cmd_ask()` reads `factory.unbuilt_answers()` (456). Each as its id, source and question."""
+    built: dict[str, int] = {}
+    for path in sorted((folder / "build").glob("round-*.md")):
+        m = re.fullmatch(r"round-(\d+)\.md", path.name)
+        if not m:
+            continue
+        for line in factory.unfenced_lines(path.read_text(encoding="utf-8")):
+            if b := factory.BUILT_RE.match(line):
+                built[b.group(1)] = max(built.get(b.group(1), 0), int(m.group(1)))
+    found = []
+    for d in lines:
+        if d["kind"] != "default" or d["source"].startswith("builder"):
+            continue
+        # A source naming no round (a supervisor's) reads as round 0: any `- BUILT:` line counts.
+        raised = re.search(r"round (\d+)$", d["source"])
+        if built.get(d["id"], 0) > (int(raised.group(1)) if raised else 0):
+            continue
+        found.append({"id": d["id"], "source": d["source"], "question": d["text"]})
+    return found
+
+
 def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
     """Why a change with its decision in is held (R19, R21): a path in the base branch's
     `[autopilot] guards`, a path of the code the run runs (`own_paths()`, 248), whatever `guards`
@@ -862,7 +899,7 @@ def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
             causes.append("the approver escalated on the gate")
     ledger = factory.read_ledger(folder)
     open_lines = [d for d in ledger if d["open"]]
-    if unbuilt := factory.unbuilt_defaults(folder, open_lines):
+    if unbuilt := unbuilt_defaults(folder, open_lines):
         ids = ", ".join(d["id"] for d in unbuilt)
         causes.append(f"a reviewer's or the approver's default no build made: {ids}")
     # Autopilot never ticks a finding, so an open one is one no person has seen; and a requirement
@@ -1271,9 +1308,9 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     """Land `names` as a train by autopilot: each one's read-only checks run first (`accept`),
     unless its accept record is already a current `PASS` (`precheck`'s, 308), then
     `land-check` (a change it excludes, or one with skills' cases in scope, a person's step,
-    a signal from the host's probe, 365 R10, a fix carried from an earlier landing, 400 R6, or
-    a config of its own that sets what a close runs, a `commands` signal, 452 R10,
-    held), then `train --begin --by autopilot` and
+    a signal from the host's probe, 365 R10, a config of its own that sets what a close runs,
+    a `commands` signal, 452 R10, or what the build doesn't follow yet, an `unbuilt` signal,
+    456 R27, held), then `train --begin --by autopilot` and
     `train --run`; a train stop the loop can't take is ended with `train --stop`, which puts
     every change not landed back, and those are held."""
     held, results, kinds = {}, [], {}
@@ -1304,12 +1341,7 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     for entry in out.get("batch") or []:
         pairs = list(zip(entry.get("signal_kinds") or [], entry.get("signals") or [], strict=False))
         kinds[entry["change"]] = pairs
-        if entry.get("carried"):
-            # Autopilot passes no `--fix`: landing it unattended would ship it without the fix the
-            # person asked for at an earlier landing (400 R6).
-            held[entry["change"]] = ("a fix asked at an earlier landing is carried: only the "
-                                     "person's yes makes it")  # fmt: skip
-        elif any(k == "cases" for k, _ in pairs):
+        if any(k == "cases" for k, _ in pairs):
             held[entry["change"]] = "skills' cases are in its scope: they never run unattended"
         elif any(k == "person" for k, _ in pairs):
             held[entry["change"]] = "a person's step is in it: only the person runs or confirms it"
@@ -1320,6 +1352,12 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
             # Its own config sets what a later close runs (452 R10): only the person weighs that.
             held[entry["change"]] = ("it sets what a close runs: only the person's yes lands "
                                      "it: " + named[0])  # fmt: skip
+        elif unbuilt := [s for k, s in pairs if k == "unbuilt"]:
+            # What the build doesn't follow yet (456 R27): only the person's patch round builds it.
+            held[entry["change"]] = (
+                f"an answer, kept change or patch round the build doesn't follow yet: "
+                f"{unbuilt[0]}; only the person's patch round builds it"
+            )
         elif entry["change"] in left:
             batch.append(entry["change"])
     if not batch:

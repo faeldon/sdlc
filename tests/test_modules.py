@@ -132,11 +132,9 @@ def _beside(name: str) -> list[Path]:
 LANDING_NAMES = {
     "cmd_land",
     "cmd_land_close",
-    "cmd_land_fix",
     "cmd_land_check",
     "cmd_train",
     "_train_moved",
-    "_train_fix",
     "_train_fail",
     "_train_took_part",
     "_train_begin",
@@ -184,6 +182,13 @@ LANDING_NAMES = {
     "cmd_precheck",
     # 415: what can never land, by 405's `_base_ignored()`, which a round's snapshot leaves out.
     "_unlanded",
+    # 456 R9, R10, R21: what the patch round reads of a landing: the kept lines it is offered, a
+    # fix a landing from before it carried and that fix's words, and whether a change a train
+    # put back still holds its landing commit.
+    "kept_at_landing",
+    "carried_fix",
+    "read_fix_words",
+    "_landing_commit",
 }
 
 # 171 R1: the build loop's one reading, and every function only it calls.
@@ -1194,6 +1199,8 @@ GIT_OVERRIDES = {
     ],
     # 405: the base's ignore files, judged in a temporary working tree by the repo's own git dir.
     ("landing.py", "_base_ignored"): ["{'GIT_DIR': gitdir, 'GIT_WORK_TREE': str(where)}"],
+    # 456 R10: a patch round's opening tree, written through a temporary copy of the index.
+    ("factory.py", "worktree_tree"): ["{'GIT_INDEX_FILE': str(temp)}"],
 }
 GIT_ENV_GIVEN = {
     ("sdlc.py", "_git_env"): ["git_env(env)"],
@@ -1204,6 +1211,7 @@ GIT_ENV_GIVEN = {
     ("retro.py", "fetch_host"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("landing.py", "_git_run"): ["factory.git_env(env)"] * 2,
     ("landing.py", "_git_env"): ["factory.git_env(env)"],
+    ("factory.py", "worktree_tree"): ["git_env({'GIT_INDEX_FILE': str(temp)})"],
 }
 # The wrappers that take a caller's overrides and hand them to `git_env()`.
 GIT_FORWARDERS = {"_git_env", "_go_on", "_git_run", "_rebase_settling"}
@@ -1280,6 +1288,10 @@ GIT_PASSED = {
     ("landing.py", "_base_tree"): [("_git_env", "env")] * 2,
     ("landing.py", "_base_ignored"): [
         ("_git_run", "{'GIT_DIR': gitdir, 'GIT_WORK_TREE': str(where)}")
+    ],
+    ("factory.py", "worktree_tree"): [
+        ("git_env", "{'GIT_INDEX_FILE': str(temp)}"),
+        ("run", "git_env({'GIT_INDEX_FILE': str(temp)})"),
     ],
 }
 # Each wrapper's overrides argument, by position (a keyword `env=` is read for any callee).
@@ -2533,3 +2545,54 @@ def test_answer_tasks_are_the_factorys() -> None:
     factory = _load("factory_answer_tasks_theirs", FACTORY_PY)
     assert records.ANSWER_TASKS == ("decided", "direct", "reask")
     assert set(records.ANSWER_TASKS) <= set(factory.TASKS), factory.TASKS
+
+
+def test_core_reads_unbuilt_answers_as_the_factory_does(tmp_path, capsys, monkeypatch) -> None:
+    """456 R4: `factory_records.unbuilt()` reads the R1, R2 and R28 fixtures as `factory.py`'s
+    `unbuilt_answers()` does, with the records ledger; with none, no directed or answered record or
+    done patch round counts, erring towards Needs you; `patch_reading()` agrees with
+    `patch_state()`, and with no ledger reads no patch round; and `unfenced_lines()` is the
+    factory's on every fence case."""
+    import test_factory_decisions as decisions
+    from factory_helpers import factory
+
+    records = _load("factory_records_unbuilt_pin", RECORDS_PY)
+    root, folder = decisions._unbuilt_fixture(tmp_path / "r1")
+    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
+    without = {u["id"] for u in records.unbuilt(folder)}
+    # No ledger: no directed or answered record (D6, D18) nor a done patch round (D9) counts.
+    assert without - {u["id"] for u in factory.unbuilt_answers(root, folder)} == {"D6", "D9", "D18"}
+
+    # R28: a BUILT line after the raise in its own round's report, read alike, ledger or none.
+    root, folder = decisions._raised_and_built_fixture(tmp_path / "r28")
+    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
+    assert records.unbuilt(folder) == factory.unbuilt_answers(root, folder)
+    assert [u["id"] for u in records.unbuilt(folder)] == ["D2", "D3", "D4", "D5"]
+
+    decisions.test_a_run_from_before_built_lines_reads_its_loop_answers_built(
+        tmp_path / "r2", capsys, monkeypatch
+    )
+    folder = tmp_path / "r2" / "repo" / ".sdlc" / "work" / decisions.NAME
+    root = folder.parents[2]
+    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
+    assert [u["id"] for u in records.unbuilt(folder, ledger)] == ["D3"]
+
+    ask = factory.patch_path(folder, 1, "ask")
+    ask.write_text("ANSWER: D3\n", encoding="utf-8", newline="\n")
+    assert records.patch_reading(folder, ledger) is factory.patch_state(root, folder) is None
+    factory._vouch(root, folder, ask, "ANSWER: D3\n")
+    assert records.patch_reading(folder, ledger) == factory.patch_state(root, folder)
+    assert factory.patch_state(root, folder)["state"] == "running"
+    assert records.patch_reading(folder) is None, "no ledger: no patch round counts"
+    stop = factory.patch_path(folder, 1, "stop")
+    stop.write_text("WHY: red\n", encoding="utf-8", newline="\n")
+    factory._vouch(root, folder, stop, "WHY: red\n")
+    assert records.patch_reading(folder, ledger) == factory.patch_state(root, folder)
+    assert factory.patch_state(root, folder) == {"round": 1, "state": "stopped", "why": "red"}
+
+    cases = ["a\n```\nb\n```\nc", "~~~~\nx\n~~~\ny\n~~~~\nz", "```text\nnever closed", "``` `x`\nk"]
+    for text in cases:
+        assert list(records.unfenced_lines(text)) == list(factory.unfenced_lines(text)), text
