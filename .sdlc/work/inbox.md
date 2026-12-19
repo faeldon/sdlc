@@ -122,3 +122,10 @@ Introduced by: 378-mid-run-findings
 Issue: #461
 Theme: factory
 Origin: host
+
+## [2026-12-19-20] [idea] An owed deploy lists the person's steps, and its card opens on them
+
+A landed change whose deploy needs the person reads on the board as one sentence on a card that can't be opened, and a host step that is the person's reads "deploy failed" unless its last stdout line is `SDLC-OWED: <command>`, which holds one command when the real way on is often several (an attended setup, an admin deploy with a statement run by hand, `sdlc.py deployed <NNN>`, then ending the landing train stopped on it). The deploy contract should take several `SDLC-OWED:` lines, in order, as the owed steps, and keep the tail of the deploy's output beside its exit. The board's deploy card should open a drawer like a change's: the state in plain words (your steps, or failed), each owed step as a command to copy, the command that ran with its exit and the output's tail, and the way on (`sdlc.py deployed <NNN>`, then `/sdlc-factory:land` when a train stopped on it). A failed card should say how a host marks a step as the person's, so an exit the host means as "your turn" stops reading as a fault. `status` should say the same steps. Found using the plugin in another repo, where a deploy that handed the person four steps showed as failed with no way to open it.
+Theme: board
+Origin: host
+Raised 2026-12-19.
