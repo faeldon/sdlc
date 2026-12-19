@@ -1056,6 +1056,165 @@ def test_a_shown_note_keeps_the_batch_from_passing_itself(tmp_path, capsys) -> N
     assert "Sdlc-Landed" not in _git(tree, "log", "-1", "--format=%B")
 
 
+# A ledger holding findings in every state (479): D1 and D5 open; D2 answered `seen` in decide,
+# D4 with the person's words, D6 by an earlier landing; D3 a default, never a finding.
+FINDINGS_LEDGER = (
+    "# Decisions\n\n"
+    "- [ ] D1 (builder round 1, finding): half the Approach needed no code\n"
+    "- [x] D2 (code round 1, finding): R4 names no table → decided: seen\n"
+    "- [ ] D3 (builder round 1, default): page at 50\n"
+    "  - OPTION: 50 — one screen\n"
+    "- [x] D4 (ux round 1, finding): the copy reads flat → decided: fine, it's a draft\n"
+    "- [ ] D5 (security round 2, finding): the token reaches the log\n"
+    "- [x] D6 (builder round 1, finding): an earlier one → decided: seen at landing\n"
+)
+OPEN_FOUND = [
+    {"id": "D1", "by": "builder round 1", "text": "half the Approach needed no code"},
+    {"id": "D5", "by": "security round 2", "text": "the token reaches the log"},
+]
+
+
+@needs_uv
+def test_land_parts_lists_only_open_findings(tmp_path) -> None:
+    """479 R5: `land_parts()` gives each open finding line, in ledger order, as `{id, by, text}`;
+    a finding ticked in decide (`seen` or the person's words), or by an earlier landing, and any
+    line that isn't a finding, are never listed; a ledger with none gives `[]`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "found", "found's one")
+    folder = _folder(tree)
+    assert factory.landing.land_parts(folder, {})["findings"] == []
+    (folder / "decisions.md").write_text(FINDINGS_LEDGER, encoding="utf-8")
+    assert factory.landing.land_parts(folder, {})["findings"] == OPEN_FOUND
+
+
+@needs_uv
+def test_findings_are_listed_and_named_in_the_question(tmp_path, capsys) -> None:
+    """479 R6: `land-check` carries each change's findings, the dialog lists them under
+    `Findings to read:` right after `Shown at landing:` and before `Looks filed:`, and the
+    question adds `its agents' findings read as shown` right after the approver's-notes clause,
+    only when some change has one; a batch with none is worded as before."""
+    root = _repo(tmp_path)
+    tree, folder = _shown(root)
+    (folder / "decisions.md").write_text(FINDINGS_LEDGER, encoding="utf-8")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert entry["findings"] == OPEN_FOUND, entry
+    listed = (
+        "  Findings to read:\n"
+        "  - D1 (builder round 1): half the Approach needed no code\n"
+        "  - D5 (security round 2): the token reaches the log"
+    )
+    assert listed in batch["shown"], batch["shown"]
+    assert batch["shown"].index("Shown at landing:") < batch["shown"].index("Findings to read:")
+    clauses = "its approver's notes seen as shown, its agents' findings read as shown"
+    assert clauses in batch["question"], batch["question"]
+    # The order among the blocks, on the pure function: before `Looks filed:`.
+    shown = factory.landing.land_shown([_entry(
+        "001-a", shown=["a note"], findings=OPEN_FOUND[:1],
+        filed=[{"shown": "D7: a look → seed: t"}],
+    )])  # fmt: skip
+    at = [shown.index(h) for h in ("Shown at landing:", "Findings to read:", "Looks filed:")]
+    assert at == sorted(at), shown
+    plain = factory.landing.land_shown([_entry("001-a")])
+    assert "Findings" not in plain, plain
+    alone = factory.landing.land_question([_entry("001-a", findings=OPEN_FOUND)], "main")
+    assert "give, its agents' findings read as shown, committed" in alone, alone
+    none = factory.landing.land_question([_entry("001-a", findings=[])], "main")
+    assert none == factory.landing.land_question([_entry("001-a")], "main")
+    assert "findings" not in none, none
+
+
+# The findings alone: `_dispose()` ticks an open default under either yes, which isn't 479's.
+FINDINGS_ONLY = FINDINGS_LEDGER.replace(
+    "- [ ] D3 (builder round 1, default): page at 50\n  - OPTION: 50 — one screen\n", ""
+)
+
+
+def _found(root: Path, slug: str, line: str) -> tuple[Path, Path]:
+    """A READY change whose ledger holds `FINDINGS_ONLY`, its README's first line `line`."""
+    tree = _ready(root, slug, line)
+    folder = _folder(tree)
+    (folder / "decisions.md").write_text(FINDINGS_ONLY, encoding="utf-8")
+    return tree, folder
+
+
+@needs_uv
+def test_land_by_person_ticks_only_the_findings_its_yes_saw(tmp_path, capsys, monkeypatch) -> None:
+    """479 R8: `land --by person` ticks each finding its train entry recorded at `--begin` and
+    still open, `→ decided: seen at landing`, every other line byte for byte as it was, and the
+    ticks go into its commit; it ticks none with no live train entry, none `--by autopilot`, none
+    filed after `--begin`, and never one the person answered in decide meanwhile."""
+    root = _repo(tmp_path)
+    alone, alone_folder = _found(root, "alone", "alone's one")
+    code, out = _run(capsys, factory.landing.cmd_land, alone, alone.name[:3], "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert (alone_folder / "decisions.md").read_text(encoding="utf-8") == FINDINGS_ONLY, (
+        "no live train entry: nothing ticked"
+    )
+
+    seen, seen_folder = _found(root, "seen", "seen's one")
+    robot, robot_folder = _found(root, "robot", "robot's one")
+    code, out = _run(capsys, factory.landing.cmd_train, root, begin=[seen.name, robot.name],
+                     by="person")  # fmt: skip
+    assert code == 0 and out["state"] == "begun", out
+    path = seen_folder / "decisions.md"
+    # After the yes: D5 answered in decide, and a new finding D7 filed.
+    before = (
+        FINDINGS_ONLY.replace(
+            "- [ ] D5 (security round 2, finding): the token reaches the log",
+            "- [x] D5 (security round 2, finding): the token reaches the log → decided: seen",
+        )
+        + "- [ ] D7 (code land 1, finding): filed after the yes\n"
+    )
+    path.write_text(before, encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land, seen, seen.name[:3], "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    want = before.replace(
+        "- [ ] D1 (builder round 1, finding): half the Approach needed no code\n",
+        "- [x] D1 (builder round 1, finding): half the Approach needed no code"
+        " → decided: seen at landing\n",
+    )
+    assert path.read_text(encoding="utf-8") == want
+    rel = path.relative_to(seen).as_posix()
+    assert _git(seen, "show", f"HEAD:{rel}") + "\n" == want, "the ticks are in its commit"
+
+    monkeypatch.setattr(factory, "by_refusal", lambda root, by: None)
+    code, out = _run(capsys, factory.landing.cmd_land, robot, robot.name[:3], "autopilot")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert (robot_folder / "decisions.md").read_text(encoding="utf-8") == FINDINGS_ONLY, (
+        "autopilot never reads a finding"
+    )
+
+
+@needs_uv
+def test_the_commit_lists_the_findings_seen_at_landing(tmp_path) -> None:
+    """479 R9: the landing's message carries `Findings seen:` right after `Shown at landing:`,
+    one line for each finding the person's yes ticked `seen at landing`, in ledger order, never
+    one answered in decide; none with none; the same text on a rerun."""
+    root = _repo(tmp_path)
+    tree, folder = _shown(root)
+    plain = factory.landing.land_message(tree, folder, "person", False)
+    assert "Findings seen:" not in plain, plain
+    (folder / "decisions.md").write_text(
+        FINDINGS_LEDGER.replace(
+            "- [ ] D5 (security round 2, finding): the token reaches the log",
+            "- [x] D5 (security round 2, finding): the token reaches the log"
+            " → decided: seen at landing",
+        ),
+        encoding="utf-8",
+    )
+    message = factory.landing.land_message(tree, folder, "person", False)
+    seen = (
+        "Findings seen:\n"
+        "- D5 (security round 2): the token reaches the log\n"
+        "- D6 (builder round 1): an earlier one"
+    )
+    assert seen in message, message
+    assert message.index("Shown at landing:") < message.index("Findings seen:"), message
+    assert "D2 (" not in message and "D4 (" not in message, "a decide answer is never listed"
+    assert factory.landing.land_message(tree, folder, "person", False) == message
+
+
 LOOKS_FILED = (
     "# Decisions\n\n"
     "- [x] D1 (approver round 1, look): the empty state reads bare → decided: file as seed: "

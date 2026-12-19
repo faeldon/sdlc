@@ -878,12 +878,13 @@ text, as `- [ ] D<n> (<source>, finding): <text>`, never as a raise asked again;
 only `none` (in any case, with any punctuation) or nothing says there is none, and files nothing. It is never
 pending or assumed and never a reason, so it stops nothing and names no `decide`. `verdicts` lists
 the open ones in `findings` beside any step, and the supervisor tells you each the first time it
-sees it. Until you read it, the card sits in Needs you on the board and under `/sdlc:status`'s
-*Needs you* (`read finding D<n>`, at `build` and at `test`). Only you clear one: at `build`, the
+sees it. It never holds the change in Needs you: the card stays where its work puts it, Building
+or Ready, and counts it on its `open finding` line. Only you clear one: at `build`, the
 supervisor writes your words with `factory.py tell <NNN> --to D<n>`, which ticks that line alone;
-at `test`, `/sdlc-factory:decide` asks whether you have read it, `seen` or your words, and an answer
-to one sends nothing back to the build. Autopilot never answers a finding, and holds a change
-that carries one.
+at `test`, `/sdlc-factory:decide` offers it if you want to answer first, `seen` or your words, and
+an answer to one sends nothing back to the build. Otherwise the landing lists it under `Findings
+to read:`, and your yes ticks it `→ decided: seen at landing` and lists it in the commit under
+`Findings seen:`. Autopilot never answers a finding, and holds a change that carries one.
 
 ## The agents
 

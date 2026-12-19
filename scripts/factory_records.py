@@ -856,7 +856,7 @@ def reading(folder: Path, ledger: Path | None = None) -> dict:
     open box the ledger can't read, or a file that won't. `reasons` are the current decision's
     `gate` and `look` reasons, each with whether it is `filed` (a look with a current ledger line)
     and `cleared` (a look answered; a gate never here: `needs_of()` reads the hand gate), and
-    `looks` the current look lines still open, `findings` the open finding lines (378 R9), never
+    `looks` the current look lines still open, `findings` the open finding lines (378 R7), never
     pending, assumed or a decision line, and `specifying`, whether its spec is under way
     (`specifying()`). A look line is current only while it names the newest round and the
     current decision gives it word for word. `unbuilt`, the answers the build doesn't follow

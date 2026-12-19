@@ -1,0 +1,11 @@
+
+Resolved:
+- **Should a finding at `stage: build` still show on the card as a badge?** The code already answers this. The board card's meta line shows `N open finding(s)` from `c.findings` (`scripts/board.html` `card()`, lines 1052–1057), which doesn't depend on `needs`, so it stays as it is and nothing new is added. The drawer's `detail` lists needs, so it will no longer list the finding there.
+- **`Findings seen:` or one section shared with `Shown at landing:`?** Separate paragraphs, right after `Shown at landing:`. The two come from different files and speakers, and `tests/test_land.py` pins `Shown at landing:`'s exact text (lines 1028–1041). If you'd rather have one section, it is a heading change in `land_message()` alone, but then the commit would say the approver showed a builder's note.
+- **Would an ESCALATE whose reason names an open finding drop out of Needs you?** No. The 471 `refs` rule still says `read the escalation` until that line is ticked (`needs_of()` lines 7718–7722; `tests/test_board.py` line 2110 loses only `read finding D1`).
+
+Left for you:
+- **A ship by hand (`/sdlc:ship`) of a factory change with an open finding.** `factory_records.open_ledger()` never lists findings (line 1190), so ship's question doesn't show them, and with the card now Ready a ship by hand lands the change with the finding still unread and unticked. Before this change the card at least sat in Needs you. You can leave it (the card's meta line still shows it, and the ledger stays honest), or file a follow-up to list them in `preflight --preview` and tick them at ship's yes as the landing does. This spec does neither.
+- **`status` shows no finding count for a Ready change.** The board's card does. Adding a count to `status`'s change line is a small new output the intent didn't ask for, so it is left out unless you want it.
+- **A `land --by person` with no live train entry ticks nothing**, by design (R8): it only ticks what a recorded yes covered. Every landing goes through `train --begin`, so this only affects a direct call. Say if you'd rather it tick every open finding there, as `_dispose()` does with defaults.
+- **Nits.** None were offered on these paths and none are taken in, so the Requirements section has no `Nits taken in:` line.

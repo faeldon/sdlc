@@ -3957,6 +3957,28 @@ def test_begin_records_each_changes_approved_checks(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_train_begin_records_the_findings_its_yes_saw(tmp_path, capsys) -> None:
+    """479 R7: `--begin` records on each change's entry `findings`, the ids of the finding lines
+    open in its `decisions.md` as it begins, never a ticked one nor any other kind; `[]` with
+    none."""
+    root = _repo(tmp_path, check="true")
+    found = _ready(root, "found", {"found.txt": "found\n"})
+    plain = _ready(root, "plain", {"plain.txt": "plain\n"})
+    (found / ".sdlc" / "work" / found.name / "decisions.md").write_text(
+        "# Decisions\n\n"
+        "- [ ] D1 (builder round 1, finding): half the Approach needed no code\n"
+        "- [x] D2 (code round 1, finding): R4 names no table → decided: seen\n"
+        "- [x] D3 (code round 1, blocking): keep drafts? → decided: 30 days\n"
+        "- [ ] D4 (security round 2, finding): the token reaches the log\n",
+        encoding="utf-8",
+    )
+    _begin(root, capsys, "person")
+    state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+    assert state["changes"][found.name]["findings"] == ["D1", "D4"], state["changes"]
+    assert state["changes"][plain.name]["findings"] == [], state["changes"]
+
+
+@needs_uv
 def test_unchanged_checks_run_as_stacked_without_a_stop(tmp_path, capsys, monkeypatch) -> None:
     """185 R2: a change with checks, stacked over a base that moved: each reading names `accept`
     cleared `as approved`, and the loop runs it itself, to `done`; each landed commit's

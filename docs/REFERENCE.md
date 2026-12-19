@@ -1036,10 +1036,10 @@ line here and never counted as an answer, nor as a default to confirm), the line
 `/sdlc-factory:decide NNN`, where the person answers them one at a time, while it holds a
 decision, a default or a look; `landing stopped at <step>` for a factory landing that stopped
 (`runs/land-step.md`), at `test` before its commit or on a shipped change, whose Landing card says
-so too; `approve its spec` for a Tier 2 at `plan` whose `spec.md` is written
-but whose stage never moved; and last, at `build` (stopped or not) and at `test` (READY or
-ESCALATE), `read finding D<n>` for each finding still open, the `/sdlc-factory:decide NNN` step
-named for it at `test` (below, *A factory run's words mid-run*). `status` reads the board's reading of a landing (`runs/land-step.md`,
+so too; and `approve its spec` for a Tier 2 at `plan` whose `spec.md` is written
+but whose stage never moved. An open finding is never among them: it asks nothing, so a change
+whose only open lines are findings is where its work puts it, and the landing lists each for its
+yes (below, *A factory run's words mid-run*). `status` reads the board's reading of a landing (`runs/land-step.md`,
 whether it is in flight and whether its record reads), but no more, so a problem only the board
 finds (a reply that isn't a review, a findings file that won't read) is on the board alone, and
 that change is under its stage's state in `status`.
@@ -1060,9 +1060,10 @@ file that won't read, at any stage, or
 whatever else it needs from the person (the texts `/sdlc:status`'s `■ Needs you` gives, above): a
 run that stopped or a blocking decision at `build`, an ESCALATE at `test` while its ledger holds an
 unticked line, a look is undecided, its reconsider line unanswered or answered `restart`, a gate
-reason isn't green, or it holds no decision at all, an open finding at `build` or `test` (`read finding D<n>`),
-a READY change's included, which is then in Needs you rather than Ready until the person ticks it,
+reason isn't green, or it holds no decision at all,
 a landing that stopped, before its commit or after, and a written spec waiting on its approval.
+An open finding moves no card: a READY change holding one is in Ready, its card's `open finding`
+line counting it, and the landing lists it.
 A card that waits on the person (under Needs you, Stalled or Ready) says so in one action row
 under its title, and no card shows one while the factory or a session works on it. The row is a
 state icon, the words, left-aligned and wrapping, and an approval-path badge at its right end, in
@@ -2459,9 +2460,13 @@ in the change's `decisions.md`.
   says there is none and files nothing) as `- [ ] D<n> (<source>, finding): <text>`,
   a fourth kind beside `blocking`, `default` and `look`. It stops nothing and is never pending,
   assumed or a reason. `verdicts` lists the open ones in `findings`, the supervisor reports each
-  when first seen, and the board and `status` show `read finding D<n>` under Needs you. Only the
-  person clears one, by ticking it: at `build` through `tell NNN --to D<n>`, at `test` through
-  `/sdlc-factory:decide`, `seen` or their words.
+  when first seen, and the board's card counts them on its `open finding` line, but a finding
+  never puts a change under Needs you. Only the person clears one, by ticking it: at `build`
+  through `tell NNN --to D<n>`, at `test` through `/sdlc-factory:decide`, `seen` or their words,
+  or at the landing, which lists each still open under `Findings to read:`, its question saying
+  `its agents' findings read as shown`. The person's yes ticks each it showed `→ decided: seen at
+  landing`, and the commit lists them under `Findings seen:`. Autopilot's yes and `--by auto`
+  never tick one, and the `finding` signal keeps a batch holding one from passing itself.
 - **What the approver shows, and what it asks.** An ESCALATE carries only choices the person makes.
   Information the person need only see is a `- SHOWN: <what> — <why>` line on the approver's
   decision, READY or ESCALATE, never a reason to escalate: an ESCALATE whose only reasons are

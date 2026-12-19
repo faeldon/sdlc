@@ -704,7 +704,16 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         # to file (R7).
         "shown": shown_items(folder),
         "filed": look_filings(root or folder.parents[2], ledger),
+        # What its agents told the person, unread (479 R5): the yes reads them.
+        "findings": open_findings(ledger),
     }  # fmt: skip
+
+
+def open_findings(ledger: list[dict]) -> list[dict]:
+    """Each finding line of `ledger` still open, in ledger order, as `{id, by, text}` (479 R5):
+    one ticked in decide, by `tell` or at an earlier landing is never listed."""
+    return [{"id": d["id"], "by": d["source"], "text": d["text"]}
+            for d in ledger if d["open"] and d["kind"] == "finding"]  # fmt: skip
 
 
 def look_filings(root: Path, ledger: list[dict]) -> list[dict]:
@@ -834,8 +843,8 @@ def land_shown(batch: list[dict]) -> str:
     each assumed decision with what the build assumed and the approver's reason
     (`_assumed_shown()`), each default the approver settled with its reason, its `How to
     recover:` lines, the agents' nits to file, by their `shown` line, the approver's notes
-    `Shown at landing:` and the `Looks filed:` (465 R3, R7), and for an escalation how each of its
-    reasons was cleared."""
+    `Shown at landing:`, the agents' unread findings `Findings to read:` (479 R6) and the `Looks
+    filed:` (465 R3, R7), and for an escalation how each of its reasons was cleared."""
 
     def listed(head: str, items: list[str]) -> list[str]:
         return [f"  {head}:", *(f"  - {i}".replace("\n", "\n  ") for i in items)] if items else []
@@ -885,6 +894,10 @@ def land_shown(batch: list[dict]) -> str:
         # What the approver shows at the landing, and the looks the person asked to file (465 R3,
         # R7): the yes records the first as seen and holds the second for close to file.
         lines += listed("Shown at landing", c.get("shown") or [])
+        # What its agents told the person, unread (479 R6): the yes records them seen.
+        lines += listed("Findings to read",
+                        [f"{f['id']} ({f['by']}): {f['text']}"
+                         for f in c.get("findings") or []])  # fmt: skip
         lines += listed("Looks filed", [f["shown"] for f in c.get("filed") or []])
         lines += listed("Escalated", c.get("escalations") or [])
         blocks.append("\n".join(lines))
@@ -1529,8 +1542,9 @@ def land_question(
     whose `build` is true, `build_due()`), for failed, inconclusive or skipped cases approved as
     shown, for a host probe's refusal or unread answer approved as shown (365 R9), for the
     dispositions and confirmations, for the agents' nits to file, for the looks filed and the
-    approver's notes seen (465 R3, R7), for a far-behind change brought
-    up to date before its first stack (`behind`, 415), and for `How to recover:`, each only when
+    approver's notes seen (465 R3, R7), for the agents' findings read (479 R6), for a far-behind
+    change brought up to date before its first stack (`behind`, 415), and for `How to recover:`,
+    each only when
     some change in the batch has one, and the cases' total ceiling, the sum of each change's own
     cap (313 R16); what the train does (stacked in this order, gated once at the
     tip, a red tip bisected and the change at fault left out, a conflict resolved by one landing
@@ -1592,6 +1606,8 @@ def land_question(
         parts.append("its looks filed as shown")
     if any(c.get("shown") for c in batch):
         parts.append("its approver's notes seen as shown")
+    if any(c.get("findings") for c in batch):
+        parts.append("its agents' findings read as shown")
     if any(c.get("behind") for c in batch):
         parts.append(f"its far-behind changes {BEHIND_SAID.replace('the base', base, 1)}")
     if any(c["recover"] for c in batch):
@@ -2140,10 +2156,10 @@ def land_message(
 ) -> str:
     """The landed change's commit message: its title, its Problem's first sentence and its folder,
     a `Retired nits:` paragraph naming each nit it took in, ship's `Carried forward:`, `Dropped:`
-    and `How to recover:` paragraphs, and `Shown at landing:` (465 R3), each when it holds
-    anything (read from `notes.md`'s ticks, the look filings `entries.md` holds (`held_looks()`,
-    R7), and `decision.md`'s `- RECOVER:` and `- SHOWN:` lines, so a rerun's message is the
-    same), as `/sdlc:ship`
+    and `How to recover:` paragraphs, `Shown at landing:` (465 R3) and `Findings seen:` (479 R9),
+    each when it holds anything (read from `notes.md`'s ticks, the look filings `entries.md` holds
+    (`held_looks()`, R7), `decision.md`'s `- RECOVER:` and `- SHOWN:` lines, and the ledger's
+    findings answered `SEEN_AT_LANDING`, so a rerun's message is the same), as `/sdlc:ship`
     writes them, the paths changed since its last review (`unreviewed`, None when there is no
     snapshot to compare), `Refs #N` when its number is its issue's, and who passed the gate, with
     `impact=<persons> proposed=<the approver's, or unset>` when the person gave the impact (275
@@ -2171,9 +2187,14 @@ def land_message(
     retired = [f"- {n}: taken in by {folder.name}" for n in nits]
     # The approver's notes the yes saw (465 R3), from `decision.md`, so a rerun's is the same.
     shown = [f"- {s}" for s in shown_items(folder)]
+    # The agents' findings the person's yes ticked (479 R9), from the ledger, so a rerun's is the
+    # same; one answered in decide is the person's own reading, already in the ledger.
+    seen = [f"- {d['id']} ({d['source']}): {d['text']}" for d in factory.read_ledger(folder)
+            if d["kind"] == "finding" and d["decided_by"] == "person"
+            and d["answer"] == SEEN_AT_LANDING]  # fmt: skip
     for head, lines in (("Retired nits:", retired), ("Carried forward:", carried),
                         ("Dropped:", dropped), ("How to recover:", recover),
-                        ("Shown at landing:", shown)):  # fmt: skip
+                        ("Shown at landing:", shown), ("Findings seen:", seen)):  # fmt: skip
         if lines:
             paragraphs.append("\n".join([head, *lines]))
     landed = f"{factory.LANDED}: by={by}"
@@ -2357,6 +2378,34 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
     return filed, None
 
 
+# The answer the person's landing yes records on each finding it showed (479 R8), and by which the
+# commit's `Findings seen:` finds them (R9).
+SEEN_AT_LANDING = "seen at landing"
+
+
+def _see_findings(root: Path, folder: Path) -> list[str]:
+    """Each finding of change `folder` the person's landing yes showed, ticked `→ decided: seen at
+    landing` in its `decisions.md`, by line, every other line as it was (479 R8): those its live
+    train entry recorded at `--begin` (`findings`) and still open, so one filed after the yes, or
+    answered in decide since, is never ticked. With no live train entry, nothing. Only `land
+    --by person` calls it, never `_dispose()`, which autopilot's yes runs too. The ids ticked."""
+    named = train_names(root, folder)
+    path = folder / "decisions.md"
+    if named is None or not path.is_file():
+        return []
+    saw = set(named[1].get("findings") or [])
+    lines = path.read_text(encoding="utf-8").splitlines()
+    ticked = []
+    for i, line in enumerate(lines):
+        m = factory.LEDGER_RE.match(line)
+        if m and m.group(1) == " " and m.group(4) == "finding" and m.group(2) in saw:
+            lines[i] = "- [x]" + line.rstrip()[5:] + factory.DECIDED + SEEN_AT_LANDING
+            ticked.append(m.group(2))
+    if ticked:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return ticked
+
+
 def _land_readiness(root: Path, folder: Path, by: str) -> dict:
     """Whether `land --by` can take change `folder`, read before anything is written: `refusal`,
     why it can't at all (not ready, `ship it by hand`, or `the gate is the person's` for `auto`
@@ -2471,6 +2520,9 @@ def _land_step(root: Path, ident: str, by: str) -> int:
             out["filed_nits"], refused = _dispose(root, folder, pre)
             if refused:
                 return factory.emit({**out, "refusals": [refused]}, 1)
+        # Only the person's yes reads a finding (479 R8): autopilot's never does.
+        if by == "person":
+            _see_findings(root, folder)
         if (pre.get("risk") or {}).get("deep") and not _note_says(folder, factory.FRESH_RE):
             factory._note_line(folder, factory.FRESH_RE, factory.FRESH_SKIPPED)
         nits = factory.named_nits(root, folder)
@@ -3524,8 +3576,11 @@ def _train_begin(
         # each check as the parser that runs them reads it. Where preflight can't be read, this
         # records `checks: []` beside the hash, which is safe: every check then counts as changed.
         sha = checks_sha(folder)
+        # And the findings its question listed (479 R7): only those does `land --by person` tick.
+        saw = [f["id"] for f in open_findings(factory.read_ledger(folder))]
         approved[r["change"]] = {"checks_sha": sha,
-                                 "checks": _checks_now(folder, tree)[0] if sha else []}  # fmt: skip
+                                 "checks": _checks_now(folder, tree)[0] if sha else [],
+                                 "findings": saw}  # fmt: skip
     state = {
         "base": base, "by": by, "order": [r["change"] for r in picked],
         "changes": {

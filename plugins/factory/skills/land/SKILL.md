@@ -91,7 +91,10 @@ by the script; `shown`, what that question calls `as shown`, rendered by the scr
 (each change by its title, then its acceptance checks, `Person's steps`, cases, undone notes with their dispositions, assumed
 decisions, `How to recover:` lines, agents' nits to file, `Shown at landing:`, the approver's
 `- SHOWN:` notes, information it gives the person to see, which the yes records as seen and the
-commit carries under `Shown at landing:`, and `Looks filed:`, each look the person answered `file
+commit carries under `Shown at landing:`, `Findings to read`, its `findings` part: each finding
+an agent raised (`- FINDING:`) still open in its ledger, by `id`, who raised it (`by`) and its
+`text`, which the yes records as seen (`→ decided: seen at landing`) and the commit carries under
+`Findings seen:`, and `Looks filed:`, each look the person answered `file
 as seed: …` or `file as bug: …` in `/sdlc-factory:decide`, with the entry it is held as); and
 `clear`, true when no change in the batch has a signal (a change with `- SHOWN:` notes has the
 `shown` signal, so the person sees them).
@@ -108,7 +111,8 @@ when a host's scope is `unread` and its `cap_usd` null); each undone item and it
 disposition (`→ seed: <title>`, `→ dropped: <reason>`, or a bug's `shown` line, `filed as a bug,
 <severity>: <title> (<paths>)`, or an approver's nit's, `filed as a nit, [nit] <title> (<theme>,
 <cost>, <value>; <paths>)`, or a nit carried as a seed, `seed: <title> (proposed as a nit, but
-<why>)`); each assumed decision by id, with what the build assumed; each
+<why>)`); each assumed decision by id, with what the build assumed; each finding to read by id,
+who raised it and its words; each
 nit to file, its `shown` line, `[nit] <title> (<theme>, <cost>, <value>; <paths>)`; the
 `How to recover:` lines; the entry's `deploy` and `cleanup`, the base branch's deploy and, while
 its `close_cleanup_runs` is true, its cleanup, as its close runs each (`Deploy after its close:`,
@@ -171,7 +175,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 

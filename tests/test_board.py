@@ -2107,13 +2107,46 @@ def test_an_escalation_on_answered_lines_is_ready(repo, monkeypatch, capsys) -> 
     _write(folder / "decisions.md", FINDING_SEEN.replace("[x]", "[ ]").split(" → ")[0] + "\n")
     card = _cards(repo)["046-esc-finding"]
     assert card["column"] == "needs-you" and card["answered"] is False
-    assert card["needs"] == ["read the escalation", "read finding D1"], card
+    assert card["needs"] == ["read the escalation"], card
     _write(folder / "decisions.md", FINDING_SEEN)
     _write(folder / "decision.md", "DECISION: ESCALATE\n\n- ESCALATED: D2: which store?\n")
     card = _cards(repo)["046-esc-finding"]
     assert (card["column"], card["needs"]) == ("needs-you", ["read the escalation"]), card
     out, _ = _status(repo, monkeypatch, capsys)
     assert _placed(out)["046"] == "Needs you", out
+
+
+OPEN_FINDING = "- [ ] D9 (builder round 1, finding): half the Approach needed no code\n"
+
+
+@pytest.mark.portable
+def test_a_finding_alone_never_holds_a_card(repo, monkeypatch, capsys) -> None:
+    """479 R2: a factory change whose only open ledger line is a finding sits where its work puts
+    it: a READY at `test` is Ready, approved and needs nothing, a build with no stop is Building,
+    and an ESCALATE whose every decision line is ticked reads answered and Ready; `status` lists
+    neither under `■ Needs you`. The card still counts the finding in its own `findings`."""
+    ready = _worktree(repo, "047-ready-finding", 2, "test", commit=["src/r.py"], factory=True)
+    _write(ready / "build" / "round-1.md", "Built.\n\n## Evidence\n\n$ ./check.sh\nexit: 0\n")
+    _write(ready / "reviews" / "round-1" / "code.md", "VERDICT: PASS\n")
+    _write(ready / "decision.md", "DECISION: READY\n\nIt does what the spec says.\n")
+    _write(ready / "decisions.md", "# Decisions\n\n" + OPEN_FINDING)
+    building = _worktree(repo, "048-build-finding", 2, "build", factory=True)
+    _write(building / "decisions.md", "# Decisions\n\n" + OPEN_FINDING)
+    esc = _escalated(repo, "049-esc-finding", "test", commit=["src/e.py"])
+    _write(esc / "decisions.md", TICKED + OPEN_FINDING)
+    cards = _cards(repo)
+    card = cards["047-ready-finding"]
+    assert (card["column"], card["needs"], card["yours"]["state"]) == ("ready", [], "approved")
+    assert [f["id"] for f in card["findings"]] == ["D9"], card["findings"]
+    assert cards["048-build-finding"]["column"] == "building", cards["048-build-finding"]
+    card = cards["049-esc-finding"]
+    assert (card["column"], card["needs"], card["answered"]) == ("ready", [], True), card
+    assert card["yours"]["state"] == "answered", card["yours"]
+    out, _ = _status(repo, monkeypatch, capsys)
+    placed = _placed(out)
+    assert (placed["047"], placed["049"]) == ("Ready", "Ready"), out
+    assert placed.get("048") != "Needs you", out
+    assert "read finding" not in out, out
 
 
 WEIGHED = (
@@ -6486,7 +6519,7 @@ def test_unbuilt_answers_send_a_ready_and_an_escalate_to_needs_you(
 def test_the_card_names_its_unbuilt_answers(repo) -> None:
     """456 R6: the card's row reads `Answers not built · build it first`, its hover one line an
     answer, `D<n> (<source>): <question>`, and its next step names the build then the landing;
-    a decision still to make comes first."""
+    an open finding, which asks nothing (479 R4), names no decide before it."""
     folder = _unbuilt_ready(repo, "052-ready-row")
     card = _cards(repo)["052-ready-row"]
     assert card["unbuilt_row"] == "Answers not built · build it first"
@@ -6495,7 +6528,7 @@ def test_the_card_names_its_unbuilt_answers(repo) -> None:
     with (folder / "decisions.md").open("a", encoding="utf-8") as f:
         f.write("- [ ] D2 (code round 1, finding): R4 names no table.\n")
     card = _cards(repo)["052-ready-row"]
-    assert card["next"].startswith("/sdlc-factory:decide 052"), card["next"]
+    assert card["next"] == "/sdlc-factory:build 052 builds them, then /sdlc-factory:land", card
     _write(folder / "build" / "patch-1.md", "Patched.\n- BUILT: D1: paged at 100\n")
     assert _cards(repo)["052-ready-row"]["unbuilt_row"], "R15: a round not done builds nothing"
     _patched(repo, folder, report="Patched.\n- BUILT: D1: paged at 100\n")
@@ -6632,11 +6665,11 @@ def test_two_needs_keep_the_first_state_and_count_the_rest() -> None:
     esc = _decided(stage="test", decision="ESCALATE", ledger_lines=2,
                    pending=[{"id": "D2", "text": "keep drafts?"}],
                    reasons=[{"kind": "gate"}],
-                   findings=[{"id": "D5", "by": "code round 1", "text": "No table."}])  # fmt: skip
-    assert esc["needs"] == ["decide D2", "gate it green", "read finding D5"], esc["needs"]
+                   patch={"state": "stopped", "round": 1, "why": "red"})  # fmt: skip
+    assert esc["needs"] == ["decide D2", "gate it green", "patch round 1 stopped: red"], esc
     row = esc["yours"]
     assert row["words"] == "Escalated · answer D2 · gate it green · 1 more", row["words"]
-    assert {"decide D2", "gate it green", "read finding D5"} <= set(row["detail"]), row["detail"]
+    assert {"decide D2", "gate it green", "patch round 1 stopped: red"} <= set(row["detail"])
     stop = _decided(stage="test", decision="READY", progress=LAND_STOP,
                     land_stop={"after": "gate", "problems": []},
                     problems=["notes.md couldn't be read: x"])  # fmt: skip
@@ -6646,9 +6679,9 @@ def test_two_needs_keep_the_first_state_and_count_the_rest() -> None:
     assert patch["yours"]["words"] == "Answers not built · build it first · 1 more"
     other = _decided(stopped=STOP, pending=[{"id": "D1", "text": "30 or 90 days?"}],
                      findings=[{"id": "D2", "by": "code round 1", "text": "x"}])  # fmt: skip
-    assert other["yours"]["words"] == (
-        "stopped: fix its cause and rerun · decide D1 · read finding D2"
-    ), other["yours"]["words"]
+    # A finding is no need (479 R1): the words name every need, and never the finding.
+    words = other["yours"]["words"]
+    assert words == "stopped: fix its cause and rerun · decide D1", words
 
 
 @pytest.mark.portable

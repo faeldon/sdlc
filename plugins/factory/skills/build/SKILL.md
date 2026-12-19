@@ -812,7 +812,9 @@ running, the person's, or still within its minutes is left as it is.
 
    It ticks the finding with their words, and refuses any line that isn't an open finding. Show
    the person the `words` it reports it wrote, exactly. A
-   finding still open at `stage: test` is asked by `/sdlc-factory:decide`.
+   finding still open at `stage: test` is offered by `/sdlc-factory:decide` to a person who wants
+   to answer it first, and otherwise listed at the landing, whose yes records it seen. It never
+   holds the change in Needs you.
 
    - **`build`**: no builder report exists yet (a run that stopped before the first), or a
      restart's or an upgrade's round has none: go back to step 1. At an upgrade's round the

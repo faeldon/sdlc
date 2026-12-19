@@ -3775,29 +3775,38 @@ FINDINGS = [{"id": "D6", "by": "builder round 1", "text": "The scope is wrong."}
 @pytest.mark.parametrize(
     ("fields", "needs"),
     [
-        ({"stage": "build"}, ["read finding D6"]),
-        ({"stage": "build", "stopped": {"way": "rerun"}},
-         ["stopped: fix its cause and rerun", "read finding D6"]),
-        ({"stage": "build", "pending": _d("D2")}, ["decide D2", "read finding D6"]),
-        ({"stage": "test", "decision": "READY"}, ["read finding D6"]),
-        ({"stage": "test", "decision": "ESCALATE", "ledger_lines": 1}, ["read finding D6"]),
+        ({"stage": "build"}, []),
+        ({"stage": "build", "stopped": {"way": "rerun"}}, ["stopped: fix its cause and rerun"]),
+        ({"stage": "build", "pending": _d("D2")}, ["decide D2"]),
+        ({"stage": "test", "decision": "READY"}, []),
+        ({"stage": "test", "decision": "ESCALATE", "ledger_lines": 1}, []),
         ({"stage": "shipped"}, []),
     ],
     ids=["build", "stopped", "pending", "ready", "escalate", "shipped"],
 )  # fmt: skip
-def test_an_open_finding_is_a_need_at_build_and_test(fields, needs) -> None:
-    """378 R9: each open finding is `read finding D<n>` at `build`, stopped or not, and at `test`,
-    READY or ESCALATE, so the card is in Needs you, the escalation isn't answered, and status
-    names `/sdlc-factory:decide` at `test`; past `test` it is no need."""
+def test_an_open_finding_is_never_a_need(fields, needs) -> None:
+    """479 R1: an open finding is never a need, at any stage: a record holding one gets exactly
+    the needs the same record gets with `findings: []`, and never `read finding D<n>`, so it
+    decides no column and leaves an escalation answered when nothing else is open."""
     rec = _rec(findings=FINDINGS, mode="factory") | fields
     got = sdlc.needs_of(rec)
-    assert got == needs, got
-    assert ("read finding D6" in got) == (fields["stage"] != "shipped")
-    if got:
-        assert sdlc.column(rec | {"needs": got}) == "needs-you"
-    assert not sdlc.answered(rec)
-    step = sdlc.decide_step(rec | {"id": "008", "needs": got})
-    assert (step is not None) == (fields["stage"] == "test"), step
+    assert got == sdlc.needs_of(rec | {"findings": []}) == needs, got
+    assert not any(n.startswith("read finding") for n in got), got
+    if fields.get("decision") == "ESCALATE":
+        assert sdlc.answered(rec)
+
+
+@pytest.mark.portable
+def test_decide_step_never_names_decide_for_findings_alone() -> None:
+    """479 R4: at `test`, a change whose only open lines are findings has no decide step; one
+    whose needs hold a `decide ` or `confirm ` item still names `/sdlc-factory:decide NNN`."""
+    rec = _rec(findings=FINDINGS, mode="factory", stage="test", decision="READY", id="008")
+    assert sdlc.decide_step(rec | {"needs": sdlc.needs_of(rec)}) is None
+    # Even a stale needs list that still named the finding names no step.
+    assert sdlc.decide_step(rec | {"needs": ["read finding D6"]}) is None
+    for need in ("decide D2", "confirm 1 default"):
+        got = sdlc.decide_step(rec | {"needs": [need]})
+        assert got == "/sdlc-factory:decide 008", (need, got)
 
 
 # ---------------------------------------------------------------- 468: the cause named
