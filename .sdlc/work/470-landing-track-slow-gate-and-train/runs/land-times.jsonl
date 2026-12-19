@@ -1,6 +1,0 @@
-{"step": "ship", "round": null, "seconds": 6.0, "since": "2026-12-19T15:24:35Z"}
-{"step": "wait", "round": null, "seconds": 2.0, "since": "2026-12-19T15:24:41Z"}
-{"step": "stack", "round": 1, "seconds": 433.0, "since": "2026-12-19T15:24:43Z"}
-{"step": "wait", "round": 1, "seconds": 317.0, "since": "2026-12-19T15:31:56Z"}
-{"step": "review", "round": 1, "seconds": 178.0, "since": "2026-12-19T15:37:13Z"}
-{"step": "wait", "round": 1, "seconds": 30.0, "since": "2026-12-19T15:40:11Z"}
