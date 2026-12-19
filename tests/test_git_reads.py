@@ -206,6 +206,7 @@ NO_REF_MOVES = {
     ("factory.py", "memory_pressure"): "the platform's memory-pressure reader, no git",
     ("factory.py", "_stop"): "`taskkill`, ending the dev server `shots` started",
     ("landing.py", "_kill_group"): "`taskkill`, ending a timed-out probe",
+    ("factory.py", "_kill_group"): "`taskkill`, ending a timed-out check or setup (458)",
     ("factory.py", "_hand_digests"): "`hash-object --stdin-paths`, no `-w`: writes no object",
     ("factory.py", "_conflicted"): "`diff --diff-filter=U`, a read of the index",
     ("factory.py", "deleted_sides"): "`ls-files --stage`, a read of the index",

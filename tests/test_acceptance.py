@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import intents
+import orphans
 import pytest
 
 # Accept runs each check through `_sh()`, so these prove it on Windows too.
@@ -214,6 +215,19 @@ def test_accept_times_out(repo: Path, capsys, monkeypatch) -> None:
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
     assert code == 1
     assert out["checks"][0]["exit"] is None and "timed out" in out["checks"][0]["output"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Git for Windows' sh gives no $! to signal")
+def test_accept_timing_out_ends_its_whole_tree(repo: Path, capsys, monkeypatch) -> None:
+    """458: a check past `CHECK_TIMEOUT` has its whole process group ended, the grandchild its
+    `sh` started included, and its output so far kept."""
+    monkeypatch.setattr(sdlc, "CHECK_TIMEOUT", 1)
+    command, pid = orphans.grandchild(repo.parent)
+    _write(repo, _checks(_check("Hangs", command)))
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 1 and out["checks"][0]["exit"] is None, out
+    assert "started" in out["checks"][0]["output"], out
+    orphans.assert_gone(pid)
 
 
 def test_accept_fails_a_check_that_dirties_the_tree(repo: Path, capsys) -> None:

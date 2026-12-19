@@ -13,8 +13,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
+import orphans
 import pytest
 from factory_helpers import (
     EVIDENCE,
@@ -1133,6 +1135,67 @@ def test_a_check_past_the_timeout_is_killed(tmp_path, capfd, monkeypatch) -> Non
     monkeypatch.setattr(factory, "GATE_TIMEOUT", 0.5)
     code = factory.cmd_check(root, "008")
     assert code != 0 and "timed out after 0.5s" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("capture", [True, False], ids=["gate", "check"])
+def test_a_timed_out_check_ends_its_whole_tree(tmp_path, capfd, monkeypatch, capture) -> None:
+    """458: past `GATE_TIMEOUT` `_run_check()` ends the check's whole process group, the
+    grandchild its `sh` started included, not the `sh` alone, and raises the timeout as
+    `subprocess.run` did, with the output read so far when it captures. Not portable: Git for
+    Windows' `sh` gives no `$!` to signal."""
+    command, pid = orphans.grandchild(tmp_path)
+    monkeypatch.setattr(factory, "GATE_TIMEOUT", 0.5)
+    with pytest.raises(subprocess.TimeoutExpired) as raised:
+        factory._run_check(tmp_path, command, capture, 1)
+    orphans.assert_gone(pid)
+    if capture:
+        out = raised.value.stdout
+        assert "started" in (out.decode() if isinstance(out, bytes) else out or ""), raised.value
+    capfd.readouterr()
+
+
+def test_a_timed_out_gate_records_its_tail_and_frees_its_slots(tmp_path, capsys, monkeypatch):
+    """458: a gate past `GATE_TIMEOUT` still records `Exit: timeout` with its output's tail, its
+    grandchild is gone, and every slot it held is free again."""
+    root = _change(tmp_path)
+    command, pid = orphans.grandchild(tmp_path)
+    _gate_config(root, command)
+    _build_report(root, 1)
+    monkeypatch.setattr(factory, "GATE_TIMEOUT", 0.5)
+    code, out = _gate(root, capsys)
+    assert code == 1 and out["exit"] == "timeout", out
+    orphans.assert_gone(pid)
+    record = (root / ".sdlc" / "work" / NAME / "build" / "round-1.gate.md").read_text("utf-8")
+    assert "started" in record and "timed out after 0.5s" in record, record
+    with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, _):
+        assert slot == 0
+
+
+def test_a_ctrl_c_ends_the_whole_tree(tmp_path) -> None:
+    """458: a Ctrl-C while a host's command runs never reaches it, in a session of its own, so
+    `_communicate_whole()` ends its group before the interrupt goes on."""
+    command, pid = orphans.grandchild(tmp_path)
+    proc = subprocess.Popen(
+        factory._sh(command), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        encoding="utf-8", **factory._own_group(),
+    )  # fmt: skip
+    deadline = time.monotonic() + 30
+    while not (pid.exists() and pid.read_text(encoding="utf-8")):
+        assert time.monotonic() < deadline, "the command never started"
+        time.sleep(0.05)
+    real, calls = proc.communicate, []
+
+    def interrupted(timeout=None):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return real(timeout=timeout)
+
+    proc.communicate = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        factory._communicate_whole(proc, 30)
+    orphans.assert_gone(pid)
+    assert proc.wait(timeout=10) is not None
 
 
 @pytest.mark.portable

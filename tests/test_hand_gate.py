@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+import orphans
 import pytest
 from factory_helpers import PRESSURE_SAMPLES
 
@@ -466,6 +467,19 @@ def test_each_outcome_is_recorded(repo, capsys, monkeypatch, command, verdict, e
     record = _record(repo)
     assert record.startswith(f"GATE: {verdict}\n")
     assert f"\nExit: {exit_}\n" in record and f"\nTree: {tree}\n" in record
+
+
+def test_a_timed_out_hand_gate_ends_its_whole_tree(repo, capsys, monkeypatch) -> None:
+    """458: a hand gate past `GATE_TIMEOUT` has its whole process group ended, the grandchild its
+    `sh` started included, and still records `Exit: timeout` with its output's tail. Not
+    portable: Git for Windows' `sh` gives no `$!` to signal."""
+    command, pid = orphans.grandchild(repo.parent)
+    _base_check(repo, command)
+    monkeypatch.setattr(sdlc, "GATE_TIMEOUT", 0.5)
+    code, out = _gate(repo, capsys)
+    assert code == 1 and (out["verdict"], out["exit"]) == ("FAIL", "timeout"), out
+    orphans.assert_gone(pid)
+    assert "started" in _record(repo)
 
 
 def test_a_check_that_cannot_start_is_recorded(repo, capsys, monkeypatch) -> None:

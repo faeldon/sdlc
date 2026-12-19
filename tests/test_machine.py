@@ -1509,15 +1509,19 @@ def test_a_use_row_never_makes_a_runs_folder(tmp_path, capfd, monkeypatch) -> No
 
 def test_measuring_never_changes_a_step(tmp_path, capfd, monkeypatch) -> None:
     """360 R6: a row that can't be written, and an accounting that raises, change neither the
-    step's exit, its gate record nor the slots it took and let go."""
-    root = _burning_change(tmp_path, monkeypatch, "gate")
-    folder = root / ".sdlc" / "work" / NAME
-    monkeypatch.setattr(factory, "_record_write", _refusing(factory._record_write))
-    assert STEPS["gate"](root) == 0
-    assert "Verdict: PASS" in (folder / "build" / "round-1.gate.md").read_text(encoding="utf-8")
-    assert not (folder / factory.MACHINE_USE).exists()
-    _every_slot_free(root, 6)
-    monkeypatch.undo()
+    step's exit, its gate record nor the slots it took and let go. The first half's patches are
+    its own (`monkeypatch.context()`), never an `undo()`, which would take conftest's memory stub
+    away too and let the second half wait on this machine's memory (458)."""
+    with monkeypatch.context() as first:
+        root = _burning_change(tmp_path, first, "gate")
+        folder = root / ".sdlc" / "work" / NAME
+        first.setattr(factory, "_record_write", _refusing(factory._record_write))
+        assert STEPS["gate"](root) == 0
+        record = folder / "build" / "round-1.gate.md"
+        assert "Verdict: PASS" in record.read_text(encoding="utf-8")
+        assert not (folder / factory.MACHINE_USE).exists()
+        _every_slot_free(root, 6)
+    assert factory.memory_pressure() is None, "the memory stub outlived the first half"
     root = _burning_change(tmp_path / "raising", monkeypatch, "check")
     _fake_resource(monkeypatch, [OSError("no accounting"), RuntimeError("odd")])
     assert STEPS["check"](root) == 0

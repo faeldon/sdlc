@@ -19,6 +19,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import orphans
 import pytest
 from factory_helpers import (
     FACTORY_PY,
@@ -1162,6 +1163,17 @@ def test_setup_sees_no_marker_and_no_share(tmp_path, monkeypatch) -> None:
     command = f'printf "%s %s" "${{{name}-unset}}" "${{SDLC_CPUS-unset}}"'
     out = factory._run_setup(tmp_path, command, tmp_path)
     assert (out["exit"], out["output"]) == (0, "unset unset"), out
+
+
+def test_a_timed_out_setup_ends_its_whole_tree(tmp_path, monkeypatch) -> None:
+    """458: past `SETUP_TIMEOUT` the worktree setup's whole process group is ended, the
+    grandchild its `sh` started included, and the timeout is reported as before. Not portable:
+    Git for Windows' `sh` gives no `$!` to signal."""
+    command, pid = orphans.grandchild(tmp_path)
+    monkeypatch.setattr(factory, "SETUP_TIMEOUT", 0.5)
+    out = factory._run_setup(tmp_path, command, tmp_path)
+    assert out["exit"] is None and out["output"] == "timed out after 0.5s", out
+    orphans.assert_gone(pid)
 
 
 @needs_uv

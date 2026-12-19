@@ -436,6 +436,9 @@ MOVED_LINE_RE = re.compile(r"^- R\d+ \(moved by D\d+\), ")
 # `## Attempt <k>` section each. A red gate sends the builder back at most `GATE_FIXES` times a
 # round; one more red is a stop. A fix never counts as a round, which stays a reviewed one.
 GATE_TIMEOUT = 30 * 60
+# How long a timed-out host command's output is waited for once its process group is killed
+# (458), as `sdlc.py`'s, pinned by a test.
+CASE_KILL_GRACE = 2
 # The longest a gate or `check` waits for a slot before giving up (222 R12): a gate past it parks
 # on the slot, a check exits 1. Two gates' worth, so a wait behind one full gate never parks.
 SLOT_WAIT = 2 * GATE_TIMEOUT
@@ -7518,6 +7521,63 @@ def child_env(cpus: int | None = None) -> dict[str, str]:
     return env
 
 
+def _kill_group(proc: subprocess.Popen) -> tuple | None:
+    """End a timed-out host command and everything it started (458): its process group, by
+    `killpg` on POSIX, by `taskkill /T` on Windows, then a bounded wait for its output, returned as
+    `(stdout, stderr)`, or None when the wait ran out. A copy of `sdlc.py`'s, pinned by a test."""
+    if os.name == "nt":
+        with suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                timeout=CASE_KILL_GRACE,
+            )  # fmt: skip
+    else:
+        import signal
+
+        with suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    with suppress(OSError):
+        proc.kill()
+    try:
+        return proc.communicate(timeout=CASE_KILL_GRACE)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            return None
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                with suppress(OSError):
+                    pipe.close()
+    return None
+
+
+def _own_group() -> dict:
+    """`Popen`'s arguments that start a host's command in a process group of its own, so
+    `_kill_group()` can end everything it starts: a new session on POSIX, a new process group on
+    Windows (458). A copy of `sdlc.py`'s, pinned by a test."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
+    return {"start_new_session": True}
+
+
+def _communicate_whole(proc: subprocess.Popen, timeout: float) -> tuple:
+    """`proc.communicate(timeout=timeout)` for a host's command started with `_own_group()`: on a
+    timeout, or a Ctrl-C, which a session of its own never receives, its whole group is ended
+    (`_kill_group()`), not only the `sh` (458), and the exception raised on, a timeout carrying the
+    output read before the group ended, as `subprocess.run`'s does. A copy of `sdlc.py`'s,
+    pinned by a test."""
+    try:
+        return proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        read = _kill_group(proc)
+        if read is not None:
+            e.stdout, e.stderr = read
+        raise
+    except BaseException:
+        _kill_group(proc)
+        raise
+
+
 def _run_check(
     root: Path, command: str, capture: bool, cpus: int, extra: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
@@ -7529,18 +7589,21 @@ def _run_check(
     commands are `open-seed`'s worktree setup, `_run_setup()`, and `shots()`'s `[ui] serve` and
     `[ui] shoot`. A check's environment is `child_env(cpus)`, with `extra` over it: a round check's
     `ROUND_ENV`, given by `gate` alone. An open memo is emptied first: the host's command, or a
-    git hook it fires, may move a ref (326). Raises what `subprocess.run` raises."""
+    git hook it fires, may move a ref (326). It runs in a process group of its own, which a timeout
+    or a Ctrl-C ends whole (`_communicate_whole()`, 458). Raises what `subprocess.run` raises."""
     _git_forget()
-    if capture:
-        return subprocess.run(
-            _sh(command), cwd=root, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
-            env={**child_env(cpus), **(extra or {})},
-        )  # fmt: skip
-    return subprocess.run(
-        _sh(command), cwd=root, stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
-        env={**child_env(cpus), **(extra or {})},
+    pipe = subprocess.PIPE if capture else None
+    argv = _sh(command)
+    proc = subprocess.Popen(
+        argv, cwd=root, stdout=pipe, stderr=pipe, encoding="utf-8", errors="replace",
+        stdin=subprocess.DEVNULL, env={**child_env(cpus), **(extra or {})}, **_own_group(),
     )  # fmt: skip
+    try:
+        stdout, stderr = _communicate_whole(proc, GATE_TIMEOUT)
+    finally:
+        # Beside this process until it ends, it may have moved a ref the memo holds (385 R2).
+        _git_forget()
+    return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
 
 
 # A change parked on a host resource (222): `runs/parked.md`, written only by `gate` (vouched
@@ -13808,16 +13871,22 @@ def _run_setup(main: Path, command: str, tree: Path) -> dict:
     filled = _fill(command, worktree=tree.as_posix(), main=main.as_posix())
     _git_forget()
     try:
-        done = subprocess.run(
-            _sh(filled), cwd=main, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=SETUP_TIMEOUT, env=child_env(),
+        # In a process group of its own, so a timeout ends all it started (458).
+        proc = subprocess.Popen(
+            _sh(filled), cwd=main, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, env=child_env(),
+            **_own_group(),
         )  # fmt: skip
+        stdout, stderr = _communicate_whole(proc, SETUP_TIMEOUT)
     except subprocess.TimeoutExpired:
         return {"command": command, "exit": None, "output": f"timed out after {SETUP_TIMEOUT}s"}
     except OSError as e:
         return {"command": command, "exit": None, "output": f"couldn't run: {e}"}
-    output = (done.stdout or "") + (done.stderr or "")
-    return {"command": command, "exit": done.returncode, "output": output[-300:]}
+    finally:
+        # Beside this process until it ends, it may have moved a ref the memo holds (385 R2).
+        _git_forget()
+    output = (stdout or "") + (stderr or "")
+    return {"command": command, "exit": proc.returncode, "output": output[-300:]}
 
 
 def _group_of(folder: Path) -> list[dict]:

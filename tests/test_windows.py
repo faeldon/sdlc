@@ -637,6 +637,29 @@ def test_the_landing_probe_s_copies_are_sdlc_s() -> None:
     assert values["landing.py"] == values["sdlc.py"], values
 
 
+def test_the_factory_s_group_kill_is_sdlc_s() -> None:
+    """458: the factory's gate, `check` and worktree setup end a timed-out command's whole tree as
+    `sdlc.py`'s accept and hand gate do, and the factory can't import `sdlc.py`, so it keeps copies,
+    pinned here: `CASE_KILL_GRACE` the same value, and `signal` imported only inside
+    `_kill_group()`."""
+    factory = REPO / "plugins" / "factory" / "scripts" / "factory.py"
+    for name in ("_kill_group", "_own_group", "_communicate_whole"):
+        assert _function(factory, name) == _function(SDLC_PY, name), name
+    values = {}
+    for path in (factory, SDLC_PY):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        (node,) = [
+            n
+            for n in tree.body
+            if isinstance(n, ast.Assign)
+            and any(getattr(t, "id", None) == "CASE_KILL_GRACE" for t in n.targets)
+        ]
+        values[path.name] = ast.literal_eval(node.value)
+        top = {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+        assert "signal" not in top, path.name
+    assert values["factory.py"] == values["sdlc.py"], values
+
+
 def test_paths_shown_are_posix(tmp_path: Path) -> None:
     """R9: a repo path is what git prints, forward slashes, whatever the platform's separator."""
     root = tmp_path / "r"

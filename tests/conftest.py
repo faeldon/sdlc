@@ -141,6 +141,19 @@ def git_identity(tmp_path_factory):
         yield
 
 
+@pytest.fixture(scope="session", autouse=True)
+def no_memory_reading_beneath():
+    """The suite's memory switch, `SDLC_NO_MEMORY_READING=1`, set once a session on a
+    `MonkeyPatch` of its own, as `git_identity` sets git's config (458): a test's own
+    `monkeypatch.undo()` takes `no_memory_reading`'s stub away, and with it the switch, so a gate
+    it runs after would read this machine's memory and wait in `machine_slots()` under pressure.
+    Beneath the test's patches, `memory_pressure()` still gives no reading; a `real_memory` test
+    still removes it on its own monkeypatch."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("SDLC_NO_MEMORY_READING", "1")
+        yield
+
+
 def _said(output) -> str:
     """A process's captured output as text: bytes decoded, None as empty."""
     if isinstance(output, bytes):

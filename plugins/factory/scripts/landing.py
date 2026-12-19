@@ -1109,7 +1109,7 @@ def _their_words(line: str) -> str:
     return json.dumps(line.strip()[:200], ensure_ascii=False)
 
 
-def _kill_group(proc: subprocess.Popen) -> None:
+def _kill_group(proc: subprocess.Popen) -> tuple | None:
     """End a timed-out probe and everything it started: its process group, by `killpg` on POSIX,
     by `taskkill /T` on Windows, then a bounded wait for its output. A copy of `sdlc.py`'s, pinned
     by a test."""
@@ -1128,14 +1128,15 @@ def _kill_group(proc: subprocess.Popen) -> None:
     with suppress(OSError):
         proc.kill()
     try:
-        proc.communicate(timeout=CASE_KILL_GRACE)
+        return proc.communicate(timeout=CASE_KILL_GRACE)
     except subprocess.TimeoutExpired:
         if os.name == "nt":
-            return
+            return None
         for pipe in (proc.stdout, proc.stderr):
             if pipe is not None:
                 with suppress(OSError):
                     pipe.close()
+    return None
 
 
 def probe_answer(code: int, stdout: str, stderr: str) -> tuple[str, str] | None:

@@ -3852,17 +3852,20 @@ def cmd_accept(root: Path, ident: str) -> int:
         before = _status_lines(checkout)
         start = datetime.now(UTC)
         try:
-            run = subprocess.run(
+            # In a process group of its own, so a timeout ends all it started (458).
+            proc = subprocess.Popen(
                 _sh(check["command"]),
                 cwd=checkout,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 encoding="utf-8",
                 errors="replace",
-                timeout=CHECK_TIMEOUT,
                 stdin=subprocess.DEVNULL,
                 env=host_env(),
+                **_own_group(),
             )
-            code, output = run.returncode, run.stdout + run.stderr
+            stdout, stderr = _communicate_whole(proc, CHECK_TIMEOUT)
+            code, output = proc.returncode, (stdout or "") + (stderr or "")
         except subprocess.TimeoutExpired as e:
             code = None
             output = f"{text(e.stdout)}{text(e.stderr)}\ntimed out after {CHECK_TIMEOUT}s"
@@ -4940,12 +4943,14 @@ def cmd_gate(root: Path, ident: str) -> int:
             build = _hand_hash(fork, before)
             start = time.monotonic()
             try:
-                done = subprocess.run(
-                    _sh(command), cwd=checkout, capture_output=True, encoding="utf-8",
-                    errors="replace", stdin=subprocess.DEVNULL, timeout=GATE_TIMEOUT,
-                    env={**host_env(), SDLC_CPUS: str(cpus)},
+                # In a process group of its own, so a timeout ends all it started (458).
+                proc = subprocess.Popen(
+                    _sh(command), cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                    env={**host_env(), SDLC_CPUS: str(cpus)}, **_own_group(),
                 )  # fmt: skip
-                code, output = done.returncode, done.stdout + done.stderr
+                stdout, stderr = _communicate_whole(proc, GATE_TIMEOUT)
+                code, output = proc.returncode, (stdout or "") + (stderr or "")
                 exit_text = str(code)
             except subprocess.TimeoutExpired as e:
                 # A timeout's partial output is bytes even in text mode.
@@ -5537,12 +5542,13 @@ def _their_words(line: str) -> str:
     return json.dumps(line.strip()[:200], ensure_ascii=False)
 
 
-def _kill_group(proc: subprocess.Popen) -> None:
+def _kill_group(proc: subprocess.Popen) -> tuple | None:
     """End a timed-out scope and everything it started (325 R8): its process group, by `killpg`
     on POSIX, by `taskkill /T` on Windows; then wait at most `CASE_KILL_GRACE` for its output, and
     stop waiting if a process outside the group still holds the pipes. POSIX closes them; Windows
     leaves them to `communicate()`'s daemon reader threads, since closing a pipe another thread is
-    reading blocks until that read ends."""
+    reading blocks until that read ends. Returns that last read, `(stdout, stderr)`, or None when
+    the wait ran out (458)."""
     if os.name == "nt":
         with suppress(OSError, subprocess.SubprocessError):
             subprocess.run(
@@ -5558,14 +5564,42 @@ def _kill_group(proc: subprocess.Popen) -> None:
     with suppress(OSError):
         proc.kill()
     try:
-        proc.communicate(timeout=CASE_KILL_GRACE)
+        return proc.communicate(timeout=CASE_KILL_GRACE)
     except subprocess.TimeoutExpired:
         if os.name == "nt":
-            return
+            return None
         for pipe in (proc.stdout, proc.stderr):
             if pipe is not None:
                 with suppress(OSError):
                     pipe.close()
+    return None
+
+
+def _own_group() -> dict:
+    """`Popen`'s arguments that start a host's command in a process group of its own, so
+    `_kill_group()` can end everything it starts: a new session on POSIX, a new process group on
+    Windows (458). A copy in `factory.py`, pinned by a test."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
+    return {"start_new_session": True}
+
+
+def _communicate_whole(proc: subprocess.Popen, timeout: float) -> tuple:
+    """`proc.communicate(timeout=timeout)` for a host's command started with `_own_group()`: on a
+    timeout, or a Ctrl-C, which a session of its own never receives, its whole group is ended
+    (`_kill_group()`), not only the `sh` (458), and the exception raised on, a timeout carrying the
+    output read before the group ended, as `subprocess.run`'s does. A copy in `factory.py`,
+    pinned by a test."""
+    try:
+        return proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        read = _kill_group(proc)
+        if read is not None:
+            e.stdout, e.stderr = read
+        raise
+    except BaseException:
+        _kill_group(proc)
+        raise
 
 
 def _host_scope(tree: Path, checkout: Path, merge_base: str, command: str) -> dict:
@@ -5579,16 +5613,12 @@ def _host_scope(tree: Path, checkout: Path, merge_base: str, command: str) -> di
     def unread(why: str) -> dict:
         return {"scope": [], "unread": why}
 
-    group = (
-        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
-        if os.name == "nt"
-        else {"start_new_session": True}
-    )
     argv = _fill(command, base=merge_base, checkout=checkout.as_posix())
     try:
         proc = subprocess.Popen(
             _sh(argv), cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, encoding="utf-8", errors="replace", env=host_env(), **group,
+            stderr=subprocess.PIPE, encoding="utf-8", errors="replace", env=host_env(),
+            **_own_group(),
         )  # fmt: skip
     except OSError as e:
         return unread(f"didn't run: {e}")

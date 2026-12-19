@@ -143,3 +143,17 @@ def test_a_tests_own_undo_keeps_git_from_the_persons_config(monkeypatch) -> None
     assert os.environ.get("GIT_CONFIG_GLOBAL")
     assert os.environ.get("GIT_CONFIG_NOSYSTEM") == "1"
     assert os.environ.get("GIT_AUTHOR_NAME") and os.environ.get("GIT_COMMITTER_EMAIL")
+
+
+@pytest.mark.portable
+def test_a_tests_own_undo_keeps_the_memory_reading_off(monkeypatch) -> None:
+    """458: a test that calls `monkeypatch.undo()` part way still never reads this machine's
+    memory, so a gate it runs after can't wait in `machine_slots()` on a machine short of memory:
+    the suite's switch, `SDLC_NO_MEMORY_READING=1`, sits beneath the test's own patches, and each
+    script's `memory_pressure()` reads it in-process."""
+    from factory_helpers import factory, sdlc
+
+    monkeypatch.setenv("SDLC_ANY", "1")
+    monkeypatch.undo()
+    assert os.environ.get("SDLC_NO_MEMORY_READING") == "1"
+    assert factory.memory_pressure() is None and sdlc.memory_pressure() is None
