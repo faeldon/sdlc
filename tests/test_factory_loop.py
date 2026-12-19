@@ -2647,6 +2647,31 @@ def test_amend_adds_one_numbered_requirement_and_nothing_else(tmp_path, capsys) 
 
 
 @pytest.mark.portable
+@pytest.mark.parametrize(
+    "nits, k",
+    [
+        ("- **R4** (nit 2026-12-01-1): The list is sorted.\n", "R5"),
+        ("R4: The list is sorted.\n", "R5"),
+        ("- R4 (nit 2026-12-01-1). The list is sorted.\n", "R5"),
+        ("- **R4** (nit a): A.\n- R5: B.\n- R6 (nit c). C.\n", "R7"),
+        ("**R9**: A.\nR6) B.\n", "R10"),
+    ],
+    ids=["bold", "colon", "parenthesised", "every-shape", "highest-not-last"],
+)
+def test_amend_numbers_past_every_requirement(nits, k) -> None:
+    """Bug 2026-12-19-19: the added requirement's number is one past the highest `R<n>` id in
+    `## Requirements`, whatever shape its item has, so the spec never holds one number twice; the
+    line still follows the last `R<n>.` item's block in today's form."""
+    spec = MOVE_SPEC.replace("fails if one stays.\n\n", f"fails if one stays.\n\n{nits}\n")
+    out = factory.amend_spec(spec, AMEND_WORDS, "D1")
+    assert out is not None and out[1] == k, out
+    assert out[0] == spec.replace(
+        "fails if one stays.\n\n", f"fails if one stays.\n{k}. {AMEND_WORDS} (added by D1)\n\n"
+    )
+    assert factory.amend_spec(MOVE_SPEC, AMEND_WORDS, "D1") == (AMENDED_SPEC, "R4")
+
+
+@pytest.mark.portable
 def test_amend_rerun_adds_nothing(tmp_path, capsys) -> None:
     """378 R12: a second `amend` finds the `(added by D1)` item: refused, writing nothing."""
     root = _amend_run(tmp_path)

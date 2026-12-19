@@ -429,6 +429,9 @@ REQ_ITEM_RE = re.compile(r"^(\s*(?:\d+\.\s+|[-*]\s+)?(\*\*)?(R\d+)\.(?(2)\*\*)?)
 ITEM_START_RE = re.compile(r"^\s*(?:\d+\.\s|[-*]\s|(?:\*\*)?R\d+\.)")
 # A Markdown heading of any level, which ends an item too.
 HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+# Any requirement's id at the start of a line, in whatever shape a spec-writer wrote it (`R<n>.`,
+# `**R<n>**`, `R<n>:`, `- R<n> (…)`), for `amend_spec()`'s count alone (bug 2026-12-19-19).
+REQ_ID_RE = re.compile(r"^\s*(?:\d+\.\s+|[-*]\s+)?(?:\*\*)?R(\d+)(?=[.:)*\s]|$)")
 MOVED = "Moved to Verification by D"
 MOVED_LINE_RE = re.compile(r"^- R\d+ \(moved by D\d+\), ")
 # The gate, the base branch's `[commands] check`, which this script runs on each build before any
@@ -3312,7 +3315,8 @@ def added_by(decision: str) -> str:
 
 def amend_spec(text: str, words: str, decision: str) -> tuple[str, str] | None:
     """`text` with one requirement added by `decision` (378 R12), and its id: `R<k>. <words>
-    (added by D<n>)`, `<k>` one past the highest requirement number, its prefix the last item's
+    (added by D<n>)`, `<k>` one past the highest `R<n>` id starting any line of `## Requirements`
+    (`REQ_ID_RE`, every shape, so a nit's `**R21**` counts too), its prefix the last item's
     with the id changed (its list marker and bold kept), on its own line right after the last
     item's block (the item and any lines straight after it, up to a blank line or a heading, so
     its sub-bullets stay its own). None when `## Requirements` holds no item."""
@@ -3320,10 +3324,11 @@ def amend_spec(text: str, words: str, decision: str) -> tuple[str, str] | None:
     if not items:
         return None
     last, lines = items[-1], text.splitlines(keepends=True)
-    k = 1 + max(int(x["id"][1:]) for x in items)
-    prefix = re.sub(r"R\d+", f"R{k}", last["prefix"], count=1)
     head = next(i for i, x in enumerate(lines) if x.rstrip() == "## Requirements")
     end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    ids = [int(m.group(1)) for x in lines[head + 1 : end] if (m := REQ_ID_RE.match(x))]
+    k = 1 + max(ids)
+    prefix = re.sub(r"R\d+", f"R{k}", last["prefix"], count=1)
     at = last["end"]
     while at < end and lines[at].strip() and not HEADING_LINE_RE.match(lines[at]):
         at += 1
