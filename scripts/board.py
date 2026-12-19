@@ -166,7 +166,7 @@ def state(root: Path) -> dict:
         for f in _on_board(root, rebasing)
     ]  # fmt: skip
     _mark_loops(home, changes)
-    _mark_waits(changes)
+    _mark_waits(changes, now)
     queue = sdlc.gate_queue(home)
     _mark_machine_waits(changes, queue)
     return {
@@ -190,33 +190,58 @@ def _open_names(changes: list[dict]) -> list[str]:
 
 def _mark_machine_waits(changes: list[dict], queue: list[dict]) -> None:
     """Set `machine_wait` on each card whose folder name is a live ticket's `change` (359 R8):
-    its first ticket's place in `queue`'s order, counted from 1, its `kind`, `waited` seconds and
-    `cause`. A card with no ticket gets none."""
+    its first ticket's place in `queue`'s order, counted from 1, its `kind`, the slots it waits to
+    take (`weight`, 455 R21), `waited` seconds and `cause`. A card with no ticket gets none."""
     for place, ticket in enumerate(queue, 1):
         for card in changes:
             if card["change"] == ticket["change"] and "machine_wait" not in card:
                 card["machine_wait"] = {
-                    "place": place, "kind": ticket["kind"], "waited": ticket["waited"],
-                    "cause": ticket["cause"],
+                    "place": place, "kind": ticket["kind"], "weight": ticket["weight"],
+                    "waited": ticket["waited"], "cause": ticket["cause"],
                 }  # fmt: skip
 
 
-def _mark_waits(changes: list[dict]) -> None:
+def _mark_waits(changes: list[dict], now: float) -> None:
     """Set `waits_on` on each card (291): what its `depends_on` names among the cards still open
-    (`sdlc.waiting_on()`, the rule `status` reads), and a held card's next step from it."""
+    (`sdlc.waiting_on()`, the rule `status` reads), and a held card's next step from it. A card
+    that waits, by a hold or on its `depends_on`, gets `waited`, the seconds to `now`, and
+    `waited_from` (455 R7): a hold from its `SINCE:` (`held`), else from the card's `opened`, its
+    intent's stamp (`opened`) or its `created:` date's midnight UTC (`created`); with none, both
+    None."""
     alive = [c["change"] for c in changes if c["stage"] != "dropped"]
     for card in changes:
         card["waits_on"] = sdlc.waiting_on(card, alive)
         if card.get("held"):
             card["next"] = next_action(card)
+        if card["waits_on"] or card.get("held"):
+            since, source = _waited_since(card)
+            card["waited"] = None if since is None else max(0, round(now - since))
+            card["waited_from"] = source if since is not None else None
+
+
+def _waited_since(card: dict) -> tuple[float | None, str | None]:
+    """When a waiting card began to wait, and from what: `_mark_waits()`'s rule."""
+    if card.get("held") and card.get("held_since"):
+        return _since(card["held_since"]), "held"
+    opened = card.get("opened")
+    if not opened:
+        return None, None
+    try:
+        return datetime.strptime(opened, sdlc.OPENED_FORMAT).replace(tzinfo=UTC).timestamp(), (
+            "opened"
+        )
+    except ValueError:
+        day = date.fromisoformat(opened)
+        return datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp(), "created"
 
 
 def register(root: Path, home: Path, cfg: dict) -> dict:
     """The register as `status` ranks it (287): one `next_up()` call on the open changes `status`
-    passes it, reshaped and never re-ranked. `count` is its themes' counts summed (every ready or
-    waiting idea and bug no open change builds, and every open nit), `groups` its `all`, in order,
-    each nit row given the `ready` group, and `next` its first item, or None. A register that
-    won't read is a `problem`, never a 500."""
+    passes it, reshaped and never re-ranked. `count` is its `startable` (455 R2: the ready ideas
+    and bugs and the open nits no open change or seed draft takes, never a waiting seed),
+    `groups` its `all`, in order, each nit row given the `ready` group, so the drawer still lists
+    every open entry, and `next` its first item, or None. A register that won't read is a
+    `problem`, never a 500."""
     try:
         a = sdlc.analyze(root)
         found = sdlc.next_up(home, cfg, a["open"], date.fromisoformat(a["today"]))
@@ -230,7 +255,7 @@ def register(root: Path, home: Path, cfg: dict) -> dict:
         for g in found["all"]
     ]  # fmt: skip
     return {
-        "count": sum(sum(t["counts"].values()) for t in found["themes"]),
+        "count": found["startable"],
         "groups": groups,
         "next": found["items"][0] if found["items"] else None,
     }
@@ -485,6 +510,18 @@ def _entry(
         # Opened with no person's yes (216): the page marks autopilot's.
         "opened_by": rec.get("opened_by"),
     }  # fmt: skip
+    # When it was opened (455 R9), for its foot and its wait.
+    entry["opened"], opened = read("intent.md", lambda: _opened(folder, rec), (None, None))
+    entry["opened_ago"] = None if opened is None else round(now - opened)
+    # Quiet as `status` calls it (455 R17): touched longer ago than `QUIET_HOURS`, or never.
+    entry["quiet_ago"] = (
+        True if touched is None
+        else entry["touched_ago"] if entry["touched_ago"] > sdlc.QUIET_HOURS * 3600 else None
+    )  # fmt: skip
+    # Its size at a glance (455 R15): tier, requirements, review depth and builder model.
+    entry["size"] = read("its size", lambda: _size(folder, rec, entry["mode"] == "factory"),
+                         {"tier": rec["tier"], "requirements": None, "depth": None,
+                          "model": None, "effort": None})  # fmt: skip
     if entry["mode"] == "manual" or rec["stage"] == "test":
         # The record a gate run by hand left (`sdlc.py gate`); a factory run's gate is its own
         # while it builds, and at `test` the hand gate clears the approver's `gate` reasons.
@@ -575,6 +612,8 @@ def _entry(
         if rec["stage"] in ("plan", "design")
         else None
     )  # fmt: skip
+    # When the hold was made (455 R7), for how long it has waited.
+    entry["held_since"] = sdlc.factory_records.held_since(folder) if entry["held"] else None
     # A run upgraded to Tier 2 (401): at `plan`, its factory run drafts the spec, never a hand.
     entry["upgraded"] = rec["stage"] == "plan" and sdlc.factory_records.upgraded(folder)
     # What an approving hold approves (303), so its next step names the approved run.
@@ -598,6 +637,45 @@ def _entry(
     entry["next"] = next_action(entry)
     entry["column"] = sdlc.column(entry)
     return entry
+
+
+def _opened(folder: Path, rec: dict) -> tuple[str | None, float | None]:
+    """When the change was opened (455 R9), as text and as a timestamp: its intent's `opened:`
+    stamp when it parses (`sdlc.opened_at()`), else its `created:` date from its midnight UTC,
+    else `(None, None)`."""
+    text = (folder / "intent.md").read_text(encoding="utf-8", errors="replace")
+    if (at := sdlc.opened_at(text)) is not None:
+        return (sdlc.frontmatter_list(text, "opened") or [""])[0], at.timestamp()
+    try:
+        day = date.fromisoformat(str(rec.get("created") or ""))
+    except ValueError:
+        return None, None
+    return day.isoformat(), datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp()
+
+
+def _size(folder: Path, rec: dict, factory: bool) -> dict:
+    """A card's size (455 R15): its `tier`; `requirements`, a Tier 2's numbered requirements in a
+    filled `spec.md` (`metrics.requirements()`) or a Tier 1's top-level `## Outcome` list items;
+    and for a factory run the review `depth` its step record names and the builder's `model` and
+    `effort` (`factory_records.builder_model()`). A part not known yet is None."""
+    count = 0
+    if rec["tier"] == 2:
+        spec = folder / "spec.md"
+        if spec.is_file() and not sdlc.is_unfilled(spec):
+            count = len(sdlc.metrics.requirements(spec.read_text(encoding="utf-8",
+                                                                  errors="replace")))  # fmt: skip
+    elif rec["tier"] == 1:
+        text = (folder / "intent.md").read_text(encoding="utf-8", errors="replace")
+        outcome = sdlc._section(sdlc._body_of(text), "Outcome")
+        count = sum(1 for line in outcome.splitlines() if re.match(r"^[-*+]\s+", line))
+    depth = None
+    model = sdlc.factory_records.builder_model(folder) if factory else None
+    step = folder / sdlc.factory_records.STEP
+    if factory and step.is_file():
+        found = sdlc.factory_records.read_step(step.read_text(encoding="utf-8", errors="replace"))
+        depth = found["depth"] if found else None
+    return {"tier": rec["tier"], "requirements": count or None, "depth": depth,
+            "model": (model or {}).get("model"), "effort": (model or {}).get("effort")}  # fmt: skip
 
 
 def _plan_named(text: str) -> list[str]:
@@ -747,7 +825,9 @@ def _progress(
     start = rec.get("at") or _since(rec["since"])
     elapsed = max(0, round(now - start)) if running and start is not None else None
     key = "rework" if step in ("fix", "direct") else step
-    found = (history or {}).get(f"{key}/{entry['tier']}") if running else None
+    found, basis = (
+        _typical(history, key, entry["tier"], rec.get("depth")) if running else (None, None)
+    )
     typical = found["seconds"] if found else None
     fraction = None
     if typical and elapsed is not None:
@@ -757,8 +837,22 @@ def _progress(
         "paused": paused, "stopped": False, "problems": [], "moves": None, "early": early,
         "elapsed": elapsed, "typical": typical if fraction is not None else None,
         "fraction": fraction, "samples": found["samples"] if fraction is not None else None,
-        "plan": None,
+        "basis": basis if fraction is not None else None, "plan": None,
     }  # fmt: skip
+
+
+def _typical(
+    history: dict | None, key: str, tier: int | None, depth: str | None
+) -> tuple[dict | None, dict | None]:
+    """The typical time of step `key` at `tier` (455 R24): `<key>/<tier>/<depth>` when the run's
+    review depth has a figure, else `<key>/<tier>`; and its `basis`, `{samples, tier, depth,
+    window}`, `depth` None when the tier's figure was used. `(None, None)` with neither."""
+    table = history or {}
+    if depth and (found := table.get(f"{key}/{tier}/{depth}")):
+        return found, {"samples": found["samples"], "tier": tier, "depth": depth, "window": WINDOW}
+    if found := table.get(f"{key}/{tier}"):
+        return found, {"samples": found["samples"], "tier": tier, "depth": None, "window": WINDOW}
+    return None, None
 
 
 def _spec_progress(entry: dict, folder: Path, now: float) -> dict | None:
@@ -847,7 +941,17 @@ def _land_progress(
     start = _since(rec["since"])
     elapsed = max(0, round(now - start)) if not stopped and start is not None else None
     timed = step not in LAND_OPEN and not stopped
-    found = (history or {}).get(f"land-{step}/{entry['tier']}") if timed else None
+    # The run's review depth, from its build's step record (455 R24).
+    record = folder / sdlc.factory_records.STEP
+    built = (
+        sdlc.factory_records.read_step(record.read_text(encoding="utf-8", errors="replace"))
+        if record.is_file()
+        else None
+    )
+    depth = built["depth"] if built else None
+    found, basis = (
+        _typical(history, f"land-{step}", entry["tier"], depth) if timed else (None, None)
+    )
     typical = found["seconds"] if found else None
     fraction = None
     if typical and elapsed is not None:
@@ -863,6 +967,7 @@ def _land_progress(
         "problems": rec["problems"], "elapsed": elapsed,
         "typical": typical if fraction is not None else None, "fraction": fraction,
         "samples": found["samples"] if fraction is not None else None, "plan": None,
+        "basis": basis if fraction is not None else None,
         "running": not stopped and fraction is None, "unattended": False,
     }  # fmt: skip
 
@@ -870,8 +975,10 @@ def _land_progress(
 def typical_times(home: Path, trunk: str | None) -> dict:
     """`{"<step>/<tier>": {"seconds", "samples"}}`: the median seconds of each step at each tier
     over the closed factory changes `history_samples()` reads, where `MIN_CHANGES` or more give a
-    sample. Each call runs one `rev-parse`; history is read again only when the tip has moved.
-    Empty without a base branch, or when git fails: the card then shows elapsed time alone."""
+    sample; and beside it `"<step>/<tier>/<depth>"` from the changes run at that review depth
+    alone, by the same bar (455 R23), a change with no depth counted only in the first. Each call
+    runs one `rev-parse`; history is read again only when the tip has moved. Empty without a base
+    branch, or when git fails: the card then shows elapsed time alone."""
     if not trunk:
         return {}
     tip = sdlc._git(home, "rev-parse", "--verify", "--quiet", f"refs/heads/{trunk}")
@@ -886,22 +993,29 @@ def typical_times(home: Path, trunk: str | None) -> dict:
             samples = history_samples(home, trunk)
         except Exception:
             samples = {}
+        # One pass: each sample under its tier's key and, with a depth, under that depth's too.
+        keyed: dict[str, dict[str, list[float]]] = {}
+        for (step, tier, depth), by in samples.items():
+            for name in [f"{step}/{tier}"] + ([f"{step}/{tier}/{depth}"] if depth else []):
+                for change, values in by.items():
+                    keyed.setdefault(name, {}).setdefault(change, []).extend(values)
         table = {}
-        for (step, tier), by in samples.items():
+        for name, by in keyed.items():
             if len(by) >= MIN_CHANGES:
                 values = [v for vs in by.values() for v in vs]
-                table[f"{step}/{tier}"] = {
-                    "seconds": round(statistics.median(values)), "samples": len(by),
-                }  # fmt: skip
+                table[name] = {"seconds": round(statistics.median(values)), "samples": len(by)}
         _HISTORY[key] = (tip, table)
         return table
 
 
-def history_samples(home: Path, trunk: str) -> dict[tuple[str, int], dict[str, list[float]]]:
-    """Each step's seconds at each tier, by change, from the newest `WINDOW` `Close` commits on the
-    base branch's first-parent line that removed a `runs/costs.jsonl`: the change's own files,
-    read at the `Close` commit's parent, where its folder last stood, its landing's step times
-    (`runs/land-times.jsonl`) among them."""
+def history_samples(
+    home: Path, trunk: str
+) -> dict[tuple[str, int, str | None], dict[str, list[float]]]:
+    """Each step's seconds at each tier and review depth, by change, from the newest `WINDOW`
+    `Close` commits on the base branch's first-parent line that removed a `runs/costs.jsonl`: the
+    change's own files, read at the `Close` commit's parent, where its folder last stood, its
+    landing's step times (`runs/land-times.jsonl`) among them, and its depth the `DEPTH:` of its
+    `runs/step.md` there (455 R23), None without one."""
     work = sdlc.work_rel(home)
     out = sdlc._git(
         home, "log", "--first-parent", "--format=%H%x00%s", f"refs/heads/{trunk}", "--",
@@ -915,7 +1029,7 @@ def history_samples(home: Path, trunk: str) -> dict[tuple[str, int], dict[str, l
             closes.append((sha, name))
         if len(closes) == WINDOW:
             break
-    found: dict[tuple[str, int], dict[str, list[float]]] = {}
+    found: dict[tuple[str, int, str | None], dict[str, list[float]]] = {}
     for sha, name in closes:
         at = f"{sha}^:{work}/{name}"
         costs = sdlc._git(home, "show", f"{at}/{sdlc.factory_records.COSTS.as_posix()}")
@@ -929,9 +1043,13 @@ def history_samples(home: Path, trunk: str) -> dict[tuple[str, int], dict[str, l
                 text = sdlc._git(home, "show", f"{at}/build/{gate}") or ""
                 gates[kind] += sdlc.factory_records.gate_seconds(text)
         times = sdlc._git(home, "show", f"{at}/{sdlc.factory_records.LAND_TIMES.as_posix()}") or ""
+        record = sdlc.factory_records.read_step(
+            sdlc._git(home, "show", f"{at}/{sdlc.factory_records.STEP.as_posix()}") or ""
+        )
+        depth = record["depth"] if record else None
         for step, values in step_samples(costs, gates["round"], gates["land"], times).items():
             if values:
-                found.setdefault((step, int(tier)), {})[name] = values
+                found.setdefault((step, int(tier), depth), {})[name] = values
     return found
 
 

@@ -2912,6 +2912,17 @@ def claim(
 OPENED_FORMAT = "%Y-%m-%dT%H:%MZ"
 
 
+def opened_at(text: str) -> datetime | None:
+    """When the change was opened, from its intent's `opened:` line (`new`'s `OPENED_FORMAT`,
+    read as text), as an aware datetime; None when the line is missing or doesn't fit. Close's
+    lead time and the board's card read it (455 R9)."""
+    value = (frontmatter_list(text, "opened") or [""])[0]
+    try:
+        return datetime.strptime(value, OPENED_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
 def _with_opened(text: str, stamp: str) -> str:
     """`text` with `opened: <stamp>` on the frontmatter line after `created:`, or before the
     closing `---` when there is none; every other line as it was, by `_stamp`'s rule. A text
@@ -10378,6 +10389,9 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
     taken_ids |= {
         n["id"] for n in nits if any(c in live and ref_matches(ref, n) for ref, c in named)
     }
+    # What can start now (455 R1): the ready ideas and bugs and the open nits, of any cost, less
+    # every taken id; a waiting seed never counts. The board's Seeds button reads it.
+    startable = sum(1 for e in [*every, *nits] if e["id"] not in taken_ids)
 
     def command(rows: list[dict]) -> str:
         return seed_command(rows, factory, ignored, drafts)
@@ -10488,7 +10502,8 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
     ]
     return {"items": items, "done_milestones": done, "warnings": warnings, "themes": themes,
             "waiting": len(waiting), "building": being_built, "themeless": themeless,
-            "all": grouped, "seeds": _standings(ideas, states, holder, taker)}  # fmt: skip
+            "all": grouped, "seeds": _standings(ideas, states, holder, taker),
+            "startable": startable}  # fmt: skip
 
 
 def _standings(
@@ -10585,7 +10600,8 @@ def _next_themes(
         group = command(entries) if name and seeds and len(entries) > 1 else None
         held = [{"id": e["id"], "title": e["title"], "kind": entry_kind(e),
                  "age_days": _age_days({"created": e["date"]}, today),
-                 "issues": entry_issues(e), "after": list(e["after"])}
+                 "issues": entry_issues(e), "after": list(e["after"]),
+                 "severity": e["fields"].get("Severity") if is_bug(e) else None}
                 for e in waiting if entry_theme(e) == name]  # fmt: skip
         grouped.append({"theme": t["theme"], "items": rows, "command": group, "waiting": held})
     return themes, grouped
@@ -14036,7 +14052,7 @@ def cli_status(root: Path, home: Path, args) -> int:
         lines, _ = instructions(home, cfg["git"]["base"], alive)
         # And each open change with its `stalled` (435 R11), `stalled_of()`'s, or null.
         print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"],
-                                      "seeds": found["seeds"]},
+                                      "seeds": found["seeds"], "startable": found["startable"]},
                           "direction": direction_open(home, cfg),
                           "outcomes": outcomes, "instructions": lines,
                           "changes": _stalled_changes(root, home, a),

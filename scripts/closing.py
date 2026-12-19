@@ -353,16 +353,6 @@ def _agent_models(main: Path, branch: str, folder: str) -> dict[str, str]:
     return sdlc.factory_records.session_models(_branch_files(main, branch, folder)[0])
 
 
-def opened_at(text: str) -> datetime | None:
-    """When the change was opened, from its intent's `opened:` line (`new`'s `OPENED_FORMAT`,
-    read as text), as an aware datetime; None when the line is missing or doesn't fit."""
-    value = (sdlc.frontmatter_list(text, "opened") or [""])[0]
-    try:
-        return datetime.strptime(value, sdlc.OPENED_FORMAT).replace(tzinfo=UTC)
-    except ValueError:
-        return None
-
-
 def _lead_marks(
     main: Path, branch: str, folder: str, factory: bool, events: list[dict]
 ) -> tuple[datetime | None, datetime | None, datetime | None, list, str]:
@@ -501,7 +491,7 @@ def _lead_line(
     only."""
     if sdlc.frontmatter_list(text, "opened") is None:
         return None, "lead=none"
-    opened = opened_at(text)
+    opened = sdlc.opened_at(text)
     if opened is None:
         return None, "lead=bad-opened"
     try:

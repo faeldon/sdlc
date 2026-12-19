@@ -20,6 +20,8 @@
   --ready-bg: #e6eefc; --chip: #eef0f3; --stall: #6e4300; --stall-bg: #ffe9bf;
   --land: #0f5f5a; --land-bg: #ddf2f0; --wait: #6e4300; --wait-bg: #fff4dc;
   --slot-gate: #0f7a72; --slot-agent: #2f5fd0; --slot-accept: #a1520f; --slot-ui: #6b4fbb;
+  --kind-bug: #9f1239; --kind-bug-bg: #ffe4e6; --kind-idea: #6d28d9; --kind-idea-bg: #ede9fe;
+  --kind-nit: #0f5e66; --kind-nit-bg: #dff1f2;
   --shadow: 0 1px 2px rgba(16, 24, 40, .06);
 }
 @media (prefers-color-scheme: dark) {
@@ -31,6 +33,8 @@
     --ready-bg: #1b2a47; --chip: #252b33; --stall: #f7c66b; --stall-bg: #3a2c10;
     --land: #6ed8cf; --land-bg: #12332f; --wait: #f2c27a; --wait-bg: #33280f;
     --slot-gate: #2ba89e; --slot-agent: #5b86f0; --slot-accept: #f2b36b; --slot-ui: #b49cff;
+    --kind-bug: #fda4af; --kind-bug-bg: #3b1520; --kind-idea: #c4b5fd; --kind-idea-bg: #2a1f4a;
+    --kind-nit: #7fd3d8; --kind-nit-bg: #12302f;
     --shadow: none;
   }
 }
@@ -42,6 +46,8 @@
   --ready-bg: #1b2a47; --chip: #252b33; --stall: #f7c66b; --stall-bg: #3a2c10;
   --land: #6ed8cf; --land-bg: #12332f; --wait: #f2c27a; --wait-bg: #33280f;
   --slot-gate: #2ba89e; --slot-agent: #5b86f0; --slot-accept: #f2b36b; --slot-ui: #b49cff;
+  --kind-bug: #fda4af; --kind-bug-bg: #3b1520; --kind-idea: #c4b5fd; --kind-idea-bg: #2a1f4a;
+  --kind-nit: #7fd3d8; --kind-nit-bg: #12302f;
   --shadow: none;
 }
 * { box-sizing: border-box; }
@@ -82,10 +88,13 @@ h1 { margin: 0; font-size: 13px; font-weight: 700; line-height: 1.2; }
 }
 .switch:hover, .switch:focus-visible { border-color: var(--accent); outline: none; }
 .switch[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
-/* The attention band, Needs you and Stalled side by side, over a labelled divider and the five
-   columns of the flow (450 R6), stacked when narrow: the DOM is the order at every width. */
+/* The attention band (455 R10), one section holding Needs you's cards then Stalled's in one
+   gallery, over a labelled divider and the five columns of the flow; empty, a slim muted line.
+   The DOM is the order at every width. */
 main.board { display: flex; flex-direction: column; gap: 18px; padding: 16px; }
-.attention { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.col.attention .cards { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.col.attention.quiet .col-head { margin: 0; }
+.col.attention.quiet .col-head h2 { color: var(--muted); font-weight: 600; }
 .flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .divider {
   display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 11px;
@@ -96,12 +105,11 @@ main.board { display: flex; flex-direction: column; gap: 18px; padding: 16px; }
   .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-  .attention, .flow { grid-template-columns: 1fr; }
+  .flow { grid-template-columns: 1fr; }
 }
 .col { min-width: 0; scroll-margin-top: 96px; }
 .cards { display: grid; gap: 8px; align-items: start; }
 .cards > * { margin: 0; }
-.col.needs-you .cards { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 /* Two rows: the heading and its count, then the subtitle under the heading, at every width. */
 .col-head {
   display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 6px;
@@ -115,16 +123,20 @@ main.board { display: flex; flex-direction: column; gap: 18px; padding: 16px; }
 .col.ready .col-head h2 { color: var(--accent); }
 .col.landing .col-head h2 { color: var(--land); }
 .empty { color: var(--muted); padding: 8px 2px; }
+/* An empty column is its dashed-card icon (455 R13), never a sentence. */
+.col .empty { display: flex; justify-content: center; padding: 14px 2px; }
+.col .empty .icon { width: 28px; height: 28px; stroke-width: 1.2; }
 .card {
   display: block; width: 100%; text-align: left; font: inherit; color: inherit;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
   padding: 10px 12px; margin: 0 0 8px; box-shadow: var(--shadow); cursor: pointer;
 }
 .card:hover, .card:focus-visible { border-color: var(--accent); outline: none; }
+/* A card's state is a 3px stripe and nothing else (455 R11): never a fill. */
 .card.needs-you { border-left: 3px solid var(--stop); }
 .card.stalled { border-left: 3px solid var(--stall); }
-.card.ready { border-left: 3px solid var(--accent); background: var(--ready-bg); }
-.card.landing { border-left: 3px solid var(--land); }
+.card.ready { border-left: 3px solid var(--accent); }
+.card.landing { border-left: 3px solid var(--slot-gate); }
 .card-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .num { font-weight: 600; font-variant-numeric: tabular-nums; }
 .badge {
@@ -164,7 +176,18 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
   margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   color: var(--muted);
 }
-.m-words { color: var(--muted); overflow-wrap: anywhere; }
+.m-headline { display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; }
+.m-cpu, .m-mem { color: var(--muted); font-variant-numeric: tabular-nums; }
+.m-cpu.over, .m-mem.over { color: var(--wait); font-weight: 600; }
+.cpu-bar { height: 3px; border-radius: 2px; background: var(--chip); overflow: hidden; max-width: 286px; }
+.cpu-bar .fill { height: 100%; background: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; padding: 0; list-style: none; color: var(--muted); }
+.legend li { display: inline-flex; gap: 4px; align-items: center; }
+.legend li::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+.legend li.k-gate::before { background: var(--slot-gate); }
+.legend li.k-agent::before { background: var(--slot-agent); }
+.legend li.k-accept::before { background: var(--slot-accept); }
+.legend li.k-ui-agent::before { background: var(--slot-ui); }
 .meter { display: flex; gap: 2px; }
 .meter .cell { flex: 1 1 0; max-width: 28px; height: 8px; border-radius: 2px; background: var(--chip); }
 .meter .cell[class*="k-"] { background: var(--accent); }
@@ -173,12 +196,14 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .meter .cell.k-accept { background: var(--slot-accept); }
 .meter .cell.k-ui-agent { background: var(--slot-ui); }
 .rows { margin: 0; padding: 0; list-style: none; }
+/* One line a row (455 R6): never wrapped, never a word broken; a long cause is cut short. */
 .rows .row {
   display: flex; gap: 6px; align-items: baseline; padding: 3px 0; border-bottom: 1px solid var(--line);
-  min-width: 0; overflow-wrap: anywhere;
+  min-width: 0; white-space: nowrap;
 }
 .rows .row .waited { margin-left: auto; color: var(--wait); font-weight: 600; font-variant-numeric: tabular-nums; }
 .rows .row .why, .rows .row .wait-kind { color: var(--muted); }
+.rows .row .why { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .strip .empty { padding: 2px 0; }
 .title { margin: 4px 0 6px; overflow-wrap: anywhere; }
 .meta { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
@@ -191,8 +216,16 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .flag { font-size: 12px; color: var(--stop); margin-top: 6px; overflow-wrap: anywhere; }
 /* A run's state that asks nothing of the person (260), such as a mend under way: never red. */
 .state { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
-/* A step waiting for the machine (359): an amber box, its words saying why. */
-.machine-wait { margin-top: 6px; background: var(--wait-bg); color: var(--wait); border-radius: 6px; padding: 5px 8px; }
+/* A step waiting for the machine (359, 455 R21): one line in the wait colour, no box. */
+.machine-wait { margin-top: 6px; color: var(--wait); font-size: 12px; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+/* A card's size (455 R15): four icons, each with its figure. */
+.size { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.size-part { display: inline-flex; gap: 4px; align-items: center; }
+/* A run's rounds (455 R19): one row a round, then the step under way. */
+.round-rows { margin-top: 6px; display: grid; gap: 3px; }
+.round-row { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
+.round-row .r { color: var(--muted); font-size: 11px; width: 26px; font-variant-numeric: tabular-nums; }
+.now-line { font-size: 12px; color: var(--accent); font-weight: 600; }
 /* The card's foot (450 R8): its next command, then the run's clock and its cost. */
 .foot {
   display: flex; gap: 4px 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
@@ -234,9 +267,6 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .fold ul { margin: 4px 0 0; padding-left: 1.2em; color: var(--ink); overflow-wrap: anywhere; }
 .fold li + li { margin-top: 4px; }
 .fold code { font-size: 11.5px; }
-.rounds { margin-top: 6px; display: grid; gap: 4px; }
-.round { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
-.round .r { color: var(--muted); font-size: 11px; width: 22px; }
 .chip {
   font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--chip);
   font-variant-numeric: tabular-nums;
@@ -246,8 +276,6 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .chip.missing { color: var(--muted); }
 .chip.UNRUN { color: var(--muted); text-decoration: line-through; }
 .progress { margin-top: 6px; display: grid; gap: 4px; }
-.track { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
-.track .r { color: var(--muted); font-size: 11px; margin-right: 2px; }
 .step {
   font-size: 11px; padding: 1px 5px; border-radius: 4px; border: 1px solid transparent;
   font-variant-numeric: tabular-nums;
@@ -261,6 +289,11 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .bar { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; }
 .bar .fill { height: 100%; background: var(--accent); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* Every icon (455 R14): a stroke drawing in the text's own colour. */
+.icon {
+  width: 14px; height: 14px; flex: none; vertical-align: -2px; fill: none; stroke: currentColor;
+  stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+}
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 3; }
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(880px, 100%); z-index: 4;
@@ -281,6 +314,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .d-needs { flex: 1 1 100%; font-size: 12px; overflow-wrap: anywhere; }
 .d-needs .d-need { color: var(--stop); font-weight: 600; margin-bottom: 2px; }
 .d-needs code { font-size: 12px; overflow-wrap: anywhere; }
+.rounds-table { border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+.rounds-table th, .rounds-table td { border: 1px solid var(--line); padding: 2px 8px; text-align: left; font-variant-numeric: tabular-nums; }
+.rounds-table thead th { background: var(--chip); font-weight: 600; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .d-close {
   font: inherit; font-size: 20px; line-height: 1; background: none; border: 0; color: var(--muted);
   cursor: pointer; padding: 2px 6px;
@@ -368,15 +405,28 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .next-box { border: 1px solid var(--accent); background: var(--ready-bg); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; }
 .next-box p { margin: 0 0 4px; }
 .copy {
-  font: inherit; font-size: 11px; padding: 1px 8px; border-radius: 4px; cursor: pointer;
-  border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  font: inherit; line-height: 1; padding: 3px 4px; border-radius: 4px; cursor: pointer; vertical-align: middle;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted);
 }
-.kind { font-size: 11px; padding: 0 6px; border-radius: 99px; background: var(--chip); color: var(--muted); }
+.copy:hover { color: var(--accent); border-color: var(--accent); }
+/* A seed's command, marked as one (455 R27), then its copy button. */
+.cmd { display: flex; gap: 6px; align-items: center; }
+.cmd code { color: var(--accent); }
+/* A seed's kind (455 R25): a tinted pill with its icon, each kind its own colour. */
+.kind {
+  display: inline-flex; gap: 3px; align-items: center; font-size: 11px; font-weight: 600;
+  padding: 0 6px; border-radius: 99px; background: var(--chip); color: var(--muted);
+}
+.kind.bug { color: var(--kind-bug); background: var(--kind-bug-bg); }
+.kind.idea { color: var(--kind-idea); background: var(--kind-idea-bg); }
+.kind.nit { color: var(--kind-nit); background: var(--kind-nit-bg); }
+.seed-row .seed-id { color: var(--muted); font-variant-numeric: tabular-nums; }
 .card.seed { cursor: default; border-style: dashed; }
 .card.seed:hover { border-color: var(--line); }
 .badge.seed { color: var(--accent); }
 .seeds-view { max-width: 72ch; overflow-wrap: anywhere; }
-.seeds-view h4 { margin: 1.2em 0 .4em; font-size: 14px; }
+.seeds-view h4 { margin: 1.2em 0 .4em; font-size: 14px; display: flex; align-items: baseline; }
+.seeds-view h4 .n { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
 .seeds-view h5 { margin: .8em 0 .3em; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .seeds-view ul { list-style: none; margin: 0; padding: 0; }
 .seed-row { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; margin: 0 0 6px; }
@@ -412,6 +462,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     <span id="d-links"></span>
     <button class="d-raw" id="d-raw" type="button" aria-pressed="false" hidden>Raw</button>
     <button class="d-close" id="d-close" aria-label="Close">×</button>
+    <span class="sr-only" id="d-live" aria-live="polite"></span>
     <div class="d-needs" id="d-needs"></div>
   </div>
   <div class="d-body">
@@ -427,7 +478,7 @@ const COLUMNS = [
   { key: "designing", label: "Designing", who: "a Tier 2's spec" },
   { key: "building", label: "Building", who: "code, by hand or in rounds" },
   { key: "ready", label: "Ready", who: "built and checked, not committed" },
-  { key: "landing", label: "Landing", who: "being shipped, or committed and on its way to the base" },
+  { key: "landing", label: "Landing", who: "being shipped, or committed" },
   { key: "stalled", label: "Stalled", who: "a factory step its supervisor owes, with nothing running" },
   { key: "needs-you", label: "Needs you", who: "what each card says it needs" },
 ];
@@ -453,6 +504,21 @@ function h(tag, attrs, ...children) {
   for (const c of children.flat()) {
     if (c === null || c === undefined || c === false) continue;
     el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+// The one maker of SVG nodes (455 R14): each by name in the SVG namespace, each attribute set
+// alone. It parses no markup; its children are nodes it made.
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    el.setAttribute(k, String(v));
+  }
+  for (const c of children.flat()) {
+    if (c) el.append(c);
   }
   return el;
 }
@@ -623,35 +689,46 @@ function renderMarkdown(text, ctx) {
 
 // ---- cards: what the page builds from the state, each node by h(), none reading the page.
 
-function ago(seconds) {
-  if (seconds === null || seconds === undefined) return "never touched";
+// The page's icons (455 R14): each a fixed list of stroke shapes on a 16-unit grid, drawn by
+// svgEl(), its attributes these fixed strings, never anything from the state.
+const ICONS = {
+  layers: [["path", { d: "M8 2 2 5l6 3 6-3-6-3ZM2 8l6 3 6-3M2 11l6 3 6-3" }]],
+  checklist: [["path", { d: "M6.5 4H14M6.5 8H14M6.5 12H14M2 4l1 1 1.5-2M2 8l1 1 1.5-2M2 12l1 1 1.5-2" }]],
+  shield: [["path", { d: "M8 1.5 3 3.5v4c0 3 2.2 5.4 5 6.5 2.8-1.1 5-3.5 5-6.5v-4L8 1.5Z" }]],
+  chip: [["rect", { x: 4, y: 4, width: 8, height: 8, rx: 1 }],
+    ["path", { d: "M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5" }]],
+  hourglass: [["path", { d: "M4 1.5h8M4 14.5h8M5 1.5c0 3 6 3.5 6 6.5s-6 3.5-6 6.5M11 1.5c0 3-6 3.5-6 6.5s6 3.5 6 6.5" }]],
+  empty: [["rect", { x: 2.5, y: 3.5, width: 11, height: 9, rx: 1.5, "stroke-dasharray": "2 2" }]],
+  bug: [["rect", { x: 5, y: 5, width: 6, height: 8.5, rx: 3 }],
+    ["path", { d: "M8 5V3M6 3.5 5 2M10 3.5 11 2M5 8H2.5M13.5 8H11M5 11H3M13 11h-2" }]],
+  bulb: [["path", { d: "M6 12h4M6.5 14h3M8 2a4 4 0 0 0-2.5 7.1c.6.5 1 1.2 1 1.9h3c0-.7.4-1.4 1-1.9A4 4 0 0 0 8 2Z" }]],
+  sparkle: [["path", { d: "M8 2v3M8 11v3M2 8h3M11 8h3M4 4l1.5 1.5M10.5 10.5 12 12M12 4l-1.5 1.5M5.5 10.5 4 12" }]],
+  copy: [["rect", { x: 5, y: 5, width: 8.5, height: 8.5, rx: 1.5 }],
+    ["path", { d: "M3 10.5V3.5A1.5 1.5 0 0 1 4.5 2h6" }]],
+  "cause-slots": [["path", { d: "M2 3h5v4H2zM9 3h5v4H9zM2 9h5v4H2zM9 9h5v4H9z" }]],
+  "cause-memory": [["path", { d: "M2.5 5h11v6h-11zM5 5V3M8 5V3M11 5V3M5 11v2M8 11v2M11 11v2" }]],
+  "cause-cpu": [["rect", { x: 4, y: 4, width: 8, height: 8, rx: 1 }],
+    ["path", { d: "M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5M6.5 6.5h3v3h-3z" }]],
+  "cause-unknown": [["path", { d: "M6 6a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6.9V10M8 12.5v.5" }]],
+};
+
+// An icon by name, labelled for assistive tech: every icon the page draws comes from here.
+function icon(name, label) {
+  return svgEl("svg", { class: `icon i-${name}`, viewBox: "0 0 16 16", role: "img", "aria-label": label,
+    focusable: "false" }, (ICONS[name] || []).map(([tag, attrs]) => svgEl(tag, attrs)));
+}
+
+// A count of seconds as a short age: minutes, hours, else days.
+function age(seconds) {
   const m = Math.max(Math.floor(seconds / 60), 0);
-  if (m < 60) return `touched ${m}m ago`;
-  return m < 1440 ? `touched ${Math.floor(m / 60)}h ago` : `touched ${Math.floor(m / 1440)}d ago`;
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 }
 
+// What a run cost (455 R17): `$<usd>`, and as its title the API-equivalent words and the minutes.
 function money(cost) {
-  if (!cost) return "cost —";
+  if (!cost) return null;
   const mins = cost.duration_ms ? ` · ${Math.round(cost.duration_ms / 60000)} min` : "";
-  return `$${cost.usd.toFixed(2)} API-equivalent${mins}`;
-}
-
-function roundRow(r) {
-  // `B` for a build round: `R` is a requirement's letter, and the ledger's for the person's words.
-  const chips = [h("span", { class: "r" }, `B${r.round}`)];
-  chips.push(h("span", { class: "chip", title: "builder report" }, r.built ? "build" : "build …"));
-  for (const [role, v] of Object.entries(r.reviews)) {
-    const text = v.verdict === "CHANGES" ? `${role} ${v.changes}` : role;
-    // A reply whose session couldn't run its commands (421): never counted, so never its PASS.
-    const title = v.verdict === "UNRUN"
-      ? `${role}: unrun, its commands were refused for the machine's room` : `${role}: ${v.verdict}`;
-    chips.push(h("span", { class: `chip ${v.verdict}`, title }, text));
-  }
-  if (r.verified) {
-    chips.push(h("span", { class: "chip", title: "the arbiter kept / dropped" },
-      `arbiter: kept ${r.verified.kept} · dropped ${r.verified.dropped}`));
-  }
-  return h("div", { class: "round" }, chips);
+  return [`$${cost.usd.toFixed(2)}`, `$${cost.usd.toFixed(2)} API-equivalent${mins}`];
 }
 
 function dur(seconds) {
@@ -660,11 +737,11 @@ function dur(seconds) {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-// How far a factory run has got: the round's six steps, the current one's time against what it
-// typically takes (an estimate, never drawn past the server's cap), and the plan's files touched.
-// A landing's track is the same row, labelled with its landing round and the base branch's moves
-// it has followed out of its bound; on a stop its problems are the card's fold (`fold()`).
-// A step's state is said in its text, never by colour alone.
+// How far a factory run has got (455 R19): one row a round, `B<n>` then a landing's `L<n>`, each
+// step's state said in its text, never by colour alone, the current round's live step marked;
+// then `→ now:` and the step under way, its time against what it typically takes (never drawn
+// past the server's cap), the plan's files touched, and a landing's place, wait and moves; on a
+// stop its problems are the card's fold (`fold()`).
 const STEP_WORDS = { done: "✓ ", current: "now: ", paused: "waiting on you: ", parked: "⏸ ", stopped: "stopped: ", todo: "" };
 
 // A run's stopped-early reasons, each in plain words.
@@ -676,19 +753,83 @@ function earlyReasons(p) {
   ];
 }
 
-function progressRow(p) {
+// The typical time's basis (455 R18), in words: how many closed changes, at which tier and depth.
+function basisWords(b) {
+  if (!b) return null;
+  return `median of ${b.samples} Tier ${b.tier} ${b.depth ? `${b.depth}-review ` : ""}changes, last ${b.window} closed`;
+}
+
+// One step's cell in a round's row: its state in words, then its label.
+function stepCell(state, label, title) {
+  return h("span", { class: `step ${state}`, title: title || null }, `${STEP_WORDS[state] || ""}${label}`);
+}
+
+// A round's reviews, each reviewer's verdict, as the reviews cell's title.
+function reviewsSaid(r) {
+  const said = Object.entries(r ? r.reviews : {}).map(([role, v]) => `${role}: ${v.verdict === "CHANGES"
+    ? `CHANGES ${v.changes}` : v.verdict === "UNRUN" ? "unrun, its commands were refused for the machine's room" : v.verdict}`);
+  return said.length ? said.join(", ") : "no reply yet";
+}
+
+// A round's row from its records alone: a build round's build, gate, reviews, arbitrate and
+// rework, a landing round's gate, reviews and arbitrate; `live`, the landing's step under way in
+// this round, marks its own cell in the track's words.
+function pastRow(r, label, reworked, live) {
+  const n = Object.keys(r.reviews).length;
+  const done = (yes) => (yes ? "done" : "todo");
+  const building = label.startsWith("B");
+  const cells = [
+    building ? ["build", stepCell(done(r.built), "build", "builder report")] : null,
+    ["gate", stepCell(done(r.gate === "PASS"), r.gate === "PASS" ? "gate" : `gate ${r.gate || "–"}`,
+      `gate: ${r.gate || "no vouched record"}`)],
+    ["review", stepCell(done(n > 0), `reviews ${n}/${n}`, reviewsSaid(r))],
+    ["arbitrate", stepCell(done(Boolean(r.verified)), "arbitrate",
+      r.verified ? `the arbiter kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "no arbiter yet")],
+    building ? ["rework", stepCell(done(reworked), "rework")] : null,
+  ].filter(Boolean);
+  return h("div", { class: "round-row" }, h("span", { class: "r" }, label),
+    cells.map(([key, cell]) => (live && live.name === key ? stepCell(live.state, live.label) : cell)));
+}
+
+function roundRows(c) {
+  const p = c.progress;
+  const build = p && p.kind === "build" ? p : null;
+  const now = build && build.round ? build.round : null;
+  const rows = (c.rounds || []).filter((r) => r.round !== now).map((r, i, all) =>
+    pastRow(r, `B${r.round}`, i + 1 < all.length || now !== null));
+  if (build && now !== null) {
+    // The round under way: the track's own five steps, its live one marked, the approve step said
+    // on the `→ now:` line.
+    const r = (c.rounds || []).find((x) => x.round === now);
+    rows.push(h("div", { class: "round-row" }, h("span", { class: "r", title: build.limit ? `of ${build.limit}` : null }, `B${now}`),
+      build.steps.filter((s) => s.name !== "approve").map((s) => stepCell(s.state, s.label,
+        s.name === "review" ? reviewsSaid(r) : s.name === "gate" && r ? `gate: ${r.gate || "no vouched record"}` : null))));
+  }
+  const land = p && p.kind === "land" ? p : null;
+  const live = p ? p.steps.find((s) => s.state !== "done" && s.state !== "todo") : null;
+  for (const r of c.land_rounds || []) {
+    rows.push(pastRow(r, `L${r.round}`, false, land && land.round === r.round ? live : null));
+  }
+  const parts = rows.length ? [h("div", { class: "round-rows" }, rows)] : [];
+  if (p) {
+    const said = live ? `${live.state === "current" ? "" : STEP_WORDS[live.state] || ""}${live.label}` : p.step;
+    parts.push(h("div", { class: "now-line" }, `→ now: ${land ? `landing${p.round ? ` L${p.round}` : ""} · ` : ""}${said}`));
+    parts.push(...progressNotes(p));
+  }
+  return parts.length ? h("div", { class: "progress" }, parts) : null;
+}
+
+// What follows the `→ now:` line: the step's time, the plan, a landing's place, wait and moves,
+// and why a run stopped early.
+function progressNotes(p) {
   const land = p.kind === "land";
-  const round = land ? `landing${p.round ? ` L${p.round}` : ""}`
-    : p.round ? `B${p.round}${p.limit ? ` of ${p.limit}` : ""}` : null;
-  const steps = p.steps.map((s) => h("span", { class: `step ${s.state}` },
-    `${STEP_WORDS[s.state] || ""}${s.label}`));
-  const parts = [h("div", { class: "track" }, round ? h("span", { class: "r" }, round) : null, steps)];
+  const parts = [];
   if (p.fraction !== null && p.fraction !== undefined) {
     // Inside the card's button a role would be dropped: the line under it says the same in text.
     parts.push(h("div", { class: "bar", "aria-hidden": "true" },
       h("div", { class: "fill", style: `width: ${Math.round(p.fraction * 100)}%` })));
-    parts.push(h("div", { class: "meta" },
-      `${dur(p.elapsed)} · ~${dur(p.typical)} typical · estimate (${p.samples} runs)`));
+    parts.push(h("div", { class: "meta", title: basisWords(p.basis) },
+      `${dur(p.elapsed)} · ~${dur(p.typical)} typical`));
   } else if (p.elapsed !== null && p.elapsed !== undefined) {
     // No typical time to draw against (an open-ended step, or none in history): no bar, never a guess.
     parts.push(h("div", { class: "meta" }, `${dur(p.elapsed)} so far${p.running ? " · running" : ""}`));
@@ -703,7 +844,22 @@ function progressRow(p) {
   const reasons = earlyReasons(p);
   if (reasons.length === 1) parts.push(h("div", { class: "state" }, `stopped early: ${reasons[0]}`));
   if (reasons.length > 1) parts.push(h("div", { class: "state" }, `stopped early, for the approver: ${reasons.length} reasons`));
-  return h("div", { class: "progress" }, parts);
+  return parts;
+}
+
+// The drawer's rounds table (455 R20): rounds down, `B<n>` then `L<n>`, and across the gate,
+// each reviewer seen and the arbiter, each cell its verdict in words.
+function roundsTable(c) {
+  const rows = [...(c.rounds || []).map((r) => [`B${r.round}`, r]), ...(c.land_rounds || []).map((r) => [`L${r.round}`, r])];
+  if (!rows.length) return null;
+  const roles = [...new Set(rows.flatMap(([, r]) => Object.keys(r.reviews)))];
+  const said = (v) => !v ? "–" : v.verdict === "CHANGES" ? `CHANGES ${v.changes}` : v.verdict;
+  return h("table", { class: "rounds-table" },
+    h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "round"), h("th", { scope: "col" }, "gate"),
+      roles.map((role) => h("th", { scope: "col" }, role)), h("th", { scope: "col" }, "arbiter"))),
+    h("tbody", {}, rows.map(([label, r]) => h("tr", {}, h("th", { scope: "row" }, label),
+      h("td", {}, r.gate || "–"), roles.map((role) => h("td", {}, said(r.reviews[role]))),
+      h("td", {}, r.verified ? `kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "–")))));
 }
 
 // A problem as its record words it, each long code span in it (a chained command, most often) cut
@@ -738,11 +894,45 @@ function fold(key, summary, items) {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+// A card's size (455 R15): four icons, each its figure and, spelled out, its label and title;
+// what isn't known yet reads `–`. A card built by hand shows its tier and requirements alone.
+function sizeLine(c) {
+  const s = c.size || { tier: c.tier };
+  const part = (name, said, words) => h("span", { class: "size-part", title: words }, icon(name, words), said);
+  const parts = [
+    part("layers", s.tier ? `T${s.tier}` : "–", s.tier ? `Tier ${s.tier}` : "tier not known"),
+    part("checklist", s.requirements ? String(s.requirements) : "–",
+      s.requirements ? plural(s.requirements, "requirement") : "requirements not counted yet"),
+  ];
+  if (c.mode === "factory") {
+    parts.push(part("shield", s.depth || "–", s.depth ? `${s.depth} review` : "review depth not known yet"),
+      part("chip", s.model || "–", s.model
+        ? `builder model ${s.model}${s.effort ? `, ${s.effort} effort` : ""}` : "builder not started yet"));
+  }
+  return h("div", { class: "size" }, parts);
+}
+
+// The card's foot (455 R17): when it was opened, a factory run's clock and cost, and `quiet`
+// once nothing has touched it for `QUIET_HOURS`, each a title saying the rest.
+function footEnd(c) {
+  const factory = c.mode === "factory";
+  const touched = c.touched_ago === null || c.touched_ago === undefined ? "never touched"
+    : `last touched ${age(c.touched_ago)} ago`;
+  const cost = factory ? money(c.cost) : null;
+  const parts = [
+    c.opened_ago !== null && c.opened_ago !== undefined
+      ? h("span", { class: "opened", title: `opened ${c.opened}` }, `opened ${age(c.opened_ago)}`) : null,
+    factory && c.run ? h("span", { class: "clock", title: "the run's time, from its first agent session to the "
+      + `approver's decision, or to now while it runs; ${touched}` }, `run ${dur(c.run.elapsed)}`) : null,
+    cost ? h("span", { class: "cost", title: cost[1] }, cost[0]) : null,
+    c.quiet_ago ? h("span", { class: "quiet", title: touched },
+      c.quiet_ago === true ? "quiet" : `quiet ${age(c.quiet_ago)}`) : null,
+  ].filter(Boolean);
+  return h("span", { class: "foot-end" }, parts.flatMap((n, i) => (i ? [" · ", n] : [n])));
+}
+
 function card(c) {
-  const have = c.artifacts.map((a) => a.replace(/\.md$/, "") + (c.unfilled.includes(a) ? "~" : ""));
   const meta = [
-    c.tier ? `T${c.tier}` : "T?",
-    have.join(" ") || "(empty)",
     c.open_questions ? `${c.open_questions} open question(s)` : null,
     c.undone.length ? `${c.undone.length} undone` : null,
     // A factory card's findings are its open finding lines (378); one built by hand's, its
@@ -753,7 +943,6 @@ function card(c) {
         ? "findings " + Object.entries(c.findings).map(([k, n]) => `${n} ${k}`).join(", ") : null,
     c.checks ? (c.accept ? `acceptance: ${c.checks}, ${c.accept === "PASS" ? "passed" : "failed"}` : `acceptance: ${c.checks}`) : null,
     c.behind ? `behind by ${c.behind}` : null,
-    ago(c.touched_ago),
   ].filter(Boolean).map((t) => h("span", {}, t));
   const flags = [];
   // A stop says what it needs in one line (260): one its supervisor is mending (233) a state line,
@@ -779,18 +968,13 @@ function card(c) {
   // A signal flags the card only at the stage it belongs to, as its column does (board.py).
   for (const d of c.stage === "build" ? c.pending || [] : []) flags.push(h("div", { class: "flag" }, `${d.id} waits on you: ${d.text}`));
   if (c.stage === "test" && c.decision === "ESCALATE" && !c.answered) flags.push(h("div", { class: "flag" }, "the approver escalated it to you"));
-  const chip = decisionWord(c);
   const badges = [
     c.gate && c.gate.current ? h("span", { class: c.gate.verdict === "PASS" ? "badge gate-green" : "badge gate-red" },
       c.gate.verdict === "PASS" ? "gate green" : "gate red") : null,
     c.rebasing ? h("span", { class: "badge rebasing" }, "rebasing") : null,
     c.answered ? h("span", { class: "badge answered" }, "escalated: answered") : null,
     c.opened_by === "autopilot" ? h("span", { class: "badge autopilot" }, "autopilot") : null,
-    chip ? h("span", { class: "badge" }, chip) : null,
   ].filter(Boolean);
-  // The run's clock and cost (450 R8), in the foot and on a collapsed card's line alike.
-  const clock = () => c.run ? h("span", { class: "clock", title: "the run's time" }, `run ${dur(c.run.elapsed)}`) : null;
-  const cost = () => factory ? h("span", { class: "cost" }, money(c.cost)) : null;
   // A collapsed card's pill: the first it has of its needs, its live step and its first badge.
   const live = factory && c.progress ? c.progress.steps.find((s) => s.state !== "done" && s.state !== "todo") : null;
   const pill = needs.length ? h("span", { class: "pill pill-needs" }, needs.join(" · "))
@@ -798,11 +982,10 @@ function card(c) {
     : live ? h("span", { class: "pill" }, `${STEP_WORDS[live.state] || ""}${live.label}`)
     : badges.length ? h("span", { class: "pill" }, badges[0].textContent) : null;
   const body = h("div", { class: "card-body" },
-    h("div", { class: "meta" }, meta),
+    meta.length ? h("div", { class: "meta" }, meta) : null,
     // A ship run by hand under way (245), only from its marker's reading.
     c.shipping ? h("div", { class: "meta" }, `shipping: ${c.shipping.step}`) : null,
-    factory && c.progress ? progressRow(c.progress) : null,
-    factory && c.rounds.length ? h("div", { class: "rounds" }, c.rounds.map(roundRow)) : null,
+    factory ? roundRows(c) : null,
     factory && c.assumed.length ? h("div", { class: "meta" }, `${c.assumed.length} default(s) assumed`) : null,
     // A step of the change waiting for the machine's slots (359 R8), by either tool.
     machineWait(c.machine_wait),
@@ -814,7 +997,7 @@ function card(c) {
       h("code", {}, c.stalled.command)) : null,
     h("div", { class: "foot" },
       h("div", { class: "next" }, "next: ", h("code", {}, c.next)),
-      h("span", { class: "foot-end" }, clock(), cost())));
+      footEnd(c)));
   const button = h("button", { class: `card ${c.column}`, type: "button", "data-change": c.change },
     h("div", { class: "card-top" },
       h("span", { class: "num" }, c.id),
@@ -824,7 +1007,8 @@ function card(c) {
       c.gate && c.gate.current && c.gate.command ? h("span", { class: "gate-ran" },
         `${c.gate.command}: ${c.gate.summary ? c.gate.summary + ", " : ""}exit ${c.gate.exit}`) : null),
     h("div", { class: "title" }, c.title.replace(/^\d+\s*—\s*/, "") || c.slug),
-    h("div", { class: "card-line", hidden: true }, pill, h("span", { class: "foot-end" }, clock(), cost())),
+    sizeLine(c),
+    h("div", { class: "card-line", hidden: true }, pill, footEnd(c)),
     body);
   const folds = [
     folded.length ? fold(c.change, plural(folded.length, "problem"), folded) : null,
@@ -868,19 +1052,35 @@ function seedCard(d) {
 // A landed change's open deploy (448 R11): the person runs what it says, then `sdlc.py deployed`.
 // Never a change card: it has no column of its own and nothing to open.
 function deployCard(d) {
-  return h("div", { class: "card deploy", "data-deploy": d.change },
+  return h("div", { class: "card deploy needs-you", "data-deploy": d.change },
     h("div", { class: "card-top" },
       h("span", { class: "num" }, d.change),
       h("span", { class: "badge" }, `deploy ${d.state}`)),
     h("div", { class: "state" }, d.said));
 }
 
+// A seed's kind (455 R25): a tinted pill with its icon, a bug's severity beside its word.
+const KIND_ICONS = { bug: "bug", idea: "bulb", nit: "sparkle" };
+function kindPill(r) {
+  const words = r.kind === "bug" && r.severity ? `bug · ${r.severity}` : r.kind;
+  return h("span", { class: `kind ${r.kind}` }, icon(KIND_ICONS[r.kind] || "bulb", r.kind), words);
+}
+
+// A command the person can copy (455 R27): marked as one, then its button, an icon its only
+// content, so its feedback goes to its label, never its text.
+function copyable(command) {
+  return h("div", { class: "next cmd" }, h("code", {}, command),
+    h("button", { type: "button", class: "copy", "data-copy": command, "aria-label": "Copy command",
+      title: "Copy command" }, icon("copy", "copy")));
+}
+
 // One seed in the register's view: what `status --all` prints of it and the lines it carries.
-// The one `status` recommends next is marked, in its text and for assistive tech.
+// The one `status` recommends next is marked, in its text and for assistive tech. A waiting row
+// has no command, so nothing to copy.
 function seedRow(r, next) {
   const marked = Boolean(next && r.id && r.id === next.id);
   const facts = [
-    r.severity ? `severity ${r.severity}` : r.cost ? `cost ${r.cost}` : null,
+    r.cost ? `cost ${r.cost}` : null,
     r.priority ? `priority ${r.priority}` : null,
     r.age_days !== null && r.age_days !== undefined ? `${r.age_days}d old` : null,
     ...(r.issues || []).map((n) => `Issue: #${n}`),
@@ -888,9 +1088,9 @@ function seedRow(r, next) {
   ].filter(Boolean);
   return h("li", { class: marked ? "seed-row next-up" : "seed-row", "aria-current": marked ? "true" : null },
     marked ? h("strong", {}, "next: ") : null,
-    h("span", { class: "num" }, r.id), " ", h("span", { class: "kind" }, r.kind), " ", r.title,
-    h("div", { class: "meta" }, facts.map((f) => h("span", {}, f))),
-    r.command ? h("div", { class: "next" }, h("code", {}, r.command)) : null);
+    kindPill(r), " ", h("span", { class: "seed-id" }, r.id), " ", r.title,
+    facts.length ? h("div", { class: "meta" }, facts.map((f) => h("span", {}, f))) : null,
+    r.command ? copyable(r.command) : null);
 }
 
 // The register's filters (450 R10), by `status`'s two groups: a row's `group`, a nit's `ready`.
@@ -912,15 +1112,15 @@ function seedsView(reg) {
   out.push(next
     ? h("div", { class: "next-box" },
       h("p", {}, "Next up, as status ranks it: ", h("strong", {}, next.id ? `${next.id} ${next.title}` : next.title)),
-      h("div", { class: "next" }, h("code", {}, next.command), " ",
-        h("button", { type: "button", class: "copy", "data-copy": next.command }, "Copy")))
+      copyable(next.command))
     : h("p", {}, "Nothing ready to start next."));
   const groups = reg.groups.map((g) => ({ ...g, shown: g.items.filter((r) => shows(r, seedFilter)) }))
     .filter((g) => g.shown.length);
   if (!groups.length) out.push(h("p", { class: "empty" }, "no open seeds"));
   for (const g of groups) {
+    // Its heading counts what the filter in force shows of it (455 R28).
     out.push(h("section", { class: "seed-group" },
-      h("h4", {}, g.theme),
+      h("h4", {}, g.theme, " ", h("span", { class: "n", title: `${g.shown.length} shown` }, g.shown.length)),
       h("ul", {}, g.shown.map((r) => seedRow(r, next))),
       g.command ? h("div", { class: "next" }, "as one change: ", h("code", {}, g.command)) : null));
   }
@@ -935,7 +1135,8 @@ function seedsView(reg) {
 // A count of seconds as the page shows it, so the render key changes only when what a person
 // sees does: a poll that changes nothing on screen rebuilds nothing, and focus stays put.
 function shownAs(k, v) {
-  if (k === "touched_ago") return ago(v);
+  if (k === "touched_ago" || k === "opened_ago") return v === null || v === undefined ? v : age(v);
+  if (k === "quiet_ago") return v === null || v === undefined || v === true ? v : age(v);
   if (k === "elapsed") return v === null || v === undefined ? v : dur(v);
   if (k === "fraction") return v === null || v === undefined ? v : Math.round(v * 100);
   if (k === "waited") return v === null || v === undefined ? v : dur(v);
@@ -974,52 +1175,68 @@ function autopilotBand(a) {
 // Why a step waits for the machine (359), in the words `status` says (`sdlc.py`'s `CAUSE_WORDS`).
 const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", cpu: "cores busy", unknown: "cause unknown" };
 
-// A card's wait for the machine (359 R8), from `c.machine_wait` alone: its place in the gate
-// queue, the kind of step, how long and why. Built by h().
+// A card's wait for the machine (359 R8, 455 R21), from `c.machine_wait` alone, on one line: an
+// hourglass, its place in the gate queue and the slots it waits to take, why, by its icon, and
+// how long; the whole wait in words, as `status` says it, its title. Built by h().
 function machineWait(w) {
   if (!w) return null;
-  return h("div", { class: "meta machine-wait" },
-    `waiting for the machine: place ${w.place} · ${w.kind} · ${dur(w.waited)} · ${CAUSE_WORDS[w.cause] || CAUSE_WORDS.unknown}`);
+  const cause = w.cause in CAUSE_WORDS ? w.cause : "unknown";
+  const said = `waiting for the machine: place ${w.place} · ${w.kind} · ${dur(w.waited)} · ${CAUSE_WORDS[cause]}`;
+  return h("div", { class: "machine-wait", title: said },
+    icon("hourglass", "waiting for the machine"), `#${w.place} · ${plural(w.weight, "slot")} ·`,
+    icon(`cause-${cause}`, CAUSE_WORDS[cause]), dur(w.waited));
 }
 
-// The strip's pool (359 R8, 450 R7), from `st.machine` alone: a meter of its slots, each filled
-// by the kind of step holding it; then in words the slots the live holds take out of the pool, by
-// kind and by how each was admitted (366 R13), the last memory reading a wait decided on, with
-// when it was taken, and the CPU load only when the reading has it, never a stand-in figure.
+// The strip's pool (359 R8, 450 R7, 455 R4, R5), from `st.machine` alone: a heading line, `cpu
+// <load>/<cores>` only when the reading holds both, never a stand-in figure, in the wait colour
+// while load passes the cores, and `mem ok`, `mem pressure` or `mem –`, each titled with when the
+// reading was taken; a meter of the slots, each filled by the kind of step holding it, labelled
+// by the slots used, its title the split by how each was admitted (366 R13); a CPU-load bar only
+// with both figures; and a legend of the kinds holding slots, in their meter colours.
 function machineLine(m) {
   if (!m) return null;
-  const kinds = Object.entries(m.by_kind || {}).map(([k, n]) => `${k} ${n}`).join(", ");
   const r = m.reading;
-  const memory = !r ? "no memory reading yet"
-    : `memory: ${r.pressure === true ? "under pressure" : r.pressure === false ? "no pressure" : "no reading"} at ${r.at}`;
-  const by = m.by_admission;
-  const admitted = by && m.used ? `; slots by measured fit ${by.fit}, by fixed weight ${by.weight}` : "";
-  const cpu = r && Number.isFinite(r.load) && Number.isFinite(r.cores)
-    ? ` · cpu ${r.load.toFixed(1)}/${r.cores}${r.stalled === true ? ", stalled" : ""}` : "";
+  const both = Boolean(r && Number.isFinite(r.load) && Number.isFinite(r.cores) && r.cores > 0);
+  const when = !r ? "no memory reading yet" : `read at ${r.at}${r.stalled === true ? " · stalled" : ""}`;
+  const mem = !r || (r.pressure !== true && r.pressure !== false) ? "–" : r.pressure ? "pressure" : "ok";
   const cells = [];
   for (const [k, n] of Object.entries(m.by_kind || {})) {
     for (let i = 0; i < n && cells.length < m.slots; i++) cells.push(h("span", { class: `cell k-${k}` }));
   }
   while (cells.length < m.slots) cells.push(h("span", { class: "cell" }));
+  const by = m.by_admission;
+  const kinds = Object.entries(m.by_kind || {});
   return h("div", { class: "m-part" },
-    h("h2", { class: "m-head" }, "Machine"),
-    // Its meaning is the words under it.
-    h("div", { class: "meter", "aria-hidden": "true" }, cells),
-    h("span", { class: "m-words" },
-      `${m.used} of ${m.slots} slots in use${kinds ? ` (${kinds})` : ""}${admitted} · ${memory}${cpu}`));
+    h("div", { class: "m-headline" }, h("h2", { class: "m-head" }, "Machine"),
+      both ? h("span", { class: r.load > r.cores ? "m-cpu over" : "m-cpu", title: when }, ` cpu ${r.load.toFixed(1)}/${r.cores}`) : null,
+      h("span", { class: mem === "pressure" ? "m-mem over" : "m-mem", title: when }, ` mem ${mem}`)),
+    h("div", { class: "meter", role: "img", "aria-label": `${m.used} of ${m.slots} slots used`,
+      title: by ? `slots by measured fit ${by.fit}, by fixed weight ${by.weight}` : null }, cells),
+    both ? h("div", { class: "cpu-bar", "aria-hidden": "true" },
+      h("div", { class: "fill", style: `width: ${Math.round(Math.min(r.load / r.cores, 1) * 100)}%` })) : null,
+    kinds.length ? h("ul", { class: "legend", "aria-label": "slots by kind" },
+      kinds.map(([k, n]) => h("li", { class: `k-${k}` }, `${k} ${n}`))) : null);
 }
 
-// The Machine strip (309, 355, 450 R7), from `st.gate_queue` and `st.machine` alone: the pool,
-// then each step waiting for the machine's slots in the order freed slots go to it, one row each,
-// its place, change, kind, why and wait, its weight, level and the open changes waiting on it in
-// the row's title. Every node by h().
+// A change's number from its folder name (455 R6): its leading digits, for display alone, never
+// to match a change by.
+function changeNumber(name) {
+  const m = /^\d+/.exec(String(name));
+  return m ? m[0] : String(name);
+}
+
+// The Machine strip (309, 355, 450 R7, 455 R6), from `st.gate_queue` and `st.machine` alone: the
+// pool, then each step waiting for the machine's slots in the order freed slots go to it, one
+// line each, its place, change number, kind, why and wait, its weight, level, the open changes
+// waiting on it and its folder name in the row's title. Every node by h().
 function gateQueue(q, m) {
   const waiting = q || [];
   if (!m && !waiting.length) return null;
   const rows = waiting.map((g, i) => h("li", { class: "row",
-    title: `${plural(g.weight, "slot")} · ${g.level} · ${plural(g.dependents, "change")} waiting on it` },
-    h("span", { class: "place" }, `${i + 1}.`), " ", h("code", {}, g.change), " ", h("strong", {}, `${g.kind}`), " ",
-    h("span", { class: "why" }, CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown), " ",
+    title: `${plural(g.weight, "slot")} · ${g.level} · ${plural(g.dependents, "change")} waiting on it · ${g.change}` },
+    h("span", { class: "place" }, `${i + 1}.`), " ", h("span", { class: "num" }, changeNumber(g.change)), " ",
+    h("strong", {}, `${g.kind}`), " · ",
+    h("span", { class: "why" }, CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown), " · ",
     h("span", { class: "waited" }, `waited ${dur(g.waited)}`)));
   return h("div", { class: "strip" }, machineLine(m),
     h("div", { class: "m-part" },
@@ -1028,18 +1245,33 @@ function gateQueue(q, m) {
       rows.length ? h("ol", { class: "rows" }, rows) : h("div", { class: "empty" }, "no step waits for a slot")));
 }
 
-// What waits on other changes (450 R7), from each card's `waits_on` and `held` alone: one row
-// each, the change and what it waits on, then whether a hold or its `depends_on` keeps it, its
-// next step in the row's title. None while nothing waits.
+// Why a change waits on others, in plain words (455 R32): a hold whose yes approved the run starts
+// when they land, any other hold asks then, and a change kept only by its `depends_on:` lands after.
+function waitWords(c) {
+  if (!(c.held && c.held.length)) return "lands after";
+  return c.held_approves ? "paused · starts when they land" : "paused · asks when they land";
+}
+
+// What waits on other changes (450 R7, 455 R7), from each card's `waits_on`, `held`,
+// `held_approves` and `waited` alone: one row each, the change and what it waits on, why in plain
+// words (`waitWords()`), and how long it has waited, right-aligned (in days from a `created:`
+// date), its next step in the row's title. None while nothing waits.
 function waitingRows(changes) {
   const waits = changes.filter((c) => (c.waits_on && c.waits_on.length) || (c.held && c.held.length));
   if (!waits.length) return null;
+  const waited = (c) => c.waited === null || c.waited === undefined ? null
+    : h("span", { class: "waited", title: `waiting since it was ${c.waited_from}` },
+      c.waited_from === "created" ? `${Math.floor(c.waited / 86400)}d` : dur(c.waited));
   return h("div", { class: "m-part" },
     h("h2", { class: "m-head" }, `Waiting on others · ${waits.length}`),
-    h("ul", { class: "rows" }, waits.map((c) => h("li", { class: "row", title: `next: ${c.next}` },
-      h("code", {}, c.id), " waits on ",
-      h("code", {}, (c.waits_on && c.waits_on.length ? c.waits_on : c.held).join(", ")), " ",
-      h("span", { class: "wait-kind" }, c.held && c.held.length ? "held" : "depends_on")))));
+    h("ul", { class: "rows" }, waits.map((c) => {
+      const time = waited(c);
+      return h("li", { class: "row", title: `next: ${c.next}` },
+        h("code", {}, c.id), " waits on ",
+        h("code", {}, (c.waits_on && c.waits_on.length ? c.waits_on : c.held).join(", ")), " ",
+        h("span", { class: "wait-kind" }, waitWords(c)),
+        time ? " " : null, time);
+    })));
 }
 
 // The person's open instructions about the queue (434 R9), from `st.instructions` alone: each
@@ -1107,7 +1339,7 @@ function render(st) {
   $("seeds").hidden = !reg;
   // A shipped or dropped change waits on close: no longer open, though its card stays.
   const openCount = st.changes.filter((c) => c.stage !== "shipped" && c.stage !== "dropped").length;
-  const totals = `${openCount} open${st.trunk ? ` · base ${st.trunk}` : ""}`;
+  const totals = `${openCount} open`;
   if ($("totals").textContent !== totals) $("totals").textContent = totals;
   // A seed card's elapsed time, from `since` and the state's `at`, as the step track's is.
   const drafts = (st.seed_drafts || []).map((d) => ({ ...d,
@@ -1129,26 +1361,38 @@ function render(st) {
   changes = st.changes;
   // Each column's cards; Designing's begin with the seeds being drafted.
   const inColumn = (key) => [...(key === "designing" ? drafts : []), ...(key === "needs-you" ? deploys : []), ...st.changes.filter((c) => c.column === key)];
-  const cols = columnOrder().map((col) => {
+  // The flow's columns, each its cards, or, empty, its dashed-card icon (455 R13).
+  const cols = columnOrder().slice(ATTENTION.length).map((col) => {
     const cards = st.changes.filter((c) => c.column === col.key);
     const seeds = col.key === "designing" ? drafts : [];
-    const owed = col.key === "needs-you" ? deploys : [];
-    const n = cards.length + seeds.length + owed.length;
+    const n = cards.length + seeds.length;
     return h("section", { class: `col ${col.key}`, id: `col-${col.key}`, "aria-label": col.label },
       h("div", { class: "col-head" }, h("h2", {}, col.label), h("span", { class: "who" }, col.who),
         h("span", { class: "count" }, n || "")),
-      n ? h("div", { class: "cards" }, [...owed.map(deployCard), ...seeds.map(seedCard), ...cards.map(card)])
-        : h("div", { class: "empty" }, "nothing waiting here"));
+      n ? h("div", { class: "cards" }, [...seeds.map(seedCard), ...cards.map(card)])
+        : h("div", { class: "empty" }, icon("empty", "empty")));
   });
+  // The attention band (455 R10): one section, headed by both counts, one gallery of the owed
+  // deploys, then Needs you's cards, then Stalled's; with neither, its heading alone, quiet.
+  const needing = [...deploys, ...st.changes.filter((c) => c.column === "needs-you")];
+  const stalled = st.changes.filter((c) => c.column === "stalled");
+  const quiet = !needing.length && !stalled.length;
+  const attention = h("section", { class: `col needs-you attention${quiet ? " quiet" : ""}`, id: "col-needs-you",
+    "aria-label": "Needs you and Stalled" },
+    h("div", { class: "col-head" }, h("h2", {}, `Needs you ${needing.length} · Stalled ${stalled.length}`)),
+    quiet ? null : h("div", { class: "cards" },
+      [...deploys.map(deployCard), ...needing.slice(deploys.length).map(card), ...stalled.map(card)]));
   // The attention band, a divider counting the flow, then the flow's five columns (450 R6).
   const inFlow = columnOrder().slice(ATTENTION.length).reduce((n, col) => n + inColumn(col.key).length, 0);
   $("board").replaceChildren(
-    h("div", { class: "attention" }, cols.slice(0, ATTENTION.length)),
+    attention,
     h("div", { class: "divider" }, `Workflow · ${inFlow} in flow`),
-    h("div", { class: "flow" }, cols.slice(ATTENTION.length)));
-  // A link per state in the header, with its count, to its column (450 R5).
+    h("div", { class: "flow" }, cols));
+  // A link per state in the header, with its count, to its column: Needs you and Stalled both
+  // to the attention band (450 R5, 455 R10).
   $("states").replaceChildren(...columnOrder().map((col) => h("a", { class: "state-link",
-    href: `#col-${col.key}`, "data-col": col.key }, col.label, " ", h("span", { class: "n" }, inColumn(col.key).length))));
+    href: ATTENTION.includes(col.key) ? "#col-needs-you" : `#col-${col.key}`, "data-col": col.key },
+    col.label, " ", h("span", { class: "n" }, inColumn(col.key).length))));
   for (const d of $("board").querySelectorAll("details.fold")) d.open = unfolded.has(d.dataset.fold);
   applyCollapse();
   if (heldFold && !open) {
@@ -1296,7 +1540,7 @@ function drawerMeta(c) {
     h("span", {}, `stage: ${c.stage || "?"}`),
     factory ? h("span", {}, plural(c.rounds.length, "round")) : null,
     c.run ? h("span", {}, `run ${dur(c.run.elapsed)}`) : null,
-    factory ? h("span", {}, money(c.cost)) : null,
+    factory && c.cost ? h("span", { title: money(c.cost)[1] }, money(c.cost)[0]) : null,
   ];
 }
 
@@ -1356,9 +1600,11 @@ function openDrawer(name) {
   $("d-meta").replaceChildren(...drawerMeta(c).filter(Boolean));
   $("d-title").textContent = c.title || c.change;
   $("d-links").replaceChildren(c.issue ? h("a", { href: c.issue, target: "_blank", rel: "noopener" }, "issue") : "");
+  // Under its needs and next step, a factory run's rounds table (455 R20).
+  const table = c.mode === "factory" ? roundsTable(c) : null;
   $("d-needs").replaceChildren(
     (c.needs || []).length ? h("div", { class: "d-need" }, `needs you: ${c.needs.join(" · ")}`) : "",
-    h("div", {}, "next: ", h("code", {}, c.next)));
+    h("div", {}, "next: ", h("code", {}, c.next)), ...(table ? [table] : []));
   $("d-files").replaceChildren(...fileList(c));
   $("scrim").hidden = $("drawer").hidden = false;
   const first = c.files.includes("intent.md") ? "intent.md" : c.files[0];
@@ -1436,7 +1682,7 @@ $("d-files").addEventListener("click", (e) => {
   if (b && open) show(open.change, b.dataset.path);
 });
 // A rendered link to another file of the change opens it here, and focus goes to the pane. In
-// the register's view, a filter shows its seeds, and Copy copies the next seed's command.
+// the register's view, a filter shows its seeds, and a copy button copies its command.
 $("d-doc").addEventListener("click", (e) => {
   const filter = e.target.closest("[data-filter]");
   if (filter) {
@@ -1448,7 +1694,13 @@ $("d-doc").addEventListener("click", (e) => {
   }
   const copy = e.target.closest("[data-copy]");
   if (copy) {
-    const said = (words) => { copy.textContent = words; };
+    // Its feedback goes to its label and title and the drawer's live region, its icon kept
+    // (455 R27).
+    const said = (words) => {
+      copy.setAttribute("aria-label", words);
+      copy.title = words;
+      $("d-live").textContent = words;
+    };
     (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copy) : Promise.reject(new Error("no clipboard")))
       .then(() => said("Copied"), () => said("Copy failed"));
     return;

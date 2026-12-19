@@ -496,7 +496,9 @@ spec.
   hold says how it was admitted, and the cores it declares; `sdlc.py status` prints the same as
   its `Machine` line while any step holds slots), and the last reading, its `cpu <load>/<cores>`
   only when the reading holds both. Its third part, Waiting on others, lists each change that waits
-  on another (`018 waits on 005`, `held` for a held build). Only the
+  on another (`018 waits on 005`, then why: `paused · starts when they land` for a build held on
+  an approving yes, `paused · asks when they land` for any other hold, `lands after` for a
+  `depends_on:` alone). Only the
   factory removes a dead hold. A step that waited (a gate, a `check`, a `precheck`, an `accept`,
   an agent session or, per command, an agent's command, a UI review's screenshots), in a change
   whose folder has `runs/`, adds a row to the change's `runs/machine-waits.jsonl`: its step and kind, when it began and ended, its seconds waiting for

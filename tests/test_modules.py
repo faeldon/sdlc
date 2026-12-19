@@ -2312,6 +2312,20 @@ def test_the_held_record_is_one_name(tmp_path, text) -> None:
 
 
 @pytest.mark.portable
+@pytest.mark.parametrize("text", HELD_TEXTS)
+def test_held_since_reads_as_the_hold_does(tmp_path, text) -> None:
+    """455 R8: core's `held_since()` reads `runs/held.md`'s `SINCE:` as `holding.held_record()`
+    does, and gives None wherever that gives no record."""
+    records = _load("factory_records_held_since", RECORDS_PY)
+    factory = _load("factory_held_since", FACTORY_PY)
+    assert records.held_since(tmp_path) is None
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "held.md").write_text(text, encoding="utf-8", newline="\n")
+    theirs = factory.holding.held_record(tmp_path)
+    assert records.held_since(tmp_path) == (theirs["since"] if theirs else None), text
+
+
+@pytest.mark.portable
 def test_held_step_names_an_approved_run() -> None:
     """303 R9: an approving, unreleased hold still waiting says it then builds on its approved
     run; once nothing waits, that `/sdlc-factory:build NNN` starts it with no question; a plain or

@@ -988,8 +988,23 @@ def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypat
     slots = sdlc.machine_use(root)["slots"]
     line = line.replace(f" of {slots} slots", " of 10 slots")
     assert f"\n{line}\n" in page, line
-    strip = line.removeprefix("■ Machine: ") + " · memory: no pressure at …"
-    assert f"\n{strip}\n" in page, "the board's strip says what status does, then memory"
+    # 455 R30: the board's strip is words at a glance, quoted as the page builds them.
+    assert "slots in use (agent 1); slots by measured fit 1, by fixed weight 0 · memory" not in page
+    board = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    flat_page = " ".join(page.split())
+    for quoted, built in (
+        ("`Machine cpu 11.7/10 mem ok`", ("\"Machine\"", "` cpu ${r.load.toFixed(1)}/${r.cores}`",
+                                          "` mem ${mem}`", '"pressure" : "ok"')),
+        ("`mem pressure`", ('"pressure" : "ok"',)),
+        ("`mem –`", ('? "–"',)),
+        ("`8 of 10 slots used`", ("`${m.used} of ${m.slots} slots used`",)),
+        ("`gate 7`", ("`${k} ${n}`",)),
+        ("`1. 003 gate · memory pressure · waited 2m`",
+         ("`${i + 1}.`", "`waited ${dur(g.waited)}`")),
+    ):  # fmt: skip
+        assert quoted in flat_page, quoted
+        for piece in built:
+            assert piece in board, piece
     gate = f"waiting for {factory._slots_text('gate', 7)} ({factory._use_text('gate', [0], 10, 1)})"
     free = list(range(6))  # the agents' room, 6 to 9, full: 4 of the pool in use
     agent = (

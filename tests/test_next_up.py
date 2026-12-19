@@ -136,7 +136,7 @@ def test_next_up_is_empty_without_registers(tmp_path: Path, capsys, monkeypatch)
     root = _repo(tmp_path)
     assert _next(root) == {
         "items": [], "done_milestones": [], "warnings": [], "themes": [], "waiting": 0,
-        "building": [], "themeless": 0, "all": [], "seeds": {},
+        "building": [], "themeless": 0, "all": [], "seeds": {}, "startable": 0,
     }  # fmt: skip
     assert "Next up" not in _status(root, capsys, monkeypatch)
 
@@ -1138,8 +1138,67 @@ def test_status_json_carries_each_seeds_standing(tmp_path: Path, capsys, monkeyp
     monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--json"])
     sdlc.main()
     data = json.loads(capsys.readouterr().out)["next_up"]
-    assert set(data) == {"items", "warnings", "seeds"}
+    assert set(data) == {"items", "warnings", "seeds", "startable"}
+    # 455 R2: what can start now, beside them: Share and Sync drafts, Reopen being built (Share's
+    # `After:` seed is being built, so it is ready, as `next_up()` reads it).
+    assert data["startable"] == 2, data["startable"]
     assert data["seeds"]["2026-10-02-1"]["depends_on"] == ["009"]
     a = sdlc.analyze(root)
     want = sdlc.next_up(root, sdlc.load_config(root)[0], a["open"], date.fromisoformat(a["today"]))
     assert json.dumps(data["items"]) == json.dumps(want["items"])
+
+
+# ---------------------------------------------------------------- 455: what can start now
+
+
+@pytest.mark.portable
+def test_startable_leaves_out_taken_and_waiting_seeds(tmp_path: Path) -> None:
+    """455 R1: `startable` counts the ready ideas and bugs and the open nits of any cost, less
+    every id `taken_ids` holds (a seed draft's, a nit an open change takes in by its `idea:` line
+    or `_nit_claims()`), and never a waiting seed; the themes' counts are unchanged."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-02", "Saving twice", "bug", "Theme: drafts", "Severity: high"),
+        _entry("2026-10-03", "Sync drafts", "idea", "Theme: drafts"),
+        _after("2026-10-04", "Merge drafts", "Share drafts"),
+        _nit("005-1", "drafts", "2026-10-05"),
+        _nit("006-1", "drafts", "2026-10-06", cost="M"),
+        _nit("007-1", "drafts", "2026-10-07"),
+        _nit("008-1", "drafts", "2026-10-08"),
+    )
+    before = _next(root)
+    assert before["startable"] == 7, before["startable"]
+    _draft(root, "2026-10-03-1")
+    _write(
+        root,
+        ".sdlc/work/009-tidy/intent.md",
+        "---\nid: 009\nslug: tidy\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\n---\n\n# 009 — tidy\n\n## Approach\n\n"
+        "Nits taken in: 2026-10-07-1.\n",
+    )
+    changes = [{"id": "010", "slug": "keep", "fixes": ["2026-10-08-1"]}]
+    after = _next(root, changes)
+    # Share, Saving twice, the nits 005 and 006: the draft's, the claimed and the fixed are out,
+    # and Merge drafts waits on Share drafts.
+    assert after["startable"] == 4, after["startable"]
+    assert [t["counts"] for t in after["themes"]] == [t["counts"] for t in before["themes"]]
+    assert sum(sum(t["counts"].values()) for t in after["themes"]) == 8
+
+
+@pytest.mark.portable
+def test_a_waiting_bug_carries_its_severity(tmp_path: Path) -> None:
+    """455 R26: a waiting row carries `severity`, a bug's `Severity:` line, else None, as a ready
+    row does."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-02", "Saving twice", "bug", "Theme: drafts", "Severity: high",
+               'After: "Share drafts"'),
+        _entry("2026-10-03", "Merge drafts", "idea", "Theme: drafts", 'After: "Share drafts"'),
+    )  # fmt: skip
+    [group] = _next(root)["all"]
+    severity = {w["title"]: w["severity"] for w in group["waiting"]}
+    assert severity == {"Saving twice": "high", "Merge drafts": None}, severity

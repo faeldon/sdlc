@@ -166,13 +166,13 @@ graph LR
 - **`Designing`**: a Tier 2's spec being written. Specified: `scripts/board.html`. Depends on: `stage: design`.
 - **`Building`**: code, by hand or in a factory's rounds. Specified: `scripts/board.html`. Depends on: `stage: build`.
 - **`Ready`**: built and checked, not yet committed. Specified: `scripts/board.html`. Depends on: `stage: test`.
-- **`Landing`**: committed, on its way to the base branch. Specified: `scripts/board.html`. Depends on: `stage: shipped`.
+- **`Landing`**: being shipped, or committed and on its way to the base branch. Specified: `scripts/board.html`. Depends on: `stage: shipped`.
 - **`Stalled`**: a factory change idle at a step only its supervisor takes, nothing running on it for more than ten minutes, naming the step and `/sdlc-factory:build NNN`, which takes it. Specified: `scripts/board.html`. Depends on: `sweep`, `stage: build`.
 - **`Needs you`**: a change waiting on the person, each card saying for what. Specified: `scripts/board.html`. Depends on: `WAIT`.
-- **`attention band`**: Needs you and Stalled, leading the page at every width above the five columns of the flow. Specified: `scripts/board.html`. Depends on: `Needs you`, `Stalled`.
-- **`Machine strip`**: one row under the board's header: the pool's slots as a meter with the slots in use, memory and CPU; the gate queue; and the changes waiting on others. Specified: `plugins/factory/MACHINE.md`. Depends on: `factory`.
-- **`card`**: one change in its column: tier, stage, next command and what it needs. Specified: `scripts/board.py`. Depends on: `change`.
-- **`step track`**: a factory run's round as a row of its steps, the current one timed. Specified: `scripts/board.html`. Depends on: `factory`.
+- **`attention band`**: Needs you and Stalled, one section headed with both counts, leading the page at every width above the five columns of the flow, one quiet line while both are empty. Specified: `scripts/board.html`. Depends on: `Needs you`, `Stalled`.
+- **`Machine strip`**: one row under the board's header: a `Machine cpu … mem …` heading over the pool's slots as a meter, the CPU load and a legend of the kinds holding slots; the gate queue, a line a waiting step; and the changes waiting on others, with how long each has waited. Specified: `plugins/factory/MACHINE.md`. Depends on: `factory`.
+- **`card`**: one change in its column, its state its left stripe: its size, next command, what it needs, and when it was opened. Specified: `scripts/board.py`. Depends on: `change`.
+- **`step track`**: a factory run's rounds as rows of their steps, build rounds then landing rounds, the current step timed against its typical time. Specified: `scripts/board.html`. Depends on: `factory`.
 - **`drawer`**: the panel a card opens, showing every file in the change's folder, grouped, each with a note read from it. Specified: `scripts/board.html`. Depends on: `card`.
 
 ## Tracking documents

@@ -231,9 +231,9 @@ def test_a_stop_early_is_a_state_line_and_folds(board_url, chromium) -> None:
     ]
     assert page.locator(f'details.fold[data-fold="{name}"]').count() == 0, "no problems to fold"
 
-    one = """() => progressRow({kind: "build", steps: [], round: 2, limit: 3, fraction: null,
+    one = """() => progressNotes({kind: "build", steps: [], round: 2, limit: 3, fraction: null,
       elapsed: null, early: {stuck: [], untestable: ["R1: judged by eye"]}})
-      .querySelector('.state').textContent"""
+      .find((n) => n.className === "state").textContent"""
     assert page.evaluate(one) == "stopped early: no test can show R1: judged by eye"
 
 
@@ -279,7 +279,8 @@ def test_the_register_count_opens_the_seeds_view(board_url, chromium) -> None:
     page.wait_for_function(
         "() => /open seed/.test(document.getElementById('seeds').getAttribute('aria-label'))"
     )
-    assert count.get_attribute("aria-label") == "4 open seeds"
+    # 455 R2: what can start now, the waiting idea left out.
+    assert count.get_attribute("aria-label") == "3 open seeds"
 
     seed = page.locator('section.designing .card.seed[data-seed="2026-11-20-1"]')
     assert seed.locator(".state").inner_text().startswith("the spec-writer is running")
@@ -290,7 +291,8 @@ def test_the_register_count_opens_the_seeds_view(board_url, chromium) -> None:
     assert page.evaluate("() => document.getElementById('d-files').hidden")
     marked = page.locator(".seed-row.next-up")
     assert marked.count() == 1 and marked.get_attribute("aria-current") == "true"
-    assert "2026-11-02-1" in marked.inner_text() and "severity high" in marked.inner_text()
+    # 455 R25: the row leads with its kind, a bug's severity beside it.
+    assert "2026-11-02-1" in marked.inner_text() and "bug · high" in marked.inner_text()
     assert "Drafts lose their title on save" in page.locator("#d-doc p").first.inner_text()
     assert 'After: "Reopen saved drafts"' in page.locator("#d-doc").inner_text()
 
@@ -322,12 +324,21 @@ def test_a_machine_wait_shows_on_its_card(board_url, chromium) -> None:
         page.goto(url)
         line = page.locator('.card[data-change="001-draft-labels"] .machine-wait')
         line.wait_for()
+        # 455 R21: one line, its icons labelled, the whole wait in words its title.
         assert re.fullmatch(
-            r"waiting for the machine: place 1 · gate · .+ · memory pressure", line.inner_text()
-        ), line.inner_text()
+            r"waiting for the machine: place 1 · gate · .+ · memory pressure",
+            line.get_attribute("title"),
+        ), line.get_attribute("title")
+        assert re.fullmatch(r"#1 · 3 slots ·\s*\S+", line.inner_text()), line.inner_text()
+        labels = line.locator("svg").evaluate_all(
+            "(ns) => ns.map((n) => n.getAttribute('aria-label'))"
+        )
+        assert labels == ["waiting for the machine", "memory pressure"], labels
         assert page.locator(".machine-wait").count() == 1
         strip = page.locator("#gate-queue")
-        assert re.search(r"\d+ of \d+ slots in use", strip.inner_text()), strip.inner_text()
+        meter = strip.locator(".meter")
+        assert re.fullmatch(r"\d+ of \d+ slots used", meter.get_attribute("aria-label"))
+        assert "slots in use" not in strip.inner_text()
         assert "memory pressure" in strip.inner_text()
     finally:
         factory._drop_ticket(common, token, fd)
@@ -338,6 +349,8 @@ def test_a_machine_wait_shows_on_its_card(board_url, chromium) -> None:
 STATE = "() => fetch('/state.json').then((r) => r.json())"
 LINKS = """() => [...document.querySelectorAll('#states a')]
   .map((a) => [a.textContent, a.getAttribute('href')])"""
+# 455 R10: Needs you and Stalled share the attention band.
+ANCHORS = ["needs-you", "needs-you", "planned", "designing", "building", "ready", "landing"]
 SECTIONS = """() => [...document.querySelectorAll('#board section.col')]
   .map((s) => [s.getAttribute('aria-label'), s.id])"""
 HEADS = """() => [...document.querySelectorAll('#d-files h5, #d-files .fold-files')]
@@ -365,9 +378,9 @@ def _counts(st: dict) -> dict[str, int]:
 
 @pytest.mark.browser
 def test_the_header_reads_in_order(board_url, chromium) -> None:
-    """450 R5: the header's Seeds button first, named by its count; the repo over its open count
-    and base; a link per state, Needs you first, each with its column's count and its anchor;
-    then the collapse and theme switches."""
+    """450 R5, 455 R3, R10: the header's Seeds button first, named by its count; the repo over its
+    open count; a link per state, Needs you first, each with its column's count and its anchor,
+    Needs you's and Stalled's the attention band; then the collapse and theme switches."""
     root, url = board_url
     page = chromium.new_page()
     st = _loaded(page, url)
@@ -375,13 +388,15 @@ def test_the_header_reads_in_order(board_url, chromium) -> None:
         "() => [...document.querySelector('header').children].map((n) => n.id || n.className)"
     )
     assert kids == ["seeds", "where", "states", "collapse-all", "theme"], kids
-    assert page.get_by_role("button", name="4 open seeds").count() == 1
-    assert page.locator("#seeds").inner_text().split() == ["Seeds", "4"]
+    assert page.get_by_role("button", name="3 open seeds").count() == 1
+    assert page.locator("#seeds").inner_text().split() == ["Seeds", "3"]
     open_count = sum(c["stage"] not in ("shipped", "dropped") for c in st["changes"])
-    assert page.locator("#totals").inner_text() == f"{open_count} open · base main"
+    # 455 R3: the open count alone, never the base branch.
+    assert page.locator("#totals").inner_text() == f"{open_count} open"
     counts = _counts(st)
     want = [
-        [f"{label} {counts[key]}", f"#col-{key}"] for label, key in zip(ORDER, KEYS, strict=True)
+        [f"{label} {counts[key]}", f"#col-{anchor}"]
+        for label, key, anchor in zip(ORDER, KEYS, ANCHORS, strict=True)
     ]
     assert page.evaluate(LINKS) == want
     assert all(counts[key] for key in ("needs-you", "stalled")), counts
@@ -389,39 +404,85 @@ def test_the_header_reads_in_order(board_url, chromium) -> None:
 
 @pytest.mark.browser
 def test_the_attention_band_leads_the_flow(board_url, chromium) -> None:
-    """450 R6: at a desktop's width and a phone's, Needs you and Stalled lead the board's columns
-    in the DOM, side by side on the desktop and stacked on the phone, over a divider counting the
-    flow, then the flow's five columns, in one row on the desktop."""
+    """450 R6, 455 R10, R11: at a desktop's width and a phone's, one attention section leads the
+    board, headed by both counts, its one gallery the Needs you cards and then the Stalled ones,
+    each told by its stripe; then a divider counting the flow, then the flow's five columns, in
+    one row on the desktop."""
     root, url = board_url
+    flow_keys = KEYS[2:]
     for width in (1280, 600):
         page = chromium.new_page(viewport={"width": width, "height": 900})
         st = _loaded(page, url)
         sections = page.evaluate(SECTIONS)
-        assert sections == [[label, f"col-{key}"] for label, key in zip(ORDER, KEYS, strict=True)]
-        flow = sum(n for key, n in _counts(st).items() if key not in ("needs-you", "stalled"))
+        assert sections == [["Needs you and Stalled", "col-needs-you"]] + [
+            [label, f"col-{key}"] for label, key in zip(ORDER[2:], flow_keys, strict=True)
+        ], sections
+        counts = _counts(st)
+        band = page.locator("#col-needs-you")
+        needing = counts["needs-you"] + len(st["deploys"])
+        assert band.locator("h2").text_content() == (
+            f"Needs you {needing} · Stalled {counts['stalled']}"
+        )  # fmt: skip
+        classes = band.locator(".cards > *").evaluate_all(
+            "(ns) => ns.map((n) => (n.querySelector('.card') || n).className)"
+        )
+        assert classes == sorted(classes, key=lambda c: "stalled" in c), "Needs you, then Stalled"
+        assert sum("stalled" in c for c in classes) == counts["stalled"], classes
+        stripes = band.locator(".card").evaluate_all(
+            "(ns) => ns.map((n) => [getComputedStyle(n).borderLeftWidth, "
+            "getComputedStyle(n).backgroundColor === getComputedStyle(document.body.querySelector("
+            "'.flow .card') || n).backgroundColor])"
+        )
+        assert all(w == "3px" for w, _ in stripes), stripes
+        flow = sum(n for key, n in counts.items() if key not in ("needs-you", "stalled"))
         assert page.locator("#board .divider").inner_text().upper() == f"WORKFLOW · {flow} IN FLOW"
-        boxes = {key: page.locator(f"#col-{key}").bounding_box() for key in KEYS}
-        needs, stalled = boxes["needs-you"], boxes["stalled"]
+        boxes = {key: page.locator(f"#col-{key}").bounding_box() for key in flow_keys}
+        assert all(boxes[key]["y"] > band.bounding_box()["y"] for key in flow_keys)
         if width == 1280:
-            assert needs["y"] == stalled["y"] and stalled["x"] > needs["x"], (needs, stalled)
-            tops = {boxes[key]["y"] for key in KEYS[2:]}
+            tops = {boxes[key]["y"] for key in flow_keys}
             assert len(tops) == 1, f"the flow in one row: {tops}"
-        else:
-            assert stalled["y"] > needs["y"] and stalled["x"] == needs["x"], (needs, stalled)
         page.close()
 
 
 @pytest.mark.browser
+def test_an_empty_attention_band_is_one_quiet_line(board_url, chromium) -> None:
+    """455 R10, R13: with nothing needing the person and nothing stalled, the band is its heading
+    alone, `quiet`; an empty flow column shows its dashed-card icon, labelled, and no sentence."""
+    _, url = board_url
+    page = chromium.new_page(viewport={"width": 1280, "height": 900})
+    _loaded(page, url)
+    seen = page.evaluate("""() => fetch('/state.json').then((r) => r.json()).then((st) => {
+      st.deploys = [];
+      st.changes = st.changes.filter((c) => c.column !== "needs-you" && c.column !== "stalled"
+        && c.column !== "planned");
+      render(st);
+      const band = document.getElementById("col-needs-you");
+      const empty = document.querySelector("#col-planned .empty svg");
+      return [band.className, band.textContent, band.children.length,
+              empty && empty.getAttribute("aria-label"),
+              document.getElementById("col-planned").textContent];
+    })""")
+    assert seen[:3] == ["col needs-you attention quiet", "Needs you 0 · Stalled 0", 1], seen
+    assert seen[3] == "empty" and "nothing waiting here" not in seen[4], seen
+
+
+@pytest.mark.browser
 def test_the_strip_names_what_waits_on_others(board_url, chromium) -> None:
-    """450 R7: the Machine strip is one row of the pool, the gate queue and, for the fixture's held
-    change, a Waiting on others row naming what it waits on and why."""
+    """450 R7, 455 R7: the Machine strip is one row of the pool, the gate queue and, for the
+    fixture's held change, a Waiting on others row naming what it waits on, why, and since its
+    hold."""
     root, url = board_url
     page = chromium.new_page(viewport={"width": 1280, "height": 900})
     _loaded(page, url)
     strip = page.locator("#gate-queue")
-    assert re.search(r"\d+ of \d+ slots in use", strip.inner_text()), strip.inner_text()
+    # 455 R4: the heading line's memory word; R7: how long the held change has waited.
+    assert "mem " in strip.locator(".m-headline").inner_text(), strip.inner_text()
     row = strip.locator(".m-part", has_text="Waiting on others").locator("li")
-    assert row.count() == 1 and row.inner_text().split() == ["018", "waits", "on", "005", "held"]
+    words = row.inner_text().split()
+    # 455 R32: a plain hold, with no `APPROVES:` line, asks when they land.
+    assert row.count() == 1 and words[:5] == ["018", "waits", "on", "005", "paused"], words
+    assert "paused · asks when they land" in row.inner_text(), row.inner_text()
+    assert row.locator(".waited").get_attribute("title") == "waiting since it was held"
     assert row.get_attribute("title").startswith("next: waits on 005 to land")
     parts = strip.locator(":scope > .m-part")
     tops = {parts.nth(i).bounding_box()["y"] for i in range(parts.count())}
@@ -507,7 +568,7 @@ def test_the_theme_switch_is_remembered(board_url, chromium) -> None:
 def test_the_seeds_drawer_filters_from_the_left(board_url, chromium) -> None:
     """450 R10: the register opens from the left; its pills show every seed, those ready to build
     or those needing a decision, by `status`'s groups, the waiting seeds under All alone, and the
-    pill chosen holds across a poll; Next up is boxed with a Copy button."""
+    pill chosen holds across a poll; Next up is boxed with a copy button."""
     root, url = board_url
     page = chromium.new_page(viewport={"width": 1280, "height": 900})
     st = _loaded(page, url)
@@ -521,7 +582,7 @@ def test_the_seeds_drawer_filters_from_the_left(board_url, chromium) -> None:
         assert page.locator(f'[data-filter="{key}"]').get_attribute("aria-pressed") == "true"
         want = [r["id"] for r in rows if key == "all" or r["group"] == key]
         assert want, key
-        got = page.locator("#d-doc .seed-group .seed-row .num").all_inner_texts()
+        got = page.locator("#d-doc .seed-group .seed-row .seed-id").all_inner_texts()
         assert got == want, (key, got)
         assert page.locator("#d-doc .seed-waiting").count() == (key == "all"), key
     assert 'After: "Reopen saved drafts"' in page.locator("#d-doc .seed-waiting").inner_text()
@@ -536,7 +597,7 @@ def test_the_seeds_drawer_filters_from_the_left(board_url, chromium) -> None:
 
     box = page.locator("#d-doc .next-box")
     assert st["register"]["next"]["command"] in box.inner_text()
-    assert box.locator("button.copy").inner_text() == "Copy"
+    assert box.locator("button.copy").get_attribute("aria-label") == "Copy command"
 
 
 # A rejecting `writeText`, set before the board's own script reads `navigator.clipboard`.
@@ -549,9 +610,10 @@ REJECT_COPY = (
 def _copy_says(
     chromium, url: str, permissions: list[str], init: str | None
 ) -> tuple[str, str | None, str]:
-    """The register drawer's Next up Copy button, clicked in a context granted `permissions` and
-    running `init` before the page: its text once it no longer says `Copy`, what the clipboard
-    then holds (`None` unless it said `Copied`), and the next seed's command it copies."""
+    """The register drawer's Next up copy button, clicked in a context granted `permissions` and
+    running `init` before the page: its label once it no longer says `Copy command`, what the
+    clipboard then holds (`None` unless it said `Copied`), and the next seed's command it copies.
+    455 R27: the live region says the same, and the button keeps its icon."""
     context = chromium.new_context(viewport={"width": 1280, "height": 900}, permissions=permissions)
     if init:
         context.add_init_script(init)
@@ -559,18 +621,24 @@ def _copy_says(
     st = _loaded(page, url)
     page.locator("#seeds").click()
     button = page.locator("#d-doc .next-box button.copy")
-    assert button.inner_text() == "Copy"
+    assert button.get_attribute("aria-label") == "Copy command" and button.inner_text() == ""
     button.click()
-    page.wait_for_function("() => document.querySelector('.next-box .copy').textContent !== 'Copy'")
-    said = button.inner_text()
+    page.wait_for_function(
+        "() => document.querySelector('.next-box .copy')"
+        ".getAttribute('aria-label') !== 'Copy command'"
+    )
+    said = button.get_attribute("aria-label")
+    assert button.get_attribute("title") == said
+    assert page.locator("#d-live").inner_text() == said
+    assert button.locator("svg").count() == 1, "the icon stays"
     held = page.evaluate("() => navigator.clipboard.readText()") if said == "Copied" else None
     return said, held, st["register"]["next"]["command"]
 
 
 @pytest.mark.browser
 def test_the_next_seeds_copy_says_copied(board_url, chromium) -> None:
-    """450 R10: with the clipboard granted, Copy puts the next seed's command on it and says
-    `Copied`, never `Copy failed`."""
+    """450 R10, 455 R27: with the clipboard granted, the copy button puts the next seed's command
+    on it and says `Copied`, never `Copy failed`."""
     _, url = board_url
     said, held, command = _copy_says(chromium, url, ["clipboard-read", "clipboard-write"], None)
     assert said == "Copied", said
@@ -579,8 +647,8 @@ def test_the_next_seeds_copy_says_copied(board_url, chromium) -> None:
 
 @pytest.mark.browser
 def test_the_next_seeds_copy_says_when_it_failed(board_url, chromium) -> None:
-    """450 R10: a clipboard that rejects the write makes Copy say `Copy failed`, never
-    `Copied`."""
+    """450 R10, 455 R27: a clipboard that rejects the write makes the copy button say `Copy
+    failed`, never `Copied`."""
     _, url = board_url
     said, _, _ = _copy_says(chromium, url, ["clipboard-read", "clipboard-write"], REJECT_COPY)
     assert said == "Copy failed", said
@@ -618,3 +686,17 @@ def test_the_change_drawer_groups_its_files(board_url, chromium) -> None:
     gate.click()
     assert gate.get_attribute("aria-current") == "true"
     assert early.get_attribute("aria-current") == "false"
+
+
+@pytest.mark.browser
+def test_a_cards_size_line_names_its_builder(board_url, chromium) -> None:
+    """455 R15, R16: the fixture's building run shows its tier, review depth and the builder's
+    model from its session's start row, each icon labelled in words."""
+    _, url = board_url
+    page = chromium.new_page(viewport={"width": 1280, "height": 900})
+    _loaded(page, url)
+    size = page.locator('.card[data-change="005-draft-sharing"] .size')
+    labels = size.locator("svg").evaluate_all("(ns) => ns.map((n) => n.getAttribute('aria-label'))")
+    assert labels[0].startswith("Tier "), labels
+    assert labels[2:] == ["light review", "builder model opus, high effort"], labels
+    assert "opus" in size.inner_text() and "light" in size.inner_text()

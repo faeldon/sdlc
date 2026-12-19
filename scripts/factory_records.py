@@ -377,6 +377,20 @@ def held(folder: Path) -> list[str] | None:
     return None
 
 
+def held_since(folder: Path) -> str | None:
+    """When the change was held (455 R8): `runs/held.md`'s first `SINCE:` stamp, as
+    `holding.held_record()` reads it, or None where that reads no record (no readable file, or no
+    `HELD:` line) or the record has no `SINCE:`. Pinned to it by a test. Never raises."""
+    try:
+        text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if held(folder) is None:
+        return None
+    return next((m.group(1) for m in map(SINCE_RE.match, lines) if m), None)
+
+
 def held_approves(folder: Path) -> str | None:
     """What an unspent hold approves (303 R9): `build` or `spec`, from its `APPROVES:` line, or
     None for a plain hold, one with no `HELD:` line, or one `hold --release` spent. A copy of
@@ -927,35 +941,21 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
     `UNRUN` note lists shows its verdict as `UNRUN`, never the one it wrote, since `verdicts`
     never counts it (421); `ledger`, the records ledger's path, vouches for the note."""
     unrun = _unrun(folder, ledger, problems)
-    rounds = []
     base = folder / "reviews"
     dirs = [p for p in base.glob("round-*") if p.is_dir() and p.name[6:].isdigit()]
-    for path in sorted(dirs, key=lambda p: int(p.name[6:])):
-        n = int(path.name[6:])
-        reviews = {}
-        for file in sorted(path.glob("*.md")):
-            if file.name == VERIFIED:
-                continue
-            if f"reviews/{path.name}/{file.name}" in unrun:
-                reviews[file.stem] = {"verdict": "UNRUN", "changes": 0}
-                continue
-            lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
-            answer = opening(lines, VERDICT_RE)
-            if not answer:
-                problems.append(no_verdict(n, file.stem))
-                continue
-            at, m = answer
-            changes = sum(1 for line in lines[at + 1 :] if CHANGE_RE.match(line))
-            reviews[file.stem] = {"verdict": m.group(1), "changes": changes}
-        verified = None
-        if (path / VERIFIED).is_file():
-            lines = (path / VERIFIED).read_text(encoding="utf-8", errors="replace").splitlines()
-            verified = {
-                "kept": sum(1 for line in lines if KEPT_RE.match(line)),
-                "dropped": sum(1 for line in lines if DROPPED_RE.match(line)),
-            }
-        built = (folder / "build" / f"round-{n}.md").is_file()
-        rounds.append({"round": n, "built": built, "reviews": reviews, "verified": verified})
+    rounds = [
+        _round(folder, "round", int(p.name[6:]), unrun, problems, ledger)
+        for p in sorted(dirs, key=lambda p: int(p.name[6:]))
+    ]
+    # The landing's rounds (455 R19), from its review folders and its gate records alike; a
+    # landing reply that won't read is its own track's to say, never a problem here.
+    landed = {int(p.name[5:]) for p in base.glob("land-*") if p.is_dir() and p.name[5:].isdigit()}
+    landed |= {
+        int(m.group(1))
+        for p in (folder / "build").glob("land-*.gate.md")
+        if (m := re.match(r"^land-(\d+)\.gate\.md$", p.name))
+    }
+    land_rounds = [_round(folder, "land", n, unrun, [], ledger) for n in sorted(landed)]
     built = sorted(
         int(p.stem[6:]) for p in (folder / "build").glob("round-*.md") if p.stem[6:].isdigit()
     )
@@ -991,8 +991,58 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
         "assumed": assumed, "cost": cost(folder), "reconsider": read["reconsider"],
         "ledger_lines": ledger_lines, "reasons": read["reasons"], "looks": read["looks"],
         "accept": accept_verdict(folder), "specifying": read["specifying"],
-        "findings": read["findings"],
+        "findings": read["findings"], "land_rounds": land_rounds,
     }  # fmt: skip
+
+
+def _round(
+    folder: Path, kind: str, n: int, unrun: dict[str, str], problems: list[str],
+    ledger: Path | None,
+) -> dict:  # fmt: skip
+    """One review round of `kind` (`round`, or a landing's `land`), as a card shows it: each
+    reply's verdict and its changes (`UNRUN` for one the `UNRUN` note lists, one with no verdict
+    a line added to `problems`), the arbiter's kept and dropped counts, whether its builder
+    reported (`build/<kind>-<n>.md`), and its gate (`round_gate()`)."""
+    path = folder / "reviews" / f"{kind}-{n}"
+    reviews = {}
+    for file in sorted(path.glob("*.md")):
+        if file.name == VERIFIED:
+            continue
+        if f"reviews/{path.name}/{file.name}" in unrun:
+            reviews[file.stem] = {"verdict": "UNRUN", "changes": 0}
+            continue
+        lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+        answer = opening(lines, VERDICT_RE)
+        if not answer:
+            problems.append(no_verdict(n, file.stem, kind))
+            continue
+        at, m = answer
+        changes = sum(1 for line in lines[at + 1 :] if CHANGE_RE.match(line))
+        reviews[file.stem] = {"verdict": m.group(1), "changes": changes}
+    verified = None
+    if (path / VERIFIED).is_file():
+        lines = (path / VERIFIED).read_text(encoding="utf-8", errors="replace").splitlines()
+        verified = {
+            "kept": sum(1 for line in lines if KEPT_RE.match(line)),
+            "dropped": sum(1 for line in lines if DROPPED_RE.match(line)),
+        }
+    built = (folder / "build" / f"{kind}-{n}.md").is_file()
+    gate = round_gate(folder, f"build/{kind}-{n}.gate.md", ledger)
+    return {"round": n, "built": built, "reviews": reviews, "verified": verified, "gate": gate}
+
+
+def round_gate(folder: Path, rel: str, ledger: Path | None) -> str | None:
+    """The last verdict of the gate record at `rel` in `folder` (455 R19), as `file_notes()` reads
+    it, only while the records ledger at `ledger` vouches for it: None with no record, no ledger,
+    an unvouched record or no verdict, so an unvouched gate never reads green."""
+    try:
+        text = (folder / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if ledger is None or not vouched_in(ledger, folder.name, rel, text):
+        return None
+    verdicts = [a["verdict"] for a in read_gate_attempts(text)]
+    return verdicts[-1] if verdicts else None
 
 
 def accept_verdict(folder: Path) -> str | None:
@@ -1633,6 +1683,26 @@ def session_models(show) -> dict[str, str]:
         if isinstance(row, dict) and isinstance(row.get("session"), str) and isinstance(model, str):
             models[row["session"]] = model
     return models
+
+
+# What each session the factory starts started with (454 R5): one JSON row a session, its
+# `session`, `role`, `model` and `effort`, written as it starts. `factory.py`'s name, pinned.
+SESSION_STARTS = Path("runs") / "session-start.jsonl"
+
+
+def builder_model(folder: Path) -> dict | None:
+    """The builder's `{"model", "effort"}` for a card (455 R16): the newest `builder` row of
+    `SESSION_STARTS`, written as its session starts, else of `COSTS`, written as it ends; a row
+    that won't parse, or names no model, is passed over; None without one. Display only: it
+    decides nothing, and reads no ledger."""
+    for rel in (SESSION_STARTS, COSTS):
+        rows = _json_rows(_text_or_empty(folder / rel))
+        found = [r for r in rows if r.get("role") == "builder" and isinstance(r.get("model"), str)]
+        if found:
+            effort = found[-1].get("effort")
+            return {"model": found[-1]["model"],
+                    "effort": effort if isinstance(effort, str) else None}  # fmt: skip
+    return None
 
 
 def gate_kind(name: str) -> str | None:

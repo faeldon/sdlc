@@ -2533,9 +2533,7 @@ def test_new_writes_opened_under_github_numbering(tmp_path, gh) -> None:
     root = _repo(tmp_path)
     text = (_open(root) / "intent.md").read_text(encoding="utf-8")
     [stamp] = sdlc.frontmatter_list(text, "opened")
-    assert sdlc.closing.opened_at(text) == datetime.strptime(stamp, "%Y-%m-%dT%H:%MZ").replace(
-        tzinfo=UTC
-    )
+    assert sdlc.opened_at(text) == datetime.strptime(stamp, "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC)
 
 
 def test_close_times_a_factory_change_from_its_run_files(tmp_path, gh, capsys, monkeypatch):
@@ -2891,7 +2889,7 @@ def test_a_change_opened_after_its_close_says_bad_opened(tmp_path, gh, capsys, m
     root = _repo(tmp_path)
     name = _lead_shipped(root, monkeypatch, "2026-10-01T14:00Z")
     intent = _git(root, "show", f"{name}:.sdlc/work/{name}/intent.md")
-    assert sdlc.closing.opened_at(intent) > CLOSED_AT, "a time that parses, not a malformed one"
+    assert sdlc.opened_at(intent) > CLOSED_AT, "a time that parses, not a malformed one"
     code, out = _close(root, capsys, "001")
     assert code == 0 and not _on_main(root, name), out
     body = _git(root, "log", "-1", "--format=%B", "main")
