@@ -85,7 +85,10 @@ What `retro` gives:
   window, their sums and `agent_share`, agent against agent, response and away), `wip` (each
   change's span is its `Close` commit's time less its `elapsed`; how many ran at once, median and
   most), `capacity` (changes by how many ran at once, `1`, `2`, `3+`, each `n` and its medians),
-  `rework` and `escapes`. The four timed views rest on `measured` alone, null with none: never
+  `rework` (its counts, with `by_approval`, the window's links by the reworked change's approval
+  over that class's closed changes, and `by_version`, every declared link within `horizon_days`
+  of the reworked change's close by its plugin version, `shown` or `not_yet` as `rate.by_version`
+  is) and `escapes`. The four timed views rest on `measured` alone, null with none: never
   read as zero. `report`: the path `retro-commit` writes them to, rendered from
   `templates["retro.md"]`; `sdlc.py retro --report` prints it.
 - `by_way`: the factory against the person's own changes, and those whose `Close` records no way
@@ -126,7 +129,9 @@ What `retro` gives:
   evidence the review saw it), `trailer` (only the counts) or `unknown`, which is never a clean
   review; each escape's `named` counts its findings that name it. Then `unattributed`, the bugs
   no one tied to a change; `rate`, the escapes per closed change in this window by report date
-  (split by the introducing change's way in `window.by_way`, with `older`, those from changes
+  (split by the introducing change's way in `window.by_way`, and by who approved its landing in
+  `window.by_approval`: `person`, `auto`, `autopilot`, `shipped` (no `Sdlc-Landed`) and
+  `unrecorded`, each apart, never folded together; with `older`, those from changes
   closed before the window, and `unplaced`, those from no closed change) and the one before, and
   its `trend` (`up`, `down`, `flat`, or `unknown` when either window is too small to say);
   `rate.by_close`, the same bugs by the window their introducing change closed in, this one's and

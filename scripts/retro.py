@@ -2002,6 +2002,24 @@ WAYS = ("factory", "manual", "unknown")
 HANDS = ("hand", "skill", "unrecorded")
 
 
+# Who approved a change's landing (493), from its own commit's `Sdlc-Landed: by=`: the person,
+# the factory's own WAIT (`auto`), autopilot, each apart; `shipped` when its commit carries no
+# `Sdlc-Landed` (`/sdlc:ship` by hand, or before the trailer existed); `unrecorded` when history
+# holds no `Close` for it or the trailer names none of the three. Never folded into another.
+APPROVALS = ("person", "auto", "autopilot", "shipped", "unrecorded")
+
+
+def _approval(rec: dict | None) -> str:
+    """A closed change's `APPROVALS` class, from its `landed` record alone, never guessed."""
+    if rec is None:
+        return "unrecorded"
+    landed = rec.get("landed")
+    if landed is None:
+        return "shipped"
+    by = landed.get("by") if isinstance(landed, dict) else None
+    return by if by in ("person", "auto", "autopilot") else "unrecorded"
+
+
 def _hand(rec: dict | None) -> str:
     """A closed change's `HANDS` class, from its trailers' `by_hand`."""
     marked = ((rec or {}).get("metrics") or {}).get("by_hand")
@@ -2221,12 +2239,36 @@ def _previous_window(home: Path, trunk: str | None, since: dict | None) -> list[
     return sdlc.closed_changes(home, older, since["sha"])
 
 
+def rework_splits(
+    changes: list[dict], rework: list[dict], history: list[dict], today: date
+) -> dict:
+    """The rework links split by the reworked (earlier) change (493), for `process.rework`:
+    `by_approval`, the window's links (`rework`) under the reworked change's `_approval()` class
+    (`unrecorded` for one history doesn't hold, a dropped one included), over that class's
+    closed changes in the window, as `per_change` is over all of them; and `by_version`, every
+    link `history` declares (`_declared_links()`), counted under the reworked change's plugin
+    version within `ESCAPE_HORIZON_DAYS` of its close, by `_version_split()`'s rule."""
+    of = {c["name"]: c for c in history}
+    counts = Counter(_approval(of.get(r["reworks"])) for r in rework)
+    by_approval = {}
+    for a in APPROVALS:
+        closed = sum(_approval(c) == a for c in changes)
+        by_approval[a] = {"links": counts[a], "changes": closed,
+                          "per_change": _share(counts[a], closed)}  # fmt: skip
+    links, _ = _declared_links(history, {n: c["close_date"] for n, c in of.items()}, {})
+    hits = [(r["reworks"], of[r["change"]]["close_date"]) for r in links]
+    by_version = _version_split(of, hits, today, "links", "per_change")
+    return {"by_approval": by_approval, "by_version": by_version}
+
+
 def process_views(
     changes: list[dict], dropped: list[dict], rework: list[dict], questions: list[dict],
     bugs: dict, since: dict | None, today: date, previous: list[dict] | None = None,
+    splits: dict | None = None,
 ) -> dict:  # fmt: skip
     """The retrospective's process views, the report's figures: cycle time, throughput, where the
-    time went, how many changes ran at once and what that did to them, rework and escapes, and
+    time went, how many changes ran at once and what that did to them, rework (with `splits`,
+    `rework_splits()`'s, beside its counts) and escapes, and
     what ran underneath against `previous`, the last window's changes (`underneath()`). Only
     changes close measured (`Sdlc-Totals` with `elapsed`) are in the four timed views, which are
     None with none; the rest count every change. No figure combines them into one."""
@@ -2277,6 +2319,7 @@ def process_views(
             "reworked": len({r["reworks"] for r in rework}),
             "per_change": round(len(rework) / len(changes), 2) if changes else None,
             "questions": len(questions),
+            **(splits or {}),
         },
         "escapes": {
             "reported": sum((bugs.get("reported") or {}).values()),
@@ -2468,6 +2511,49 @@ def _by_hand_text(view: dict | None, bugs: dict | None) -> str:
         f"({view['unrecorded']} unrecorded):\n\n{stages}\n\n"
         + _table(["Introduced by a change run", "Escapes", "Changes", "Rate"], rows)
     )
+
+
+def _approval_text(bugs: dict | None) -> str:
+    """The escape rate by who approved the introducing change's landing (493), a row each of
+    `APPROVALS`; nothing before the split existed."""
+    rate = ((bugs or {}).get("rate") or {}).get("window", {}).get("by_approval")
+    if not rate:
+        return ""
+    rows = [[a, *(rate.get(a, {}).get(k) for k in ("escapes", "changes", "rate"))]
+            for a in APPROVALS]  # fmt: skip
+    return "\n\n" + _table(["Introduced by a change approved by", "Escapes", "Changes", "Rate"],
+                            rows)  # fmt: skip
+
+
+def _rework_splits_text(rework: dict) -> str:
+    """The rework links by the reworked change's approval and by its plugin version at close
+    (493), the young versions named on one line, as the escape rate's are; nothing without the
+    splits."""
+    text = ""
+    if approval := rework.get("by_approval"):
+        text += "\n\n" + _table(
+            ["Reworked change approved by", "Links", "Changes", "Links per change"],
+            [[a, *(approval[a][k] for k in ("links", "changes", "per_change"))]
+             for a in APPROVALS],
+        )  # fmt: skip
+    versions = rework.get("by_version") or {}
+    days = versions.get("horizon_days")
+    if versions.get("shown"):
+        text += (
+            f"\n\nBy the reworked change's plugin version at close, the links declared within "
+            f"{days} days of its close:\n\n"
+            + _table(
+                ["Version", "Changes", "Links", "Links per change"],
+                [
+                    [r[k] for k in ("version", "changes", "links", "per_change")]
+                    for r in versions["shown"]
+                ],
+            )  # fmt: skip
+        )
+    if versions.get("not_yet"):
+        named = ", ".join(f"{r['version']} (on {r['from']})" for r in versions["not_yet"])
+        text += f"\n\nRework links not yet {days} days past their newest change: {named}."
+    return text
 
 
 def _table(head: list[str], rows: list[list]) -> str:
@@ -3457,7 +3543,7 @@ def render_report(
         "rework": _table(
             ["Declared links", "Changes reworked", "Links per closed change", "Questions"],
             [[process["rework"][k] for k in ("links", "reworked", "per_change", "questions")]],
-        ),
+        ) + _rework_splits_text(process["rework"]),
         "escapes": _table(
             ["Reported", "Fixed", "Median days to fix", "Rate by report date",
              "Previous rate by report date", "Trend"],
@@ -3466,7 +3552,8 @@ def render_report(
         ) + _readings_text((figures.get("bugs") or {}).get("rate") or {})
         + _sources_text(process.get("review_sources") or {},
                           process.get("landing_catches"), w)
-        + _by_hand_text(process.get("by_hand"), figures.get("bugs")),  # fmt: skip
+        + _by_hand_text(process.get("by_hand"), figures.get("bugs"))
+        + _approval_text(figures.get("bugs")),  # fmt: skip
 
         "cycle": unmeasured, "time": unmeasured, "capacity": unmeasured,
         "spend": _spend_text(spend, w["closed"]),
@@ -3812,7 +3899,10 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     value = value_band(home, cfg, since, changes, bases, paths)
     workarounds, unknown = _workarounds(home, cfg, since, changes, dropped, bases)
     subtraction = _subtraction(home, cfg, since, changes, rows, rework)
-    process = process_views(changes, dropped, rework, questions, bugs, since, today, previous)
+    splits = rework_splits(changes, rework, sdlc.closed_changes(home, None, trunk), today)
+    process = process_views(
+        changes, dropped, rework, questions, bugs, since, today, previous, splits
+    )
     ways = by_way(changes, process["lead"], cost.pop("_landed"), bugs, since, today)
     shown = _surface(home, cfg, changes, since) if surface else None
     last = _last_rows(home, since)
@@ -4581,33 +4671,7 @@ def _rework(
         c["name"]: c["close_date"] for c in sdlc.closed_changes(home, None, trunk, read=False)
     }
     gone = {d["name"]: d["drop_date"] for d in sdlc.dropped_changes(home, None, trunk)}
-    links: dict[tuple[str, str], dict] = {}
-    problems: list[str] = []
-
-    def link(later: dict, ident: str, why: str) -> bool:
-        name = next((n for n in [*closed, *gone] if sdlc.names_change(n, ident)), None)
-        if name is None:
-            return False
-        if name != later["name"]:
-            row = links.setdefault((later["name"], name), {
-                "change": later["name"], "reworks": name, "via": [],
-                "days": sdlc._days_between(closed.get(name) or gone.get(name) or "",
-                                      later["close_date"]),
-            })  # fmt: skip
-            if name not in closed:
-                row["dropped"] = True
-            if why not in row["via"]:
-                row["via"].append(why)
-        return True
-
-    for rec in changes:
-        for ident in rec.get("reworks") or []:
-            if not link(rec, ident, "reworks"):
-                problems.append(f"{rec['name']}: reworks {ident!r} names no change")
-        for bug_id, fixed in ((rec.get("metrics") or {}).get("fixes") or {}).items():
-            by = str(fixed.get("introduced_by") or "")
-            if by and by != "unknown":
-                link(rec, by, f"bug {bug_id}")
+    links, problems = _declared_links(changes, closed, gone)
 
     # Which change wrote each commit in the window: its branch from where it started. A commit two
     # ranges share is the earlier change's.
@@ -4639,8 +4703,46 @@ def _rework(
                     hit["lines"] += 1
                     if path not in hit["files"]:
                         hit["files"].append(path)
-    questions = [hit for pair, hit in hits.items() if pair not in links]
-    return list(links.values()), questions, problems
+    pairs = {(r["change"], r["reworks"]) for r in links}
+    questions = [hit for pair, hit in hits.items() if pair not in pairs]
+    return links, questions, problems
+
+
+def _declared_links(
+    changes: list[dict], closed: dict[str, str], gone: dict[str, str]
+) -> tuple[list[dict], list[str]]:
+    """The rework links `changes` declare (`_rework()`'s rule, and the version split's over all
+    history, 493): each change's `reworks:` ids and its fixed bugs' `Introduced by:`, resolved
+    against the `closed` and dropped (`gone`) changes' close or drop dates, one link a pair with
+    every reason, and a problem for each `reworks:` id naming no change."""
+    links: dict[tuple[str, str], dict] = {}
+    problems: list[str] = []
+
+    def link(later: dict, ident: str, why: str) -> bool:
+        name = next((n for n in [*closed, *gone] if sdlc.names_change(n, ident)), None)
+        if name is None:
+            return False
+        if name != later["name"]:
+            row = links.setdefault((later["name"], name), {
+                "change": later["name"], "reworks": name, "via": [],
+                "days": sdlc._days_between(closed.get(name) or gone.get(name) or "",
+                                      later["close_date"]),
+            })  # fmt: skip
+            if name not in closed:
+                row["dropped"] = True
+            if why not in row["via"]:
+                row["via"].append(why)
+        return True
+
+    for rec in changes:
+        for ident in rec.get("reworks") or []:
+            if not link(rec, ident, "reworks"):
+                problems.append(f"{rec['name']}: reworks {ident!r} names no change")
+        for bug_id, fixed in ((rec.get("metrics") or {}).get("fixes") or {}).items():
+            by = str(fixed.get("introduced_by") or "")
+            if by and by != "unknown":
+                link(rec, by, f"bug {bug_id}")
+    return list(links.values()), problems
 
 
 # ---------------------------------------------------------------- workarounds (180)
@@ -5471,15 +5573,19 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     hand_of = {by: _hand(history[n]) if (n := introducer(by)) else "unrecorded"
                for _, by in attributed}  # fmt: skip
 
+    # And who approved its landing (493), `unrecorded` for one history doesn't hold.
+    approval_of = {by: _approval(history.get(introducer(by) or "")) for _, by in attributed}
+
     def window_rate(
         first: str | None, last: str | None, closed: int, way: str | None = None,
-        hand: str | None = None,
+        hand: str | None = None, approval: str | None = None,
     ):  # fmt: skip
         n = sum(
             (first is None or r >= first)
             and (last is None or r < last)
             and (way is None or way_of[by] == way)
             and (hand is None or hand_of[by] == hand)
+            and (approval is None or approval_of[by] == approval)
             for r, by in attributed
         )
         return {"escapes": n, "changes": closed, "rate": round(n / closed, 2) if closed else None}
@@ -5492,6 +5598,11 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     # And by whether the introducing change ran a stage by hand, over that class's changes.
     now["by_hand"] = {
         h: window_rate(start, None, sum(_hand(c) == h for c in changes), hand=h) for h in HANDS
+    }
+    # And by who approved the introducing change's landing, over that class's changes (493).
+    now["by_approval"] = {
+        a: window_rate(start, None, sum(_approval(c) == a for c in changes), approval=a)
+        for a in APPROVALS
     }
     bounds = sdlc.retrospectives(home, trunk)
     before = None
@@ -5592,10 +5703,22 @@ def _version_rates(
 ) -> dict:
     """The escape rate by plugin version at close (`_plugin_version()`, `mixed` and `unrecorded`
     left out) over an equal horizon (429 R5, R6): each version's closed changes, and the
-    attributed bugs reported within `ESCAPE_HORIZON_DAYS` of their introducing change's close.
-    A version is `shown` once its newest change closed that long before `today`, so every shown
-    row has had the whole horizon on every change; a younger one is `not_yet`, with the day it
-    gets there, and never a rate. Over all history, since a version spans windows."""
+    attributed bugs reported within `ESCAPE_HORIZON_DAYS` of their introducing change's close,
+    by `_version_split()`'s rule. Over all history, since a version spans windows."""
+    hits = [(introducer(by), reported) for reported, by in attributed]
+    return _version_split(history, hits, today, "escapes", "rate")
+
+
+def _version_split(
+    history: dict[str, dict], hits: list[tuple[str | None, str]], today: date, count: str,
+    ratio: str,
+) -> dict:  # fmt: skip
+    """`hits` (a change's name, or None, and the day it was hit) counted under the plugin version
+    the change closed with, over each version's closed changes in `history`, as `count` and its
+    share as `ratio`: the escape rate's (`_version_rates()`) and the rework links' (493). A hit
+    counts only within `ESCAPE_HORIZON_DAYS` of its change's close. A version is `shown` once its
+    newest change closed that long before `today`, so every shown row has had the whole horizon
+    on every change; a younger one is `not_yet`, with the day it gets there, and never a figure."""
     horizon = ESCAPE_HORIZON_DAYS
     of: dict[str, str] = {}
     rows: dict[str, dict] = {}
@@ -5604,24 +5727,23 @@ def _version_rates(
         if version in ("mixed", "unrecorded") or not rec.get("close_date"):
             continue
         of[name] = version
-        row = rows.setdefault(version, {"changes": 0, "escapes": 0, "newest": rec["close_date"]})
+        row = rows.setdefault(version, {"changes": 0, "hits": 0, "newest": rec["close_date"]})
         row["changes"] += 1
         row["newest"] = max(row["newest"], rec["close_date"])
-    for reported, by in attributed:
-        name = introducer(by)
+    for name, day in hits:
         if name not in of:
             continue
-        days = sdlc._days_between(history[name]["close_date"], reported)
+        days = sdlc._days_between(history[name]["close_date"], day)
         if days is not None and days <= horizon:
-            rows[of[name]]["escapes"] += 1
+            rows[of[name]]["hits"] += 1
     shown, not_yet = [], []
     for version in sorted(rows, key=_version_order):
         row = rows[version]
         age = sdlc._days_between(row["newest"], today.isoformat())
         if age is not None and age >= horizon:
             shown.append(
-                {"version": version, "changes": row["changes"], "escapes": row["escapes"],
-                 "rate": _share(row["escapes"], row["changes"])}
+                {"version": version, "changes": row["changes"], count: row["hits"],
+                 ratio: _share(row["hits"], row["changes"])}
             )  # fmt: skip
         else:
             reached = date.fromisoformat(row["newest"]) + timedelta(days=horizon)

@@ -614,6 +614,99 @@ def test_escape_rate_is_split_by_the_introducing_change_s_way(tmp_path: Path) ->
     assert sum(w["escapes"] for w in window["by_way"].values()) == window["escapes"] == 3
 
 
+def _approvals(root: Path) -> None:
+    """493: a person's, an auto and an autopilot landing and a hand ship, across two plugin
+    versions. 1.9.0's three changes closed in early September, 1.10.0's two in late October.
+    003 reworks 001 and fixes 002's bug within days; 005 fixes bugs from 001, 003, 004 and from
+    099, which no change in history is."""
+
+    def landed(by: str) -> tuple[str, ...]:
+        return (f"Sdlc-Landed: by={by}",)
+
+    def at(version: str, *fixes: str) -> tuple[str, ...]:
+        return (f"Sdlc-Runtime: plugin={version}", *fixes)
+
+    def fix(bug: str, by: str) -> str:
+        return f"Sdlc-Fixes: {bug} severity=high reported={bug[:10]} introduced_by={by}"
+
+    _close(root, "001-reopen-drafts", closed="2026-09-01", own=landed("person"),
+           trailers=at("1.9.0"))  # fmt: skip
+    _close(root, "002-draft-titles", closed="2026-09-02", own=landed("auto"),
+           trailers=at("1.9.0"))  # fmt: skip
+    _close(root, "003-keep-one-draft", closed="2026-09-10", reworks="[001]",
+           trailers=at("1.9.0", fix("2026-09-08-1", "002")))  # fmt: skip
+    _close(root, "004-list-drafts", closed="2026-10-15", own=landed("autopilot"),
+           trailers=at("1.10.0"))  # fmt: skip
+    _close(root, "005-share-drafts", closed="2026-10-20", own=landed("person"),
+           trailers=at("1.10.0", fix("2026-10-18-1", "004"), fix("2026-10-19-1", "001"),
+                       fix("2026-10-19-2", "003"), fix("2026-10-19-3", "099")))  # fmt: skip
+
+
+def test_escapes_are_split_by_who_approved_the_landing(tmp_path: Path) -> None:
+    """493: the window's escape rate by the introducing change's `Sdlc-Landed: by=`, over each
+    class's changes: a hand ship (no `Sdlc-Landed`) is `shipped`, an introducer history doesn't
+    hold `unrecorded`, and autopilot's landing is counted in neither `auto` nor `person`."""
+    root = _repo(tmp_path)
+    _approvals(root)
+    window = _retro(root)["bugs"]["rate"]["window"]
+    assert sdlc.retro.APPROVALS == ("person", "auto", "autopilot", "shipped", "unrecorded")
+    assert window["by_approval"] == {
+        "person": {"escapes": 1, "changes": 2, "rate": 0.5},
+        "auto": {"escapes": 1, "changes": 1, "rate": 1.0},
+        "autopilot": {"escapes": 1, "changes": 1, "rate": 1.0},
+        "shipped": {"escapes": 1, "changes": 1, "rate": 1.0},
+        "unrecorded": {"escapes": 1, "changes": 0, "rate": None},
+    }
+    assert sum(a["escapes"] for a in window["by_approval"].values()) == window["escapes"] == 5
+
+
+def test_rework_links_are_split_by_the_reworked_change_s_approval(tmp_path: Path) -> None:
+    """493: each declared link counts under its reworked (earlier) change's approval, over that
+    class's closed changes; the unsplit figures stay as they were."""
+    root = _repo(tmp_path)
+    _approvals(root)
+    rework = _retro(root)["process"]["rework"]
+    assert {k: rework[k] for k in ("links", "reworked", "per_change")} == {
+        "links": 5, "reworked": 4, "per_change": 1.0,
+    }  # fmt: skip
+    assert rework["by_approval"] == {
+        "person": {"links": 2, "changes": 2, "per_change": 1.0},
+        "auto": {"links": 1, "changes": 1, "per_change": 1.0},
+        "autopilot": {"links": 1, "changes": 1, "per_change": 1.0},
+        "shipped": {"links": 1, "changes": 1, "per_change": 1.0},
+        "unrecorded": {"links": 0, "changes": 0, "per_change": None},
+    }
+
+
+def test_rework_links_by_version_follow_the_escape_horizon(tmp_path: Path) -> None:
+    """493: a version's links are those declared within `ESCAPE_HORIZON_DAYS` of the reworked
+    change's close, over the version's closed changes in all history: 003's two links count, 005's
+    to 001 and 003, weeks later, don't. A version whose newest change is younger than the horizon
+    is `not_yet`, never a figure."""
+    root = _repo(tmp_path)
+    _approvals(root)
+    assert _retro(root)["process"]["rework"]["by_version"] == {
+        "horizon_days": 28,
+        "shown": [{"version": "1.9.0", "changes": 3, "links": 2, "per_change": 0.67}],
+        "not_yet": [{"version": "1.10.0", "changes": 2, "from": "2026-11-17"}],
+    }
+
+
+def test_the_report_shows_the_approval_and_rework_splits(tmp_path: Path) -> None:
+    """493: the escapes part gives the rate by approval, the rework part the links by approval
+    and by version, the young version named on one line."""
+    root = _repo(tmp_path)
+    _approvals(root)
+    text = sdlc.retro.retro_report(root, sdlc.load_config(root)[0], date(2026, 10, 24))
+    assert "| Introduced by a change approved by | Escapes | Changes | Rate |" in text
+    assert "| autopilot | 1 | 1 | 1 |" in text
+    assert "| Reworked change approved by | Links | Changes | Links per change |" in text
+    assert "| person | 2 | 2 | 1 |" in text
+    assert "| Version | Changes | Links | Links per change |" in text
+    assert "| 1.9.0 | 3 | 2 | 0.67 |" in text
+    assert "links not yet 28 days past their newest change: 1.10.0 (on 2026-11-17)." in text
+
+
 def test_a_closed_change_carries_its_fixes_line(tmp_path: Path) -> None:
     """168 R4: read as text, as `reworks:` is; [] with no line."""
     root = _repo(tmp_path)

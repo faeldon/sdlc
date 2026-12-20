@@ -1762,7 +1762,11 @@ history, everything since the last `Retrospective YYYY-MM-DD` commit: the change
 dropped (tier, impact, size, days open, the first paragraph of each problem, what they cost),
 rework (each change that fixed an earlier one, as declared on its intent's `reworks: [041]` line
 or by a fixed bug's `Introduced by:`, with `rework_questions` beside it: lines an earlier change
-wrote that a later one replaced, found by blame and asked about, never counted), open changes and
+wrote that a later one replaced, found by blame and asked about, never counted; `process.rework`
+splits the links by the reworked change, `by_approval` over each approval class's closed changes
+in the window, and `by_version` over every declared link in history within 28 days of the
+reworked change's close, by the plugin version it closed with, a version `shown` or `not_yet` as
+`rate.by_version`'s), open changes and
 seeds, release tags, the size of each skill, and what each change cost, from its `Close` commit's
 trailers. Its `origins` count the window's closed changes by their intent's `origin:` line, each a
 list of names: `host`, `self`, and `unknown` for a change with no line (every change closed before
@@ -1782,7 +1786,11 @@ saw the bug; each escape's `named` counts the findings that name it. `state` is 
 only the `Sdlc-Findings` counts are, and `unknown`, never a clean review, when neither is. Then
 how many no one tied to a change (`unattributed`); `rate`, the escapes per closed change in this
 window (with `window.by_way`, the same rate for each way: the bugs whose introducing change was
-built that way, over that way's changes closed in the window, null with none) and the one
+built that way, over that way's changes closed in the window, null with none, and
+`window.by_approval`, the same for who approved the introducing change's landing, from its
+`Sdlc-Landed: by=`: `person`, `auto`, `autopilot`, `shipped` when its commit has no
+`Sdlc-Landed`, or `unrecorded` when history holds no `Close` for it, never folded together) and
+the one
 between the two retrospectives before it, by the bugs' reported dates, with a `trend` of `up`,
 `down`, `flat`, or `unknown` when either window has fewer than five closed changes, and
 `window.older` and `window.unplaced`, how many of this window's came from changes closed before
