@@ -97,13 +97,6 @@ A lone change, or a train's tip, skips the landing gate when its last build gate
 Theme: factory
 Raised 2026-12-20.
 
-## [2026-12-20-20] [idea] The supervisor recommends landing a ready change now or waiting for named others, with its reasons
-
-When a change is ready, the person decides whether to land it alone or wait for a batch, from memory. The supervisor, which runs the builds, should recommend one, with its reasons, at handback and before the landing's question: the person still decides. The decision is judgment, not arithmetic, so the build and land skills hold a checklist the supervisor weighs, each consideration with the way it tends to lean: the host's deploy and cleanup (each close runs its deploy once and an owed or failed deploy stops a train, so a host with deploy steps lands one at a time), the change's nature (a sensitive or irreversible path, a migration, anything hard to undo lands alone), what waits on it (a hold, a `depends_on:`, a series, a bug it fixes or an issue it closes), how it relates to the changes in flight (whether landing together settles a conflict once or compounds it), where those changes really are (an open blocking decision, a second red gate or an escalation can mean hours, which a median can't see), this host's own landing gate time, the machine's load, and whether the person is leaving. The script supplies only facts it already holds (what is in flight and each one's step and open decisions, what waits on the change, the deploy and cleanup settings, risk signals, overlaps, the host's measured landing gate time, the machine reading, whether the gate can be reused), never a forecast or a rule that picks for the person. A separate landing agent isn't needed: the supervisor already holds the pipeline's state.
-After: 2026-12-20-19
-Theme: factory
-Raised 2026-12-20.
-
 ## [2026-12-20-21] [bug] status names /sdlc:close for a change a stopped train put back at stage: shipped
 
 When a landing train stops, it can leave changes committed on their branches at `stage: shipped`, put back to their pre-train commits. `status` (and the board) then list each under Needs you with `→ /sdlc:close NNN` (`_close_line()`), as for a change shipped by hand. Closing it by hand lands it without the train's tip gate. The right step is to land it again with `/sdlc-factory:land NNN`, which stacks and gates it. Seen in another repo: a supervisor had to tell the person to ignore status's advice for two put-back changes. To see it: stop a train after its first `commit` step, then run `sdlc.py status`.
@@ -146,6 +139,27 @@ Keep the record written at the `Close` commit, since it is what makes a crashed 
 
 Exit 0 removes the record, as now. A stop stops the train, as owed and failed both do now. Remove the `SDLC-OWED:` marker and its parsing (`deploy_outcome()`), `steps` and `deploy_steps()`, the `owed` and `failed` states, the board's `OWED_HINT` and guessed advice. The host decides what its exits mean and words its own next step in its output. No host is known to print the marker; it still lands in `.sdlc/deprecations.toml` and the release note, and its lines still show verbatim on a stopped card. Seen in another repo, where an exit-77 handoff read as failed and the pending card was briefly shown while the deploy ran. A host whose deploy may wait on a held resource keeps its own wait under `DEPLOY_TIMEOUT`.
 Paths: scripts/closing.py, scripts/sdlc.py, scripts/board.html, plugins/factory/scripts/landing.py, docs/REFERENCE.md, plugins/factory/skills/land/SKILL.md
+Theme: factory
+Origin: host
+Raised 2026-12-20.
+
+## [2026-12-20-26] [idea] The supervisor keeps the person oriented: where things stand and what's next, led by the person's ranked instructions
+
+When the factory is enabled, the person works out what's next from status lines, agent exits and memory, and a supervisor's own account of the queue drifts from what the scripts would say. In another repo, a supervisor answering from conversation memory missed open bugs, a standing hold and stalled changes until it read status and sweep, and its hand-written progress lines drifted. That supervisor kept a practice the person relied on: after every turn that did work, two parts, where things stand and what's next for the person. This makes that practice the factory supervisor's, in prose, read from the repo's existing commands, with no new scripts.
+
+The practice lives in plugins/factory/prompts/supervising.md, which the build and land skills name and the factory README describes as the first prompt a session reads rather than one factory.py hands an agent. Its first part, reading and judging, could later become a supervisor agent's instructions as it stands:
+- What to read: status, sweep, train and instruct --list, and what each instruction's own words say to check. Status is an input, never the answer: the supervisor picks the next action on its own judgment and doesn't explain where it differs.
+- The order of picks: an answer the person owes that blocks a running change, a step only the person can run, landing, a bug that blocks a lane, the next seed that serves a ranked instruction, outside work, releases.
+- Landing now or waiting, a judgment weighing the host's deploy and cleanup, the change's nature, what waits on it, the changes in flight and where they really are, the host's landing gate time, the machine's load, and whether the person is leaving. The script supplies facts, never a forecast or a rule (this takes in 2026-12-20-20).
+- Noise to filter: a repeated version note is said once a session, and a long preview is summarized as what changed, the full file named.
+Its second part is the person's session: the update after an agent, gate, check or train ends, something is filed, decided or answered, or the person asks, never by polling, and one line when nothing changed; every write still behind its own question; instructions recorded only on the person's words; reread after a context summary.
+
+The update: a focus block of the ranked instructions in rank order, each with where it stands, what was counted by a command kept apart from what the supervisor read elsewhere, with when; one ticked when the person marks it done, shown once and then gone. Then where things stand, three to six bullets, each naming the focus item it serves or none. Then next for you as a checklist, the person's steps written as exact commands, with a ! on those only the person can run, and items done since the last update shown ticked once.
+
+Instructions, redesigned, staying local and uncommitted in the git common dir: the person's words, free form and of any length, with no kinds, no required names, no machine-read conditions and no checked pointers. An optional rank: a ranked one (1 at the top) is a focus item; an unranked one is a standing instruction, applied as written and named in an update only when it changes what the supervisor does. Optional how-to-check words, which the supervisor drafts from what the repo already has (a command to run, a file or plan to read), shows the person and follows at each update. Only the person marks one done; the supervisor proposes it when it looks met. Only the person, or the supervisor on the person's words, writes one, which instruct's existing refusal in an agent's session already covers. Old lines read as unranked, their words unchanged. The board and status show ranked lines first.
+
+From Claude Code itself: a SessionStart hook with the compact matcher in the factory's own hooks file points the session back to supervising.md and the instructions after a summary; the reply's markdown checkboxes render next for you; /goal and a self-paced /loop stay optional for a stretch the person sets. The task list is left out: it is off on current models and isn't a record. Nothing else new: no brief command, no refs, no goals in the direction doc, no new guards.
+After: 2026-12-20-19
 Theme: factory
 Origin: host
 Raised 2026-12-20.
