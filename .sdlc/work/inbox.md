@@ -112,21 +112,6 @@ Cost: S
 Value: low
 Raised by: 488-deploy-reports-facts-only
 
-## [2026-12-20-33] [idea] The person's instructions get a short name and a panel of their own
-
-A few small improvements to the supervisor's orienting. The update's first part says "Focus
-priorities" in place of "Focus". The board shows the person's open instructions in a panel of
-its own, coloured apart from the queue strip, so it reads as the current focus at a glance,
-instead of one long run-on line of id, words, names and conditions.
-
-Each instruction also gets a short descriptive name that fits on one line (S1 "Build the newer
-milestones"), shown first in the panel and in the update. The person's exact words stay in the
-ledger and are shown when the line is opened. The supervisor drafts the name when it records an
-instruction and shows it beside the words, as it does the how-to-check words, and records it
-only as shown; the person may change it later through instruct --set.
-Theme: board
-Raised 2026-12-20.
-
 ## [2026-12-20-36] [idea] The supervisor may word a direction more clearly, for the person to approve
 
 Today a direction to a running change is recorded only in the person's exact words, or in words
@@ -181,3 +166,14 @@ and evaluating if they are tautological tests would be one of those evaluation c
 will incorporate. Maybe as part of an offline process, maybe through retrospective."
 Theme: tests
 Raised 2026-12-20.
+
+## [2026-12-20-39] [nit] Lead `instruct --hook`'s open lines with the instruction's name
+
+Left undone by 494-instruction-names-and-panel, filed as a nit when it landed: `instruct --hook` (after a context summary) still prints each open line's words, not its name. The intent didn't name the hook, so it was left as it is; leading its lines with the name would match `status`.
+See .sdlc/work/494-instruction-names-and-panel/notes.md in its commit.
+
+Theme: instructions
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: low
+Raised by: 494-instruction-names-and-panel
