@@ -2977,16 +2977,16 @@ def test_process_names_stay_out_of_the_commit(tmp_path: Path, monkeypatch, capsy
     root = _change(tmp_path, stage="build")
     folder = root / ".sdlc" / "work" / NAME
     answers = iter([True])
-    monkeypatch.setattr(factory, "memory_pressure", lambda: next(answers, None))
+    monkeypatch.setattr(factory.machine_pool, "memory_pressure", lambda: next(answers, None))
     monkeypatch.setattr(
-        factory,
+        factory.machine_pool,
         "memory_figures",
         lambda: {"wanted": 18 * gb, "has": 16 * gb, "parts": {}, "critical": False},
     )
-    monkeypatch.setattr(factory, "process_list", lambda: [
+    monkeypatch.setattr(factory.machine_pool, "process_list", lambda: [
         {"pid": 300, "ppid": 1, "bytes": 8 * gb, "name": name},
         {"pid": 400, "ppid": 1, "bytes": gb, "name": "python3"}])  # fmt: skip
-    monkeypatch.setattr(factory, "_factory_roots", lambda where: {400})
+    monkeypatch.setattr(factory.machine_pool, "_factory_roots", lambda where: {400})
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0 and out["parked"]["step"] == "agent", out
     reading = (factory._slot_dir(root) / factory.MACHINE_READING).read_text(encoding="utf-8")

@@ -4841,8 +4841,9 @@ def test_the_board_shows_the_gate_queue(repo) -> None:
     dead[0].write_text(json.dumps({"change": "009-gone", "level": "land", "dependents": 0,
                                    "pid": 1, "since": 1.0}), encoding="utf-8")  # fmt: skip
     dead[1].write_text("", encoding="utf-8")
-    tickets = [factory._take_ticket(common, "001-reopen-drafts", "normal", 1),
-               factory._take_ticket(common, "002-draft-history", "land", 0)]  # fmt: skip
+    tickets = [factory.machine_pool._take_ticket(common, "001-reopen-drafts", "normal", 1),
+               factory.machine_pool._take_ticket(common, "002-draft-history", "land",
+                                                 0)]  # fmt: skip
     try:
         before = sorted(p.name for p in common.glob("sdlc-factory-gate-*"))
         queue = board.state(repo)["gate_queue"]
@@ -4855,7 +4856,7 @@ def test_the_board_shows_the_gate_queue(repo) -> None:
         assert sorted(p.name for p in common.glob("sdlc-factory-gate-*")) == before
     finally:
         for token, fd in tickets:
-            factory._drop_ticket(common, token, fd)
+            factory.machine_pool._drop_ticket(common, token, fd)
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     strip = re.search(r"function gateQueue\(q, m, now\) \{(.*?)\n\}", page, re.S)
     assert strip and "h(" in strip.group(1) and "HTML" not in strip.group(1), "drawn by h()"
@@ -4867,9 +4868,10 @@ def test_the_board_strip_names_each_kind(repo) -> None:
     """355 R15: `/state.json`'s `gate_queue` carries each waiting step's `kind` and `weight`, and
     the page's `gateQueue()` draws both, with `h()`."""
     common = _common(repo)
-    tickets = [factory._take_ticket(common, "001-reopen-drafts", "normal", 0, "agent", 2),
-               factory._take_ticket(common, "002-draft-history", "land", 0, "accept",
-                                    7)]  # fmt: skip
+    tickets = [factory.machine_pool._take_ticket(common, "001-reopen-drafts", "normal", 0,
+                                                 "agent", 2),
+               factory.machine_pool._take_ticket(common, "002-draft-history", "land", 0,
+                                                 "accept", 7)]  # fmt: skip
     try:
         queue = board.state(repo)["gate_queue"]
         assert [(q["change"], q["kind"], q["weight"]) for q in queue] == [
@@ -4878,7 +4880,7 @@ def test_the_board_strip_names_each_kind(repo) -> None:
         ], queue
     finally:
         for token, fd in tickets:
-            factory._drop_ticket(common, token, fd)
+            factory.machine_pool._drop_ticket(common, token, fd)
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     strip = re.search(r"function gateQueue\(q, m, now\) \{(.*?)\n\}", page, re.S).group(1)
     assert "${g.kind}" in strip and "g.weight" in strip and "h(" in strip, strip
@@ -4892,7 +4894,7 @@ def _pool_of(root: Path, slots: int) -> dict:
     _write(root / ".sdlc" / "factory.toml", f"[machine]\nslots = {slots}\n")
     _git(root, "add", ".sdlc/factory.toml")
     _git(root, "commit", "-q", "-m", "the pool")
-    return factory.machine_of(slots)
+    return factory.machine_pool.machine_of(slots)
 
 
 def test_the_band_shows_the_slots_in_use_by_kind(repo) -> None:
@@ -4901,8 +4903,10 @@ def test_the_band_shows_the_slots_in_use_by_kind(repo) -> None:
     machine = _pool_of(repo, 10)
     assert board.state(repo)["machine"]["used"] == 0
     with (
-        factory.machine_slots(repo, machine, "003-draft-export", "gate", step="gate"),
-        factory.machine_slots(repo, machine, "001-reopen-drafts", "agent", step="agent"),
+        factory.machine_pool.machine_slots(repo, machine, "003-draft-export", "gate", step="gate"),
+        factory.machine_pool.machine_slots(
+            repo, machine, "001-reopen-drafts", "agent", step="agent"
+        ),
     ):
         got = board.state(repo)["machine"]
     assert got["slots"] == 10 and got["used"] == 8, got
@@ -4923,7 +4927,9 @@ def test_reading_the_machine_writes_nothing(repo) -> None:
         common / factory.HOLD_NAME.format("1-dead"),
         common / factory.HOLD_LOCK.format("1-dead"),
     ]
-    with factory.machine_slots(repo, machine, "003-draft-export", "agent", step="agent"):
+    with factory.machine_pool.machine_slots(
+        repo, machine, "003-draft-export", "agent", step="agent"
+    ):
         # Made once the live step holds its slots: taking them clears a dead hold (R4).
         _write(dead[0], json.dumps({"change": "009-gone", "kind": "gate", "step": "gate",
                                     "weight": 3, "slots": [0, 1, 2], "since": 1.0}))  # fmt: skip
@@ -4954,7 +4960,9 @@ def test_reading_the_machine_opens_no_slot_lock(repo, monkeypatch) -> None:
         opened.append(Path(path).name)
         return real(path, *a, **k)
 
-    with factory.machine_slots(repo, machine, "003-draft-export", "agent", step="agent"):
+    with factory.machine_pool.machine_slots(
+        repo, machine, "003-draft-export", "agent", step="agent"
+    ):
         monkeypatch.setattr(os, "open", spy)
         try:
             used = sdlc.machine_use(repo)
@@ -4971,16 +4979,16 @@ def test_a_card_says_its_step_waits_for_the_machine(repo) -> None:
     queue from 1, its kind, its wait and its cause; a card with none carries none."""
     common = _common(repo)
     tickets = [
-        factory._take_ticket(common, "003-draft-export", "land", 0, "gate", 3),
-        factory._take_ticket(common, "001-reopen-drafts", "normal", 0, "agent", 1),
-        factory._take_ticket(common, "099-not-on-board", "normal", 0, "gate", 1),
+        factory.machine_pool._take_ticket(common, "003-draft-export", "land", 0, "gate", 3),
+        factory.machine_pool._take_ticket(common, "001-reopen-drafts", "normal", 0, "agent", 1),
+        factory.machine_pool._take_ticket(common, "099-not-on-board", "normal", 0, "gate", 1),
     ]
     try:
-        factory._note_cause(common, tickets[0][0], "memory")
+        factory.machine_pool._note_cause(common, tickets[0][0], "memory")
         cards = _cards(repo)
     finally:
         for token, fd in tickets:
-            factory._drop_ticket(common, token, fd)
+            factory.machine_pool._drop_ticket(common, token, fd)
     wait = cards["003-draft-export"]["machine_wait"]
     assert (wait["place"], wait["kind"], wait["cause"]) == (1, "gate", "memory"), wait
     # 455 R21: the slots it waits to take, for its one line.
@@ -5032,7 +5040,9 @@ def test_the_strip_says_the_cpu_reading_beside_memory(repo, figures, said) -> No
     words, and with no memory figures, `mem –`."""
     machine = _pool_of(repo, 10)
     reading = {"pressure": False, "at": "2026-12-18T12:07:00Z", **figures}
-    with factory.machine_slots(repo, machine, "001-reopen-drafts", "agent", step="agent"):
+    with factory.machine_pool.machine_slots(
+        repo, machine, "001-reopen-drafts", "agent", step="agent"
+    ):
         # Written once the step holds its slots: taking them keeps a reading of its own.
         path = _common(repo) / factory.MACHINE_READING
         path.write_text(json.dumps(reading), encoding="utf-8")

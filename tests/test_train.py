@@ -5582,7 +5582,7 @@ def test_a_landing_gate_keeps_nothing_across_its_slot_wait(tmp_path, capsys, mon
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "gate")
     tree, num = Path(readings[-1]["worktree"]), readings[-1]["change"].split("-")[0]
-    real_slot, real_check = factory.machine_slots, factory._run_check
+    real_slot, real_check = factory.machine_pool.machine_slots, factory._run_check
     entered: list[dict] = []
 
     @contextlib.contextmanager
@@ -5597,7 +5597,7 @@ def test_a_landing_gate_keeps_nothing_across_its_slot_wait(tmp_path, capsys, mon
         assert not stale, f"kept across the slot wait: {stale}"
         return real_check(*args, **kwargs)
 
-    monkeypatch.setattr(factory, "machine_slots", slot)
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", slot)
     monkeypatch.setattr(factory, "_run_check", check)
     code, out = _run(capsys, factory.cmd_gate, tree, num, True)
     assert (code, out.get("verdict")) == (0, "PASS"), out
@@ -5609,7 +5609,7 @@ def test_a_build_rounds_gate_reads_a_tip_moved_in_its_slot_wait(tmp_path, capsys
     as it enters its slot, and reads the base's tip moved while it waited anew: no answer kept as
     it entered is still there when the host's check starts, and the tip it reads then is git's."""
     root, trees = _three(tmp_path, check="true", n=1)
-    real_slot, real_check = factory.machine_slots, factory._run_check
+    real_slot, real_check = factory.machine_pool.machine_slots, factory._run_check
     entered: list[dict] = []
     tips: list[tuple[str, str | None]] = []
 
@@ -5628,7 +5628,7 @@ def test_a_build_rounds_gate_reads_a_tip_moved_in_its_slot_wait(tmp_path, capsys
         tips.append((_git(root, "rev-parse", "main"), factory._git(root, "rev-parse", "main")))
         return real_check(*args, **kwargs)
 
-    monkeypatch.setattr(factory, "machine_slots", slot)
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", slot)
     monkeypatch.setattr(factory, "_run_check", check)
     code, out = _run(capsys, factory.cmd_gate, trees[0], "001")
     assert (code, out.get("verdict")) == (0, "PASS"), out

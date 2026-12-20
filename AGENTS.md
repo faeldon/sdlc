@@ -495,6 +495,9 @@ the factory (`outside_pressure()`, the reading's one rule), by the rules
 `plugins/factory/scripts/parking.py`'s docstring states, loaded and bound as `landing.py` is, with
 `ready`'s list; what a build waits on and the hold (`runs/held.md`, `hold`) live in
 `plugins/factory/scripts/holding.py`, its docstring their rules, loaded and bound the same way;
+the machine's pool (its slots, weights, queue, holds, readings and pressure) lives in
+`plugins/factory/scripts/machine_pool.py`, its docstring their rules, loaded and bound the same
+way, its constants left in `factory.py` for core's pins (491);
 every host command and agent session the factory starts gets its environment
 from `child_env()`, which leaves out the loops' markers and starts from `host_env()`, the
 environment without the plugin's own virtual environment that core's host commands get too (332),

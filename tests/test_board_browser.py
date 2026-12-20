@@ -316,9 +316,11 @@ def test_a_machine_wait_shows_on_its_card(board_url, chromium) -> None:
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
         capture_output=True, encoding="utf-8", check=True,
     ).stdout.strip())  # fmt: skip
-    token, fd = factory._take_ticket(common, "001-draft-labels", "normal", 0, "gate", 3)
+    token, fd = factory.machine_pool._take_ticket(
+        common, "001-draft-labels", "normal", 0, "gate", 3
+    )
     try:
-        factory._note_cause(common, token, "memory")
+        factory.machine_pool._note_cause(common, token, "memory")
         page = chromium.new_page()
         page.set_default_timeout(PATIENT)
         page.goto(url)
@@ -341,7 +343,7 @@ def test_a_machine_wait_shows_on_its_card(board_url, chromium) -> None:
         assert "slots in use" not in strip.inner_text()
         assert "memory pressure" in strip.inner_text()
     finally:
-        factory._drop_ticket(common, token, fd)
+        factory.machine_pool._drop_ticket(common, token, fd)
 
 
 # ---------------------------------------------------------------- 450: the redesign

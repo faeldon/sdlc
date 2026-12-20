@@ -69,7 +69,7 @@ where all of them pass. If any check fails, it waits and tries again on the next
 All three checks share one clock, `SLOT_WAIT`, shown as an hour in the README. An agent's single
 command has its own shorter clock, `COMMAND_WAIT`. What happens when a wait runs out depends on
 the step: README, *One machine budget*. The code is `machine_slots()` in
-`plugins/factory/scripts/factory.py`.
+`plugins/factory/scripts/machine_pool.py`.
 
 ## The queue
 

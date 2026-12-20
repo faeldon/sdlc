@@ -966,11 +966,11 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-one = factory.machine_of(1)
-with factory.machine_slots(Path(sys.argv[2]), one, "008-reopen-drafts") as (slot, waited):
+one = factory.machine_pool.machine_of(1)
+with factory.machine_pool.machine_slots(Path(sys.argv[2]), one, "008-reopen-drafts") as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(60)
-"""
+"""  # noqa: E501
 
 
 @pytest.mark.portable
@@ -999,7 +999,10 @@ def test_a_killed_gate_frees_its_slot(tmp_path) -> None:
     import time
 
     start = time.monotonic()
-    with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, waited):
+    with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
+        slot,
+        waited,
+    ):
         assert slot == 0
     assert time.monotonic() - start < 2, "the slot outlived its gate"
     assert lock.is_file(), "the file stays; only the lock goes"
@@ -1162,7 +1165,10 @@ def test_a_killed_check_frees_its_slot(tmp_path) -> None:
         check.kill()
         check.wait()
         start = time.monotonic()
-        with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, _):
+        with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
+            slot,
+            _,
+        ):
             assert slot == 0
         assert time.monotonic() - start < 2, "the slot outlived its check"
     finally:
@@ -1214,7 +1220,10 @@ def test_a_timed_out_gate_records_its_tail_and_frees_its_slots(tmp_path, capsys,
     orphans.assert_gone(pid)
     record = (root / ".sdlc" / "work" / NAME / "build" / "round-1.gate.md").read_text("utf-8")
     assert "started" in record and "timed out after 0.5s" in record, record
-    with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, _):
+    with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
+        slot,
+        _,
+    ):
         assert slot == 0
 
 
@@ -1333,7 +1342,7 @@ def test_the_share_divides_the_cores(monkeypatch, cores, weight, slots, share) -
     """237 R1, 355 R11: the usable cores times the step's weight over the pool, rounded down,
     never below 1; an unknown count is 1."""
     _cores(monkeypatch, cores)
-    assert factory.machine_share(weight, slots) == share
+    assert factory.machine_pool.machine_share(weight, slots) == share
 
 
 @pytest.mark.portable
@@ -1342,9 +1351,9 @@ def test_the_share_falls_back_to_the_affinity_then_the_count(monkeypatch) -> Non
     monkeypatch.delattr(os, "process_cpu_count", raising=False)
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 64)
-    assert factory.usable_cores() == 4
+    assert factory.machine_pool.usable_cores() == 4
     monkeypatch.delattr(os, "sched_getaffinity")
-    assert factory.usable_cores() == 64
+    assert factory.machine_pool.usable_cores() == 64
 
 
 @pytest.mark.parametrize("how", ["gate", "check", "gate --land --build"])
@@ -1392,7 +1401,7 @@ def test_pressure_is_read_from_each_platforms_text(system, text, pressure) -> No
     """237 R6: macOS's level of 2 or more, Linux's PSI `some avg10` of 10 or more, else
     `MemAvailable` under a tenth of `MemTotal`, Windows' load of 90 or more; anything that won't
     parse, and any other platform, is no reading."""
-    assert factory.pressure_of(system, text) is pressure
+    assert factory.machine_pool.pressure_of(system, text) is pressure
 
 
 @pytest.mark.real_memory
@@ -1405,23 +1414,23 @@ def test_a_failed_reading_is_none(monkeypatch) -> None:
 
     monkeypatch.setattr(factory.subprocess, "run", broken)
     monkeypatch.setattr(factory.sys, "platform", "darwin")
-    assert factory.memory_pressure() is None
+    assert factory.machine_pool.memory_pressure() is None
     monkeypatch.setattr(factory.sys, "platform", "sunos5")
-    assert factory.memory_pressure() is None
+    assert factory.machine_pool.memory_pressure() is None
 
 
 @pytest.mark.real_memory
 def test_this_machine_reads_without_an_error() -> None:
     """237 R6: whatever this machine is, a reading is True, False or None."""
-    assert factory.memory_pressure() in (True, False, None)
+    assert factory.machine_pool.memory_pressure() in (True, False, None)
 
 
 @pytest.mark.portable
 def test_a_test_never_reads_this_machines_memory() -> None:
     """237: `conftest.py` stands in for every loaded script's reading unless a test is marked
     `real_memory`, so the suite's own gates never wait on the machine it runs on."""
-    assert factory.memory_pressure() is None
-    assert factory.memory_pressure.__name__ == "<lambda>"
+    assert factory.machine_pool.memory_pressure() is None
+    assert factory.machine_pool.memory_pressure.__name__ == "<lambda>"
 
 
 @pytest.mark.real_memory
@@ -1429,17 +1438,17 @@ def test_a_test_never_reads_this_machines_memory() -> None:
 def test_the_variable_turns_the_reading_off(monkeypatch) -> None:
     """239: with `SDLC_NO_MEMORY_READING=1`, the suite's own switch, the reading is None even where
     the machine says pressure; with it unset, or set to anything else, the machine is read."""
-    monkeypatch.setattr(factory, "pressure_of", lambda system, text: True)
+    monkeypatch.setattr(factory.machine_pool, "pressure_of", lambda system, text: True)
     monkeypatch.setattr(factory.sys, "platform", "darwin")
     monkeypatch.setattr(
         factory.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "4\n", "")
     )
     monkeypatch.delenv(factory.NO_MEMORY_READING, raising=False)
-    assert factory.memory_pressure() is True
+    assert factory.machine_pool.memory_pressure() is True
     monkeypatch.setenv(factory.NO_MEMORY_READING, "0")
-    assert factory.memory_pressure() is True
+    assert factory.machine_pool.memory_pressure() is True
     monkeypatch.setenv(factory.NO_MEMORY_READING, "1")
-    assert factory.memory_pressure() is None
+    assert factory.machine_pool.memory_pressure() is None
 
 
 # ---------------------------------------------------------------- 464: memory wanted and has
@@ -1514,7 +1523,7 @@ def test_memory_figures_parse_each_platforms_text(system, texts, figures) -> Non
     """464 R1: `figures_of()` gives memory wanted and has, in whole bytes, and the parts of
     wanted, from each platform's raw text; None for text that won't parse, a has of 0, or any
     other system. The intent's macOS reading is 36.0 GB wanted of 32."""
-    got = factory.figures_of(system, *texts)
+    got = factory.machine_pool.figures_of(system, *texts)
     assert got == figures, got
     if figures is MACOS:
         shown = [f"{got[k] / GiB:.1f}" for k in ("wanted", "has")]
@@ -1547,16 +1556,16 @@ def test_memory_figures_never_fail_a_reading(monkeypatch) -> None:
     monkeypatch.delenv(factory.NO_MEMORY_READING, raising=False)
     monkeypatch.setattr(factory.sys, "platform", "darwin")
     monkeypatch.setattr(factory.subprocess, "run", answers(0))
-    assert factory.memory_figures() == MACOS, "the stand-in answers"
+    assert factory.machine_pool.memory_figures() == MACOS, "the stand-in answers"
     for run in (raises, times_out, answers(1)):
         monkeypatch.setattr(factory.subprocess, "run", run)
-        assert factory.memory_figures() is None, run
+        assert factory.machine_pool.memory_figures() is None, run
     monkeypatch.setattr(factory.subprocess, "run", answers(0))
     monkeypatch.setenv(factory.NO_MEMORY_READING, "1")
-    assert factory.memory_figures() is None, "the switch is set"
+    assert factory.machine_pool.memory_figures() is None, "the switch is set"
     monkeypatch.delenv(factory.NO_MEMORY_READING)
     monkeypatch.setattr(factory.sys, "platform", "sunos5")
-    assert factory.memory_figures() is None, "no reading on this platform"
+    assert factory.machine_pool.memory_figures() is None, "no reading on this platform"
 
 
 @pytest.mark.real_memory
@@ -1566,7 +1575,7 @@ def test_this_machine_gives_memory_figures() -> None:
     of 0 or more."""
     if not sys.platform.startswith(("darwin", "linux", "win32")):
         pytest.skip("no figures on this platform")
-    got = factory.memory_figures()
+    got = factory.machine_pool.memory_figures()
     assert got is not None and got["has"] > 0 and got["wanted"] >= 0, got
 
 
@@ -1577,7 +1586,7 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-factory.pressure_of = lambda system, text: True
+factory.machine_pool.pressure_of = lambda system, text: True
 factory.MEMORY_POLL, factory.SLOT_WAIT = 0.1, 1.0
 sys.argv = [sys.argv[1], "gate", "008"]
 sys.exit(factory.main())

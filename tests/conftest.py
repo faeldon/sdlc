@@ -276,7 +276,10 @@ def no_memory_reading(request, monkeypatch) -> None:
         return
     monkeypatch.setenv("SDLC_NO_MEMORY_READING", "1")
     for script in _scripts_that_read_memory():
-        monkeypatch.setattr(script, "memory_pressure", lambda: None)
+        # 491: a `factory.py`'s reading is its `machine_pool.py`'s.
+        monkeypatch.setattr(
+            getattr(script, "machine_pool", script), "memory_pressure", lambda: None
+        )
 
 
 @pytest.fixture(autouse=True)

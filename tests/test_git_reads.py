@@ -203,9 +203,9 @@ RUNNERS = {("factory.py", "_git_call"), ("landing.py", "_git_run"), ("landing.py
 # The functions that start a process that can't move a ref, each with why (385 R2).
 NO_REF_MOVES = {
     ("factory.py", "_claude_version"): "`claude --version` prints a number",
-    ("factory.py", "memory_pressure"): "the platform's memory-pressure reader, no git",
-    ("factory.py", "memory_figures"): "the platform's memory figures (464), no git",
-    ("factory.py", "process_list"): "`ps`, the process list under memory pressure (468), no git",
+    ("machine_pool.py", "memory_pressure"): "the platform's memory-pressure reader, no git",
+    ("machine_pool.py", "memory_figures"): "the platform's memory figures (464), no git",
+    ("machine_pool.py", "process_list"): "`ps`, the process list under pressure (468), no git",
     ("factory.py", "_stop"): "`taskkill`, ending the dev server `shots` started",
     ("landing.py", "_kill_group"): "`taskkill`, ending a timed-out probe",
     ("factory.py", "_kill_group"): "`taskkill`, ending a timed-out check or setup (458)",

@@ -55,7 +55,7 @@ from test_evidence_record import HOST_PATTERN, base_redacts
 
 
 def test_config_defaults_and_its_warnings(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(factory, "usable_cores", lambda: 8)
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 8)
     cfg, warnings = factory.load_config(tmp_path)
     assert cfg == {
         "reviewers": FULL,

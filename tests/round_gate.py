@@ -42,6 +42,7 @@ UNTRIGGERED: dict[str, str] = {
     "plugins/factory/scripts/evidence.py": "tested by test_evidence.py",
     "plugins/factory/scripts/holding.py": "tested by test_holding.py",
     "plugins/factory/scripts/parking.py": "tested by test_factory_park.py",
+    "plugins/factory/scripts/machine_pool.py": "tested by test_machine.py and test_gate_queue.py",
     "tests/test_nothing_local.py": "test_land.py borrows its scan; it runs every round itself",
 }
 

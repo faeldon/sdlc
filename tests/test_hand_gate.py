@@ -616,16 +616,16 @@ SLOT_FILES = "sdlc-factory-gate-*.lock"
 # one slot.
 HAND_ONE = {"slots": 1, "gate_weight": 1}
 HAND_TWO = {"slots": 2, "gate_weight": 1}
-# A child that holds slot 0 through `factory.machine_slots()`, says so, holds it `argv[3]` seconds,
-# stamps when it lets go into `argv[4]`, and exits.
+# A child that holds slot 0 through `factory.machine_pool.machine_slots()`, says so, holds it
+# `argv[3]` seconds, stamps when it lets go into `argv[4]`, and exits.
 HOLD_FACTORY = """\
 import importlib.util, sys, time
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-one = factory.machine_of(1)
-with factory.machine_slots(Path(sys.argv[2]), one, "009-other") as (slot, waited):
+one = factory.machine_pool.machine_of(1)
+with factory.machine_pool.machine_slots(Path(sys.argv[2]), one, "009-other") as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(float(sys.argv[3]))
     Path(sys.argv[4]).write_text(repr(time.time()), encoding="utf-8")
@@ -728,11 +728,11 @@ def test_the_machine_copies_are_the_factorys(monkeypatch) -> None:
     """355 R14: the hand gate's reading of the machine has the factory's keys and default, and
     the weight it takes is `factory_records`' copy of `step_weight()`, pinned to the factory's in
     `tests/test_machine.py`."""
-    monkeypatch.setattr(factory, "usable_cores", lambda: 10)
-    assert set(sdlc._machine_at(ROOT, "no-such-branch")) == set(factory.machine_of(10))
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 10)
+    assert set(sdlc._machine_at(ROOT, "no-such-branch")) == set(factory.machine_pool.machine_of(10))
     assert factory.DEFAULTS["machine"] == {"slots": None}
     for slots in (1, 10, 64):
-        theirs = factory.machine_of(slots)["gate_weight"]
+        theirs = factory.machine_pool.machine_of(slots)["gate_weight"]
         assert sdlc.factory_records.step_weight("gate", slots) == theirs
 
 
@@ -768,7 +768,9 @@ def test_the_hand_gate_admits_by_fixed_weight_alone(repo, capsys, monkeypatch) -
     _factory_on(monkeypatch)
     _on_main(repo, "[machine]\nslots = 4\n")
     monkeypatch.setattr(sdlc, "SLOT_WAIT", 0.3)
-    monkeypatch.setattr(factory, "cpu_reading", lambda: {"load": 0.0, "stalled": False})
+    monkeypatch.setattr(
+        factory.machine_pool, "cpu_reading", lambda: {"load": 0.0, "stalled": False}
+    )
     common = _common(repo)
     rows = [{"step": s, "level": "normal", "cores": 0.1, "at": "2026-12-14T00:00:00Z"}
             for s in ("gate", "check") for _ in range(20)]  # fmt: skip
@@ -824,7 +826,7 @@ def test_the_hand_gate_reads_the_machine_as_the_factory_does(repo, monkeypatch) 
     factory refuses giving its default, and the same gate weight; `gate_jobs` is read by neither,
     whatever the text, so the gates' turns are always one."""
     monkeypatch.setattr(sdlc, "usable_cores", lambda: 12)
-    monkeypatch.setattr(factory, "usable_cores", lambda: 12)
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 12)
     seen = []
     for text in [None, "gate_jobs = 3\n", "gate_jobs = 0\n", "gate_jobs = -1\n",
                  'gate_jobs = "2"\n', "gate_jobs = true\n", "gate_jobs = 2.5\n",
@@ -918,7 +920,10 @@ def test_a_killed_hand_gate_frees_its_slot(repo) -> None:
         child.kill()
         child.wait()
     start = time.monotonic()
-    with factory.machine_slots(repo, factory.machine_of(1), NAME) as (slot, _):
+    with factory.machine_pool.machine_slots(repo, factory.machine_pool.machine_of(1), NAME) as (
+        slot,
+        _,
+    ):
         assert slot == 0
     assert time.monotonic() - start < 2, "the slot outlived its gate"
     assert lock.is_file()
@@ -1169,13 +1174,16 @@ def test_the_share_copies_are_the_factorys(monkeypatch) -> None:
     assert sdlc.SDLC_CPUS == factory.SDLC_CPUS == "SDLC_CPUS"
     for cores in (None, 1, 3, 18, 64):
         _cores(monkeypatch, cores)
-        assert sdlc.usable_cores() == factory.usable_cores(), cores
+        assert sdlc.usable_cores() == factory.machine_pool.usable_cores(), cores
         for weight, slots in ((1, 1), (1, 4), (3, 4), (7, 10), (48, 64), (2, 100)):
-            ours, theirs = sdlc.machine_share(weight, slots), factory.machine_share(weight, slots)
+            ours, theirs = (
+                sdlc.machine_share(weight, slots),
+                factory.machine_pool.machine_share(weight, slots),
+            )
             assert ours == theirs, (cores, weight, slots)
     monkeypatch.delattr(os, "process_cpu_count", raising=False)
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False)
-    assert sdlc.usable_cores() == factory.usable_cores() == 4
+    assert sdlc.usable_cores() == factory.machine_pool.usable_cores() == 4
 
 
 # ---------------------------------------------------------- memory pressure (237 R10, R11)
@@ -1247,12 +1255,14 @@ def test_the_memory_copies_are_the_factorys() -> None:
     thresholds are the same."""
     for system, text, pressure in PRESSURE_SAMPLES:
         got = sdlc.pressure_of(system, text)
-        assert got is factory.pressure_of(system, text) is pressure, (system, text)
+        assert got is factory.machine_pool.pressure_of(system, text) is pressure, (system, text)
     names = ("MEMORY_POLL", "MEMORY_PSI", "MEMORY_FREE", "MEMORY_LOAD", "MACOS_PRESSURE",
              "NO_MEMORY_READING")  # fmt: skip
     for name in names:
         assert getattr(sdlc, name) == getattr(factory, name), name
-    assert _source_of("memory_pressure", sdlc) == _source_of("memory_pressure", factory)
+    theirs = _source_of("memory_pressure", factory.machine_pool)
+    theirs = re.sub(r"(?<![\w.])factory\.(?!py\b)", "", theirs)  # 491: the module's reach
+    assert _source_of("memory_pressure", sdlc).split() == theirs.split()
 
 
 def _source_of(name: str, module) -> str:
@@ -1291,8 +1301,9 @@ def test_check_sh_takes_the_share() -> None:
     assert any(row.strip() == line for row in text.splitlines()), text
 
 
-# A child waiting for one slot as `factory.machine_slots()` does at `argv[3]`'s level, or through
-# `sdlc._hand_slot()` when `argv[3]` is `hand`, saying when it got it and holding it a moment.
+# A child waiting for one slot as `factory.machine_pool.machine_slots()` does at `argv[3]`'s
+# level, or through `sdlc._hand_slot()` when `argv[3]` is `hand`, saying when it got it and
+# holding it a moment.
 WAIT_TURN = """\
 import importlib.util, sys, time
 from pathlib import Path
@@ -1303,12 +1314,12 @@ if sys.argv[3] == "hand":
     one = {"slots": 1, "gate_weight": 1}
     slot = mod._hand_slot(Path(sys.argv[2]), one, "008-reopen-drafts", 60)
 else:
-    one = mod.machine_of(1)
-    slot = mod.machine_slots(Path(sys.argv[2]), one, "009-landing", "gate", sys.argv[3])
+    one = mod.machine_pool.machine_of(1)
+    slot = mod.machine_pool.machine_slots(Path(sys.argv[2]), one, "009-landing", "gate", sys.argv[3])
 with slot:
     print(f"got {sys.argv[3]} {time.time()!r}", flush=True)
     time.sleep(0.3)
-"""
+"""  # noqa: E501
 
 
 def _tickets_in(root: Path) -> int:
@@ -1449,11 +1460,11 @@ def test_the_hand_gates_grace_keeps_a_gate_ahead_that_has_just_gone_from_countin
     monkeypatch.setattr(sdlc, "SLOT_GRACE", 5.0)
     where = _common(repo)
     taken = os.open(where / sdlc.SLOT_NAME.format(1), os.O_RDWR | os.O_CREAT, 0o644)
-    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+    token, fd = factory.machine_pool._take_ticket(where, "009-ahead", "land", 0)
 
     def drop() -> None:
         _until(lambda: _tickets_in(repo) == 2)
-        factory._drop_ticket(where, token, fd)
+        factory.machine_pool._drop_ticket(where, token, fd)
 
     thread = threading.Thread(target=drop)
     try:
@@ -1495,7 +1506,7 @@ def test_a_hand_gate_behind_the_head_waits_on_memory(repo, capsys, monkeypatch) 
     monkeypatch.setattr(sdlc, "memory_pressure", lambda: True)
     where = _common(repo)
     slot_line = f"{NAME}: waiting for a gate slot (1 of 1 in use), up to 0.5 seconds"
-    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+    token, fd = factory.machine_pool._take_ticket(where, "009-ahead", "land", 0)
     try:
         with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, HAND_ONE, NAME, 0.5):
             pass
@@ -1515,7 +1526,7 @@ def test_a_hand_gate_behind_the_head_waits_on_memory(repo, capsys, monkeypatch) 
         err = capsys.readouterr().err.splitlines()
         assert err[0] == slot_line and not any("memory" in line for line in err), err
     finally:
-        factory._drop_ticket(where, token, fd)
+        factory.machine_pool._drop_ticket(where, token, fd)
     assert _ticket_count(repo) == 0
 
 
@@ -1538,7 +1549,7 @@ def test_the_hand_gates_slots_count_as_used(repo, monkeypatch) -> None:
         assert (use["used"], use["by_kind"]) == (3, {"gate": 3}), use
         assert use["by_admission"] == {"fit": 0, "weight": 3}, use
         [path] = _common(repo).glob(sdlc.factory_records.HOLD_GLOB)
-        hold = factory.read_hold(path.read_text(encoding="utf-8"))
+        hold = factory.machine_pool.read_hold(path.read_text(encoding="utf-8"))
         assert (hold["change"], hold["kind"], hold["step"], hold["weight"]) == (
             NAME, "gate", "gate", 3
         ), hold  # fmt: skip
@@ -1600,12 +1611,14 @@ def test_the_hand_gates_wait_shows_its_cause(repo, monkeypatch) -> None:
 
 @pytest.mark.portable
 def test_the_hold_copies_are_the_factorys(repo) -> None:
-    """374 R16: a hold core writes reads through `factory.read_hold()` as one `machine_slots()`
-    writes for a gate does, the same fields; the factory's `_clear_dead_holds()` leaves a live
-    one and removes one whose lock is let go; a ticket core notes with a cause reads through
-    `factory.read_ticket()` with that cause, every other field kept."""
+    """374 R16: a hold core writes reads through `factory.machine_pool.read_hold()` as one
+    `machine_slots()` writes for a gate does, the same fields; the factory's `_clear_dead_holds()`
+    leaves a live one and removes one whose lock is let go; a ticket core notes with a cause reads
+    through `factory.machine_pool.read_ticket()` with that cause, every other field kept."""
     common = _common(repo)
-    with factory.machine_slots(repo, factory.machine_of(4), "009-other", "gate"):
+    with factory.machine_pool.machine_slots(
+        repo, factory.machine_pool.machine_of(4), "009-other", "gate"
+    ):
         [path] = common.glob(factory.HOLD_GLOB)
         theirs = json.loads(path.read_text(encoding="utf-8"))
     with sdlc._hand_slot(repo, HAND_FOUR, NAME, 60):
@@ -1614,14 +1627,16 @@ def test_the_hold_copies_are_the_factorys(repo) -> None:
     assert set(hold) == set(theirs), "the hand gate's hold has the factory's fields"
     token, fd = sdlc._take_hold(common, hold)
     assert token is not None
-    read = factory.read_hold((common / factory.HOLD_NAME.format(token)).read_text("utf-8"))
+    read = factory.machine_pool.read_hold(
+        (common / factory.HOLD_NAME.format(token)).read_text("utf-8")
+    )
     assert read == sdlc.factory_records.read_hold(json.dumps(hold)) and read["weight"] == 3
     assert (read["kind"], read["step"], read["admitted"]) == ("gate", "gate", "weight")
-    factory._clear_dead_holds(common)
+    factory.machine_pool._clear_dead_holds(common)
     assert (common / factory.HOLD_NAME.format(token)).exists(), "a live hold was cleared"
     sdlc._slot_unlock(fd)
     os.close(fd)
-    factory._clear_dead_holds(common)
+    factory.machine_pool._clear_dead_holds(common)
     assert not list(common.glob("sdlc-factory-gate-hold-*")), "a dead hold stayed"
     ticket, ticket_fd = sdlc._take_ticket(common, NAME, 2, 3)
     try:
@@ -1629,7 +1644,7 @@ def test_the_hold_copies_are_the_factorys(repo) -> None:
         for cause in factory.TICKET_CAUSES:
             sdlc._note_cause(common, ticket, cause)
             text = (common / factory.TICKET_NAME.format(ticket)).read_text(encoding="utf-8")
-            assert factory.read_ticket(text)["cause"] == cause
+            assert factory.machine_pool.read_ticket(text)["cause"] == cause
             assert json.loads(text) == {**before, "cause": cause}
     finally:
         sdlc._drop_ticket(common, ticket, ticket_fd)

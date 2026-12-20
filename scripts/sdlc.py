@@ -4003,7 +4003,7 @@ SDLC_CPUS = "SDLC_CPUS"
 
 
 def usable_cores() -> int:
-    """`factory.py`'s `usable_cores()`: `process_cpu_count()` where Python has it, else the
+    """`machine_pool.py`'s `usable_cores()`: `process_cpu_count()` where Python has it, else the
     affinity's size where the platform has one, else `cpu_count()`, else 1."""
     count = getattr(os, "process_cpu_count", None)
     cores = count() if count else None
@@ -4013,7 +4013,7 @@ def usable_cores() -> int:
 
 
 def machine_share(weight: int, slots: int) -> int:
-    """`factory.py`'s `machine_share()`: the usable cores times `weight` over `slots`, never
+    """`machine_pool.py`'s `machine_share()`: the usable cores times `weight` over `slots`, never
     below 1."""
     return max(1, usable_cores() * weight // max(1, slots))
 
@@ -4125,7 +4125,7 @@ class MemoryTimeout(SlotTimeout):
 
 def _machine_at(home: Path, trunk: str) -> dict:
     """The machine's budget as the base branch's `factory.toml` holds it, never the checkout's, as
-    `factory.py`'s `_machine()` reads it (355 R14): `slots`, `[machine] slots` else the usable
+    `machine_pool.py`'s `_machine()` reads it (355 R14): `slots`, `[machine] slots` else the usable
     cores, and `gate_weight`; the gates' turns are one, which no config sets (475, 481). A
     change can't give its own gate more room. Anything the factory would refuse, a missing file or
     one that won't parse is the default; `factory.py config` is what warns of a bad value."""
@@ -4379,8 +4379,8 @@ def _stall_reading(home: Path):
 
 
 def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
-    """`factory.py`'s `_drop_pair()`: a ticket's or a hold's `content` first, then its `lock` let
-    go (`fd`, when this process holds it) and removed, each step on its own."""
+    """`machine_pool.py`'s `_drop_pair()`: a ticket's or a hold's `content` first, then its
+    `lock` let go (`fd`, when this process holds it) and removed, each step on its own."""
     for step in ("json", "fd", "lock"):
         try:
             if step == "json":
@@ -4395,8 +4395,8 @@ def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
 
 
 def _drop_ticket(common: Path, token: str, fd: int | None) -> None:
-    """`factory.py`'s `_drop_ticket()`: the ticket's content first, then its lock let go and its
-    file removed; `fd` None for a dead ticket's."""
+    """`machine_pool.py`'s `_drop_ticket()`: the ticket's content first, then its lock let go
+    and its file removed; `fd` None for a dead ticket's."""
     records = factory_records
     _drop_pair(common / records.TICKET_NAME.format(token),
                common / records.TICKET_LOCK.format(token), fd)  # fmt: skip
@@ -4573,7 +4573,7 @@ def _replace_json(common: Path, path: Path, data: dict) -> None:
 
 
 def _take_ticket(common: Path, change: str, dependents: int, weight: int) -> tuple[str, int]:
-    """`factory.py`'s `_take_ticket()` at `normal`, a gate's of `weight`: the lock taken first,
+    """`machine_pool.py`'s `_take_ticket()` at `normal`, a gate's of `weight`: the lock taken first,
     then the content written by temp file and `os.replace()`. Returns the token and the lock's
     descriptor."""
     records = factory_records
@@ -4594,7 +4594,7 @@ def _take_ticket(common: Path, change: str, dependents: int, weight: int) -> tup
 
 
 def _note_cause(common: Path, token: str, cause: str) -> None:
-    """`factory.py`'s `_note_cause()`: rewrite ticket `token` with why it waits (`slots` or
+    """`machine_pool.py`'s `_note_cause()`: rewrite ticket `token` with why it waits (`slots` or
     `memory`, 374 R15), every other field as written; an `OSError` or a ticket that won't read
     is dropped, so noting never stops the gate. Pinned by `tests/test_hand_gate.py`."""
     path = common / factory_records.TICKET_NAME.format(token)
@@ -4607,9 +4607,9 @@ def _note_cause(common: Path, token: str, cause: str) -> None:
 
 
 def _take_hold(common: Path, hold: dict) -> tuple[str | None, int | None]:
-    """`factory.py`'s `_take_hold()`: keep `hold` beside the hand gate's slots (374 R14), in the
-    factory's shape, so the board counts them in `used`: its lock (`HOLD_LOCK`) taken first, then
-    its content (`HOLD_NAME`) written. Its token and the lock's descriptor, or `(None, None)`,
+    """`machine_pool.py`'s `_take_hold()`: keep `hold` beside the hand gate's slots (374 R14), in
+    the factory's shape, so the board counts them in `used`: its lock (`HOLD_LOCK`) taken first,
+    then its content (`HOLD_NAME`) written. Its token and the lock's descriptor, or `(None, None)`,
     having removed what it made, when it couldn't be kept: no hold is never a failed gate. Only
     the hand gate removes its own; a dead one, of a killed gate, the factory clears. Pinned by
     `tests/test_hand_gate.py`."""
@@ -4632,8 +4632,8 @@ def _take_hold(common: Path, hold: dict) -> tuple[str | None, int | None]:
 def _take_place(
     fds: list[int], queue: list[dict], mine: str, machine: dict
 ) -> tuple[list[int] | None, list[int]]:
-    """`factory.py`'s `_take_place()`: the slots `factory_records.take_plan()` gives ticket `mine`
-    now, held, and every slot found free; the rest let go."""
+    """`machine_pool.py`'s `_take_place()`: the slots `factory_records.take_plan()` gives ticket
+    `mine` now, held, and every slot found free; the rest let go."""
     free = [k for k, fd in enumerate(fds) if _try_lock(fd)]
     plan = factory_records.take_plan(queue, mine, set(free), machine["slots"])
     for k in free:
@@ -4647,8 +4647,8 @@ def _hand_slot(
     home: Path, machine: dict, change: str, wait: float
 ) -> Iterator[tuple[int | None, float]]:
     """Hold a gate's weight in the machine's pool (`machine`, `_machine_at()`'s) for the `with`
-    block, as `factory.py`'s `machine_slots()` does for a gate, and yield the first slot held (`k`)
-    and the seconds waited (0.0 for none). It waits its turn in the gate queue (309 R14): a
+    block, as `machine_pool.py`'s `machine_slots()` does for a gate, and yield the first slot held
+    (`k`) and the seconds waited (0.0 for none). It waits its turn in the gate queue (309 R14): a
     `normal` gate ticket of its weight with its dependents (`_hand_dependents()`), its slots taken
     only when `factory_records.take_plan()` gives them, its ticket gone once it holds them and on
     every other way out, and a dead ticket ahead removed. Slots found free while the machine

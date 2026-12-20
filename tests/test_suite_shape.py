@@ -156,4 +156,4 @@ def test_a_tests_own_undo_keeps_the_memory_reading_off(monkeypatch) -> None:
     monkeypatch.setenv("SDLC_ANY", "1")
     monkeypatch.undo()
     assert os.environ.get("SDLC_NO_MEMORY_READING") == "1"
-    assert factory.memory_pressure() is None and sdlc.memory_pressure() is None
+    assert factory.machine_pool.memory_pressure() is None and sdlc.memory_pressure() is None

@@ -1547,6 +1547,12 @@ overlap's measure) and the hold (`runs/held.md`, `hold`, `hold --release` and `h
 in `scripts/holding.py`, loaded and bound the same way. Its docstring is the hold's rules: change
 a rule there, not here.
 
+The machine's pool (the budget and the weights, the gate queue and its slots, the holds and the
+records they leave, admission by measured fit, and the memory and CPU readings) lives in
+`scripts/machine_pool.py`, loaded and bound the same way. Its docstring is the pool's rules, and
+*One machine budget* and `MACHINE.md` say what a person sees of them. Its constants stay in
+`factory.py`, where core's copies are pinned.
+
 The person's writes mid-run, `tell` into a change's `decisions.md` and `instruct` into the
 supervisor ledger (`cmd_instruct()`), stay in `factory.py`, each refused in an agent's session.
 

@@ -47,7 +47,7 @@ records = _load("factory_records_queue", RECORDS_PY)
 def _one_slot(monkeypatch) -> None:
     """A pool of one slot unless a test sets `[machine] slots` (355): every gate here weighs 1, as
     before the machine's budget, whatever this machine's cores."""
-    monkeypatch.setattr(factory, "usable_cores", lambda: 1)
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 1)
 
 
 NOW = 1_000_000.0
@@ -77,7 +77,7 @@ ORDER = ["f", "c", "g", "d", "b", "a", "e"]
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory, records], ids=["factory", "records"])
+@pytest.mark.parametrize("mod", [factory.machine_pool, records], ids=["factory", "records"])
 def test_the_queue_orders_by_level_then_dependents_then_wait(mod) -> None:
     """R2: `land`, then `urgent`, then `normal`; within a level more dependents first; then the
     earlier `since`; then the token. A change marked urgent ranks `urgent` unless it is `land`."""
@@ -90,12 +90,12 @@ def test_the_queue_orders_by_level_then_dependents_then_wait(mod) -> None:
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory, records], ids=["factory", "records"])
+@pytest.mark.parametrize("mod", [factory.machine_pool, records], ids=["factory", "records"])
 def test_a_long_wait_counts_as_urgent(mod) -> None:
     """R3: a `normal` ticket waiting `URGENT_AFTER` or more ranks `urgent`: above a fresh
     `normal`, even one with more dependents, and still below `land`."""
-    old = _ticket("o", "001-old", ago=mod.URGENT_AFTER)
-    young = _ticket("y", "002-young", dependents=5, ago=mod.URGENT_AFTER - 1)
+    old = _ticket("o", "001-old", ago=factory.URGENT_AFTER)
+    young = _ticket("y", "002-young", dependents=5, ago=factory.URGENT_AFTER - 1)
     land = _ticket("l", "003-land", level="land", ago=1)
     got = mod.queue_order([young, old, land], set(), NOW)
     assert [(t["token"], t["effective"]) for t in got] == [
@@ -144,15 +144,17 @@ def test_the_queue_copies_are_the_factorys(text: str) -> None:
     for name in ("TICKET_NAME", "TICKET_LOCK", "TICKET_GLOB", "URGENT_FILE", "URGENT_AFTER",
                  "QUEUE_LEVELS"):  # fmt: skip
         assert getattr(records, name) == getattr(factory, name), name
-    assert records.read_ticket(text) == factory.read_ticket(text)
-    assert records.read_urgent(text) == factory.read_urgent(text)
+    assert records.read_ticket(text) == factory.machine_pool.read_ticket(text)
+    assert records.read_urgent(text) == factory.machine_pool.read_urgent(text)
     urgent = '{"changes": {"008-x": "2026-12-07T10:00:00Z", "9": "x"}}'
-    assert records.read_urgent(urgent) == factory.read_urgent(urgent) == {"008-x", "9"}
-    assert records.queue_order(TABLE, URGENT, NOW) == factory.queue_order(TABLE, URGENT, NOW)
+    assert records.read_urgent(urgent) == factory.machine_pool.read_urgent(urgent) == {"008-x", "9"}
+    assert records.queue_order(TABLE, URGENT, NOW) == factory.machine_pool.queue_order(
+        TABLE, URGENT, NOW
+    )
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory, records], ids=["factory", "records"])
+@pytest.mark.parametrize("mod", [factory.machine_pool, records], ids=["factory", "records"])
 @pytest.mark.parametrize(("extra", "turn"), [
     (', "turn": false', False), (', "turn": true', True), (', "turn": "no"', True),
     (', "turn": 0', True), ("", True),
@@ -174,8 +176,8 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-one = factory.machine_of(1)
-with factory.machine_slots(Path(sys.argv[2]), one, "001-holder") as (slot, waited):
+one = factory.machine_pool.machine_of(1)
+with factory.machine_pool.machine_slots(Path(sys.argv[2]), one, "001-holder") as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(float(sys.argv[3]))
     Path(sys.argv[4]).write_text(repr(time.time()), encoding="utf-8")
@@ -188,12 +190,12 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-factory.gate_dependents = lambda root, change: int(sys.argv[5])
-one = factory.machine_of(1)
-with factory.machine_slots(Path(sys.argv[2]), one, sys.argv[3], "gate", sys.argv[4]) as (slot, _):
+factory.machine_pool.gate_dependents = lambda root, change: int(sys.argv[5])
+one = factory.machine_pool.machine_of(1)
+with factory.machine_pool.machine_slots(Path(sys.argv[2]), one, sys.argv[3], "gate", sys.argv[4]) as (slot, _):
     print(f"got {sys.argv[3]} {time.time()!r}", flush=True)
     time.sleep(float(sys.argv[6]))
-"""
+"""  # noqa: E501
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -265,7 +267,7 @@ def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch)
         waiter = _waiter(root, "008-x", "land", 2)
         _until(lambda: _jsons(root) == 1)
         (path,) = _common(root).glob(factory.TICKET_GLOB)
-        ticket = factory.read_ticket(path.read_text(encoding="utf-8"))
+        ticket = factory.machine_pool.read_ticket(path.read_text(encoding="utf-8"))
         assert ticket["change"] == "008-x" and ticket["level"] == "land", ticket
         assert ticket["dependents"] == 2 and ticket["pid"] == waiter.pid, ticket
         assert abs(ticket["since"] - time.time()) < 30, ticket
@@ -281,7 +283,7 @@ def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch)
     try:
         with (
             pytest.raises(factory.SlotWaitExpired),
-            factory.machine_slots(root, factory.machine_of(1), NAME),
+            factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME),
         ):
             pass
     finally:
@@ -289,10 +291,10 @@ def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch)
     assert _tickets(root) == [], "a slot wait that expired left its ticket"
 
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.1)
-    monkeypatch.setattr(factory, "memory_pressure", lambda: True)
+    monkeypatch.setattr(factory.machine_pool, "memory_pressure", lambda: True)
     with (
         pytest.raises(factory.MemoryWaitExpired),
-        factory.machine_slots(root, factory.machine_of(1), NAME),
+        factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME),
     ):
         pass
     assert _tickets(root) == [], "a memory wait that expired left its ticket"
@@ -300,8 +302,11 @@ def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch)
     def boom() -> bool:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(factory, "_short_of_memory", boom)
-    with pytest.raises(RuntimeError), factory.machine_slots(root, factory.machine_of(1), NAME):
+    monkeypatch.setattr(factory.machine_pool, "_short_of_memory", boom)
+    with (
+        pytest.raises(RuntimeError),
+        factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME),
+    ):
         pass
     assert _tickets(root) == [], "an exception left its ticket"
 
@@ -355,7 +360,7 @@ def test_each_gate_asks_its_level(tmp_path, monkeypatch, how, level) -> None:
         asked.append((kind, level))
         raise _Asked
 
-    monkeypatch.setattr(factory, "machine_slots", slot)
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", slot)
     if how.startswith("land"):
         monkeypatch.setattr(factory, "land_round", lambda folder: 1)
         monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
@@ -396,8 +401,8 @@ def test_dependents_count_open_changes_that_wait(tmp_path) -> None:
     _worktree(root, "013-dropped", "stage: dropped\ndepends_on: [008]\n")
     _worktree(root, "014-prefix", "stage: build\ndepends_on: [80, 0080]\n")
     _worktree(root, "015-block", "stage: build\ndepends_on:\n  - 8\n")
-    assert factory.gate_dependents(root, NAME) == 4
-    assert factory.gate_dependents(root, "010-waits") == 0
+    assert factory.machine_pool.gate_dependents(root, NAME) == 4
+    assert factory.machine_pool.gate_dependents(root, "010-waits") == 0
 
 
 def test_an_unreadable_intent_elsewhere_never_stops_the_count(tmp_path) -> None:
@@ -407,7 +412,7 @@ def test_an_unreadable_intent_elsewhere_never_stops_the_count(tmp_path) -> None:
     _worktree(root, "011-garbled", "stage: build\ndepends_on: [008]\n")
     garbled = root / ".claude" / "worktrees" / "011-garbled" / ".sdlc" / "work" / "011-garbled"
     (garbled / "intent.md").write_bytes(b"---\nstage: build\ndepends_on: [008]\n---\n\xff\xfe\n")
-    assert factory.gate_dependents(root, NAME) == 1
+    assert factory.machine_pool.gate_dependents(root, NAME) == 1
 
 
 @pytest.mark.portable
@@ -420,7 +425,10 @@ def test_a_dead_ticket_is_ignored_and_cleared(tmp_path) -> None:
     dead = common / factory.TICKET_NAME.format("1-deadbeef")
     dead.write_text(json.dumps(ticket), encoding="utf-8")
     (common / factory.TICKET_LOCK.format("1-deadbeef")).write_text("", encoding="utf-8")
-    with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, waited):
+    with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
+        slot,
+        waited,
+    ):
         assert (slot, waited) == (0, 0.0)
     assert _tickets(root) == [], "the dead ticket was left"
 
@@ -430,7 +438,9 @@ def test_nothing_preempts_a_running_gate(tmp_path) -> None:
     gate lets it go on its own; the holder ends as it would."""
     root = _repo(tmp_path)
     holder = _holder(root, tmp_path, seconds=1.5)
-    with factory.machine_slots(root, factory.machine_of(1), NAME, "gate", "land") as (
+    with factory.machine_pool.machine_slots(
+        root, factory.machine_pool.machine_of(1), NAME, "gate", "land"
+    ) as (
         slot,
         waited,
     ):
@@ -446,12 +456,14 @@ def test_memory_pressure_holds_the_head_of_the_queue(tmp_path, monkeypatch) -> N
     root = _repo(tmp_path)
     monkeypatch.setattr(factory, "SLOT_WAIT", 2.0)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.1)
-    monkeypatch.setattr(factory, "memory_pressure", lambda: True)
+    monkeypatch.setattr(factory.machine_pool, "memory_pressure", lambda: True)
     raised = []
 
     def head() -> None:
         try:
-            with factory.machine_slots(root, factory.machine_of(1), NAME, "gate", "land"):
+            with factory.machine_pool.machine_slots(
+                root, factory.machine_pool.machine_of(1), NAME, "gate", "land"
+            ):
                 pass
         except factory.MemoryWaitExpired:
             raised.append(time.time())
@@ -471,15 +483,21 @@ def test_an_uncontested_gate_starts_as_before(tmp_path, capsys) -> None:
     which takes the top slot, leaving the turn, 481), a gate takes a slot with no wait and says
     nothing."""
     root = _repo(tmp_path)
-    with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, waited):
+    with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
+        slot,
+        waited,
+    ):
         assert (slot, waited) == (0, 0.0)
     where = _common(root)
-    token, fd = factory._take_ticket(where, "009-ahead", "land", 0, "agent")
+    token, fd = factory.machine_pool._take_ticket(where, "009-ahead", "land", 0, "agent")
     try:
-        with factory.machine_slots(root, factory.machine_of(2), NAME) as (slot, waited):
+        with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(2), NAME) as (
+            slot,
+            waited,
+        ):
             assert (slot, waited) == (0, 0.0)
     finally:
-        factory._drop_ticket(where, token, fd)
+        factory.machine_pool._drop_ticket(where, token, fd)
     assert capsys.readouterr().err == ""
     assert _tickets(root) == []
 
@@ -495,17 +513,20 @@ def test_the_grace_keeps_a_gate_ahead_that_has_just_gone_from_counting_as_a_wait
     root = _repo(tmp_path)
     where = _common(root)
     taken = os.open(where / factory.SLOT_NAME.format(1), os.O_RDWR | os.O_CREAT, 0o644)
-    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+    token, fd = factory.machine_pool._take_ticket(where, "009-ahead", "land", 0)
 
     def drop() -> None:
         _until(lambda: _jsons(root) == 2)
-        factory._drop_ticket(where, token, fd)
+        factory.machine_pool._drop_ticket(where, token, fd)
 
     thread = threading.Thread(target=drop)
     try:
         assert factory._try_lock(taken)
         thread.start()
-        with factory.machine_slots(root, factory.machine_of(2), NAME) as (slot, waited):
+        with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(2), NAME) as (
+            slot,
+            waited,
+        ):
             assert (slot, waited) == (0, 0.0)
     finally:
         thread.join(timeout=30)
@@ -524,14 +545,14 @@ def test_a_gate_behind_the_head_waits_on_memory(tmp_path, capsys, monkeypatch) -
     slot held it still waits on the slot, as before."""
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.5)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
-    monkeypatch.setattr(factory, "memory_pressure", lambda: True)
+    monkeypatch.setattr(factory.machine_pool, "memory_pressure", lambda: True)
     root = _repo(tmp_path)
     where = _common(root)
-    token, fd = factory._take_ticket(where, "009-ahead", "land", 0)
+    token, fd = factory.machine_pool._take_ticket(where, "009-ahead", "land", 0)
     try:
         with (
             pytest.raises(factory.MemoryWaitExpired),
-            factory.machine_slots(root, factory.machine_of(1), NAME),
+            factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME),
         ):
             pass
         err = capsys.readouterr().err.splitlines()
@@ -541,7 +562,7 @@ def test_a_gate_behind_the_head_waits_on_memory(tmp_path, capsys, monkeypatch) -
             assert factory._try_lock(taken)
             with (
                 pytest.raises(factory.SlotWaitExpired) as raised,
-                factory.machine_slots(root, factory.machine_of(1), NAME),
+                factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME),
             ):
                 pass
         finally:
@@ -550,7 +571,7 @@ def test_a_gate_behind_the_head_waits_on_memory(tmp_path, capsys, monkeypatch) -
         err = capsys.readouterr().err.splitlines()
         assert err[0] == SLOT_LINE and MEMORY_LINE not in err, err
     finally:
-        factory._drop_ticket(where, token, fd)
+        factory.machine_pool._drop_ticket(where, token, fd)
     assert _tickets(root) == []
 
 
@@ -569,7 +590,9 @@ def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
     taken = []
 
     def wait() -> None:
-        with factory.machine_slots(root, factory.machine_of(1), NAME) as got:
+        with factory.machine_pool.machine_slots(
+            root, factory.machine_pool.machine_of(1), NAME
+        ) as got:
             taken.append(got)
 
     thread = threading.Thread(target=wait)
@@ -577,7 +600,7 @@ def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
         thread.start()
         _until(lambda: _jsons(root) == 1)
         time.sleep(0.8)
-        token, fd = factory._take_ticket(where, "009-land", "land", 0)
+        token, fd = factory.machine_pool._take_ticket(where, "009-land", "land", 0)
         time.sleep(0.8)
         # Marked urgent at the same place: its level alone changes.
         factory._write_atomic(where / factory.URGENT_FILE, json.dumps({"changes": {NAME: "x"}}))
@@ -586,7 +609,7 @@ def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
         _kill(holder)
     time.sleep(0.8)
     assert not taken, "it went ahead of a landing"
-    factory._drop_ticket(where, token, fd)
+    factory.machine_pool._drop_ticket(where, token, fd)
     thread.join(timeout=30)
     assert taken and taken[0][0] == 0
     err = capsys.readouterr().err.splitlines()
@@ -629,25 +652,30 @@ def test_urgent_is_set_in_the_common_dir_alone(tmp_path, capsys) -> None:
     no mark changes nothing."""
     root, tree = _main_and_tree(tmp_path)
     where = _common(root)
-    token, fd = factory._take_ticket(where, NAME, "normal", 0)
+    token, fd = factory.machine_pool._take_ticket(where, NAME, "normal", 0)
     try:
-        assert factory.gate_queue_at(where)[0]["effective"] == "normal"
+        assert factory.machine_pool.gate_queue_at(where)[0]["effective"] == "normal"
         code = factory.cmd_urgent(tree, "008")
         out = json.loads(capsys.readouterr().out)
         assert code == 0 and out == {"change": NAME, "urgent": True}, out
-        assert factory.read_urgent(_urgent_file(root).read_text(encoding="utf-8")) == {NAME}
-        assert factory.gate_queue_at(where)[0]["effective"] == "urgent"
+        assert factory.machine_pool.read_urgent(_urgent_file(root).read_text(encoding="utf-8")) == {
+            NAME
+        }
+        assert factory.machine_pool.gate_queue_at(where)[0]["effective"] == "urgent"
         for checkout in (root, tree):
             assert _git(checkout, "status", "--porcelain") == "", checkout
         assert factory.cmd_urgent(tree, "8", clear=True) == 0
         assert json.loads(capsys.readouterr().out) == {"change": NAME, "urgent": False}
-        assert factory.read_urgent(_urgent_file(root).read_text(encoding="utf-8")) == set()
-        assert factory.gate_queue_at(where)[0]["effective"] == "normal"
+        assert (
+            factory.machine_pool.read_urgent(_urgent_file(root).read_text(encoding="utf-8"))
+            == set()
+        )
+        assert factory.machine_pool.gate_queue_at(where)[0]["effective"] == "normal"
         before = _urgent_file(root).read_bytes()
         assert factory.cmd_urgent(tree, "008", clear=True) == 0
         assert _urgent_file(root).read_bytes() == before
     finally:
-        factory._drop_ticket(where, token, fd)
+        factory.machine_pool._drop_ticket(where, token, fd)
 
 
 @pytest.mark.portable
@@ -695,8 +723,8 @@ def test_status_shows_each_kind_waiting(tmp_path, capsys, monkeypatch) -> None:
     assert not any("Gate queue" in line for line in _status(root, capsys, monkeypatch))
     where = _common(root)
     dead = _dead_ticket(root)
-    tickets = [factory._take_ticket(where, "010-build", "normal", 0, "agent", 1),
-               factory._take_ticket(where, NAME, "land", 2, "gate", 7)]  # fmt: skip
+    tickets = [factory.machine_pool._take_ticket(where, "010-build", "normal", 0, "agent", 1),
+               factory.machine_pool._take_ticket(where, NAME, "land", 2, "gate", 7)]  # fmt: skip
     try:
         before = sorted(p.name for p in where.glob("sdlc-factory-gate-*"))
         assert [(q["change"], q["level"], q["dependents"]) for q in sdlc.gate_queue(root)] == [
@@ -717,7 +745,7 @@ def test_status_shows_each_kind_waiting(tmp_path, capsys, monkeypatch) -> None:
         assert all(p.exists() for p in dead), "status removed a dead ticket"
     finally:
         for token, fd in tickets:
-            factory._drop_ticket(where, token, fd)
+            factory.machine_pool._drop_ticket(where, token, fd)
 
 
 # ---------------------------------------------------------------- 359: why a step waits
@@ -727,7 +755,7 @@ TICKET = {"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "sinc
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory, records], ids=["factory", "records"])
+@pytest.mark.parametrize("mod", [factory.machine_pool, records], ids=["factory", "records"])
 def test_a_ticket_without_a_cause_still_reads(mod) -> None:
     """359 R1: a ticket's `cause` reads as written when it is `slots` or `memory`; without one,
     or with any other value, the ticket still reads, its cause None."""
@@ -744,7 +772,10 @@ def test_status_names_each_waits_cause(tmp_path, capsys, monkeypatch) -> None:
     `status` prints it on the ticket's line."""
     root = _change(tmp_path)
     where = _common(root)
-    tickets = [factory._take_ticket(where, f"01{n}-x", "normal", 0, "gate", 1) for n in range(3)]
+    tickets = [
+        factory.machine_pool._take_ticket(where, f"01{n}-x", "normal", 0, "gate", 1)
+        for n in range(3)
+    ]
     try:
         for (token, _), cause in zip(tickets, ("slots", "memory"), strict=False):
             path = where / factory.TICKET_NAME.format(token)
@@ -758,7 +789,7 @@ def test_status_names_each_waits_cause(tmp_path, capsys, monkeypatch) -> None:
         assert "cause unknown" in said["012-x"]
     finally:
         for token, fd in tickets:
-            factory._drop_ticket(where, token, fd)
+            factory.machine_pool._drop_ticket(where, token, fd)
 
 
 def _ticket_causes(root: Path) -> list:
@@ -778,13 +809,13 @@ def test_a_waiting_ticket_names_its_cause(tmp_path, monkeypatch, cause) -> None:
     root = _repo(tmp_path)
     monkeypatch.setattr(factory, "SLOT_WAIT", 3.0)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
-    monkeypatch.setattr(factory, "_short_of_memory", lambda: cause == "memory")
+    monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: cause == "memory")
     holder = _holder(root, tmp_path) if cause == "slots" else None
     raised = []
 
     def wait() -> None:
         try:
-            with factory.machine_slots(root, factory.machine_of(1), NAME):
+            with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME):
                 pass
         except factory.SlotWaitExpired as e:
             raised.append(e)
@@ -809,7 +840,7 @@ def test_a_wait_that_cant_be_recorded_still_runs_its_step(tmp_path, monkeypatch)
     (folder / "runs").mkdir(parents=True)  # a factory run's (374 R13)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
     reads = iter([True, True, True])
-    monkeypatch.setattr(factory, "_short_of_memory", lambda: next(reads, False))
+    monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: next(reads, False))
     tried = []
 
     def refuse(*a, **k):
@@ -817,7 +848,9 @@ def test_a_wait_that_cant_be_recorded_still_runs_its_step(tmp_path, monkeypatch)
         raise OSError("read-only")
 
     monkeypatch.setattr(factory, "_record_write", refuse)
-    with factory.machine_slots(root, factory.machine_of(1), NAME, step="gate", record=folder) as (
+    with factory.machine_pool.machine_slots(
+        root, factory.machine_pool.machine_of(1), NAME, step="gate", record=folder
+    ) as (
         slot,
         waited,
     ):
@@ -839,15 +872,15 @@ def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, mon
     (folder / "runs").mkdir(parents=True)  # a factory run's (374 R13)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.1)
     reads = iter([True, True, True, True])
-    monkeypatch.setattr(factory, "_short_of_memory", lambda: next(reads, False))
-    noted, real = [], factory._note_cause
+    monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: next(reads, False))
+    noted, real = [], factory.machine_pool._note_cause
 
     def note(where, token, cause):
         real(where, token, cause)
         path = where / factory.TICKET_NAME.format(token)
         noted.append((cause, json.loads(path.read_text(encoding="utf-8"))["cause"]))
 
-    monkeypatch.setattr(factory, "_note_cause", note)
+    monkeypatch.setattr(factory.machine_pool, "_note_cause", note)
     holder = _holder(root, tmp_path)
 
     def release() -> None:
@@ -861,8 +894,8 @@ def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, mon
     releaser = threading.Thread(target=release)
     releaser.start()
     try:
-        with factory.machine_slots(
-            root, factory.machine_of(1), NAME, step="gate", record=folder
+        with factory.machine_pool.machine_slots(
+            root, factory.machine_pool.machine_of(1), NAME, step="gate", record=folder
         ) as (slot, waited):
             assert slot == 0 and waited > 0
     finally:
@@ -881,7 +914,7 @@ def test_the_board_counts_a_commands_hold(tmp_path) -> None:
     session did: `machine_use()` counts it under `agent`, and a command waiting for its slot is
     a ticket of kind `agent`, weight 1, in `gate_queue()`."""
     root = _change(tmp_path)
-    machine = factory.machine_of(4)
+    machine = factory.machine_pool.machine_of(4)
     with factory.command_hold(root, machine, NAME):
         assert sdlc.machine_use(root)["by_kind"] == {"agent": 1}
     assert sdlc.machine_use(root)["by_kind"] == {}
@@ -1026,18 +1059,16 @@ def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypat
                   'f" · mem {wanted / has:.1f}× ({_gb(wanted)} GB of {_gb(has, True)}{note})"',
                   'f" · {_ago(time.time() - taken.timestamp())} ago"'):  # fmt: skip
         assert piece in sdlc_source, piece
-    gate = f"waiting for {factory._slots_text('gate', 7)} ({factory._use_text('gate', [0], 10)})"
+    gate = f"waiting for {factory.machine_pool._slots_text('gate', 7)} ({factory.machine_pool._use_text('gate', [0], 10)})"  # noqa: E501
     free = list(range(6))  # the agents' room, 6 to 9, full: 4 of the pool in use
-    agent = (
-        f"waiting for {factory._slots_text('agent', 1)} ({factory._use_text('agent', free, 10)})"
-    )
-    place = factory._place_line(
+    agent = f"waiting for {factory.machine_pool._slots_text('agent', 1)} ({factory.machine_pool._use_text('agent', free, 10)})"  # noqa: E501
+    place = factory.machine_pool._place_line(
         "NNN-slug", 1, {"effective": "normal", "dependents": 1}, 40.0,
-        factory._slots_text("agent", 1),
+        factory.machine_pool._slots_text("agent", 1),
     )  # fmt: skip
     room = factory.ROOM_LINE.format(change="NNN-slug", what=factory.ROOM_WHAT[0], waited="301.4")
     memory = "waiting for memory (the machine reports memory pressure)"
-    source = (ROOT / "plugins" / "factory" / "scripts" / "factory.py").read_text(encoding="utf-8")
+    source = (ROOT / "plugins" / "factory" / "scripts" / "machine_pool.py").read_text("utf-8")
     assert f'{{change}}: {memory}"' in source
     flat = " ".join(page.split())
     hand = f"NNN-slug: {gate}, up to {sdlc._wait_text(sdlc.SLOT_WAIT)}"
@@ -1210,13 +1241,13 @@ def test_status_names_a_cpu_wait(tmp_path, capsys, monkeypatch) -> None:
     assert "cpu" in factory.TICKET_CAUSES and "cpu" in records.TICKET_CAUSES
     root = _change(tmp_path)
     where = _common(root)
-    token, fd = factory._take_ticket(where, "010-x", "normal", 0, "gate", 1)
+    token, fd = factory.machine_pool._take_ticket(where, "010-x", "normal", 0, "gate", 1)
     try:
-        factory._note_cause(where, token, "cpu")
+        factory.machine_pool._note_cause(where, token, "cpu")
         assert [q["cause"] for q in sdlc.gate_queue(root)] == ["cpu"]
         lines = _status(root, capsys, monkeypatch)
     finally:
-        factory._drop_ticket(where, token, fd)
+        factory.machine_pool._drop_ticket(where, token, fd)
     [line] = [ln for ln in lines if "010-x" in ln and "waited" in ln]
     assert line.endswith("cores busy"), line
 

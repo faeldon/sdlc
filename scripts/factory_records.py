@@ -2743,7 +2743,7 @@ STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
 
 
 def read_ticket(text: str) -> dict | None:
-    """`factory.py`'s `read_ticket()`: a ticket's fields, or None for one that won't read; one
+    """`machine_pool.py`'s `read_ticket()`: a ticket's fields, or None for one that won't read; one
     without `kind` and `weight` is one gate slot, its `cause` None unless `TICKET_CAUSES`, and
     its `turn` True unless it holds `false`."""
     try:
@@ -2775,7 +2775,8 @@ def read_ticket(text: str) -> dict | None:
 
 
 def step_weight(kind: str, slots: int) -> int:
-    """`factory.py`'s `step_weight()`: the slots a step of `kind` takes from a pool of `slots`."""
+    """`machine_pool.py`'s `step_weight()`: the slots a step of `kind` takes from a pool of
+    `slots`."""
     if kind in ("gate", "accept"):
         weight = max(1, slots * GATE_SHARE[0] // GATE_SHARE[1])
     elif kind == "agent":
@@ -2788,13 +2789,13 @@ def step_weight(kind: str, slots: int) -> int:
 
 
 def gate_turns(slots: int) -> range:
-    """`factory.py`'s `gate_turns()`: the one slot every gate on its fixed weight holds; a gate
+    """`machine_pool.py`'s `gate_turns()`: the one slot every gate on its fixed weight holds; a gate
     admitted by fit takes no turn."""
     return range(0, min(slots, 1))
 
 
 def slot_range(kind: str, slots: int) -> range:
-    """`factory.py`'s `slot_range()`: the slots a ticket of `kind` may lock."""
+    """`machine_pool.py`'s `slot_range()`: the slots a ticket of `kind` may lock."""
     if kind == "agent":
         return range(step_weight("gate", slots) - 1, slots)
     return range(0, slots)
@@ -2803,7 +2804,7 @@ def slot_range(kind: str, slots: int) -> range:
 def slot_pick(
     kind: str, weight: int, left: set[int], slots: int, *, turn: bool = True
 ) -> list[int]:
-    """`factory.py`'s `slot_pick()`: the slots of `left` a ticket of `kind` would take; a gate
+    """`machine_pool.py`'s `slot_pick()`: the slots of `left` a ticket of `kind` would take; a gate
     with `turn` False, admitted by fit, takes no turn first, as an accept."""
     if kind == "agent":
         return [k for k in reversed(slot_range(kind, slots)) if k in left][:weight]
@@ -2821,7 +2822,7 @@ def slot_pick(
 def take_plan(
     queue: list[dict], mine: str, free: set[int], slots: int, strict: bool = False
 ) -> list[int] | None:
-    """`factory.py`'s `take_plan()`: the slots ticket `mine` takes now, or None while it waits;
+    """`machine_pool.py`'s `take_plan()`: the slots ticket `mine` takes now, or None while it waits;
     a fit gate ahead waiting for cores keeps a free turn from those behind it, but from no check
     inside an agent's session (`strict`), which no ticket waiting for cores holds back."""
     left = set(free)
@@ -2839,7 +2840,7 @@ def take_plan(
 
 
 def read_urgent(text: str) -> set[str]:
-    """`factory.py`'s `read_urgent()`: the changes marked urgent; none when it won't read."""
+    """`machine_pool.py`'s `read_urgent()`: the changes marked urgent; none when it won't read."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -2849,8 +2850,8 @@ def read_urgent(text: str) -> set[str]:
 
 
 def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]:
-    """`factory.py`'s `queue_order()`: the tickets in the order a freed slot goes to them, each a
-    copy with `effective`, the level it ranks at."""
+    """`machine_pool.py`'s `queue_order()`: the tickets in the order a freed slot goes to them,
+    each a copy with `effective`, the level it ranks at."""
 
     def effective(t: dict) -> str:
         if t["level"] == "land":
@@ -2902,7 +2903,7 @@ def read_hold(text: str) -> dict | None:
     strings, `kind` one of `TICKET_KINDS`, `weight` a whole number of 1 or more, `slots` a list
     of whole numbers and `since` a number of seconds. And how it was admitted (366 R12):
     `admitted`, one of `ADMISSIONS` as written, else `weight`, and `cores`, a finite number of 0
-    or more as written, else None, which an older writer's hold is. `factory.py` and
+    or more as written, else None, which an older writer's hold is. `machine_pool.py` and
     `factory_records.py` hold the same source, pinned by `tests/test_modules.py`."""
     try:
         data = json.loads(text)
@@ -2990,8 +2991,8 @@ def _outside_of(value: object) -> dict | None:
     return {"name": name, "bytes": size}
 
 
-# The parts of memory wanted a reading may name (464 R4), as `factory.py`'s `figures_of()` names
-# them: in use, compressed, the compressor's own pages, and swapped.
+# The parts of memory wanted a reading may name (464 R4), as `machine_pool.py`'s `figures_of()`
+# names them: in use, compressed, the compressor's own pages, and swapped.
 MEMORY_PARTS = ("in_use", "compressed", "compressor", "swapped")
 
 

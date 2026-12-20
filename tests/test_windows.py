@@ -38,6 +38,7 @@ SCRIPTS = [
     REPO / "plugins" / "factory" / "scripts" / "evidence.py",
     REPO / "plugins" / "factory" / "scripts" / "parking.py",
     REPO / "plugins" / "factory" / "scripts" / "holding.py",
+    REPO / "plugins" / "factory" / "scripts" / "machine_pool.py",
     REPO / "plugins" / "factory" / "scripts" / "run_state.py",
     REPO / "plugins" / "factory" / "scripts" / "autopilot.py",
     # This repo's own retro indicators and evidence, which the retrospective runs on Windows as
@@ -547,6 +548,14 @@ def test_every_core_module_is_a_windows_script() -> None:
     dropped from `SCRIPTS` fails here even while the glob above would miss its absence."""
     modules = ("updates.py", "ci_reading.py", "upstream.py")
     missing = [name for name in modules if REPO / "scripts" / name not in SCRIPTS]
+    assert not missing, f"SCRIPTS lacks {missing}"
+
+
+def test_every_factory_script_is_checked_for_windows() -> None:
+    """491 R7: every script in `plugins/factory/scripts/`, each module split out of `factory.py`
+    included, is in `SCRIPTS`, so the encoding and top-level-import checks never skip one."""
+    found = sorted((REPO / "plugins" / "factory" / "scripts").glob("*.py"))
+    missing = [path.name for path in found if path not in SCRIPTS]
     assert not missing, f"SCRIPTS lacks {missing}"
 
 

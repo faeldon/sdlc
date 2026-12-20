@@ -30,6 +30,7 @@ AUTOPILOT_PY = ROOT / "plugins" / "factory" / "scripts" / "autopilot.py"
 EVIDENCE_PY = ROOT / "plugins" / "factory" / "scripts" / "evidence.py"
 PARKING_PY = ROOT / "plugins" / "factory" / "scripts" / "parking.py"
 HOLDING_PY = ROOT / "plugins" / "factory" / "scripts" / "holding.py"
+MACHINE_PY = ROOT / "plugins" / "factory" / "scripts" / "machine_pool.py"
 
 # R1's named entries: the lock family, close and its own helpers, and the push.
 CLOSING_NAMES = {
@@ -281,8 +282,32 @@ HOLDING_NAMES = {
 
 # 338 R3: the hold's neighbours that stay in `factory.py`, each called from outside the seam.
 HOLD_STAYS = {
-    "cli_hold", "depends_ids", "cmd_start", "_start_out", "run_digest", "gate_dependents",
-    "build_preview",
+    "cli_hold", "depends_ids", "cmd_start", "_start_out", "run_digest", "build_preview",
+}  # fmt: skip
+
+# 491 R1: the machine's pool: the budget and weights, the gate queue and its slots, the holds and
+# their records, the fit, and the memory and CPU readings.
+MACHINE_NAMES = {
+    "_machine", "machine_of", "step_weight",
+    "read_ticket", "read_urgent", "queue_order", "gate_turns", "slot_range", "slot_pick",
+    "take_plan", "gate_dependents", "_take_ticket", "_drop_ticket", "_drop_pair", "_live_tickets",
+    "gate_queue_at", "_take_place", "_slots_text", "_use_text", "_place_line", "machine_slots",
+    "_whole", "read_hold", "_note_cause", "_note_ticket", "_take_hold", "_clear_dead_holds",
+    "_append_wait", "_children_usage", "_use_start", "_use_end", "_append_history",
+    "_history_rows",
+    "usable_cores", "machine_share", "held_weight", "_row_cores", "measured_cores", "fit_weight",
+    "_read_cpu", "_cpu_busy", "_waiting_cores",
+    "_read_memory", "_short_of_memory", "pressure_of", "memory_pressure", "figures_of",
+    "memory_figures", "processes_of", "memory_split", "outside_pressure", "process_list",
+    "_factory_roots", "cpu_of", "cpu_reading",
+}  # fmt: skip
+
+# 491 R2: the pool's neighbours that stay in `factory.py`, each serving more than the pool.
+MACHINE_STAYS = {
+    "_slot_dir", "_try_lock", "_unlock", "_write_atomic", "_record_write", "_ticket_alive",
+    "_busy", "SlotWaitExpired", "MemoryWaitExpired", "agent_hold", "command_hold",
+    "command_slots", "_agent_reading", "accept_share", "cmd_urgent", "child_env", "_run_check",
+    "autopilot_running",
 }  # fmt: skip
 
 # 171 R7: `verdicts` and the records it writes, which the board's copies follow, stay.
@@ -330,7 +355,7 @@ PAIRS = [
         "landing",
         "factory",
         LANDING_NAMES,
-        [RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
+        [RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY, MACHINE_PY],
         id="landing",
     ),
     pytest.param(
@@ -339,7 +364,7 @@ PAIRS = [
         "run_state",
         "factory",
         RUN_STATE_NAMES,
-        [LANDING_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
+        [LANDING_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY, MACHINE_PY],
         id="run_state",
     ),
     pytest.param(
@@ -348,7 +373,7 @@ PAIRS = [
         "autopilot",
         "factory",
         AUTOPILOT_NAMES,
-        [LANDING_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
+        [LANDING_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY, MACHINE_PY],
         id="autopilot",
     ),
     pytest.param(
@@ -357,7 +382,7 @@ PAIRS = [
         "evidence",
         "factory",
         EVIDENCE_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, PARKING_PY, HOLDING_PY],
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, PARKING_PY, HOLDING_PY, MACHINE_PY],
         id="evidence",
     ),
     pytest.param(
@@ -366,7 +391,7 @@ PAIRS = [
         "parking",
         "factory",
         PARKING_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, HOLDING_PY],
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, HOLDING_PY, MACHINE_PY],
         id="parking",
     ),
     pytest.param(
@@ -375,8 +400,17 @@ PAIRS = [
         "holding",
         "factory",
         HOLDING_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY],
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, MACHINE_PY],
         id="holding",
+    ),
+    pytest.param(
+        FACTORY_PY,
+        MACHINE_PY,
+        "machine_pool",
+        "factory",
+        MACHINE_NAMES,
+        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
+        id="machine_pool",
     ),
 ]
 
@@ -447,6 +481,7 @@ def _load(name: str, path: Path):
         pytest.param(FACTORY_PY, EVIDENCE_PY, EVIDENCE_NAMES, id="evidence"),
         pytest.param(FACTORY_PY, PARKING_PY, PARKING_NAMES, id="parking"),
         pytest.param(FACTORY_PY, HOLDING_PY, HOLDING_NAMES, id="holding"),
+        pytest.param(FACTORY_PY, MACHINE_PY, MACHINE_NAMES, id="machine_pool"),
     ],
 )
 def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: set[str]) -> None:
@@ -715,7 +750,7 @@ def test_the_hold_command_stays_a_factory_command() -> None:
     arguments, so the retrospective's `surface` still reads it."""
     left = HOLD_STAYS - _defined(_tree(FACTORY_PY))
     assert not left, f"factory.py no longer defines {sorted(left)}"
-    taken = HOLD_STAYS & _defined(_tree(HOLDING_PY))
+    taken = (HOLD_STAYS | {"gate_dependents"}) & _defined(_tree(HOLDING_PY))
     assert not taken, f"holding.py took {sorted(taken)}"
     factory = _load("factory_hold_command", FACTORY_PY)
     hold = factory.COMMANDS["hold"]
@@ -752,6 +787,71 @@ def test_the_docs_point_to_the_holding_module() -> None:
         assert "holding.py" in text, f"{path.name} doesn't name holding.py"
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
         assert not named, f"{path.name} names {named}: leave them to holding.py's docstring"
+
+
+def test_the_machine_pool_lives_in_machine_pool() -> None:
+    """491 R1, by its own name: every function of the machine's pool is `machine_pool.py`'s, and
+    `factory.py` keeps none of them."""
+    test_the_named_code_lives_in_its_module(FACTORY_PY, MACHINE_PY, MACHINE_NAMES)
+
+
+def test_the_machine_pools_neighbours_stay_in_factory() -> None:
+    """491 R2: the lock and write primitives, the busy locks, the wait's exceptions and the
+    per-command slots serve more than the pool, so they stay in `factory.py`."""
+    left = MACHINE_STAYS - _defined(_tree(FACTORY_PY))
+    assert not left, f"factory.py no longer defines {sorted(left)}"
+    taken = MACHINE_STAYS & _defined(_tree(MACHINE_PY))
+    assert not taken, f"machine_pool.py took {sorted(taken)}"
+
+
+def test_machine_pool_defines_no_constant() -> None:
+    """491 R3: every constant the pool reads stays in `factory.py`, where
+    `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
+    one top-level assignment is its binding."""
+    assigned = [
+        ast.unparse(node)
+        for node in _tree(MACHINE_PY).body
+        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign)
+    ]
+    assert assigned == ["factory = None"], assigned
+
+
+def test_no_name_is_defined_in_factory_and_machine_pool() -> None:
+    """491 R3: no top-level name is defined in both, so a test's stand-in can't reach one copy
+    while the real callers use the other."""
+    both = (_defined(_tree(FACTORY_PY)) & _defined(_tree(MACHINE_PY))) - {"factory"}
+    assert not both, f"defined in both: {sorted(both)}"
+
+
+def test_the_machine_pool_docstring_holds_the_rules() -> None:
+    """491 R10: the module's docstring is the machine's contract: slots, weights, the queue's
+    order, holds, readings and pressure."""
+    doc = " ".join((ast.get_docstring(_tree(MACHINE_PY)) or "").split())
+    rules = ("[machine] slots", "step_weight()", "fit_weight()", "MACHINE_HISTORY",
+             "queue_order()", "take_plan()", "URGENT_AFTER", "HOLD_NAME", "MACHINE_READING",
+             "memory_pressure()", "cpu_reading()", "outside_pressure()", "SDLC_CPUS",
+             "factory_records.py", "tests/test_modules.py", "live view")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc]
+    assert not missing, f"machine_pool.py's docstring lacks {missing}"
+
+
+# 491 R11: the module's functions the docs already name, `_note_cause()` and `_take_hold()` as
+# AGENTS.md's names for core's copies.
+MACHINE_DOC_NAMES = {
+    "machine_slots", "step_weight", "measured_cores", "queue_order", "take_plan",
+    "outside_pressure", "_note_cause", "_take_hold",
+}  # fmt: skip
+
+
+def test_the_docs_point_to_the_machine_pool_module() -> None:
+    """491 R11: the factory README and AGENTS.md name `machine_pool.py` and leave the machine's
+    rules to its docstring: neither names a function it defines but the eight they named before."""
+    functions = set(_functions(_tree(MACHINE_PY))) - MACHINE_DOC_NAMES
+    for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "machine_pool.py" in text, f"{path.name} doesn't name machine_pool.py"
+        named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
+        assert not named, f"{path.name} names {named}: leave them to machine_pool.py's docstring"
 
 
 def test_run_state_defines_no_constant() -> None:
@@ -847,6 +947,7 @@ def test_the_modules_are_bound_live() -> None:
     assert factory.evidence.factory.__dict__ is vars(factory)
     assert factory.parking.factory.__dict__ is vars(factory)
     assert factory.holding.factory.__dict__ is vars(factory)
+    assert factory.machine_pool.factory.__dict__ is vars(factory)
 
 
 def _at_load(tree: ast.Module):
@@ -877,6 +978,7 @@ def _at_load(tree: ast.Module):
         pytest.param(EVIDENCE_PY, "factory", id="evidence"),
         pytest.param(PARKING_PY, "factory", id="parking"),
         pytest.param(HOLDING_PY, "factory", id="holding"),
+        pytest.param(MACHINE_PY, "factory", id="machine_pool"),
     ],
 )
 def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> None:
@@ -2017,9 +2119,14 @@ def test_the_machine_records_names_stay_pinned(tmp_path) -> None:
     }
     machine = {"HOLD_NAME", "HOLD_LOCK", "HOLD_GLOB", "MACHINE_READING", "MACHINE_WAITS",
                "MACHINE_USE", "TICKET_CAUSES", "ADMISSIONS"}  # fmt: skip
-    # 366 R12: `read_hold()` is the factory's own source, so a hold reads the same in both.
+    # 491 R6: the gate queue's, the busy locks' and the weights' names stay pinned too.
+    machine |= {"BUSY_NAME", "BUSY_GLOB", "TICKET_NAME", "TICKET_LOCK", "TICKET_GLOB",
+                "URGENT_FILE", "URGENT_AFTER", "QUEUE_LEVELS", "TICKET_KINDS", "GATE_SHARE",
+                "STEP_KINDS"}  # fmt: skip
+    # 366 R12: `read_hold()` is the factory's own source, so a hold reads the same in both; 491:
+    # `machine_pool.py`'s, read with its `factory.` reach dropped, as `landed_tip()`'s is.
     for name in ("read_hold", "_whole"):
-        assert _source_of(RECORDS_PY, name) == _source_of(FACTORY_PY, name), name
+        assert _source_of(RECORDS_PY, name) == _unbound(_source_of(MACHINE_PY, name)), name
     # 425: the newer `claude`'s note reads the same in `status` as in `start` and `agent`.
     machine |= {"RULES_MATCH_CONFIRMED", "CLAUDE_SEEN"}
     for name in ("rules_note", "seen_note"):
@@ -2034,7 +2141,8 @@ def test_the_machine_records_names_stay_pinned(tmp_path) -> None:
         ]  # fmt: skip
     root = tmp_path / "repo"
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    with factory.machine_slots(root, factory.machine_of(4), "008-x", "agent", step="agent"):
+    pool = factory.machine_pool
+    with pool.machine_slots(root, pool.machine_of(4), "008-x", "agent", step="agent"):
         common = Path(subprocess.run(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
             capture_output=True, encoding="utf-8", check=True,
@@ -2277,6 +2385,12 @@ def _source_of(path: Path, name: str) -> str:
         ):
             return ast.get_source_segment(text, node)
     raise AssertionError(f"{path.name} has no {name}")
+
+
+def _unbound(source: str) -> str:
+    """`source` with each `factory.<name>` read as the bare `<name>`, as a function moved into a
+    module reads the script's names (491): `factory.py` itself, a file's name, is left alone."""
+    return re.sub(r"(?<![\w.])factory\.(?!py\b)", "", source)
 
 
 def test_preview_cut_is_a_pinned_copy() -> None:

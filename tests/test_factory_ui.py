@@ -333,10 +333,11 @@ def test_the_ui_and_ux_reviews_of_a_round_run_at_once(
     slots = next(
         n
         for n in range(1, 65)
-        if len(factory.slot_range("agent", n)) >= 2 * factory.step_weight("ui-agent", n)
+        if len(factory.machine_pool.slot_range("agent", n))
+        >= 2 * factory.machine_pool.step_weight("ui-agent", n)
     )
     _on_main(root, toml + f"\n[machine]\nslots = {slots}\n")
-    monkeypatch.setattr(factory, "usable_cores", lambda: 1)
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 1)
     _touch(root, "web/page.html")
     _build_report(root, 1)
     # Both copy their fixture before either serves, as two reviewers started together may.

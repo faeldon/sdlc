@@ -133,7 +133,7 @@ def test_the_room_line_is_read_by_its_regex(tmp_path, capfd, monkeypatch, memory
         raise expired
         yield  # pragma: no cover
 
-    monkeypatch.setattr(factory, "machine_slots", full)
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", full)
     script = "eval 'true' < /dev/null && pwd -P >| /dev/null"
     code = factory.cmd_command_run(root, NAME, "normal", None, script)
     assert code == factory.COMMAND_BUSY_EXIT
@@ -472,7 +472,7 @@ def test_command_run_names_memory_held_outside(tmp_path, capfd, monkeypatch, rea
         raise factory.MemoryWaitExpired(300, reading)
         yield  # pragma: no cover
 
-    monkeypatch.setattr(factory, "machine_slots", full)
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", full)
     script = "eval 'true' < /dev/null && pwd -P >| /dev/null"
     code = factory.cmd_command_run(root, NAME, "normal", None, script)
     assert code == factory.COMMAND_BUSY_EXIT
@@ -487,24 +487,24 @@ def test_the_wait_keeps_its_last_reading_for_the_line(tmp_path, monkeypatch) -> 
     root = _change(tmp_path)
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.2)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
-    monkeypatch.setattr(factory, "memory_pressure", lambda: True)
+    monkeypatch.setattr(factory.machine_pool, "memory_pressure", lambda: True)
     monkeypatch.setattr(
-        factory,
+        factory.machine_pool,
         "memory_figures",
         lambda: {"wanted": 18 * GB, "has": 16 * GB, "parts": {}, "critical": False},
     )
     monkeypatch.setattr(
-        factory,
+        factory.machine_pool,
         "process_list",
         lambda: [{"pid": 300, "ppid": 1, "bytes": 8 * GB, "name": "examplecached"}],
     )
     with (
         pytest.raises(factory.MemoryWaitExpired) as e,
-        factory.machine_slots(root, factory.machine_of(4), NAME, "agent"),
+        factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(4), NAME, "agent"),
     ):
         raise AssertionError("it ran under memory pressure")
     assert e.value.reading["mem_outside"]["name"] == "examplecached", e.value.reading
-    assert factory.outside_pressure(e.value.reading)
+    assert factory.machine_pool.outside_pressure(e.value.reading)
 
 
 @pytest.mark.portable

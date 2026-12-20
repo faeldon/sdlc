@@ -2113,7 +2113,7 @@ def cmd_precheck(root: Path, ident: str) -> int:
     # the wait, a refusal with no attempt recorded (R8), only the wait's own row (359 R10).
     machine = factory.load_config(root)[0]["machine"]
     try:
-        with factory.machine_slots(
+        with factory.machine_pool.machine_slots(
             root, machine, folder.name, "accept", "normal", step="precheck", record=folder
         ):
             since = factory._utc_now()
