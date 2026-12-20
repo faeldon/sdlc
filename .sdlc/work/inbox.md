@@ -24,11 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-20-7] [idea] Find why the behaviour check and the builder stop as "never ran", and cut the commonest cause
-
-The evidence check's "never ran" is still the commonest spurious stop: 47 of the window's 78, across 57 of 117 changes, 0.67 per change (down from 1.23). By role the behaviour check made 37 and the builder 29, but the figures give causes and roles apart, so it isn't known how much of never-ran falls on each. Split the never-ran stops by role and by what the cited command and the recorded call differed in, then fix the commonest shape the way 477 and 481 fixed theirs. Raised by the retrospective of 2026-12-20.
-Theme: factory
-
 ## [2026-12-20-10] [idea] Split the escape rate and rework links by how each change was approved and by plugin version
 
 This window answered faster and spent less at Tier 1 while escapes rose from 0.02 to 0.09 and rework links from 0.04 to 0.08, but Claude Code, the models and the plugin all changed underneath, and every change was factory-built, so nothing says whether lighter approval let escapes through. Give the retrospective's escape and rework figures a split by `Sdlc-Landed` (person, auto, autopilot) and by plugin version at close. Raised by the retrospective of 2026-12-20.
@@ -175,4 +170,10 @@ context. The person's words were "I think it's okay if you, as the supervisor, c
 direction, not necessarily word for word. I will still need to approve it, anyways, so better if
 it's clearer before we gave the instructions."
 Theme: factory
+Raised 2026-12-20.
+
+## [2026-12-20-34] [idea] Read a reply through `_own_folder()` before `_placeholders()` so a bare-number folder citation matches its record
+
+Left undone by 490-never-ran-stops-split-and-cut, carried forward when it landed: The judge reads a reply through `_placeholders()` alone, while the evidence record is written through `_own_folder()` then `_placeholders()`. A citation of the change's own folder by its bare number (`ls .sdlc/work/NNN/build`) is read as `work/<NNN>/…` (`_defused()`), while the record holds the same call as `work/NNN-slug/…`, so a citation of exactly what ran is refused as never ran. Reading the reply through `_own_folder()` first, as the record is written, would cut it; it changes what the judge matches, so it is left out of this change (found building R3's test).
+See .sdlc/work/490-never-ran-stops-split-and-cut/notes.md in its commit.
 Raised 2026-12-20.
