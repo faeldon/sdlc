@@ -129,7 +129,11 @@ run goes on.
 
 Then `## Notes`: each check in `checks.md` and what you expect of it, and anything you couldn't
 run and why. **End with `## Evidence`:** every command your verdict rests on, as `$ <command>`;
-cite only a command you ran in a shell, written exactly as you ran it. A path in it may say
+cite only a command you ran in a shell, written exactly as you ran it. `## Evidence` holds only
+calls this session made, each copied from the call as it was sent: never a command composed for
+the person, such as a `cd <path-to-clone> && …` line, a script you didn't run as written, or a
+pipe or a flag added after the run. A command for the person to try goes under `## Notes`, with no
+`$ `, where the script never reads it. A path in it may say
 `<path-to-clone>` for the main checkout's path or your worktree's, and nothing else; cite a
 variable as you ran it (`$S`, `"$PWD"`), never the value it held. A file you read with the
 Read tool is no command: name it in prose, never as a `$ ` line (the gate record, a review, a

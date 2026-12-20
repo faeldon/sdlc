@@ -250,6 +250,10 @@ EVIDENCE_NAMES = {
     "_ran_in", "_copied",
     "FILE_READERS", "READ_NOT_RUN", "_reads_a_file", "evidence_problems",
     "EXIT_CODE_RE", "ECHO_EXIT_RE", "_result_text", "session_calls", "_read_result",
+    # 490: one judgement, its never-ran findings and their shapes, and the `&&` chain's reading.
+    "_judged", "_problem", "never_ran_findings", "SHAPE_INSIDE", "SHAPE_PIPE", "SHAPE_CHAIN",
+    "SHAPE_CD", "SHAPE_ALIKE", "SHAPE_UNSEEN", "_ran_as_cited", "_never_ran_shape", "MOVES",
+    "_and_chain",
 }  # fmt: skip
 
 # 293 R1: the park (the host's busy answer, the record and its two moves) and readiness.
@@ -1452,6 +1456,8 @@ RECORD_NAMES = {
     "seed_entries", "seed_draft", "seed_drafts",
     # 290: each mend's cause, for the retrospective.
     "MEND_CAUSES", "MEND_CAUSE_NAMES",
+    # 490: each citation a mend refused as never ran, and its shapes, for the retrospective.
+    "NEVER_RAN", "NEVER_RAN_SHAPES",
     # 291: a change held until what it waits on lands.
     "HELD", "HELD_RE", "held",
     # 307: autopilot's log of its calls in a change, for the overturned figure.
@@ -1928,7 +1934,7 @@ def test_every_shared_name_is_the_factorys() -> None:
         if not name.startswith("__") and _comparable(getattr(records, name))
     }
     assert {"LEDGER_RE", "STOPPED", "LAND_STEPS", "NO_DECISION", "REVIEWERS", "RENAMED",
-            "TAIL_RE", "MEND_CAUSES", "MEND_CAUSE_NAMES",
+            "TAIL_RE", "MEND_CAUSES", "MEND_CAUSE_NAMES", "NEVER_RAN", "NEVER_RAN_SHAPES",
             "ROUND_PURPOSE"} <= shared, shared  # fmt: skip
     assert _shape(re.compile("a")) != _shape(re.compile("a", re.I)), "flags count"
     drift = sorted(

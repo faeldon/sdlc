@@ -10128,6 +10128,14 @@ MEND_CAUSE_NAMES = (
     "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers",
     "refused", "copied", "hook-refused", "change-lines", "unrun", "other",
 )  # fmt: skip
+# Each citation a mend's stop refused as never ran (490 R1), one JSON line each: `mend`, the mend's
+# own `runs/mended` line; `reply`, the reply's path in the folder; `cited`, the citation, and
+# `named`, the calls its refusal names, each as the evidence record writes it; and `shape`, one
+# of `NEVER_RAN_SHAPES` (`evidence.never_ran_findings()`). Appended by `agent` alone, beside its
+# `runs/mend-causes` line, never vouched or rewritten, and read only by the retrospective
+# (`factory_records.py`'s copy): no step of the run reads it.
+NEVER_RAN = Path("runs") / "never-ran.jsonl"
+NEVER_RAN_SHAPES = ("inside", "pipe", "chain", "cd", "alike", "unseen")
 # The names a record from before the verifier became the arbiter holds, each read as the name it
 # has now: a role (`costs.jsonl`'s `role`, `runs/<role>.sessions`, `runs/mended`), a build step
 # (`STEP:`) or a landing step. It reads history, so it stays for good, and only readers apply it;
@@ -11919,6 +11927,28 @@ def mend_causes(role: str, problems: list[str]) -> list[str]:
     return [c for c in MEND_CAUSE_NAMES if c in found]
 
 
+def never_ran_line(root: Path, folder: Path, mend: str, target: Path, finding: dict) -> str:
+    """One line of the never-ran record (490 R1, R3) for `finding`, a citation of the reply at
+    `target` its mend `mend` (its `runs/mended` line) answers (`evidence.never_ran_findings()`):
+    JSON on one line, the citation and each call named as the evidence record writes them,
+    through `_own_folder()` and `_placeholders()`, each credential shape and each match of the
+    base branch's `[evidence] redact` as `<redacted>`. Pure but for the base branch's config."""
+    shapes = evidence_redact(root)
+
+    def recorded(text: str) -> str:
+        redacted = evidence._redacted(text, shapes)
+        return _placeholders(_own_folder(redacted, folder.name), root)
+
+    row = {
+        "mend": mend,
+        "reply": target.relative_to(folder).as_posix(),
+        "cited": recorded(finding["cited"]),
+        "shape": finding["shape"],
+        "named": [recorded(n) for n in finding["named"]],
+    }
+    return json.dumps(row, ensure_ascii=False) + "\n"
+
+
 def mend_problems(
     root: Path, folder: Path, cfg: dict, state: dict, task: str, target: Path
 ) -> list[str]:
@@ -12262,6 +12292,16 @@ def cmd_agent(
     replaced = replaced_digest(target, root) if mending else None
     if mending:
         causes = mend_causes(role, mend_problems(root, folder, cfg, state, task, target))
+    # And each citation it refused as never ran, judged before the session writes over the reply
+    # (490 R1), for the retrospective alone.
+    never_ran = (
+        evidence.never_ran_findings(root, folder, target, role)
+        if mending
+        and role in evidence.EVIDENCE_ROLES
+        and "never-run" in causes
+        and target.is_file()
+        else []
+    )
     # A mend or reask of a reply whose session couldn't run its commands holds its session whole,
     # so it waits for room and none of its commands can be refused for it (419 R11).
     starved = (
@@ -12524,6 +12564,10 @@ def cmd_agent(
         kind = f" {REASK}" if task in (REASK, "land-reask") else ""
         with (folder / MEND_CAUSES).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}{kind} {','.join(causes)}\n")
+        if never_ran:
+            with (folder / NEVER_RAN).open("a", encoding="utf-8", newline="\n") as f:
+                for finding in never_ran:
+                    f.write(never_ran_line(root, folder, f"{role} {rnd}{kind}", target, finding))
         with (folder / MENDED).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}{kind}\n")
     # The reply is filed for the person to read, and the run stops on the edit (276).

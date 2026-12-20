@@ -1056,6 +1056,10 @@ sets a session's effort.
                                 couldn't be written, its stop; read only while the records
                                 ledger vouches for it, and one it doesn't is a stop for every
                                 reply
+  runs/never-ran.jsonl          one JSON line for each citation a mend's stop refused as never
+                                ran: the mend, the reply, the citation, its shape and the calls
+                                the refusal named; written by agent, never vouched, and read only
+                                by the retrospective, so it decides nothing
   runs/unrun                    <reply>: <k> of <n> commands refused for room for each reviewer
                                 reply whose session couldn't run its commands for the machine's
                                 room (419), its stop: written by agent from the session's

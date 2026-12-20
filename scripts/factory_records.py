@@ -74,6 +74,10 @@ MEND_CAUSE_NAMES = (
     "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers",
     "refused", "copied", "hook-refused", "change-lines", "unrun", "other",
 )  # fmt: skip
+# Each citation a mend refused as never ran (490): one JSON line, `mend` its `MENDED` line and
+# `shape` one of `NEVER_RAN_SHAPES`.
+NEVER_RAN = Path("runs") / "never-ran.jsonl"
+NEVER_RAN_SHAPES = ("inside", "pipe", "chain", "cd", "alike", "unseen")
 BUILDER_SESSIONS = Path("runs") / "builder.sessions"
 SESSIONS = ".sessions"
 # A Tier 2's spec-writer: its sessions, one id a line, each added as it starts, and the draft it
@@ -1769,14 +1773,18 @@ def autonomy_counts(show, listing) -> dict | None:
     by its mark, and the mends (`MENDED`), a build's apart from a landing's; and those mends by
     `causes`, each under every cause its `MEND_CAUSES` line names (`unknown` with none, as a record
     from before has, `other` for a token no cause is), and by `roles` (`RENAMED` applied). A
-    reask counts in neither. A decision file whose answer `opening()` can't read is listed in
-    `unread` and never counted. `autopilot_calls`, autopilot's calls by whether the person
-    overturned them (`_autopilot_calls()`, 307). `asked_roles`, `asked_rounds` and
-    `asked_reasons` split exactly the questions the retrospective's `asked` sums (blocking lines
-    answered, defaults kept or changed, looks seen or checked) by the role of the source (`RENAMED`
-    applied), its round (`first` or `later`) and the line's reason (`ledger_reasons()`, `look` for a
-    look), each `unknown` where the line doesn't say (442). None for a change built by hand (no
-    `decision.md`). Never raises."""
+    reask counts in neither. `never_ran` (490): those mends whose cause is `never-run`, by
+    `roles`, read from `MEND_CAUSES` so a change from before counts too; their refused citations
+    in `runs/never-ran.jsonl` by `shapes`, a name not in `NEVER_RAN_SHAPES` as `other`, a line
+    that isn't a JSON object skipped, and one whose `mend` is no counted mend (a reask's) left
+    out; and `unshaped`, those mends with no line there (`_never_ran()`). A decision file whose
+    answer `opening()` can't read is listed in `unread` and never counted. `autopilot_calls`,
+    autopilot's calls by whether the person overturned them (`_autopilot_calls()`, 307).
+    `asked_roles`, `asked_rounds` and `asked_reasons` split exactly the questions the
+    retrospective's `asked` sums (blocking lines answered, defaults kept or changed, looks seen or
+    checked) by the role of the source (`RENAMED` applied), its round (`first` or `later`) and the
+    line's reason (`ledger_reasons()`, `look` for a look), each `unknown` where the line doesn't
+    say (442). None for a change built by hand (no `decision.md`). Never raises."""
     decision = show(DECISION_FILE)
     if decision is None:
         return None
@@ -1850,6 +1858,8 @@ def autonomy_counts(show, listing) -> dict | None:
         said[head] = names.split(",")
     causes: dict[str, int] = {}
     roles: dict[str, int] = {}
+    # Each never-run mend's `MENDED` line, and its role (490).
+    never: dict[str, str] = {}
     for line in (show(MENDED.as_posix()) or "").splitlines():
         if re.fullmatch(r"\S+ \d+", line):
             mends["build"] += 1
@@ -1866,13 +1876,38 @@ def autonomy_counts(show, listing) -> dict | None:
         ]  # fmt: skip
         for cause in dict.fromkeys(found):
             causes[cause] = causes.get(cause, 0) + 1
+        if "never-run" in (named or ()):
+            never[line] = role
     return {
         "escalations": escalations, "unread": unread, "blocking": blocking,
         "defaults": defaults, "looks": looks, "mends": mends, "causes": causes, "roles": roles,
         "autopilot_calls": _autopilot_calls(show(AUTOPILOT_NOTES.as_posix()) or "", by_id),
         "asked_roles": splits["roles"], "asked_rounds": splits["rounds"],
-        "asked_reasons": splits["reasons"],
+        "asked_reasons": splits["reasons"], "never_ran": _never_ran(show, never),
     }  # fmt: skip
+
+
+def _never_ran(show, never: dict[str, str]) -> dict:
+    """`autonomy_counts()`'s `never_ran` (490 R12), from `never`, each never-run mend's `MENDED`
+    line and its role: the mends by role, their citations in `runs/never-ran.jsonl` by shape,
+    and the mends with none. Never raises."""
+    shapes: Counter = Counter()
+    shaped: set[str] = set()
+    for line in (show(NEVER_RAN.as_posix()) or "").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("mend") not in never:
+            continue
+        shape = row.get("shape")
+        shapes[shape if shape in NEVER_RAN_SHAPES else "other"] += 1
+        shaped.add(row["mend"])
+    return {
+        "roles": dict(Counter(never.values())),
+        "shapes": dict(shapes),
+        "unshaped": sum(1 for line in never if line not in shaped),
+    }
 
 
 # A look's marks the person gave (465 R13): before 465, `seen` and any other words (`checked`);

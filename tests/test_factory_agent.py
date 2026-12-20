@@ -2385,6 +2385,190 @@ def test_mend_causes_decide_nothing(tmp_path, capsys) -> None:
             assert not named.search(path.read_text(encoding="utf-8")), path.name
 
 
+# ---------------------------------------------------------------- 490: the never-ran record
+
+
+def _never_ran_stop(root: Path, cited: str, ran: str) -> tuple[Path, Path]:
+    """Round 1 reviewed, its behaviour check citing `cited` while its session ran only `ran`:
+    the folder and the reply, the stop a `mend` of the behaviour check, its session's id kept."""
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1)
+    reply = folder / "reviews" / "round-1" / "behaviour.md"
+    text = f"VERDICT: PASS\n\nIt ran.\n\n## Evidence\n\n$ {cited}\n"
+    reply.write_text(text, encoding="utf-8", newline="\n")
+    factory.evidence.evidence_record(folder, reply).unlink()
+    calls = [{"command": ran, "exit": 0, "why": None, "output": ""}]
+    factory.evidence.write_evidence_record(root, folder, reply, "s-1", "review", calls)
+    (folder / "runs").mkdir(exist_ok=True)
+    sessions = folder / "runs" / "reviewer-behaviour.sessions"
+    sessions.write_text("s-1\n", encoding="utf-8", newline="\n")
+    return folder, reply
+
+
+def _never_ran_rows(folder: Path) -> list[dict]:
+    path = folder / factory.NEVER_RAN
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.portable
+def test_a_never_ran_mend_records_each_refused_citation(tmp_path, capsys, monkeypatch) -> None:
+    """490 R1: a mend of a behaviour check citing a command no call ran appends one JSON line to
+    `runs/never-ran.jsonl`, read before the session writes over the reply: the mend's own
+    `runs/mended` line, the reply, the citation, its shape and the calls the refusal names."""
+    root = _change(tmp_path)
+    cited = "uv run --group dev pytest tests/test_x.py -q -n 1 2>&1 | tail -5"
+    ran = "uv run --group dev pytest tests/test_x.py -q -n 1"
+    folder, reply = _never_ran_stop(root, cited, ran)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["behaviour"]), out
+    [problem] = [p for p in out["problems"] if "behaviour.md" in p]
+    again = f"VERDICT: PASS\n\nIt ran.\n\n## Evidence\n\n$ {ran}\n"
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [again], None, None, []))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "behaviour", None)
+    assert code == 0, out
+    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == "behaviour 1 never-run\n"
+    assert (folder / factory.MENDED).read_text(encoding="utf-8") == "behaviour 1\n"
+    assert _never_ran_rows(folder) == [{
+        "mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": cited,
+        "shape": "pipe", "named": [ran],
+    }], "the reply was written over after the line was read"  # fmt: skip
+    assert problem.endswith(f"`{cited}`: {factory.evidence.CITED_NEVER_RAN}; it ran `{ran}`")
+    assert reply.read_text(encoding="utf-8") == again
+
+
+@pytest.mark.portable
+def test_only_a_never_ran_refusal_is_recorded(tmp_path, capsys, monkeypatch) -> None:
+    """490 R2: a mend whose causes are others writes no line, and of a stop's citations only the
+    never-ran ones get one: never a file read cited (`read-cited`) nor a copied reply's."""
+    ev = factory.evidence
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _report(root, 1, "Built it.\n\n## Evidence\n\n$ ./check.sh\n")
+    calls = [{"command": "./check.sh", "exit": 1, "why": None, "output": "1 failed"}]
+    target = folder / "build" / "round-1.md"
+    ev.write_evidence_record(root, folder, target, "s-b", "build", calls)
+    (folder / "runs").mkdir()
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["way"] == "mend"
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Fixed."], None, None, []))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
+    assert code == 0, out
+    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == "builder 1 red-run\n"
+    assert not (folder / factory.NEVER_RAN).exists(), "a red run is no never-ran refusal"
+    # A file read cited beside a command never run: the one never run alone is found.
+    target.write_text("Built.\n\n## Evidence\n\n$ cat intent.md\n$ make\n", encoding="utf-8")
+    found = ev.never_ran_findings(root, folder, target, "builder")
+    assert [f["cited"] for f in found] == ["make"], found
+    assert len(ev.evidence_problems(root, folder, target, "builder")) == 2
+    # A copied reply's refusals are `copied`, never never ran.
+    target.write_text("Built.\n\n## Evidence\n\n$ make\n", encoding="utf-8")
+    record = ev.evidence_record(folder, target)
+    record.unlink()
+    ev.write_evidence_record(root, folder, target, "s-b", "build", [])
+    ev.write_evidence_record(
+        root, folder, target, "s-c", "reask", [], ev.citations_digest(["make"])
+    )
+    assert ev.CITED_COPIED in ev.evidence_problems(root, folder, target, "builder")[0]
+    assert ev.never_ran_findings(root, folder, target, "builder") == []
+
+
+@pytest.mark.portable
+def test_the_never_ran_record_is_written_as_the_evidence_record_is(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """490 R3: the citation and the calls named reach `runs/never-ran.jsonl` as the evidence
+    record writes them: the checkout's path as `<path-to-clone>`, the change's own folder by its
+    full name, and a token and the base branch's `[evidence] redact` match as `<redacted>`."""
+    root = _change(tmp_path)
+    _on_main(root, '[evidence]\nredact = ["HOSTWORD[0-9]+"]\n')
+    token = "sk-" + "a1" * 12
+    # The change's folder by its bare number, built from parts so this file holds none of it whole.
+    bare = "work" + "/008"
+    cited = f"ls {root}/src --key={token} --tag=HOSTWORD42"
+    ran = f"ls {root}/.sdlc/{bare}/build --tag=HOSTWORD42"
+    folder, _ = _never_ran_stop(root, cited, ran)
+    assert _verdicts(root, capsys)["mend"] == ["behaviour"]
+    monkeypatch.setattr(
+        factory, "_claude", lambda argv, cwd: (0, ["VERDICT: PASS"], None, None, [])
+    )
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "behaviour", None)
+    assert code == 0, out
+    text = (folder / factory.NEVER_RAN).read_text(encoding="utf-8")
+    for raw in (token, str(root), root.as_posix(), "HOSTWORD42", f"{bare}/"):
+        assert raw not in text, raw
+    [row] = _never_ran_rows(folder)
+    assert row["cited"] == "ls <path-to-clone>/src --key=<redacted> --tag=<redacted>", row
+    work = f"<path-to-clone>/.sdlc/work/{NAME}/build"
+    assert row["named"] == [f"ls {work} --tag=<redacted>"], row
+    # The writer passes each text through the record's own functions, whatever the judge gave.
+    line = factory.never_ran_line(
+        root, folder, "behaviour 1", folder / "x.md",
+        {"cited": f"cat {root}/.sdlc/{bare}/a {token}", "shape": "unseen", "named": []},
+    )  # fmt: skip
+    assert json.loads(line)["cited"] == f"cat <path-to-clone>/.sdlc/work/{NAME}/a <redacted>"
+
+
+@pytest.mark.portable
+def test_the_never_ran_record_decides_nothing(tmp_path, capsys) -> None:
+    """490 R4: `runs/never-ran.jsonl`, absent, garbled or present, changes no reading of the run
+    (`verdicts`, `land-verdicts`, `status --json`, the board), and only `agent`'s writer names it
+    in the factory; in core, only the retrospective's reader."""
+    import argparse
+
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _report(root, 1, "Built it. The gate passed.\n")
+    (folder / "runs").mkdir()
+    (folder / factory.MENDED).write_text("code 1\n", encoding="utf-8")
+    board = sdlc._load_board()
+
+    def steady(value):
+        """`value` with its clock (`now`, every `*_ago`) left out, at any depth."""
+        if isinstance(value, dict):
+            return {k: steady(v) for k, v in value.items() if k != "now" and not k.endswith("_ago")}
+        return [steady(v) for v in value] if isinstance(value, list) else value
+
+    def readings() -> tuple:
+        status = sdlc.cli_status(root, root, argparse.Namespace(json=True, all=False))
+        said = json.loads(capsys.readouterr().out)
+        mine = {c["change"]: c for c in said["changes"]}[NAME]
+        # The card's `files` lists every file in the folder, whatever it holds: no reading of it.
+        # Its clock (`now`, its ages) ticks between readings.
+        cards = {c["change"]: c for c in board.state(root)["changes"]}[NAME]
+        cards = steady({k: v for k, v in cards.items() if k != "files"})
+        return (
+            _verdicts(root, capsys), _run(capsys, factory.landing.cmd_land_verdicts, root, "008"),
+            status, steady(mine), cards, factory.mended(folder), factory.reasked(folder),
+        )  # fmt: skip
+
+    before = readings()
+    assert before[0]["way"] == "mend", before[0]
+    path = folder / factory.NEVER_RAN
+    for text in ('{"mend": "code 1", "shape": "pipe"}\n', "\0 not json {\n", ""):
+        path.write_text(text, encoding="utf-8")
+        assert readings() == before, text
+    named = re.compile(r"\bNEVER_RAN\b")
+    source = FACTORY_PY.read_text(encoding="utf-8")
+    assert len(named.findall(source)) == 2, "its definition and agent's writer"
+    writer = source[source.index("def cmd_agent(") :]
+    assert named.search(writer[: writer.index("\ndef ")]), "the writer is agent's"
+    for path in FACTORY_PY.parent.glob("*.py"):
+        if path != FACTORY_PY:
+            assert not named.search(path.read_text(encoding="utf-8")), path.name
+    scripts = FACTORY_PY.parents[3] / "scripts"
+    for path in scripts.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "never-ran.jsonl" not in text or path.name == "factory_records.py", path.name
+        if path.name != "factory_records.py":
+            assert not named.search(text), path.name
+    records = (scripts / "factory_records.py").read_text(encoding="utf-8")
+    reader = records[records.index("def _never_ran(") :]
+    assert len(named.findall(records)) == 2, "its copy and the retrospective's reader"
+    assert named.search(reader[: reader.index("\ndef ")]), "read by _never_ran alone"
+    counts = records[records.index("def autonomy_counts(") :]
+    assert "_never_ran(show" in counts[: counts.index("\ndef ")], "for autonomy_counts"
+
+
 @pytest.mark.portable
 def test_an_agent_session_is_marked_and_tell_refuses_inside_one(tmp_path, capsys, monkeypatch):
     """378 R4: every `claude` session `_claude()` starts is given `AGENT_SESSION_ENV`, and an

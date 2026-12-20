@@ -1229,11 +1229,17 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     # Autopilot's calls the person overturned (307): over the calls that stood or were.
     called = get("autopilot_calls", "stood") + get("autopilot_calls", "overturned")
     causes, roles = Counter(), Counter()
+    # The never-run mends by role and their refused citations by shape (490 R13).
+    never_roles, never_shapes, unshaped = Counter(), Counter(), 0
     # The questions by who raised them, in which round and why (442), over `asked`'s questions.
     asked_by = {"roles": Counter(), "rounds": Counter(), "reasons": Counter()}
     for _, c in found:
         causes.update(c.get("causes") or {})
         roles.update(c.get("roles") or {})
+        never = c.get("never_ran") or {}
+        never_roles.update(never.get("roles") or {})
+        never_shapes.update(never.get("shapes") or {})
+        unshaped += never.get("unshaped") or 0
         for split, counts in asked_by.items():
             counts.update(c.get(f"asked_{split}") or {})
     reasons = (*sdlc.factory_records.QUESTION_REASONS, "other", "look")
@@ -1294,6 +1300,12 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
             # Each mend under every cause its record names (290): `unknown` before it was kept.
             "by_cause": _stop_order(causes, sdlc.factory_records.MEND_CAUSE_NAMES),
             "by_role": _stop_order(roles),
+            "never_ran": {
+                "mends": sum(never_roles.values()),
+                "by_role": _stop_order(never_roles),
+                "by_shape": _stop_order(never_shapes, sdlc.factory_records.NEVER_RAN_SHAPES),
+                "unshaped": unshaped,
+            },
         },
         "looks": {
             **{k: get("looks", k) for k in sdlc.factory_records.LOOK_ASKED},
@@ -3187,18 +3199,28 @@ def _asked_by(asked: dict) -> list[str]:
 
 
 def _stops_by(stops: dict) -> str:
-    """The spurious-stops line's causes and roles, as `by_cause` and `by_role` order them (290 R7);
-    empty with no mend, or for a report from before they were counted."""
+    """The spurious-stops line's causes and roles, as `by_cause` and `by_role` order them (290 R7),
+    then, with a never-run mend in the window, those mends by role and their citations by shape
+    (490 R13); empty with no mend, or for a report from before they were counted, and a report
+    from before 490 has no never-ran clause."""
     if not stops.get("by_cause") or not stops["build"] + stops["landing"]:
         return ""
 
     def listed(counts: dict) -> str:
         return ", ".join(f"{k} {v}" for k, v in counts.items())
 
-    return (
+    text = (
         f"; by cause, a mend with two counted under each: {listed(stops['by_cause'])}; by role: "
         f"{listed(stops.get('by_role') or {})}"
     )
+    never = stops.get("never_ran") or {}
+    if never.get("mends"):
+        shapes = never.get("by_shape") or {}
+        text += (
+            f"; never ran by role: {listed(never.get('by_role') or {})}; by shape, over "
+            f"{sum(shapes.values())} citations: {listed(shapes) or 'none'}"
+        )
+    return text
 
 
 def _cost_text(cost: dict | None) -> str:

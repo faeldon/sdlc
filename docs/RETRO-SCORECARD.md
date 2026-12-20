@@ -279,11 +279,13 @@ Quality bought with slowness shows up as lead time rising. See Speed.
 - **What:** stops that turned out to need nothing (a misread record, a false stop like
   2026-11-18-95), and looks per change.
 - **Why:** every false stop teaches the person to stop reading stops.
-- **Where:** `runs/stopped.md`, looks in `decisions.md`, `runs/mended`, and each mend's cause in
-  `runs/mend-causes`.
+- **Where:** `runs/stopped.md`, looks in `decisions.md`, `runs/mended`, each mend's cause in
+  `runs/mend-causes`, and each citation a never-run mend's stop refused, with its shape, in
+  `runs/never-ran.jsonl`.
 - **Status:** captured: `autonomy.spurious_stops`, at build and at landing, per change, by cause
-  (`by_cause`, `unknown` for a mend from before the causes were kept) and by role (`by_role`), and
-  `autonomy.looks`.
+  (`by_cause`, `unknown` for a mend from before the causes were kept) and by role (`by_role`), the
+  never-run mends by role and their citations by shape (`never_ran`, `unshaped` for a mend from
+  before the shapes were kept), and `autonomy.looks`.
 
 ### Supporting: the person's experience
 - **What:** one question at each retrospective's approval, "how did this window feel: focused,

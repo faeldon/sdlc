@@ -2438,3 +2438,208 @@ def test_a_citation_of_a_line_separator_matches_its_call(tmp_path) -> None:
         assert _parted(tmp_path, f"grep -c '{ch}' f", [_call(f"ls && grep -c '{ch}' f", 0)]) == []
     found = _parted(tmp_path, "printf $'\\u2029'", [_call("printf $'\u2028'", 0)])
     assert len(found) == 1 and ev.CITED_NEVER_RAN in found[0], found
+
+
+# ------------------------------------------------- 490: a never-ran refusal's record and shapes
+
+
+def _found(tmp_path, rel: str, reply: str, calls: list[dict], role: str = "builder"):
+    """`(problems, findings)` of `reply` filed at `rel`, its record one run of `calls`: what
+    `evidence_problems()` says and what `never_ran_findings()` records of the same judgement."""
+    problems = _judged(tmp_path, rel, reply, calls, role=role)
+    root = tmp_path / "repo"
+    folder = root / ".sdlc" / "work" / NAME
+    findings = factory.evidence.never_ran_findings(root, folder, folder / rel, role)
+    return problems, findings
+
+
+def _cites(*cited: str) -> str:
+    return "Done.\n\n## Evidence\n\n```\n" + "".join(f"$ {c}\n" for c in cited) + "```\n"
+
+
+def test_a_never_ran_finding_agrees_with_its_problem(tmp_path) -> None:
+    """490 R5: each never-ran problem has its finding, in order, on the same citation and the same
+    calls named, the one a kept-whole call names and the up to three that start alike; no other
+    problem has one, and a file read cited (`read-cited`) none."""
+    ev = factory.evidence
+    calls = [
+        _call("echo $(uv run pytest -q tests/test_a.py)", 0),
+        _call("uv run ruff check .", 0),
+        _call("uv run ruff format --check .", 0),
+        _call("uv run pytest -q tests/test_b.py", 0),
+        _call("uv run mypy .", 0),
+        _call("./check.sh", 1),
+    ]
+    reply = _cites(
+        "uv run pytest -q tests/test_a.py", "uv run pytest -q tests/test_c.py", "make all",
+        "./check.sh", "cat build/round-1.md",
+    )  # fmt: skip
+    problems, findings = _found(tmp_path, "build/round-1.md", reply, calls)
+    never = [p for p in problems if ev.CITED_NEVER_RAN in p and ev.READ_NOT_RUN not in p]
+    assert len(never) == 3 and len(problems) == 5, problems
+    assert [f["cited"] for f in findings] == [
+        "uv run pytest -q tests/test_a.py", "uv run pytest -q tests/test_c.py", "make all"
+    ]  # fmt: skip
+    for problem, finding in zip(never, findings, strict=True):
+        assert problem.startswith(f"build/round-1.md: `{finding['cited']}`: "), problem
+        named = finding["named"]
+        if finding["shape"] == "inside":
+            assert named == ["echo $(uv run pytest -q tests/test_a.py)"], finding
+            assert f"it ran inside `{named[0]}`" in problem, problem
+        elif named:
+            assert problem.endswith("; it ran " + ", ".join(f"`{n}`" for n in named)), problem
+        else:
+            assert "; it ran" not in problem, problem
+    assert findings[1]["named"] == [
+        "uv run mypy .",
+        "uv run pytest -q tests/test_b.py",
+        "uv run ruff format --check .",
+    ], "the three the refusal names, in its order"
+    assert findings[2]["named"] == [], "no call starts with `make`"
+    assert set(findings[0]) == {"cited", "shape", "named"}
+
+
+@pytest.mark.parametrize(
+    "shape, cited, ran",
+    [
+        ("inside", "uv run pytest -q", ["echo $(uv run pytest -q)"]),
+        # 485's behaviour check: the piped pytest it never ran as written.
+        ("pipe", "uv run --group dev pytest tests/test_x.py -q -n 1 2>&1 | tail -5",
+         ["uv run --group dev pytest tests/test_x.py -q -n 1"]),
+        ("pipe", "ruff check . && pytest -q | tail -3", ["ruff check . && pytest -q"]),
+        # 487's builder: the chain it ran as three calls.
+        ("chain", "ruff format . ; ruff check . ; pytest -q",
+         ["ruff format .", "ruff check .", "pytest -q"]),
+        ("chain", "ruff check . || pytest -q", ["ruff check .", "pytest -q"]),
+        ("cd", "cd /opt/elsewhere && pytest -q", ["pytest -q"]),
+        ("cd", "cd <path-to-clone>/sub && make", ["make"]),
+        ("alike", "uv run pytest -q tests/test_a.py", ["uv run pytest -q tests/test_b.py"]),
+        ("alike", "make | tail -3", ["make test"]),
+        ("unseen", "make test", ["git status --short"]),
+    ],
+)  # fmt: skip
+def test_a_never_ran_citation_has_its_shape(tmp_path, shape, cited, ran) -> None:
+    """490 R6: a refused citation's shape is the first of `NEVER_RAN_SHAPES` that holds:
+    `inside` a call kept whole, `pipe` (its text before the first `|` ran), `chain` (each of its
+    commands ran), `cd`, `alike` (a call starts with its first word), else `unseen`."""
+    problems, findings = _found(
+        tmp_path, "build/round-1.md", _cites(cited), [_call(c, 0) for c in ran]
+    )
+    assert len(problems) == 1 and factory.evidence.CITED_NEVER_RAN in problems[0], problems
+    assert [f["shape"] for f in findings] == [shape], (findings, problems)
+
+
+@pytest.mark.portable
+def test_the_shapes_are_the_factory_s() -> None:
+    """490 R6: each shape `evidence.py` names is in `factory.py`'s `NEVER_RAN_SHAPES`, in its
+    order, and the tuple names no other."""
+    ev = factory.evidence
+    named = (ev.SHAPE_INSIDE, ev.SHAPE_PIPE, ev.SHAPE_CHAIN, ev.SHAPE_CD, ev.SHAPE_ALIKE,
+             ev.SHAPE_UNSEEN)  # fmt: skip
+    assert named == factory.NEVER_RAN_SHAPES
+    assert factory.NEVER_RAN_SHAPES == ("inside", "pipe", "chain", "cd", "alike", "unseen")
+
+
+# ------------------------------------------------------- 490 R8-R10: a cited `&&` chain's parts
+
+CHAIN = "ruff format --check . && ruff check . && pytest -q"
+CHAIN_PARTS = ("ruff format --check .", "ruff check .", "pytest -q")
+
+
+def _chained(tmp_path, cited: str, calls: list[dict], role: str = "builder") -> list[str]:
+    return _parted(tmp_path, cited, calls, role)
+
+
+def test_an_and_chain_is_read_as_its_commands(tmp_path) -> None:
+    """490 R8: 487's builder, which ran its three checks as three calls and cited them joined by
+    `&&`: it passes while each passed, and each part's problem is named against the chain, a red
+    run, no exit, an untelling part, a hook's refusal or every run refused; a part never run
+    leaves the chain never run. A behaviour check's red part is its finding, never a stop."""
+    ev = factory.evidence
+    green = [_call(c, 0) for c in CHAIN_PARTS]
+    assert _chained(tmp_path, CHAIN, green) == []
+    red = [*green[:2], _call("pytest -q", 1)]
+    assert _chained(tmp_path, CHAIN, red) == [
+        f"build/round-1.md: `{CHAIN}`: `pytest -q`: {ev.CITED_RED_RUN} 1"
+    ]
+    assert _chained(tmp_path, CHAIN, red, "behaviour") == [], "the behaviour check's finding"
+    found = _chained(tmp_path, CHAIN, green[:2])
+    assert len(found) == 1 and ev.CITED_NEVER_RAN in found[0], found
+    assert found[0].startswith(f"build/round-1.md: `{CHAIN}`: {ev.CITED_NEVER_RAN}"), found
+    # A green run after a red one clears it, as for any citation (263).
+    assert _chained(tmp_path, CHAIN, [*red, _call("pytest -q", 0)]) == []
+    # Each part's other problems, in the words a citation of it alone gets.
+    why = "it ran in the background"
+    cases = {
+        ev.CITED_NO_EXIT: [*green[:2], _call("pytest -q", None, why=why)],
+        ev.CITED_PART_RUN: [*green[:2], _call("pytest -q | tail -3", 0)],
+        ev.CITED_HOOK_REFUSED: [
+            *green[:2],
+            _call("pytest -q", None, why="PreToolUse:Bash hook error: [guard]: no"),
+        ],
+        ev.CITED_REFUSED: [
+            *green[:2],
+            _call("pytest -q", None, why=f"{ev.REFUSED_BEFORE_RUN[0]}. Retry."),
+        ],
+    }
+    for words, calls in cases.items():
+        found = _chained(tmp_path, CHAIN, calls)
+        assert len(found) == 1, (words, found)
+        assert found[0].startswith(f"build/round-1.md: `{CHAIN}`: `pytest -q`: {words}"), found
+        assert factory.mend_causes("builder", found) != ["never-run"], found
+    # A part run as part of a call, at home after a `cd`, or read undoubled, ran.
+    home = [_call("ruff format --check . && ruff check .", 0), _call("pytest -q", 0)]
+    assert _chained(tmp_path, CHAIN, home) == []
+    doubled = "grep -n 'a\\\\|b' f && pytest -q"
+    assert _chained(tmp_path, doubled, [_call("grep -n 'a\\|b' f", 0), green[2]]) == []
+    # Led by a `cd` home, its commands are judged as run at home; any other move leaves the
+    # chain unread, its commands after the move run elsewhere.
+    homed = f"cd <path-to-clone> && {CHAIN}"
+    assert _chained(tmp_path, homed, green) == []
+    assert _chained(tmp_path, homed, red) == [
+        f"build/round-1.md: `{homed}`: `pytest -q`: {ev.CITED_RED_RUN} 1"
+    ]
+    away = [_call("cd /opt/elsewhere", 0), *green]
+    found = _chained(tmp_path, homed, away)
+    assert len(found) == 1 and ev.CITED_NEVER_RAN in found[0], "ran away from home"
+    moved = "ruff check . && cd sub && pytest -q"
+    found = _chained(tmp_path, moved, [green[1], _call("cd sub", 0), green[2]])
+    assert len(found) == 1 and ev.CITED_NEVER_RAN in found[0], found
+
+
+@pytest.mark.parametrize(
+    "cited",
+    [
+        "ruff format --check . ; ruff check . ; pytest -q",
+        "ruff format --check . || pytest -q",
+        "ruff check . && pytest -q || ruff format --check .",
+        "ruff check . | pytest -q",
+        "! ruff check . && pytest -q",
+        "ruff check . && pytest -q && make",
+        "ruff check . && echo $(pytest -q)",
+    ],
+)
+def test_other_chains_still_never_ran(tmp_path, cited) -> None:
+    """490 R9: only a chain joined by `&&` alone, not led by `! `, each of whose commands ran, is
+    read as its commands: one joined by `;` or `||`, one holding `|`, one led by `! ` and one with
+    a command no call ran are still refused as never ran, though each other command ran alone."""
+    calls = [_call(c, 1 if c == "ruff check ." and cited.startswith("!") else 0)
+             for c in CHAIN_PARTS]  # fmt: skip
+    found = _chained(tmp_path, cited, calls)
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], found
+
+
+def test_a_copied_reply_s_chain_counts_as_run(tmp_path) -> None:
+    """490 R10: a mended reply citing a chain whose every command this session ran is no copy, so
+    its other citation never run is refused as never ran, never as copied."""
+    ev = factory.evidence
+    cited = [CHAIN, "make docs"]
+    review = ("s-1", "review", [])
+    reask = ("s-2", "reask", [_call(c, 0) for c in CHAIN_PARTS])
+    found = _replied(tmp_path, cited, [review, reask], cited)
+    assert len(found) == 1, found
+    assert found[0].startswith(f"reviews/round-1/behaviour.md: `make docs`: {ev.CITED_NEVER_RAN}")
+    root = tmp_path / "repo"
+    folder = root / ".sdlc" / "work" / NAME
+    calls = [_call(c, 0) for c in CHAIN_PARTS]
+    assert ev._ran_in(calls, CHAIN, ev._own_checkout(root), folder.name)

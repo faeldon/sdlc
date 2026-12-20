@@ -3873,6 +3873,118 @@ def test_autonomy_counts_read_each_mend_cause() -> None:
     assert fr.MEND_CAUSES.as_posix() == "runs/mend-causes" and "unknown" not in fr.MEND_CAUSE_NAMES
 
 
+def _never_ran_rows(*rows: tuple[str, str]) -> str:
+    return "".join(
+        json.dumps({"mend": m, "reply": "build/round-1.md", "cited": "x", "shape": s, "named": []})
+        + "\n"
+        for m, s in rows
+    )
+
+
+def test_autonomy_counts_split_never_ran() -> None:
+    """490 R12: `never_ran` counts the never-run mends by role from `runs/mend-causes` (`RENAMED`
+    applied, a record from before this change's file included), the refused citations of
+    `runs/never-ran.jsonl` by shape (a name not in `NEVER_RAN_SHAPES` as `other`, a line that
+    isn't JSON skipped), and the never-run mends with no line there; a reask counts in none, as
+    in `causes`."""
+    fr = sdlc.factory_records
+    files = {
+        "decision.md": READY,
+        "runs/mended": "builder 1\nbehaviour 1\nbehaviour land-1\ncode 2\nbuilder 1 reask\n",
+        "runs/mend-causes": "builder 1 never-run,no-exit\nbehaviour 1 never-run\n"
+        "behaviour land-1 never-run\ncode 2 red-run\nbuilder 1 reask never-run\n",
+        "runs/never-ran.jsonl": _never_ran_rows(
+            ("builder 1", "chain"), ("builder 1", "pipe"), ("behaviour 1", "cd"),
+            ("behaviour 1", "made-up"), ("builder 1 reask", "alike"),
+        ) + "\0 not json {\n[1, 2]\n",
+    }  # fmt: skip
+    counts = fr.autonomy_counts(*_run(files))
+    assert counts["never_ran"] == {
+        "roles": {"builder": 1, "behaviour": 2},
+        "shapes": {"chain": 1, "pipe": 1, "cd": 1, "other": 1},
+        "unshaped": 1,
+    }, counts["never_ran"]
+    assert counts["causes"]["never-run"] == 3, "the causes as before"
+    older = {k: v for k, v in files.items() if k != "runs/never-ran.jsonl"}
+    older["runs/mended"] += "verifier 1\n"
+    older["runs/mend-causes"] += "verifier 1 never-run\n"
+    counts = fr.autonomy_counts(*_run(older))
+    assert counts["never_ran"] == {
+        "roles": {"builder": 1, "behaviour": 2, "arbiter": 1}, "shapes": {}, "unshaped": 4,
+    }  # fmt: skip
+    plain = fr.autonomy_counts(*_run({"decision.md": READY}))
+    assert plain["never_ran"] == {"roles": {}, "shapes": {}, "unshaped": 0}
+    assert fr.NEVER_RAN.as_posix() == "runs/never-ran.jsonl"
+
+
+def test_retro_autonomy_splits_never_ran(tmp_path: Path) -> None:
+    """490 R13: `spurious_stops.never_ran` sums the window's never-run mends, by role and by
+    shape, each commonest first (shapes tied in `NEVER_RAN_SHAPES` order), and those no line
+    shapes."""
+    root = _repo(tmp_path)
+    _factory(root, "001-keep-one-draft", {
+        "decision.md": READY, "runs/mended": "builder 1\nbehaviour 1\n",
+        "runs/mend-causes": "builder 1 never-run\nbehaviour 1 never-run\n",
+        "runs/never-ran.jsonl": _never_ran_rows(("builder 1", "chain"), ("behaviour 1", "cd")),
+    })  # fmt: skip
+    _factory(root, "002-draft-titles", {
+        "decision.md": READY, "runs/mended": "behaviour 1\nbehaviour 2\n",
+        "runs/mend-causes": "behaviour 1 never-run\nbehaviour 2 never-run\n",
+        "runs/never-ran.jsonl": _never_ran_rows(("behaviour 1", "cd"), ("behaviour 1", "pipe")),
+    })  # fmt: skip
+    never = _autonomy(root)["spurious_stops"]["never_ran"]
+    assert never == {
+        "mends": 4, "by_role": {"behaviour": 3, "builder": 1},
+        "by_shape": {"cd": 2, "pipe": 1, "chain": 1}, "unshaped": 1,
+    }, never  # fmt: skip
+    assert list(never["by_shape"]) == ["cd", "pipe", "chain"], "a tie in the tuple's order"
+
+
+def test_autonomy_text_names_never_ran() -> None:
+    """490 R13: the spurious-stops line adds the never-ran split by role and by shape when the
+    window has a never-run mend, and reads as before with none, or in a report from before."""
+    zero = {"total": 0, "changes": 0, "per_change": None, "n": 0}
+    never = {"mends": 3, "by_role": {"behaviour": 2, "builder": 1},
+             "by_shape": {"cd": 2, "pipe": 1}, "unshaped": 0}  # fmt: skip
+    stops = {"build": 3, "landing": 0, "changes": 2, "per_change": 1.5, "n": 2,
+             "by_cause": {"never-run": 3}, "by_role": {"behaviour": 2, "builder": 1},
+             "never_ran": never}  # fmt: skip
+    autonomy = {
+        "factory": 2, "by_hand": 0, "escalations": zero,
+        "asked": {"blocking": 0, "default": 0, "look": 0, "per_change": None, "n": 2},
+        "kept_default": {"kept": 0, "changed": 0, "rate": None, "n": 0, "confirmed": 0,
+                         "settled": 0},
+        "auto_landed": {"auto": 0, "person": 0, "autopilot": 0, "shipped": 2, "share": 0.0,
+                        "n": 2},
+        "spurious_stops": stops,
+        "looks": {"seen": 0, "checked": 0, "accepted": 0, "filed": 0, "fixed": 0,
+                  "open": 0, "seen_share": None, "n": 0},
+    }  # fmt: skip
+
+    def line(a: dict) -> str:
+        text = sdlc.retro._autonomy_text(a, None)
+        [found] = [x for x in text.splitlines() if x.startswith("- Spurious stops:")]
+        return found
+
+    assert line(autonomy).endswith(
+        "by role: behaviour 2, builder 1; never ran by role: behaviour 2, builder 1; by shape, "
+        "over 3 citations: cd 2, pipe 1."
+    ), line(autonomy)
+    before = (
+        "(1.5 per change); by cause, a mend with two counted under each: never-run 3; by role: "
+    )
+    none = {**stops, "never_ran": {"mends": 0, "by_role": {}, "by_shape": {}, "unshaped": 0}}
+    assert line({**autonomy, "spurious_stops": none}).endswith(f"{before}behaviour 2, builder 1.")
+    old = {k: v for k, v in stops.items() if k != "never_ran"}
+    assert line({**autonomy, "spurious_stops": old}) == line(
+        {**autonomy, "spurious_stops": none}
+    ), "a report from before reads as today"
+    unshaped = {**never, "by_shape": {}, "unshaped": 3}
+    assert line({**autonomy, "spurious_stops": {**stops, "never_ran": unshaped}}).endswith(
+        "never ran by role: behaviour 2, builder 1; by shape, over 0 citations: none."
+    )
+
+
 # The questions the person answered by role, round and reason (442), beside every line that is
 # none: open, autopilot's, settled, superseded, confirmed, and findings.
 SPLIT_LEDGER = """\
@@ -4315,6 +4427,7 @@ def test_retro_autonomy_counts_auto_landed_from_the_change_commit(tmp_path: Path
     assert out["spurious_stops"] == {
         "build": 1, "landing": 1, "changes": 1, "per_change": 0.67, "n": 3,
         "by_cause": {"unknown": 2}, "by_role": {"builder": 1, "code": 1},
+        "never_ran": {"mends": 0, "by_role": {}, "by_shape": {}, "unshaped": 0},
     }  # fmt: skip
     assert out["asked"] == {"blocking": 1, "default": 2, "look": 2, "per_change": 1.67, "n": 3,
                             "missing_because": {"built by hand": 1}, "questions": 5,

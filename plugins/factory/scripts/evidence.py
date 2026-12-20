@@ -25,7 +25,8 @@ such match written the same way (`factory._host_redacted()`, 414). Each version 
 vouched for in the records ledger before it is written (`factory._vouch()`), and a record the
 script didn't write is never added to.
 
-The judgement (`evidence_problems()`, the one judge). Each citation is checked against the
+The judgement (`_judged()`, the one judge, whose problems' words `evidence_problems()` gives and
+whose never-ran findings `never_ran_findings()` gives, 490). Each citation is checked against the
 record's latest run that started of that exact command (refused runs below), runs of whitespace
 aside, an echoed exit
 (`; echo "exit: $?"`) dropped and a credential, and a host's `[evidence] redact` match, redacted
@@ -120,6 +121,29 @@ that is a whole-word run inside a call `command_parts()` kept whole (`_unsplit_r
 `&`, a `|&`, an open quote or an empty command), is still never run, and its refusal says so
 (`CITED_UNSPLIT`): it names that call, the reason, and to run the command on its own. Only the
 words change: nothing refused passes, and a copied reply's refusal (above) still comes first.
+
+A chain read as its commands (490 R8). A citation no call ran, whole, as a part or as the rest of
+a `cd` home, and no call printed, that joins two or more commands by `&&` alone and isn't led by
+`! ` (`_and_chain()`), is judged as its commands, each as a citation of its own: whole, as a part,
+read undoubled, and, in a chain led by a `cd` home, as run at home. Each one's problem (no exit, a
+red run for the builder and the resolver, a part whose exit doesn't tell, a hook's refusal, every
+run refused) is named against the chain, `` `<chain>`: `<command>`: `` before its own words, and
+the chain passes when each command does. Only `&&` claims that each command passed: a chain with
+any command never run, one joined by `;`, `||` or a newline, one holding `|`, one led by `! `, one
+`command_parts()` keeps whole, and one holding any other `cd`, `pushd` or `popd`, whose commands
+after it ran elsewhere, is still never run. Each command is judged by its latest run, as any
+citation is, so the runs a chain stands for may be of different trees. A copied reply's check
+(`_ran_in()`, `_copied()`) reads such a chain the same way.
+
+Never-ran shapes (490 R1, R6). Each citation refused as never ran is a finding too
+(`never_ran_findings()`): the citation and the calls its refusal names, as it quotes them, and its
+shape (`_never_ran_shape()`), the first that holds of `inside` (it ran inside a call kept whole),
+`pipe` (it holds a `|` and its text before the first `|` ran, whole, as a part or as the rest of a
+`cd` home), `chain` (two or more commands with no `|`, each of which ran), `cd` (it starts with
+`cd`), `alike` (a call starts with its first word, the refusal's `it ran …`) and `unseen`, in
+`factory.py`'s `NEVER_RAN_SHAPES` order. A file read cited and a copied reply's refusal are none.
+`agent` writes each finding of a never-run mend to `runs/never-ran.jsonl`, for the retrospective;
+nothing in a run reads it.
 
 Quoted words (477). A command holding a `$'…'` word or a non-ASCII space keys by its words as
 the shell reads them (`_command_words()`): a `$'…'` word by its value, bash's ANSI-C escapes
@@ -1224,10 +1248,39 @@ def _ran_in(calls: list[dict], key: str, own: str, name: str) -> bool:
     if call is not None or part is not None:
         return True
     rest = _home_cd(key, {own, BARE_CLONE})
-    if rest is None:
-        return False
-    call, part, _ = _home_run(calls, rest, own, name)
-    return call is not None or part is not None
+    if rest is not None:
+        call, part, _ = _home_run(calls, rest, own, name)
+        if call is not None or part is not None:
+            return True
+    # A chain joined by `&&` alone ran when each of its commands did (490 R8, R10).
+    chain = _and_chain(key, {own, BARE_CLONE})
+    return chain is not None and all(_ran_in(calls, k, own, name) for _, k in chain)
+
+
+# The words that move a shell: a chain holding one is never read as its commands (490 R8).
+MOVES = ("cd", "pushd", "popd")
+
+
+def _and_chain(key: str, own: set[str]) -> list[tuple[str, str]] | None:
+    """Citation `key`'s commands, when it is two or more joined by `&&` alone and isn't led by
+    `! ` (490 R8): the one chain the judge reads as its commands, since only `&&` claims each of
+    them passed. Each is `(command, key)`, the key the one to look it up by: the command itself,
+    or, in a chain led by a `cd` home (`_home_cd()`, the session's own checkout forms `own`), the
+    command after that same `cd <dir> && `, so it is judged as run at home. None for any other
+    citation: one joined by `;`, `||` or a newline, one holding `|`, one `_split()` keeps whole,
+    one command alone (after a `cd` home included), and one holding any other move (`MOVES`),
+    whose commands after it ran elsewhere."""
+    if key.startswith(NEGATED):
+        return None
+    lead = ""
+    if (m := LEADING_CD_RE.match(key)) and _home(m.group(1), own):
+        lead, key = m.group(0), key[m.end() :]
+    parts, reason = _split(key)
+    if reason is not None or len(parts) < 2 or any(sep != "&&" for sep, _ in parts[1:]):
+        return None
+    if any(text.split()[0] in MOVES for _, text in parts):
+        return None
+    return [(_command_key(text), lead + _command_key(text)) for _, text in parts]
 
 
 # A citation's whole-word edges inside a call's text (473): its start or end, whitespace, or a
@@ -1268,8 +1321,66 @@ def _copied(text: str, calls: list[dict], cited: list[str], own: str, name: str)
 
 
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
-    """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge.
-    With the reply's record there and vouched for
+    """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): each problem's
+    words, as `_judged()`, the one judge, says them."""
+    return [item["text"] for item in _judged(root, folder, reply, role)]
+
+
+def never_ran_findings(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
+    """Each citation of the reply at `reply` that `_judged()` refused as never ran (490 R1, R5),
+    as `{"cited", "shape", "named"}`: the citation and the calls its refusal names, as the refusal
+    quotes them, and its shape (`_never_ran_shape()`). None for a file read cited (`read-cited`)
+    or a copied reply's refusal (`copied`), whose refusals say other words."""
+    return [item["never_ran"] for item in _judged(root, folder, reply, role) if item["never_ran"]]
+
+
+# A never-ran citation's shapes (490 R6), the first that holds: `factory.py`'s
+# `NEVER_RAN_SHAPES`, in its order, pinned by `tests/test_evidence_record.py`.
+SHAPE_INSIDE = "inside"
+SHAPE_PIPE = "pipe"
+SHAPE_CHAIN = "chain"
+SHAPE_CD = "cd"
+SHAPE_ALIKE = "alike"
+SHAPE_UNSEEN = "unseen"
+
+
+def _ran_as_cited(calls: list[dict], text: str, own: str, name: str) -> bool:
+    """Whether `calls` ran `text` (`_ran_in()`), or it with each `2>&1`, which only merges its
+    output, left out (490 R6)."""
+    bare = " ".join(w for w in _command_words(text) if w != "2>&1")
+    return _ran_in(calls, _command_key(text), own, name) or _ran_in(calls, bare, own, name)
+
+
+def _never_ran_shape(calls: list[dict], key: str, own: str, name: str, inside: bool) -> str:
+    """The shape of citation `key`, which `calls` never ran (490 R6), the first that holds:
+    `inside` (`inside`, a call kept whole held it), `pipe` (it holds a `|` stage and its text
+    before the first `|` ran, whole, as a part or as the rest of a `cd` home), `chain` (two or
+    more commands, no `|`, each of which ran), `cd` (it starts with `cd`), `alike` (a call starts
+    with its first word, as the refusal's `it ran …` names them), else `unseen`. Pure."""
+    if inside:
+        return SHAPE_INSIDE
+    bare = key.removeprefix(NEGATED) if key.startswith(NEGATED) else key
+    parts, reason = _split(bare)
+    seps = [sep for sep, _ in parts]
+    if reason is None and "|" in seps:
+        before = parts[0][1] + "".join(f" {s} {t}" for s, t in parts[1 : seps.index("|")])
+        if _ran_as_cited(calls, before, own, name):
+            return SHAPE_PIPE
+    elif reason is None and len(parts) > 1:
+        if all(_ran_as_cited(calls, text, own, name) for _, text in parts):
+            return SHAPE_CHAIN
+    first = bare.split()[:1]
+    if first == ["cd"]:
+        return SHAPE_CD
+    if any(_command_key(c["command"]).removeprefix(NEGATED).split()[:1] == first for c in calls):
+        return SHAPE_ALIKE
+    return SHAPE_UNSEEN
+
+
+def _judged(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
+    """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge,
+    one `{"text", "never_ran"}` a problem, `never_ran` None but for a citation refused as never
+    ran, then `{"cited", "shape", "named"}` (490 R5). With the reply's record there and vouched for
     (`evidence_record()`, `vouched()`), each command its `## Evidence` cites is checked against
     the record's last run of it (R8): never run, run with no exit, or, for the builder and the
     resolver alone, exited non-zero; its `exit:` lines and copied output are never read, and a
@@ -1287,14 +1398,14 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     record = evidence_record(folder, reply)
     unchecked = "no command it cites can be checked"
     if (why := unrecorded(root, folder, reply)) is not None:
-        return [f"{where}: its session's {EVIDENCE_NO_RECORD} wasn't written ({why}): {unchecked}"]
+        return [_problem(f"{where}: its session's {EVIDENCE_NO_RECORD} wasn't written ({why}): "
+                         f"{unchecked}")]  # fmt: skip
     named = f", {record.relative_to(folder).as_posix()}" if record else ""
     if record is None or not record.is_file():
-        return [f"{where}: it has no {EVIDENCE_NO_RECORD}{named}: {unchecked}"]
+        return [_problem(f"{where}: it has no {EVIDENCE_NO_RECORD}{named}: {unchecked}")]
     if not factory.vouched(root, folder, record):
-        return [
-            f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: {unchecked}"
-        ]
+        return [_problem(f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: "
+                         f"{unchecked}")]  # fmt: skip
     record_text = record.read_text(encoding="utf-8")
     # The host's own shapes (354), on the record's calls and on each citation alike: a citation of
     # the command as it ran still names its call, and a record written before a pattern was set,
@@ -1305,13 +1416,14 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
     refusals = [call for call in recorded if _refused(call)]
     cited = cited_commands(factory._placeholders(text, root))
     if cited is None:
-        return [f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
-                "`$ <command>`"]  # fmt: skip
+        return [_problem(f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
+                         "`$ <command>`")]  # fmt: skip
     cited = [_redacted(command, shapes) for command in cited]
     printed = {_command_key(line) for call in recorded for line in _lines(call["output"])}
     last = {_command_key(call["command"]): call for call in calls}
     own = _own_checkout(root)
-    problems, citing, cited_home = [], 0, {own, BARE_CLONE}
+    problems: list[dict] = []
+    citing, cited_home = 0, {own, BARE_CLONE}
     copied = _copied(record_text, calls, cited, own, folder.name)
 
     def lookup(key: str) -> tuple:
@@ -1328,73 +1440,104 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         why = _refused_why(refusals, key, rest, folder.name) if unrun else None
         return key, rest, call, part, flip, why
 
-    for command in cited:
-        written = _command_key(command)
-        key, rest, call, part, flip, why = lookup(written)
-        # 402: matching nothing as written, a citation is read once with `\\` as `\`.
-        if call is None and part is None and why is None and _undoubled(written) != written:
-            undone = lookup(_undoubled(written))
-            if undone[2:4] != (None, None) or undone[5] is not None:
-                key, rest, call, part, flip, why = undone
-        unrun = call is None and part is None
-        if unrun and why is None and _command_key(f"$ {command}") in printed:
-            continue
-        citing += 1
-        shown = _shown(command)
+    def said(key: str, call: dict | None, part: tuple | None, flip: bool, why: str | None):
+        """What's wrong with citation `key`'s run, as `lookup()` found one, in the words after
+        its `` `<citation>`: ``; None when it did what was expected."""
         if why is not None:
-            problems.append(f"{where}: `{shown}`: {CITED_REFUSED} ({why}): run it again in a "
-                            "response of its own, with no other call beside it")  # fmt: skip
-            continue
+            return (f"{CITED_REFUSED} ({why}): run it again in a response of its own, with no "
+                    "other call beside it")  # fmt: skip
         if part is not None:
             call, known, piped = part
             whole = _shown(call["command"])
             if _hook_refused(call):
                 # Only a call refused whole is a refusal of the citation (402).
-                problems.append(f"{where}: `{shown}`: {CITED_HOOK_REFUSED} ({call['why']}), "
-                                f"as part of `{whole}`: run it on its own")  # fmt: skip
-            elif call["exit"] is None:
-                problems.append(f"{where}: `{shown}`: {CITED_NO_EXIT} ({call['why']})")
-            elif role in RUNS_THE_CHANGE:
-                continue
-            elif known is None and piped:
-                problems.append(f"{where}: `{shown}`: {CITED_PART_RUN} `{whole}`, whose "
-                                "exit is its pipe's last stage's: run it unpiped, or after "
-                                "`set -o pipefail`")  # fmt: skip
-            elif known is None:
+                return (f"{CITED_HOOK_REFUSED} ({call['why']}), as part of `{whole}`: run it on "
+                        "its own")  # fmt: skip
+            if call["exit"] is None:
+                return f"{CITED_NO_EXIT} ({call['why']})"
+            if role in RUNS_THE_CHANGE:
+                return None
+            if known is None and piped:
+                return (f"{CITED_PART_RUN} `{whole}`, whose exit is its pipe's last stage's: run "
+                        "it unpiped, or after `set -o pipefail`")  # fmt: skip
+            if known is None:
                 # `&&` tells a part's exit only when it is 0, which `!` refuses (300).
                 join = "" if key.startswith(NEGATED) else ", or join it with `&&`"
-                problems.append(f"{where}: `{shown}`: {CITED_PART_RUN} `{whole}`, whose "
-                                f"exit doesn't tell for it: run it on its own{join}")  # fmt: skip
-            elif wrong := _flipped(known, flip):
-                problems.append(f"{where}: `{shown}`: {wrong}")
+                return (f"{CITED_PART_RUN} `{whole}`, whose exit doesn't tell for it: run it on "
+                        f"its own{join}")  # fmt: skip
+            return _flipped(known, flip)
+        if _hook_refused(call):
+            # A hook's refusal is the run of a `! ` citation, which claims it doesn't run (402).
+            if key.startswith(NEGATED):
+                return None
+            return (f"{CITED_HOOK_REFUSED} ({call['why']}): cite it led by `! ` if your claim is "
+                    "that it doesn't run, else cite a run that started")  # fmt: skip
+        if call["exit"] is None:
+            return f"{CITED_NO_EXIT} ({call['why']})"
+        return None if role in RUNS_THE_CHANGE else _flipped(call["exit"], flip)
+
+    def found(written: str) -> tuple:
+        """`lookup()` of citation key `written`, and, matching nothing as written, of it read once
+        with `\\\\` as `\\` (402)."""
+        run = lookup(written)
+        if run[2:4] == (None, None) and run[5] is None and _undoubled(written) != written:
+            undone = lookup(_undoubled(written))
+            if undone[2:4] != (None, None) or undone[5] is not None:
+                return undone
+        return run
+
+    for command in cited:
+        written = _command_key(command)
+        key, rest, call, part, flip, why = found(written)
+        unrun = call is None and part is None
+        if unrun and why is None and _command_key(f"$ {command}") in printed:
             continue
-        if call is None and copied:
-            problems.append(f"{where}: `{shown}`: {CITED_COPIED}")
-        elif call is None and (inside := _unsplit_run(calls, key, folder.name)):
+        citing += 1
+        shown = _shown(command)
+        if not unrun or why is not None:
+            if wrong := said(key, call, part, flip, why):
+                problems.append(_problem(f"{where}: `{shown}`: {wrong}"))
+            continue
+        # 490 R8: a chain joined by `&&` alone, each of whose commands ran, is judged as them,
+        # each part's problem named against the chain; with any part never run it never ran.
+        chain = _and_chain(written, cited_home)
+        runs = [found(k) for _, k in chain or ()]
+        if chain and all(r[2:4] != (None, None) or r[5] is not None for r in runs):
+            for (p, _), (k, _, c, pt, fl, w) in zip(chain, runs, strict=True):
+                if wrong := said(k, c, pt, fl, w):
+                    problems.append(_problem(f"{where}: `{shown}`: `{_shown(p)}`: {wrong}"))
+            continue
+        if copied:
+            problems.append(_problem(f"{where}: `{shown}`: {CITED_COPIED}"))
+            continue
+        inside = _unsplit_run(calls, key, folder.name)
+        if inside:
             whole = _shown(inside[0]["command"])
-            problems.append(f"{where}: `{shown}`: {CITED_NEVER_RAN} on its own: it ran inside "
-                            f"`{whole}`, {CITED_UNSPLIT} ({inside[1]}): run it on its own and "
-                            "cite that run")  # fmt: skip
-        elif call is None:
+            named_calls = [whole]
+            words = (f"{CITED_NEVER_RAN} on its own: it ran inside `{whole}`, {CITED_UNSPLIT} "
+                     f"({inside[1]}): run it on its own and cite that run")  # fmt: skip
+        else:
             first = key.removeprefix(NEGATED).split()[:1]
             alike = [k for k in dict.fromkeys(reversed(last))
                      if k.removeprefix(NEGATED).split()[:1] == first]  # fmt: skip
-            ran = f"; it ran {', '.join(f'`{_shown(k)}`' for k in alike[:3])}" if alike else ""
-            read = f"; {READ_NOT_RUN}" if _reads_a_file(command) else ""
-            problems.append(f"{where}: `{shown}`: {CITED_NEVER_RAN}{ran}{read}")
-        elif _hook_refused(call):
-            # A hook's refusal is the run of a `! ` citation, which claims it doesn't run (402).
-            if not key.startswith(NEGATED):
-                problems.append(f"{where}: `{shown}`: {CITED_HOOK_REFUSED} ({call['why']}): "
-                                "cite it led by `! ` if your claim is that it doesn't run, "
-                                "else cite a run that started")  # fmt: skip
-        elif call["exit"] is None:
-            problems.append(f"{where}: `{shown}`: {CITED_NO_EXIT} ({call['why']})")
-        elif role not in RUNS_THE_CHANGE and (wrong := _flipped(call["exit"], flip)):
-            problems.append(f"{where}: `{shown}`: {wrong}")
+            named_calls = [_shown(k) for k in alike[:3]]
+            ran = f"; it ran {', '.join(f'`{k}`' for k in named_calls)}" if alike else ""
+            words = f"{CITED_NEVER_RAN}{ran}"
+        if not inside and _reads_a_file(command):
+            # A file read cited (278) is the `read-cited` stop, never a never-ran record (490 R2).
+            problems.append(_problem(f"{where}: `{shown}`: {words}; {READ_NOT_RUN}"))
+            continue
+        shape = _never_ran_shape(calls, key, own, folder.name, bool(inside))
+        finding = {"cited": shown, "shape": shape, "named": named_calls}
+        problems.append(_problem(f"{where}: `{shown}`: {words}", finding))
     if not citing:
-        problems.append(f"{where}'s {EVIDENCE_CITES_NOTHING} (`$ <command>`)")
+        problems.append(_problem(f"{where}'s {EVIDENCE_CITES_NOTHING} (`$ <command>`)"))
     return problems
+
+
+def _problem(text: str, never_ran: dict | None = None) -> dict:
+    """One of `_judged()`'s problems: its words, and its never-ran finding or None (490 R5)."""
+    return {"text": text, "never_ran": never_ran}
 
 
 def write_evidence_record(
