@@ -135,3 +135,17 @@ Raised 2026-12-20.
 Theme: factory
 Origin: host
 Raised 2026-12-20.
+
+## [2026-12-20-25] [idea] The landing's deploy reports facts only: deploying, or stopped with its exit and last lines
+
+Close runs a host's `land_deploy` once after its push and reads meaning into it: an `SDLC-OWED: <command>` marker makes it `owed` with `steps`, any other non-zero exit is `failed`, and the record written at the `Close` commit is `pending`. Each reading is an assumption about the host's deploy, and each misleads where it's wrong. A host deploy that hands over to the person with its own lines (exit 77 and a JSON line naming the person's command) reads as `failed`, and its card says to fix it and run it by hand when nothing needed fixing, plus a hint paragraph meant for the deploy's author. And `pending` says the close stopped before its deploy ran, advising a rerun or a run by hand, while the deploy is still running: following it starts a second deploy beside the first.
+
+Keep the record written at the `Close` commit, since it is what makes a crashed close visible and a rerun never deploy twice, and what holds the train behind an unfinished deploy. Drop every interpretation. Two states:
+- deploying: from the `Close` commit until the command returns, shown with its command and since when. Once past `DEPLOY_TIMEOUT` it can't still be running, and says close stopped before the deploy finished, rerun `/sdlc:close NNN`.
+- stopped: a non-zero exit, a timeout, or never run (a refused push, with why), shown with its exit and its last lines verbatim, then `sdlc.py deployed NNN` once the person has done what it says.
+
+Exit 0 removes the record, as now. A stop stops the train, as owed and failed both do now. Remove the `SDLC-OWED:` marker and its parsing (`deploy_outcome()`), `steps` and `deploy_steps()`, the `owed` and `failed` states, the board's `OWED_HINT` and guessed advice. The host decides what its exits mean and words its own next step in its output. No host is known to print the marker; it still lands in `.sdlc/deprecations.toml` and the release note, and its lines still show verbatim on a stopped card. Seen in another repo, where an exit-77 handoff read as failed and the pending card was briefly shown while the deploy ran.
+Paths: scripts/closing.py, scripts/sdlc.py, scripts/board.html, plugins/factory/scripts/landing.py, docs/REFERENCE.md, plugins/factory/skills/land/SKILL.md
+Theme: factory
+Origin: host
+Raised 2026-12-20.
