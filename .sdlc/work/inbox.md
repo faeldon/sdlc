@@ -36,15 +36,6 @@ Left undone by 477-ansi-c-citation-matches, carried forward when it landed: A `$
 See .sdlc/work/477-ansi-c-citation-matches/notes.md in its commit.
 Raised 2026-12-20.
 
-## [2026-12-20-4] [bug] The landing train stops at commit when a patch round finished before the change's first landing commit
-
-A change whose patch round ended `done` before it was ever committed (476's, 2026-12-20) stops the train at its first step. `train --run` runs `land <NNN> --by person`, which makes the landing commit with the patch round's paths already in it but writes no vouched `build/patch-<k>.amended`. The next reading still finds `patch_unamended()` non-empty and names `commit` again with the train state unchanged, so the loop stops as "the step didn't take". A rerun's loop runs `land` a second time, whose `stage: shipped` branch amends the round in (`_amend_patch()`) and goes on, so the work isn't lost, but every such change needs the person to rerun the landing. `land`'s first commit should record each done patch round as amended (or `patch_unamended()` should count only rounds done after the landing commit), so one `land` call takes the step.
-
-Severity: med
-Paths: plugins/factory/scripts/landing.py
-Introduced by: 456-answers-built-before-landing
-Theme: factory
-
 ## [2026-12-20-5] [idea] Drop the fixed `gate_jobs` turn-count parameter from the factory's slot functions, after bug 31
 
 Left undone by 475-retire-gate-jobs, carried forward when it landed: Once bug 2026-12-19-31 has landed, take the `gate_jobs` parameter out of `step_weight()`, `gate_turns()`, `slot_range()`, `slot_pick()`, `take_plan()` and `_use_text()` (and `factory_records.py`'s copies, and the `machine` dict's fixed key), with the pure tests that still pass a turn count (`test_gate_jobs_still_bounds_the_gates_at_once`, `test_gate_jobs_gates_fit_and_one_more_waits`, `HAND_TWO` in `tests/test_hand_gate.py`). It is always 1 now (spec, *Alternatives rejected*).

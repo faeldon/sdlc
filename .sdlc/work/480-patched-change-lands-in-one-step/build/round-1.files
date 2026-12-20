@@ -1,4 +1,0 @@
-e701b841a6b3eb5b610b63bfcdc5ee7cd60851190de1c12b052016c7e7cc5301  plugins/factory/README.md
-2d1137271e914bf8941dec6a48ce7800ddf4291aa105a0f0ad344a7b30fceff8  plugins/factory/scripts/landing.py
-65c8b32a304018412107efec38230e4e4a5fab34219decfac40728ebae9364df  tests/test_land.py
-bd5a4c12634c2d7dca821b5daf3eba731ec55eec6a285351616dee8dba52ce90  tests/test_train.py
