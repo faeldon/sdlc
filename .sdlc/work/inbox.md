@@ -24,17 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-20-6] [bug] A before-the-slow-gate person's step answered done reads as an answer the build doesn't follow
-
-A builder's `- PERSON: [before build]` step is filed as a blocking `Before the slow gate: <step>` line with the options `done` and `not needed`. Once the person answers it `done`, `ask <NNN> --answered` says `rebuild` after the approver's decision, listing the line under `unbuilt` with `why: changed`, and the landing shows it as an answer the build doesn't follow. `unbuilt_answers()` counts every decided blocking line whose answer is neither the kept default nor `confirmed` as changed, unless a later `- BUILT:` line names it, and has no case for `BEFORE_BUILD_TEXT`. The only way past is a patch round with nothing to build. A before-the-slow-gate line answered `done` or `not needed` should never be unbuilt; one answered in the person's own words asking for a change first is still built as a direction.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py, scripts/factory_records.py
-Issue: #482
-Introduced by: 456-answers-built-before-landing
-Theme: factory
-Origin: host
-
 ## [2026-12-20-7] [idea] Find why the behaviour check and the builder stop as "never ran", and cut the commonest cause
 
 The evidence check's "never ran" is still the commonest spurious stop: 47 of the window's 78, across 57 of 117 changes, 0.67 per change (down from 1.23). By role the behaviour check made 37 and the builder 29, but the figures give causes and roles apart, so it isn't known how much of never-ran falls on each. Split the never-ran stops by role and by what the cited command and the recorded call differed in, then fix the commonest shape the way 477 and 481 fixed theirs. Raised by the retrospective of 2026-12-20.
