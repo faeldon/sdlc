@@ -22,7 +22,7 @@ draft is in (`_spec_progress()`, 319). A change landing (at
 `test` or `shipped` with a `runs/land-step.md`) shows the landing's track instead, from the step
 its last landing command recorded, a stop with its problems; a train card that isn't stopped says
 it runs unattended only while another process holds the train's run lock
-(`factory_records.TRAIN_RUN_LOCK`, in the git common dir, `landing.py`'s name pinned by a test,
+(`factory_records.TRAIN_RUN_LOCK`, in the git common dir, `train.py`'s name pinned by a test,
 tried by `sdlc.train_run_held()`), opened read-only and never created, and tried only while such
 a card exists, so `land-step.md` alone never claims a live loop; with the lock free, the card is
 under Needs you, its loop not running (401), as `status` reads it. Nothing
@@ -303,7 +303,7 @@ def _common_dir(home: Path) -> Path | None:
 
 def _lock_held(home: Path, name: str) -> bool:
     """Whether another process holds the lock `name` in the git common dir now. The file is
-    opened read-only, never created; a free lock is taken and let go at once, as `landing.py`'s
+    opened read-only, never created; a free lock is taken and let go at once, as `train.py`'s
     `train_running()` tries it. Anything that stops the reading reads as not held: the board
     never claims a loop it can't see."""
     common = _common_dir(home)

@@ -785,12 +785,12 @@ def test_a_cost_line_written_mid_rebase_goes_into_the_resolved_commit(tmp_path, 
     _git(tree, "commit", "-q", "-m", "the change")
     (root / "README.md").write_text("main's line\n", encoding="utf-8")
     _git(root, "commit", "-q", "-am", "main moves")
-    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "008", False, "main")
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "008", False, "main")
     assert out["conflicted"] == ["README.md"], out
     with costs.open("a", encoding="utf-8", newline="\n") as f:
         f.write('{"session": "s-2", "role": "builder", "cost_usd": 0.25}\n')
     (tree / "README.md").write_text("main's line, and the change's\n", encoding="utf-8")
-    code, out = _run(capsys, factory.landing.cmd_resolve, tree, "008", True)
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "008", True)
     assert (code, out["state"]) == (0, "resolved"), out
     assert "s-2" in _git(tree, "show", f"HEAD:.sdlc/work/{NAME}/runs/costs.jsonl")
 

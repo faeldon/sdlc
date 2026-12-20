@@ -76,7 +76,7 @@ def _seed(start: dict, ids_from=None, setup=None, waits=None) -> dict:
 
 
 def _patch(patch: dict, check: str | None = "./check.sh") -> dict:
-    long = factory.patch_question(NAME, patch, check)
+    long = factory.patch_round.patch_question(NAME, patch, check)
     fields = factory.ask_fields(long, *factory.patch_short(NAME, patch, check))
     return {**fields, "long": long, "hold": None}
 

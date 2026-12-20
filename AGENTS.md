@@ -71,13 +71,14 @@ path, never imported: `uv run --script` and the tests put different directories 
 `retro.py`, `board.py`, `closing.py`, `updates.py` (the update check), `ci_reading.py` (the base
 branch's CI) and `upstream.py` (a bug filed on the plugin's repo) are bound to a live view of
 `sdlc.py`'s globals and call what they share as `sdlc.<name>`, so a test's stand-in reaches them;
-`board.py` loads only when `board` runs. The factory's `landing.py` is bound the same
-way to `factory.py`'s, as `factory.<name>`. `metrics.py`, `indicators.py` and `factory_records.py`
+`board.py` loads only when `board` runs. The factory's `landing.py`, `train.py` and
+`patch_round.py` are bound the same way to `factory.py`'s, as `factory.<name>`, and reach each
+other through it (`factory.train.<name>`). `metrics.py`, `indicators.py` and `factory_records.py`
 are pure: no subprocess and no import of `sdlc.py`; the board, close and retro reach
-`factory_records.py` through their binding, as `sdlc.factory_records`. `closing.py` and `landing.py`
-are apart so `[review] sensitive` can name them: a function lives there when it is close's, the
-push's, the lock's or the landing's, or only code there calls it (`tests/test_modules.py`). Each
-module's docstring is its contract.
+`factory_records.py` through their binding, as `sdlc.factory_records`. `closing.py`, `landing.py`
+and `train.py` are apart so `[review] sensitive` can name them: a function lives there when it is
+close's, the push's, the lock's, the landing's or the train's, or only code there calls it
+(`tests/test_modules.py`). Each module's docstring is its contract.
 
 **The base branch: `git.base`.** `main` in this file means the base branch a host names in
 `[git] base`, or that `_resolve_trunk()` detects (`main`, else `origin/HEAD`'s branch). The code
@@ -401,7 +402,9 @@ a fresh base tree, read-only and with no prompt, reading its `SDLC-PROBE:` last 
 one place it commits,
 through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`), so `land --close` runs
 the host's deploy through `sdlc`'s close, never a deploy of its own, and the loop stops after a
-close whose deploy stopped (`_deploy_stop()`): a batch lands as a train
+close whose deploy stopped (`_deploy_stop()`): a batch lands as a train, whose code, `resolve`
+included, lives in `plugins/factory/scripts/train.py`, its docstring its rules, loaded and bound
+as `landing.py` is, committing nothing itself (500)
 (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
 committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own
 rebase (`resolve --onto`), the gate run once at the tip, but reused for a change alone on the base
@@ -497,7 +500,10 @@ the factory (`outside_pressure()`, the reading's one rule), by the rules
 `plugins/factory/scripts/holding.py`, its docstring their rules, loaded and bound the same way;
 the machine's pool (its slots, weights, queue, holds, readings and pressure) lives in
 `plugins/factory/scripts/machine_pool.py`, its docstring their rules, loaded and bound the same
-way, its constants left in `factory.py` for core's pins (491);
+way, its constants left in `factory.py` for core's pins (491); the patch round's commands and
+their own readers live in `plugins/factory/scripts/patch_round.py`, its docstring their rules,
+loaded and bound the same way, its constants and record readers left in `factory.py` for core's
+pins (500);
 every host command and agent session the factory starts gets its environment
 from `child_env()`, which leaves out the loops' markers and starts from `host_env()`, the
 environment without the plugin's own virtual environment that core's host commands get too (332),

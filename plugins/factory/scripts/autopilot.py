@@ -1406,7 +1406,7 @@ def deploy_stop(deploys: list[dict], landed: list[str]) -> str | None:
     (`landing.deploy_said()`); None when there is none. A close that ran none has no state."""
     for d in deploys:
         if d.get("change") in landed and d.get("state") not in (None, "done"):
-            return f"{d['change']}'s deploy {factory.landing.deploy_said(d)}"
+            return f"{d['change']}'s deploy {factory.train.deploy_said(d)}"
     return None
 
 
@@ -2004,8 +2004,8 @@ def begin_refusals(main: Path, bounds: dict, cfg: dict) -> list[str]:
             f"the base branch's [models] puts {', '.join(fable)} on Fable, which autopilot never "
             "runs: only the person's word starts a session on Fable"
         )
-    if factory.landing.train_running(main):
-        refusals.append(factory.landing.RUN_UNDER_WAY)
+    if factory.train.train_running(main):
+        refusals.append(factory.train.RUN_UNDER_WAY)
     with autopilot_lock(main) as held:
         if not held:
             refusals.append(UNDER_WAY)

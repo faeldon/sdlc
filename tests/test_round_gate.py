@@ -259,6 +259,9 @@ def test_every_trigger_path_exists() -> None:
     assert sorted(p for p in named if not (ROOT / p).is_file()) == []
     for path, paths in round_gate.TRIGGERS.items():
         assert path in paths, f"{path} brings its own tests back"
+    # 500 R11: a round that touches the train brings back the train's and the landing's tests.
+    for path in ("tests/test_train.py", "tests/test_land.py"):
+        assert "plugins/factory/scripts/train.py" in round_gate.TRIGGERS[path], path
 
 
 def _local(name: str, tests: Path) -> Path | None:

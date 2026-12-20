@@ -2302,7 +2302,7 @@ def test_reconsider_is_filed_as_a_restart_choice(tmp_path, capsys) -> None:
     rec["needs"] = sdlc.needs_of(rec)
     assert "restart it: /sdlc-factory:build 008" in rec["needs"], rec["needs"]
     assert not sdlc.answered(rec)
-    assert factory.patch_offer(root, folder, "test") == (None, None)
+    assert factory.patch_round.patch_offer(root, folder, "test") == (None, None)
     path.write_text(path.read_text(encoding="utf-8").replace("→ decided: restart",
                                                              "→ decided: keep as built"),
                     encoding="utf-8")  # fmt: skip
@@ -2310,7 +2310,7 @@ def test_reconsider_is_filed_as_a_restart_choice(tmp_path, capsys) -> None:
     assert not any(n.startswith(("restart", "reconsider")) for n in sdlc.needs_of(rec))
     out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
     assert out["next"] == "rebuild", "kept as built, the other answer is a patch round's"
-    offer, _ = factory.patch_offer(root, folder, "test")
+    offer, _ = factory.patch_round.patch_offer(root, folder, "test")
     assert offer is not None and [a["id"] for a in offer["answers"]] == ["D2"], offer
 
 
@@ -2523,7 +2523,7 @@ def test_a_look_answered_fix_is_built_by_a_patch_round(tmp_path, capsys) -> None
     ]
     out = _run(capsys, factory.cmd_ask, root, "008", "D1,D2,D3,D4,D5")[1]
     assert (out["next"], out["then"]) == ("rebuild", "/sdlc-factory:build 008"), out
-    offer, _ = factory.patch_offer(root, folder, "test")
+    offer, _ = factory.patch_round.patch_offer(root, folder, "test")
     assert [(a["id"], a["answer"]) for a in offer["answers"]] == [("D1", LOOK_ANSWERS["D1"])]
     ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
     rec = {"stage": "test", "id": "008", "problems": [], "decision": "ESCALATE",

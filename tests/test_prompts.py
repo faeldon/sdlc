@@ -106,7 +106,7 @@ class Case:
         mp.setattr(factory, "read_ledger", lambda folder: self.ledger)
         mp.setattr(factory, "recorded_closes", lambda folder: [])
         mp.setattr(factory, "preamble", lambda path: self.preamble)
-        mp.setattr(factory.landing, "train_names", self._train_names)
+        mp.setattr(factory.train, "train_names", self._train_names)
         mp.setattr(factory, "deleted_sides", lambda root: [])
         mp.setattr(factory.landing, "land_verdict", lambda root, folder, cfg, n: self.verdict)
         # 371: no register to offer nits from, unless a case gives some.
@@ -361,7 +361,7 @@ def _land_review(c: Case, how: str) -> str:
     if how == "resolved":
         c.write("runs/land-resolved", "")
     if how == "replayed":  # 289 R7: no resolver ran, so no build/land-<n>.md to read
-        c.write("runs/land-resolved", f"land-1\nREADME.md\n{factory.landing.REPLAYED}\n")
+        c.write("runs/land-resolved", f"land-1\nREADME.md\n{factory.train.REPLAYED}\n")
     return c.land("land-review", "code")
 
 
@@ -401,9 +401,11 @@ def _patch(c: Case, task: str, role: str, problems: tuple = ()) -> str:
     reading = {"change": NAME, "round": 1, "next": step, "why": None, "problems": list(problems),
                "missing": ["code"], "mend": [role], "review": None,
                "recorded": False}  # fmt: skip
-    c.mp.setattr(factory, "patch_verdicts", lambda root, folder, cfg: reading)
+    c.mp.setattr(factory.patch_round, "patch_verdicts", lambda root, folder, cfg: reading)
     c.mp.setattr(factory, "patch_asks", lambda root, folder: {1: PATCH_ASK})
-    c.mp.setattr(factory, "_patch_diff", lambda root, base: ("c" * 40, ["src/a.py", "src/b.py"]))
+    c.mp.setattr(
+        factory.patch_round, "_patch_diff", lambda root, base: ("c" * 40, ["src/a.py", "src/b.py"])
+    )
     c.ledger = [{**LEDGER[0], "text": "Page at 50?", "answer": "100", "decided": True,
                  "open": False}]  # fmt: skip
     c.write("decisions.md", "# Decisions\n\n- [x] R1 (person, patch): name the flag keep_drafts\n")

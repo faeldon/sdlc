@@ -1598,12 +1598,18 @@ runs, which is also told the weight it holds in `SDLC_MACHINE_HELD`; a session's
 environment (its `VIRTUAL_ENV` and its `PATH` entries), so a bare `python` in a host's command is
 the person's; each gate attempt's `Python:` line names the one its `PATH` finds first.
 
-The landing's own code (`land`, `land-check`, `train`, `resolve` and `land-verdicts`, the one place
+The landing's own code (`land`, `land --close`, `land-check` and `land-verdicts`, the one place
 the factory commits) lives in `scripts/landing.py` beside it, which `factory.py` loads by path and
 binds to a live view of its own names; its docstring says where the line between the two falls.
 It is apart so a repo's `[review] sensitive` can name it, as this one's does, without naming the
 whole script: a change to the landing is reviewed in depth, a change elsewhere in `factory.py`
-needn't be.
+needn't be. The train (`train`, its state, its tip's gate and its `--run` loop) and `resolve`, the
+code that moves a host's branches, live in `scripts/train.py`, loaded and bound the same way and
+listed in this repo's `[review] sensitive` too; it commits nothing, leaving every commit to
+`landing.py`. The patch round's commands (`patch`, `patch-verdicts`) and their own readers live in
+`scripts/patch_round.py`, loaded and bound the same way, its constants and record readers left in
+`factory.py`, where core's copies are pinned. Each docstring is its module's rules: change a rule
+there, not here.
 
 ## License
 

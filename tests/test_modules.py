@@ -31,6 +31,8 @@ EVIDENCE_PY = ROOT / "plugins" / "factory" / "scripts" / "evidence.py"
 PARKING_PY = ROOT / "plugins" / "factory" / "scripts" / "parking.py"
 HOLDING_PY = ROOT / "plugins" / "factory" / "scripts" / "holding.py"
 MACHINE_PY = ROOT / "plugins" / "factory" / "scripts" / "machine_pool.py"
+TRAIN_PY = ROOT / "plugins" / "factory" / "scripts" / "train.py"
+PATCH_PY = ROOT / "plugins" / "factory" / "scripts" / "patch_round.py"
 
 # R1's named entries: the lock family, close and its own helpers, and the push.
 CLOSING_NAMES = {
@@ -129,13 +131,33 @@ def _beside(name: str) -> list[Path]:
     return [path for other, path in SDLC_BOUND.items() if other != name]
 
 
-# R2's named entries: land, land-check, train, resolve and land-verdicts, with the train's state.
+# R2's named entries, as 500 R3 left them: land, land --close, land-check and land-verdicts.
 LANDING_NAMES = {
     "cmd_land",
     "cmd_land_close",
     "cmd_land_check",
-    "cmd_train",
     "_train_moved",
+    "cmd_land_verdicts",
+    "land_verdict",
+    # 185: the train's clearance of a change's acceptance checks, which `agent --task
+    # land-checks` asks before it runs and hashes the file it files a judgement of.
+    "checks_clearance",
+    "checks_sha",
+    # 308 R7: the landing's acceptance checks cleared before ready, beside `_accept_state()`.
+    "cmd_precheck",
+    # 415: what can never land, by 405's `_base_ignored()`, which a round's snapshot leaves out.
+    "_unlanded",
+    # 456 R9, R10, R21: what the patch round reads of a landing: the kept lines it is offered, a
+    # fix a landing from before it carried and that fix's words.
+    "kept_at_landing",
+    "carried_fix",
+    "read_fix_words",
+}
+
+# 500 R2: the train: its command, state, reading, tip gate and build, ejection, run loop and
+# resolve, every entry `landing.py` held for them before 500, and the names the spec adds.
+TRAIN_NAMES = {
+    "cmd_train",
     "_train_fail",
     "_train_took_part",
     "_train_begin",
@@ -174,29 +196,50 @@ LANDING_NAMES = {
     "_run_loop",
     "_rebase_settling",
     "cmd_resolve",
-    "cmd_land_verdicts",
-    "land_verdict",
-    # 185: the train's clearance of a change's acceptance checks, which `agent --task
-    # land-checks` asks before it runs and hashes the file it files a judgement of.
-    "checks_clearance",
-    "checks_sha",
-    # 308 R7: the landing's acceptance checks cleared before ready, beside `_accept_state()`.
-    "cmd_precheck",
-    # 415: what can never land, by 405's `_base_ignored()`, which a round's snapshot leaves out.
-    "_unlanded",
-    # 456 R9, R10, R21: what the patch round reads of a landing: the kept lines it is offered, a
-    # fix a landing from before it carried and that fix's words, and whether a change a train
-    # put back still holds its landing commit.
-    "kept_at_landing",
-    "carried_fix",
-    "read_fix_words",
+    # 456 R21: whether a change a train put back still holds its landing commit.
     "_landing_commit",
     # 484 R2, R4: the one rule a landing gate stands on a round gate by, and the remainder it runs
     # in `check`'s place, which `gate --land` asks too.
     "reusable_gate",
     "land_rest_for",
     "leak_lines",
+    # 500 R2: what the spec adds by name: the state's write, the tip's build, the loop's body and
+    # its stop after a deploy, the put-back's tip rule and resolve's replay.
+    "write_train",
+    "build_due",
+    "_train_build",
+    "_run_steps",
+    "_deploy_stop",
+    "deploy_said",
+    "landed_tip",
+    "_replay",
+    "_conflict_stages",
+    "REPLAYED",
+    "LAND_RESOLUTION",
 }
+
+# 500 R4: the patch round's commands and their own readers, from `factory.py`, and the two readers
+# of which done rounds a landing commit holds, from `landing.py`.
+PATCH_NAMES = {
+    "cmd_patch", "patch_offer", "patch_question", "patch_preview", "patch_kept", "patch_reviews",
+    "patch_fixes", "patch_mended", "patch_review_due", "patch_lines", "patch_build_id",
+    "_patch_diff", "read_patch_words", "patch_verdicts", "_record_patch_end",
+    "cmd_patch_verdicts", "_patch_task",
+    "patch_unamended", "patch_amended",
+}  # fmt: skip
+
+# 500 R5: the round's neighbours that stay in `factory.py`: the record readers core's copies are
+# pinned to and the gate reads, the worktree's tree, the round's config and gate command, and the
+# two adapters.
+PATCH_STAYS = {
+    "patch_path", "patch_rounds", "read_patch_ask", "patch_asks", "patch_state", "done_patches",
+    "worktree_tree", "_patch_cfg", "_patch_command",
+    "cli_patch", "cli_patch_verdicts",
+}  # fmt: skip
+# 500 R5: the patch round's landing commit, which stays in `landing.py` beside the other commits.
+PATCH_LANDING_STAYS = {
+    "_amend_patch", "_write_amended", "_patch_plan", "_patch_item", "_patched_line", "PATCH_STRAYS",
+}  # fmt: skip
 
 # 171 R1: the build loop's one reading, and every function only it calls.
 RUN_STATE_NAMES = {
@@ -322,6 +365,37 @@ VERDICTS_NAMES = {
     "STOPPED",
 }
 
+# The modules `factory.py` loads by path and binds, by what it calls each, and each one's named
+# entries.
+FACTORY_BOUND = {
+    "landing": LANDING_PY,
+    "run_state": RUN_STATE_PY,
+    "autopilot": AUTOPILOT_PY,
+    "evidence": EVIDENCE_PY,
+    "parking": PARKING_PY,
+    "holding": HOLDING_PY,
+    "machine_pool": MACHINE_PY,
+    "train": TRAIN_PY,
+    "patch_round": PATCH_PY,
+}
+FACTORY_NAMES = {
+    "landing": LANDING_NAMES,
+    "run_state": RUN_STATE_NAMES,
+    "autopilot": AUTOPILOT_NAMES,
+    "evidence": EVIDENCE_NAMES,
+    "parking": PARKING_NAMES,
+    "holding": HOLDING_NAMES,
+    "machine_pool": MACHINE_NAMES,
+    "train": TRAIN_NAMES,
+    "patch_round": PATCH_NAMES,
+}
+
+
+def _factory_beside(name: str) -> list[Path]:
+    """The modules bound to `factory.py` but `name`: all eight others (500 R6)."""
+    return [path for other, path in FACTORY_BOUND.items() if other != name]
+
+
 # script, module, what the script calls the module, what the module calls the script, R's names,
 # and the other modules bound to the script, whose `<script>.<name>` calls count as the script's.
 PAIRS = [
@@ -349,68 +423,17 @@ PAIRS = [
     pytest.param(
         SDLC_PY, UPSTREAM_PY, "upstream", "sdlc", UPSTREAM_NAMES, _beside("upstream"), id="upstream"
     ),
-    pytest.param(
-        FACTORY_PY,
-        LANDING_PY,
-        "landing",
-        "factory",
-        LANDING_NAMES,
-        [RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY, MACHINE_PY],
-        id="landing",
-    ),
-    pytest.param(
-        FACTORY_PY,
-        RUN_STATE_PY,
-        "run_state",
-        "factory",
-        RUN_STATE_NAMES,
-        [LANDING_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY, MACHINE_PY],
-        id="run_state",
-    ),
-    pytest.param(
-        FACTORY_PY,
-        AUTOPILOT_PY,
-        "autopilot",
-        "factory",
-        AUTOPILOT_NAMES,
-        [LANDING_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY, MACHINE_PY],
-        id="autopilot",
-    ),
-    pytest.param(
-        FACTORY_PY,
-        EVIDENCE_PY,
-        "evidence",
-        "factory",
-        EVIDENCE_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, PARKING_PY, HOLDING_PY, MACHINE_PY],
-        id="evidence",
-    ),
-    pytest.param(
-        FACTORY_PY,
-        PARKING_PY,
-        "parking",
-        "factory",
-        PARKING_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, HOLDING_PY, MACHINE_PY],
-        id="parking",
-    ),
-    pytest.param(
-        FACTORY_PY,
-        HOLDING_PY,
-        "holding",
-        "factory",
-        HOLDING_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, MACHINE_PY],
-        id="holding",
-    ),
-    pytest.param(
-        FACTORY_PY,
-        MACHINE_PY,
-        "machine_pool",
-        "factory",
-        MACHINE_NAMES,
-        [LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
-        id="machine_pool",
+    *(
+        pytest.param(
+            FACTORY_PY,
+            path,
+            modvar,
+            "factory",
+            FACTORY_NAMES[modvar],
+            _factory_beside(modvar),
+            id=modvar,
+        )  # fmt: skip
+        for modvar, path in FACTORY_BOUND.items()
     ),
 ]
 
@@ -482,6 +505,8 @@ def _load(name: str, path: Path):
         pytest.param(FACTORY_PY, PARKING_PY, PARKING_NAMES, id="parking"),
         pytest.param(FACTORY_PY, HOLDING_PY, HOLDING_NAMES, id="holding"),
         pytest.param(FACTORY_PY, MACHINE_PY, MACHINE_NAMES, id="machine_pool"),
+        pytest.param(FACTORY_PY, TRAIN_PY, TRAIN_NAMES, id="train"),
+        pytest.param(FACTORY_PY, PATCH_PY, PATCH_NAMES, id="patch_round"),
     ],
 )
 def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: set[str]) -> None:
@@ -599,6 +624,214 @@ def test_close_is_a_sequence_of_named_steps() -> None:
 def test_the_landing_lives_in_landing() -> None:
     """R2, by its own name."""
     test_the_named_code_lives_in_its_module(FACTORY_PY, LANDING_PY, LANDING_NAMES)
+
+
+def test_the_train_lives_in_train() -> None:
+    """500 R2: every train name is `train.py`'s, and neither `landing.py` nor `factory.py`
+    defines one."""
+    test_the_named_code_lives_in_its_module(FACTORY_PY, TRAIN_PY, TRAIN_NAMES)
+    in_landing = TRAIN_NAMES & _defined(_tree(LANDING_PY))
+    assert not in_landing, f"landing.py still defines {sorted(in_landing)}"
+
+
+def test_the_patch_round_lives_in_patch_round() -> None:
+    """500 R4: every patch-round name is `patch_round.py`'s, and neither `factory.py` nor
+    `landing.py` defines one."""
+    test_the_named_code_lives_in_its_module(FACTORY_PY, PATCH_PY, PATCH_NAMES)
+    in_landing = PATCH_NAMES & _defined(_tree(LANDING_PY))
+    assert not in_landing, f"landing.py still defines {sorted(in_landing)}"
+
+
+def test_the_patch_rounds_neighbours_stay() -> None:
+    """500 R5: the round's record readers, the worktree's tree, its config and gate command and
+    the two adapters stay in `factory.py`, the round's landing commit stays in `landing.py`, none
+    of them in `patch_round.py`; and `patch` and `patch-verdicts` stay in the registry with their
+    help lines and arguments."""
+    left = PATCH_STAYS - _defined(_tree(FACTORY_PY))
+    assert not left, f"factory.py no longer defines {sorted(left)}"
+    gone = PATCH_LANDING_STAYS - _defined(_tree(LANDING_PY))
+    assert not gone, f"landing.py no longer defines {sorted(gone)}"
+    taken = (PATCH_STAYS | PATCH_LANDING_STAYS) & _defined(_tree(PATCH_PY))
+    assert not taken, f"patch_round.py took {sorted(taken)}"
+    factory = _load("factory_patch_commands", FACTORY_PY)
+    patch, verdicts = factory.COMMANDS["patch"], factory.COMMANDS["patch-verdicts"]
+    assert (patch.run, verdicts.run) == (factory.cli_patch, factory.cli_patch_verdicts)
+    assert patch.about == "open a patch round on a change at stage test, after the person's yes"
+    assert verdicts.about == "name a patch round's next step"
+    assert [spec[1] for spec in patch.specs] == [("id",), ("--words",)]
+    assert [spec[1] for spec in verdicts.specs] == [("id",), ("--record",)]
+
+
+def test_patch_round_defines_no_constant() -> None:
+    """500 R5: every constant, regex and record path the patch round reads stays in `factory.py`,
+    where `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the
+    module's one top-level assignment is its binding."""
+    assigned = [
+        ast.unparse(node)
+        for node in _tree(PATCH_PY).body
+        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign)
+    ]
+    assert assigned == ["factory = None"], assigned
+
+
+def _reached_in(tree: ast.AST, via: str) -> set[str]:
+    """The names `tree` reads as `factory.<via>.<name>`."""
+    return {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == via
+        and isinstance(node.value.value, ast.Name)
+        and node.value.value.id == "factory"
+    }
+
+
+@pytest.mark.parametrize(
+    "module, modvar, names",
+    [
+        pytest.param(TRAIN_PY, "train", TRAIN_NAMES, id="train"),
+        pytest.param(PATCH_PY, "patch_round", PATCH_NAMES, id="patch_round"),
+    ],
+)
+def test_the_line_between_landing_and_its_modules_holds(
+    module: Path, modvar: str, names: set[str]
+) -> None:
+    """500 R6: a function of `landing.py` that the module reaches as `factory.landing.<name>`,
+    that nothing else in `landing.py` names and that `factory.py` doesn't reach as
+    `landing.<name>`, should have moved; and a function of the module that `landing.py` reaches
+    as `factory.<module>.<name>` but isn't one of the module's named entries should have
+    stayed."""
+    landing, module_tree = _tree(LANDING_PY), _tree(module)
+    by_factory = _reached(_tree(FACTORY_PY), "landing")
+    should_move = []
+    for name, node in _functions(landing).items():
+        if name not in _reached_in(module_tree, "landing") or name in by_factory:
+            continue
+        if not any(name in _named(n) for n in landing.body if n is not node):
+            should_move.append(name)
+    assert not should_move, f"only {module.name} calls these; they should move: {should_move}"
+    stayed = sorted((_reached_in(landing, modvar) & set(_functions(module_tree))) - names)
+    assert not stayed, f"landing.py calls these in {module.name}; they should stay: {stayed}"
+
+
+def test_no_name_is_defined_twice_across_the_split() -> None:
+    """500 R7: neither new module defines a top-level name `factory.py`, `landing.py` or the other
+    new module defines, the binding aside, so no alias keeps an old reach working while the code
+    calls another copy."""
+    for module, other in ((TRAIN_PY, PATCH_PY), (PATCH_PY, TRAIN_PY)):
+        elsewhere = set().union(*(_defined(_tree(p)) for p in (FACTORY_PY, LANDING_PY, other)))
+        both = (_defined(_tree(module)) & elsewhere) - {"factory"}
+        assert not both, f"{module.name} defines these again: {sorted(both)}"
+
+
+# 500 R8: the calls that start git, by the function's own name under any owner, and the commands
+# that would commit a change.
+GIT_STARTERS = {"_git_run", "_git"}
+SUBPROCESS_STARTERS = {"run", "Popen", "check_output", "check_call", "call"}
+COMMITTING_CALLS = {"_land_commit", "_amend_patch"}
+
+
+def _argv(call: ast.Call) -> list[ast.expr]:
+    """A call's positional arguments, a list or tuple literal among them read as its items."""
+    out: list[ast.expr] = []
+    for arg in call.args:
+        value = arg.value if isinstance(arg, ast.Starred) else arg
+        out.extend(value.elts if isinstance(value, ast.List | ast.Tuple) else [value])
+    return out
+
+
+def _git_verb(argv: list[ast.expr]) -> str | None:
+    """The first literal word of a git argv that is neither `git` nor an option, skipping the
+    value `-C` or `-c` takes: the git command it runs."""
+    skip = False
+    for node in argv:
+        if skip:
+            skip = False
+            continue
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        if node.value == "git":
+            continue
+        if node.value.startswith("-"):
+            skip = node.value in ("-C", "-c")
+            continue
+        return node.value
+    return None
+
+
+def _call_name(call: ast.Call) -> str | None:
+    return getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+
+
+@pytest.mark.parametrize("module", [TRAIN_PY, PATCH_PY], ids=lambda p: p.name)
+def test_the_train_and_the_patch_round_commit_nothing(module: Path) -> None:
+    """500 R8: the commit stays in `landing.py`: neither module runs `git commit` through
+    `_git_run`, `_git` or `subprocess` under any owner, asks `sdlc.py` to `ship` or `close`, or
+    calls `_land_commit` or `_amend_patch`."""
+    found = []
+    for node in ast.walk(_tree(module)):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _call_name(node)
+        owner = getattr(node.func, "value", None)
+        starts_git = name in GIT_STARTERS or (
+            name in SUBPROCESS_STARTERS and isinstance(owner, ast.Name) and owner.id == "subprocess"
+        )
+        if starts_git and _git_verb(_argv(node)) == "commit":
+            found.append(f"line {node.lineno}: git commit")
+        if name == "_sdlc" and any(
+            isinstance(c, ast.Constant) and c.value in ("ship", "close")
+            for arg in node.args
+            for c in ast.walk(arg)
+        ):
+            found.append(f"line {node.lineno}: sdlc.py ship or close")
+        if name in COMMITTING_CALLS:
+            found.append(f"line {node.lineno}: {name}()")
+    assert not found, f"{module.name} commits: {found}"
+
+
+def test_no_factory_function_shadows_a_new_module() -> None:
+    """500 R13: no function in `factory.py` binds a local named `train` or `patch_round`, by an
+    assignment, a walrus, a loop target or a parameter, which would hide the loaded module from
+    any later reach of it in that function."""
+    found = []
+    for fn in ast.walk(_tree(FACTORY_PY)):
+        if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            continue
+        args = fn.args
+        params = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+        params += [a.arg for a in (args.vararg, args.kwarg) if a is not None]
+        stored = [
+            n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+        ]
+        for name in ("train", "patch_round"):
+            if name in params or name in stored:
+                found.append(f"{getattr(fn, 'name', 'lambda')} (line {fn.lineno}): {name}")
+    assert not found, f"these bind a local that hides a module: {sorted(set(found))}"
+
+
+def test_the_train_docstring_holds_the_rules() -> None:
+    """500 R14: `train.py`'s docstring is the train's contract: its state, its steps, the tip's
+    gate and its reuse, the bisection and ejection, the run lock and its steps, the branch moves
+    that print their undo, and the commit it leaves to `landing.py`."""
+    doc = _module_doc(TRAIN_PY)
+    rules = ("TRAIN_STATE", "git common dir", "TRAIN_STEPS", "reusable_gate()", "build_due()",
+             "--eject", "reset --keep", "TRAIN_RUN_LOCK", "RUN_STEPS", "resolve --onto",
+             "land --close", "--stop", "undo", "factory.FACTORY_SCRIPT", "_amend_record()",
+             "landing.py")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"train.py's docstring lacks {missing}"
+
+
+def test_the_patch_round_docstring_holds_the_rules() -> None:
+    """500 R14: `patch_round.py`'s docstring is the patch round's contract."""
+    doc = _module_doc(PATCH_PY)
+    rules = ("build/patch-<k>", "ask record", "cmd_patch()", "patch_offer()", "patch_verdicts()",
+             "patch_review_due()", "PATCH_FIXES", ".amended", "_amend_patch()", "landing.py",
+             "NO_PATCH_AUTOPILOT", "factory_records.py")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"patch_round.py's docstring lacks {missing}"
 
 
 def test_the_run_state_lives_in_run_state() -> None:
@@ -948,6 +1181,8 @@ def test_the_modules_are_bound_live() -> None:
     assert factory.parking.factory.__dict__ is vars(factory)
     assert factory.holding.factory.__dict__ is vars(factory)
     assert factory.machine_pool.factory.__dict__ is vars(factory)
+    assert factory.train.factory.__dict__ is vars(factory)
+    assert factory.patch_round.factory.__dict__ is vars(factory)
 
 
 def _at_load(tree: ast.Module):
@@ -979,6 +1214,8 @@ def _at_load(tree: ast.Module):
         pytest.param(PARKING_PY, "factory", id="parking"),
         pytest.param(HOLDING_PY, "factory", id="holding"),
         pytest.param(MACHINE_PY, "factory", id="machine_pool"),
+        pytest.param(TRAIN_PY, "factory", id="train"),
+        pytest.param(PATCH_PY, "factory", id="patch_round"),
     ],
 )
 def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> None:
@@ -1015,7 +1252,17 @@ def test_close_keys_are_config_keys() -> None:
 
 @pytest.mark.parametrize(
     "path",
-    [FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY],
+    [
+        FACTORY_PY,
+        LANDING_PY,
+        RUN_STATE_PY,
+        AUTOPILOT_PY,
+        EVIDENCE_PY,
+        PARKING_PY,
+        HOLDING_PY,
+        TRAIN_PY,
+        PATCH_PY,
+    ],  # fmt: skip
     ids=lambda p: p.name,
 )
 def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
@@ -1049,6 +1296,7 @@ def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
 # marker on purpose. Every other child is git's, or is given `child_env()`.
 FACTORY_SCRIPTS = [
     FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
+    TRAIN_PY, PATCH_PY,
 ]  # fmt: skip
 # `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365);
 # `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464), and
@@ -1311,7 +1559,7 @@ GIT_OVERRIDES = {
     # 439: the person's `hosts --fetch`, one host's base branch into its tracking ref.
     ("retro.py", "fetch_host"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("landing.py", "_land_close_step"): ["{'GIT_EDITOR': 'true'}"],
-    ("landing.py", "cmd_resolve"): ["{'GIT_EDITOR': 'true'}"],
+    ("train.py", "cmd_resolve"): ["{'GIT_EDITOR': 'true'}"],
     # 365: the landing probe's copy of `sdlc.py`'s, pinned in `tests/test_windows.py`.
     ("landing.py", "_base_tree"): [
         "{'GIT_INDEX_FILE': str(tmp / 'index'), 'GIT_LFS_SKIP_SMUDGE': '1'}"
@@ -1400,9 +1648,9 @@ GIT_PASSED = {
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
     ],
     ("landing.py", "_git_run"): [("git_env", "env")] * 2 + [("run", "factory.git_env(env)")] * 2,
-    ("landing.py", "_rebase_settling"): [("_git_run", "env")] * 2,
+    ("train.py", "_rebase_settling"): [("_git_run", "env")] * 2,
     ("landing.py", "_land_close_step"): [("_git_run", "{'GIT_EDITOR': 'true'}")],
-    ("landing.py", "cmd_resolve"): [("_git_run", "env")] + [("_rebase_settling", "env")] * 2,
+    ("train.py", "cmd_resolve"): [("_git_run", "env")] + [("_rebase_settling", "env")] * 2,
     ("landing.py", "_git_env"): [("git_env", "env"), ("run", "factory.git_env(env)")],
     ("landing.py", "_base_tree"): [("_git_env", "env")] * 2,
     ("landing.py", "_base_ignored"): [
@@ -2506,10 +2754,10 @@ def test_preview_cut_is_a_pinned_copy() -> None:
 
 def test_landed_tip_is_the_factorys() -> None:
     """487: core reads a change a stopped train put back by the factory's own rule, a pinned copy
-    of `landing.py`'s `landed_tip()`, the factory's names in it read bare, and of `factory.py`'s
-    `frontmatter()` it reads with, under `LANDED`'s value (which
+    of `train.py`'s `landed_tip()` (500 R10), the factory's names in it read bare, and of
+    `factory.py`'s `frontmatter()` it reads with, under `LANDED`'s value (which
     `test_every_shared_name_is_the_factorys` compares); and it judges a tip as the factory does."""
-    theirs = _source_of(LANDING_PY, "landed_tip").replace("factory.", "")
+    theirs = _source_of(TRAIN_PY, "landed_tip").replace("factory.", "")
     assert _source_of(RECORDS_PY, "landed_tip") == theirs
     assert _source_of(RECORDS_PY, "frontmatter") == _source_of(FACTORY_PY, "frontmatter")
     records = _load("factory_records_landed", RECORDS_PY)
@@ -2523,7 +2771,7 @@ def test_landed_tip_is_the_factorys() -> None:
         (f"Draft back\n\n{factory.LANDED}: by=person\n", built, False),
         (f"Draft back\n\n{factory.LANDED}: by=person\n", "", False),  # no intent at the tip
     ]:
-        assert records.landed_tip(body, intent) is factory.landing.landed_tip(body, intent) is want
+        assert records.landed_tip(body, intent) is factory.train.landed_tip(body, intent) is want
 
 
 @pytest.mark.parametrize("script", [SDLC_PY, FACTORY_PY], ids=["sdlc", "factory"])

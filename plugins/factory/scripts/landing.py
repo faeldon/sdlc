@@ -1,16 +1,21 @@
-"""landing — the factory's landing and train, apart from `factory.py` so a review can name them.
+"""landing — the factory's landing, apart from `factory.py` so a review can name it.
 
-What lives here is the factory's one place that commits, and the code that moves a host's
-branches: `land` (`cmd_land()`, `cmd_land_close()`), `land-check`, `train`
-(`cmd_train()`, its state `TRAIN_STATE` in the git common dir, and `train --run`'s loop under
-`TRAIN_RUN_LOCK`), `resolve` (`cmd_resolve()` and the rebase it stacks a change with) and
-`land-verdicts`. This repo lists the file in `[review] sensitive`, read from the base branch, so a
-change touching it is reviewed at full depth with the security reviewer, while a change elsewhere
-in `factory.py` can stay light.
+What lives here is the factory's one place that commits: `land` (`cmd_land()`,
+`cmd_land_close()`, which moves a change's branch onto the base past the `Close` commits before
+it), `land-check`, `land-verdicts` and `precheck`, the dispositions, the signals and the read-only
+list, every commit and amend (`_land_commit()`, `_amend_record()`, `_amend_patch()`) and the
+helpers both halves of the landing call. The train (`train`, its state `TRAIN_STATE` in the git
+common dir, `train --run`'s loop under `TRAIN_RUN_LOCK`) and `resolve` (`cmd_resolve()` and the
+rebase it stacks a change with) are `train.py`'s, and the patch round's commands and their own
+readers `patch_round.py`'s (500), each reached as `factory.train.<name>` and
+`factory.patch_round.<name>`. This repo lists the file in `[review] sensitive`, read from the base
+branch, so a change touching it is reviewed at full depth with the security reviewer, while a
+change elsewhere in `factory.py` can stay light.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
-here when it is one of those commands or their train's named state, or when only code here calls
-it; anything `factory.py` also calls stays there. So `factory.py` keeps `agent` (the landing tasks
+here when it is one of those commands, or when only code here calls it; anything `factory.py`
+also calls stays there, and one only `train.py` or `patch_round.py` calls goes there. So
+`factory.py` keeps `agent` (the landing tasks
 included, the one place the factory runs `claude`), `gate` and `check` (`_run_check()`, the one
 function that runs a host's check and build; the host's other commands are `open-seed`'s worktree
 setup, `_run_setup()`, and `shots()`'s `[ui] serve` and `[ui] shoot`), the landing-step record
@@ -23,13 +28,13 @@ name this code shares with the rest of the script (`_git`, `_sdlc`, `emit`, `fin
 read as `factory.<name>` when it runs, so a test's stand-in on the loaded `factory` module reaches
 it; `factory.py` calls this file's names as `landing.<name>`, and the tests as
 `factory.landing.<name>`. `factory` is unbound while this file loads, so nothing evaluated at load
-may read it, and this file has no path of its own: the train runs each step through
-`factory.FACTORY_SCRIPT`, never this file.
+may read it, and this file has no path of its own.
 
 What it keeps: it commits only through `sdlc.py`'s own `ship` and `close` of the factory's own
 version (`factory.sdlc_path()`); a branch moves only by `resolve --onto`, `land --close`,
-`train --eject` and `--stop`, each printing its undo; the loop runs `RUN_STEPS` and no other
-command. Of those, two run a host's command: `accept` (a change's own checks, as stacked, only
+`train --eject` and `--stop`, each printing its undo, `land --close` here and the rest in
+`train.py`, whose loop runs `RUN_STEPS` and no other command. Of those steps, two run a host's
+command: `accept` (a change's own checks, as stacked, only
 while `checks_clearance()` clears them: the file the person's yes covered, or changed commands
 `read_only_command()` passes and the approver judged harmless, never the approver alone) and
 `gate --land --build` (the base branch's `[commands] build`, once at the tip, `build_due()`).
@@ -39,8 +44,8 @@ The host's deploy, the base branch's `[commands] land_deploy`, is never one of t
 --close` runs it through `sdlc`'s close, which runs it once after the change lands (448). Here it
 is only named: a `deploy` signal on every change (`base_deploy()`), so no batch that deploys
 passes itself, the question's clause and `shown`'s line, and the loop's stop after a close whose
-deploy stopped, in any state but done, the change landed (`_deploy_stop()`, 488), with each
-close's deploy in the exit JSON's `deploys`.
+deploy stopped, in any state but done, the change landed (`train.py`'s `_deploy_stop()`, 488),
+with each close's deploy in the exit JSON's `deploys`.
 """
 
 from __future__ import annotations
@@ -52,13 +57,11 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
-import time
 import tomllib
 import unicodedata
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 factory = None  # factory.py's own names, bound by factory.py right after it loads this file
@@ -134,14 +137,6 @@ def _amend_plain(why: str, ident: str) -> str:
 GIT_LOCK_RE = re.compile(r"index\.lock|Another git process seems to be running")
 
 
-# How many times the loop runs a step that met git's lock, and the seconds it waits before each
-# try after the first: a few seconds in all, the length of another process's `git status`.
-LOCK_TRIES = 4
-
-
-LOCK_WAIT = 2.0
-
-
 LOCK_PLAIN = "another git process held git's lock (index.lock): rerun the landing once it is done"
 
 
@@ -156,7 +151,7 @@ def _land_refused(root: Path, folder: Path, out: dict, why: str, plain: str | No
     plain = LOCK_PLAIN if locked else plain
     factory._record_land(root, folder, "stop", [plain, why] if plain and plain != why else [why])
     if not locked:
-        _train_fail(root, folder, plain or why)
+        factory.train._train_fail(root, folder, plain or why)
     return factory.emit({**out, "state": "refused", "refusals": [why]}, 1)
 
 
@@ -180,7 +175,7 @@ def _land_gate_state(root: Path, folder: Path, n: int, settled: bool = False) ->
         return None
     # In a train the tip's gate stands in for each change's own: a PASS on a commit that has the
     # change's stacked commit as an ancestor gated this change as it stands in the stack.
-    named = train_names(root, folder)
+    named = factory.train.train_names(root, folder)
     if named is not None:
         state, mine = named
         stacked = mine.get("stacked")
@@ -1726,7 +1721,7 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
             "impact": read_impact(folder), "signals": signals, "signal_kinds": kinds,
             "overlaps": r["overlaps"],
             "intent": intent_parts(folder), **land_parts(folder, pre or {}, worktree, cfg),
-            "build": bool(base) and build_due(worktree, base),
+            "build": bool(base) and factory.train.build_due(worktree, base),
         }  # fmt: skip
         # Only a change with a probe signal carries the key, so an unset probe changes nothing
         # (365 R2).
@@ -1813,29 +1808,6 @@ def retire_nits(folder: Path, ids: list[str]) -> None:
         rest.pop(0)
     out = lines[:at] + gap + retire + ([""] + rest if rest else [])
     (folder / ENTRIES).write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
-
-
-def drop_entries(root: Path, ids: list[str]) -> list[str]:
-    """Delete each entry `ids` names, by id alone, from the checkout's register, its heading up to
-    the next heading outside a fence, every other line left byte for byte. The ids it deleted, in
-    the register's order."""
-    register = root / factory.INBOX
-    if not register.is_file():
-        return []
-    kept, gone, dropping, fenced = [], [], False, False
-    for line in register.read_text(encoding="utf-8").splitlines(keepends=True):
-        if factory.FENCE_RE.match(line):
-            fenced = not fenced
-        elif not fenced and factory.ENTRY_END_RE.match(line):
-            m = factory.ENTRY_RE.match(line)
-            dropping = bool(m and m.group(1) in ids)
-            if dropping:
-                gone.append(m.group(1))
-        if not dropping:
-            kept.append(line)
-    if gone:
-        register.write_text("".join(kept), encoding="utf-8", newline="\n")
-    return gone
 
 
 # The programs a changed acceptance check may run unattended (185 R5), each read-only as called:
@@ -2244,8 +2216,11 @@ def land_message(
     # Each done patch round this commit takes in (480), from its vouched `.amended` record, just
     # before the trailers, where `_amend_patch()` puts a later round's.
     asks = factory.patch_asks(root, folder)
-    paragraphs += [_patched_line(folder, k, asks[k]) for k in patch_amended(root, folder)
-                   if k in asks]  # fmt: skip
+    paragraphs += [
+        _patched_line(folder, k, asks[k])
+        for k in factory.patch_round.patch_amended(root, folder)
+        if k in asks
+    ]
     tail = [f"Refs #{int(folder.name.split('-')[0])}"] if refs else []
     tail.append(landed)
     return "\n\n".join([*paragraphs, "\n".join(tail)]) + "\n"
@@ -2262,15 +2237,6 @@ def _set_impact(intent: Path, impact: str) -> bool:
             intent.write_text("".join(lines), encoding="utf-8", newline="\n")
             return True
     return False
-
-
-def _fresh_round(folder: Path, mine: dict) -> None:
-    """Open a landing round for a train's change already in place, when its newest round is an
-    earlier train's (`rounds_before`, from `train --begin`): a change brought up to date by hand
-    after an ejection would otherwise be judged by that landing's replies. A stack that moves a
-    change opens its round itself."""
-    if (n := factory.land_round(folder)) and n == mine.get("rounds_before"):
-        (folder / "reviews" / f"land-{n + 1}").mkdir(parents=True, exist_ok=True)
 
 
 def filed_nit(text: str, change: str, nit: dict) -> bool:
@@ -2429,7 +2395,7 @@ def _see_findings(root: Path, folder: Path) -> list[str]:
     train entry recorded at `--begin` (`findings`) and still open, so one filed after the yes, or
     answered in decide since, is never ticked. With no live train entry, nothing. Only `land
     --by person` calls it, never `_dispose()`, which autopilot's yes runs too. The ids ticked."""
-    named = train_names(root, folder)
+    named = factory.train.train_names(root, folder)
     path = folder / "decisions.md"
     if named is None or not path.is_file():
         return []
@@ -2615,7 +2581,7 @@ def _land_step(root: Path, ident: str, by: str) -> int:
         if why := _land_commit(root, folder, by, nits, unreviewed, **whose):
             plain = "its commit failed: the landing's output gives git's words; rerun it once fixed"
             return _land_refused(root, folder, out, why, plain)
-    elif meta.get("stage") == "shipped" and patch_unamended(root, folder):
+    elif meta.get("stage") == "shipped" and factory.patch_round.patch_unamended(root, folder):
         # A change a train put back, with a done patch round: amended into its landing commit
         # (456 R18), so a later put-back keeps it.
         if why := _amend_patch(root, folder):
@@ -2748,71 +2714,10 @@ def _status_entries(root: Path) -> list[tuple[str, str]] | None:
     return found
 
 
-# `git status`'s codes for an unmerged path: the files a conflict left for its resolution.
-UNMERGED = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
-
-
-def _stray(records: list[str], entries: list[tuple[str, str]]) -> list[str]:
-    """The paths a resolution changed in its worktree outside its conflicted files and the
-    change's landing `records` (root-relative POSIX paths), from `entries`, the one
-    `_status_entries()` listing `--continue` reads (298 R12):
-    an entry that isn't unmerged whose worktree column isn't blank, or an untracked one (`??`). A
-    staged path (worktree column blank) is never judged here: `--continue` holds each to
-    `REBASE_HEAD`'s own paths (`_replayed()`, `_staged()`)."""
-    allowed = {*records, *(path for xy, path in entries if xy in UNMERGED)}
-    return [
-        path for xy, path in entries
-        if xy not in UNMERGED and (xy == "??" or xy[1] != " ") and path not in allowed
-    ]  # fmt: skip
-
-
 def _z_listing(root: Path, *args: str) -> list[str] | None:
     """The `\\0`-separated fields a git listing prints in `root`, read as git printed them: never
     through `_git()`, whose strip takes a leading space. None when git fails."""
     return factory._git_z(root, *args)
-
-
-def _replayed(root: Path) -> dict[str, str] | None:
-    """`REBASE_HEAD`'s own paths, each with its status letter (`A`, `M`, `D`, ...), from one
-    listing of the commit a rebase is replaying: a rename is its deletion and its addition. Read
-    only while a rebase is under way, since `REBASE_HEAD` outlives it. None when git fails."""
-    fields = _z_listing(
-        root, "diff-tree", "-r", "--root", "--no-commit-id", "--no-renames", "--name-status", "-z",
-        "REBASE_HEAD",
-    )  # fmt: skip
-    if fields is None or len(fields) % 2:
-        return None
-    return {fields[i + 1]: fields[i][:1] for i in range(0, len(fields), 2)}
-
-
-def _staged(root: Path) -> list[str] | None:
-    """Every path the index holds differently from `HEAD`, unmerged ones included: what the next
-    commit would add. A rename is its old path and its new one (`--no-renames`), so a `git mv`
-    can't hide the path it took away. None when git fails."""
-    return _z_listing(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
-
-
-# What an in-place `sed` leaves beside the file it edits: BSD `sed -i -E` reads `-E` as the
-# backup's suffix, `sed -i -e` reads `-e`, and `.bak` is the suffix people give it (279).
-SED_BACKUPS = ("-E", "-e", ".bak")
-
-
-def _sed_backups(stray: list[str], files: list[str], entries: list[tuple[str, str]]) -> list[str]:
-    """The `stray` paths that are an in-place sed's backup of one of `files`: untracked in
-    `entries` (`_status_entries()`, read once by `--continue`), named as the file with a
-    `SED_BACKUPS` suffix."""
-    untracked = {p for xy, p in entries if xy == "??"}
-    named = {f"{f}{suffix}" for f in files for suffix in SED_BACKUPS}
-    return [p for p in stray if p in untracked and p in named]
-
-
-def _neither_side(root: Path, path: str) -> bool:
-    """Whether `path`'s text in `root` is neither `HEAD`'s nor `REBASE_HEAD`'s: a resolution
-    changed it, whether it is staged or not. True when git can't hash it."""
-    mine = factory._git(root, "hash-object", "--", path)
-    sides = [factory._git(root, "rev-parse", "-q", "--verify", f"{rev}:{path}")
-             for rev in ("HEAD", "REBASE_HEAD")]  # fmt: skip
-    return mine is None or mine not in sides
 
 
 def _amend_record(
@@ -2855,35 +2760,13 @@ def _amend_record(
     return None
 
 
-def patch_unamended(root: Path, folder: Path) -> list[int]:
-    """The done patch rounds (`done_patches()`) of change `folder` whose paths no vouched
-    `build/patch-<k>.amended` says are in its landing commit yet (R18), oldest first: at `stage:
-    test`, those its first landing commit takes in (480), and on a change a train put back, those
-    `_amend_patch()` amends into the commit it kept."""
-    return sorted(
-        k
-        for k in factory.done_patches(root, folder)
-        if not factory.vouched(root, folder, factory.patch_path(folder, k, "amended"))
-    )
-
-
-def patch_amended(root: Path, folder: Path) -> list[int]:
-    """The done patch rounds of change `folder` whose vouched `build/patch-<k>.amended` says they
-    are in its landing commit, oldest first: the rounds `land_message()` names (480)."""
-    return sorted(
-        k
-        for k in factory.done_patches(root, folder)
-        if factory.vouched(root, folder, factory.patch_path(folder, k, "amended"))
-    )
-
-
 def _patched_line(folder: Path, k: int, ask: dict) -> str:
     """The commit message's paragraph for patch round `k` (R18): what its ask record sent, the
     answers' ids, the kept lines and the person's words, `; `-joined."""
     said = [", ".join(ask["answers"])] if ask["answers"] else []
     said += [f"{c['round']}: {c['role']}: {c['change']}" for c in ask["kept"]]
     for d in ask["directions"]:
-        words = factory.read_patch_words(folder, d)
+        words = factory.patch_round.read_patch_words(folder, d)
         said.append(f"{d}: {words}" if words is not None else d)
     return f"Patched (patch-{k}): " + ("; ".join(said) or "the person's words")
 
@@ -2897,7 +2780,7 @@ def _patch_item(root: Path, folder: Path, k: int, ask: dict | None) -> tuple[dic
     both the first landing commit (`_patch_plan()`) and `_amend_patch()` take. Or why it can't."""
     if ask is None:
         return {}, f"patch round {k}'s ask record won't read"
-    _, paths = factory._patch_diff(root, ask["base"])
+    _, paths = factory.patch_round._patch_diff(root, ask["base"])
     if paths is None:
         return {}, f"git couldn't read patch round {k}'s diff or the worktree's status"
     # A path git never tracked and now gone (an untracked file there as the round opened,
@@ -2918,7 +2801,7 @@ def _patch_plan(root: Path, folder: Path) -> tuple[list[dict], str | None]:
     written, nothing staged between one round's reading and the next (480). Or why it can't."""
     asks = factory.patch_asks(root, folder)
     plan = []
-    for k in patch_unamended(root, folder):
+    for k in factory.patch_round.patch_unamended(root, folder):
         item, why = _patch_item(root, folder, k, asks.get(k))
         if why:
             return [], why
@@ -2949,7 +2832,7 @@ def _amend_patch(root: Path, folder: Path) -> str | None:
     480), each round here read after the one before it is staged. Why not, or None."""
     asks = factory.patch_asks(root, folder)
     rel = folder.relative_to(root).as_posix()
-    for k in patch_unamended(root, folder):
+    for k in factory.patch_round.patch_unamended(root, folder):
         item, why = _patch_item(root, folder, k, asks.get(k))
         if why:
             return why
@@ -2997,7 +2880,7 @@ def _train_followed(root: Path, state: dict, tip: str) -> None:
     expects the new tip, and counts the move apart from `moves` (270 R2, R3)."""
     state["expected"] = tip
     state["register_moves"] = state.get("register_moves", 0) + 1
-    write_train(root, state)
+    factory.train.write_train(root, state)
 
 
 def _train_moved(root: Path, folder: Path, state: dict, tip: str) -> int:
@@ -3006,9 +2889,11 @@ def _train_moved(root: Path, folder: Path, state: dict, tip: str) -> int:
     move of the register alone, which `_train_followed()` takes."""
     state["moves"] += 1
     state["base_tip"] = state["expected"] = tip
-    for name in train_live(state):
+    for name in factory.train.train_live(state):
         state["changes"][name]["stacked"] = None
-    write_train(root, state)  # before the record, which reads the train's moves from it
+    factory.train.write_train(
+        root, state
+    )  # before the record, which reads the train's moves from it
     factory._record_land(root, folder, "stack")
     if why := _amend_record(root, folder):
         return _close_stopped(root, folder, why, _amend_plain(why, folder.name.split("-")[0]))
@@ -3075,7 +2960,7 @@ def _land_close_step(root: Path, ident: str) -> int:
     if any(r["complete"] for r in landing):
         factory.write_findings(folder, factory._rounds_at_depth(root, folder, cfg)[0] + landing)
     main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
-    named = train_names(root, folder)
+    named = factory.train.train_names(root, folder)
     if named is None:
         # Outside a train nothing rebases: a base that moved since the change was gated is the
         # train's to follow, never this command's.
@@ -3088,7 +2973,7 @@ def _land_close_step(root: Path, ident: str) -> int:
             return _close_stopped(root, folder, why, _amend_plain(why, num))
     else:
         state, mine = named
-        if (first := train_live(state)[0]) != folder.name:
+        if (first := factory.train.train_live(state)[0]) != folder.name:
             why = f"{folder.name} isn't the next change to close: {first} is"
             return factory.emit({"change": folder.name, "refusals": [why]}, 1)
         base = state["base"]
@@ -3097,7 +2982,7 @@ def _land_close_step(root: Path, ident: str) -> int:
         _write_train_record(root, folder, state, folder.name)
         merged = _is_ancestor(root, head, tip)  # a close that stopped after its merge, rerun
         if tip != state["expected"] and not merged:
-            live = [state["changes"][n] for n in train_live(state)]
+            live = [state["changes"][n] for n in factory.train.train_live(state)]
             if not register_only(root, state["expected"], tip, live):
                 return _train_moved(root, folder, state, tip)
             _train_followed(root, state, tip)
@@ -3118,7 +3003,7 @@ def _land_close_step(root: Path, ident: str) -> int:
                 why = f"rebasing {folder.name} onto {base} past the Close commits failed: {said}"
                 return _close_stopped(root, folder, why)
             mine["on"] = tip
-            write_train(root, state)
+            factory.train.write_train(root, state)
     code, closed, said = factory._sdlc(["close", ident], main)
     if named is not None:
         # Landed once the base's tip is this change's `Close`; the next change's close expects
@@ -3128,10 +3013,10 @@ def _land_close_step(root: Path, ident: str) -> int:
         if tip and factory._git(main, "log", "-1", "--format=%s", tip) == f"Close {folder.name}":
             mine["landed"] = state["expected"] = tip
             state["base_tip"] = mine["stacked"]
-            write_train(main, state)
+            factory.train.write_train(main, state)
         elif code and not (closed or {}).get("done") and tip != state["expected"]:
             # A move racing the close, read from the base, never from close's words.
-            live = [state["changes"][n] for n in train_live(state)]
+            live = [state["changes"][n] for n in factory.train.train_live(state)]
             if not register_only(main, state["expected"], tip, live):
                 return _train_moved(root, folder, state, tip)
             _train_followed(main, state, tip)
@@ -3210,7 +3095,7 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     `Sdlc-Landed: by=auto` (or `autopilot`) is rewritten `by=person`, the line's other keys as
     they were, since this train's yes is the one that passed it (311 D2). Nothing else in the
     message moves; once rewritten, a rerun finds nothing to do. Why not, or None."""
-    named = train_names(root, folder)
+    named = factory.train.train_names(root, folder)
     if not named or named[0].get("by") != "person" or not named[1].get("relanded"):
         return None
     landed_by = re.compile(rf"^({re.escape(factory.LANDED)}: by=)(auto|autopilot)\b", re.M)
@@ -3245,9 +3130,9 @@ def gate_kind(root: Path, folder: Path) -> str | None:
     when that one is on a later change's commit; outside one, the newest PASS in its own
     `build/land-<n>.gate.md`. With none, `none` when the base branch names no `[commands] check`
     (asked only then, 326), else None: no covering attempt to read."""
-    named = train_names(root, folder)
+    named = factory.train.train_names(root, folder)
     if named:
-        took = _train_took_part(root, named[0], folder.name)
+        took = factory.train._train_took_part(root, named[0], folder.name)
         tip = next((g for g in reversed(took) if g["verdict"] == "PASS"), None)
         if tip is not None:
             mine = tip["change"] == folder.name
@@ -3344,146 +3229,11 @@ def _base_ignored(root: Path, paths: list[str]) -> set[str]:
     return {p for p in done.stdout.split("\0") if p} & set(paths)
 
 
-def _fix_of(state: dict, name: str) -> dict | None:
-    """The fix a train stores for change `name`: on its own entry (289 R8), or, in a state written
-    before each change kept its own, the one top-level `fix` when it names `name` (R10)."""
-    mine = state["changes"].get(name) or {}
-    if mine.get("fix"):
-        return mine["fix"]
-    old = state.get("fix")
-    return old if old and old.get("change") == name else None
-
-
-# ---------------------------------------------------------------- the landing train
-#
-# `/sdlc-factory:land` lands its batch as a train: each change committed in its worktree (`land`),
-# then stacked on the one before it in `land-check`'s order (`resolve --onto`), the base branch's
-# gate run once at the tip (`gate --land`), a red tip bisected by prefix and the change at fault
-# ejected (`train --eject`), each moved change's landing round reviewed as today (`land-verdicts`),
-# and the changes closed in order (`land --close`, which rebases each onto the base past the
-# `Close` commits before it and runs `sdlc.py close`). `train` is the one reader of the train's
-# state, `TRAIN_STATE` in the git common dir, never in a tree: each reading names the next step and
-# writes the state file alone, with what it derived (a change's pre-train commit, a gate's record,
-# a stacked tree that changed). Branches move only by `resolve --onto`, `land --close`, `--eject`
-# and `--stop`, each printing its undo.
-
-
-TRAIN_STATE = "sdlc-factory-train.json"
-
-
-def train_path(root: Path) -> Path | None:
-    where = factory._slot_dir(root)
-    return where / TRAIN_STATE if where else None
-
-
-def _log_train(root: Path, row: dict) -> None:
-    """Append `row` to the train log (`factory.TRAIN_LOG`, 308 R4) in the git common dir: a
-    train's `began`, then its `began` and `ended`. A row it can't write is lost, never a refusal:
-    the log only measures."""
-    where = factory._slot_dir(root)
-    if where is None:
-        return
-    try:
-        with (where / factory.TRAIN_LOG).open("a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(row) + "\n")
-    except OSError:
-        pass
-
-
-def write_train(root: Path, state: dict | None) -> None:
-    """Write the train's state, or remove it (None): the train is over, and its end is logged
-    (`_log_train()`) with the `began` of the state it removes."""
-    path = train_path(root)
-    if path is None:
-        return
-    if state is None:
-        try:
-            began = json.loads(path.read_text(encoding="utf-8")).get("began")
-        except (OSError, ValueError, AttributeError):
-            began = None
-        path.unlink(missing_ok=True)
-        if began:
-            _log_train(root, {"began": began, "ended": factory._utc_now()})
-        return
-    path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8", newline="\n")
-
-
-def train_live(state: dict) -> list[str]:
-    """The changes still in the train, in its order: neither ejected nor landed."""
-    return [
-        n for n in state["order"]
-        if not state["changes"][n].get("ejected") and not state["changes"][n].get("landed")
-    ]  # fmt: skip
-
-
-def train_onto(state: dict, name: str) -> str | None:
-    """What change `name` stacks on: the stacked commit of the live change before it, or, first
-    in the train as it stands, `base_tip` (the base's tip at the start, the last landed change's
-    stacked commit, or the base's tip after a move)."""
-    live = train_live(state)
-    before = live[: live.index(name)] if name in live else []
-    return state["changes"][before[-1]]["stacked"] if before else state["base_tip"]
-
-
-def _stacked(state: dict, name: str) -> bool:
-    """Whether `name` sits where the train wants it: stacked, and on what it should stack on."""
-    mine = state["changes"][name]
-    onto = train_onto(state, name)
-    return bool(mine.get("stacked")) and onto is not None and mine.get("on") == onto
-
-
-def train_names(root: Path, folder: Path) -> tuple[dict, dict] | None:
-    """The train under way and change `folder`'s entry in it, while it is live; else None."""
-    state = factory.read_train(root)
-    if state is None or folder.name not in train_live(state):
-        return None
-    return state, state["changes"][folder.name]
-
-
 def persons_impact(root: Path, folder: Path) -> str | None:
     """The impact the person gave change `folder` at the landing, stored on its entry in the
     train under way (`train --begin --impact`, 275 R3); None when they gave none."""
-    named = train_names(root, folder)
+    named = factory.train.train_names(root, folder)
     return named[1].get("impact") if named else None
-
-
-def _worktree_print(tree: Path, folder: Path) -> str | None:
-    """A print of change `folder`'s worktree `tree` as a refusal leaves it (400 R7): sha256 over
-    its `HEAD`, its `_status_entries()` and `git diff --binary HEAD`, the change's `runs/` left out
-    of both, since every refusal rewrites `runs/land-step.md` and a reading writes into other
-    changes' copies. None when git can't read one of them."""
-    runs = folder.relative_to(tree).as_posix() + "/runs"
-    head = factory._git(tree, "rev-parse", "HEAD")
-    entries = _status_entries(tree)
-    if not head or entries is None:
-        return None
-    try:
-        diff = _git_run(tree, ["diff", "--binary", "HEAD", "--", ".", f":(exclude){runs}"],
-                        binary=True)  # fmt: skip
-    except OSError:
-        return None
-    if diff.returncode:
-        return None
-    digest = hashlib.sha256(f"{head}\0".encode())
-    for xy, path in sorted(entries):
-        if not path.startswith(runs + "/"):
-            digest.update(f"{xy} {path}\0".encode())
-    digest.update(b"\0" + diff.stdout)
-    return digest.hexdigest()
-
-
-def _train_fail(root: Path, folder: Path, why: str) -> None:
-    """A landing command's refusal, told to the train that names the change, with its worktree's
-    print (`failed_print`, `_worktree_print()`) and whether a rebase was under way
-    (`failed_in_rebase`), any earlier retry forgotten (400 R7): its next reading ejects the change
-    unless that print has changed since, and the rest of the train goes on (R8)."""
-    named = train_names(root, folder)
-    if named is None:
-        return
-    state, mine = named
-    mine.update(failed=why, failed_print=_worktree_print(root, folder),
-                failed_in_rebase=factory._rebasing(root), retried=None)  # fmt: skip
-    write_train(root, state)
 
 
 def _train_cleared(root: Path, folder: Path) -> None:
@@ -3492,7 +3242,7 @@ def _train_cleared(root: Path, folder: Path) -> None:
     any retry (400 R7, R10), and the fault its reading made of it, so its next reading goes on
     (279). Read afresh, and only while the
     change is live: an ejection, the person's choice, is never undone."""
-    named = train_names(root, folder)
+    named = factory.train.train_names(root, folder)
     if named is None:
         return
     state, mine = named
@@ -3501,14 +3251,7 @@ def _train_cleared(root: Path, folder: Path) -> None:
     mine.update(failed=None, failed_print=None, failed_in_rebase=None, retried=None)
     if mine.get("fault_cause") == "refusal":
         mine["fault"], mine["fault_cause"] = None, None
-    write_train(root, state)
-
-
-def _stacked_now(root: Path, folder: Path, state: dict, mine: dict) -> None:
-    """A stack that finished: the change sits on what it was stacking onto."""
-    mine["on"], mine["stacking"] = mine["stacking"], None
-    mine["stacked"] = factory._git(root, "rev-parse", "HEAD")
-    write_train(root, state)
+    factory.train.write_train(root, state)
 
 
 def _is_ancestor(root: Path, older: str, newer: str) -> bool:
@@ -3516,22 +3259,6 @@ def _is_ancestor(root: Path, older: str, newer: str) -> bool:
         bool(older and newer)
         and factory._git(root, "merge-base", "--is-ancestor", older, newer) is not None
     )
-
-
-def _tree_changed(root: Path, a: str, b: str, name: str | None = None) -> bool:
-    """Whether commits `a` and `b` differ outside `.sdlc/work/`: a fix amended into a stacked
-    change, which what is above it must re-stack on; never the records, nor the `Close` commits'
-    removals, which a rebase past them brings. With change `name`, a difference in its own
-    `checks.md`, `plan.md` or `intent.md` is one too, the landing's fix to them (418); asked in a
-    call of its own, since an exclude pathspec wins over a path named beside it."""
-    work = factory.work_rel(root)
-    args = ("diff", "--quiet", a, b, "--", ".", f":(exclude){work}")
-    if factory._git_call(root, args, "text")[0] == 1:
-        return True
-    if name is None:
-        return False
-    own = [f"{work}/{name}/{f}" for f in ("checks.md", "plan.md", "intent.md")]
-    return factory._git_call(root, ("diff", "--quiet", a, b, "--", *own), "text")[0] == 1
 
 
 def register_only(root: Path, old: str, new: str, live: list[dict]) -> bool:
@@ -3555,1048 +3282,12 @@ def register_only(root: Path, old: str, new: str, live: list[dict]) -> bool:
     return True
 
 
-def _train_took_part(root: Path, state: dict, name: str) -> list[dict]:
-    """The train's gates change `name` took part in: those whose gated commit has its stacked
-    commit as an ancestor, itself included."""
-    stacked = state["changes"][name].get("stacked")
-    return [g for g in state["gates"] if stacked and _is_ancestor(root, stacked, g["commit"])]
-
-
-def train_record(state: dict, name: str, gates: list[dict]) -> str:
-    """`runs/land-train.md`: the change's place in the train, what it stacked on, the tip's gate
-    (verdict, commit, the change folder whose gate file holds it) and each gate it took part in."""
-    order = state["order"]
-    k, n = order.index(name) + 1, len(order)
-    before = [c for c in order[: k - 1] if not state["changes"][c].get("ejected")]
-    lines = [f"# {name} — landing train", "", f"TRAIN: {k} of {n}"]
-    lines.append(f"STACKED ON: {before[-1] if before else state['base']}")
-    tip = next((g for g in reversed(gates) if g["verdict"] == "PASS"), None)
-    if tip:
-        lines.append(f"TIP GATE: PASS {tip['commit'][:12]} {tip['file']}")
-    if tip and (said := _gate_reused(tip)):
-        # The round attempt the tip's gate stood on (484 R6); never a `GATE:` line.
-        ran = f" then {said['ran']}" if said["ran"] else ""
-        lines.append(f"REUSED GATE: {said['from']} attempt {said['attempt']} tree "
-                     f"{said['tree'][:12]}{ran}")  # fmt: skip
-    lines += [f"GATE: {g['prefix']} {g['verdict']} {g['commit'][:12]} {g['file']}" for g in gates]
-    return "\n".join(lines) + "\n"
-
-
 def _write_train_record(root: Path, folder: Path, state: dict, name: str) -> None:
-    text = train_record(state, name, _train_took_part(root, state, name))
+    text = factory.train.train_record(
+        state, name, factory.train._train_took_part(root, state, name)
+    )
     (folder / factory.LAND_TRAIN).parent.mkdir(parents=True, exist_ok=True)
     (folder / factory.LAND_TRAIN).write_text(text, encoding="utf-8", newline="\n")
-
-
-def landed_tip(body: str, intent: str) -> bool:
-    """Whether a branch tip is a landing's commit, from its message and its `intent.md` there:
-    `Sdlc-Landed:` on a line of the message, and the intent at `stage: shipped`. A tip with no
-    intent is "" and never one. `_landing_commit()` reads a tip by it, and `sdlc`'s status and
-    board a change a train put back (487); `factory_records.py` holds the same source, reading
-    the factory's names as its own. Pure."""
-    if f"\n{factory.LANDED}: " not in "\n" + body.strip():
-        return False
-    return factory.frontmatter(intent.strip()).get("stage") == "shipped"
-
-
-def _landing_commit(tree: Path, name: str) -> str | None:
-    """The branch's tip when it is the landing's commit (`Sdlc-Landed:` on it, its intent
-    shipped), else None. The tip's message and its intent come from one `git show` (407), split
-    at the `%x00` after the message; a tip with no intent fails it, which is None either way."""
-    head = factory._git(tree, "rev-parse", f"refs/heads/{name}")
-    if not head:
-        return None
-    path = f"{head}:{factory.work_rel(tree)}/{name}/intent.md"
-    code, out = factory._git_call(tree, ("show", "-s", "--format=%B%x00", head, path), "text")
-    if code != 0:
-        return None
-    body, _, intent = out.partition("\0")
-    return head if landed_tip(body, intent) else None
-
-
-def _put_back(tree: Path, folder: Path, mine: dict) -> tuple[str | None, str | None]:
-    """A change's branch back at its pre-train commit (`_back_to()`: before `train --begin` moved
-    it, 422), `git reset --keep`, its records from the
-    train's attempt (the gate files, its landing round, its steps) checked out into its folder
-    for the caller to record over and amend in: the undo, and why it couldn't."""
-    if factory._rebasing(tree):
-        factory._git(tree, "rebase", "--abort")
-    head = factory._git(tree, "rev-parse", "HEAD") or ""
-    back = _back_to(mine)
-    if not back or head == back:
-        return None, None
-    _amend_record(tree, folder)  # dirty records into the stacked commit, so the reset is clean
-    kept = factory._git(tree, "rev-parse", "HEAD") or head
-    done = _git_run(tree, ["reset", "-q", "--keep", back])
-    if done.returncode:
-        return None, f"git reset --keep {back[:12]} refused: {done.stderr.strip()[-300:]}"
-    rel = folder.relative_to(tree).as_posix()
-    factory._git(tree, "checkout", "-q", kept, "--", rel)
-    marker = folder / "runs" / "land-resolved"
-    if marker.is_file():
-        first = marker.read_text(encoding="utf-8").splitlines()[:1]
-        if first == [f"land-{factory.land_round(folder)}"]:
-            marker.unlink()  # the resolution it names went with the stacked commit
-    return f"git reset --keep {kept}", None
-
-
-def cmd_train(
-    root: Path,
-    begin: list[str] | None = None,
-    by: str | None = None,
-    eject: str | None = None,
-    stop: bool = False,
-    run: bool = False,
-    cancel: bool = False,
-    impacts: list[str] | None = None,
-) -> int:
-    """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
-    changes in `ready`'s order, refused while one is under way (R19), with the person's own
-    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3). The plain
-    reading names the step the skill takes next and the change it is for, writing the state file
-    alone: `commit` (`land <NNN> --by`, after `before`'s `accept` or `cases`), `stack` (`resolve
-    <NNN> --onto <onto>`), `resolve` (the stack conflicts in `files`: `agent --task
-    train-resolve`, then `resolve --continue`, the agent skipped when `replayed` or `retried`),
-    `gate` (`gate <NNN> --land`, at the tip or a bisected prefix), `eject` (`train --eject <NNN>`,
-    with its `reason` and `cause`: `gate`, `review` or `refusal`, a refusal read again at its step
-    once its worktree's print has changed, 400 R8), `accept`, `review`, `arbitrate` and
-    `mend` (as `land-verdicts` names them, in `verdict`), `close` (`land <NNN> --close`), `stop`
-    (`train --stop`, with its `reason`) or `done`.
-    `--eject` puts the change at fault back at its pre-train commit, its records and the reason
-    amended in (its kept resolution with them on a gate's fault, removed on any other, and an
-    unmade fix a state from before 456 stored carried, `runs/land-fix-carried`, 400 R2, 456 R21),
-    and the rest re-stack; `--stop` puts every change not landed back, each such fix carried the
-    same way, and ends the train (R11).
-    `--run` takes the steps itself until `done` or a stop (`_run_loop()`), holding the run lock;
-    `--cancel` asks a running loop to stop after the step in flight. While a loop runs, `--run`,
-    `--begin`, `--eject` and `--stop` refuse and the plain reading says `running`, writing
-    nothing, but in the loop's own children (`TRAIN_RUN_ENV`). Each call keeps git's answers for
-    itself alone (`factory.memo_call`, 310, 388 R1): each fact asked once, nothing kept past its
-    return, and `--run`'s loop none at all (`factory.git_memo_off()`)."""
-    return _train_command(root, begin, by, eject, stop, run, cancel, impacts)
-
-
-def _train_command(
-    root: Path,
-    begin: list[str] | None = None,
-    by: str | None = None,
-    eject: str | None = None,
-    stop: bool = False,
-    run: bool = False,
-    cancel: bool = False,
-    impacts: list[str] | None = None,
-) -> int:
-    trees = factory.worktrees(root)
-    main = trees[0][0] if trees else root
-    cfg, _ = factory.load_config(main)
-    if cancel:
-        return _train_cancel(main)
-    if (run or not factory.loop_marker(TRAIN_RUN_ENV)) and train_running(main):
-        if begin or eject or stop or run:
-            return factory.emit({"refusals": [RUN_UNDER_WAY]}, 1)
-        return factory.emit({"under_way": factory.read_train(main) is not None, "running": True})
-    if run:
-        return _train_run(main)
-    if begin:
-        return _train_begin(main, cfg, begin, by, impacts)
-    state = factory.read_train(main)
-    if state is None:
-        if eject or stop:
-            return factory.emit({"refusals": ["no train is under way: run train --begin first"]}, 1)
-        return factory.emit({"under_way": False, "next": None})
-    if eject:
-        return _train_eject(main, state, eject)
-    if stop:
-        return _train_stop(main, state)
-    return _train_reading(main, cfg, state)
-
-
-def _train_begin(
-    main: Path,
-    cfg: dict,
-    idents: list[str],
-    by: str | None,
-    impacts: list[str] | None = None,
-) -> int:
-    if why := factory.by_refusal(main, by):
-        return factory.emit({"refusals": [why]}, 1)
-    if (state := factory.read_train(main)) is not None:
-        live = ", ".join(train_live(state)) or "nothing left"
-        why = (f"a train is under way ({live}): run train to resume it, or train --stop to put "
-               "its changes back")  # fmt: skip
-        return factory.emit({"refusals": [why]}, 1)
-    if by not in factory.BY_VALUES:
-        return factory.emit({"refusals": ["train --begin needs --by auto|person|autopilot"]}, 1)
-    base = factory._base(main)
-    if base is None:
-        return factory.emit(
-            {"refusals": ["no base branch: set [git] base in .sdlc/config.toml"]}, 1
-        )
-    picked = [
-        r
-        for r in factory.parking.ready(main)
-        if any(factory.names_change(r["change"], i) for i in idents)
-    ]
-    unmatched = [i for i in idents if not any(factory.names_change(r["change"], i) for r in picked)]
-    if unmatched:
-        return factory.emit({"refusals": [f"not ready to land: {', '.join(unmatched)}"]}, 1)
-    given, why = _persons_impacts(picked, by, impacts or [])
-    if why:
-        return factory.emit({"refusals": [why]}, 1)
-    tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or ""
-    # The landing round each change already has, from an earlier train: this train never judges
-    # a change by that round's replies (`_fresh_round()` opens a new one).
-    before, approved = {}, {}
-    for r in picked:
-        tree = Path(r["worktree"])
-        folder = tree / factory.work_rel(tree) / r["change"]
-        before[r["change"]] = factory.land_round(folder)
-        # What the person's yes covered of its acceptance checks (185 R1): the file's hash, and
-        # each check as the parser that runs them reads it. Where preflight can't be read, this
-        # records `checks: []` beside the hash, which is safe: every check then counts as changed.
-        sha = checks_sha(folder)
-        # And the findings its question listed (479 R7): only those does `land --by person` tick.
-        saw = [f["id"] for f in open_findings(factory.read_ledger(folder))]
-        approved[r["change"]] = {"checks_sha": sha,
-                                 "checks": _checks_now(folder, tree)[0] if sha else [],
-                                 "findings": saw}  # fmt: skip
-    state = {
-        "base": base, "by": by, "order": [r["change"] for r in picked],
-        "changes": {
-            r["change"]: {"worktree": r["worktree"], "pre": None, "on": None, "stacked": None,
-                          "stacking": None, "landed": None, "ejected": None, "failed": None,
-                          "fault": None, "rounds_before": before[r["change"]],
-                          "relanded": _landing_commit(Path(r["worktree"]), r["change"]) is not None,
-                          **approved[r["change"]],
-                          **({"impact": given[r["change"]]} if r["change"] in given else {})}
-            for r in picked
-        },
-        "base_tip": tip, "expected": tip, "moves": 0, "register_moves": 0, "gates": [],
-        "ejections": [],
-        "began": factory._utc_now(),
-    }  # fmt: skip
-    # Each far-behind change's undo is in the state before its branch moves (422).
-    brought, left = _bring_up_behind(main, cfg, state, picked, base)
-    if len(left) == len(picked):
-        # Nothing moved, and no train began: the provisional state goes, logged as no train.
-        if path := train_path(main):
-            path.unlink(missing_ok=True)
-        return factory.emit({"refusals": list(left.values())}, 1)
-    # A far-behind change git couldn't bring up to date is left out from the start, as ejected
-    # on a refusal: nothing was stacked or committed, so there is nothing to put back (415).
-    for name, reason in left.items():
-        state["changes"][name]["ejected"] = reason
-        state["ejections"].append({"change": name, "reason": reason, "cause": "refusal",
-                                   "first": False})  # fmt: skip
-    write_train(main, state)
-    _log_train(main, {"began": state["began"]})
-    out = {"state": "begun", "order": state["order"], "by": by, "base": base, "tip": tip}
-    if brought or left:
-        out["brought_up"] = brought
-        out["left_out"] = [{"change": n, "reason": why} for n, why in left.items()]
-    return factory.emit(out)
-
-
-def _bring_up_behind(
-    main: Path, cfg: dict, state: dict, picked: list[dict], base: str
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Each picked change at or past `[land] behind` commits behind `base` (`_behind_base()`),
-    brought up to date in its worktree before the train's first stack, by `fresh`'s own move
-    (`factory.fresh_branch()`), so its conflicts are settled once, by git (415). The landing's
-    question names it (`BEHIND_SAID`). Before any branch moves, each one's entry in `state`
-    records `moved`: the commit it was at (`from`) and the undo, `sdlc.py base`'s own, and the
-    state is written, so a begin killed part way leaves the record `--stop` and the person can
-    use; each move then records `fresh`'s own state and undo, written again (422). `fresh`'s
-    state by change, and why by change for one it refused: a conflict git can't settle, aborted
-    and left as it was for the person, never resolved by an agent."""
-    bound = cfg["land"].get("behind", factory.DEFAULTS["land"]["behind"])
-    due = [r for r in picked if _behind_base(Path(r["worktree"]), base)[0] >= bound]
-    for r in due:
-        tree = Path(r["worktree"])
-        head = factory._git(tree, "rev-parse", "HEAD") or ""
-        state["changes"][r["change"]]["moved"] = {
-            "from": head, "undo": f"git -C {tree} reset --keep {head}", "state": None,
-        }  # fmt: skip
-    if due:
-        write_train(main, state)
-    brought, left = {}, {}
-    for r in due:
-        moved = state["changes"][r["change"]]["moved"]
-        done, undo, why = factory.fresh_branch(Path(r["worktree"]), r["change"], base)
-        if why:
-            left[r["change"]] = f"couldn't be brought up to date on {base}: {why}"
-            moved.update(state="refused", undo=None)
-        else:
-            brought[r["change"]] = done
-            moved.update(state=done, undo=undo or moved["undo"])
-        write_train(main, state)
-    return brought, left
-
-
-def _back_to(mine: dict) -> str | None:
-    """The commit a put-back returns change `mine` to: the one it had before `train --begin`
-    moved it (`moved`, 422) when that was its own landing commit (`relanded`), so the move is
-    undone with the rest; else its pre-train commit, `pre`. A change committed only after its
-    move has no commit before the move to go back to that holds its work."""
-    moved = mine.get("moved") or {}
-    if moved.get("from") and moved.get("state") != "refused" and mine.get("relanded"):
-        return moved["from"]
-    return mine.get("pre")
-
-
-def _persons_impacts(
-    picked: list[dict], by: str | None, impacts: list[str]
-) -> tuple[dict[str, str], str | None]:
-    """The impacts the person gave at the landing (275 R3), each `<NNN>=<part>`, by change: only
-    on `--by person`, each change in the batch, each part one of `IMPACTS`, one part a change.
-    One equal to the approver's (`read_impact()`) is no change, and left out. Or why not."""
-    if impacts and by != "person":
-        return {}, ("train --begin --impact needs --by person: an impact is given in the person's "
-                    "yes")  # fmt: skip
-    given: dict[str, str] = {}
-    for item in impacts:
-        ident, _, part = item.partition("=")
-        if part not in factory.IMPACTS:
-            return {}, f"--impact {item}: {part!r} isn't one of {', '.join(factory.IMPACTS)}"
-        at = next((r for r in picked if factory.names_change(r["change"], ident)), None)
-        if at is None:
-            return {}, f"--impact names {ident}, which isn't in the batch"
-        if given.setdefault(at["change"], part) != part:
-            return {}, f"--impact gives {at['change']} two impacts: {given[at['change']]}, {part}"
-    out = {}
-    for name, part in given.items():
-        tree = Path(next(r["worktree"] for r in picked if r["change"] == name))
-        if read_impact(tree / factory.work_rel(tree) / name) != part:
-            out[name] = part
-    return out, None
-
-
-def _change_checkouts(main: Path) -> dict[str, Path]:
-    """Each change's checkout by its branch, one mid-rebase included (its HEAD detached, its
-    branch read from the rebase's own state, `current_branch()`), which `worktrees()` leaves out.
-    A checkout's branch is the one the same `worktree list` names (407, as `sdlc.py`'s
-    `_change_trees()`), `current_branch()` asked only where it names none; a checkout whose folder
-    is gone has none, as git run in it had."""
-    found = {}
-    listed = dict(factory.worktrees(main))
-    for path in factory._all_checkouts(main):
-        if not path.is_dir():
-            continue
-        branch = listed[path] if path in listed else factory.current_branch(path)
-        if factory.DIR_RE.match(branch):
-            found[branch] = path
-    return found
-
-
-def _train_reading(main: Path, cfg: dict, state: dict) -> int:
-    base = state["base"]
-    trees = _change_checkouts(main)
-    out: dict = {
-        "under_way": True, "next": None, "change": None, "worktree": None, "by": state["by"],
-        "base": base, "order": state["order"], "live": train_live(state),
-        "landed": [n for n in state["order"] if state["changes"][n].get("landed")],
-        "ejected": [{"change": e["change"], "reason": e["reason"],
-                     "cause": e.get("cause") or "refusal"} for e in state["ejections"]],
-        "moves": state["moves"], "register_moves": state.get("register_moves", 0),
-        "limit": cfg["land"]["moves"], "gates": len(state["gates"]),
-        "ungated": _ungated(main, base), "problems": [],
-    }  # fmt: skip
-
-    def done(step: str, name: str | None = None, **more) -> int:
-        tree = trees.get(name) if name else None
-        if name and step not in ("eject", "stop"):
-            _train_waits(state, trees, name)
-        out.update(next=step, change=name, worktree=str(tree) if tree else None, **more)
-        out["changes"] = {
-            n: {k: c.get(k) for k in ("pre", "on", "stacked", "landed", "ejected", "failed")}
-            for n, c in state["changes"].items()
-        }
-        write_train(main, None if step == "done" else state)
-        return factory.emit(out)
-
-    def stopping(why: str) -> int:
-        state["stop_reason"] = why
-        out["problems"].append(why)
-        return done("stop", reason=why)
-
-    def ejecting(name: str, why: str, cause: str) -> int:
-        """The change at fault, and why (R16): `gate`, the first red prefix's last change;
-        `review`, a landing round that stops; `refusal`, a landing command's own."""
-        state["changes"][name].update(fault=why, fault_cause=cause)
-        return done("eject", name, reason=why, cause=cause)
-
-    live = train_live(state)
-    if not live:
-        return done("done")
-    if state["moves"] > cfg["land"]["moves"]:
-        return stopping(
-            f"{base} moved {state['moves']} times while the train landed, past [land] moves = "
-            f"{cfg['land']['moves']}: run /sdlc-factory:land again"
-        )
-    # 1. Every change committed, in order, each in its worktree.
-    for name in live:
-        mine, tree = state["changes"][name], trees.get(name)
-        if tree is None:
-            return stopping(f"{name}'s worktree is gone: close or drop it by hand")
-        mine["worktree"] = str(tree)
-        folder = tree / factory.work_rel(tree) / name
-        if mine.get("failed"):
-            # A refusal whose worktree changed since is retried at its step (400 R8): the step's
-            # own checks re-check its cause. With nothing changed, or no print to compare (R11),
-            # it is the person's to leave out.
-            now = _worktree_print(tree, folder) if mine.get("failed_print") else None
-            if now is None or now == mine["failed_print"]:
-                said = ": nothing in its worktree changed since it refused" if now else ""
-                return ejecting(name, mine["failed"] + said, "refusal")
-            mine.update(failed=None, failed_print=None, retried=bool(mine.get("failed_in_rebase")),
-                        failed_in_rebase=None)  # fmt: skip
-            if mine.get("fault_cause") == "refusal":
-                mine.update(fault=None, fault_cause=None)
-        head = _landing_commit(tree, name)
-        if head is None:
-            ready_ = _land_readiness(tree, folder, state["by"])
-            if ready_["refusal"]:
-                return ejecting(name, ready_["refusal"], "refusal")
-            return done("commit", name, before=ready_["before"])
-        if mine.get("pre") is None and patch_unamended(tree, folder):
-            # A change put back with a done patch round: `land` amends it into the landing commit
-            # before `pre` is set, so a later put-back keeps it (456 R18).
-            return done("commit", name, before=[])
-        if mine.get("pre") is None:
-            mine["pre"] = head
-            mine["on"] = factory._git(tree, "merge-base", f"refs/heads/{base}", head)
-    # 2. Each stacked on the one before it. A fix a state from before 456 stored is never made: the
-    # reading stops on it once its change sits there, before any gate (R21).
-    for name in live:
-        mine, tree = state["changes"][name], trees[name]
-        if factory._rebasing(tree):
-            n = factory.land_round(tree / factory.work_rel(tree) / name)
-            # `retried`: a refused `--continue` whose cause was removed in this same rebase, whose
-            # resolution is already written (400 R10).
-            return done("resolve", name, files=factory._conflicted(tree), round=n,
-                        replayed=bool(mine.get("replayed")),
-                        retried=bool(mine.get("retried")))  # fmt: skip
-        onto = train_onto(state, name)
-        head = factory._git(tree, "rev-parse", f"refs/heads/{name}") or ""
-        if not _stacked(state, name):
-            if mine.get("on") == onto and not mine.get("stacked"):
-                _fresh_round(tree / factory.work_rel(tree) / name, mine)
-                mine["stacked"] = head  # already there: it never moved
-            else:
-                return done("stack", name, onto=onto)
-        elif head != mine["stacked"] and _tree_changed(tree, mine["stacked"], head, name):
-            mine["stacked"] = head  # a fix amended in: what is above re-stacks on it
-        fix = _fix_of(state, name)
-        if fix and not fix.get("done"):
-            return stopping(UNMADE_FIX.format(name=name, ask=fix["ask"], id=name.split("-")[0]))
-    # 3. The gate, once at the tip; a red tip bisected. Then the build, once at the tip, when a
-    # change calls for it (185 R13).
-    gate = _train_gate(main, cfg, state, trees) or _train_build(main, state, trees)
-    if reused := state.pop("reused", None):
-        out["reused"] = reused  # said once, in the reading that reused it (427)
-    if reused := state.pop("gate_reused", None):
-        out["gate_reused"] = reused  # and a gate's, once (484 R6)
-    write_train(main, state)  # the gates read, for `_land_gate_state()` under `land_verdict()`
-    if gate is not None:
-        if gate["next"] == "stop":
-            return stopping(gate["reason"])
-        if gate["next"] == "eject":
-            return ejecting(gate["change"], gate["reason"], "gate")
-        return done(gate["next"], gate.get("change"), **{
-            k: v for k, v in gate.items() if k not in ("next", "change")
-        })  # fmt: skip
-    # 4. Each moved change's landing round, as `land-verdicts` reads it.
-    for name in train_live(state):
-        tree = trees[name]
-        folder = tree / factory.work_rel(tree) / name
-        n = factory.land_round(folder)
-        if not n:
-            continue
-        verdict = land_verdict(tree, folder, cfg, n)
-        if verdict["next"] == "pass":
-            continue
-        if verdict["next"] == "stop":
-            return ejecting(name, "; ".join(verdict["problems"]), "review")
-        if verdict["next"] == "accept":
-            # Run again as stacked: by the loop itself only while cleared (185 R2–R8).
-            cleared = checks_clearance(tree, folder, state["changes"][name])
-            shown = {"clear": cleared["clear"], "why": cleared["why"]}
-            return done(cleared["step"], name, verdict=verdict, checks=shown)
-        return done(verdict["next"], name, verdict=verdict)
-    # 5. Closed in order.
-    return done("close", train_live(state)[0])
-
-
-def _train_waits(state: dict, trees: dict[str, Path], name: str) -> None:
-    """As the train turns to change `name`, each committed live change after it records the step
-    `wait` (`_record_land()`), naming the live change before it: `stack on` it while it isn't
-    stacked, `close after` it once it is. A change mid-rebase, or whose record is a stop, is left
-    as it is. For the board alone: the train never reads the record."""
-    live = train_live(state)
-    if name not in live:
-        return
-    for i in range(live.index(name) + 1, len(live)):
-        other, tree = live[i], trees.get(live[i])
-        if tree is None or not state["changes"][other].get("pre") or factory._rebasing(tree):
-            continue
-        folder = tree / factory.work_rel(tree) / other
-        try:
-            old = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
-        except OSError:
-            old = None
-        if old and old["step"] in ("stop", "eject"):
-            continue
-        verb = "close after" if _stacked(state, other) else "stack on"
-        factory._record_land(tree, folder, "wait", waits=f"{verb} {live[i - 1]}")
-
-
-def train_gating(root: Path, folder: Path, step: str) -> None:
-    """As change `folder` is gated (`step` `gate`) or built (`build`) at a landing, in its checkout
-    `root`, each live change before it in the train records the same step (`_record_land()`,
-    470), with its own `TRAIN: k of n`: the gate runs on the stack up to it, the tip's or a
-    bisected prefix's (`_train_gate()`, `_train_build()`), so every change in that prefix is at
-    that step. Each checkout is the one the train began with (its state's `worktree`), and none is
-    mid-rebase: the reading stops on a rebase before any gate. A change not stacked where the
-    train wants it, whose checkout is gone, or whose record is a stop, is left as it is, as are
-    those after it. Each is written from `root`: what `_record_land()` reads there, the train's
-    state in the git common dir and the base branch's `[land]`, is the same from any checkout, and
-    git is asked nothing more per change. For the board alone: the train never reads the
-    record."""
-    named = train_names(root, folder)
-    if named is None:
-        return
-    state = named[0]
-    live = train_live(state)
-    for other in live[: live.index(folder.name)]:
-        where = state["changes"][other].get("worktree")
-        if not where or not _stacked(state, other):
-            continue
-        mine = Path(where) / factory.work_rel(Path(where)) / other
-        try:
-            old = factory.read_land_step((mine / factory.LAND_STEP).read_text(encoding="utf-8"))
-        except OSError:
-            old = None
-        if not mine.is_dir() or (old and old["step"] in ("stop", "eject")):
-            continue
-        factory._record_land(root, mine, step)
-
-
-def _ungated(main: Path, base: str) -> str | None:
-    """Why the train gates nothing, or None while the base branch names a `[commands] check`
-    (217 R6): read from the base branch each time, never stored in the train's state."""
-    if factory._base_check(main, base) is not None:
-        return None
-    return f"{base}'s .sdlc/config.toml names no [commands] check"
-
-
-def _train_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> dict | None:
-    """`_named_gate()`'s step, but that a `gate` it names on a change whose round gate passed on
-    the tree that lands (`reusable_gate()`, 484) is settled: a full-scope one by a reused PASS
-    (`_reuse_gate()`), read back as the prefix's verdict, and the step named again; a round-scope
-    one, when `land_rest_for()` gives one, names it in the step's `rest`, which `gate --land` runs
-    in `check`'s place. Each reuse settles a prefix, so the loop ends. A folder the leak scan
-    refuses (`leak_lines()`, 484 D6) is never reused: its `gate` is named, and is red."""
-    for _ in range(len(train_live(state)) + 1):
-        step = _named_gate(main, cfg, state, trees)
-        if step is None or step["next"] != "gate":
-            return step
-        name = step["change"]
-        found = reusable_gate(state, name)
-        if found is None:
-            return step
-        tree = trees[name]
-        if found["scope"] == "full" and leak_lines(tree, tree / factory.work_rel(tree) / name):
-            return step
-        if found["scope"] != "full":
-            if rest := land_rest_for(trees[name], state["base"], found):
-                step["rest"] = rest[0]
-            return step
-        if why := _reuse_gate(trees[name], name, state["changes"][name]["stacked"], found):
-            return {"next": "stop", "reason": why}
-    return step
-
-
-def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> dict | None:
-    """The gate's step, or None when the tip is green or no gate is due: `gate` at the tip (no
-    attempt on the stack as it stands), `gate` at a bisected prefix, `eject` of the change at
-    fault (the last of the first red prefix), or `stop` when the first change is ejected twice
-    in a row, the base's own check being the likelier fault. The green prefix `g` and red prefix
-    `r` come from the recorded gates still valid for the stack: each prefix's gated commit is its
-    change's stacked commit."""
-    base = state["base"]
-    if factory._base_check(main, base) is None:
-        return None
-    live = train_live(state)
-    m = len(live)
-    # A train of one is gated too, even one that never moved (217): its build's gate ran on the
-    # uncommitted tree, perhaps on an older base, never on the commit that lands.
-    if forged := _read_gates(main, state, trees):
-        return {"next": "stop", "reason": _forged_reason(forged)}
-    verdicts: dict[int, dict] = {}
-    for i, name in enumerate(live):
-        stacked = state["changes"][name].get("stacked")
-        for g in state["gates"]:
-            if g["change"] == name and g["commit"] == stacked:
-                verdicts[i + 1] = g  # newest last
-    green = max([0, *(p for p, g in verdicts.items() if g["verdict"] == "PASS")])
-    reds = [p for p, g in verdicts.items() if g["verdict"] != "PASS" and p > green]
-    red = min(reds) if reds else None
-    if red is None:
-        if green == m:
-            return None
-        return {"next": "gate", "change": live[m - 1], "prefix": m, "of": m}
-    if red == green + 1:
-        fault = live[red - 1]
-        g = verdicts[red]
-        reason = (f"the gate failed on the stack up to {fault} (exit {g['exit']}), in "
-                  f"{g['file']}")  # fmt: skip
-        last = state["ejections"][-1:]
-        if red == 1 and last and last[0].get("first") and last[0]["change"] != fault:
-            return {
-                "next": "stop",
-                "reason": (
-                    f"the first change is at fault twice in a row ({last[0]['change']}, then "
-                    f"{fault}): {base}'s own check is the likelier fault; {reason}"
-                ),
-            }
-        return {"next": "eject", "change": fault, "reason": reason, "prefix": red}
-    p = (green + red) // 2
-    return {"next": "gate", "change": live[p - 1], "prefix": p, "of": m, "green": green, "red": red}
-
-
-def build_due(tree: Path, base: str) -> bool:
-    """Whether the change in `tree` calls for the base branch's `[commands] build` (185 R12), as
-    `/sdlc:ship` would run it on the same change built by hand: the base branch sets it, and its
-    `build_when` is unset, matches a path the change touches (`_changed_paths()`, by `re.search`),
-    or isn't a valid regex, which errs towards running; or a path it touches is on the base
-    branch's `[review] sensitive`. All of it read from the base branch, never the checkout."""
-    if factory._base_command(tree, base, "build") is None:
-        return False
-    when = factory._base_command(tree, base, "build_when")
-    if when is None:
-        return True
-    paths = factory._changed_paths(tree, base)
-    try:
-        pattern = re.compile(when)
-    except re.error:
-        return True
-    return any(pattern.search(p) for p in paths) or bool(
-        factory.risk_paths(paths, factory._sensitive(tree, base))
-    )
-
-
-def _train_build(main: Path, state: dict, trees: dict[str, Path]) -> dict | None:
-    """The build's step, after the tip's gate is green or none is due (185 R13, R14): None when
-    the base branch names no `[commands] build`, no live change calls for it (`build_due()`), or a
-    PASS sits on a commit that has the tip's stacked commit as an ancestor, which covers every
-    change stacked under it, as a gate's PASS does, or an earlier landing's green build is reused
-    for it (`_reusable_build()`, 427), noted in the state's `reused` for the reading; `build` at
-    the tip when no attempt sits on its stacked commit; `stop` when the last one there is red.
-    Never bisected: a slow build that needs what no change caused is the person's to read."""
-    base = state["base"]
-    live = train_live(state)
-    if factory._base_command(main, base, "build") is None:
-        return None
-    if not any(build_due(trees[name], base) for name in live):
-        return None
-    if forged := _read_builds(main, state, trees):
-        return {"next": "stop", "reason": _forged_reason(forged)}
-    tip = live[-1]
-    stacked = state["changes"][tip].get("stacked")
-    builds = state["builds"]
-    if any(b["verdict"] == "PASS" and _is_ancestor(main, stacked, b["commit"]) for b in builds):
-        return None
-    mine = [b for b in builds if b["commit"] == stacked]
-    if not mine:
-        found = _reusable_build(main, state, trees)
-        if found is None:
-            return {"next": "build", "change": tip}
-        if why := _reuse_build(trees[tip], tip, stacked, found):
-            return {"next": "stop", "reason": why}
-        _read_builds(main, state, trees)
-        state["reused"] = {"change": tip, "from": f"land-{found['round']}",
-                           "attempt": found["attempt"], "build": found["commit"][:16]}  # fmt: skip
-        return None
-    last = mine[-1]
-    return {"next": "stop", "reason": (
-        f"the build failed on the train's tip, {tip} (exit {last['exit']}), in {last['file']}: "
-        "it isn't bisected; read it, then rerun /sdlc-factory:land"
-    )}  # fmt: skip
-
-
-# A reused build's attempt says where it came from on this line (427).
-REUSED_RE = re.compile(r"^Reused: ")
-
-
-def _stack_matches(tree: Path, commit: str, base_tip: str, live: list[str]) -> bool:
-    """Whether `commit` is the train's stack as it stands (427): exactly `len(live)` commits above
-    `base_tip`, the same base commit, the one `k` from the top bringing change `live[-1 - k]`'s
-    folder in (its `intent.md` there and not in the commit below): the same changes in the same
-    order. False whenever git can't say, which runs the build."""
-    m, work = len(live), factory.work_rel(tree)
-    if factory._git(tree, "rev-list", "--count", f"{base_tip}..{commit}") != str(m):
-        return False
-    if factory._git(tree, "rev-parse", "--verify", "--quiet", f"{commit}~{m}") != base_tip:
-        return False
-
-    def has(at: str, name: str) -> bool:
-        spec = f"{at}:{work}/{name}/intent.md"
-        return factory._git_call(tree, ("cat-file", "-e", spec), "text")[0] == 0
-
-    return all(
-        has(f"{commit}~{k}", name) and not has(f"{commit}~{k + 1}", name)
-        for k, name in enumerate(reversed(live))
-    )
-
-
-def _reusable_build(main: Path, state: dict, trees: dict[str, Path]) -> dict | None:
-    """An earlier landing's green build the train's tip may reuse (427), or None, which runs it:
-    a PASS that ran (never itself a reuse) in the tip change's vouched `build/land-<k>.build.md`,
-    newest first, by the base branch's `[commands] build` as it stands, on a commit git still
-    holds whose stack matches the tip's (`_stack_matches()`: the same base commit, the same
-    changes in the same order), every path it differs from the tip's stacked commit in outside
-    the change folders (as `build_due()` reads a change) missed by the base branch's `build_when`
-    and `[review] sensitive`. None when `build_when` is unset or no valid regex, as `build_due()`
-    errs. `{round, attempt, commit, command}`."""
-    base, live = state["base"], train_live(state)
-    tip = live[-1]
-    tree, stacked, base_tip = trees[tip], state["changes"][tip].get("stacked"), state["base_tip"]
-    when = factory._base_command(main, base, "build_when")
-    command = factory._base_command(main, base, "build")
-    if not (when and command and stacked and base_tip):
-        return None
-    try:
-        pattern = re.compile(when)
-    except re.error:
-        return None
-    if not _stack_matches(tree, stacked, base_tip, live):
-        return None
-    sensitive = factory._sensitive(main, base)
-    work = factory.work_rel(tree) + "/"
-    folder = tree / factory.work_rel(tree) / tip
-    for k in range(factory.land_round(folder) or 1, 0, -1):
-        path = factory.land_build_path(folder, k)
-        if not path.is_file() or not factory.vouched(tree, folder, path):
-            continue
-        reused = _reused_attempts(path)
-        attempts = (factory.read_gate_file(path) or {"attempts": []})["attempts"]
-        for i in range(len(attempts), 0, -1):
-            attempt = attempts[i - 1]
-            if attempt["verdict"] != "PASS" or i in reused or attempt["command"] != command:
-                continue
-            if not attempt["build"]:
-                continue
-            spec = f"{attempt['build']}^{{commit}}"
-            commit = factory._git(tree, "rev-parse", "--verify", "--quiet", spec)
-            if not commit or not _stack_matches(tree, commit, base_tip, live):
-                continue
-            paths = factory._git_z(tree, "diff", "--name-only", "-z", "--no-renames", commit,
-                                   stacked)  # fmt: skip
-            if paths is None:
-                continue
-            paths = [p for p in paths if p and not p.startswith(work)]
-            if any(pattern.search(p) for p in paths) or factory.risk_paths(paths, sensitive):
-                return None  # the newest green build is what the fix is judged against
-            return {"round": k, "attempt": i, "commit": commit, "command": command}
-    return None
-
-
-def _reused_attempts(path: Path) -> set[int]:
-    """The attempts of build record `path`, by number from 1, that reused another's (427)."""
-    found, n = set(), 0
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("## Attempt "):
-            n += 1
-        elif n and REUSED_RE.match(line):
-            found.add(n)
-    return found
-
-
-def _reuse_build(tree: Path, name: str, stacked: str, found: dict) -> str | None:
-    """Append a reused PASS to the tip change's build record for the landing round under way, on
-    its stacked commit, naming the attempt it came from (427), vouched before it is written, as
-    `gate --land --build` writes one; no `Seconds:`, since nothing ran. Why it couldn't, or None."""
-    folder = tree / factory.work_rel(tree) / name
-    path = factory.land_build_path(folder, factory.land_round(folder) or 1)
-    attempt = len((factory.read_gate_file(path) or {"attempts": []})["attempts"]) + 1
-    origin = f"land-{found['round']}"
-    section = (
-        f"## Attempt {attempt}\n\nVerdict: PASS\nCommand: {found['command']}\n"
-        f"Build: {stacked[:16]}\n"
-        f"Exit: reused\nReused: {origin} attempt {found['attempt']}, build {found['commit'][:16]}\n"
-        f"Tree: unchanged\n\nLast {factory.GATE_TAIL} lines of its output:\n\n"
-        f"    build: reused from {origin}: since that green build, nothing changed that "
-        "build_when or [review] sensitive names\n"
-    )
-    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
-    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
-    text = f"BUILD: PASS\n{earlier}\n{section}"
-    try:
-        factory._vouch(tree, folder, path, text)
-    except OSError as e:
-        return (f"couldn't vouch for {path.relative_to(folder).as_posix()}, so reused no build: "
-                f"{e}")  # fmt: skip
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
-    return None
-
-
-# A round or patch gate's record, by its name in `build/`, and what a reused gate's `Reused:` line
-# names (484 R3): `<round-N|patch-k> attempt <i>, tree <id16>`.
-ROUND_GATE_RE = re.compile(r"^(round|patch)-(\d+)\.gate\.md$")
-REUSED_GATE_RE = re.compile(r"^((?:round|patch)-\d+) attempt (\d+), tree ([0-9a-f]+)$")
-
-
-def _round_sources(folder: Path) -> list[tuple[str, Path]]:
-    """Change `folder`'s round and patch gate records, as `(round-N|patch-k, path)`, newest first:
-    the patch rounds by `k` descending, then the build rounds by `N` descending (484 R2 d)."""
-    found = []
-    for path in (folder / "build").glob("*.gate.md"):
-        if m := ROUND_GATE_RE.match(path.name):
-            found.append(
-                (m.group(1) == "patch", int(m.group(2)), f"{m.group(1)}-{m.group(2)}", path)
-            )
-    found.sort(reverse=True)
-    return [(name, path) for _, _, name, path in found]
-
-
-def reusable_gate(state: dict, name: str) -> dict | None:
-    """The round attempt a landing gate on change `name`, at its stacked commit `S`, may stand on
-    (484 R2), or None, which gates as before. The one place this is decided. None unless:
-    no live change calls for `[commands] build` (`build_due()`); `name` resolved no conflict while
-    stacking (no `runs/land-resolved`, no `conflict` or `replayed` in its entry); and the newest
-    attempt, of its vouched round and patch gate records (`_round_sources()`, attempts newest
-    first), whose `Worktree:` tree git still holds and differs from `S`'s only in the register
-    and the change's own folder, is a PASS (whose tree the check left as it found it) by the base
-    branch's current `check` (scope `full`) or `round_check` (scope `round`), that ran with no
-    untracked path outside the change folders (`Untracked:`: a check reading git's index never
-    saw it, 217 R2). An unvouched record
-    is passed over, and an attempt with no `Worktree:` line never matches. The tree comparison
-    lets only a change alone on the base match: in a stack, the changes under it differ.
-    `{from, attempt, tree, scope, command, changed}`."""
-    mine = state["changes"][name]
-    stacked, where, base = mine.get("stacked"), mine.get("worktree"), state["base"]
-    if not stacked or not where:
-        return None
-    tree = Path(where)
-    folder = tree / factory.work_rel(tree) / name
-    if mine.get("conflict") or mine.get("replayed") or (folder / "runs" / "land-resolved").exists():
-        return None
-    # The cheap tests first, git asked nothing for a change with no round gate on its tree (326).
-    found = _matching_attempt(tree, folder, name, stacked)
-    if found is None or found["verdict"] != "PASS" or found["exit"] == "reused":
-        return None
-    if found["untracked"]:
-        return None  # a path the check's `git ls-files` never saw, committed since (217 R2)
-    key = "check" if found["scope"] == "full" else "round_check"
-    if found["command"] is None or found["command"] != factory._base_command(tree, base, key):
-        return None
-    for other in train_live(state):
-        there = state["changes"][other].get("worktree")
-        if not there or build_due(Path(there), base):
-            return None
-    return {k: found[k] for k in ("from", "attempt", "tree", "scope", "command", "changed")}
-
-
-def _matching_attempt(tree: Path, folder: Path, name: str, stacked: str) -> dict | None:
-    """The newest attempt of change `name`'s vouched round and patch gate records whose
-    `Worktree:` tree git still holds and differs from commit `stacked` only in the register and the
-    change's own folder, with its `from` and `attempt` and its tree as `tree`; None with none.
-    The newest on the tree that lands decides: an older PASS never overrules it (484 R2 d)."""
-    register, own = factory.INBOX.as_posix(), f"{factory.work_rel(tree)}/{name}/"
-    for origin, path in _round_sources(folder):
-        attempts = (factory.read_gate_file(path) or {"attempts": []})["attempts"]
-        if not any(a["worktree"] for a in attempts) or not factory.vouched(tree, folder, path):
-            continue
-        for i in range(len(attempts), 0, -1):
-            attempt = attempts[i - 1]
-            if not attempt["worktree"]:
-                continue
-            paths = factory._git_z(tree, "diff-tree", "-r", "--name-only", "-z", "--no-renames",
-                                   attempt["worktree"], stacked)  # fmt: skip
-            if paths is None or any(p != register and not p.startswith(own) for p in paths):
-                continue
-            return {**attempt, "from": origin, "attempt": i, "tree": attempt["worktree"]}
-    return None
-
-
-def land_rest_for(tree: Path, base: str, found: dict | None) -> tuple[str, dict] | None:
-    """What a landing gate on the change in `tree` runs in `check`'s place when `found`, its
-    `reusable_gate()`, is a round-scope attempt (484 R4): the base branch's `[commands] land_rest`
-    and the `ROUND_ENV` it is told, the landing's own changed paths and fork
-    (`_changed_with_fork()`), only when those paths' digest is the attempt's `Changed:`, so it is
-    told what the round check was. None otherwise, which runs `check`."""
-    if not found or found["scope"] != "round" or not found.get("changed"):
-        return None
-    command = factory._base_command(tree, base, "land_rest")
-    if command is None:
-        return None
-    fork, paths = factory._changed_with_fork(tree, base)
-    joined = "\n".join(paths)
-    if fork is None or factory.changed_digest(joined) != found["changed"]:
-        return None
-    return command, dict(zip(factory.ROUND_ENV, (joined, fork), strict=True))
-
-
-def leak_lines(root: Path, folder: Path) -> list[str]:
-    """Each line the repo's leak scan refuses (`factory.forbidden_lines()`: a home path, a change
-    cited by its bare number, a term of the main checkout's `.sdlc/terms.local`) in change
-    `folder`'s folder and, in a train, in each live change's stacked under it, read from its own
-    worktree, as `<change>/<path>:<line>`, the text never quoted (484 D6). A landing gate is red
-    while one is left, a reused or `land_rest` one too: either may never run the scan `check`
-    does, and close pushes what the folders hold."""
-    folders = [folder]
-    if named := train_names(root, folder):
-        state, live = named[0], train_live(named[0])
-        folders = []
-        for name in live[: live.index(folder.name) + 1]:
-            where = state["changes"][name].get("worktree")
-            tree = Path(where) if where and name != folder.name else None
-            folders.append(tree / factory.work_rel(tree) / name if tree else folder.parent / name)
-    return [f"{f.name}/{line}" for f in folders for line in factory.forbidden_lines(f, root)]
-
-
-def _reuse_gate(tree: Path, name: str, stacked: str, found: dict) -> str | None:
-    """Append a reused PASS to change `name`'s landing gate record, on its stacked commit, naming
-    the round attempt it stands on (484 R3), vouched before it is written, as `_reuse_build()`
-    writes one; `Exit: reused` and no `Seconds:`, since nothing ran. Why it couldn't, or None."""
-    folder = tree / factory.work_rel(tree) / name
-    path = factory.land_gate_path(folder, factory.land_round(folder) or 1)
-    attempt = len((factory.read_gate_file(path) or {"attempts": []})["attempts"]) + 1
-    section = (
-        f"## Attempt {attempt}\n\nVerdict: PASS\nCommand: {found['command']}\n"
-        f"Reused: {found['from']} attempt {found['attempt']}, tree {found['tree'][:16]}\n"
-        f"Build: {stacked[:16]}\nExit: reused\nTree: unchanged\n\n"
-        f"Last {factory.GATE_TAIL} lines of its output:\n\n"
-        f"    gate: reused from {found['from']}: the tree that lands is the tree it passed, but "
-        "for the register and the change's own folder\n"
-    )
-    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
-    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
-    text = f"GATE: PASS\n{earlier}\n{section}"
-    try:
-        factory._vouch(tree, folder, path, text)
-    except OSError as e:
-        return (f"couldn't vouch for {path.relative_to(folder).as_posix()}, so reused no gate: "
-                f"{e}")  # fmt: skip
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
-    return None
-
-
-def _forged_reason(forged: list[str]) -> str:
-    """The train's stop for records the script didn't write (199)."""
-    return (f"{', '.join(forged)} isn't a record the script wrote: remove it, run its gate "
-            "again, then rerun /sdlc-factory:land")  # fmt: skip
-
-
-def _read_builds(main: Path, state: dict, trees: dict[str, Path]) -> list[str]:
-    """Every attempt in the live changes' current build files that ran on a stacked commit of the
-    train, recorded once each in the state (`builds`), oldest first, as `_read_gates()` does; and
-    each file the script didn't write (`factory.vouched()`), as `<change>/<record>`, copied from
-    never."""
-    builds = state.setdefault("builds", [])
-    seen = {(b["change"], b["commit"], b["attempt"]) for b in builds}
-    forged = []
-    for name in train_live(state):
-        tree = trees[name]
-        folder = tree / factory.work_rel(tree) / name
-        path = factory.land_build_path(folder, factory.land_round(folder) or 1)
-        if path.is_file() and not factory.vouched(tree, folder, path):
-            forged.append(f"{name}/{path.relative_to(folder).as_posix()}")
-            continue
-        stacked = state["changes"][name].get("stacked") or ""
-        for i, attempt in enumerate((factory.read_gate_file(path) or {"attempts": []})["attempts"],
-                                    1):  # fmt: skip
-            if not attempt["build"] or not stacked.startswith(attempt["build"]):
-                continue
-            if (name, stacked, i) in seen:
-                continue
-            seen.add((name, stacked, i))
-            builds.append({
-                "change": name, "commit": stacked, "attempt": i, "verdict": attempt["verdict"],
-                "exit": attempt["exit"], "file": f"{name}/{path.relative_to(folder).as_posix()}",
-            })  # fmt: skip
-    return forged
-
-
-def _read_gates(main: Path, state: dict, trees: dict[str, Path]) -> list[str]:
-    """Every attempt in the live changes' current gate files that gated a stacked commit of the
-    train, recorded once each in the state (`gates`), oldest first; and each file the script
-    didn't write (`factory.vouched()`), as `<change>/<record>`, copied from never."""
-    seen = {(g["change"], g["commit"], g["attempt"]) for g in state["gates"]}
-    forged = []
-    for name in train_live(state):
-        tree = trees[name]
-        folder = tree / factory.work_rel(tree) / name
-        path = factory.land_gate_path(folder, factory.land_round(folder) or 1)
-        if path.is_file() and not factory.vouched(tree, folder, path):
-            forged.append(f"{name}/{path.relative_to(folder).as_posix()}")
-            continue
-        record = factory.read_gate_file(path)
-        if record is None:
-            continue
-        stacked = state["changes"][name].get("stacked") or ""
-        for i, attempt in enumerate(record["attempts"], 1):
-            if not attempt["build"] or not stacked.startswith(attempt["build"]):
-                continue
-            if (name, stacked, i) in seen:
-                continue
-            seen.add((name, stacked, i))
-            state["gates"].append({
-                "change": name, "commit": stacked, "attempt": i, "verdict": attempt["verdict"],
-                "exit": attempt["exit"], "prefix": train_live(state).index(name) + 1,
-                "file": f"{name}/{path.relative_to(folder).as_posix()}",
-                "scope": attempt["scope"], "command": attempt["command"],
-                "reused": attempt["reused"],
-            })  # fmt: skip
-            if said := _gate_reused(state["gates"][-1]):
-                state["gate_reused"] = said  # said once, in the reading that first reads it
-    return forged
-
-
-def _gate_reused(gate: dict) -> dict | None:
-    """What a train's gate entry says of a reuse (484 R6): for a PASS that stands on a round
-    attempt (its `Reused:` line), `{change, from, attempt, tree, ran}`, `ran` the `land_rest`
-    command it ran or None for a reused PASS that ran nothing; else None."""
-    m = REUSED_GATE_RE.match(gate.get("reused") or "")
-    if gate["verdict"] != "PASS" or not m:
-        return None
-    ran = gate.get("command") if gate.get("scope") == "land_rest" else None
-    return {"change": gate["change"], "from": m.group(1), "attempt": int(m.group(2)),
-            "tree": m.group(3), "ran": ran}  # fmt: skip
-
-
-# The fix a put-back took off the change's branch, by the id of the person's ticked `(person,
-# fix)` line (`R<n>`), in its folder: the next landing shows it and makes it again (400 R2–R5).
-LAND_FIX_CARRIED = "runs/land-fix-carried"
-
-
-# A train state written before 456 holding a fix the landing no longer makes (R21): the reading
-# stops on it, and `--stop` or `--eject` carries it (`_carry_fix()`) for a patch round to build.
-UNMADE_FIX = (
-    "{name} holds the fix {ask} the landing no longer makes: train --stop, then "
-    "/sdlc-factory:build {id}"
-)
-
-
-def _carry_fix(tree: Path, folder: Path, fix: dict | None) -> str | None:
-    """`LAND_FIX_CARRIED` written in change `folder` for the train's stored `fix`, as a put-back
-    takes it off the branch (400 R2), its ledger line first (`factory._vouch()`): the caller
-    amends it in with the rest of the records. A file it can't vouch for is never written, and
-    comes back as a problem for the caller's output, never a refusal; None once written, or with
-    no fix."""
-    if not fix or not fix.get("ask"):
-        return None
-    path = folder / LAND_FIX_CARRIED
-    text = f"{fix['ask']}\n"
-    try:
-        factory._vouch(tree, folder, path, text)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
-    except OSError as e:
-        return f"couldn't carry the fix {fix['ask']} in {LAND_FIX_CARRIED}: {e.strerror or e}"
-    return None
 
 
 def carried_fix(root: Path, folder: Path) -> dict | None:
@@ -4604,977 +3295,12 @@ def carried_fix(root: Path, folder: Path) -> dict | None:
     …}`, its words from the person's ticked line in `decisions.md` (`read_fix_words()`), never from
     the file. None with no file, one the records ledger doesn't vouch for, or one naming no ticked
     `(person, fix)` line."""
-    path = folder / LAND_FIX_CARRIED
+    path = folder / factory.train.LAND_FIX_CARRIED
     if not path.is_file() or not factory.vouched(root, folder, path):
         return None
     ask = path.read_text(encoding="utf-8").strip()
     words = read_fix_words(folder, ask) if ask else None
     return {"ask": ask, "words": words} if words is not None else None
-
-
-def _record_ejection(folder: Path, cause: str, train: str | None) -> str | None:
-    """One row appended to the change's `runs/ejections.jsonl` (`factory.EJECTIONS`) as a train
-    puts it back: when, its landing round, why (`gate`, `review`, `refusal` or `stop`), and which
-    train, by its `began` (180 R4), the new key last. The retrospective reads it to count the
-    landing's runs before it as `ejected` (174 R4), and its ejections and stops as overrides
-    (180 R6); the caller amends it into the change's commit with the rest of the landing's record.
-    Recording never blocks the ejection: a row that can't be written comes back as a problem for
-    the caller's output (180 R5), and None once it is written."""
-    path = folder / factory.EJECTIONS
-    row = {"at": factory._utc_now(), "land": factory.land_round(folder), "cause": cause,
-           "train": train}  # fmt: skip
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(row) + "\n")
-    except OSError as e:
-        return f"couldn't record the {cause} in {factory.EJECTIONS.as_posix()}: {e.strerror or e}"
-    return None
-
-
-def _train_eject(main: Path, state: dict, ident: str) -> int:
-    name = next((n for n in state["order"] if factory.names_change(n, ident)), None)
-    if name is None or name not in train_live(state):
-        return factory.emit({"refusals": [f"{ident} isn't a live change of the train"]}, 1)
-    mine = state["changes"][name]
-    reason = mine.get("fault") or mine.get("failed")
-    if not reason:
-        return factory.emit(
-            {"refusals": [f"the train names no fault in {name}: run train first"]}, 1
-        )
-    # A fault from a state written before the cause was kept reads as a refusal, which pauses.
-    cause = (mine.get("fault_cause") if mine.get("fault") else None) or "refusal"
-    tree = Path(mine["worktree"])
-    folder = tree / factory.work_rel(tree) / name
-    out = {"change": name, "state": "ejected", "reason": reason, "cause": cause, "undo": None,
-           "problems": []}  # fmt: skip
-    undo, why = _put_back(tree, folder, mine)
-    if why:
-        return factory.emit(
-            {**out, "state": "refused", "refusals": [f"couldn't put {name} back: {why}"]}, 1
-        )
-    if problem := _carry_fix(tree, folder, _fix_of(state, name)):
-        out["problems"].append(problem)
-    if mine.get("pre"):
-        if cause != "gate":
-            # A resolution a review or a refusal stopped on is never replayed (289 R5).
-            (folder / LAND_RESOLUTION).unlink(missing_ok=True)
-        factory._record_land(tree, folder, "eject", [f"ejected from the train: {reason}"])
-        if problem := _record_ejection(folder, cause, state.get("began")):
-            out["problems"].append(problem)
-        _write_train_record(tree, folder, state, name)
-        _amend_record(tree, folder)
-    first = train_live(state)[0] == name
-    mine.update(ejected=reason, stacked=None, stacking=None, fault=None, fault_cause=None,
-                failed=None, failed_print=None, failed_in_rebase=None, retried=None,
-                conflict=None, replayed=None)  # fmt: skip
-    state["ejections"].append({"change": name, "reason": reason, "cause": cause, "first": first})
-    write_train(main, state)
-    out.update(undo=undo, head=(factory._git(tree, "rev-parse", "HEAD") or "")[:12])
-    return factory.emit(out)
-
-
-def _train_stop(main: Path, state: dict) -> int:
-    reason = state.get("stop_reason") or "the train was stopped"
-    put_back, problems = [], []
-    for name in train_live(state):
-        mine = state["changes"][name]
-        tree = Path(mine["worktree"] or "")
-        if not tree.is_dir():
-            problems.append(f"{name}'s worktree is gone")
-            continue
-        folder = tree / factory.work_rel(tree) / name
-        undo, why = _put_back(tree, folder, mine)
-        if why:
-            problems.append(f"couldn't put {name} back: {why}")
-            continue
-        if problem := _carry_fix(tree, folder, _fix_of(state, name)):
-            problems.append(f"{name}: {problem}")
-        if mine.get("pre"):
-            factory._record_land(tree, folder, "stop", [f"the train stopped: {reason}"])
-            if problem := _record_ejection(folder, "stop", state.get("began")):
-                problems.append(f"{name}: {problem}")
-            _amend_record(tree, folder)
-        entry = {"change": name, "undo": undo,
-                 "head": (factory._git(tree, "rev-parse", "HEAD") or "")[:12]}  # fmt: skip
-        # A move the put-back couldn't undo, offered to the person only while the work is still
-        # uncommitted (422): once a landing commit holds it, a reset to before the move would
-        # take the work off the branch, so only the base under it moved, and nothing is offered.
-        moved = mine.get("moved") or {}
-        undone = _back_to(mine) == moved.get("from")
-        committed = _landing_commit(tree, name) is not None
-        if moved.get("undo") and moved.get("state") != "refused" and not undone and not committed:
-            entry["moved_undo"] = moved["undo"]
-        put_back.append(entry)
-    write_train(main, None)
-    return factory.emit(
-        {"state": "stopped", "reason": reason, "put_back": put_back, "problems": problems}
-    )
-
-
-# ---------------------------------------------------------------- the loop: train --run
-#
-# `train --run` takes the steps `train` names, each through the command the land skill ran, until
-# `done` or the first stop that is the person's (147). The loop is this script, never an agent:
-# it commits nothing itself, and each step is a subprocess of this script, so the step is the
-# command the tests pin, several agents run at once without sharing stdout, and the next reading
-# alone decides. It holds `TRAIN_RUN_LOCK` for its whole life, on an open descriptor, so the OS
-# frees it however the loop ends; its children are told by `TRAIN_RUN_ENV`, as `sdlc.py`'s
-# `LOCK_HELD_ENV` tells a handed-off close. `--cancel` writes `TRAIN_CANCEL`, read between steps.
-
-
-TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
-
-
-TRAIN_CANCEL = "sdlc-factory-train.cancel"
-
-
-TRAIN_RUN_ENV = "SDLC_FACTORY_TRAIN_RUN"
-
-
-RUN_UNDER_WAY = "a train --run is under way: wait for it to end, or train --cancel"
-
-
-# Every `next` a train's reading can name.
-TRAIN_STEPS = (
-    "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-    "arbitrate", "mend", "reask", "close", "stop", "done",
-)  # fmt: skip
-
-
-# The commands the loop runs for each step, and no others (R3): `{role}` is each role the round
-# names, started together (R10).
-RUN_STEPS = {
-    "commit": (("land", "{change}", "--by", "{by}"),),
-    "stack": (("resolve", "{change}", "--onto", "{onto}"),),
-    "resolve": (
-        ("agent", "{change}", "--task", "train-resolve"), ("resolve", "{change}", "--continue"),
-    ),
-    "gate": (("gate", "{change}", "--land"),),
-    "build": (("gate", "{change}", "--land", "--build"),),
-    "eject": (("train", "--eject", "{change}"),),
-    "accept": (("accept", "{change}"),),
-    "checks": (("agent", "{change}", "--task", "land-checks"),),
-    "review": (("agent", "{change}", "--task", "land-review", "--role", "{role}"),),
-    "arbitrate": (("agent", "{change}", "--task", "land-arbitrate"),),
-    "mend": (("agent", "{change}", "--task", "land-mend", "--role", "{role}"),),
-    "close": (("land", "{change}", "--close"),),
-}  # fmt: skip
-
-
-# The one ejection the loop makes itself: a gate's fault, which the person's yes approved leaving
-# out ("the change at fault left out with why and the rest landed"). Every other cause pauses.
-RUN_EJECTS = ("gate",)
-
-
-# The steps that are the person's: a train that stops, `accept` when the reading doesn't clear
-# its checks (`checks_clearance()`): a `checks.md` changed since the yes that the read-only list and
-# the approver haven't both cleared; and `reask` (264), a fresh paid session of an agent whose
-# landing reply won't read after its mend. A cleared `accept` the loop runs itself, from
-# `RUN_STEPS`; a `reask` never.
-RUN_STOPS = ("accept", "stop", "reask")
-
-
-RERUN = "rerun /sdlc-factory:land"
-
-
-PUT_BACK = "train --stop to put every change not landed back"
-
-
-@contextmanager
-def run_lock(root: Path, probe: bool = False) -> Iterator[bool]:
-    """Try the run lock for the `with` block without waiting: True when this process holds it,
-    False when another does. Outside a git repo there is none to take: True. Taken, it empties
-    the memo (385 R3), but for a `probe`, which reads nothing while it holds it."""
-    where = factory._slot_dir(root)
-    if where is None:
-        yield True
-        return
-    fd = os.open(where / TRAIN_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
-    try:
-        held = factory._try_lock(fd, forget=not probe)
-        try:
-            yield held
-        finally:
-            if held:
-                factory._unlock(fd)
-    finally:
-        os.close(fd)
-
-
-def train_running(root: Path) -> bool:
-    """Whether a `train --run` holds the run lock now: a probe, lets it go at once."""
-    with run_lock(root, probe=True) as held:
-        return not held
-
-
-def _train_cancel(main: Path) -> int:
-    """Ask the running loop to stop after the step in flight (R7): it reads the file between
-    steps, removes it and exits `cancel`, the train still under way."""
-    where = factory._slot_dir(main)
-    if where is None or not train_running(main):
-        return factory.emit({"refusals": ["no train --run is under way: nothing to cancel"]}, 1)
-    (where / TRAIN_CANCEL).write_text("cancel\n", encoding="utf-8", newline="\n")
-    return factory.emit({"state": "cancelling", "after": "the step in flight"})
-
-
-def _train_run(main: Path) -> int:
-    if factory.read_train(main) is None:
-        return factory.emit({"refusals": ["no train is under way: run train --begin first"]}, 1)
-    with run_lock(main) as held:
-        if not held:
-            return factory.emit({"refusals": [RUN_UNDER_WAY]}, 1)
-        return _run_loop(main)
-
-
-def _run_env(main: Path) -> dict[str, str]:
-    where = factory._slot_dir(main)
-    # `factory.loop_env()`, so a train autopilot started passes its marker on to `land --by
-    # autopilot`; the host's commands those children run never see either (216 R2).
-    lock = str(where / TRAIN_RUN_LOCK) if where else "held"
-    return {**factory.loop_env(), TRAIN_RUN_ENV: lock}
-
-
-def _run_one(main: Path, argv: list[str], cwd: Path) -> tuple[int, dict | None, str]:
-    """One command of this script, as a subprocess: its exit, its JSON, its stderr. The memo is
-    emptied before it starts (385 R2): the step may move any ref."""
-    factory._git_forget()
-    done = subprocess.run(
-        [sys.executable, str(factory.FACTORY_SCRIPT), *argv], cwd=cwd, env=_run_env(main),
-        capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-    )  # fmt: skip
-    try:
-        data = json.loads(done.stdout)
-    except ValueError:
-        data = None
-    return done.returncode, data if isinstance(data, dict) else None, done.stderr or done.stdout
-
-
-def _run_group(main: Path, group: list[tuple[list[str], Path]]) -> list[dict]:
-    """Commands of this script started together and waited for, each a subprocess writing to a
-    file of its own (R10): each one's `argv`, exit (`code`), JSON (`out`) and stderr (`said`).
-    The memo is emptied before they start and again once every one has ended (385 R2): they run
-    beside this process, and each may move any ref."""
-    results = []
-    factory._git_forget()
-    with ExitStack() as files:
-        started = []
-        for argv, cwd in group:
-            out_f = files.enter_context(tempfile.TemporaryFile())
-            err_f = files.enter_context(tempfile.TemporaryFile())
-            proc = subprocess.Popen(
-                [sys.executable, str(factory.FACTORY_SCRIPT), *argv], cwd=cwd,
-                env=_run_env(main), stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f,
-            )  # fmt: skip
-            started.append((argv, proc, out_f, err_f))
-        for argv, proc, out_f, err_f in started:
-            code = proc.wait()
-            texts = []
-            for f in (out_f, err_f):
-                f.seek(0)
-                texts.append(f.read().decode("utf-8", "replace"))
-            try:
-                data = json.loads(texts[0])
-            except ValueError:
-                data = None
-            results.append({"argv": argv, "code": code, "said": texts[1],
-                            "out": data if isinstance(data, dict) else None})  # fmt: skip
-    factory._git_forget()
-    return results
-
-
-def _run_plan(main: Path, reading: dict) -> tuple[list | None, dict | None]:
-    """The groups of commands the reading's step takes, each group started together; or, for a
-    step that is the person's (R4), the stop: `next`, `change`, `cause`, `reason`, `way_on`."""
-    nxt, name = reading.get("next"), reading.get("change")
-    num = name.split("-")[0] if name else ""
-
-    def stop(reason: str, way_on: str) -> tuple[None, dict]:
-        return None, {"next": nxt, "change": name, "cause": reading.get("cause"),
-                      "reason": reason, "way_on": way_on, "record": True}  # fmt: skip
-
-    if nxt == "stop":
-        return stop(reading.get("reason") or "the train stopped", f"{PUT_BACK}, then {RERUN}")
-    if nxt == "reask":
-        roles = (reading.get("verdict") or {}).get("reask") or []
-        asks = ", ".join(f"factory.py agent {num} --task land-reask --role {r}" for r in roles)
-        return stop(
-            f"{name}'s landing reply from {', '.join(roles)} still won't read after its mend: "
-            "asking afresh is a fresh session of each, a paid run, behind your prompt",
-            f"{asks}, then {RERUN}; or {RERUN} to leave {num} out",
-        )
-    if nxt == "accept":
-        # Read again from `checks.md` as it is now, just before the run (R9): a file edited since
-        # the reading is never run on the reading's word.
-        said, now = reading.get("checks") or {}, _clearance_now(main, reading)
-        if not (said.get("clear") and now["clear"]):
-            why = now["why"] if said.get("clear") else said.get("why") or now["why"]
-            return stop(
-                f"{why}: {name}'s acceptance checks run again on it as stacked, behind your prompt",
-                f"factory.py accept {num}, then {RERUN}",
-            )
-    if nxt == "commit" and reading.get("before"):
-        firsts = reading["before"]
-        return stop(
-            f"{name} needs {' and '.join(firsts)} run before its commit, behind your prompt",
-            ", ".join(f"factory.py {b} {num}" for b in firsts) + f", then {RERUN}",
-        )
-    if nxt == "resolve" and not reading.get("files"):
-        return stop(
-            f"a rebase is under way in {name}'s worktree with no conflicted file",
-            f"run git status in its worktree, then {RERUN}",
-        )
-    if nxt == "eject" and reading.get("cause") not in RUN_EJECTS:
-        return stop(
-            reading.get("reason") or f"the train names a fault in {name}",
-            f"{RERUN} to leave {num} out and go on, or {PUT_BACK}",
-        )
-    if nxt not in RUN_STEPS or not name or not reading.get("worktree"):
-        return stop(f"the loop can't take the step {nxt!r}", f"run train, then {RERUN} by hand")
-    templates = list(RUN_STEPS[nxt])
-    if nxt == "fix" and reading.get("asked"):
-        templates = templates[1:]
-    if nxt == "resolve" and (reading.get("replayed") or reading.get("retried")):
-        # The kept resolution is written (289 R6), or the refused one, its cause removed by hand
-        # in the same rebase (400 R10): no resolver.
-        templates = templates[1:]
-    verdict = reading.get("verdict") or {}
-    roles = verdict.get("missing") if nxt == "review" else verdict.get("mend")
-    fill = {"change": name, "by": reading.get("by"), "onto": reading.get("onto"),
-            "ask": reading.get("ask")}  # fmt: skip
-    groups = []
-    for template in templates:
-        cwd = main if template[0] == "train" or "--close" in template else Path(reading["worktree"])
-        each = roles or [] if "{role}" in template else [None]
-        groups.append([
-            ([part.format(**fill, role=role) for part in template], cwd) for role in each
-        ])  # fmt: skip
-    return groups, None
-
-
-def _clearance_now(main: Path, reading: dict) -> dict:
-    """`checks_clearance()` for the change a reading names, from the train's state and its
-    `checks.md` as they are now; not clear when no live train names it."""
-    state, name = factory.read_train(main), reading.get("change")
-    if state is None or name not in train_live(state) or not reading.get("worktree"):
-        return {"clear": False, "why": f"no train under way names {name}"}
-    tree = Path(reading["worktree"])
-    return checks_clearance(tree, tree / factory.work_rel(tree) / name, state["changes"][name])
-
-
-def deploy_said(deploy: dict) -> str:
-    """How a close's deploy that isn't done ended, from its own fields, as `sdlc.py`'s
-    `deploy_line()` says it (488 R13, R14): `stopped (exit <n>)`, or with no exit its `why`
-    (`never ran: ` before it unless a close had `started` it), `timed out` for its timeout's line,
-    else `no exit`; then `: <line>` when it printed one. Reads nothing into either."""
-    if deploy.get("exit") is not None:
-        ended = f"exit {deploy['exit']}"
-    elif why := deploy.get("why"):
-        ended = str(why) if deploy.get("started") else f"never ran: {why}"
-    elif str(deploy.get("line") or "").startswith("timed out"):
-        ended = "timed out"
-    else:
-        ended = "no exit"
-    return f"stopped ({ended})" + (f": {deploy['line']}" if deploy.get("line") else "")
-
-
-def _deploy_stop(name: str, nxt: str, out: dict) -> dict | None:
-    """The loop's stop after `land --close` of `name` (448 R13, 488 R13): its deploy in any state
-    but `done` (a report from an older close included; a close that ran none, `ran: false`, has
-    no state), its push refused, or both, with the change landed; None when neither. `sdlc.py
-    close` ran the deploy and never runs it again, so the way on is the person's: what its output
-    says, then `deployed`."""
-    deploy, push = out.get("deploy") or {}, out.get("push_failed")
-    stopped = deploy.get("state") not in (None, "done")
-    if not stopped and not push:
-        return None
-    number = name.split("-")[0]
-    reasons, ways = [], []
-    if push:
-        reasons.append("its push was refused")
-        ways.append(push)
-    if stopped:
-        reasons.append(f"its deploy {deploy_said(deploy)}")
-        ways += [
-            "do what its output says (sdlc.py status shows its last lines)",
-            f"then sdlc.py deployed {number}",
-            f"then {RERUN}",
-        ]
-    return {
-        "next": nxt, "change": name, "cause": None,
-        "reason": f"{name} landed, but {' and '.join(reasons)}", "way_on": "; ".join(ways),
-    }  # fmt: skip
-
-
-def _run_end(
-    main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
-    released: list[dict] | None = None, deploys: list[dict] | None = None,
-    gates_reused: list[dict] | None = None,
-) -> int:  # fmt: skip
-    """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`,
-    `register_moves`, `gates`,
-    `ungated`, `ejected` with each one's `reason` and `cause`), the undo of each ejection it
-    made, `released`, each hold its closes released (303 R8), as `land --close` gave them,
-    `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
-    reading said a landing gate stood on (484 R6), and `done` or `stopped`. A stop
-    that names a change is recorded in its
-    `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
-    recorded its own."""
-    state = factory.read_train(main)
-    if state is not None:
-        summary = {
-            "landed": [n for n in state["order"] if state["changes"][n].get("landed")],
-            "live": train_live(state), "moves": state["moves"],
-            "register_moves": state.get("register_moves", 0), "gates": len(state["gates"]),
-            "ungated": _ungated(main, state["base"]),
-            "ejected": [{"change": e["change"], "reason": e["reason"],
-                         "cause": e.get("cause") or "refusal"} for e in state["ejections"]],
-        }  # fmt: skip
-    else:
-        keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
-        summary = {k: reading.get(k) for k in keys}
-    out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],
-           "gates_reused": gates_reused or []}  # fmt: skip
-    if stopped is None:
-        return factory.emit({**out, "done": True})
-    record = stopped.pop("record", False)
-    tree = Path(reading["worktree"]) if reading.get("worktree") else None
-    if record and stopped.get("change") and tree is not None:
-        folder = tree / factory.work_rel(tree) / stopped["change"]
-        if folder.is_dir():
-            factory._record_land(tree, folder, "stop", [stopped["reason"], stopped["way_on"]])
-    print(f"train: stopped at {stopped['next']}: {stopped['reason']}", file=sys.stderr, flush=True)
-    return factory.emit({**out, "stopped": stopped}, 1)
-
-
-def _met_lock(result: dict) -> bool:
-    """Whether a step's command failed on git's lock (`GIT_LOCK_RE`), in its refusals, its
-    problem or its stderr: a red gate or a failed check is never one, as the loop reads them."""
-    out = result["out"] or {}
-    words = [out.get("problem") or "", *(out.get("refusals") or [])]
-    if result["code"] and result["argv"][0] not in ("gate", "accept"):
-        words.append(result["said"])  # never a gate's or a check's: a host's output says anything
-    return bool(GIT_LOCK_RE.search("\n".join(words)))
-
-
-def _run_retried(main: Path, group: list[tuple[list[str], Path]]) -> list[dict]:
-    """`_run_group()`, then each command that failed on git's lock run again on its own, after
-    `LOCK_WAIT` seconds, until it doesn't or it has had `LOCK_TRIES` tries (268). The same
-    command each time: a retry never forces, never removes the lock, never changes the step."""
-    results = _run_group(main, group)
-    for i, (argv, cwd) in enumerate(group):
-        tries = 1
-        while tries < LOCK_TRIES and _met_lock(results[i]):
-            print(f"train: {' '.join(argv)} met git's lock: trying again", file=sys.stderr,
-                  flush=True)  # fmt: skip
-            time.sleep(LOCK_WAIT)
-            factory._git_forget()
-            results[i] = _run_group(main, [(argv, cwd)])[0]
-            tries += 1
-    return results
-
-
-# A SIGKILL of the loop alone, not its process group, leaves the step it started running (nit
-# 2026-11-18-69): an agent, a gate or a close lives on as an orphan. The run lock is held on the
-# loop's own descriptor, which no child inherits, so it goes with the loop, and a second `--run`
-# can start while the orphan still writes. The one guard is the loop's own: the same step named
-# twice with nothing changed stops it. The way out is to kill the group, as the kill tests do.
-def _run_loop(main: Path) -> int:
-    """Read the train, take the step it names, read again: until `done`, or the first stop
-    (R4), a cancel between steps (R7), or the same step named twice with nothing changed. With
-    no memo open (`factory.git_memo_off()`, 385 R4): each step opens its own."""
-    with factory.git_memo_off():
-        return _run_steps(main)
-
-
-def _run_steps(main: Path) -> int:
-    where = factory._slot_dir(main)
-    cancel = where / TRAIN_CANCEL if where else None
-    if cancel is not None:
-        cancel.unlink(missing_ok=True)  # one no loop read: the loop it was for is gone
-    undos: list[dict] = []
-    released: dict[str, dict] = {}
-    deploys: list[dict] = []
-    reused_gates: list[dict] = []
-    reading: dict = {}
-    last = None
-
-    def end(stopped: dict | None = None) -> int:
-        return _run_end(main, reading, undos, stopped, list(released.values()), deploys,
-                        reused_gates)  # fmt: skip
-
-    while True:
-        if cancel is not None and cancel.is_file():
-            cancel.unlink(missing_ok=True)
-            return end({
-                "next": "cancel", "change": None, "cause": None,
-                "reason": "cancelled by train --cancel, after the step in flight",
-                "way_on": f"{RERUN} to go on, or {PUT_BACK}",
-            })  # fmt: skip
-        code, found, said = _run_one(main, ["train"], main)
-        if found is None or code or found.get("refusals"):
-            why = "; ".join((found or {}).get("refusals") or []) or said.strip()[-300:]
-            return end({
-                "next": "train", "change": None, "cause": None,
-                "reason": why or f"train exited {code}", "way_on": f"run train, then {RERUN}",
-            })  # fmt: skip
-        reading = found
-        nxt, name = reading.get("next"), reading.get("change")
-        if nxt == "done":
-            return end()
-        path = train_path(main)
-        key = (nxt, name, path.read_bytes() if path and path.is_file() else None)
-        if key == last:
-            return end({
-                "next": nxt, "change": name, "cause": reading.get("cause"), "record": True,
-                "reason": f"train named {nxt} for {name} twice in a row with nothing changed: "
-                          "the step didn't take",
-                "way_on": f"run train to see where it stands, then {RERUN} by hand",
-            })  # fmt: skip
-        last = key
-        if reused := reading.get("reused"):
-            print(f"train: build reused from {reused['from']} on {reused['change']}",
-                  file=sys.stderr, flush=True)  # fmt: skip
-        if reused := reading.get("gate_reused"):
-            reused_gates.append(reused)
-            print(f"train: gate reused from {reused['from']} on {reused['change']}",
-                  file=sys.stderr, flush=True)  # fmt: skip
-        print(f"train: {nxt} {name or ''}".rstrip(), file=sys.stderr, flush=True)
-        groups, stopped = _run_plan(main, reading)
-        if stopped is not None:
-            return end(stopped)
-        for group in groups:
-            for result in _run_retried(main, group):
-                out = result["out"] or {}
-                if result["argv"][-1] == "--close":
-                    released |= {r["change"]: r for r in out.get("released") or []}
-                if result["argv"][-1] == "--close" and out.get("deploy"):
-                    deploys.append({"change": name, **out["deploy"]})
-                # Landed, but its push was refused or its deploy stopped: a stop, never an
-                # ejection or an undo; the next close would refuse anyway (448 R13, 488 R13).
-                if result["argv"][-1] == "--close" and (held := _deploy_stop(name, nxt, out)):
-                    return end(held)
-                # A red gate or a failed check is the next reading's to read (R3); a refusal
-                # still stops the loop.
-                failed = result["code"] and result["argv"][0] not in ("gate", "accept")
-                if failed or out.get("problem") or out.get("refusals"):
-                    why = out.get("problem") or "; ".join(out.get("refusals") or [])
-                    why = why or result["said"].strip()[-300:] or f"exit {result['code']}"
-                    if _met_lock(result):
-                        return end({
-                            "next": nxt, "change": name, "cause": None,
-                            "reason": f"another git process held git's lock (index.lock) through "
-                                      f"{LOCK_TRIES} tries: {why}",
-                            "way_on": f"{RERUN} once the other git process is done",
-                        })  # fmt: skip
-                    return end({
-                        "next": nxt, "change": name, "cause": None, "reason": why,
-                        "way_on": f"fix what it says in {name}'s worktree, then {RERUN}; or "
-                                  f"{PUT_BACK}",
-                    })  # fmt: skip
-                if result["argv"][:2] == ["train", "--eject"]:
-                    undo = {"change": name, "undo": out.get("undo")}
-                    if out.get("problems"):  # a row the ejection couldn't record (180 R5)
-                        undo["problems"] = out["problems"]
-                    undos.append(undo)
-                    print(f"train: ejected {name} ({reading.get('cause')}): undo with "
-                          f"{out.get('undo')}", file=sys.stderr, flush=True)  # fmt: skip
-
-
-def _settle_counter(root: Path) -> None:
-    """`.sdlc/last-id` conflicted, as it is whenever two locally numbered changes land one after
-    the other: never the builder's, it keeps the higher of the two numbers, as `sdlc.py base` does
-    on a fast-forward, so no number is handed out twice."""
-    if factory.COUNTER not in factory._conflicted(root):
-        return
-    sides = [factory._git(root, "show", f":{n}:{factory.COUNTER}") or "" for n in (2, 3)]
-    numbers = [int(s) for s in sides if s.strip().isdigit()]
-    if not numbers:
-        return
-    (root / factory.COUNTER).write_text(f"{max(numbers):03d}\n", encoding="utf-8", newline="\n")
-    _stage(root, factory.COUNTER)
-
-
-def _rebase_settling(
-    root: Path, onto: str, upstream: str, env: dict
-) -> tuple[subprocess.CompletedProcess, list[str]]:
-    """`git rebase --onto <onto> <upstream>`, the one rebase `resolve` runs: when only
-    `.sdlc/last-id` conflicts, it settles itself (`_settle_counter()`) and the rebase goes on, a
-    commit at a time, up to `RESOLVE_STEPS`. Returns git's last result and the files left
-    conflicted for the builder."""
-    done = _git_run(root, ["rebase", "-q", "--onto", onto, upstream], env=env)
-    _settle_counter(root)
-    files = factory._conflicted(root)
-    for _ in range(factory.RESOLVE_STEPS):
-        if not (done.returncode and not files and factory._rebasing(root)):
-            break
-        done = _git_run(root, ["rebase", "--continue"], env=env)
-        _settle_counter(root)
-        files = factory._conflicted(root)
-    return done, files
-
-
-# A train's resolution of a stack conflict (289 R4): `land-<n>`, then one line for each conflicted
-# path, `<stage-2 id> <stage-3 id> <resolved blob id> <path>` (`-` for a side or a result that
-# isn't there), the ids first so a path with a space reads. Vouched by the records ledger, kept in
-# the change's pre-train commit by a gate's ejection, and replayed on its next stack while each
-# path's sides are the same (`_replay()`).
-LAND_RESOLUTION = Path("runs") / "land-resolution"
-# The third line of `runs/land-resolved` when its round's resolution was replayed, for the
-# landing review's prompt: no resolver wrote a report that round.
-REPLAYED = "replayed"
-
-
-# A symlink's mode in git's index: a replay never writes over a path that is one (298 R11).
-SYMLINK_MODE = "120000"
-
-
-def _conflict_stages(root: Path) -> dict[str, list[str]]:
-    """Each conflicted path's `[ours, theirs, ours_mode, theirs_mode]`: its stage-2 and stage-3
-    blob ids, then their modes (`-` for a side that isn't there), from `git ls-files -u -z`, read
-    once as the rebase stops (298 R11)."""
-    found: dict[str, list[str]] = {}
-    for row in (factory._git(root, "ls-files", "-u", "-z") or "").split("\0"):
-        meta, tab, path = row.partition("\t")
-        parts = meta.split()
-        if tab and len(parts) == 3 and parts[2] in ("2", "3"):
-            entry = found.setdefault(path, ["-", "-", "-", "-"])
-            entry[int(parts[2]) - 2], entry[int(parts[2])] = parts[1], parts[0]
-    return found
-
-
-def _write_resolution(root: Path, folder: Path, n: int, kept: dict[str, list[str]]) -> None:
-    """`LAND_RESOLUTION` for round `n`: each path's kept stage ids and its resolved file's blob,
-    written into the object store (`hash-object -w`) so a later stack can replay it. Its ledger
-    line goes first; a record the ledger can't vouch for is never written."""
-    lines = [f"land-{n}"]
-    for path, ids in kept.items():
-        ours, theirs = ids[:2]
-        there = (root / path).is_file()
-        blob = factory._git(root, "hash-object", "-w", "--", path) if there else None
-        lines.append(f"{ours} {theirs} {blob or '-'} {path}")
-    text = "\n".join(lines) + "\n"
-    target = folder / LAND_RESOLUTION
-    try:
-        factory._vouch(root, folder, target, text)
-    except OSError:
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8", newline="\n")
-
-
-def _replay(root: Path, folder: Path, mine: dict) -> bool:
-    """A resolution an earlier stack of this change kept (`LAND_RESOLUTION` in its pre-train
-    commit, which only a gate's ejection or a stop leaves there) written again over the conflict
-    the rebase just stopped on, as bytes, nothing staged, only when every condition holds: the
-    record is vouched, names exactly the paths `mine["conflict"]` holds with the same stage-2 and
-    stage-3 ids, every path has both sides (no modify/delete), and every result blob is still in
-    the object store; and no path is a symlink, on either side (`SYMLINK_MODE`) or in the
-    worktree, nor kept with no modes, as a train state from before 298 is (R11). Else nothing is
-    written: True when it was replayed (289 R6)."""
-    kept, pre = mine.get("conflict") or {}, mine.get("pre")
-    if not kept or not pre:
-        return False
-    rel = folder.relative_to(root).as_posix() + "/" + LAND_RESOLUTION.as_posix()
-    shown = _git_run(root, ["show", f"{pre}:{rel}"], binary=True)
-    try:
-        text = shown.stdout.decode("utf-8") if shown.returncode == 0 else ""
-    except UnicodeDecodeError:
-        return False
-    if not text or not factory.vouched_text(root, folder, LAND_RESOLUTION.as_posix(), text):
-        return False
-    results: dict[str, str] = {}
-    for line in text.splitlines()[1:]:
-        parts = line.split(" ", 3)
-        if len(parts) != 4 or (kept.get(parts[3]) or [])[:2] != parts[:2] or "-" in parts[:3]:
-            return False
-        results[parts[3]] = parts[2]
-    if set(results) != set(kept):
-        return False
-    for path, ids in kept.items():
-        if len(ids) != 4 or SYMLINK_MODE in ids[2:] or (root / path).is_symlink():
-            return False
-    blobs = {}
-    for path, sha in results.items():
-        got = _git_run(root, ["cat-file", "blob", sha], binary=True)
-        if got.returncode:
-            return False
-        blobs[path] = got.stdout
-    for path, data in blobs.items():
-        (root / path).write_bytes(data)
-    return True
-
-
-def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> int:
-    """A rebase that conflicts, left for an agent: exactly one of `--onto` and `--continue`.
-    `--onto <commit>` in a train is the train's stack: the change's own commits (from `on`, where
-    the train found them) rebased onto `onto`, the commit of the change before it or the base's
-    tip, its dirty records amended in first, a landing round opened when it moves: `current`
-    (already there), `stacked`, or `conflict`, for `agent --task train-resolve`. On a conflict it
-    keeps each path's stage ids in the train's state (`_conflict_stages()`) before any agent runs,
-    and replays the resolution the change's pre-train commit kept for the same sides
-    (`_replay()`), when it can, so the train skips the resolver (289 R3, R6). Outside a train
-    `--onto` takes only the base branch, by name or by its tip: the change's own commits, from
-    their merge base with it, rebased onto it, with no train state and no landing round: `current`,
-    `stacked` or `conflict`. Either way `.sdlc/last-id` settles itself (`_rebase_settling()`).
-    `--continue` refuses when no rebase is under way, since `REBASE_HEAD` outlives one. It checks
-    no conflict marker is left in the conflicted files, that a file the resolution deleted (staged
-    or not) is one side of a modify/delete (`factory.deleted_sides()`, which reads one whose
-    deletion is already staged from the commits), that nothing in the worktree changed outside
-    them, the files a modify/delete's deleting commit added or changed (`carried` when their text
-    is neither side's, staged or not) and the change's landing records (`_stray()`), and that
-    every staged path is one of those or `REBASE_HEAD`'s own (`_replayed()`, `_staged()` and the
-    worktree's `_status_entries()`, each read once, before anything is staged), then, in a train
-    that kept the stages, writes the vouched `LAND_RESOLUTION` (`_write_resolution()`), then
-    `runs/land-resolved`, stages the files, the marker, the agent's reply and the other records
-    (`RESOLVE_RECORDS`), and continues, so the rebased commit holds them and the worktree is
-    clean; on a second conflict it aborts, which takes the staged marker with it.
-    Every git step is this script's: the resolver, or the builder, only edits the files it is
-    given. A conflicted register loses, before it is staged, every entry the landing deleted from
-    it, whatever the agent kept: the change's `idea:` and `fixes:` entries and the nits it retired,
-    each by id (`dropped`). The marker reads `land-<n>`, the round under way, then the files. It is
-    a resolved conflict no reviewer has seen until round `n`'s review passes
-    (`resolution_signals()`)."""
-    if cont == (onto is not None):
-        return factory.emit(
-            {"refusals": ["resolve takes exactly one of --onto <commit> and --continue"]}, 1
-        )
-    folder, refusal = factory.find_change(root, ident)
-    if refusal:
-        return factory.emit({"refusals": [refusal]}, 1)
-    base = factory._base(root)
-    if base is None:
-        why = "no base branch: set [git] base in .sdlc/config.toml"
-        return _land_refused(root, folder, {}, why)
-    env = {"GIT_EDITOR": "true"}
-    named = train_names(root, folder)
-    if onto is not None and named is None:
-        tip = factory._git(root, "rev-parse", f"refs/heads/{base}") or ""
-        if not tip or (
-            onto != base and factory._git(root, "rev-parse", "--verify", "-q", onto) != tip
-        ):
-            why = (f"outside a train, resolve --onto takes only the base branch ({base}), by name "
-                   "or by its tip")  # fmt: skip
-            return factory.emit({"refusals": [why]}, 1)
-        if factory._rebasing(root):
-            return factory.emit({"refusals": ["a rebase is under way: resolve --continue"]}, 1)
-        head = factory._git(root, "rev-parse", "HEAD") or ""
-        upstream = factory._git(root, "merge-base", "HEAD", tip) or ""
-        if upstream == tip:
-            return factory.emit({"change": folder.name, "state": "current", "head": head[:12]})
-        done, files = _rebase_settling(root, tip, upstream, env)
-        if done.returncode and not files:
-            why = f"git rebase failed: {done.stderr.strip()[-300:]}"
-            plain = f"the rebase onto {base} failed: run git status in its worktree to see why"
-            return _land_refused(root, folder, {}, why, plain)
-        if files:
-            return factory.emit({"change": folder.name, "state": "conflict", "conflicted": files,
-                         "onto": base})  # fmt: skip
-        return factory.emit({"change": folder.name, "state": "stacked", "onto": base,
-                     "head": (factory._git(root, "rev-parse", "HEAD") or "")[:12]})  # fmt: skip
-    if onto is not None:
-        state, mine = named
-        if not mine.get("on"):
-            return factory.emit(
-                {"refusals": [f"{folder.name} isn't committed yet: run land first"]}, 1
-            )
-        if factory._rebasing(root):
-            return factory.emit({"refusals": ["a rebase is under way: resolve --continue"]}, 1)
-        num = folder.name.split("-")[0]
-        if why := _amend_record(root, folder):
-            return _land_refused(root, folder, {}, why, _amend_plain(why, num))
-        head = factory._git(root, "rev-parse", "HEAD") or ""
-        if mine["on"] == onto:
-            _fresh_round(folder, mine)
-            mine["stacked"], mine["stacking"] = head, None
-            write_train(root, state)
-            return factory.emit({"change": folder.name, "state": "current", "head": head[:12]})
-        (folder / "reviews" / f"land-{factory.land_round(folder) + 1}").mkdir(
-            parents=True, exist_ok=True
-        )
-        mine["stacking"], mine["retried"] = onto, None  # a fresh rebase resolves afresh (400 R10)
-        write_train(root, state)
-        done, files = _rebase_settling(root, onto, mine["on"], env)
-        if done.returncode and not files:
-            factory._git(root, "rebase", "--abort")
-            mine["stacking"] = None
-            write_train(root, state)
-            why = f"git rebase --onto {onto[:12]} failed: {done.stderr.strip()[-300:]}"
-            plain = (
-                f"stacking it onto {onto[:12]} failed: run git status in its worktree to see why, "
-                f"then rerun /sdlc-factory:land {num}"
-            )
-            return _land_refused(root, folder, {}, why, plain)
-        if files:
-            # What each side held, read as the rebase stops, before any agent can stage (289 R3).
-            mine["conflict"] = _conflict_stages(root)
-            mine["replayed"] = _replay(root, folder, mine)
-            write_train(root, state)
-            factory._record_land(root, folder, "stack")
-            return factory.emit({"change": folder.name, "state": "conflict", "conflicted": files,
-                         "onto": onto, "round": factory.land_round(folder)})  # fmt: skip
-        _stacked_now(root, folder, state, mine)
-        factory._record_land(root, folder, "stack")
-        return factory.emit({"change": folder.name, "state": "stacked", "onto": onto,
-                     "head": (factory._git(root, "rev-parse", "HEAD") or "")[:12],
-                     "round": factory.land_round(folder)})  # fmt: skip
-    num = folder.name.split("-")[0]
-    # `REBASE_HEAD` outlives its rebase: with none under way, nothing is read or staged (198 R8).
-    if not factory._rebasing(root):
-        why = "no rebase under way: nothing to continue"
-        plain = (
-            f"resolve {num} --continue found no rebase under way: run git status in its worktree "
-            f"to see where it stands"
-        )
-        return _land_refused(root, folder, {}, why, plain)
-    files = factory._conflicted(root)
-    # Where a deleted file's content went (`factory.deleted_sides()`): the resolver may carry the
-    # other side's edit into those files, so they pass the fence and are staged with the conflict's.
-    sides = factory.deleted_sides(root)
-    moved = list(dict.fromkeys(p for d in sides for p in d["moved"]))
-    # The replayed commit's own paths and the index as the resolution left it, each read once,
-    # before this script stages anything (198 R8, R9).
-    replayed, staged = _replayed(root), _staged(root)
-    if replayed is None or staged is None:
-        why = "git couldn't read the index or REBASE_HEAD in the change's worktree"
-        return _land_refused(root, folder, {}, why)
-    # The worktree's status, read once, before anything is staged: the deletions, the strays and
-    # the sed backups below all read this one listing (298 R12, nit 2026-11-20-44).
-    entries = _status_entries(root)
-    if entries is None:
-        return _land_refused(root, folder, {}, "git status failed in the change's worktree")
-    # Only one side of a modify/delete may go (nit 2026-11-20-20): a conflicted file that is gone,
-    # or a deletion staged of a file the replayed commit keeps, is the resolution's, so it must be
-    # one `deleted_sides()` names, never a file both sides changed. A staged deletion of a path the
-    # replayed commit doesn't own is the fence's, below.
-    deletable = {d["path"] for d in sides}
-    staged_gone = [
-        p for xy, p in entries
-        if xy == "D " and replayed.get(p, "D") != "D"
-    ]  # fmt: skip
-    gone = [
-        f for f in dict.fromkeys([*files, *staged_gone])
-        if not (root / f).exists() and f not in deletable
-    ]  # fmt: skip
-    if gone:
-        listed = ", ".join(gone)
-        why = f"deleted {listed}, which no modify/delete conflict lets go"
-        plain = (
-            f"the resolution deleted {listed}, which both sides kept: restore it in its worktree "
-            f"(git checkout --merge -- <path>), then factory.py resolve {num} --continue, or "
-            f"eject {num} from the train"
-        )
-        return _land_refused(root, folder, {}, why, plain)
-    # A conflicted file the resolution deleted is a staged deletion, with nothing to read.
-    marked = [
-        f for f in files
-        if (root / f).is_file() and factory.CONFLICT_MARKER_RE.search(
-            (root / f).read_text(encoding="utf-8", errors="replace"))
-    ]  # fmt: skip
-    if marked:
-        plain = f"the resolution left conflict markers in {', '.join(marked)}: remove them in its "
-        # In a train, the way on is the factory's own, as its sibling refusals say (298 R8).
-        plain += (
-            f"worktree, then factory.py resolve {num} --continue, or eject {num} from the train"
-            if named is not None
-            else f"worktree, then sdlc.py resolve {num} --continue finishes the rebase (or "
-            f"--abort undoes it, for /sdlc:ship {num} by hand)"
-        )
-        why = f"conflict markers left in: {', '.join(marked)}"
-        return _land_refused(root, folder, {}, why, plain)
-    # Only the conflicted files, the moved files and the change's landing records may have changed
-    # in the worktree, and a staged path must be one of those or `REBASE_HEAD`'s own (198 R1-R4):
-    # the script, not the prompt, holds a resolution to the files it was given (149 R8, R9),
-    # whoever resolved it, whether it staged its change or not. The report's evidence record is
-    # the script's own (244 R4), as is the note of a record it couldn't write (280).
-    n = factory.land_round(folder)
-    marker = folder / "runs" / "land-resolved"
-    report = Path("build") / f"land-{n}.md"
-    record = factory.evidence.evidence_record(folder, folder / report).relative_to(folder)
-    own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), report, record,
-           factory.evidence.UNRECORDED, LAND_RESOLUTION)  # fmt: skip
-    records = [(folder / r).relative_to(root).as_posix() for r in own]
-    stray = _stray([*records, *moved], entries)
-    allowed = {*replayed, *files, *moved, *records}
-    stray = list(dict.fromkeys([*stray, *(p for p in staged if p not in allowed)]))
-    # A moved file the resolution changed, staged or not: its text is neither side's.
-    carried = [p for p in moved if _neither_side(root, p)]
-    if stray:
-        backups = _sed_backups(stray, [*files, *moved], entries)
-        edited = [p for p in stray if p not in backups]
-        whys, plains = [], []
-        if edited:
-            listed = ", ".join(edited)
-            whys.append(f"edited outside its conflicted files: {listed}")
-            plains.append(
-                f"the resolution changed {listed}, outside the conflicted files: undo those edits "
-                f"in its worktree (git checkout HEAD -- <path>, or git rm --cached and delete a "
-                f"new file)"
-            )
-        if backups:
-            listed = ", ".join(backups)
-            whys.append(f"left a sed backup of its conflicted files: {listed}")
-            plains.append(
-                f"the resolution left {listed}, the backup an in-place sed writes beside the "
-                f"file it edits: delete it in its worktree (rm -- {shlex.join(backups)})"
-            )
-        why = "; ".join(whys)
-        plain = "; ".join(plains) + (
-            f", then factory.py resolve {num} --continue, or eject {num} from the train"
-        )
-        return _land_refused(root, folder, {}, why, plain)
-    # What the landing deleted from the register stays deleted, whatever the agent kept: the
-    # change's own seeds and the bugs it fixes, by id, and the nits it retired (`named_nits()`).
-    dropped: list[str] = []
-    if factory.INBOX.as_posix() in files:
-        text = (folder / "intent.md").read_text(encoding="utf-8")
-        ids = [*factory.frontmatter_ids(text, "idea"), *factory.frontmatter_ids(text, "fixes")]
-        dropped = drop_entries(root, [*ids, *factory.named_nits(root, folder)])
-    kept = named[1].get("conflict") if named is not None else None
-    if kept:
-        _write_resolution(root, folder, n, kept)
-    for f in [*files, *carried]:
-        _stage(root, f)
-    # The resolution's marker, written before the rebase goes on, so it goes into the rebased
-    # commit with the resolver's reply and the worktree is left clean (R14); an abort below
-    # takes the staged marker with it. It names the files a deleted one's content was carried
-    # into too, for the review.
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    resolved = list(dict.fromkeys([*files, *(d["path"] for d in sides)]))
-    replayed = [REPLAYED] if named is not None and named[1].get("replayed") else []
-    marker.write_text(
-        "\n".join([f"land-{n}", ", ".join([*resolved, *carried]), *replayed]) + "\n",
-        encoding="utf-8", newline="\n",
-    )  # fmt: skip
-    # The agent's resolve run added its cost line to this tracked file mid-rebase: the change's
-    # own record, so it goes into the rebased commit, or `--continue` refuses on it.
-    # So did the agent's step, `resolve`, in the landing's step record.
-    for record in own:
-        if (folder / record).is_file():
-            _stage(root, (folder / record).relative_to(root).as_posix())
-    done = _git_run(root, ["rebase", "--continue"], env=env)
-    if named is not None:
-        named[1].pop("conflict", None)
-        named[1].pop("replayed", None)
-    if done.returncode:
-        factory._git(root, "rebase", "--abort")
-        if named is not None:
-            named[1]["stacking"] = None
-            write_train(root, named[0])
-        why = "a second conflict: the rebase was aborted, ship it by hand"
-        plain = (
-            f"its rebase conflicted a second time and was undone: /sdlc:ship {num} by hand brings "
-            f"it up to date with {base}"
-        )
-        return _land_refused(root, folder, {}, why, plain)
-    if named is not None and named[1].get("stacking"):
-        _stacked_now(root, folder, named[0], named[1])
-    elif named is not None:
-        write_train(root, named[0])
-    _train_cleared(root, folder)
-    head = factory._git(root, "rev-parse", "--short", "HEAD")
-    return factory.emit({"change": folder.name, "resolved": resolved, "carried": carried,
-                 "state": "resolved", "dropped": dropped, "head": head})  # fmt: skip
 
 
 def cmd_land_verdicts(root: Path, ident: str, record: bool = False) -> int:

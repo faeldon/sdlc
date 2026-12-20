@@ -229,10 +229,10 @@ LAND_STEPS = (
     "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "build", "recheck",
     "review", "mend", "arbitrate", "close", "eject",
 )  # fmt: skip
-# The lock a `train --run` holds in the git common dir for its whole life (`landing.py`'s, pinned
+# The lock a `train --run` holds in the git common dir for its whole life (`train.py`'s, pinned
 # by a test): held by another process, a train in flight is being landed; free, no loop runs it.
 TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
-# The train under way, in the git common dir (`landing.py`'s, pinned by a test): core reads only
+# The train under way, in the git common dir (`train.py`'s, pinned by a test): core reads only
 # whether its `order` names a change, for a landed change's deploy's way on (463).
 TRAIN_STATE = "sdlc-factory-train.json"
 # What the supervisor owes a change at `stage: build`, and since when (435): `runs/owed.md`, which
@@ -623,7 +623,7 @@ def landing(folder: Path, stage: str | None) -> tuple[bool, str | None]:
 
 # A change a stopped train put back (487): its branch's tip is the landing's commit, which names
 # who passed the batch's gate on this trailer, and no `Close` commit for it is on the base. The
-# caller runs git (`sdlc.put_back()`); these copies of `factory.py`'s and `landing.py`'s judge what
+# caller runs git (`sdlc.put_back()`); these copies of `factory.py`'s and `train.py`'s judge what
 # it read.
 LANDED = "Sdlc-Landed"
 

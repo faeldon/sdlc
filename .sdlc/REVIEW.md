@@ -67,8 +67,9 @@
   `docs/CONTRIBUTING.md` or a README that names the function, the command or the rule this diff
   changed, and still says what it did before. Grep the docs for each name the diff touches.
 - **A reader of what an agent writes, built for one shape.** Code in `plugins/factory/scripts/`
-  (`evidence.py`, `factory.py`, `landing.py`) that judges or parses an agent's reply (the evidence
-  check's citations, an approver's `- RECOVER:` and `- ESCALATED:` lines, a spec draft's split)
+  (`evidence.py`, `factory.py`, `landing.py`, `patch_round.py`) that judges or parses an agent's
+  reply (the evidence check's citations, an approver's `- RECOVER:` and `- ESCALATED:` lines, a
+  spec draft's split)
   matches the shape the spec imagined, one line at a time, and an agent writes another: a `;`
   chain or a pipe, a command over several lines, an expected non-zero exit, a line in backticks,
   an item with indented steps, a fence inside notes. The reply is refused, so the run spends its

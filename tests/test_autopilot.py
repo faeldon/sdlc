@@ -81,7 +81,7 @@ def _by_autopilot_calls(root: Path) -> list:
     folder = root / ".sdlc" / "work" / NAME
     return [
         ("land", lambda: factory.landing.cmd_land(root, "008", "autopilot")),
-        ("train", lambda: factory.landing.cmd_train(root, begin=["008"], by="autopilot")),
+        ("train", lambda: factory.train.cmd_train(root, begin=["008"], by="autopilot")),
         ("answer", lambda: factory.cmd_answer(root, "008", "D1", "autopilot")),
         ("write-spec", lambda: factory.cmd_write_spec(root, "008", by="autopilot")),
         folder,
@@ -119,7 +119,7 @@ def test_by_autopilot_is_refused_without_the_run_lock(tmp_path, capsys, monkeypa
             assert factory.BY_AUTOPILOT_REFUSED in out["refusals"], (name, out)
     after = (_files(folder), sorted(p.name for p in common.iterdir() if p.name != "index.lock"))
     assert after[0] == before[0], "nothing written in the folder"
-    assert not (common / factory.landing.TRAIN_STATE).exists(), "no train begun"
+    assert not (common / factory.train.TRAIN_STATE).exists(), "no train begun"
 
 
 def test_autopilot_decision_is_ticked_but_never_the_persons(tmp_path, capsys, monkeypatch) -> None:
@@ -673,7 +673,7 @@ def test_autopilot_begin_refusals(tmp_path, capsys, fake_sdlc, no_env, case, why
     if case == "a run is begun":
         state.write_text(json.dumps({"id": "x", "started": "2026-11-21T00:00:00Z"}), "utf-8")
     before = _tree_state(root)
-    lock = {"a train runs": factory.landing.run_lock, "an autopilot runs": ap.autopilot_lock}
+    lock = {"a train runs": factory.train.run_lock, "an autopilot runs": ap.autopilot_lock}
     goal = {"no goal": None, "a closed milestone": "M2"}.get(case, "Keep drafts")
     args = (ap.cmd_autopilot, root, "begin", None, None, usd, hours, None, goal)
     if case in lock:
@@ -771,12 +771,12 @@ def test_autopilot_never_runs_a_patch_round(tmp_path, capsys, monkeypatch, as_th
     )
     monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
     before = _files(folder)
-    code, out = _run(capsys, factory.cmd_patch, root, "008", None)
+    code, out = _run(capsys, factory.patch_round.cmd_patch, root, "008", None)
     assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], out
     assert _files(folder) == before, "a refused patch writes nothing"
 
     monkeypatch.setattr(factory, "autopilot_running", lambda root: False)
-    assert _run(capsys, factory.cmd_patch, root, "008", None)[0] == 0
+    assert _run(capsys, factory.patch_round.cmd_patch, root, "008", None)[0] == 0
     monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
     before = _files(folder)
     code, out = _run(capsys, factory.cmd_gate, root, "008", False, False, True)
@@ -785,9 +785,9 @@ def test_autopilot_never_runs_a_patch_round(tmp_path, capsys, monkeypatch, as_th
         role = "code" if task.endswith(("review", "mend")) else None
         code, out = _run(capsys, factory.cmd_agent, root, "008", task, role, None)
         assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], (task, out)
-    code, out = _run(capsys, factory.cmd_patch_verdicts, root, "008", True)
+    code, out = _run(capsys, factory.patch_round.cmd_patch_verdicts, root, "008", True)
     assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], out
-    code, out = _run(capsys, factory.cmd_patch_verdicts, root, "008", False)
+    code, out = _run(capsys, factory.patch_round.cmd_patch_verdicts, root, "008", False)
     assert code == 0 and out["next"] == "build", out
     assert _files(folder) == before, "nothing a refusal reached was written"
 
@@ -1940,7 +1940,7 @@ def test_an_agent_session_never_carries_the_loops_markers(tmp_path, capsys, monk
 
     monkeypatch.setattr(factory.subprocess, "run", run)
     monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
-    monkeypatch.setenv(factory.landing.TRAIN_RUN_ENV, "held")
+    monkeypatch.setenv(factory.train.TRAIN_RUN_ENV, "held")
     monkeypatch.setenv("SDLC_SOMETHING_ELSE", "kept")
     with _under_lock(root, monkeypatch) as held:
         assert held and factory.autopilot_running(root)
@@ -1948,10 +1948,10 @@ def test_an_agent_session_never_carries_the_loops_markers(tmp_path, capsys, monk
     assert seen, "the session was started"
     env = seen[-1]
     assert env is not None and factory.AUTOPILOT_RUN_ENV not in env
-    assert factory.landing.TRAIN_RUN_ENV not in env and env["SDLC_SOMETHING_ELSE"] == "kept"
+    assert factory.train.TRAIN_RUN_ENV not in env and env["SDLC_SOMETHING_ELSE"] == "kept"
 
 
-MARKERS = (factory.AUTOPILOT_RUN_ENV, factory.landing.TRAIN_RUN_ENV)
+MARKERS = (factory.AUTOPILOT_RUN_ENV, factory.train.TRAIN_RUN_ENV)
 
 
 @pytest.mark.portable
@@ -2088,7 +2088,7 @@ def test_an_agent_session_gets_the_share(tmp_path, monkeypatch) -> None:
     _on_main(root, "[machine]\nslots = 6\n")
     monkeypatch.setattr(factory.os, "process_cpu_count", lambda: 18, raising=False)
     monkeypatch.setenv("SDLC_CPUS", "77")
-    monkeypatch.setenv(factory.landing.TRAIN_RUN_ENV, "held")
+    monkeypatch.setenv(factory.train.TRAIN_RUN_ENV, "held")
     real, seen = factory.subprocess.run, []
 
     def run(argv, *a, **k):
@@ -2100,7 +2100,7 @@ def test_an_agent_session_gets_the_share(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(factory.subprocess, "run", run)
     factory._claude(["claude"], root)
     assert seen and seen[-1]["SDLC_CPUS"] == "3", seen
-    assert factory.landing.TRAIN_RUN_ENV not in seen[-1]
+    assert factory.train.TRAIN_RUN_ENV not in seen[-1]
 
 
 def test_an_agent_run_reads_the_closes_once(tmp_path, capsys, monkeypatch) -> None:
@@ -2224,7 +2224,7 @@ def test_the_changes_own_code_never_runs_as_a_loops_child(tmp_path, monkeypatch)
     (folder / "checks.md").write_text(CHECKS.format(out=check_env.as_posix()), encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "the change")
-    monkeypatch.setenv(factory.landing.TRAIN_RUN_ENV, "held")
+    monkeypatch.setenv(factory.train.TRAIN_RUN_ENV, "held")
     with ap.autopilot_lock(root) as held:
         assert held
         gate = ap.run_step(root, ["gate", "008"], root)
@@ -2235,7 +2235,7 @@ def test_the_changes_own_code_never_runs_as_a_loops_child(tmp_path, monkeypatch)
         text = path.read_text(encoding="utf-8")
         assert "PATH=" in text, path.name
         assert factory.AUTOPILOT_RUN_ENV not in text, path.name
-        assert factory.landing.TRAIN_RUN_ENV not in text, path.name
+        assert factory.train.TRAIN_RUN_ENV not in text, path.name
 
 
 # ---------------------------------------------------------------- a parked change (222)
@@ -2387,7 +2387,7 @@ def test_fake_claudes_marker_names_are_the_factorys() -> None:
     factory; a rename of either fails here, never silently in the end-to-end test."""
     from train_driver import FAKE_CLAUDE
 
-    assert f'("{factory.AUTOPILOT_RUN_ENV}", "{factory.landing.TRAIN_RUN_ENV}")' in FAKE_CLAUDE
+    assert f'("{factory.AUTOPILOT_RUN_ENV}", "{factory.train.TRAIN_RUN_ENV}")' in FAKE_CLAUDE
 
 
 @needs_uv

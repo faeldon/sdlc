@@ -48,11 +48,11 @@ def _start(root: Path, capsys, model: str | None = None) -> tuple[int, dict]:
 
 
 def _patch(root: Path, capsys, words: str | None = None) -> tuple[int, dict]:
-    return _run(capsys, factory.cmd_patch, root, "008", words)
+    return _run(capsys, factory.patch_round.cmd_patch, root, "008", words)
 
 
 def _verdicts(root: Path, capsys, record: bool = False) -> dict:
-    return _run(capsys, factory.cmd_patch_verdicts, root, "008", record)[1]
+    return _run(capsys, factory.patch_round.cmd_patch_verdicts, root, "008", record)[1]
 
 
 def _files(folder: Path) -> dict[str, bytes]:
@@ -111,10 +111,10 @@ def test_start_offers_a_patch_round_where_the_build_is_behind_an_answer(
 
     intent = _folder(root) / "intent.md"
     intent.write_text(re.sub(r"(?m)^stage: test$", "stage: shipped", intent.read_text()), "utf-8")
-    monkeypatch.setattr(factory, "_unlanded_shipped", lambda root, folder: True)
+    monkeypatch.setattr(factory.patch_round, "_unlanded_shipped", lambda root, folder: True)
     code, out = _start(root, capsys)
     assert code == 0 and out["patch"] is not None, out
-    monkeypatch.setattr(factory, "_unlanded_shipped", lambda root, folder: False)
+    monkeypatch.setattr(factory.patch_round, "_unlanded_shipped", lambda root, folder: False)
     code, out = _start(root, capsys)
     assert code == 1 and any("nothing to patch" in r for r in out["refusals"]), out
 
@@ -130,10 +130,10 @@ def test_fresh_holds_a_change_a_patch_round_takes(tmp_path, capsys, monkeypatch)
     assert _git(root, "rev-parse", "HEAD") == head
     intent = _folder(root) / "intent.md"
     intent.write_text(re.sub(r"(?m)^stage: test$", "stage: shipped", intent.read_text()), "utf-8")
-    monkeypatch.setattr(factory, "_unlanded_shipped", lambda root, folder: True)
+    monkeypatch.setattr(factory.patch_round, "_unlanded_shipped", lambda root, folder: True)
     code, out = _run(capsys, factory.cmd_fresh, root, "008")
     assert code == 0 and out["state"] == "held", out
-    monkeypatch.setattr(factory, "_unlanded_shipped", lambda root, folder: False)
+    monkeypatch.setattr(factory.patch_round, "_unlanded_shipped", lambda root, folder: False)
     code, out = _run(capsys, factory.cmd_fresh, root, "008")
     assert code == 1, out
 
@@ -202,10 +202,12 @@ def test_patch_records_what_the_round_is_sent_and_nothing_else(
         "UNTRACKED: stray.txt",
     ], lines
     assert factory.vouched(root, folder, ask)
-    assert factory._patch_diff(root, base)[1] == [], "the tree as the round opened"
+    assert factory.patch_round._patch_diff(root, base)[1] == [], "the tree as the round opened"
     (root / "src").mkdir()
     (root / "src" / "a.py").write_text("a = 1\n", encoding="utf-8")
-    assert factory._patch_diff(root, base)[1] == ["src/a.py"], "a new file is the round's path"
+    assert factory.patch_round._patch_diff(root, base)[1] == ["src/a.py"], (
+        "a new file is the round's path"
+    )
     assert _git(root, "status", "--porcelain", "--", ".git") == "", "the real index untouched"
     assert factory.read_patch_ask(folder, 1)["base"] == base
     # The round's opening tree is one line, exactly: two (or none) make the record unreadable.
@@ -305,7 +307,7 @@ def test_a_review_is_due_on_a_sensitive_path_or_past_the_base_branchs_size(tmp_p
     cfg, warnings = factory.load_config(root)
     assert cfg["patch"]["review_lines"] == 5, "the base branch's, never the change's"
     assert any("patch is read from the base branch's" in w for w in warnings), warnings
-    due = factory.patch_review_due
+    due = factory.patch_round.patch_review_due
     assert due(root, cfg, ["src/secret/k.py"], 1)[0] is True
     assert due(root, cfg, ["src/a.py"], 5) == (False, "it changes 5 lines and no sensitive path")
     assert due(root, cfg, ["src/a.py"], 6)[0] is True
@@ -317,9 +319,9 @@ def test_a_review_is_due_on_a_sensitive_path_or_past_the_base_branchs_size(tmp_p
     (root / "src" / "a.py").write_text("a\nb\nc\n", encoding="utf-8")
     (root / "img.png").write_bytes(b"\x89PNG\0\0\1")
     now = factory.worktree_tree(root)
-    assert factory.patch_lines(root, base, now) is None, "the binary file"
+    assert factory.patch_round.patch_lines(root, base, now) is None, "the binary file"
     (root / "img.png").unlink()
-    assert factory.patch_lines(root, base, factory.worktree_tree(root)) == 3
+    assert factory.patch_round.patch_lines(root, base, factory.worktree_tree(root)) == 3
 
 
 # ---------------------------------------------------------------- R14: the steps
@@ -392,7 +394,7 @@ def test_patch_verdicts_walks_a_round_to_done_and_to_each_stop(
                 f.write("code patch-1\n")
             out = _verdicts(one, capsys)
         assert out["next"] == "stop" and out["why"].startswith(why), out
-    kept = factory.patch_kept(one, _folder(one), factory.patch_asks(one, _folder(one)))
+    kept = factory.patch_round.patch_kept(one, _folder(one), factory.patch_asks(one, _folder(one)))
     assert kept == [], "an unread reply asks for nothing"
 
     # An agent's edit, and an unvouched gate record.
@@ -517,7 +519,7 @@ def test_a_carried_fix_is_offered_as_a_patch(tmp_path, capsys, no_evidence_check
     `unbuilt` signal for it is gone."""
     root = _ready(tmp_path, "# Decisions\n\n- [x] R1 (person, fix): say it louder\n")
     folder = _folder(root)
-    assert factory.landing._carry_fix(root, folder, {"ask": "R1"}) is None
+    assert factory.train._carry_fix(root, folder, {"ask": "R1"}) is None
     code, out = _start(root, capsys)
     assert out["patch"]["carried"] == {"ask": "R1", "words": "say it louder"}, out["patch"]
     assert not out["patch"]["words_required"] and "the carried fix R1" in out["details"]

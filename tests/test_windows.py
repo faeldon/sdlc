@@ -41,6 +41,8 @@ SCRIPTS = [
     REPO / "plugins" / "factory" / "scripts" / "machine_pool.py",
     REPO / "plugins" / "factory" / "scripts" / "run_state.py",
     REPO / "plugins" / "factory" / "scripts" / "autopilot.py",
+    REPO / "plugins" / "factory" / "scripts" / "train.py",
+    REPO / "plugins" / "factory" / "scripts" / "patch_round.py",
     # This repo's own retro indicators and evidence, which the retrospective runs on Windows as
     # anywhere.
     REPO / ".sdlc" / "function-heat.py",

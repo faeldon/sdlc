@@ -31,7 +31,7 @@ def _load(name: str, path: Path):
 factory = _load("factory_git_reads", SCRIPTS / "factory.py")
 sdlc = _load("sdlc_git_reads", ROOT / "scripts" / "sdlc.py")
 # The real `_run_group()`, before the in-process fixture stands in for it.
-RUN_GROUP = factory.landing._run_group
+RUN_GROUP = factory.train._run_group
 
 
 @pytest.fixture(autouse=True)
@@ -425,7 +425,7 @@ def test_an_in_process_step_gets_a_fresh_memo_and_empties_the_parents(tmp_path, 
         parent = factory._GIT_MEMO
         old = factory._git(root, "rev-parse", "HEAD")
         assert parent, "the parent's memo holds the tip"
-        code, _, _ = factory.landing._run_one(root, ["train"], root)
+        code, _, _ = factory.train._run_one(root, ["train"], root)
         assert code == 0
         assert seen[0] is None, "the step started with the parent's memo"
         assert seen[1] is not None and seen[1] is not parent, "the step's memo is its own"
@@ -450,7 +450,7 @@ def test_an_in_process_step_that_raises_still_empties_the_parents_memo(tmp_path,
         old = factory._git(root, "rev-parse", "HEAD")
         assert parent, "the parent's memo holds the tip"
         with pytest.raises(RuntimeError, match="the step failed"):
-            factory.landing._run_one(root, ["train"], root)
+            factory.train._run_one(root, ["train"], root)
         assert factory._GIT_MEMO is parent and parent == {}, "the parent's, emptied"
         new = factory._git(root, "rev-parse", "HEAD")
     assert new == _git(root, "rev-parse", "HEAD") != old
@@ -517,7 +517,7 @@ def test_every_command_function_opens_the_memo() -> None:
     """388 R1: every command function, `factory.py`'s and each loaded module's, carries the mark
     `memo_call` sets, so a `cmd_*` added later without it fails here."""
     found = _command_functions()
-    for module in ("landing", "autopilot", "holding", "parking"):
+    for module in ("landing", "autopilot", "holding", "parking", "train", "patch_round"):
         assert any(n.startswith(f"factory.{module}.cmd_") for n in found), module
     assert len(found) >= 48, sorted(found)
     bare = sorted(n for n, fn in found.items() if not getattr(fn, "_memo_call", False))

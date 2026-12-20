@@ -222,7 +222,7 @@ def sdlc_stand_in(factory, sdlc):
 
 
 def _step(factory, sdlc, main: Path, argv: list[str], cwd: Path) -> tuple[int, str, str]:
-    env = factory.landing._run_env(main)
+    env = factory.train._run_env(main)
     script = str(factory.FACTORY_SCRIPT)
     with _as_a_child(factory, sdlc, [script, *argv], cwd, env, step=True) as (out, err):
         code = _exit(factory.main)
@@ -253,6 +253,6 @@ def in_process(monkeypatch, factory, sdlc) -> None:
     script process started from this process (R7)."""
     monkeypatch.setattr(factory, "_sdlc", sdlc_stand_in(factory, sdlc))
     run_one, run_group = step_stand_ins(factory, sdlc)
-    monkeypatch.setattr(factory.landing, "_run_one", run_one)
-    monkeypatch.setattr(factory.landing, "_run_group", run_group)
+    monkeypatch.setattr(factory.train, "_run_one", run_one)
+    monkeypatch.setattr(factory.train, "_run_group", run_group)
     monkeypatch.setattr(subprocess, "Popen", _Guarded)

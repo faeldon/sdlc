@@ -16,6 +16,7 @@ from pathlib import Path
 
 _LANDING = (
     "plugins/factory/scripts/landing.py",
+    "plugins/factory/scripts/train.py",
     "tests/in_process.py",
     "tests/train_driver.py",
 )
@@ -43,6 +44,9 @@ UNTRIGGERED: dict[str, str] = {
     "plugins/factory/scripts/holding.py": "tested by test_holding.py",
     "plugins/factory/scripts/parking.py": "tested by test_factory_park.py",
     "plugins/factory/scripts/machine_pool.py": "tested by test_machine.py and test_gate_queue.py",
+    "plugins/factory/scripts/patch_round.py": (
+        "tested by test_patch_round.py; the landing's full gate runs the rest"
+    ),
     "tests/test_nothing_local.py": "test_land.py borrows its scan; it runs every round itself",
 }
 

@@ -2859,7 +2859,7 @@ def test_a_train_member_shows_its_place_and_an_ejection(repo) -> None:
 
 def _run_lock_path(root: Path) -> Path:
     return Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")) / (
-        factory.landing.TRAIN_RUN_LOCK
+        factory.train.TRAIN_RUN_LOCK
     )
 
 
@@ -2887,15 +2887,15 @@ def _in_train(root: Path, step: str, k: int, name: str, after: str | None = None
 @pytest.mark.portable
 def test_the_run_lock_name_is_a_pinned_copy() -> None:
     """167 R12: core's copy of the run lock's name, which the board and `status` try (401), is
-    `landing.py`'s."""
-    assert sdlc.factory_records.TRAIN_RUN_LOCK == factory.landing.TRAIN_RUN_LOCK
+    `train.py`'s (500 R10)."""
+    assert sdlc.factory_records.TRAIN_RUN_LOCK == factory.train.TRAIN_RUN_LOCK
 
 
 @pytest.mark.portable
 def test_the_train_state_name_is_a_pinned_copy() -> None:
     """463 R10: core's copy of the train state's name, which a deploy's way on reads, is
-    `landing.py`'s."""
-    assert sdlc.factory_records.TRAIN_STATE == factory.landing.TRAIN_STATE
+    `train.py`'s (500 R10)."""
+    assert sdlc.factory_records.TRAIN_STATE == factory.train.TRAIN_STATE
 
 
 @pytest.mark.portable
@@ -2916,9 +2916,9 @@ def test_the_train_state_name_is_a_pinned_copy() -> None:
 def test_train_order_reads_as_read_train(tmp_path: Path, monkeypatch, text: str) -> None:
     """463 R10: `train_order()` gives the `order` exactly when `factory.read_train()` accepts the
     same text, and None otherwise."""
-    path = tmp_path / factory.landing.TRAIN_STATE
+    path = tmp_path / factory.train.TRAIN_STATE
     path.write_text(text, encoding="utf-8")
-    monkeypatch.setattr(factory.landing, "train_path", lambda root: path)
+    monkeypatch.setattr(factory.train, "train_path", lambda root: path)
     theirs = factory.read_train(tmp_path)
     assert sdlc.factory_records.train_order(text) == (theirs["order"] if theirs else None)
 
@@ -3687,9 +3687,9 @@ def test_the_stops_status_reads_are_the_ones_the_factory_writes() -> None:
     the factory writes. Every step a landing records is on the track or a stop core reads, and
     every stop core reads is one a landing records."""
     scripts = ROOT / "plugins" / "factory" / "scripts"
-    written = _land_steps_written(scripts / "factory.py") | _land_steps_written(
-        scripts / "landing.py"
-    )
+    # 500: the train and the patch round left `landing.py` and `factory.py` with their records.
+    files = ("factory.py", "landing.py", "train.py", "patch_round.py")
+    written = set().union(*(_land_steps_written(scripts / name) for name in files))
     stops = set(sdlc.factory_records.LAND_STOPS)
     assert written - set(factory.LAND_STEPS) <= stops, written
     assert stops <= written, written

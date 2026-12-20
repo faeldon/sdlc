@@ -1,0 +1,22 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Move `_tree_changed()` to `train.py`, against the Design table, which kept it in `landing.py`? Going ahead with the move, since only the train calls it and R6's test fails while it stays. → settled by the approver: R6 in `spec.md` says its tests decide the helpers the Design table leaves unnamed. The code reviewer found the moved `_tree_changed()` identical to its original, and the test reviewer found R6's tests covering the move.
+  - OPTION: move it — R6 holds; the table is wrong about one helper
+  - OPTION: keep it in `landing.py` — matches the table; R6's test needs an exemption
+  - WHY: the spec says R6's tests decide the helpers it leaves unnamed
+  - REASON: spec
+- [x] D2 (builder round 1, default): Let R17's check read parentheses like whitespace, and read `factory.patch_round.patch_unamended` and `patch_amended` as `factory.landing.<name>`? Going ahead with both. → settled by the approver: The code reviewer compared the moved definitions after stripping prefixes, whitespace and parentheses. The only differences were prefixes and rewraps, and the security reviewer saw the same. The gate passed the R17 check.
+  - OPTION: refine the reading — `ruff format` re-parenthesises a line whose reach changed length, and those two came from `landing.py`, not `factory.py`
+  - OPTION: the spec's reading as written — fails on four unloosened lines
+  - WHY: both are reach changes the spec's normalisation didn't foresee
+  - REASON: spec
+- [x] D3 (builder round 1, default): Lower `TOP` in `.sdlc/function-heat.py` from 10 to 8? Going ahead with 8. → decided: the assumed default, confirmed
+  - OPTION: 8 — the largest that passes; one under the bound, ~19 KB of the 20,000-byte limit
+  - OPTION: 9 — fails at 21,433 bytes
+  - WHY: the spec asks for the largest passing value, not below 8
+  - REASON: policy
+- [x] D4 (builder round 1, default): Rewrap the lines a prefix pushed past 100 columns? Going ahead: five such lines, plus what `ruff format` rewrapped itself. → decided: the assumed default, confirmed
+  - OPTION: rewrap — whitespace and line breaks only; no other change to a moved body
+  - OPTION: ask before each — the Boundaries ask first for any edit beyond the prefixes
+  - WHY: the gate's lint refuses those lines otherwise
+  - REASON: policy
