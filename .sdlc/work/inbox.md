@@ -190,3 +190,23 @@ I mean quicker to read, but is already clear and understandable", with "an optio
 details or explain to me further or elaborate before they make an approval."
 Theme: ux
 Raised 2026-12-20.
+
+## [2026-12-20-38] [idea] Evaluate whether each test is useful, starting with tautological tests
+
+The suite keeps growing (about 100 files and 107k lines, 2,248 tests on the last CI run), and
+nobody can say which tests still earn their place. One clear measure of a test's worth is whether
+it can fail: a tautological test passes even when the behaviour it names is broken. It asserts on
+its own stand-in, computes its expected value with the code under test, asserts something that is
+always true, or greps a function's source where its name claims behaviour. An audit on
+2026-12-20 found about a dozen such tests, a gap in the gate (no test checks that ./check.sh runs
+every step), and two rules the code breaks while a source-text test claims to pin them (release
+reads the register, and retro-commit opens the git memo). The findings, method and coverage are
+kept in .sdlc/reports/test-audit/2026-12-20-tautologies.md, ignored, to pass to this seed's spec
+as context. The idea is a repeatable test evaluation, run offline or as part of the
+retrospective's existing test-pruning pass (beside its slow and drifted tests), with "can it
+fail?" as its first criterion, then the fixes for what it finds. The person's words: "One of our
+challenges really is growing number of tests that we're not sure whether they are useful or not,
+and evaluating if they are tautological tests would be one of those evaluation criteria that we
+will incorporate. Maybe as part of an offline process, maybe through retrospective."
+Theme: tests
+Raised 2026-12-20.
