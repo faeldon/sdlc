@@ -137,27 +137,6 @@ Theme: factory
 Origin: host
 Raised 2026-12-20.
 
-## [2026-12-20-26] [idea] The supervisor keeps the person oriented: where things stand and what's next, led by the person's ranked instructions
-
-When the factory is enabled, the person works out what's next from status lines, agent exits and memory, and a supervisor's own account of the queue drifts from what the scripts would say. In another repo, a supervisor answering from conversation memory missed open bugs, a standing hold and stalled changes until it read status and sweep, and its hand-written progress lines drifted. That supervisor kept a practice the person relied on: after every turn that did work, two parts, where things stand and what's next for the person. This makes that practice the factory supervisor's, in prose, read from the repo's existing commands, with no new scripts.
-
-The practice lives in plugins/factory/prompts/orienting.md, which the build and land skills name and the factory README describes as the first prompt a session reads rather than one factory.py hands an agent. It covers one of the supervisor's duties, keeping the person oriented, and says so at its top; running the agents stays in the build and land skills. Its first part, reading and judging, could later become an agent's instructions as it stands:
-- What to read: status, sweep, train and instruct --list, and what each instruction's own words say to check. Status is an input, never the answer: the supervisor picks the next action on its own judgment and doesn't explain where it differs.
-- The order of picks: an answer the person owes that blocks a running change, a step only the person can run, landing, a bug that blocks a lane, the next seed that serves a ranked instruction, outside work, releases.
-- Landing now or waiting, a judgment weighing the host's deploy and cleanup, the change's nature, what waits on it, the changes in flight and where they really are, the host's landing gate time, the machine's load, and whether the person is leaving. The script supplies facts, never a forecast or a rule (this takes in 2026-12-20-20).
-- Noise to filter: a repeated version note is said once a session, and a long preview is summarized as what changed, the full file named.
-Its second part is the person's session: the update after an agent, gate, check or train ends, something is filed, decided or answered, or the person asks, never by polling, and one line when nothing changed; every write still behind its own question; instructions recorded only on the person's words; reread after a context summary.
-
-The update: a focus block of the ranked instructions in rank order, each with where it stands, what was counted by a command kept apart from what the supervisor read elsewhere, with when; one ticked when the person marks it done, shown once and then gone. Then where things stand, three to six bullets, each naming the focus item it serves or none. Then next for you as a checklist, the person's steps written as exact commands, with a ! on those only the person can run, and items done since the last update shown ticked once.
-
-Instructions, redesigned, staying local and uncommitted in the git common dir: the person's words, free form and of any length, with no kinds, no required names, no machine-read conditions and no checked pointers. An optional rank: a ranked one (1 at the top) is a focus item; an unranked one is a standing instruction, applied as written and named in an update only when it changes what the supervisor does. Optional how-to-check words, which the supervisor drafts from what the repo already has (a command to run, a file or plan to read), shows the person and follows at each update. Only the person marks one done; the supervisor proposes it when it looks met. Only the person, or the supervisor on the person's words, writes one, which instruct's existing refusal in an agent's session already covers. Old lines read as unranked, their words unchanged. The board and status show ranked lines first.
-
-From Claude Code itself: a SessionStart hook with the compact matcher in the factory's own hooks file points the session back to orienting.md and the instructions after a summary; the reply's markdown checkboxes render next for you; /goal and a self-paced /loop stay optional for a stretch the person sets. The task list is left out: it is off on current models and isn't a record. Nothing else new: no brief command, no refs, no goals in the direction doc, no new guards.
-After: 2026-12-20-19
-Theme: factory
-Origin: host
-Raised 2026-12-20.
-
 ## [2026-12-20-30] [idea] The board's card shows a patch round in progress
 
 A change in a patch round shows no progress on its board card: the round track knows build rounds (B<n>) and landing rounds (L<n>) only, so while the builder, gate and reviewers work on a patch, the card has no `→ now:` line, and the only sign is the next-step text ("the factory is patching it, in patch round 1"). Seen on 484's patch round 1, which built D6, was gated and reviewed by four reviewers, with nothing on its card saying so.
