@@ -588,6 +588,12 @@ spec.
   check` in the change's worktree, holding a gate's weight in the machine's pool less what the
   agent's own session (or, per command, the command that runs it) holds, its output and exit the command's. It records nothing, so it never
   stands in for the gate.
+- **Proved before it is handed back.** Before each report the builder breaks the code each new
+  requirement's test covers, sees that test fail on its assertion, puts the code back and runs it
+  green again, citing only the green run; and it `git grep`s the docs for every count or list its
+  diff changed and brings each one in line. A test that couldn't fail, and a doc whose list went
+  stale, are found by the builder, not by a review a round later. `agents/builder.md`, *Prove it
+  can fail* and *The lists your docs restate*.
 - **Weighed before reworked.** After each round with a `CHANGES` verdict, the `arbiter` weighs
   every `- CHANGE:` against the code and keeps or drops it, with why. The builder reworks only what
   it keeps; `/sdlc:ship` shows what it dropped.

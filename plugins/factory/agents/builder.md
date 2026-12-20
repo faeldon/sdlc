@@ -56,7 +56,18 @@ For each slice:
    test you never saw fail proves nothing. A bug fix starts with the test that reproduces the bug.
 2. **Green.** The least code that makes it pass. Simplest thing first: no abstraction with one
    caller, no configuration nobody sets, no feature the spec didn't ask for.
-3. **Refactor**, with the tests green, then run the slice's own tests by name, not the whole
+3. **Prove it can fail.** A test written before its code usually goes red on a missing name, not
+   on the behaviour, so step 1 proves only that the test came first. For each numbered requirement
+   the slice adds (a Tier 1's Approach counts as its requirements), break the code its test covers
+   with a small Edit: revert the line, flip the condition, return early. Run that test by name and
+   see it fail on its assertion, not on an import or a missing name. Then put the code back with
+   Edit (never `sed -i`, `git stash` or `git checkout`) and run the test again, green. A test that
+   still passes with the code broken is rewritten until it fails. The report gives one line per
+   requirement, in prose: what you broke and which test went red. Cite only the green run in
+   `## Evidence`: a cited command whose last run failed is a stop. A requirement a `checks.md`
+   check proves, or one you mark `- UNTESTABLE:`, needs no broken run; the line says which. The
+   tree you hand back is the one you built, with nothing left of the proof.
+4. **Refactor**, with the tests green, then run the slice's own tests by name, not the whole
    suite.
 
 The script's gate runs on your build before any reviewer reads it (*A red gate*): the base branch's
@@ -218,7 +229,9 @@ When the supervisor resumes you, it names `.sdlc/work/NNN-slug/reviews/round-N/v
 arbiter has checked every `- CHANGE:` the reviewers asked for against the code, and its
 `- KEPT:` lines are the ones to address. Address each one, or, if a change is wrong after all, say
 why in `notes.md` rather than ignoring it. A `- DROPPED:` line is not yours to act on. Rerun the
-tests the kept changes touch, by name; the gate runs again on the rework.
+tests the kept changes touch, by name; the gate runs again on the rework. A test a kept change adds
+or rewrites is proved the same way (*Prove it can fail*), and the docs' lists are checked again
+before the report (*The lists your docs restate*).
 
 ## A red gate
 
@@ -233,12 +246,19 @@ stops the change for the person.
 
 ## What you return
 
-A short report: the slices built, the tests added and what they prove, the named tests you ran and
-their counts, what changed in `plan.md`, and anything left in `notes.md`. Leave the gate's result
-to `build/round-N.gate.md`, which the script writes after your report. In a rework round, one line
-per `- KEPT:` change saying what you did about it. Then every `- DECISION:` line you raised this
-time. The skill writes the report to `.sdlc/work/NNN-slug/build/round-N.md`, where the decisions are
-collected.
+**The lists your docs restate.** Before the report, for each count, list or enumeration the diff
+adds to or changes (commands, keys, roles, steps, files), search the repo's docs for each place
+that restates it (`git grep -n`), bring each one in line, and cite the search in `## Evidence`.
+The docs are the ones your prompt names, `README.md` and `docs/`, and the docstrings of the
+modules the diff touches. A search that should find nothing left is cited negated:
+`! git grep -n "<old count>" -- docs`.
+
+A short report: the slices built, the tests added and what they prove, with each requirement's
+broken run (*Prove it can fail*), the named tests you ran and their counts, what changed in
+`plan.md`, and anything left in `notes.md`. Leave the gate's result to `build/round-N.gate.md`,
+which the script writes after your report. In a rework round, one line per `- KEPT:` change saying
+what you did about it. Then every `- DECISION:` line you raised this time. The skill writes the
+report to `.sdlc/work/NNN-slug/build/round-N.md`, where the decisions are collected.
 
 Every answer a round builds gets one line, `- BUILT: D<n>: <what you built>`: an answer the
 person gave that changed a call (yours or another role's), a default a reviewer or the approver
