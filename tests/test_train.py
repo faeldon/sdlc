@@ -4575,6 +4575,46 @@ def test_a_put_back_change_takes_its_patch_into_its_landing_commit(
     assert _git(root, "show", "main:bb.txt") == "said more"
 
 
+@needs_uv
+def test_a_train_lands_a_change_patched_before_its_first_commit_without_stopping(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """480 R3: change bb (002), at `stage: test` with a patch round that ended `done` before any
+    landing commit, is landed by one `train --run` that ends `done`: its one `land` takes the round
+    in, so the next reading sets its `pre` and stacks it on aa past the base's move, never naming
+    `commit` for it twice in a row; the round's edit reaches the base branch."""
+    root = _repo(tmp_path, check="true")
+    _ready(root, "aa", {"aa.txt": "aa\n"})
+    bb = _ready(root, "bb", {"bb.txt": "bb\n"})
+    folder, num = _folder(bb), bb.name.split("-")[0]
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, patch): say more\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a, **k: [])
+    with _as_person():
+        code, out = _run(capsys, factory.cmd_patch, bb, num, "R1")
+        assert code == 0, out
+    (bb / "patched.txt").write_text("said more\n", encoding="utf-8", newline="\n")
+    report = factory.patch_path(folder, 1, "report")
+    report.write_text("Patched.\n\n## Evidence\n\n$ true\n", encoding="utf-8")
+    assert _run(capsys, factory.cmd_gate, bb, num, False, False, True)[0] == 0
+    code, out = _run(capsys, factory.cmd_patch_verdicts, bb, num, True)
+    assert out["next"] == "done" and out["recorded"], out
+    _move(root, 1)
+    fake_claude(tmp_path, monkeypatch)
+    _begin(root, capsys, "person")
+    code, out, said = _loop(root, capsys)
+    assert "twice in a row" not in json.dumps(out), out
+    assert (code, out.get("done")) == (0, True), out
+    assert bb.name in out["landed"], out
+    steps = re.findall(r"^train: (\w+) (\S+)$", said, re.M)
+    assert steps.count(("commit", bb.name)) == 1, steps
+    assert ("stack", bb.name) in steps, steps
+    assert _git(root, "show", "main:patched.txt") == "said more"
+    message = _git(root, "log", "-1", "--format=%B", _closes(root)[bb.name])
+    assert "\n\nPatched (patch-1): R1: say more\n\nSdlc-Landed: by=person" in message, message
+
+
 def _newest_build_record(tree: Path) -> tuple[str, str]:
     """The newest `build/land-<n>.build.md` in change `tree`'s landed commit: its path from the
     change's folder, and its text."""

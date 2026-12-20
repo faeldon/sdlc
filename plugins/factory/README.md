@@ -745,7 +745,10 @@ stop the round, and the next one offers them as kept. No approver runs either: `
 `spec.md`, the stage and every archived decision stay as they were, and autopilot never opens or
 steps a patch round. A done round's `BUILT` lines count; a round that reads as unreviewed leaves
 its paths in the landing's `unreviewed` signal. The landing then commits the patch with the rest
-of the change, or, for a change a train put back, amends it into the landing commit.
+of the change, or, for a change a train put back, amends it into the landing commit. A round
+done before its first landing goes into that landing's own commit, with its `Patched
+(patch-<k>): …` paragraph and its `build/patch-<k>.amended` record, so one `land` takes it and
+the train stacks it next.
 
 <!-- patch steps -->
 
@@ -1080,7 +1083,8 @@ sets a session's effort.
                                 for each time its red gate went back to the builder
   build/patch-<k>.done.md       DONE and REVIEWED: yes or no, with build/patch-<k>.snapshot, the
                                 round's hashes; or build/patch-<k>.stop.md, STOP and WHY:
-  build/patch-<k>.amended       the paths a landing amended into a put-back change's commit
+  build/patch-<k>.amended       the paths a landing took into the change's commit: its first
+                                commit, or an amend of a put-back change's
   reviews/patch-<k>/<role>.md   each reviewer's reply, when the round's review was due
   runs/stopped.md               while the run is stopped: STOPPED: ship, mend, reask, hand,
                                 parked or rerun, the NEXT: step in a few words, a longer

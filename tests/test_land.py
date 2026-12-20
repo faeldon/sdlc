@@ -1961,6 +1961,114 @@ def test_a_rerun_after_a_failed_commit_keeps_the_persons_impact(tmp_path, capsys
     assert _landed_impact(tree) == "minor"
 
 
+# ---------------------------------------------- a patch round done before its first landing (480)
+
+PATCH_WORDS = "- [x] R1 (person, patch): say more\n"
+PATCH_LINE = "Patched (patch-1): R1: say more"
+
+
+def _patched_at_test(root: Path, capsys, monkeypatch, slug: str) -> Path:
+    """A change at `stage: test` whose patch round 1, opened on the person's words `R1`, wrote
+    `patched.txt` and ended `done`, before any landing commit: the 476 bug's shape (480). The base
+    branch names a `[commands] check` the round's gate runs; the evidence judge, which reads a
+    session's own stream, is stood in for. Returns its worktree."""
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
+    _git(root, "add", ".sdlc/config.toml")
+    _git(root, "commit", "-q", "-m", "a gate")
+    tree = _ready(root, slug, f"{slug}'s one")
+    folder, num = _folder(tree), tree.name.split("-")[0]
+    (folder / "decisions.md").write_text("# Decisions\n\n" + PATCH_WORDS, encoding="utf-8")
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV, raising=False)  # the person's round (456 R10)
+    monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a, **k: [])
+    code, out = _run(capsys, factory.cmd_patch, tree, num, "R1")
+    assert code == 0, out
+    (tree / "patched.txt").write_text("said more\n", encoding="utf-8", newline="\n")
+    report = factory.patch_path(folder, 1, "report")
+    report.write_text("Patched.\n\n## Evidence\n\n$ true\n", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_gate, tree, num, False, False, True)
+    assert code == 0, out
+    code, out = _run(capsys, factory.cmd_patch_verdicts, tree, num, True)
+    assert out["next"] == "done" and out["recorded"], out
+    assert factory.landing.patch_unamended(tree, folder) == [1]
+    return tree
+
+
+def _ledger_lines(root: Path, name: str) -> list[str]:
+    """The records ledger's lines for change `name`."""
+    where = Path(_git(root, "rev-parse", "--git-common-dir"))
+    ledger = (where if where.is_absolute() else root / where) / factory.RECORDS_LEDGER
+    return [ln for ln in ledger.read_text(encoding="utf-8").splitlines() if name in ln]
+
+
+@needs_uv
+def test_a_patch_round_done_before_the_first_landing_goes_into_its_commit(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """480 R1, R2: one `land` of a change at `stage: test` with a done patch round makes one
+    commit holding the round's edit, the vouched `build/patch-1.amended` naming its paths, and one
+    `Patched (patch-1): …` paragraph just before the trailers, the worktree left clean; a second
+    `land` changes nothing: HEAD, the message and the ledger's lines all stay."""
+    root = _repo(tmp_path)
+    tree = _patched_at_test(root, capsys, monkeypatch, "patched")
+    folder = _folder(tree)
+    before = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
+    assert _git(tree, "status", "--porcelain") == "", "nothing left uncommitted"
+    assert _git(tree, "show", "HEAD:patched.txt") == "said more", "the round's edit"
+    amended = factory.patch_path(folder, 1, "amended")
+    rel = amended.relative_to(tree).as_posix()
+    assert _git(tree, "show", f"HEAD:{rel}") == "patched.txt", "the record, committed"
+    assert factory.vouched(tree, folder, amended)
+    body = _git(tree, "log", "-1", "--format=%B")
+    paragraphs = body.split("\n\n")
+    assert paragraphs[-2] == PATCH_LINE and paragraphs[-1].startswith("Sdlc-Landed:"), paragraphs
+    assert body.count("Patched (patch-") == 1, body
+    assert factory.landing.patch_unamended(tree, folder) == []
+
+    head, ledger = _git(tree, "rev-parse", "HEAD"), _ledger_lines(tree, tree.name)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD") == head, "a rerun commits nothing"
+    assert _git(tree, "log", "-1", "--format=%B") == body
+    assert _ledger_lines(tree, tree.name) == ledger, "nothing vouched again"
+
+
+@needs_uv
+def test_a_patched_landing_whose_commit_failed_keeps_its_paragraph_on_rerun(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """480 R4: a patched change's landing whose commit git refuses leaves HEAD where it was; the
+    rerun, the refusal gone, makes one commit whose message holds the `Patched (patch-1):`
+    paragraph once, and the `.amended` record keeps its text and its one ledger line."""
+    root = _repo(tmp_path)
+    tree = _patched_at_test(root, capsys, monkeypatch, "patched")
+    folder = _folder(tree)
+    amended = factory.patch_path(folder, 1, "amended")
+    before = _git(tree, "rev-parse", "HEAD")
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    assert _git(tree, "rev-parse", "HEAD") == before
+    text = amended.read_text(encoding="utf-8")
+    assert text == "patched.txt\n"
+    record = amended.relative_to(folder).as_posix()
+    mine = [ln for ln in _ledger_lines(tree, tree.name) if json.loads(ln)["record"] == record]
+    assert len(mine) == 1, mine
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert body.count(PATCH_LINE) == 1 and body.split("\n\n")[-2] == PATCH_LINE, body
+    assert amended.read_text(encoding="utf-8") == text
+    again = [ln for ln in _ledger_lines(tree, tree.name) if json.loads(ln)["record"] == record]
+    assert again == mine, "its one ledger line, from the first run"
+    assert _git(tree, "status", "--porcelain") == ""
+
+
 def test_a_landing_that_met_gits_lock_names_it_and_isnt_ejected(
     tmp_path, capsys, monkeypatch
 ) -> None:

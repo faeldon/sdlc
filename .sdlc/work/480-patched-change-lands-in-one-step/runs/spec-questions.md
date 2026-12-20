@@ -1,0 +1,9 @@
+
+Resolved:
+- **First commit writes the record, or `patch_unamended()` skips rounds already committed?** The first commit writes the `.amended` record and the paragraph, sharing the reading half with `_amend_patch()`. The intent already leans this way, and the code agrees: skipping would lose the paragraph, and `_amend_patch()` is the only place it's written today (`landing.py:2797`). Writing before the commit rather than amending after avoids `_amend_patch()`'s untracked-file check refusing after a commit exists (see Alternatives rejected).
+- **Does a patch round that ended `stop` need the same care?** No. `patch_unamended()` counts only `done_patches()`, so a stopped round never makes the train name `commit` twice. `unbuilt_signals()` (`landing.py:1317`) already shows it to the person as an `unbuilt` signal (a signal for the person's yes at the gate, not an exclusion). Its edits are in the worktree and go into the commit as any edit does, with no paragraph. `unbuilt` doesn't keep such a change out of a batch: it only takes away auto-landing.
+- **Intent's Downstream says the retrospective and `/sdlc:status` read the `Patched` lines.** Not true in the code: nothing under `scripts/` matches `Patched`. The paragraph is for people reading history. The intent's line can be corrected when it's approved. Nothing in this spec depends on it.
+
+Left for the person:
+- **Should R6's README sentence go in?** It's one added sentence in `plugins/factory/README.md`, checked by a `checks.md` grep. Leaving it out keeps the diff to code and tests, but then the README describes only the put-back path for a done patch round.
+- **Nits:** the prompt offered no open nits on `plugins/factory/scripts/landing.py` and the intent names none, so none are taken in and the Requirements section has no `Nits taken in:` line.

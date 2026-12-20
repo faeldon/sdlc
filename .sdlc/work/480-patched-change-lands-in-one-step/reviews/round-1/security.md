@@ -1,0 +1,19 @@
+VERDICT: PASS
+
+## Notes
+
+I found no Critical or High issues. The change only affects how the factory's own records and commit message are written. It adds no new place where untrusted data enters, and no new command, network call, dependency or destructive operation.
+
+**Trust boundaries checked:**
+- **The ask record and reviewers' kept lines in the commit message.** The `Patched (patch-<k>): …` paragraph is built by `_patched_line()`, which is unchanged. It already ran in `_amend_patch()` and now also runs on the first landing commit. Its inputs are the vouched ask record, the reviewers' kept `- CHANGE` lines (model output) and the person's words from `decisions.md` (only text that matches a regex). Each comes from a single matched line and they are joined with `; `, so the paragraph is one line that always starts `Patched (`. That matters because `parse_trailers` in `scripts/metrics.py` reads every line of the commit body, not just the last paragraph. Since no line inside this paragraph can start `Sdlc-`, model output can't plant a forged `Sdlc-Landed:` or other metrics trailer.
+- **Records ledger.** The new `_write_amended()` calls `factory._vouch()` before writing, and returns a refusal if vouching fails. That keeps the "vouch first, then write" order, so no `.amended` record exists unless the ledger holds it. `patch_amended()` and `patch_unamended()` both rely on `vouched()`, never on the file just being there. A `.amended` file forged in a worktree therefore neither names a round nor skips one.
+- **Git calls.** Paths come from `_patch_diff()`, which is git's own output. They pass to `ls-files -z --` after `--`, are filtered to tracked paths or ones that still exist, and are never run through a shell. This code moved unchanged from `_amend_patch()` into `_patch_item()`.
+- **Destructive operations and repeat runs.** The first-commit path reads every round in `_patch_plan()` before it writes anything, and refuses before `_set_impact` or ship. Once the records are vouched, `patch_unamended()` comes back empty, so a rerun writes no second record. `land_message()` then rebuilds the paragraph from `patch_amended()`, which the new test `test_a_patched_landing_whose_commit_failed_keeps_its_paragraph_on_rerun` covers. The put-back amend (456 R18) still runs its stray-untracked check, its `LANDED` check on HEAD and its non-forced `--amend`. Nothing new force-pushes, deletes or publishes.
+- **Agent and model features.** No agent gains a tool or write access. The landing still edits only records and the commit message, as the intent requires.
+
+**Low/Info:**
+- The first-commit path doesn't run the check `_amend_patch()` does for untracked files outside the change folder that were already there when the round opened. This leaves no new hole: `ship` stages the whole worktree, as it did before this change, so the first commit's exposure is the same as an unpatched change's. I'm noting it only for completeness. It isn't a CHANGE or a NIT.
+
+**What is done well:** both paths share one reading function, `_patch_item()`, instead of keeping two copies. All reads happen before any write. Vouching still comes before writing.
+
+**What I checked and ran:** I read `intent.md`, the diff (`git diff`, `git status`), `_patched_line`, `patch_asks`, `read_patch_words`, `_vouch`/`_append_ledger` and `metrics.parse_trailers`. I read `build/round-1.gate.md`: `GATE: PASS`, `./check.sh --round`, exit 0. I ran the three new tests in the foreground on one worker (`SDLC_CPUS=1`): `uv run --group dev pytest -q -p no:xdist tests/test_land.py::test_a_patch_round_done_before_the_first_landing_goes_into_its_commit tests/test_land.py::test_a_patched_landing_whose_commit_failed_keeps_its_paragraph_on_rerun tests/test_train.py::test_a_train_lands_a_change_patched_before_its_first_commit_without_stopping`, and all 3 passed.

@@ -2161,7 +2161,10 @@ def land_message(
     (`held_looks()`, R7), `decision.md`'s `- RECOVER:` and `- SHOWN:` lines, and the ledger's
     findings answered `SEEN_AT_LANDING`, so a rerun's message is the same), as `/sdlc:ship`
     writes them, the paths changed since its last review (`unreviewed`, None when there is no
-    snapshot to compare), `Refs #N` when its number is its issue's, and who passed the gate, with
+    snapshot to compare), a `Patched (patch-<k>): …` paragraph (`_patched_line()`) for each done
+    patch round whose `.amended` record is vouched, oldest first (`patch_amended()`, 480), so a
+    patch round done before the first landing is named there as `_amend_patch()` names a later
+    one, `Refs #N` when its number is its issue's, and who passed the gate, with
     `impact=<persons> proposed=<the approver's, or unset>` when the person gave the impact (275
     R5), then `unreviewed=<n|unknown>` when anything is. No `Sdlc-Findings`: the factory's
     rounds stood in for ship's review, and retro reads a missing line as unanswered. Paths go in
@@ -2206,6 +2209,11 @@ def land_message(
     elif unreviewed:
         paragraphs.append(f"Changed since its last review: {', '.join(unreviewed)}")
         landed += f" unreviewed={len(unreviewed)}"
+    # Each done patch round this commit takes in (480), from its vouched `.amended` record, just
+    # before the trailers, where `_amend_patch()` puts a later round's.
+    asks = factory.patch_asks(root, folder)
+    paragraphs += [_patched_line(folder, k, asks[k]) for k in patch_amended(root, folder)
+                   if k in asks]  # fmt: skip
     tail = [f"Refs #{int(folder.name.split('-')[0])}"] if refs else []
     tail.append(landed)
     return "\n\n".join([*paragraphs, "\n".join(tail)]) + "\n"
@@ -2510,6 +2518,11 @@ def _land_step(root: Path, ident: str, by: str) -> int:
         flags, why, plain = _ship_args(root, folder)
         if why:
             return _land_refused(root, folder, out, why, plain)
+        # A patch round done before this first commit goes into it, its record and paragraph with
+        # it (480): read here, before the first write, so a round that won't read refuses first.
+        patches, why = _patch_plan(root, folder)
+        if why:
+            return _land_refused(root, folder, out, why, None)
         if not _set_impact(folder / "intent.md", impact):
             return factory.emit(
                 {**out, "refusals": ["no impact to set: intent.md has no impact: line"]}, 1
@@ -2526,6 +2539,11 @@ def _land_step(root: Path, ident: str, by: str) -> int:
         if (pre.get("risk") or {}).get("deep") and not _note_says(folder, factory.FRESH_RE):
             factory._note_line(folder, factory.FRESH_RE, factory.FRESH_SKIPPED)
         nits = factory.named_nits(root, folder)
+        # Each patch round's `.amended` record, in the folder ship stages whole, so the commit
+        # holds it and `land_message()` names the round (480); vouched, so a rerun writes none.
+        for item in patches:
+            if why := _write_amended(root, folder, item):
+                return _land_refused(root, folder, out, why, None)
         # Before ship stages the change's paths, so the step goes into the change's commit.
         factory._record_land(root, folder, "ship")
         code, _, said = factory._sdlc(["ship", folder.name, *flags], root, pinned=True)
@@ -2796,12 +2814,24 @@ def _amend_record(root: Path, folder: Path, also: list[str] = ()) -> str | None:
 
 
 def patch_unamended(root: Path, folder: Path) -> list[int]:
-    """The done patch rounds (`done_patches()`) of a change a train put back whose paths no vouched
-    `build/patch-<k>.amended` says are in its landing commit yet (R18), oldest first."""
+    """The done patch rounds (`done_patches()`) of change `folder` whose paths no vouched
+    `build/patch-<k>.amended` says are in its landing commit yet (R18), oldest first: at `stage:
+    test`, those its first landing commit takes in (480), and on a change a train put back, those
+    `_amend_patch()` amends into the commit it kept."""
     return sorted(
         k
         for k in factory.done_patches(root, folder)
         if not factory.vouched(root, folder, factory.patch_path(folder, k, "amended"))
+    )
+
+
+def patch_amended(root: Path, folder: Path) -> list[int]:
+    """The done patch rounds of change `folder` whose vouched `build/patch-<k>.amended` says they
+    are in its landing commit, oldest first: the rounds `land_message()` names (480)."""
+    return sorted(
+        k
+        for k in factory.done_patches(root, folder)
+        if factory.vouched(root, folder, factory.patch_path(folder, k, "amended"))
     )
 
 
@@ -2816,47 +2846,88 @@ def _patched_line(folder: Path, k: int, ask: dict) -> str:
     return f"Patched (patch-{k}): " + ("; ".join(said) or "the person's words")
 
 
+def _patch_item(root: Path, folder: Path, k: int, ask: dict | None) -> tuple[dict, str | None]:
+    """What done patch round `k`, its ask record `ask` (None when it won't read), puts in the
+    landing commit (480): `{k, ask, paths, line, record, text}`, its paths those that differ from
+    the ask record's `BASE-TREE` outside the change folders (`_patch_diff()`), kept to the ones the
+    index holds or the worktree still has, its `Patched (patch-<k>): …` paragraph
+    (`_patched_line()`), and its `build/patch-<k>.amended` record's path and text. The one reading
+    both the first landing commit (`_patch_plan()`) and `_amend_patch()` take. Or why it can't."""
+    if ask is None:
+        return {}, f"patch round {k}'s ask record won't read"
+    _, paths = factory._patch_diff(root, ask["base"])
+    if paths is None:
+        return {}, f"git couldn't read patch round {k}'s diff or the worktree's status"
+    # A path git never tracked and now gone (an untracked file there as the round opened,
+    # removed since) differs from the round's tree but has nothing to stage.
+    listed = factory._git_z(root, "ls-files", "-z", "--", *paths) if paths else None
+    tracked = set(listed or [])
+    paths = [p for p in paths if p in tracked or (root / p).exists()]
+    return {
+        "k": k, "ask": ask, "paths": paths, "line": _patched_line(folder, k, ask),
+        "record": factory.patch_path(folder, k, "amended"),
+        "text": "".join(f"{p}\n" for p in paths) or "none\n",
+    }, None  # fmt: skip
+
+
+def _patch_plan(root: Path, folder: Path) -> tuple[list[dict], str | None]:
+    """Each done patch round not yet in a landing commit (`patch_unamended()`), oldest first, as
+    `_patch_item()` reads it: for a change's first landing commit, read before anything is
+    written, nothing staged between one round's reading and the next (480). Or why it can't."""
+    asks = factory.patch_asks(root, folder)
+    plan = []
+    for k in patch_unamended(root, folder):
+        item, why = _patch_item(root, folder, k, asks.get(k))
+        if why:
+            return [], why
+        plan.append(item)
+    return plan, None
+
+
+def _write_amended(root: Path, folder: Path, item: dict) -> str | None:
+    """Patch round `item`'s `build/patch-<k>.amended` record (`_patch_plan()`), vouched before it
+    is written: why not, or None."""
+    record = item["record"]
+    try:
+        factory._vouch(root, folder, record, item["text"])
+    except OSError as e:
+        return f"couldn't vouch for {record.relative_to(folder).as_posix()}: {e}"
+    record.write_text(item["text"], encoding="utf-8", newline="\n")
+    return None
+
+
 def _amend_patch(root: Path, folder: Path) -> str | None:
     """A change a train put back keeps its landing commit, so `land` amends each done patch round
-    (`patch_unamended()`) into it (R18): its paths staged with the folder, and a `Patched
-    (patch-<k>): …` paragraph (`_patched_line()`) put just before the message's last paragraph, its
-    trailers, once. Refused, naming them, while an untracked path outside the folder that the ask
-    record listed as there before the round is still there. `build/patch-<k>.amended`, vouched,
-    names the paths, so a rerun amends nothing twice. Why not, or None."""
+    built since (`patch_unamended()`) into it (R18): its paths staged with the folder, and a
+    `Patched (patch-<k>): …` paragraph (`_patched_line()`) put just before the message's last
+    paragraph, its trailers, once. Refused, naming them, while an untracked path outside the folder
+    that the ask record listed as there before the round is still there. `build/patch-<k>.amended`,
+    vouched, names the paths, so a rerun amends nothing twice. A round done before the first
+    landing commit is taken in by that commit itself, from the same reading (`_patch_item()`,
+    480), each round here read after the one before it is staged. Why not, or None."""
     asks = factory.patch_asks(root, folder)
     rel = folder.relative_to(root).as_posix()
     for k in patch_unamended(root, folder):
-        ask = asks.get(k)
-        if ask is None:
-            return f"patch round {k}'s ask record won't read"
-        _, paths = factory._patch_diff(root, ask["base"])
+        item, why = _patch_item(root, folder, k, asks.get(k))
+        if why:
+            return why
+        ask, paths = item["ask"], item["paths"]
         entries = _status_entries(root)
-        if paths is None or entries is None:
+        if entries is None:
             return f"git couldn't read patch round {k}'s diff or the worktree's status"
         there = set(_all_untracked_outside(entries, folder, root))
         if strays := sorted(set(ask["untracked"]) & there):
             return ("untracked outside the change's folder, there before patch round "
                     f"{k} opened: {', '.join(strays)}")  # fmt: skip
-        # A path git never tracked and now gone (an untracked file there as the round opened,
-        # removed since) differs from the round's tree but has nothing to stage.
-        listed = factory._git_z(root, "ls-files", "-z", "--", *paths) if paths else None
-        tracked = set(listed or [])
-        paths = [p for p in paths if p in tracked or (root / p).exists()]
         message = factory._git(root, "log", "-1", "--format=%B") or ""
         if f"\n{factory.LANDED}: " not in "\n" + message:
             return "HEAD isn't the landing's commit, so the patch has nothing to be amended into"
-        line = _patched_line(folder, k, ask)
         if f"Patched (patch-{k}): " not in message:
             parts = message.strip("\n").split("\n\n")
-            parts.insert(max(len(parts) - 1, 1), line)
+            parts.insert(max(len(parts) - 1, 1), item["line"])
             message = "\n\n".join(parts) + "\n"
-        record = factory.patch_path(folder, k, "amended")
-        text = "".join(f"{p}\n" for p in paths) or "none\n"
-        try:
-            factory._vouch(root, folder, record, text)
-        except OSError as e:
-            return f"couldn't vouch for {record.relative_to(folder).as_posix()}: {e}"
-        record.write_text(text, encoding="utf-8", newline="\n")
+        if why := _write_amended(root, folder, item):
+            return why
         if _stage(root, rel, *paths) is None:
             return f"git couldn't stage patch round {k}'s paths"
         done = _git_run(root, ["commit", "-q", "--amend", "-F", "-"], input=message)
