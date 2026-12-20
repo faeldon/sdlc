@@ -993,6 +993,12 @@ BEHIND_SAID = (
     "brought up to date on the base before its first stack, a conflict git can't settle left out "
     "for you to resolve by hand"
 )
+# What the gate's clause says of a reused gate (484 R9): whether one is reused is decided after
+# the yes, as the base moves, so the question names it whenever it gates.
+REUSE_SAID = (
+    "a change alone on the base reusing its round gate where that passed on the tree that lands, "
+    "running only what a round check left out"
+)
 
 
 # Each signal's kind (216 R25), in the order `land_signals()` can give them: what autopilot's
@@ -1547,7 +1553,9 @@ def land_question(
     each only when
     some change in the batch has one, and the cases' total ceiling, the sum of each change's own
     cap (313 R16); what the train does (stacked in this order, gated once at the
-    tip, a red tip bisected and the change at fault left out, a conflict resolved by one landing
+    tip, a change alone on the base reusing its round gate as `reusable_gate()` allows
+    (`REUSE_SAID`, 484 R9), a red tip bisected and the change at fault left out, a conflict
+    resolved by one landing
     agent and reviewed again, closed in order); the most times it follows `base` moving
     (`land.moves`, the default's when none is given), a move of the register alone aside (270);
     and its four answers, `yes, with a change` (a fix, another impact, or both, 275 R2) among
@@ -1622,8 +1630,8 @@ def land_question(
         parts.append("what its changes set for a close to run taking effect as shown")
     resolved = "a conflict resolved by one landing agent and reviewed again"
     gate = (
-        "gated once at the tip (a red tip bisected, the change at fault left out with why and "
-        f"the rest landed; {resolved})"
+        f"gated once at the tip ({REUSE_SAID}; a red tip bisected, the change at fault left out "
+        f"with why and the rest landed; {resolved})"
         if gated
         else f"not gated, since {base} names no [commands] check ({resolved})"
     )
@@ -2783,7 +2791,9 @@ def _neither_side(root: Path, path: str) -> bool:
     return mine is None or mine not in sides
 
 
-def _amend_record(root: Path, folder: Path, also: list[str] = ()) -> str | None:
+def _amend_record(
+    root: Path, folder: Path, also: list[str] = (), message: str | None = None
+) -> str | None:
     """The landing's own record (its gate, its review, a resolved conflict's marker, the run's
     costs), written after the change's commit, amended into that commit, so the change lands as
     one commit, and `sdlc.py base` and `close` find the worktree clean. Why not, or None: anything
@@ -2792,7 +2802,8 @@ def _amend_record(root: Path, folder: Path, also: list[str] = ()) -> str | None:
     record. An
     untracked path outside the folder that the base branch ignores is not counted at all
     (`_base_ignored()`, 405): it can never land, and stays where it is. A tracked one always
-    counts."""
+    counts. With `message`, the commit's message becomes it in the same amend, or in one of its
+    own with nothing to amend in (`_landed_gate()`, 484 R11)."""
     entries = _status_entries(root)
     if entries is None:
         return "git status couldn't be read"
@@ -2802,11 +2813,18 @@ def _amend_record(root: Path, folder: Path, also: list[str] = ()) -> str | None:
     stray = [p for p in dirty if not p.startswith(rel) and p not in also]
     if stray:
         return f"uncommitted outside the change's folder: {', '.join(stray)}"
-    if dirty:
-        if f"\n{factory.LANDED}: " not in "\n" + (
-            factory._git(root, "log", "-1", "--format=%B") or ""
-        ):
-            return "HEAD isn't the landing's commit, so its record has nothing to be amended into"
+    said = factory._git(root, "log", "-1", "--format=%B") if dirty or message else ""
+    if (dirty or message) and f"\n{factory.LANDED}: " not in "\n" + (said or ""):
+        return "HEAD isn't the landing's commit, so its record has nothing to be amended into"
+    if message:
+        if dirty:
+            _stage(root, rel, *also)
+        how = [] if dirty else ["--only"]
+        done = _git_run(root, ["commit", "-q", "--amend", *how, "--cleanup=whitespace", "-F", "-"],
+                        input=message)  # fmt: skip
+        if done.returncode:
+            return "the landing's record couldn't be added to the commit"
+    elif dirty:
         _stage(root, rel, *also)
         if factory._git(root, "commit", "-q", "--amend", "--no-edit") is None:
             return "the landing's record couldn't be added to the commit"
@@ -3042,7 +3060,7 @@ def _land_close_step(root: Path, ident: str) -> int:
             why = (f"{base} moved since {folder.name} was gated: run /sdlc-factory:land again, "
                    "which stacks it on the base anew")  # fmt: skip
             return _close_stopped(root, folder, why)
-        if why := _amend_record(root, folder):
+        if why := _landed_gate(root, folder):
             return _close_stopped(root, folder, why, _amend_plain(why, num))
     else:
         state, mine = named
@@ -3059,7 +3077,7 @@ def _land_close_step(root: Path, ident: str) -> int:
             if not register_only(root, state["expected"], tip, live):
                 return _train_moved(root, folder, state, tip)
             _train_followed(root, state, tip)
-        if why := _amend_record(root, folder):
+        if why := _landed_gate(root, folder):
             return _close_stopped(root, folder, why, _amend_plain(why, num))
         if not merged and mine.get("on") and mine["on"] != tip:
             # Past the `Close` commits of the changes before it, and a move of the register
@@ -3184,6 +3202,58 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     if done.returncode:
         return f"the landing couldn't be recorded as the person's: {done.stderr.strip()[-300:]}"
     return None
+
+
+# How a landed change was gated (484 R11), the last field of its `Sdlc-Landed` line.
+GATE_KINDS = ("full", "reused", "rest", "train", "none")
+GATE_FIELD_RE = re.compile(r" gate=\S*")
+
+
+def _attempt_kind(exit_: str | None, scope: str | None) -> str:
+    """A change's own covering attempt as a `gate=` kind: `reused` for a reused PASS, `rest` for
+    a `land_rest` run, else `full` (484 R11)."""
+    return "reused" if exit_ == "reused" else "rest" if scope == "land_rest" else "full"
+
+
+def gate_kind(root: Path, folder: Path) -> str | None:
+    """How change `folder`'s landing was gated (484 R11), from the passing attempt that covers it:
+    in a train, the newest PASS among the gates it took part in (`_train_took_part()`), `train`
+    when that one is on a later change's commit; outside one, the newest PASS in its own
+    `build/land-<n>.gate.md`. With none, `none` when the base branch names no `[commands] check`
+    (asked only then, 326), else None: no covering attempt to read."""
+    named = train_names(root, folder)
+    if named:
+        took = _train_took_part(root, named[0], folder.name)
+        tip = next((g for g in reversed(took) if g["verdict"] == "PASS"), None)
+        if tip is not None:
+            mine = tip["change"] == folder.name
+            return _attempt_kind(tip["exit"], tip.get("scope")) if mine else "train"
+    else:
+        path = factory.land_gate_path(folder, factory.land_round(folder) or 1)
+        attempts = (factory.read_gate_file(path) or {"attempts": []})["attempts"]
+        tip = next((a for a in reversed(attempts) if a["verdict"] == "PASS"), None)
+        if tip is not None:
+            return _attempt_kind(tip["exit"], tip["scope"])
+    base = named[0]["base"] if named else factory._base(root)
+    return "none" if base is not None and factory._base_check(root, base) is None else None
+
+
+def _landed_gate(root: Path, folder: Path) -> str | None:
+    """`land --close`'s amend of the landing's record into its commit (`_amend_record()`), its
+    `Sdlc-Landed:` line given `gate=<kind>` (`gate_kind()`) in the same amend, written last, any
+    `gate=` before it replaced, the line's other keys as they were (484 R11). Read after the
+    train's record is written, so git is asked nothing it wasn't already (326). A rerun that finds
+    the field current changes nothing it wouldn't have, and with no kind to read the line is left
+    as it is. Why not, or None."""
+    kind = gate_kind(root, folder)
+    message = factory._git(root, "log", "-1", "--format=%B") if kind else None
+    found = re.search(rf"^{re.escape(factory.LANDED)}: .*$", message or "", re.M)
+    text = None
+    if found is not None:
+        line = GATE_FIELD_RE.sub("", found.group(0)).rstrip() + f" gate={kind}"
+        if line != found.group(0):
+            text = (message[: found.start()] + line + message[found.end() :]).strip() + "\n"
+    return _amend_record(root, folder, message=text)
 
 
 def _untracked_outside(entries: list[tuple[str, str]], folder: Path, root: Path) -> list[str]:
@@ -3479,6 +3549,11 @@ def train_record(state: dict, name: str, gates: list[dict]) -> str:
     tip = next((g for g in reversed(gates) if g["verdict"] == "PASS"), None)
     if tip:
         lines.append(f"TIP GATE: PASS {tip['commit'][:12]} {tip['file']}")
+    if tip and (said := _gate_reused(tip)):
+        # The round attempt the tip's gate stood on (484 R6); never a `GATE:` line.
+        ran = f" then {said['ran']}" if said["ran"] else ""
+        lines.append(f"REUSED GATE: {said['from']} attempt {said['attempt']} tree "
+                     f"{said['tree'][:12]}{ran}")  # fmt: skip
     lines += [f"GATE: {g['prefix']} {g['verdict']} {g['commit'][:12]} {g['file']}" for g in gates]
     return "\n".join(lines) + "\n"
 
@@ -3886,6 +3961,8 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
     gate = _train_gate(main, cfg, state, trees) or _train_build(main, state, trees)
     if reused := state.pop("reused", None):
         out["reused"] = reused  # said once, in the reading that reused it (427)
+    if reused := state.pop("gate_reused", None):
+        out["gate_reused"] = reused  # and a gate's, once (484 R6)
     write_train(main, state)  # the gates read, for `_land_gate_state()` under `land_verdict()`
     if gate is not None:
         if gate["next"] == "stop":
@@ -3980,6 +4057,33 @@ def _ungated(main: Path, base: str) -> str | None:
 
 
 def _train_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> dict | None:
+    """`_named_gate()`'s step, but that a `gate` it names on a change whose round gate passed on
+    the tree that lands (`reusable_gate()`, 484) is settled: a full-scope one by a reused PASS
+    (`_reuse_gate()`), read back as the prefix's verdict, and the step named again; a round-scope
+    one, when `land_rest_for()` gives one, names it in the step's `rest`, which `gate --land` runs
+    in `check`'s place. Each reuse settles a prefix, so the loop ends. A folder the leak scan
+    refuses (`leak_lines()`, 484 D6) is never reused: its `gate` is named, and is red."""
+    for _ in range(len(train_live(state)) + 1):
+        step = _named_gate(main, cfg, state, trees)
+        if step is None or step["next"] != "gate":
+            return step
+        name = step["change"]
+        found = reusable_gate(state, name)
+        if found is None:
+            return step
+        tree = trees[name]
+        if found["scope"] == "full" and leak_lines(tree, tree / factory.work_rel(tree) / name):
+            return step
+        if found["scope"] != "full":
+            if rest := land_rest_for(trees[name], state["base"], found):
+                step["rest"] = rest[0]
+            return step
+        if why := _reuse_gate(trees[name], name, state["changes"][name]["stacked"], found):
+            return {"next": "stop", "reason": why}
+    return step
+
+
+def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> dict | None:
     """The gate's step, or None when the tip is green or no gate is due: `gate` at the tip (no
     attempt on the stack as it stands), `gate` at a bisected prefix, `eject` of the change at
     fault (the last of the first red prefix), or `stop` when the first change is ejected twice
@@ -4204,6 +4308,149 @@ def _reuse_build(tree: Path, name: str, stacked: str, found: dict) -> str | None
     return None
 
 
+# A round or patch gate's record, by its name in `build/`, and what a reused gate's `Reused:` line
+# names (484 R3): `<round-N|patch-k> attempt <i>, tree <id16>`.
+ROUND_GATE_RE = re.compile(r"^(round|patch)-(\d+)\.gate\.md$")
+REUSED_GATE_RE = re.compile(r"^((?:round|patch)-\d+) attempt (\d+), tree ([0-9a-f]+)$")
+
+
+def _round_sources(folder: Path) -> list[tuple[str, Path]]:
+    """Change `folder`'s round and patch gate records, as `(round-N|patch-k, path)`, newest first:
+    the patch rounds by `k` descending, then the build rounds by `N` descending (484 R2 d)."""
+    found = []
+    for path in (folder / "build").glob("*.gate.md"):
+        if m := ROUND_GATE_RE.match(path.name):
+            found.append(
+                (m.group(1) == "patch", int(m.group(2)), f"{m.group(1)}-{m.group(2)}", path)
+            )
+    found.sort(reverse=True)
+    return [(name, path) for _, _, name, path in found]
+
+
+def reusable_gate(state: dict, name: str) -> dict | None:
+    """The round attempt a landing gate on change `name`, at its stacked commit `S`, may stand on
+    (484 R2), or None, which gates as before. The one place this is decided. None unless:
+    no live change calls for `[commands] build` (`build_due()`); `name` resolved no conflict while
+    stacking (no `runs/land-resolved`, no `conflict` or `replayed` in its entry); and the newest
+    attempt, of its vouched round and patch gate records (`_round_sources()`, attempts newest
+    first), whose `Worktree:` tree git still holds and differs from `S`'s only in the register
+    and the change's own folder, is a PASS (whose tree the check left as it found it) by the base
+    branch's current `check` (scope `full`) or `round_check` (scope `round`), that ran with no
+    untracked path outside the change folders (`Untracked:`: a check reading git's index never
+    saw it, 217 R2). An unvouched record
+    is passed over, and an attempt with no `Worktree:` line never matches. The tree comparison
+    lets only a change alone on the base match: in a stack, the changes under it differ.
+    `{from, attempt, tree, scope, command, changed}`."""
+    mine = state["changes"][name]
+    stacked, where, base = mine.get("stacked"), mine.get("worktree"), state["base"]
+    if not stacked or not where:
+        return None
+    tree = Path(where)
+    folder = tree / factory.work_rel(tree) / name
+    if mine.get("conflict") or mine.get("replayed") or (folder / "runs" / "land-resolved").exists():
+        return None
+    # The cheap tests first, git asked nothing for a change with no round gate on its tree (326).
+    found = _matching_attempt(tree, folder, name, stacked)
+    if found is None or found["verdict"] != "PASS" or found["exit"] == "reused":
+        return None
+    if found["untracked"]:
+        return None  # a path the check's `git ls-files` never saw, committed since (217 R2)
+    key = "check" if found["scope"] == "full" else "round_check"
+    if found["command"] is None or found["command"] != factory._base_command(tree, base, key):
+        return None
+    for other in train_live(state):
+        there = state["changes"][other].get("worktree")
+        if not there or build_due(Path(there), base):
+            return None
+    return {k: found[k] for k in ("from", "attempt", "tree", "scope", "command", "changed")}
+
+
+def _matching_attempt(tree: Path, folder: Path, name: str, stacked: str) -> dict | None:
+    """The newest attempt of change `name`'s vouched round and patch gate records whose
+    `Worktree:` tree git still holds and differs from commit `stacked` only in the register and the
+    change's own folder, with its `from` and `attempt` and its tree as `tree`; None with none.
+    The newest on the tree that lands decides: an older PASS never overrules it (484 R2 d)."""
+    register, own = factory.INBOX.as_posix(), f"{factory.work_rel(tree)}/{name}/"
+    for origin, path in _round_sources(folder):
+        attempts = (factory.read_gate_file(path) or {"attempts": []})["attempts"]
+        if not any(a["worktree"] for a in attempts) or not factory.vouched(tree, folder, path):
+            continue
+        for i in range(len(attempts), 0, -1):
+            attempt = attempts[i - 1]
+            if not attempt["worktree"]:
+                continue
+            paths = factory._git_z(tree, "diff-tree", "-r", "--name-only", "-z", "--no-renames",
+                                   attempt["worktree"], stacked)  # fmt: skip
+            if paths is None or any(p != register and not p.startswith(own) for p in paths):
+                continue
+            return {**attempt, "from": origin, "attempt": i, "tree": attempt["worktree"]}
+    return None
+
+
+def land_rest_for(tree: Path, base: str, found: dict | None) -> tuple[str, dict] | None:
+    """What a landing gate on the change in `tree` runs in `check`'s place when `found`, its
+    `reusable_gate()`, is a round-scope attempt (484 R4): the base branch's `[commands] land_rest`
+    and the `ROUND_ENV` it is told, the landing's own changed paths and fork
+    (`_changed_with_fork()`), only when those paths' digest is the attempt's `Changed:`, so it is
+    told what the round check was. None otherwise, which runs `check`."""
+    if not found or found["scope"] != "round" or not found.get("changed"):
+        return None
+    command = factory._base_command(tree, base, "land_rest")
+    if command is None:
+        return None
+    fork, paths = factory._changed_with_fork(tree, base)
+    joined = "\n".join(paths)
+    if fork is None or factory.changed_digest(joined) != found["changed"]:
+        return None
+    return command, dict(zip(factory.ROUND_ENV, (joined, fork), strict=True))
+
+
+def leak_lines(root: Path, folder: Path) -> list[str]:
+    """Each line the repo's leak scan refuses (`factory.forbidden_lines()`: a home path, a change
+    cited by its bare number, a term of the main checkout's `.sdlc/terms.local`) in change
+    `folder`'s folder and, in a train, in each live change's stacked under it, read from its own
+    worktree, as `<change>/<path>:<line>`, the text never quoted (484 D6). A landing gate is red
+    while one is left, a reused or `land_rest` one too: either may never run the scan `check`
+    does, and close pushes what the folders hold."""
+    folders = [folder]
+    if named := train_names(root, folder):
+        state, live = named[0], train_live(named[0])
+        folders = []
+        for name in live[: live.index(folder.name) + 1]:
+            where = state["changes"][name].get("worktree")
+            tree = Path(where) if where and name != folder.name else None
+            folders.append(tree / factory.work_rel(tree) / name if tree else folder.parent / name)
+    return [f"{f.name}/{line}" for f in folders for line in factory.forbidden_lines(f, root)]
+
+
+def _reuse_gate(tree: Path, name: str, stacked: str, found: dict) -> str | None:
+    """Append a reused PASS to change `name`'s landing gate record, on its stacked commit, naming
+    the round attempt it stands on (484 R3), vouched before it is written, as `_reuse_build()`
+    writes one; `Exit: reused` and no `Seconds:`, since nothing ran. Why it couldn't, or None."""
+    folder = tree / factory.work_rel(tree) / name
+    path = factory.land_gate_path(folder, factory.land_round(folder) or 1)
+    attempt = len((factory.read_gate_file(path) or {"attempts": []})["attempts"]) + 1
+    section = (
+        f"## Attempt {attempt}\n\nVerdict: PASS\nCommand: {found['command']}\n"
+        f"Reused: {found['from']} attempt {found['attempt']}, tree {found['tree'][:16]}\n"
+        f"Build: {stacked[:16]}\nExit: reused\nTree: unchanged\n\n"
+        f"Last {factory.GATE_TAIL} lines of its output:\n\n"
+        f"    gate: reused from {found['from']}: the tree that lands is the tree it passed, but "
+        "for the register and the change's own folder\n"
+    )
+    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
+    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
+    text = f"GATE: PASS\n{earlier}\n{section}"
+    try:
+        factory._vouch(tree, folder, path, text)
+    except OSError as e:
+        return (f"couldn't vouch for {path.relative_to(folder).as_posix()}, so reused no gate: "
+                f"{e}")  # fmt: skip
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return None
+
+
 def _forged_reason(forged: list[str]) -> str:
     """The train's stop for records the script didn't write (199)."""
     return (f"{', '.join(forged)} isn't a record the script wrote: remove it, run its gate "
@@ -4267,8 +4514,24 @@ def _read_gates(main: Path, state: dict, trees: dict[str, Path]) -> list[str]:
                 "change": name, "commit": stacked, "attempt": i, "verdict": attempt["verdict"],
                 "exit": attempt["exit"], "prefix": train_live(state).index(name) + 1,
                 "file": f"{name}/{path.relative_to(folder).as_posix()}",
+                "scope": attempt["scope"], "command": attempt["command"],
+                "reused": attempt["reused"],
             })  # fmt: skip
+            if said := _gate_reused(state["gates"][-1]):
+                state["gate_reused"] = said  # said once, in the reading that first reads it
     return forged
+
+
+def _gate_reused(gate: dict) -> dict | None:
+    """What a train's gate entry says of a reuse (484 R6): for a PASS that stands on a round
+    attempt (its `Reused:` line), `{change, from, attempt, tree, ran}`, `ran` the `land_rest`
+    command it ran or None for a reused PASS that ran nothing; else None."""
+    m = REUSED_GATE_RE.match(gate.get("reused") or "")
+    if gate["verdict"] != "PASS" or not m:
+        return None
+    ran = gate.get("command") if gate.get("scope") == "land_rest" else None
+    return {"change": gate["change"], "from": m.group(1), "attempt": int(m.group(2)),
+            "tree": m.group(3), "ran": ran}  # fmt: skip
 
 
 # The fix a put-back took off the change's branch, by the id of the person's ticked `(person,
@@ -4699,12 +4962,14 @@ def _deploy_stop(name: str, nxt: str, out: dict) -> dict | None:
 def _run_end(
     main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
     released: list[dict] | None = None, deploys: list[dict] | None = None,
+    gates_reused: list[dict] | None = None,
 ) -> int:  # fmt: skip
     """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`,
     `register_moves`, `gates`,
     `ungated`, `ejected` with each one's `reason` and `cause`), the undo of each ejection it
     made, `released`, each hold its closes released (303 R8), as `land --close` gave them,
-    `deploys`, each close's deploy as it reported it (448 R13), and `done` or `stopped`. A stop
+    `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
+    reading said a landing gate stood on (484 R6), and `done` or `stopped`. A stop
     that names a change is recorded in its
     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
     recorded its own."""
@@ -4721,7 +4986,8 @@ def _run_end(
     else:
         keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
         summary = {k: reading.get(k) for k in keys}
-    out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or []}
+    out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],
+           "gates_reused": gates_reused or []}  # fmt: skip
     if stopped is None:
         return factory.emit({**out, "done": True})
     record = stopped.pop("record", False)
@@ -4782,11 +5048,13 @@ def _run_steps(main: Path) -> int:
     undos: list[dict] = []
     released: dict[str, dict] = {}
     deploys: list[dict] = []
+    reused_gates: list[dict] = []
     reading: dict = {}
     last = None
 
     def end(stopped: dict | None = None) -> int:
-        return _run_end(main, reading, undos, stopped, list(released.values()), deploys)
+        return _run_end(main, reading, undos, stopped, list(released.values()), deploys,
+                        reused_gates)  # fmt: skip
 
     while True:
         if cancel is not None and cancel.is_file():
@@ -4819,6 +5087,10 @@ def _run_steps(main: Path) -> int:
         last = key
         if reused := reading.get("reused"):
             print(f"train: build reused from {reused['from']} on {reused['change']}",
+                  file=sys.stderr, flush=True)  # fmt: skip
+        if reused := reading.get("gate_reused"):
+            reused_gates.append(reused)
+            print(f"train: gate reused from {reused['from']} on {reused['change']}",
                   file=sys.stderr, flush=True)  # fmt: skip
         print(f"train: {nxt} {name or ''}".rstrip(), file=sys.stderr, flush=True)
         groups, stopped = _run_plan(main, reading)

@@ -455,8 +455,20 @@ GATE_FIXES = 2
 ROUND_ENV = ("SDLC_CHANGED", "SDLC_FORK")
 # The most bytes of joined paths a round check is told; past it, the round runs `check`.
 CHANGED_MAX = 16384
-# A round check's attempt says so on the line after `Command:`; an attempt without it is full.
-SCOPE_RE = re.compile(r"^Scope: (round)\s*$")
+# A round check's attempt says so on the line after `Command:`, as does a landing's run of the
+# base branch's `land_rest` (484 R4); an attempt without it is full.
+SCOPE_RE = re.compile(r"^Scope: (round|land_rest)\s*$")
+# What a build or patch round's attempt ran on (484 R1): `worktree_tree()` of the checkout, taken
+# in the slot before the check ran, and, for a round-scope attempt, the sha256 of the exact
+# `SDLC_CHANGED` it was told. A landing may reuse the attempt on a tree that matches
+# (`landing.reusable_gate()`). A landing's attempt that stands on one names it on `Reused:`.
+WORKTREE_RE = re.compile(r"^Worktree: ([0-9a-f]+)\s*$")
+# How many paths outside the change folders were untracked when it ran (484): a check reading
+# git's index (`git ls-files`) saw none of them, and sees them once `land` commits them, so a
+# landing never stands on such an attempt (217 R2). No line is none.
+UNTRACKED_RE = re.compile(r"^Untracked: (\d+)\s*$")
+CHANGED_RE = re.compile(r"^Changed: ([0-9a-f]{64})\s*$")
+REUSED_LINE_RE = re.compile(r"^Reused: (.+?)\s*$")
 # The most paths an answer's round may change and still be reviewed narrowed (`answer_round()`):
 # past it, the round's reviewers are the run's whole list again.
 ANSWER_DELTA_PATHS = 5
@@ -1729,6 +1741,21 @@ def _changed_with_fork(root: Path, base: str) -> tuple[str | None, list[str]]:
     untracked = _git_z(root, "ls-files", "-z", "--others", "--exclude-standard")
     paths = (tracked or []) + (untracked or [])
     return fork or None, sorted({p for p in paths if p and not p.startswith(work_rel(root) + "/")})
+
+
+def changed_digest(changed: str) -> str:
+    """The sha256 of a round check's exact `SDLC_CHANGED` text (484 R1): what its attempt's
+    `Changed:` line holds, and what a landing's own list must match to run `land_rest` (R4)."""
+    return hashlib.sha256(changed.encode("utf-8")).hexdigest()
+
+
+def _unseen_paths(root: Path) -> list[str]:
+    """The untracked paths in checkout `root` outside the change folders and the id counter `new`
+    writes beside them (`COUNTER`, untracked until ship commits it) (484): what a check reading
+    git's index can't see until they are committed. [] when git can't say."""
+    work = work_rel(root) + "/"
+    found = _git_z(root, "ls-files", "-z", "--others", "--exclude-standard") or []
+    return [p for p in found if p and not p.startswith(work) and p != COUNTER]
 
 
 def _changed_paths(root: Path, base: str) -> list[str]:
@@ -5387,7 +5414,10 @@ def land_checks_path(folder: Path, n: int) -> Path:
 def read_gate_file(path: Path) -> dict | None:
     """A gate file's attempts, oldest first, or None when there is none: each its verdict, build,
     exit, the command it ran (None before the `Command:` line), its `scope` (`round` for a round
-    check's attempt, else `full`) and its output's tail, unindented ([] for none)."""
+    check's attempt, `land_rest` for a landing's remainder, else `full`), the tree it ran on
+    (`worktree`), its changed paths' digest (`changed`), the attempt it stands on (`reused`), each
+    None when absent (484 R1), how many paths outside the change folders were untracked as it ran
+    (`untracked`, 0 when absent), and its output's tail, unindented ([] for none)."""
     if not path.is_file():
         return None
     attempts: list[dict] = []
@@ -5396,7 +5426,8 @@ def read_gate_file(path: Path) -> dict | None:
         # The gate's output is indented, so a line of it never reads as a record's.
         if line.startswith("## Attempt "):
             attempts.append({"verdict": None, "build": None, "exit": None, "command": None,
-                             "scope": "full", "tail": []})  # fmt: skip
+                             "scope": "full", "worktree": None, "changed": None,
+                             "untracked": 0, "reused": None, "tail": []})  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
             attempts[-1]["tail"].append(line[4:])
@@ -5404,6 +5435,14 @@ def read_gate_file(path: Path) -> dict | None:
             attempts[-1]["command"] = line[len("Command: ") :].strip()
         elif attempts and (m := SCOPE_RE.match(line)):
             attempts[-1]["scope"] = m.group(1)
+        elif attempts and (m := WORKTREE_RE.match(line)):
+            attempts[-1]["worktree"] = m.group(1)
+        elif attempts and (m := CHANGED_RE.match(line)):
+            attempts[-1]["changed"] = m.group(1)
+        elif attempts and (m := UNTRACKED_RE.match(line)):
+            attempts[-1]["untracked"] = int(m.group(1))
+        elif attempts and (m := REUSED_LINE_RE.match(line)):
+            attempts[-1]["reused"] = m.group(1)
         elif attempts and TAIL_RE.match(line):
             in_tail = True
         elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):
@@ -6262,6 +6301,17 @@ def forbidden_lines(folder: Path, root: Path | None = None) -> list[str]:
             if pattern.search(line) or (reply and any(s.search(line) for s in hosted))
         ]
     return found
+
+
+def _leak_output(leaks: list[str]) -> str:
+    """A landing gate's output for the lines the leak scan refuses (`landing.leak_lines()`, 484
+    D6): each `<change>/<path>:<line>`, never the text, and the command that rewrites them."""
+    said = "\n".join(f"  {line}" for line in leaks)
+    return (
+        "gate: not run: the leak scan refuses these lines in the change folders close would push "
+        "(a home path, a change cited by its bare number, a term in .sdlc/terms.local):\n"
+        f"{said}\nrewrite them (factory.py defuse <id> rewrites the shapes), then land again\n"
+    )
 
 
 @memo_call
@@ -8182,7 +8232,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     if command is None:
         why = f"the base branch's .sdlc/config.toml has no [commands] {key}"
         return emit({"refusals": [why]}, 1)
-    scope, fallback, extra = "full", None, None
+    scope, fallback, extra, rest, ran_on, unseen, leaks = "full", None, None, None, None, 0, []
     if patch:
         # A patch round's gate (456 R12): `round_check`, told the paths that differ from the
         # round's `BASE-TREE`, else `check`; its build the round's own diff.
@@ -8209,6 +8259,17 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
             n = 1
         if n == 0:
             return emit({"refusals": ["no landing round is under way: run land first"]}, 1)
+        named = None if build else landing.train_names(root, folder)
+        # 484 D6: the folders close pushes, scanned at every landing gate, whatever it would run;
+        # a hit is red with nothing run, so no reuse or remainder is looked for.
+        leaks = [] if build else landing.leak_lines(root, folder)
+        found = landing.reusable_gate(named[0], folder.name) if named and not leaks else None
+        if ran := landing.land_rest_for(root, base, found):
+            # 484 R4: what the round check left out, on the tree it passed, told the same paths.
+            (command, extra), scope = ran, "land_rest"
+            rest = {
+                "from": f"{found['from']} attempt {found['attempt']}, tree {found['tree'][:16]}"
+            }
         path = (land_build_path if build else land_gate_path)(folder, n)
         if why := _unvouched_refusal(root, folder, path):
             return emit({"change": folder.name, "refusals": [why]}, 1)
@@ -8229,40 +8290,49 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     level = "land" if land else "normal"
     machine = cfg["machine"]
     cpus = machine_share(machine["gate_weight"], machine["slots"])
-    try:
-        with machine_slots(
-            root,
-            machine,
-            folder.name,
-            "gate",
-            level,
-            step="build" if build else "gate",
-            record=folder,
-        ) as (slot, waited):
-            # Another worktree's close may have moved the base while this gate waited (326).
-            _git_forget()
-            before = _landing_hashes(root, base)
-            start = time.monotonic()
-            try:
-                done = _run_check(root, command, True, cpus, extra)
-                code, output = done.returncode, done.stdout + done.stderr
-                exit_text = str(code)
-            except subprocess.TimeoutExpired as e:
-                # A timeout's partial output is bytes even in text mode.
-                partial = [o.decode("utf-8", "replace") if isinstance(o, bytes) else o or "" for
-                           o in (e.stdout, e.stderr)]  # fmt: skip
-                code, output = None, "".join(partial) + f"\ntimed out after {GATE_TIMEOUT}s"
-                exit_text = "timeout"
-            except OSError as e:
-                code, output, exit_text = None, f"didn't run: {e}", "didn't run"
-            seconds = round(time.monotonic() - start, 1)
-            after = _landing_hashes(root, base)
-    except SlotWaitExpired as e:
-        # The check never ran, so it changed nothing.
-        before = after = {}
-        busy = dict(MEMORY_BUSY if isinstance(e, MemoryWaitExpired) else SLOT_BUSY)
+    if leaks:
+        # Red with nothing run, so no slot is taken: no check's verdict could clear it (484 D6).
+        slot, waited, seconds, before, after, busy = None, 0, 0.0, {}, {}, None
+        code, exit_text, output = None, "leak", _leak_output(leaks)
     else:
-        busy = parking.busy_of(code, output, cfg, root)
+        try:
+            with machine_slots(
+                root,
+                machine,
+                folder.name,
+                "gate",
+                level,
+                step="build" if build else "gate",
+                record=folder,
+            ) as (slot, waited):
+                # Another worktree's close may have moved the base while this gate waited (326).
+                _git_forget()
+                # The tree a round's attempt ran on (484 R1): a PASS leaves it as it found it, so
+                # the tree taken before the run is the tree that passed. A landing's records none.
+                ran_on = None if land else worktree_tree(root)
+                unseen = 0 if land else len(_unseen_paths(root))
+                before = _landing_hashes(root, base)
+                start = time.monotonic()
+                try:
+                    done = _run_check(root, command, True, cpus, extra)
+                    code, output = done.returncode, done.stdout + done.stderr
+                    exit_text = str(code)
+                except subprocess.TimeoutExpired as e:
+                    # A timeout's partial output is bytes even in text mode.
+                    partial = [o.decode("utf-8", "replace") if isinstance(o, bytes) else o or ""
+                               for o in (e.stdout, e.stderr)]  # fmt: skip
+                    code, output = None, "".join(partial) + f"\ntimed out after {GATE_TIMEOUT}s"
+                    exit_text = "timeout"
+                except OSError as e:
+                    code, output, exit_text = None, f"didn't run: {e}", "didn't run"
+                seconds = round(time.monotonic() - start, 1)
+                after = _landing_hashes(root, base)
+        except SlotWaitExpired as e:
+            # The check never ran, so it changed nothing.
+            before = after = {}
+            busy = dict(MEMORY_BUSY if isinstance(e, MemoryWaitExpired) else SLOT_BUSY)
+        else:
+            busy = parking.busy_of(code, output, cfg, root)
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
     # Busy only with the tree as the check found it: a check that edited the change and answered
     # busy is a failed attempt, or the next attempt's snapshot would take the edit in unseen.
@@ -8286,7 +8356,17 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     tail = tail or "    (no output)\n"
     tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
     # Only a round check's attempt says its scope, so a full one reads as it always has (R3).
-    said = "Scope: round\n" if scope == "round" else ""
+    said = f"Scope: {scope}\n" if scope != "full" else ""
+    # 484 R1, R4: the tree a round ran on and its changed paths' digest; a landing's remainder
+    # the round attempt it stands on.
+    if ran_on and not land:
+        said += f"Worktree: {ran_on}\n"
+    if ran_on and unseen:
+        said += f"Untracked: {unseen}\n"
+    if scope == "round" and extra:
+        said += f"Changed: {changed_digest(extra['SDLC_CHANGED'])}\n"
+    if rest is not None:
+        said += f"Reused: {rest['from']}\n"
     section = (
         f"## Attempt {attempt}\n\nVerdict: {verdict}\nCommand: {command}\n{said}"
         f"Build: {built}\nExit: {exit_text}\nPython: {python}\nSeconds: {seconds}\n"
@@ -8315,6 +8395,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     if patch:
         out.update(round=None, patch=n)
     out.update(exit=exit_text, seconds=seconds, waited=waited, slot=slot, tree=tree, scope=scope)
+    if rest is not None:
+        out["reused"] = rest["from"]
     if fallback:
         out["why"] = fallback
     out["to"] = path.relative_to(root).as_posix()
@@ -8332,7 +8414,11 @@ def cmd_gate(
     first line `BUILD:`; never in a build round. A build round runs `[commands] round_check` in
     `check`'s place when the base branch names both (`_round_command()`, 321), its attempt marked
     `Scope: round`, and the output names the `scope` (and `why`, when the round fell back to
-    `check`). PASS only on exit 0, within `GATE_TIMEOUT`, with
+    `check`). A round attempt records the tree it ran on (`Worktree:`) and a round-scope one its
+    changed paths' digest (`Changed:`, 484 R1). With `land`, in a train, on a change whose round
+    gate a landing may stand on with its remainder (`landing.land_rest_for()`), the base branch's
+    `[commands] land_rest` runs in `check`'s place, its attempt `Scope: land_rest` with a
+    `Reused:` line (R4). PASS only on exit 0, within `GATE_TIMEOUT`, with
     the tree as it found it. Writes only that file, its copy of the output holding no path of
     this machine's (`_placeholders()`): the record is committed with the change. git's answers
     are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken. With

@@ -1,5 +1,5 @@
 {
-  "version": "1.15.0",
+  "version": "2.0.0",
   "config_keys": [
     "archive.command",
     "archive.target",
@@ -12,6 +12,7 @@
     "commands.close_cleanup_runs",
     "commands.close_list",
     "commands.land_deploy",
+    "commands.land_rest",
     "commands.round_check",
     "commands.scan",
     "commands.worktree_setup",

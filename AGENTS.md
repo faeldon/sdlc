@@ -399,7 +399,10 @@ the host's deploy through `sdlc`'s close, never a deploy of its own, and the loo
 close whose deploy is owed or failed (`_deploy_stop()`): a batch lands as a train
 (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
 committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own
-rebase (`resolve --onto`), the gate run once at the tip and a red tip bisected by prefix, the change
+rebase (`resolve --onto`), the gate run once at the tip, but reused for a change alone on the base
+whose round gate passed on the tree that lands, or run as `[commands] land_rest`, what its round
+check left out (`reusable_gate()`, the one rule, 484; `gate=` on its `Sdlc-Landed:`), and a red
+tip bisected by prefix, the change
 at fault ejected back to its pre-train commit (`--eject`, `reset --keep`), and each closed in order
 by `land --close`, which rebases it onto the base past the `Close` commits before it and past a
 move of the register alone, never gated again (`register_only()`); after the yes, `train --run`

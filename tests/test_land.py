@@ -1357,9 +1357,11 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
     assert plain == (
         "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact as "
         "shown, or the one you give, "
-        "committed, stacked in this order on main, gated once at the tip (a red tip bisected, "
-        "the change at fault left out with why and the rest landed; a conflict resolved by one "
-        "landing agent and reviewed again), brought up to date as often as main moves while "
+        "committed, stacked in this order on main, gated once at the tip (a change alone on the "
+        "base reusing its round gate where that passed on the tree that lands, running only "
+        "what a round check left out; a red tip bisected, the change at fault left out with why "
+        "and the rest landed; a conflict resolved by one landing agent and reviewed again), "
+        "brought up to date as often as main moves while "
         "landing, up to 3 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
         "says? "
@@ -1387,9 +1389,11 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "acceptance checks run as shown, and again as stacked, its skills' cases run as shown (at "
         "most $10), its undone notes carried "
         "or dropped and its assumed decisions confirmed as shown, with how to recover shown, "
-        "committed, stacked in this order on trunk, gated once at the tip (a red tip bisected, "
-        "the change at fault left out with why and the rest landed; a conflict resolved by one "
-        "landing agent and reviewed again), brought up to date as often as trunk moves while "
+        "committed, stacked in this order on trunk, gated once at the tip (a change alone on the "
+        "base reusing its round gate where that passed on the tree that lands, running only "
+        "what a round check left out; a red tip bisected, the change at fault left out with why "
+        "and the rest landed; a conflict resolved by one landing agent and reviewed again), "
+        "brought up to date as often as trunk moves while "
         "landing, up to 3 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
         "says? "
@@ -1550,6 +1554,24 @@ def test_land_check_words_an_ungated_question(tmp_path, capsys, check) -> None:
     else:
         assert "not gated, since main names no [commands] check" in batch["question"]
         assert "gated once at the tip" not in batch["question"]
+
+
+@pytest.mark.portable
+def test_the_question_names_the_reused_gate_when_gated() -> None:
+    """484 R9: a gated question says a change alone on the base whose build gate passed on the
+    tree that lands has it reused, and what a round check left out runs, in `REUSE_SAID`'s words;
+    an ungated one never does."""
+    batch = [{"change": "001-a", "checks": [], "cases": {}, "undone": [], "assumed": [],
+              "recover": []}]  # fmt: skip
+    said = factory.landing.REUSE_SAID
+    assert "reus" in said and "round check left out" in said, said
+    assert said in factory.landing.land_question(batch, "main")
+    assert said not in factory.landing.land_question(batch, "main", gated=False)
+
+
+def test_the_landed_gate_kinds_are_the_trailers() -> None:
+    """484 R11: the factory's kinds are the ones the metrics contract names, in order."""
+    assert factory.landing.GATE_KINDS == sdlc.metrics.LANDED_GATES
 
 
 INTENT = """---
@@ -2721,7 +2743,7 @@ def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
     assert record.read_text(encoding="utf-8").startswith("ACCEPT: PASS\n")
     assert factory.read_gate_file(record)["attempts"] == [
         {"verdict": "PASS", "build": build, "exit": None, "command": None, "scope": "full",
-         "tail": []}
+         "worktree": None, "changed": None, "untracked": 0, "reused": None, "tail": []}
     ]  # fmt: skip
     assert factory.accept_build(tree, folder) == build, "the record is outside what it records"
 
@@ -7290,3 +7312,80 @@ def test_the_bases_cleanup_is_named_only_when_close_runs_it(tmp_path, capsys) ->
     assert "stopping at the first owed or failed" + clause in out["question"], out["question"]
     assert out["question"].replace(clause, "") == plain["question"]
     assert not (tmp_path / "deployed").exists() and not (tmp_path / "cleaned").exists()
+
+
+# ---------------------------------------------------------------- how a landing was gated (484)
+
+
+def _landing_commit(tmp_path: Path, check: str | None = "true") -> tuple[Path, Path]:
+    """A scratch repo on `main` whose tip is a landing commit (`Sdlc-Landed: by=auto
+    impact=minor`) holding change `001-aa`'s folder, its base naming `check` when given."""
+    root = tmp_path / "host"
+    folder = root / ".sdlc" / "work" / "001-aa"
+    (folder / "build").mkdir(parents=True)
+    (folder / "intent.md").write_text("---\nid: 001\n---\n", encoding="utf-8")
+    if check is not None:
+        (root / ".sdlc" / "config.toml").write_text(f'[commands]\ncheck = "{check}"\n', "utf-8")
+    _git(root.parent, "init", "-q", "-b", "main", str(root))
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "A change\n\nIt lands.\n\nSdlc-Landed: by=auto impact=minor")
+    return root, folder
+
+
+def _attempt(exit_: str = "0", scope: str | None = None, verdict: str = "PASS") -> str:
+    said = f"Scope: {scope}\n" if scope else ""
+    return f"## Attempt 1\n\nVerdict: {verdict}\nCommand: true\n{said}Build: abc\nExit: {exit_}\n"
+
+
+def _landed_line(root: Path) -> str:
+    return next(x for x in _git(root, "log", "-1", "--format=%B").splitlines()
+                if x.startswith("Sdlc-Landed: "))  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("record", "kind"),
+    [(_attempt(), "full"), (_attempt("reused"), "reused"), (_attempt(scope="land_rest"), "rest"),
+     (_attempt(verdict="FAIL"), None), (None, None)],
+    ids=["full", "reused", "rest", "only-red", "no-record"],
+)  # fmt: skip
+def test_a_landing_outside_a_train_records_its_own_gate(tmp_path, record, kind) -> None:
+    """484 R11: outside a train, the newest PASS in the change's own `build/land-<n>.gate.md`
+    says `full`, `reused` (`Exit: reused`) or `rest` (`Scope: land_rest`); with none, the line is
+    left as it is. A rerun finds the field current and amends nothing."""
+    root, folder = _landing_commit(tmp_path)
+    if record is not None:
+        (folder / "build" / "land-1.gate.md").write_text("GATE: x\n\n" + record, "utf-8")
+    assert factory.landing.gate_kind(root, folder) == kind
+    assert factory.landing._landed_gate(root, folder) is None
+    want = "Sdlc-Landed: by=auto impact=minor" + (f" gate={kind}" if kind else "")
+    assert _landed_line(root) == want
+    head = _git(root, "rev-parse", "HEAD")
+    assert factory.landing._landed_gate(root, folder) is None
+    assert _git(root, "rev-parse", "HEAD") == head, "a rerun amends nothing"
+
+
+def test_a_landing_with_no_check_records_none(tmp_path) -> None:
+    """484 R11: a base branch naming no `[commands] check` gates nothing: `gate=none`."""
+    root, folder = _landing_commit(tmp_path, check=None)
+    assert factory.landing._landed_gate(root, folder) is None
+    assert _landed_line(root) == "Sdlc-Landed: by=auto impact=minor gate=none"
+
+
+def test_a_train_landing_records_the_gate_that_covered_it(tmp_path, monkeypatch) -> None:
+    """484 R11: in a train, the newest PASS among the gates the change took part in decides:
+    `train` when it is on a later change's commit, else its own attempt's kind; a `gate=`
+    already there is replaced, and `_relanded_by_person()`'s `by=` rewrite keeps it."""
+    root, folder = _landing_commit(tmp_path)
+    state = {"base": "main", "by": "person", "changes": {"001-aa": {"relanded": True}}}
+    gates = [{"change": "002-bb", "verdict": "PASS", "exit": "0", "scope": "full"}]
+    monkeypatch.setattr(factory.landing, "train_names",
+                        lambda root, folder: (state, state["changes"]["001-aa"]))  # fmt: skip
+    monkeypatch.setattr(factory.landing, "_train_took_part", lambda root, state, name: gates)
+    assert factory.landing._landed_gate(root, folder) is None
+    assert _landed_line(root) == "Sdlc-Landed: by=auto impact=minor gate=train"
+    gates.append({"change": "001-aa", "verdict": "PASS", "exit": "reused", "scope": "full"})
+    gates.append({"change": "002-bb", "verdict": "FAIL", "exit": "1", "scope": "full"})
+    assert factory.landing._landed_gate(root, folder) is None
+    assert _landed_line(root) == "Sdlc-Landed: by=auto impact=minor gate=reused", "replaced"
+    assert factory.landing._relanded_by_person(root, folder) is None
+    assert _landed_line(root) == "Sdlc-Landed: by=person impact=minor gate=reused", "kept"

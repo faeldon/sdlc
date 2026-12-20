@@ -918,9 +918,11 @@ def test_the_question_says_the_batch_is_stacked_and_gated_once() -> None:
     assert plain == (
         "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact as "
         "shown, or the one you give, "
-        "committed, stacked in this order on main, gated once at the tip (a red tip bisected, "
-        "the change at fault left out with why and the rest landed; a conflict resolved by one "
-        "landing agent and reviewed again), brought up to date as often as main moves while "
+        "committed, stacked in this order on main, gated once at the tip (a change alone on the "
+        "base reusing its round gate where that passed on the tree that lands, running only "
+        "what a round check left out; a red tip bisected, the change at fault left out with why "
+        "and the rest landed; a conflict resolved by one landing agent and reviewed again), "
+        "brought up to date as often as main moves while "
         "landing, up to 4 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
         "says? "
@@ -1335,6 +1337,8 @@ def test_a_green_train_of_three_gates_once(tmp_path, capsys, monkeypatch) -> Non
         assert words[3] == tip_commit, "one tip gate, named by every change"
     gated = _gate_attempts(root, own[names[2]], names[2])[0]["build"]
     assert tip_commit.startswith(gated) or gated.startswith(tip_commit), (tip_commit, gated)
+    # 484 R11: the two under the tip were covered by its gate; the tip ran `check` itself.
+    assert [_gate_field(root, n) for n in names] == ["train", "train", "full"]
 
 
 @needs_uv
@@ -4758,6 +4762,326 @@ def test_train_run_says_a_build_was_reused(tmp_path, capsys, monkeypatch) -> Non
     assert code == 0 and "train: build reused from land-1 on 002-bb" in err, err
 
 
+# ------------------------------------------- a green round gate reused at the landing (484)
+
+
+def _gated(root: Path, capsys, slug: str = "aa", tracked: bool = True) -> Path:
+    """A ready change whose build round's gate passed on its worktree, as a factory run leaves
+    one: its record vouched, its attempt naming the tree it ran on. Its file is on the base first,
+    so the round edits a tracked file, unless `tracked` is false: then it is new, and untracked
+    as the gate runs."""
+    if tracked:
+        _commit(root, {f"{slug}.txt": "before\n"}, f"{slug}.txt on the base")
+    tree = _ready(root, slug, {f"{slug}.txt": f"{slug}\n"})
+    code, out = _run(capsys, factory.cmd_gate, tree, tree.name.split("-")[0])
+    assert code == 0 and out["verdict"] == "PASS", out
+    return tree
+
+
+def _rewrite_round(tree: Path, old: str, new: str, vouch: bool = True) -> None:
+    """The change's `build/round-1.gate.md` with `old` (once) as `new`, vouched unless told not."""
+    folder = _folder(tree)
+    path = factory.gate_path(folder, 1)
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, text
+    text = text.replace(old, new)
+    if vouch:
+        factory._vouch(tree, folder, path, text)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _round_tree(tree: Path) -> str:
+    [line] = [x for x in factory.gate_path(_folder(tree), 1).read_text("utf-8").splitlines()
+              if x.startswith("Worktree: ")]  # fmt: skip
+    return line[len("Worktree: ") :]
+
+
+def _gate_named(root: Path, capsys) -> tuple[list[dict], dict]:
+    """The train driven up to the first step past committing and stacking: the readings, and the
+    train's state there."""
+    readings = drive_train(
+        factory, root, capsys, until=lambda r: r.get("next") not in ("commit", "stack")
+    )
+    return readings, factory.read_train(root)
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "case",
+    ["code-move", "build-due", "unvouched", "newest-fails", "other-command", "pruned",
+     "no-worktree", "untracked"],
+)  # fmt: skip
+def test_reusable_gate_refuses(tmp_path, capsys, case) -> None:
+    """484 R2: no reuse, so the train names its `gate`, when the base moved by code, a build is
+    due, the round record isn't vouched, the newest attempt on the tree that lands is a FAIL, its
+    command isn't the base's `check` now, its tree object is gone, it has no `Worktree:`, or a
+    path was untracked as it ran (`Untracked:`), which a check reading git's index never saw
+    (217 R2)."""
+    root = _repo(tmp_path, check="true")
+    if case == "build-due":
+        _commit(root, {".sdlc/config.toml": '[commands]\ncheck = "true"\nbuild = "true"\n'},
+                "a slow gate")  # fmt: skip
+    tree = _gated(root, capsys, tracked=case != "untracked")
+    if case == "code-move":
+        _move(root, 1)
+    else:
+        _file_an_idea(root, capsys, 1)
+    _begin(root, capsys)
+    # Each record rewritten once `land` has committed it, as it would refuse an unvouched one.
+    drive_train(factory, root, capsys, until=lambda r: r.get("next") == "stack")
+    if case == "unvouched":
+        _rewrite_round(tree, "Exit: 0", "Exit: 0 ", vouch=False)
+    elif case == "newest-fails":
+        _rewrite_round(tree, "Verdict: PASS", "Verdict: FAIL")
+    elif case == "other-command":
+        _rewrite_round(tree, "Command: true", "Command: make check")
+    elif case == "pruned":
+        _rewrite_round(tree, f"Worktree: {_round_tree(tree)}", "Worktree: " + "ab" * 20)
+    elif case == "no-worktree":
+        _rewrite_round(tree, f"Worktree: {_round_tree(tree)}\n", "")
+    readings, state = _gate_named(root, capsys)
+    assert readings[-1]["next"] == "gate" and readings[-1]["change"] == tree.name, readings[-1]
+    assert factory.landing.reusable_gate(state, tree.name) is None
+    assert "rest" not in readings[-1] and not [r for r in readings if r.get("gate_reused")]
+
+
+@needs_uv
+def test_reusable_gate_finds_a_register_only_move_and_no_resolved_conflict(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """484 R2: a train of one whose base moved only by an `inbox-commit` stands on its round gate;
+    a conflict resolved while stacking (`conflict` or `replayed` in its entry, or
+    `runs/land-resolved` in its folder) never does."""
+    root = _repo(tmp_path, check="true")
+    tree = _gated(root, capsys)
+    _file_an_idea(root, capsys, 1)
+    _begin(root, capsys)
+    monkeypatch.setattr(factory.landing, "_reuse_gate", lambda *a: "held for the test")
+    readings, state = _gate_named(root, capsys)
+    assert readings[-1]["next"] == "stop", "the reuse was tried, and stood in for here"
+    found = factory.landing.reusable_gate(state, tree.name)
+    assert found and (found["from"], found["attempt"], found["scope"]) == ("round-1", 1, "full")
+    assert found["tree"] == _round_tree(tree) and found["command"] == "true", found
+    for key in ("conflict", "replayed"):
+        changed = json.loads(json.dumps(state))
+        changed["changes"][tree.name][key] = {"x": 1} if key == "conflict" else True
+        assert factory.landing.reusable_gate(changed, tree.name) is None, key
+    marker = _folder(tree) / "runs" / "land-resolved"
+    marker.write_text("land-1\n", encoding="utf-8")
+    assert factory.landing.reusable_gate(state, tree.name) is None, "runs/land-resolved"
+
+
+@needs_uv
+def test_a_train_of_one_reuses_its_round_gate(tmp_path, capsys) -> None:
+    """484 R3, R6: a train of one whose base moved by an `inbox-commit` alone, its round gate
+    green on its tree, runs no `gate`: its landing record holds a vouched reused PASS naming the
+    round attempt, the reading says `gate_reused` once, `runs/land-train.md` a `REUSED GATE:` line
+    after its `TIP GATE:`, and it closes."""
+    root = _repo(tmp_path, check="true")
+    tree = _gated(root, capsys)
+    ran_on = _round_tree(tree)
+    _file_an_idea(root, capsys, 1)
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == [tree.name], last
+    assert "gate" not in [r["next"] for r in readings], [r["next"] for r in readings]
+    said = [r["gate_reused"] for r in readings if r.get("gate_reused")]
+    assert said == [{"change": tree.name, "from": "round-1", "attempt": 1,
+                     "tree": ran_on[:16], "ran": None}], said  # fmt: skip
+    own = _closes(root)[tree.name]
+    rel = f".sdlc/work/{tree.name}"
+    text = _git(root, "show", f"{own}:{rel}/build/land-1.gate.md") + "\n"
+    assert factory.vouched_text(root, _folder(tree), "build/land-1.gate.md", text), text
+    assert text.startswith("GATE: PASS\n") and "Exit: reused\n" in text, text
+    assert f"Reused: round-1 attempt 1, tree {ran_on[:16]}\n" in text, text
+    assert "Seconds:" not in text and "Scope:" not in text, text
+    lines = _git(root, "show", f"{own}:{rel}/runs/land-train.md").splitlines()
+    at = next(i for i, x in enumerate(lines) if x.startswith("TIP GATE: PASS"))
+    assert lines[at + 1] == f"REUSED GATE: round-1 attempt 1 tree {ran_on[:12]}", lines
+    reused = [x for x in lines if x.startswith("REUSED GATE:")]
+    assert not [x for x in reused if sdlc.factory_records.TRAIN_GATE_RE.match(x)], "no GATE: line"
+    assert _gate_field(root, tree.name) == "reused", "R11: its commit says so"
+
+
+@needs_uv
+def test_a_train_of_two_never_reuses_the_tips_round_gate(tmp_path, capsys) -> None:
+    """484 R5: in a train of two, the tip's stack holds the first change's code and folder, so
+    its own round gate, green on its own tree, never stands for the landing gate."""
+    root = _repo(tmp_path, check="true")
+    _gated(root, capsys, "aa")
+    bb = _gated(root, capsys, "bb")
+    _file_an_idea(root, capsys, 1)
+    _begin(root, capsys)
+    readings, state = _gate_named(root, capsys)
+    assert (readings[-1]["next"], readings[-1]["change"]) == ("gate", bb.name), readings[-1]
+    assert factory.landing.reusable_gate(state, bb.name) is None
+
+
+def _round_scoped(tmp_path: Path, rest: str | None) -> Path:
+    """A host whose base branch names `check`, `round_check` and, with `rest`, `land_rest`."""
+    root = _repo(tmp_path)
+    extra = "" if rest is None else f"land_rest = {json.dumps(rest)}\n"
+    config = f'[commands]\ncheck = "echo full-ran"\nround_check = "echo round-ran"\n{extra}'
+    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    return root
+
+
+def _gate_field(root: Path, name: str) -> str | None:
+    """The `gate=` field on landed change `name`'s `Sdlc-Landed:` line (484 R11)."""
+    body = _git(root, "log", "-1", "--format=%B", _closes(root)[name])
+    return sdlc.metrics.parse_trailers(body)["landed"].get("gate")
+
+
+def _landed_gate_text(root: Path, name: str) -> str:
+    own = _closes(root)[name]
+    return _git(root, "show", f"{own}:.sdlc/work/{name}/build/land-1.gate.md")
+
+
+@needs_uv
+def test_a_round_scope_reuse_runs_land_rest(tmp_path, capsys) -> None:
+    """484 R4, R6: a train of one past an `inbox-commit`, its round gate a round check whose
+    changed paths' digest the landing's own list matches, with `land_rest` set: the train names
+    `gate` with `rest`, `gate --land` runs `land_rest` in `check`'s place, told the same paths,
+    its attempt `Scope: land_rest` with a `Reused:` line, the reading says `gate_reused` with what
+    ran, and `runs/land-train.md` says `then <command>`."""
+    rest = 'echo rest-ran "$SDLC_CHANGED"'
+    root = _round_scoped(tmp_path, rest)
+    tree = _gated(root, capsys)
+    ran_on = _round_tree(tree)
+    assert "Scope: round" in factory.gate_path(_folder(tree), 1).read_text(encoding="utf-8")
+    _file_an_idea(root, capsys, 1)
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    assert readings[-1]["next"] == "done" and readings[-1]["landed"] == [tree.name], readings[-1]
+    [gate] = [r for r in readings if r["next"] == "gate"]
+    assert gate["rest"] == rest, gate
+    text = _landed_gate_text(root, tree.name)
+    assert f"Command: {rest}\nScope: land_rest\n" in text, text
+    assert f"Reused: round-1 attempt 1, tree {ran_on[:16]}\n" in text and "    aa.txt" in text
+    said = [r["gate_reused"] for r in readings if r.get("gate_reused")]
+    assert said == [{"change": tree.name, "from": "round-1", "attempt": 1, "tree": ran_on[:16],
+                     "ran": rest}], said  # fmt: skip
+    own = _closes(root)[tree.name]
+    record = _git(root, "show", f"{own}:.sdlc/work/{tree.name}/runs/land-train.md")
+    assert f"REUSED GATE: round-1 attempt 1 tree {ran_on[:12]} then {rest}" in record, record
+    assert _gate_field(root, tree.name) == "rest", "R11"
+
+
+@needs_uv
+@pytest.mark.parametrize("case", ["unset", "other-digest"])
+def test_a_round_scope_gate_runs_check_without_its_remainder(tmp_path, capsys, case) -> None:
+    """484 R4: with `land_rest` unset, or the round's `Changed:` digest not the landing's own
+    list's, the landing gate runs `check` as before, and nothing says a gate was reused."""
+    root = _round_scoped(tmp_path, None if case == "unset" else "echo rest-ran")
+    tree = _gated(root, capsys)
+    _file_an_idea(root, capsys, 1)
+    _begin(root, capsys)
+    if case == "other-digest":
+        drive_train(factory, root, capsys, until=lambda r: r.get("next") == "stack")
+        [line] = [x for x in factory.gate_path(_folder(tree), 1).read_text("utf-8").splitlines()
+                  if x.startswith("Changed: ")]  # fmt: skip
+        _rewrite_round(tree, line, "Changed: " + "0" * 64)
+    readings = drive_train(factory, root, capsys)
+    assert readings[-1]["next"] == "done" and readings[-1]["landed"] == [tree.name], readings[-1]
+    [gate] = [r for r in readings if r["next"] == "gate"]
+    assert "rest" not in gate and not [r for r in readings if r.get("gate_reused")], gate
+    text = _landed_gate_text(root, tree.name)
+    assert "Command: echo full-ran\n" in text and "Scope:" not in text and "Reused:" not in text
+    assert _gate_field(root, tree.name) == "full", "R11"
+
+
+@needs_uv
+def test_a_red_land_rest_ejects_the_change(tmp_path, capsys) -> None:
+    """484 R4: a red `land_rest` is a red gate, read as one: the change at fault, here the train's
+    only one, is ejected and never closes."""
+    root = _round_scoped(tmp_path, "echo rest-failed; false")
+    tree = _gated(root, capsys)
+    _file_an_idea(root, capsys, 1)
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    assert [r["change"] for r in readings if r["next"] == "eject"] == [tree.name], readings
+    assert readings[-1]["landed"] == [] and tree.name not in _closes(root), readings[-1]
+    assert not [r for r in readings if r.get("gate_reused")], "a red remainder reuses nothing"
+
+
+# A line the repo's leak scan refuses, split so this file holds none.
+LEAK = "Seen at /Users/" + "someone/x first.\n"
+
+
+def _leaked(tree: Path) -> None:
+    """A refused line written in change `tree`'s folder after its round gate, as the person's
+    `tell` or a hand edit writes one."""
+    with (_folder(tree) / "notes.md").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(LEAK)
+
+
+@needs_uv
+@pytest.mark.parametrize("ran", ["reused", "land_rest", "check"])
+def test_a_leak_in_the_folder_is_a_red_landing_gate(tmp_path, capsys, ran) -> None:
+    """484 D6: a line the leak scan refuses, written in the change's folder after its round gate,
+    makes its landing gate red whatever it would have run (a reused PASS, `land_rest`, or
+    `check`), with nothing run: the record says `Exit: leak` and names the file and line, never
+    the text, and the change is ejected, never closed."""
+    if ran == "land_rest":
+        root = _round_scoped(tmp_path, "echo rest-ran")
+    else:
+        root = _repo(tmp_path, check="echo full-ran")
+    tree = _gated(root, capsys)
+    if ran == "check":
+        _move(root, 1)
+    else:
+        _file_an_idea(root, capsys, 1)
+    _leaked(tree)
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    [eject] = [r for r in readings if r["next"] == "eject"]
+    assert eject["change"] == tree.name and "(exit leak)" in eject["reason"], eject
+    assert readings[-1]["landed"] == [] and tree.name not in _closes(root), readings[-1]
+    assert not [r for r in readings if r.get("gate_reused")], "a leak reuses nothing"
+    text = factory.land_gate_path(_folder(tree), 1).read_text(encoding="utf-8")
+    assert text.startswith("GATE: FAIL\n") and "Exit: leak\n" in text, text
+    assert f"{tree.name}/notes.md:1" in text and "    full-ran" not in text, text
+    assert "Command: echo full-ran\n" in text and "Scope:" not in text and "Reused:" not in text
+    assert "someone" not in text and "someone" not in json.dumps(readings)
+
+
+@needs_uv
+def test_a_leak_under_the_tip_ejects_the_change_that_holds_it(tmp_path, capsys) -> None:
+    """484 D6: the scan reads every change of the gated prefix, each folder in its own worktree,
+    so a leak in the first change's folder reddens the tip's gate, the bisection finds the first
+    change, and the second lands."""
+    root = _repo(tmp_path, check="true")
+    aa = _gated(root, capsys, "aa")
+    bb = _gated(root, capsys, "bb")
+    _leaked(aa)
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    assert [r["change"] for r in readings if r["next"] == "eject"] == [aa.name], readings
+    assert readings[-1]["landed"] == [bb.name], readings[-1]
+    assert aa.name not in _closes(root)
+
+
+@pytest.mark.portable
+def test_train_run_says_a_gate_was_reused(tmp_path, capsys, monkeypatch) -> None:
+    """484 R6: a reading that reused a round gate has the loop say so on its output, naming the
+    round it came from and the change, and its exit JSON lists it in `gates_reused`."""
+    _answers(monkeypatch, [{}])
+    reused = {"change": "002-bb", "from": "round-2", "attempt": 1, "tree": "0" * 16, "ran": None}
+    readings = iter([_step("close", gate_reused=reused), {"next": "done"}])
+    monkeypatch.setattr(factory.landing, "_run_one", lambda m, argv, cwd: (0, next(readings), ""))
+    capsys.readouterr()
+    code = factory.landing._run_loop(tmp_path)
+    said = capsys.readouterr()
+    assert code == 0 and "train: gate reused from round-2 on 002-bb" in said.err, said.err
+    assert json.loads(said.out)["gates_reused"] == [reused]
+    readings = iter([_step("close"), {"next": "done"}])
+    capsys.readouterr()
+    factory.landing._run_loop(tmp_path)
+    said = capsys.readouterr()
+    assert "gate reused" not in said.err and json.loads(said.out)["gates_reused"] == []
+
+
 # ---------------------------------------------------------------- a train of one is gated (217)
 
 
@@ -4859,6 +5183,7 @@ def test_a_landing_with_no_check_says_it_ran_no_gate(tmp_path, capsys, monkeypat
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done"), out["landed"]) == (0, True, [tree.name]), out
     assert (out["gates"], out["ungated"]) == (0, why), out
+    assert _gate_field(root, tree.name) == "none", "484 R11"
 
 
 @pytest.mark.portable

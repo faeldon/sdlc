@@ -7,8 +7,11 @@
 check = "./check.sh"
 # A factory build round's gate: the same steps, leaving out the slow scratch-repo tests of
 # test_train.py, test_land.py and test_retro.py unless the round touches their code
-# (tests/round_gate.py). The landing still runs `check`, so nothing lands less checked.
+# (tests/round_gate.py). A landing runs `check`, or, for a change alone on the base whose round
+# gate passed on the tree that lands, `land_rest`, the tests that round left out, so nothing lands
+# without `check` in all on its tree.
 round_check = "./check.sh --round"
+land_rest = "./check.sh --rest"
 
 [docs]
 # The invariants live in AGENTS.md under "Invariants the tests enforce". The root CLAUDE.md only

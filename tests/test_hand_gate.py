@@ -242,12 +242,16 @@ def test_gate_refuses_and_writes_nothing(repo, capsys, setup, ident) -> None:
 
 
 def _masked(text: str) -> list[str]:
+    """`text`'s lines with what differs by run masked; a round attempt's `Worktree:` line, the
+    tree a landing may reuse it on (484 R1), left out, since the hand gate's record is never one
+    a landing reuses and records no tree."""
     return [
         "Build: *" if sdlc.factory_records.BUILD_RE.match(line)
         else "Seconds: *" if sdlc.factory_records.SECONDS_RE.match(line)
         else "Waited: *" if sdlc.factory_records.WAITED_RE.match(line)
         else line
         for line in text.splitlines()
+        if not line.startswith("Worktree: ")
     ]  # fmt: skip
 
 

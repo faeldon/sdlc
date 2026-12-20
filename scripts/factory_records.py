@@ -1978,7 +1978,8 @@ def pipeline_counts(show, listing) -> dict | None:
     each round gate file with attempts, whether any failed; `landed`, whether `LAND_STEP` exists,
     and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause, and
     `gate_ejections`, those whose cause is `gate`; `train_gates`, each
-    `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`; `accepts`, the landing's
+    `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`, and `train_size`, the `n` of
+    its `TRAIN: k of n` line (None without one, 484 R12); `accepts`, the landing's
     attempts in `LAND_ACCEPT` a person ran (`landing_accepts()`); `resolves`, the
     `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and `depth`,
     `STEP`'s `DEPTH:`; `machine_waits`, its steps' waits for the machine
@@ -2007,17 +2008,20 @@ def pipeline_counts(show, listing) -> dict | None:
     for row in _json_rows(show(EJECTIONS.as_posix()) or ""):
         cause = str(row.get("cause") or "refusal")
         ejections[cause] = ejections.get(cause, 0) + 1
+    train_text = (show(LAND_TRAIN.as_posix()) or "").splitlines()
     train = [
         (int(m.group(1)), m.group(2), m.group(3), m.group(4))
-        for m in map(TRAIN_GATE_RE.match, (show(LAND_TRAIN.as_posix()) or "").splitlines())
+        for m in map(TRAIN_GATE_RE.match, train_text)
         if m
     ]
+    size = next((int(m.group(2)) for m in map(TRAIN_RE.match, train_text) if m), None)
     step = read_step(show(STEP.as_posix()) or "")
     return {
         "gates": gates, "builds": builds, "landed": step_text is not None,
         "scoped": any(g["kind"] == "round" and g["scope"] == "round" for g in gates),
         "gate_ejections": ejections.get("gate", 0),
         "moves": land["moves"] if land else None, "ejections": ejections, "train_gates": train,
+        "train_size": size,
         "accepts": landing_accepts(show(LAND_ACCEPT.as_posix()) or ""),
         "resolves": sum(
             1 for r in read_land_times(show(LAND_TIMES.as_posix()) or "") if r["step"] == "resolve"
@@ -2398,8 +2402,9 @@ SECONDS_RE = re.compile(r"^Seconds: (\d+(?:\.\d+)?)\s*$")
 WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
 # The heading the gate's output tail follows, each of its lines indented by four spaces.
 TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
-# A round check's attempt (321): the line after `Command:`; an attempt without it is full.
-SCOPE_RE = re.compile(r"^Scope: (round)\s*$")
+# A round check's attempt (321), or a landing's run of `land_rest` (484 R10): the line after
+# `Command:`; an attempt without it is full.
+SCOPE_RE = re.compile(r"^Scope: (round|land_rest)\s*$")
 # The record, in the change's folder: beside the factory's round files, and matched by none of
 # their readers (`round-*`, `*.gate.md`).
 HAND_GATE = Path("build") / "gate.md"
@@ -2473,7 +2478,8 @@ def read_gate_attempts(text: str) -> list[dict]:
     """A gate record's attempts, oldest first, each its verdict, build, exit, seconds and slot
     wait (`waited`, None for an attempt from before the `Waited:` line), the command it ran
     (`command`, None before the `Command:` line), its `scope` (`round` for a round check's
-    attempt, else `full`) and its output's tail, unindented (`tail`, [] for
+    attempt, `land_rest` for a landing's remainder, else `full`) and its output's tail,
+    unindented (`tail`, [] for
     none), read by line as `factory.py`'s `read_gate_file()` reads one: the output is indented,
     so a line of it never reads as the record's."""
     attempts: list[dict] = []

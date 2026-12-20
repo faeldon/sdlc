@@ -195,6 +195,13 @@ When the person gave the change an impact at the landing other than its approver
 says so before any `unreviewed=`: `impact=<part>` the person's, `proposed=<part|unset>` the
 approver's, read back as fields of `landed`. A landing without them shipped the approver's.
 
+How the landing was gated (484) is the line's last field, `gate=<kind>`, written by `land --close`
+and read back as `landed["gate"]`: `full`, `[commands] check` ran on the change's own stacked
+commit; `reused`, its round gate passed on the tree that lands and nothing ran; `rest`, the base
+branch's `land_rest` ran what its round check left out; `train`, an earlier gate at the train's tip,
+on a later change's commit, covered it; `none`, the base branch names no `[commands] check`. A
+reader names all five. A line without it, every landing from before, is unknown, never a gate.
+
 `Sdlc-Landed: by=<who>` has three values, each kept apart from the others: `person`, whose yes
 passed the batch's gate; `auto`, a batch with no risk signal that passed itself; and `autopilot`
 (216), a change the factory's autopilot landed while the person was away, signals and all. A
@@ -1914,6 +1921,9 @@ def trailers(summary: dict) -> list[str]:
 
 
 LEAD_PARTS = ("queued", "agents", "idle", "ready_wait", "landing")
+# How a landing was gated, `Sdlc-Landed`'s `gate=` (484 R11): the factory's `landing.GATE_KINDS`,
+# pinned to it by `tests/test_land.py`.
+LANDED_GATES = ("full", "reused", "rest", "train", "none")
 
 
 def lead_time(

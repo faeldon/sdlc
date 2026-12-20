@@ -1671,6 +1671,56 @@ def _machine_use(found: list[dict], recs: list[dict] | None = None) -> dict:
     return {"steps": steps, "changes": sum(1 for c in found if c["machine_use"]), "n": len(found)}
 
 
+def _figure(values: list) -> dict:
+    """`values`' median and how many: `{"median", "n"}`, the median null with none."""
+    return {"median": _median(values), "n": len(values)}
+
+
+def _gated(window: list[dict], landings: list[dict]) -> dict:
+    """How the window's landings were gated (484 R12), from history alone: `kinds`, each of
+    `metrics.LANDED_GATES` and `unknown` (a `Sdlc-Landed` without `gate=`, every landing from
+    before) over `landings`, the changes a factory landing made, a run's alone; `alone`, the landed
+    changes in a train of one (`TRAIN: 1 of 1`) of those with a train line, a train whose mate was
+    ejected not among them; `seconds`, the median seconds of the landing gate attempts that ran,
+    `check`'s and `land_rest`'s apart; `saved_s`, an estimate: `reused` times `check`'s median, plus
+    `rest` times `check`'s less `land_rest`'s, null when a median it needs is unknown; and
+    `ready_wait`'s median for the changes that landed alone and in trains of two or more, from
+    `Sdlc-Lead`."""
+    # A factory run's landings alone: a change built by hand counts nowhere here.
+    landings = [c for c in landings if c["counts"] is not None]
+    kinds = dict.fromkeys((*sdlc.metrics.LANDED_GATES, "unknown"), 0)
+    for c in landings:
+        kind = (c["rec"].get("landed") or {}).get("gate")
+        kinds[kind if kind in kinds and kind != "unknown" else "unknown"] += 1
+    landed = [c for c in window if c["counts"] is not None and c["counts"]["landed"]]
+    sized = [c for c in landed if c["counts"].get("train_size") is not None]
+    ran = [g for c in landed for g in c["counts"]["gates"]
+           if g["kind"] == "land" and g["seconds"] is not None]  # fmt: skip
+    check = [g["seconds"] for g in ran if g["scope"] != "land_rest"]
+    rest = [g["seconds"] for g in ran if g["scope"] == "land_rest"]
+    full, part = _median(check), _median(rest)
+    used = kinds["reused"] + kinds["rest"]
+    if full is None or (kinds["rest"] and part is None):
+        saved = None
+    else:
+        saved = kinds["reused"] * full + kinds["rest"] * (full - (part or 0))
+
+    def waits(group: list[dict]) -> list:
+        leads = [((c["rec"].get("metrics") or {}).get("lead") or {}) for c in group]
+        return [lead["ready_wait"] for lead in leads
+                if isinstance(lead.get("ready_wait"), (int, float))]  # fmt: skip
+
+    alone = [c for c in sized if c["counts"]["train_size"] == 1]
+    trains = [c for c in sized if c["counts"]["train_size"] >= 2]
+    return {
+        "kinds": {**kinds, "n": len(landings)},
+        "alone": {"changes": len(alone), "n": len(sized)},
+        "seconds": {"check": _figure(check), "land_rest": _figure(rest)},
+        "saved_s": {"estimate": saved, "n": used},
+        "ready_wait": {"alone": _figure(waits(alone)), "trains": _figure(waits(trains))},
+    }
+
+
 def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> dict:
     """Where the pipeline spends time and takes risks (175), from the records each factory run
     left in its change's commit (`factory_records.pipeline_counts()`) and its `Sdlc-Landed`: the
@@ -1729,6 +1779,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
     missed = [c for c in scoped if c["gate_ejections"]]
     machine = _machine_waits(found, recs)
     landings = [c for c in window if by_landing(c)]
+    gated = _gated(window, landings)
     said = [c["rec"]["landed"]["unreviewed"] for c in landings if recorded(c)]
     paths = [v for v in said if isinstance(v, int) and v > 0]
     return {
@@ -1784,6 +1835,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
                 "landing": sum(c["resolves"] for c in lands),
                 "ship": sum(c["conflicts"] for c in lands),
             },
+            "gated": gated,
         },
         "depth": {
             "full": deep.count("full"),
@@ -2882,11 +2934,35 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
         f"{land['accept_stops']['changes']} of {n}.",
         f"- Conflicts: {land['conflicts']['landing']} at landing, {land['conflicts']['ship']} at "
         "ship.",
+        *_gated_text(land.get("gated")),
         _coverage_line("landing", land),
         *_machine_text(pipeline.get("machine")),
         *_use_text(pipeline.get("use")),
     ]
     return "Pipeline:\n\n" + "\n".join(lines)
+
+
+def _gated_text(gated: dict | None) -> list[str]:
+    """The `Landings gated:` line (484 R12), each figure with its `n`; none for a report from
+    before it was counted."""
+    if not gated:
+        return []
+    k, s, w = gated["kinds"], gated["seconds"], gated["ready_wait"]
+    kinds = ", ".join(f"{kind} {k[kind]}" for kind in (*sdlc.metrics.LANDED_GATES, "unknown"))
+    saved = gated["saved_s"]["estimate"]
+    return [
+        f"- Landings gated: {kinds}, of {k['n']}; alone {gated['alone']['changes']} of "
+        f"{gated['alone']['n']}; landing gates ran check median {_secs(s['check']['median'])} "
+        f"({s['check']['n']}), land_rest median {_secs(s['land_rest']['median'])} "
+        f"({s['land_rest']['n']}); saved about {_secs(saved)} (an estimate); ready and waiting "
+        f"alone median {_num(w['alone']['median'])} ({w['alone']['n']}), in trains median "
+        f"{_num(w['trains']['median'])} ({w['trains']['n']})."
+    ]
+
+
+def _secs(value) -> str:
+    """Seconds as the report prints them, `—` for null."""
+    return "—" if value is None else f"{_num(value)}s"
 
 
 def _group_name(group: str) -> str:

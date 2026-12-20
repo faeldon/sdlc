@@ -175,7 +175,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a change alone on the base reusing its round gate where that passed on the tree that lands, running only what a round check left out; a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 
@@ -290,7 +290,15 @@ commands, and only one loop runs at a time (the run lock). The steps:
   a train of one included, on the commit that lands, before any reviewer reads any change,
   recorded in `.sdlc/work/NNN-slug/build/land-<n>.gate.md`.
   A red tip is bisected by prefix, at most ⌈log₂ n⌉ more gates, until the change at fault is
-  found.
+  found. A change alone on the base whose round gate passed on the tree that lands, but for the
+  register and its own folder, is never named for `check`: the train reuses that gate itself
+  (`Exit: reused`, nothing run) and its reading says `gate_reused`, or, where the round ran
+  `round_check`, names `gate` with `rest`, and `gate <NNN> --land` runs the base branch's
+  `commands.land_rest`, what the round left out, in `check`'s place (`Scope: land_rest`). The
+  change's commit then says how it was gated, `gate=` on its `Sdlc-Landed:` line. Every landing
+  gate, a reused one too, is red with nothing run (`Exit: leak`) while a change folder it covers
+  holds a line the leak scan refuses: the record names each file and line, and `factory.py defuse
+  NNN` rewrites them.
 - **`build`**: `gate <NNN> --land --build`, the base branch's `[commands] build`, once at the
   stack's tip after its gate is green, when the base branch sets it and a change calls for it (a
   path matching its `build_when`, `build_when` unset or not a valid regex, or a `[review]

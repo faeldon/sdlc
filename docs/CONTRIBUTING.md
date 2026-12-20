@@ -134,7 +134,11 @@ gate, for code most rounds never touch. A file's tests come back when the round'
 (`SDLC_CHANGED`) hold one of its triggers, the file itself and the code its slow tests cover:
 `TRIGGERS` in `tests/round_gate.py`, the one list. With no `SDLC_CHANGED` nothing is left out, and
 `./check.sh` run plainly (CI, the landing's gate, ship, the hand gate, `factory.py check`) leaves
-nothing out, so a fault only those tests find is found at the landing, never missed.
+nothing out, so a fault only those tests find is found at the landing, never missed. A landing
+that reuses the round's gate, the change alone on a base moved by the register alone (484), runs
+`./check.sh --rest`, this repo's `[commands] land_rest`, in its place: pytest alone, told `--rest`,
+which keeps exactly what `--round` left out for the same `SDLC_CHANGED` (an empty set exits 0),
+since the lint, the format check and the validates passed on that tree in the round.
 `tests/test_round_gate.py` fails when a trigger path no longer exists, or when one of those files
 comes to import or load repo code that is neither its trigger nor in `UNTRIGGERED`, where each is
 named with why a change to it needn't bring the tests back.

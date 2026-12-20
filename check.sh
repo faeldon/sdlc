@@ -7,13 +7,18 @@ cd "$(dirname "$0")"
 # `--round` is a factory build round's gate, this repo's `[commands] round_check` (445): the same
 # steps, with pytest told `--round`, which leaves out the slow scratch-repo tests
 # `tests/round_gate.py` names unless the round's changed paths (`SDLC_CHANGED`) hold one of their
-# triggers. Run plainly, as CI, the landing and ship run it, nothing is left out. Any other
-# argument is refused before a step runs.
+# triggers. `--rest` is this repo's `[commands] land_rest` (484): pytest alone, told `--rest`,
+# which runs exactly what `--round` left out for the same `SDLC_CHANGED`, for a landing that
+# reuses the round's gate on the tree it passed. The lint, the format check and the validates
+# already ran there. Run plainly, as CI, ship and every other landing run it, nothing is left out.
+# Any other argument is refused before a step runs.
 round=()
+rest=false
 case "$#:${1-}" in
   0:) ;;
   1:--round) round=(--round) ;;
-  *) echo "usage: ./check.sh [--round]" >&2; exit 2 ;;
+  1:--rest) rest=true ;;
+  *) echo "usage: ./check.sh [--round | --rest]" >&2; exit 2 ;;
 esac
 
 # `SDLC_SCRATCH`, this repo's own and optional, names a folder for the suite's temp files (466):
@@ -27,6 +32,11 @@ if [ -n "${SDLC_SCRATCH:-}" ]; then
     exit 2
   fi
   export TMPDIR="$SDLC_SCRATCH"
+fi
+
+if [ "$rest" = true ]; then
+  # Exit 5 (nothing to run) is a pass only when the round left nothing out: `conftest.py` says so.
+  exec uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal --rest
 fi
 
 uv run --quiet --group dev ruff check .

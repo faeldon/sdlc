@@ -87,27 +87,51 @@ _install(sys.platform, os.environ)
 
 
 def pytest_addoption(parser) -> None:
-    """`--round`, which `./check.sh --round` passes, a factory build round's gate (445)."""
+    """`--round`, which `./check.sh --round` passes, a factory build round's gate (445); and
+    `--rest`, which `./check.sh --rest` passes, a landing's run of what that round left out
+    (484)."""
     parser.addoption(
         "--round",
         action="store_true",
         help="a build round's gate: leave out the slow tests round_gate.py names unless "
         "SDLC_CHANGED holds one of their triggers",
     )
+    parser.addoption(
+        "--rest",
+        action="store_true",
+        help="a landing's remainder: only the tests --round leaves out for the same SDLC_CHANGED",
+    )
 
 
 def pytest_collection_modifyitems(config, items) -> None:
     """Under `--round`, the tests `round_gate.deselect()` leaves out for the round's changed paths
-    in `SDLC_CHANGED` are deselected, and counted as pytest counts any; without it, every test
-    runs, whatever `SDLC_CHANGED` holds."""
-    if not config.getoption("round"):
+    in `SDLC_CHANGED` are deselected, and counted as pytest counts any; under `--rest`, every
+    other test is, so the two split the suite (484 R8); with neither, every test runs, whatever
+    `SDLC_CHANGED` holds."""
+    rest = config.getoption("rest")
+    if not config.getoption("round") and not rest:
         return
+    if rest and config.getoption("round"):
+        raise pytest.UsageError("--round and --rest split the suite: give one")
     import round_gate
 
     kept, dropped = round_gate.deselect(items, os.environ.get("SDLC_CHANGED"), config.rootpath)
+    if rest:
+        kept, dropped = dropped, kept
     if dropped:
         config.hook.pytest_deselected(items=dropped)
         items[:] = kept
+
+
+def pytest_sessionfinish(session, exitstatus) -> None:
+    """Under `--rest`, a round that left nothing out leaves nothing to run: pytest's exit 5 (no
+    tests) is then a pass, and only then (484 R8). A plain run keeps no tolerance for it."""
+    if exitstatus != 5 or not session.config.getoption("rest"):
+        return
+    import round_gate
+
+    if not round_gate.left_out(os.environ.get("SDLC_CHANGED")):
+        session.exitstatus = 0
 
 
 @pytest.fixture(scope="session", autouse=True)

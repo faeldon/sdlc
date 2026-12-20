@@ -29,6 +29,7 @@ than guessing. An unknown key is a warning, so a typo never passes for a setting
 [commands]
 check = "make check"                        # the gate /sdlc:ship runs on this diff; pass or fail
 round_check = "make quick"                  # the factory's build-round gate, in check's place
+land_rest = "make rest"                     # what round_check leaves out, for a reused landing gate
 build = "make integration"                  # the slow gate, run when a changed path matches:
 build_when = "^src/"                        #   a regex over `git diff --name-only`
 scan = "make scan"                          # drift across the whole repo; /sdlc:health runs it
@@ -501,8 +502,20 @@ is it correct, pass or fail. `commands.round_check`, when you set it beside `che
 build round's gate in `check`'s place: a narrower check of what the round changed, run with the
 round's changed paths in `SDLC_CHANGED` (one a line) and the merge base in `SDLC_FORK`, falling
 back to `check` when a path holds a newline, the list passes 16 KB, or there is no merge base. It
-is read from the base branch alone, and the landing's gate, ship, the hand gate and
-`factory.py check` still run `check`, so nothing lands less checked. `commands.build` is the slow
+is read from the base branch alone, and ship, the hand gate and `factory.py check` still run
+`check`. So does a factory landing's gate, but for a change alone on the base whose round gate
+passed on the tree that lands, but for the register and its own folder (the base moved by the
+register alone, no conflict resolved while stacking, no `[commands] build` due, and no path
+outside the change folders untracked as the round ran, since a check reading `git ls-files`
+never saw it): that gate is
+reused and nothing runs, or, where the round ran `round_check`, `commands.land_rest` runs in
+`check`'s place, told the same `SDLC_CHANGED` (checked by digest) and `SDLC_FORK`. `land_rest` is
+your contract that `round_check` and `land_rest` together check what `check` does, on the same tree
+and paths; without it a round check's gate is never reused. So nothing lands unless `check`, or
+`round_check` and `land_rest`, passed on its tree as it lands. Every factory landing gate, a
+reused one included, first scans the change folders it covers for a home path, a change cited by
+its bare number and a term in the main checkout's `.sdlc/terms.local`, and is red on a hit, with
+nothing run (`Exit: leak`). `commands.build` is the slow
 gate, run when a changed path matches `build_when`. A factory landing reuses its own earlier green
 build when a patch round's paths, amended in, are all that changed since and touch no
 `build_when` or `[review] sensitive` path, on the same base with the same changes; `check` always
@@ -2140,7 +2153,17 @@ person, with `per_change` and the changes with any (an attempt run unasked isn't
 build's `precheck`'s, run or held, marked `By: precheck`; the train loop's, on a change as stacked,
 `By: train`; autopilot's, before its train, `By: autopilot`; a loop's attempt recorded before its
 `By:` line existed can't be told from a person's, and is counted); and `conflicts`, the landing's
-resolved conflicts (`landing`) and the files ship's `conflicts.md` names (`ship`). `depth`: the runs whose last `runs/step.md` says `DEPTH: full` or `light`, with
+resolved conflicts (`landing`) and the files ship's `conflicts.md` names (`ship`); and `gated`,
+how the landings were gated (484): `kinds`, each `Sdlc-Landed` `gate=` (`full`, `reused`, `rest`,
+`train`, `none`) over the factory's landings, and `unknown` for a line without it, every landing
+from before; `alone`, the landed changes in a train of one (`TRAIN: 1 of 1`) of those with a train
+line, a train of two whose mate was ejected reading `1 of 2` and not counted (a known undercount);
+`seconds`, the median seconds of the landing gate attempts that ran, `check`'s and `land_rest`'s
+apart (a reused gate ran nothing and adds none); `saved_s`, an `estimate`: `reused` times
+`check`'s median, plus `rest` times `check`'s less `land_rest`'s, null when a median it needs is
+unknown; and `ready_wait`, the median `Sdlc-Lead` `ready_wait` for the changes that landed alone
+and in trains of two or more, so a later retrospective can say how often the reuse fired, the gate
+time it saved, and whether changes landed alone sooner. `depth`: the runs whose last `runs/step.md` says `DEPTH: full` or `light`, with
 `share`, full over both; a run never lightens, so its last reading is its deepest, and a run from
 before the line is in `missing_because` as `depth not recorded`, never light. `unreviewed`: over
 the landings `Sdlc-Landed` says were the factory's (`auto`, `person` or `autopilot`), those whose
@@ -2406,7 +2429,9 @@ On exit 0 its last non-empty line is read: `SDLC-PROBE: pass` is no signal, and
 timeout, a probe naming no `{checkout}` or any other last line is a `probe` signal that it didn't
 read, never a pass. A signal only: it never ejects, drops or reorders a change, `land --by auto`
 runs it again, and autopilot holds a change it flags. The batch lands as a train: stacked
-in order, the base branch's check run once at the tip, each change closed in order by close's
+in order, the base branch's check run once at the tip (a change alone on the base whose round
+gate passed on the tree that lands reusing it, as *Three commands, three questions* says), each
+change closed in order by close's
 fast-forward, so the base branch's first-parent line reads as it does for changes landed one at a
 time. Its commit says who passed it, `Sdlc-Landed: by=person|auto|autopilot`; a pass
 nobody gave is `auto=1` on `Sdlc-Totals`, never a stop, and its ship and close read `auto` on
@@ -2421,7 +2446,13 @@ last review round (a hand edit after the approver) says how many on the same lin
 compare, with the paths in the commit's body, never in a trailer. A change whose impact the
 person changed at the landing (`yes, with a change`) says so on the same line,
 `Sdlc-Landed: by=person impact=<part> proposed=<part|unset>`, the person's and the approver's,
-before any `unreviewed=`; a landing without them shipped the approver's impact. Close carries
+before any `unreviewed=`; a landing without them shipped the approver's impact. Its last field
+says how the landing was gated, `gate=<kind>`, written by `land --close` from the passing gate
+that covered the change: `full` (`check` ran on its own stacked commit), `reused` (its round gate
+passed on the tree that lands, and nothing ran), `rest` (`commands.land_rest` ran what its round
+check left out), `train` (an earlier gate at the train's tip, on a later change's commit) or
+`none` (the base names no `commands.check`); a line without it, every landing from before, is
+unknown, never a gate. Close carries
 the unreviewed count to `Sdlc-Totals` as `unreviewed=`, beside `auto=`, on a landed change whose
 commit has it; no other change has the field.
 

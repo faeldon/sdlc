@@ -277,6 +277,30 @@ def test_round_check_is_a_commands_key(tmp_path: Path, capsys):
     assert not [w for w in out["warnings"] if "round_check" in w], out["warnings"]
 
 
+def test_land_rest_is_a_commands_key(tmp_path: Path, capsys):
+    """484 R7: `[commands] land_rest` is null unset, the string set, and never a warning; the
+    factory reads it from the base branch alone (`_base_command()`), never the checkout's."""
+    assert sdlc.CONFIG_KEYS["commands"]["land_rest"] is None
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["land_rest"] is None
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "make check"\nland_rest = "make rest"\n', encoding="utf-8"
+    )
+    code, out = _config(tmp_path, capsys)
+    assert code == 0 and out["commands"]["land_rest"] == "make rest"
+    assert not [w for w in out["warnings"] if "land_rest" in w], out["warnings"]
+    from factory_helpers import factory
+
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-q", "-m", "base"], check=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "make check"\nland_rest = "mine"\n', encoding="utf-8"
+    )
+    assert factory._base_command(tmp_path, "main", "land_rest") == "make rest", "the base's"
+
+
 def test_docs_reviewed_is_a_list_of_paths(tmp_path: Path, capsys):
     """288: `docs.reviewed` holds a list of paths, as REFERENCE.md documents it: no warning, and
     `config` and `load_config()` give the list back rather than the empty default."""

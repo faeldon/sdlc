@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import round_gate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,7 +94,9 @@ def test_deselect_drops_only_the_tmp_path_tests_of_a_left_out_file() -> None:
 
 def _collected(*args: str, changed: str | None) -> set[str]:
     """The test ids a real `pytest --co` of `tests/test_retro.py` collects, given `args` and
-    `SDLC_CHANGED` set to `changed` (unset for None), in a process of its own."""
+    `SDLC_CHANGED` set to `changed` (unset for None), in a process of its own. pytest's exit 5,
+    nothing collected, is an empty set: `--rest` collects nothing from this file when the round
+    kept all of it."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
     env.pop("SDLC_CHANGED", None)
     if changed is not None:
@@ -101,8 +104,9 @@ def _collected(*args: str, changed: str | None) -> set[str]:
     run = subprocess.run(
         [sys.executable, "-m", "pytest", "--co", "-q", "-p", "no:cacheprovider", *args,
          "tests/test_retro.py"],
-        cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", check=True,
+        cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
     )  # fmt: skip
+    assert run.returncode in (0, 5), run.stdout[-500:] + run.stderr[-500:]
     return {line for line in run.stdout.splitlines() if "::" in line}
 
 
@@ -126,6 +130,48 @@ def test_a_round_collects_a_files_tests_only_when_its_trigger_changed() -> None:
     assert not [t for t in narrowed if named[t] in takes], "and no kept test takes tmp_path"
 
 
+@pytest.mark.parametrize(
+    "changed", [None, "README.md", "scripts/retro.py", "README.md\ntests/test_retro.py"]
+)
+def test_rest_and_round_split_the_suite(changed) -> None:
+    """484 R8: for any `SDLC_CHANGED`, `pytest --rest` collects exactly what `--round` leaves out:
+    the two never overlap, and together they are the whole of what a plain run collects."""
+    every = _collected(changed=changed)
+    kept = _collected("--round", changed=changed)
+    rest = _collected("--rest", changed=changed)
+    assert not kept & rest, kept & rest
+    assert kept | rest == every
+
+
+def test_rest_with_nothing_left_out_exits_0() -> None:
+    """484 R8: under `--rest`, when the round left nothing out, nothing runs and pytest exits 0,
+    never 5; with something left out, an empty run is still pytest's own exit."""
+    triggers = "\n".join(sorted({p for ts in round_gate.TRIGGERS.values() for p in ts}))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rest",
+         "tests/test_retro.py"],
+        cwd=ROOT, env={**env, "SDLC_CHANGED": triggers}, capture_output=True, text=True,
+        encoding="utf-8",
+    )  # fmt: skip
+    assert run.returncode == 0, run.stdout[-500:] + run.stderr[-500:]
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rest", "-k",
+         "no_test_has_this_name", "tests/test_retro.py"],
+        cwd=ROOT, env={**env, "SDLC_CHANGED": "README.md"}, capture_output=True, text=True,
+        encoding="utf-8",
+    )  # fmt: skip
+    assert run.returncode == 5, "pytest's own exit, with something left out"
+
+
+def test_check_rest_runs_pytest_alone(tmp_path: Path) -> None:
+    """484 R8: `./check.sh --rest` runs one step, pytest told `--rest`: ruff, the format check and
+    the validates already passed on the same tree in the round."""
+    run, steps = _scratch_run(tmp_path, "--rest")
+    assert run.returncode == 0, run.stderr
+    assert len(steps) == 1 and " pytest " in steps[0] and "--rest" in steps[0], steps
+
+
 def test_check_refuses_an_unknown_argument() -> None:
     """`./check.sh` knows `--round` alone: anything else is refused before a step runs, so a
     mistyped flag never passes for a gate."""
@@ -144,9 +190,12 @@ printf '%s|%s\\n' "$*" "$temp" >> "$STUB_LOG"
 """
 
 
-def _scratch_run(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess, list[str]]:
-    """`check.sh`, copied into `tmp_path`, run with stand-in `uv` and `claude` on `PATH` and
-    `env` over the caller's TMPDIR, `tmp_path / "sys"`; with the steps the stand-in `uv` logged."""
+def _scratch_run(
+    tmp_path: Path, *args: str, **env: str
+) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """`check.sh`, copied into `tmp_path`, run with `args`, with stand-in `uv` and `claude` on
+    `PATH` and `env` over the caller's TMPDIR, `tmp_path / "sys"`; with the steps the stand-in
+    `uv` logged."""
     gate, stubs, system = tmp_path / "gate", tmp_path / "bin", tmp_path / "sys"
     for folder in (gate, stubs, system):
         folder.mkdir(parents=True)
@@ -159,7 +208,7 @@ def _scratch_run(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProces
     base |= {"PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(system)}
     base |= {"STUB_PYTHON": sys.executable, "STUB_LOG": str(log)}
     run = subprocess.run(
-        ["bash", str(gate / "check.sh")], env=base | env,
+        ["bash", str(gate / "check.sh"), *args], env=base | env,
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )  # fmt: skip
     return run, log.read_text(encoding="utf-8").splitlines() if log.exists() else []

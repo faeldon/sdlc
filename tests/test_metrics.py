@@ -1082,6 +1082,20 @@ def test_sdlc_landed_reads_back_impact_and_proposed() -> None:
     assert "`impact=<part>`" in doc and "`proposed=<part|unset>`" in doc, "documented"
 
 
+@pytest.mark.parametrize("kind", ["full", "reused", "rest", "train", "none"])
+def test_sdlc_landed_reads_back_how_it_was_gated(kind) -> None:
+    """484 R11: `gate=<kind>`, last on `Sdlc-Landed`, reads back as `landed["gate"]` as written,
+    beside the line's other fields; a line without it has no `gate`, and the module's contract
+    names all five kinds and says a line without it is unknown, never a gate."""
+    tip = metrics.parse_trailers(f"Sdlc-Landed: by=auto impact=minor proposed=major gate={kind}")
+    assert tip["landed"] == {"by": "auto", "impact": "minor", "proposed": "major", "gate": kind}
+    assert "gate" not in metrics.parse_trailers("Sdlc-Landed: by=person")["landed"]
+    doc = " ".join(metrics.__doc__.split())
+    assert "`gate=<kind>`" in doc, "documented"
+    for word in ("`full`", "`reused`", "`rest`", "`train`", "`none`", "unknown, never a gate"):
+        assert word in doc, word
+
+
 @pytest.mark.parametrize("unreviewed", [2, "unknown"])
 def test_a_landing_with_unreviewed_paths_carries_them_to_totals(unreviewed) -> None:
     """104 R15: `unreviewed=` on a landed change's `Sdlc-Landed` is carried to `Sdlc-Totals`,

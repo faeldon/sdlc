@@ -190,6 +190,11 @@ LANDING_NAMES = {
     "carried_fix",
     "read_fix_words",
     "_landing_commit",
+    # 484 R2, R4: the one rule a landing gate stands on a round gate by, and the remainder it runs
+    # in `check`'s place, which `gate --land` asks too.
+    "reusable_gate",
+    "land_rest_for",
+    "leak_lines",
 }
 
 # 171 R1: the build loop's one reading, and every function only it calls.
@@ -2142,7 +2147,8 @@ def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> No
     theirs = factory.read_gate_file(path)["attempts"]
     ours = records.read_gate_attempts(text)
     keys = ("verdict", "build", "exit", "command", "scope", "tail")
-    assert [{k: a[k] for k in keys} for a in ours] == theirs
+    # What only the factory reads, the tree and changed paths a landing may reuse (484 R1), aside.
+    assert [{k: a[k] for k in keys} for a in ours] == [{k: a[k] for k in keys} for a in theirs]
     assert all("Exit: 7" not in str(a["exit"]) for a in ours), "a tail line is never the record's"
 
 

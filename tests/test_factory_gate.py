@@ -7,6 +7,7 @@ on a change branch with its folder, as `/sdlc:intent` leaves one, so nothing her
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -276,6 +277,58 @@ def test_a_round_attempt_says_its_scope(tmp_path, capsys) -> None:
         path = folder / "build" / name
         assert [a["scope"] for a in factory.read_gate_file(path)["attempts"]] == [scope]
         assert [a["scope"] for a in sdlc.factory_records.gate_attempts(path)] == [scope]
+
+
+def test_a_round_attempt_records_its_tree_and_changed_paths(tmp_path, capsys) -> None:
+    """484 R1: a round attempt carries `Worktree:`, the tree `worktree_tree()` writes of the
+    checkout it ran on, and a round-scope one `Changed:`, the sha256 of the exact `SDLC_CHANGED`
+    it was told; a full-scope round attempt has no `Changed:`, and a landing attempt neither
+    line. `read_gate_file()` gives `worktree`, `changed` and `reused` (None when absent)."""
+    root = _change(tmp_path)
+    seen = tmp_path / "seen"
+    _round_config(root, "true", f'printf "%s" "$SDLC_CHANGED" > "{seen.as_posix()}"')
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    tree = factory.worktree_tree(root)
+    assert _gate(root, capsys)[0] == 0
+    told = seen.read_text(encoding="utf-8")
+    [attempt] = factory.read_gate_file(folder / "build" / "round-1.gate.md")["attempts"]
+    assert attempt["worktree"] == tree and tree, attempt
+    assert attempt["changed"] == hashlib.sha256(told.encode("utf-8")).hexdigest(), attempt
+    assert attempt["reused"] is None
+    assert attempt["untracked"] == 1, "new.txt, untracked as it ran: a landing never reuses it"
+    lines = _attempt_lines(folder)
+    assert f"Worktree: {tree}" in lines and f"Changed: {attempt['changed']}" in lines
+
+    _round_config(root, "true", None)  # a full-scope round attempt: no Changed:
+    assert _gate(root, capsys)[0] == 0
+    full = factory.read_gate_file(folder / "build" / "round-1.gate.md")["attempts"][-1]
+    assert full["scope"] == "full" and full["worktree"] and full["changed"] is None, full
+
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    assert _run(capsys, factory.cmd_gate, root, "008", True)[0] == 0
+    [land] = factory.read_gate_file(folder / "build" / "land-1.gate.md")["attempts"]
+    assert (land["worktree"], land["changed"], land["reused"]) == (None, None, None), land
+    assert land["untracked"] == 0 and "Untracked:" not in (
+        folder / "build" / "land-1.gate.md"
+    ).read_text("utf-8")
+    text = (folder / "build" / "land-1.gate.md").read_text(encoding="utf-8")
+    assert "Worktree:" not in text and "Changed:" not in text
+
+
+def test_a_round_attempt_without_a_tree_still_records_its_verdict(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """484 R1: when git can't write the tree, the `Worktree:` line is left out and the verdict
+    stands."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    _build_report(root, 1)
+    monkeypatch.setattr(factory, "worktree_tree", lambda root: None)
+    code, out = _gate(root, capsys)
+    assert code == 0 and out["verdict"] == "PASS", out
+    assert "Worktree:" not in "\n".join(_attempt_lines(root / ".sdlc" / "work" / NAME))
 
 
 def test_every_gate_attempt_records_its_slot_wait(tmp_path, capsys) -> None:

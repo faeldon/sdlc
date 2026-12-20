@@ -66,9 +66,13 @@ Here the gate is `./check.sh`: ruff, the formatter check, pytest, and `claude pl
 --strict`. pytest includes `tests/test_adoption.py`, which runs a change from `new` to `close` in a
 bare scratch repo through `uv run --script`, and `tests/test_archive.py`, which drives GitHub
 through a fake `gh`, so it stays offline. There is no slow gate: nothing here needs a real
-service. A factory build round's gate is `./check.sh` too, in full, as are the landing's tip gate,
-ship's and CI's: a round narrowed to the tests its diff could affect cost about what the whole
-gate does, since most diffs touch a shared script.
+service. Ship's gate and CI's are `./check.sh` in full. A factory build round's gate is
+`./check.sh --round`, which leaves out the slow scratch-repo tests of the landing and the
+retrospective unless the round touches their code (`tests/round_gate.py`). The landing's tip gate
+is `./check.sh` in full, but for a change alone on a base moved by the register alone, whose
+round gate passed on the tree that lands: that gate is reused, and `./check.sh --rest`, the
+landing's `land_rest`, runs what the round left out, so nothing lands without the whole of
+`./check.sh` on its tree.
 
 #### Checks only a person runs
 

@@ -253,6 +253,9 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # The factory's build-round gate in place of `check`: told the round's changed paths and
         # its fork (`SDLC_CHANGED`, `SDLC_FORK`); the landing, ship and the hand gate keep `check`.
         "round_check": None,
+        # What `round_check` leaves out of `check` on the same tree and `SDLC_CHANGED`: a landing
+        # whose base moved by the register alone runs it in `check`'s place (484).
+        "land_rest": None,
         "build": None,  # the slow gate /sdlc:ship runs when a changed path matches build_when
         "build_when": None,  # a regex over the changed paths
         "scan": None,  # drift across the whole repo, run by /sdlc:health: findings, not a pass

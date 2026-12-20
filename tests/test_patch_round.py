@@ -4,6 +4,7 @@ record, the decision and the stage left as they were."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -279,6 +280,12 @@ def test_the_patch_gate_runs_round_check_on_its_own_paths(tmp_path, capsys) -> N
     text = record.read_text(encoding="utf-8")
     assert "CHANGED=after.py" in text and "before.py" not in text, text
     assert text.startswith("GATE: PASS\n") and "Scope: round" in text
+    # 484 R1: a patch attempt records its tree, and a round-scope one its changed paths' digest.
+    [attempt] = factory.read_gate_file(record)["attempts"]
+    moved = factory._git_z(root, "diff-tree", "-r", "--name-only", "-z", attempt["worktree"],
+                           factory.worktree_tree(root))  # fmt: skip
+    assert moved and all(p.startswith(".sdlc/work/") for p in moved), moved  # its record alone
+    assert attempt["changed"] == hashlib.sha256(b"after.py").hexdigest(), attempt
     code, out = _run(capsys, factory.cmd_gate, root, "008", True, False, True)
     assert code == 1 and "never with --land" in out["refusals"][0]
 

@@ -322,19 +322,36 @@ spec.
   records each attempt in `build/round-<N>.gate.md`. With `[commands] round_check` set beside
   `check` on the base branch, a build round runs that instead, a narrower check told the round's
   changed paths (`SDLC_CHANGED`) and merge base (`SDLC_FORK`), its attempt marked `Scope: round`;
-  a path holding a newline, a list past 16 KB or no merge base runs `check`. The landing's tip
-  gate and `factory.py check` always run `check`. A red gate, or one that changes the tree,
-  starts no reviewer: the builder fixes it, at most twice a round, and a third red gate stops the
-  change for you. Light runs are gated like full ones. The gate's command can't be changed by the
-  change, but the script it runs (a `check.sh`) is in the change's tree: list it in
-  `[review] sensitive` to have an edit to it reviewed at the full depth and named at ship.
+  a path holding a newline, a list past 16 KB or no merge base runs `check`. Each round attempt
+  records the tree it ran on (`Worktree:`) and a round check's the digest of its changed paths
+  (`Changed:`). `factory.py check` always runs `check`, and so does the landing's tip gate, but
+  for a change alone on the base whose round gate passed on the tree that lands, but for the
+  register and its own folder (the base moved by the register alone, no conflict resolved, no
+  `[commands] build` due, and no path outside the change folders untracked as the round ran,
+  `Untracked:`, which a check reading `git ls-files` couldn't see): its gate is reused, a PASS with `Exit: reused` and a `Reused:` line
+  naming the round attempt, and nothing runs, or, where that round ran `round_check`, the base
+  branch's `[commands] land_rest` runs what it left out, told the same paths (`Scope:
+  land_rest`). Without `land_rest`, a round check's gate is never reused. The loop says `train:
+  gate reused from round-<N> on <change>`, and the change's `runs/land-train.md` a `REUSED GATE:`
+  line. Its commit's `Sdlc-Landed:` line says how it was gated, `gate=full|reused|rest|train|none`,
+  for the retrospective's `gated` figures. Every landing gate, a reused or `land_rest` one too,
+  first scans the folder of each change it covers, in its own worktree, for what the repo's leak
+  scan refuses (a home path, a change cited by its bare number, a term in the main checkout's
+  `.sdlc/terms.local`): a hit is a red gate with nothing run (`Exit: leak`), naming each file and
+  line, never the text, and `factory.py defuse NNN` rewrites them. A red gate, or one that
+  changes the tree, starts no reviewer: the builder fixes it, at most twice a round, and a third
+  red gate stops the change for you. Light runs are gated like full ones. The gate's command
+  can't be changed by the change, but the script it runs (a `check.sh`) is in the change's tree:
+  list it in `[review] sensitive` to have an edit to it reviewed at the full depth and named at
+  ship.
 - **Records the script vouches for.** Before it writes a gate, build or accept record
   (`build/round-<N>.gate.md`, `build/land-<n>.gate.md`, `build/land-<n>.build.md`,
   `build/land-accept.md`, and `sdlc.py gate`'s `build/gate.md`), the script appends the record's
   hash to `sdlc-factory-records.jsonl` in the git common dir, beside the train's state. A record
   no line vouches for is never read as a verdict: `land` refuses the change, a landing round stops
-  on it, the train stops before copying from it, a hand gate clears nothing, and `gate` and `accept`
-  refuse to add to it (remove it and run them again). It also records the intent's `closes:` when
+  on it, the train stops before copying from it, reuses no round gate or build from it, a hand
+  gate clears nothing, and `gate` and `accept` refuse to add to it (remove it and run them
+  again). A reused gate's PASS is vouched before it is written, as a gate that ran. It also records the intent's `closes:` when
   a run starts, before any agent runs, and what a change closes is that record and the intent's
   `closes:` together: a build can add an issue to it, never drop one, so it can't lift the bar on
   carrying a default or the landing's `issue` signal. The ledger protects against an agent's Edit
