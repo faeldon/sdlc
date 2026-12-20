@@ -86,26 +86,6 @@ Left undone by 484-landing-reuses-a-green-build-gate, carried forward when it la
 See .sdlc/work/484-landing-reuses-a-green-build-gate/notes.md in its commit.
 Raised 2026-12-20.
 
-## [2026-12-20-31] [bug] The board's Stalled line gives a UTC clock time, not how long ago
-
-A Stalled card on the board says when its idle step started as a UTC clock time ("Stalled at review since 14:05 UTC"), in its state line and again in its stalled line. A person reading it has to convert to their own time zone and work out how long it has sat. It should say how long ago, in the reader's terms: "Stalled at review for 25 minutes" (or "… 2 hours"). To see it: leave a factory change idle at a step its supervisor owes for past the stall threshold, then open the board.
-
-Severity: low
-Paths: scripts/board.py, scripts/board.html
-Introduced by: 457-one-action-row-and-drawer-head
-Theme: board
-
-## [2026-12-20-32] [nit] make the drawer's "no open deploy" sentence neutral
-
-Left undone by 488-deploy-reports-facts-only, filed as a nit when it landed: The board's deploy drawer, once its entry is gone, says `No open deploy for <change> now: sdlc.py deployed cleared it.` An entry also goes when a rerun's deploy exits 0, so the sentence can name the wrong cause. `test_the_deploy_drawer_is_built_by_h` pins the wording, which this change kept; a neutral `No open deploy for <change> now.` would need that pin moved.
-See .sdlc/work/488-deploy-reports-facts-only/notes.md in its commit.
-
-Theme: ux
-Paths: scripts/board.html, tests/test_board.py
-Cost: S
-Value: low
-Raised by: 488-deploy-reports-facts-only
-
 ## [2026-12-20-38] [idea] Evaluate whether each test is useful, starting with tautological tests
 
 The suite keeps growing (about 100 files and 107k lines, 2,248 tests on the last CI run), and
