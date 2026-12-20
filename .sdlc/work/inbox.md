@@ -53,11 +53,6 @@ What a build can't do yet is change the spec it builds to beyond adding: the scr
 Keep `/sdlc:spec`, for running each step by hand, and `sdlc.py lookup`, which `/sdlc:intent` and `/sdlc:spec` call for a host's issue fields: unmeasured, not unused. Raised by the retrospective of 2026-12-20.
 Theme: factory
 
-## [2026-12-20-18] [idea] Look again at the ten tests that drifted from the code they load
-
-Ten test files load code that changed since the change that last touched them, each in 12 or 13 later changes: `tests/test_factory_docs.py`, `tests/test_factory_edits.py`, `tests/test_indicators.py`, `tests/test_output_checks.py`, `tests/test_patch_round.py`, `tests/train_driver.py`, `tests/test_config_resolution.py`, `tests/test_factory_depth.py`, `tests/test_factory_seed.py` and `tests/test_suite_shape.py`, most last touched by 456 or 458. Look again at each (merge, rewrite, move or delete it) in one change, whose review decides. The run times couldn't be read this time: the timed suite ran out its 600 s while three factory runs held the machine. Raised by the retrospective of 2026-12-20.
-Theme: tests
-
 ## [2026-12-20-23] [idea] Acceptance checks that compare against the merge base fail once the change is stacked in a train
 
 An acceptance check in `checks.md` written against `git merge-base main HEAD` (say, "no test or figure moved since the change began") passes in the change's worktree. It fails once the train stacks the change on another, because the merge base then includes the change below it. In another repo this cost a patch round. The builder's guidance on writing `checks.md` should say to compare against the change's own starting point (or the stacked commit's parent), not the merge base, and a lint could flag `merge-base` in a check's command.
@@ -86,26 +81,6 @@ Left undone by 484-landing-reuses-a-green-build-gate, carried forward when it la
 See .sdlc/work/484-landing-reuses-a-green-build-gate/notes.md in its commit.
 Raised 2026-12-20.
 
-## [2026-12-20-38] [idea] Evaluate whether each test is useful, starting with tautological tests
-
-The suite keeps growing (about 100 files and 107k lines, 2,248 tests on the last CI run), and
-nobody can say which tests still earn their place. One clear measure of a test's worth is whether
-it can fail: a tautological test passes even when the behaviour it names is broken. It asserts on
-its own stand-in, computes its expected value with the code under test, asserts something that is
-always true, or greps a function's source where its name claims behaviour. An audit on
-2026-12-20 found about a dozen such tests, a gap in the gate (no test checks that ./check.sh runs
-every step), and two rules the code breaks while a source-text test claims to pin them (release
-reads the register, and retro-commit opens the git memo). The findings, method and coverage are
-kept in .sdlc/reports/test-audit/2026-12-20-tautologies.md, ignored, to pass to this seed's spec
-as context. The idea is a repeatable test evaluation, run offline or as part of the
-retrospective's existing test-pruning pass (beside its slow and drifted tests), with "can it
-fail?" as its first criterion, then the fixes for what it finds. The person's words: "One of our
-challenges really is growing number of tests that we're not sure whether they are useful or not,
-and evaluating if they are tautological tests would be one of those evaluation criteria that we
-will incorporate. Maybe as part of an offline process, maybe through retrospective."
-Theme: tests
-Raised 2026-12-20.
-
 ## [2026-12-20-39] [nit] Lead `instruct --hook`'s open lines with the instruction's name
 
 Left undone by 494-instruction-names-and-panel, filed as a nit when it landed: `instruct --hook` (after a context summary) still prints each open line's words, not its name. The intent didn't name the hook, so it was left as it is; leading its lines with the name would match `status`.
@@ -127,3 +102,76 @@ Paths: plugins/factory/scripts/factory.py
 Cost: S
 Value: med
 Raised by: 497-clarified-directions
+
+## [2026-12-20-43] [idea] A seed's preview names the docs-only round its question names
+
+Left undone by 502-tests-that-can-fail, carried forward when it landed: `seed_preview()` calls `build_preview(start, check)` without `sensitive`, so a seed's preview never names the docs-only round its question names (210's question and preview agree). A test calling `cmd_seed_start` with `[review] sensitive` on the base would show it.
+See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+Raised 2026-12-20.
+
+## [2026-12-20-44] [nit] drive_train's reask branch is never exercised and writes unrecorded
+
+Left undone by 502-tests-that-can-fail, filed as a nit when it landed: `tests/train_driver.py`: `drive_train`'s `reask=` parameter is never passed, and its default reask branch, reachable only with no `mend`, writes a reply without `_recorded()`.
+See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+
+Theme: tests
+Paths: tests/train_driver.py
+Cost: S
+Value: low
+Raised by: 502-tests-that-can-fail
+
+## [2026-12-20-45] [nit] pin the driver's steps to branches, not a hand list
+
+Left undone by 502-tests-that-can-fail, filed as a nit when it landed: `tests/test_train.py`'s `TRAIN_STEPS <= DRIVER_STEPS` compares two lists kept by hand: a step added to both with no branch in the driver passes.
+See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_train.py, tests/train_driver.py
+Cost: S
+Value: low
+Raised by: 502-tests-that-can-fail
+
+## [2026-12-20-46] [idea] Test that the docs reviewer's session prompt gets docs_prompt's text
+
+Left undone by 502-tests-that-can-fail, carried forward when it landed: `tests/test_factory_docs.py::test_the_prompt_names_the_docs_and_their_stale_lines` calls `docs_prompt()` alone: no test shows the docs reviewer's prompt gets that text (`factory.py`'s `cmd_agent`, `if role == "docs" …: prompt += docs_prompt(...)`).
+See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+Raised 2026-12-20.
+
+## [2026-12-20-47] [nit] test_start_routes_a_seed_to_its_form checks only the seed branch
+
+Left undone by 502-tests-that-can-fail, filed as a nit when it landed: `tests/test_factory_seed.py::test_start_routes_a_seed_to_its_form` checks only the seed branch of `cli_start`.
+See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_factory_seed.py
+Cost: S
+Value: low
+Raised by: 502-tests-that-can-fail
+
+## [2026-12-20-48] [nit] the unlisted half of the docs-round omission test can't fail
+
+Left undone by 502-tests-that-can-fail, filed as a nit when it landed: `tests/test_factory_depth.py`: the "unlisted" half of `test_the_build_question_omits_the_docs_round_when_light_rounds_equal_full` asserts a question that can't name a docs round with no sensitive list.
+See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_factory_depth.py
+Cost: S
+Value: low
+Raised by: 502-tests-that-can-fail
+
+## [2026-12-20-49] [nit] unit tests for repeat_runs, rework_chains, bullet_leads, prompt_keys
+
+Left undone by 502-tests-that-can-fail, filed as a nit when it landed: `tests/test_indicators.py`: `repeat_runs`, `rework_chains`, `bullet_leads` and `prompt_keys` have no unit test of their own.
+See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_indicators.py
+Cost: M
+Value: low
+Raised by: 502-tests-that-can-fail
+
+## [2026-12-20-50] [idea] Rewrite the board's page-text tests that pass when the behaviour breaks
+
+Left undone by 502-tests-that-can-fail, carried forward when it landed: The ~38 board page-text tests the audit named as a softer pattern, left out by the intent.
+See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+Raised 2026-12-20.
