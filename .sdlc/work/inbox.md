@@ -77,9 +77,13 @@ Theme: docs
 27 of the window's 117 changes edited `AGENTS.md`, most adding a clause to its factory paragraph, which now runs to well over a hundred lines of rules the map says live in `plugins/factory/README.md` and `factory.py`'s docstring. Cut the map back to the boundaries and the rules no one function shows, and move each rule's detail to the doc its pointer names. Raised by the retrospective of 2026-12-20.
 Theme: docs
 
-## [2026-12-20-17] [idea] Retire `sdlc-factory:spec` and `sdlc.py lookup`
+## [2026-12-20-17] [idea] Retire `sdlc-factory:spec`, and let a factory build change or drop a requirement on the person's answer
 
-Neither has run here for three retrospective windows, and none of the five host repos read shows a run of either, while all 58 Tier 2 changes this window got their spec through `/sdlc-factory:build`'s spec-writer. Retire both, each with a `.sdlc/deprecations.toml` entry, unless the change finds a caller the surface can't see (the intent skill's issue-fields step calls `lookup` when a host sets project fields). Keep `sdlc:spec`, `findings` and `next`, which hosts still run. Raised by the retrospective of 2026-12-20.
+`/sdlc-factory:spec` hasn't run here for three retrospective windows, and none of the five host repos read shows a run of it: every Tier 2 change got its spec through `/sdlc-factory:build`'s spec-writer, and a spec written without a build is `/sdlc:spec`'s. Retire it, with a `.sdlc/deprecations.toml` entry pointing at `/sdlc-factory:build` and `/sdlc:spec`.
+
+What a build can't do yet is change the spec it builds to beyond adding: the script's fixed edits add a requirement (`add a requirement:`, `amend`), move one to Verification (`move`) or write a Tier 1's spec (`upgrade`), but a person's answer that rewords or drops a numbered requirement, `follow R<k> over R<n>` included, lives in `decisions.md` alone, so the spec and the ledger can disagree, and a host once had to rewrite a spec by hand for it. Add a fourth fixed edit, run by the script only on the person's blocking answer starting `change R<n> to: <words>` (and `drop R<n>`), marked `(changed by D<n>)` or struck `(dropped by D<n>)`, as `amend_spec()` marks its line, so no agent edits an approved spec and the spec stays the record; the builder offers it where it now offers `follow R<k> over R<n>`. Autopilot never takes it, as it never moves or amends one.
+
+Keep `/sdlc:spec`, for running each step by hand, and `sdlc.py lookup`, which `/sdlc:intent` and `/sdlc:spec` call for a host's issue fields: unmeasured, not unused. Raised by the retrospective of 2026-12-20.
 Theme: factory
 
 ## [2026-12-20-18] [idea] Look again at the ten tests that drifted from the code they load
