@@ -173,3 +173,11 @@ Let the supervisor write the discussion down as design notes in the seed's folde
 The notes are never committed. They can be long and hold images, pasted documents, references to local files and other repos, which would add to what the repo's checks must keep safe for a public history, and the spec and intent already carry what lasts. `open-seed` moves them to an ignored place in the main checkout keyed by the change (`.sdlc/reports/notes/<NNN-slug>.md`, say) rather than into the change's folder, so a later spec revision of the same change (a restart, an upgrade, a released hold) still reads them; nothing else reads them, and close leaves or removes them. A change opened by `/sdlc:intent` can have them the same way. No new command: the build skill's seed steps, the spec prompt and `open-seed`'s list of what it moves.
 Theme: factory
 Raised 2026-12-20.
+
+## [2026-12-20-30] [idea] The board's card shows a patch round in progress
+
+A change in a patch round shows no progress on its board card: the round track knows build rounds (B<n>) and landing rounds (L<n>) only, so while the builder, gate and reviewers work on a patch, the card has no `→ now:` line, and the only sign is the next-step text ("the factory is patching it, in patch round 1"). Seen on 484's patch round 1, which built D6, was gated and reviewed by four reviewers, with nothing on its card saying so.
+
+The card should say `→ now: patching · <step>` (`P<k>` beside the B and L rows), with the patch round's steps as the build round's are shown (build, gate, review, done or stopped), and a short line of what is being patched: the answers and kept lines the round builds, by id (D6), not their full text. Kept concise: one row and one line, as a build round's.
+Theme: factory
+Raised 2026-12-20.
