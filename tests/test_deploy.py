@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -311,7 +312,10 @@ def test_the_deploy_starts_in_a_group_of_its_own(tmp_path, monkeypatch, name) ->
     monkeypatch.setattr(sdlc, "_sh", lambda command: ["sh", "-c", command])
     monkeypatch.setattr(sdlc.subprocess, "Popen", Proc)
     monkeypatch.setattr(sdlc.subprocess, "run", run)
-    monkeypatch.setattr(sdlc.os, "killpg", lambda pid, sig: groups.append(pid), raising=False)
+    monkeypatch.setattr(
+        sdlc.os, "killpg", lambda pid, sig: groups.append((pid, sig)), raising=False
+    )
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)  # 496: Windows has no SIGKILL
     want = sdlc._own_group()
     got = sdlc.closing._run_deploy(tmp_path, "./deploy.sh 1")
     monkeypatch.undo()
@@ -324,7 +328,7 @@ def test_the_deploy_starts_in_a_group_of_its_own(tmp_path, monkeypatch, name) ->
     if name == "nt":
         assert killed == [["taskkill", "/T", "/F", "/PID", "4321"]] and groups == []
     else:
-        assert groups == [4321] and killed == []
+        assert groups == [(4321, 9)] and killed == []
 
 
 def test_a_refused_push_never_runs_the_deploy(tmp_path, capsys, monkeypatch) -> None:
