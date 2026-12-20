@@ -172,3 +172,21 @@ Raised 2026-12-20.
 Left undone by 490-never-ran-stops-split-and-cut, carried forward when it landed: The judge reads a reply through `_placeholders()` alone, while the evidence record is written through `_own_folder()` then `_placeholders()`. A citation of the change's own folder by its bare number (`ls .sdlc/work/NNN/build`) is read as `work/<NNN>/…` (`_defused()`), while the record holds the same call as `work/NNN-slug/…`, so a citation of exactly what ran is refused as never ran. Reading the reply through `_own_folder()` first, as the record is written, would cut it; it changes what the judge matches, so it is left out of this change (found building R3's test).
 See .sdlc/work/490-never-ran-stops-split-and-cut/notes.md in its commit.
 Raised 2026-12-20.
+
+## [2026-12-20-37] [idea] Approval questions are short and plain, with the full terms one answer away
+
+Every skill's approval question is worded by the script, and they have grown long and cryptic:
+the factory's seed question runs to about 250 words, naming the gate command, every reviewer at
+each depth, the round limits, the UI server's command, the agent cap and the permission mode,
+with the one decision that matters (an overlap, a risk, a spend) buried in the middle. A person
+reading it to approve can't tell what is different about this run from any other. The question
+should say in a line or two what the yes does, list only what needs the person's eye (a risk
+signal, an overlap in the same code, a paid run, a hold), and offer a "show the details" answer
+that prints the full terms and asks again, writing nothing. The script still words both the
+short question and the details, so the yes still approves exactly what is recorded. It covers the
+factory's build, seed and landing questions first, where the text is longest, and then every
+other skill's WAIT. The person's words were "make the prompt shorter and easier to read. Quicker,
+I mean quicker to read, but is already clear and understandable", with "an option to view more
+details or explain to me further or elaborate before they make an approval."
+Theme: ux
+Raised 2026-12-20.
