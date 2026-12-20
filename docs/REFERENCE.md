@@ -904,12 +904,12 @@ sync` marks a change's own `closes:` issues as soon as its intent names them, so
 the change took the issue on, and sends one that left the line back to triage, with a comment saying
 so, unless another record holds it now.
 
-**Your instructions.** With `sdlc-factory`'s supervisor ledger holding open lines, `sdlc.py
-status` prints `■ Your instructions` after `■ Next up`, the ranked lines first, by rank: each
-line's id, `#<rank>` when ranked, the person's words (each further line indented beneath), what it
-names, an older line's condition and pointers, each only when present, and its how-to-check words
-on a line of their own, a section of its own, never under *Needs you* (`plugins/factory/README.md`,
-*Your instructions about the queue*).
+**Your instructions.** With `sdlc-factory`'s supervisor ledger holding open lines, `sdlc.py status`
+prints `■ Your instructions` after `■ Next up`, the ranked lines first, by rank: each line's id,
+`#<rank>` when ranked, its name, or with none the person's words (each further line of the words,
+every line under a name, indented beneath), what it names, an older line's condition and pointers,
+each only when present, and its how-to-check words on a line of their own, a section of its own,
+never under *Needs you* (`plugins/factory/README.md`, *Your instructions about the queue*).
 
 **What comes next.** `sdlc.py status` ends with a `■ Next up` section: what to start once the open
 changes are done, from the main checkout's `.sdlc/work/inbox.md` and direction doc. A
@@ -2505,17 +2505,21 @@ in the change's `decisions.md`.
   supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git common dir, beside the train's
   state and the records ledger, never in a tree. The supervisor writes the words, of any length,
   to `.sdlc/reports/instruction.md` in the main checkout, and any how-to-check words to
-  `.sdlc/reports/instruction-check.md` beside it, and `factory.py instruct [--rank <n>] [--names
-  <ids>]` appends `{"kind": "line", "id": "S<n>", "at", "by": "person", "words", "names", "until":
-  null, "points": [], "rank", "check"}`, under its own lock: `rank` a whole number of at least 1
-  or null, `check` the how-to-check words, stored as given and never run, or null. `instruct --set
-  S<n> --rank <n|none>`, with or without the check file, appends `{"kind": "set", "id", "at",
-  "by": "person"}` with the `rank` or `check` it gives, the latest winning per field. `instruct
+  `.sdlc/reports/instruction-check.md` beside it, and any short name to
+  `.sdlc/reports/instruction-name.md`, and `factory.py instruct [--rank <n>] [--names <ids>]`
+  appends `{"kind": "line", "id": "S<n>", "at", "by": "person", "words", "names", "until": null,
+  "points": [], "rank", "check", "name"}`, under its own lock: `rank` a whole number of at least 1
+  or null, `check` the how-to-check words, stored as given and never run, or null, `name` one line
+  shown in place of the words, or null (a line written before names has none, and reads so).
+  `instruct --set S<n> --rank <n|none>`, with or without the check or name file, appends `{"kind":
+  "set", "id", "at", "by": "person"}` with the `rank`, `check` or `name` it gives, the latest
+  winning per field. `instruct
   --close S<n>` appends a `close` row, and a line written before ranks whose `until` is
   `lands:<NNN>` reads closed once that change's `Close` commit is on the base branch, never by a
   rewrite. `instruct --list` prints the open lines, ranked first. `/sdlc:status` lists them under
-  *Your instructions* (and `status --json` as `instructions`, each with `rank` and `check`), the
-  board in a band, each read through core's copies in `scripts/factory_records.py` and never
+  *Your instructions* (and `status --json` as `instructions`, each with `rank`, `check` and
+  `name`), the board in a *Focus priorities* panel above the Machine strip, a `details` row a
+  line, each read through core's copies in `scripts/factory_records.py` and never
   written; an old `lands:` line whose change was dropped is `stale`. The ledger records and never
   acts. `instruct`, `--set` and `--close` refuse inside an agent's session, as `tell` does. The
   one hook in the factory's `hooks/hooks.json`, `SessionStart` with the `compact` matcher, runs `instruct --hook` after a

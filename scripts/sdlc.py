@@ -4458,9 +4458,9 @@ def instructions(
     """The person's open instructions about the factory's queue (434 R8), as `status` and the
     board show them: each open line of the supervisor ledger in the git common dir, its `id`,
     `at`, `words`, `names`, `until`, `points`, `stale` (a `lands:` change neither among
-    `open_names` nor closed on `trunk`), `rank` and `check` (485), ranked lines first, read
-    through `factory_records.py`'s copies; and the problems of reading it. Read-only: no lock is
-    opened and nothing is written. Empty outside git or with no ledger."""
+    `open_names` nor closed on `trunk`), `rank` and `check` (485) and `name` (494), ranked lines
+    first, read through `factory_records.py`'s copies; and the problems of reading it. Read-only:
+    no lock is opened and nothing is written. Empty outside git or with no ledger."""
     common = git_common_dir(home)
     if not common:
         return [], []
@@ -4472,7 +4472,7 @@ def instructions(
         return [], [f"couldn't read the supervisor ledger: {e}"]
     rows, problems = factory_records.read_instructions(text)
     closed = [r["name"] for r in closed_changes(home, None, trunk, read=False)]
-    keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check")
+    keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check", "name")
     lines = [
         {k: s[k] for k in keys}
         for s in factory_records.instruction_state(rows, closed, open_names)
@@ -4483,10 +4483,12 @@ def instructions(
 
 def instruction_line(line: dict) -> str:
     """One open instruction as `status` prints it (485 R10): its id, `#<rank>` when ranked and
-    the first line of its words, then what it names, its condition and any pointer, each only
-    when it has one; each further line of the words indented beneath; then its how-to-check
-    words on a line of their own when it has them."""
-    first, *more = line["words"].splitlines() or [""]
+    its name (494), or with none the first line of its words, then what it names, its condition
+    and any pointer, each only when it has one; each further line of the words (every line, under
+    a name) indented beneath; then its how-to-check words on a line of their own when it has
+    them."""
+    words = line["words"].splitlines() or [""]
+    first, *more = [line["name"], *words] if line.get("name") else words
     rank = f"  #{line['rank']}" if line.get("rank") is not None else ""
     names = f"  · names {', '.join(line['names'])}" if line["names"] else ""
     until = f"  · until {line['until']}" if line["until"] else ""

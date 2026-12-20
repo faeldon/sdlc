@@ -5696,14 +5696,45 @@ def test_the_strip_draws_its_meter_legend_and_queue() -> None:
     assert "Waiting on others · 2" in _text(waits[0]) and waits[1] is None, "absent when none"
 
 
+@needs_node
+def test_the_focus_panel_shows_a_row_a_line() -> None:
+    """494: the person's open instructions are a panel of their own, headed as the focus, each
+    line one `details` row: its summary the id, the rank when ranked and the name, or the words
+    with none; its body the words, what it names and the how-to-check words, each only when it
+    has them. None, no panel."""
+    lines = [
+        {"id": "S1", "rank": 1, "name": "Build the newer milestones", "words": "Okay, as a "
+         "standing instruction\nstart the newer milestone goals.", "names": ["008"],
+         "until": None, "points": [], "stale": False, "check": "count them"},
+        {"id": "S2", "rank": None, "name": None, "words": "land 008 alone first", "names": [],
+         "until": None, "points": [], "stale": False, "check": None},
+    ]  # fmt: skip
+    got = _run_cards("[instructionsBand(input), instructionsBand([])]", lines)
+    panel, none = got
+    assert none is None and panel["attrs"]["class"] == "focus-panel", panel
+    assert _text(panel).startswith("Focus priorities · 2"), _text(panel)
+    rows = _nodes(panel, "details")
+    assert len(rows) == 2, rows
+    summaries = [_text(_nodes(r, "summary")[0]) for r in rows]
+    assert summaries == ["S1 #1 Build the newer milestones", "S2 land 008 alone first"], summaries
+    body = _text([k for k in rows[0]["kids"] if k["tag"] != "summary"])
+    assert "start the newer milestone goals." in body and "names 008" in body, body
+    assert "how to check: count them" in body, body
+    body = _text([k for k in rows[1]["kids"] if k["tag"] != "summary"])
+    assert body == "land 008 alone first", body
+
+
 @pytest.mark.portable
 def test_the_bands_keep_their_place() -> None:
-    """450 R13: under the header, the autopilot band, then the Machine strip, then the person's
-    instructions, then the board, each in the page's own markup."""
+    """450 R13, 494: under the header, the autopilot band, then the person's instructions as the
+    focus, then the Machine strip, then the board, each in the page's own markup; the focus panel
+    coloured apart from the strip, from the page's own variables."""
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     body = page[page.index("<body>") : page.index("<script>")]
+    assert 'id="instructions" class="focus-panel"' in body
+    assert re.search(r"\.focus-panel \{[^}]*background: var\(--ready-bg\)[^}]*\}", page), page
     at = [
-        body.index(f'id="{name}"') for name in ("autopilot", "gate-queue", "instructions", "board")
+        body.index(f'id="{name}"') for name in ("autopilot", "instructions", "gate-queue", "board")
     ]
     assert body.index("</header>") < at[0] and at == sorted(at), at
     assert re.search(r"body\.autopilot \{[^}]*border[^}]*\}", page), "the run's border"

@@ -1137,7 +1137,10 @@ seed's wait as an `After:` line through the register's skills. Then `Write` thei
 gave them and of any length, to `.sdlc/reports/instruction.md` in the main checkout. Draft
 how-to-check words from what the repo already has (a command, a file, a count `status` gives),
 show them to the person beside their words, and `Write` them, as shown, to
-`.sdlc/reports/instruction-check.md` there; with none, write no file. Then run:
+`.sdlc/reports/instruction-check.md` there; with none, write no file. Draft a short name too, one
+line that says what it is for (*Build the newer milestones*), show it beside the words with the
+check, and `Write` it, as shown, to `.sdlc/reports/instruction-name.md` there: the board and the
+update show it in place of the words, which are kept as given. Then run:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --rank <n> --names <ids>
@@ -1146,11 +1149,12 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --ra
 `--rank` is the rank the person gave it, 1 at the top, which makes it a focus item; leave it out
 for a standing instruction, applied as written. `--names` is the change numbers and seed ids it
 names, comma-separated, left out when it names none: `start` shows a line beside each change or
-seed it names. It appends a line with the next `S<n>` and removes both files. Say back the `id`,
-`words`, `rank` and `check` it reports, exactly. Never put the words on a command line, never write
+seed it names. It appends a line with the next `S<n>` and removes the files. Say back the `id`,
+`name`, `words`, `rank` and `check` it reports, exactly. Never put the words on a command line, never write
 words they didn't give, and never edit the ledger. A refusal is reported, and nothing is written.
-When the person re-ranks a line (`none` unranks it), or gives it new how-to-check words, through
-the check file:
+When the person re-ranks a line (`none` unranks it), or gives it new how-to-check words through
+the check file, or a new name through the name file (a line written with none, too, once they
+have seen the name you drafted), leaving `--rank` out when the rank stays:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --set <S<n>> --rank <n>

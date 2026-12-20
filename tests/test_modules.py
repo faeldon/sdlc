@@ -1979,6 +1979,18 @@ INSTRUCTION_TEXTS = [
         {"kind": "set", "id": "S3", "at": "c", "by": "person", "rank": 4},
         {"kind": "close", "id": "S4", "at": "c", "by": "person", "why": "said"},
     ]),
+    # 494: names on `line` and `set` rows, good and wrongly typed, and a line with none.
+    "".join(json.dumps(r) + "\n" for r in [
+        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "long words",
+         "names": [], "until": None, "points": [], "rank": 1, "check": None, "name": "Short"},
+        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": [],
+         "until": None, "points": [], "rank": None, "check": None},
+        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "y", "names": [],
+         "until": None, "points": [], "rank": None, "check": None, "name": 3},
+        {"kind": "set", "id": "S2", "at": "b", "by": "person", "name": "Named later"},
+        {"kind": "set", "id": "S1", "at": "b", "by": "person", "name": ["x"]},
+        {"kind": "set", "id": "S1", "at": "c", "by": "person", "name": None},
+    ]),
     # 485 R8: a ledger with no ranks keeps its order; one of `set` rows alone lists nothing.
     "".join(json.dumps(r) + "\n" for r in [
         {"kind": "set", "id": "S1", "at": "b", "by": "person", "rank": 1},

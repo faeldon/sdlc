@@ -40,11 +40,11 @@ ask about.
 ### Counted and read
 
 Keep what a command counted apart from what the supervisor read elsewhere. A count from `status`,
-`sweep`, `train` or `instruct --list` is a fact as of the command's run, and the update marks it
-`(counted)`. Anything else, a plan file's open questions, another repo's log, a page the person
-pointed at, is the supervisor's own reading: it always says where it read it and when (`from the
-plan, read 10:40`), so the person can tell a fresh count from an old reading, and never adds the
-two into one figure.
+`sweep`, `train` or `instruct --list` is a fact as of the command's run. Anything else, a plan
+file's open questions, another repo's log, a page the person pointed at, is the supervisor's own
+reading. The update says both in one small line, not on each item: when the counts were read, and
+what was read elsewhere, where and when (`counts read 10:42; the plan read 10:40`). So the person
+can tell a fresh count from an old reading, and the two are never added into one figure.
 
 ### The order of picks
 
@@ -119,38 +119,58 @@ work gives none.
 
 ### The update
 
-The update has three parts, in this order.
+The update has three parts, in this order, each opened by its name as a bold line in capitals,
+with a `---` rule between them and no `###` heading, so the three read apart without a page of
+white space. It uses no checkboxes. What goes in each part is chosen to fit what is being
+reported, which differs by host and by instruction: an instruction may have no milestones, and an
+item may be a change, a seed, a task or a step.
 
-**Focus.** The person's ranked instructions, in rank order, each with where it stands: what a
-command counted, marked `(counted)`, apart from what the supervisor read elsewhere, with where and
-when. One the person marked done since the last update is shown ticked once, then gone from the
-next. With no ranked instruction, the part is left out.
+**Focus priorities.** One line for each ranked instruction, in rank order: its id, its short name
+(its words where it has none) and its rank, then how far along it is, a count or a percentage
+where its parts can be counted (`3 of 8 landed, 38%`), or a short description where they can't.
+Under the lines, one small line says when the counts were read and what was read elsewhere, where
+and when (*Counted and read*). With no ranked instruction, the part is left out.
 
-**Where things stand.** Three to six bullets, the changes and steps that moved or matter now, each
-naming the focus item it serves, or none. More than six is a list the person won't read: keep the
-ones that bear on a pick.
+**Where things stand.** The changes on the board and the background steps and tasks, in two status
+groups, **In progress** and **Blocked**, each a top-level bullet with its label in bold, its items
+nested bullets under it, and no blank line between the groups. A landing is in progress, said in
+its item; one that needs the person, waits or has stalled is blocked, with what blocks it said
+plainly first, so a blocker or a delay is never buried in a sentence. Each item names what it is,
+the focus item it serves (or none), and where it is or what it waits on. A group with no items is
+left out. Keep it to what bears on a pick: a list the person won't read is no update.
 
-**Next for you.** A checklist of the person's own steps, in the order of picks, each an exact
-command or answer. A command only the person can run (outside the session's permissions, or one a
-step reserved for them) carries `!` before it, as they'd type it. The items done since the last
-update are shown ticked once, then dropped.
+**Next for you.** The person's own steps, numbered 1, 2, 3 in the order of picks, never
+checkboxes, so the person can say "do 2"; a sub-step is indented under its step and numbered 2.1,
+2.2. Each leads with the exact command or answer, in code, then a few words of why. A command only
+the person can run (outside the session's permissions, or one a step reserved for them) carries
+`!` before it, as they'd type it. A step done since the last update is dropped, and said in the
+next update's other parts if it matters.
 
-Much like this:
+One possible rendering, not a template:
 
-```
-Focus
-- [ ] S4 Reopened drafts, phase 1: 4 of 6 seeds landed; 012 building, round 2 (counted)
-        plan: 7 decisions open, 4 decided today (from the plan, read 10:40)
-- [x] S2 Get 010 landed: done today
+```markdown
+**FOCUS PRIORITIES**
+- S4 Reopen drafts, phase 1 (#1): 4 of 6 seeds landed, 67%
+- S2 Land 010 (#2): reviewers on round 1
+- S5 Tidy the deploy handling (#3): plan drafted, 7 decisions open
 
-Where things stand
-- **010** (S2): gate green, reviewers on round 1
-- **008** (no focus): landed and deployed; you ran the deploy
+counts read 10:42; S5's plan read 10:40
 
-Next for you
-- [x] Ran the deploy for 008
-- [ ] 1. Land 010 now: alone on main, nothing else close to ready
-- [ ] 2. `! ./deploy.sh 011` from main
+---
+**WHERE THINGS STAND**
+- **In progress**
+  - **010** (S2): gate green, reviewers on round 1
+  - **012** (S4): building, round 2
+  - **008** (none): landing, its deploy running
+- **Blocked**
+  - **011** (S4): needs you: a blocking decision on retention, D3
+  - **013** (S4): stalled: its builder stopped 20m ago with no reply
+
+---
+**NEXT FOR YOU**
+1. `/sdlc-factory:decide 011`: D3 holds its build
+2. `/sdlc-factory:land 010`: alone on main once its reviewers pass
+   2.1. `! ./deploy.sh 010` from main, after it lands
 ```
 
 ### When nothing changed
@@ -169,7 +189,10 @@ show them all, for the person to read whenever they want.
 
 When the person gives an instruction, the supervisor drafts its how-to-check words from what the
 repo already has (a command, a file, a count `status` gives, a plan the person keeps), shows them
-to the person with the words, and records them only as shown. At each update it follows them to
+to the person with the words, and records them only as shown. It drafts a short name the same
+way, one line that says what the instruction is for ("Build the newer milestones"), shown beside
+the words and recorded only as shown: the person's words stay as they gave them, and the name is
+what the board and the update show in their place. At each update it follows them to
 say where the instruction stands. They may name any command or file, outside the repo included.
 Nothing guards what it runs or reads: the repo's own scripts refuse what they should, every command
 still runs behind the session's permissions, and the person allows a write outside the repo.
@@ -178,10 +201,12 @@ still runs behind the session's permissions, and the person allows a write outsi
 
 An instruction is recorded only on the person's words, never on the supervisor's reading of what
 they might want, and every write stays behind its own question, as the build skill's *Words about
-the queue* says: the words and the how-to-check words each through their file, then `factory.py
-instruct`. Only the person marks one done: the supervisor may propose it, when a count says it is
-met, and closes it (`instruct --close`) only on their yes. A rank is the person's to give or
-change, through `instruct --set`, never the supervisor's to move.
+the queue* says: the words, the how-to-check words and the name each through their file, then
+`factory.py instruct`. Only the person marks one done: the supervisor may propose it, when a
+count says it is met, and closes it (`instruct --close`) only on their yes. A rank is the
+person's to give or change, through `instruct --set`, never the supervisor's to move; so is a new
+name, which the supervisor may draft for a line that has none, and sets only once the person has
+seen it.
 
 ### Claude Code's own features
 
@@ -189,7 +214,7 @@ The supervisor reuses what Claude Code already has rather than building its own.
 a bounded stretch the person sets ("until 010 lands"), and a self-paced `/loop` may be a fallback
 heartbeat between events: both optional, both the person's to start, never the supervisor's.
 Claude Code's task list is not used: it is off on current models, and it isn't a record the next
-session can read. The reply's markdown checkboxes render *Next for you*.
+session can read. *Next for you* is a numbered list in the reply's markdown.
 
 ### After a summary
 

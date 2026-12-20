@@ -176,6 +176,35 @@ def test_status_prints_rank_words_and_check(tmp_path, capsys, monkeypatch) -> No
     assert _common(root) == before
 
 
+def test_status_leads_with_the_name(tmp_path, capsys, monkeypatch) -> None:
+    """494: `status --json` gives each line's `name`, null with none; *Your instructions* leads a
+    named line with its name, the person's words indented beneath, every line of them, and a line
+    with none prints as before."""
+    root = _repo(tmp_path)
+    rows = [
+        {**_line("S6", "Okay, start the newer\nmilestone goals.", ["008"]), "until": None,
+         "rank": 1, "check": "count them", "name": "Build the newer milestones"},
+        {"kind": "set", "id": "S1", "at": "2026-12-18T03:00:00Z", "by": "person",
+         "name": "Land 008 first"},
+    ]  # fmt: skip
+    ledger = root / ".git" / "sdlc-factory-supervisor.jsonl"
+    with ledger.open("a", encoding="utf-8", newline="\n") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in rows))
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    got = {i["id"]: i["name"] for i in data["instructions"]}
+    assert got == {"S6": "Build the newer milestones", "S1": "Land 008 first", "S4": None,
+                   "S5": None}, got  # fmt: skip
+    out = _status(root, capsys, monkeypatch)
+    lines = out.split("■ Your instructions: 4", 1)[1].split("\n■ ", 1)[0].splitlines()
+    at = lines.index("    S6  #1  Build the newer milestones  · names 008")
+    assert lines[at + 1 : at + 4] == [
+        "        Okay, start the newer", "        milestone goals.",
+        "        how to check: count them"], lines  # fmt: skip
+    s1 = lines.index("    S1  Land 008 first  · names 008  · until said  → after:2026-12-18-3")
+    assert lines[s1 + 1] == "        land 008 alone first", lines
+    assert any(ln.startswith("    S4  ") and "Land" not in ln for ln in lines), lines
+
+
 AT = "2026-12-20T04:41:00+00:00"
 TAIL = {"stdout": ["set up", "<b>bold</b>  spaced", "SDLC-OWED: ./admin.sh 291"],
         "stderr": ["warned", '{"run": "./admin.sh 291"}']}  # fmt: skip

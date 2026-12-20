@@ -443,8 +443,8 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
     JSON, not an object, a `line`, `close` or `set` row missing a field, a `line` row whose
     `words` isn't text or whose `names` or `points` isn't a list of text (442 R13), a `set` row
     setting nothing, or a `line` or `set` row whose `rank` is neither a whole number of at least 1
-    nor null, or whose `check` is neither text nor null (485 R9). A copy of `factory.py`'s,
-    pinned."""
+    nor null, or whose `check` or `name` is neither text nor null (485 R9, 494). A copy of
+    `factory.py`'s, pinned."""
     rows, problems = [], []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():
@@ -463,9 +463,9 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
             isinstance(row["words"], str)
             and all(isinstance(row[k], list) and all(isinstance(x, str) for x in row[k])
                     for k in ("names", "points"))
-        ) or kind == "set" and "rank" not in row and "check" not in row or not (
-            _rank_ok(row.get("rank")) and (row.get("check") is None
-                                           or isinstance(row["check"], str))
+        ) or kind == "set" and not {"rank", "check", "name"} & set(row) or not (
+            _rank_ok(row.get("rank"))
+            and all(row.get(k) is None or isinstance(row[k], str) for k in ("check", "name"))
         ):  # fmt: skip
             problems.append(f"line {n}: not a line, close or set row")
             continue
@@ -487,27 +487,27 @@ def _names_closed(ident: str, names: list[str]) -> bool:
 def instruction_state(
     rows: list[dict], closed_names: list[str], open_names: list[str] | None = None
 ) -> list[dict]:
-    """Each `line` row with its state: `rank` and `check`, as the line gave them and each `set`
-    row since changed them, in file order, the latest winning per field (a `set` row naming no
-    line changes nothing); `open`, `why` (`said` for a `close` row, `landed` once its
+    """Each `line` row with its state: `rank`, `check` and `name` (494), as the line gave them and
+    each `set` row since changed them, in file order, the latest winning per field (a `set` row
+    naming no line changes nothing); `open`, `why` (`said` for a `close` row, `landed` once its
     `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an open
-    `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
-    given). The ranked lines first, by rank then by the number of `S<n>`, then the unranked by
-    `S<n>` (485 R8). A copy of `factory.py`'s, pinned: the caller reads the closed and open
-    changes."""
+    `lands:` line whose change is neither closed nor among `open_names` (with `open_names` given).
+    The ranked lines first, by rank then by the number of `S<n>`, then the unranked by `S<n>` (485
+    R8). A copy of `factory.py`'s, pinned: the caller reads the closed and open changes."""
     closes, sets = {}, {}
     for row in rows:
         if row["kind"] == "close":
             closes.setdefault(row["id"], row)
         elif row["kind"] == "set":
             given = sets.setdefault(row["id"], {})
-            given.update({k: row[k] for k in ("rank", "check") if k in row})
+            given.update({k: row[k] for k in ("rank", "check", "name") if k in row})
     out = []
     for row in rows:
         if row["kind"] != "line":
             continue
         line = {k: row[k] for k in INSTRUCTION_LINE_KEYS}
-        line |= {"rank": row.get("rank"), "check": row.get("check")} | sets.get(row["id"], {})
+        given = {k: row.get(k) for k in ("rank", "check", "name")}
+        line |= given | sets.get(row["id"], {})
         m = INSTRUCTION_UNTIL_RE.match(str(row["until"]))
         lands = m.group(1) if m else None
         landed = lands is not None and _names_closed(lands, closed_names)

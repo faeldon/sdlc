@@ -871,24 +871,27 @@ approved spec. Autopilot holds a change at `direct` for you.
 **Your instructions about the queue.** What you tell the supervisor about the queue rather than one
 running change (*hold 431 until we've read 430's design*, *land 430 alone first*, *refactor the
 deploy handling*) is kept in the supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git
-common dir, beside the train's state, so it never rides a change's branch and outlives the
-session's context. The supervisor writes your words, free form and of any length, to
-`.sdlc/reports/instruction.md` in the main checkout, and the how-to-check words it drafted from
-what the repo has and showed you to `.sdlc/reports/instruction-check.md`; then `factory.py
-instruct [--rank <n>] [--names <ids>]` appends a line `S<n>`: your words, its rank, its
-how-to-check words, stored as given and never run by the script, and the change numbers and seed
-ids it names, if any. A ranked line (1 at the top) is a focus item, which the supervisor's update
-leads with; an unranked one is a standing instruction, applied as written. `instruct --set S<n>
---rank <n|none>` re-ranks a line, or, with the check file written, gives it new how-to-check words:
-a `set` row, the latest winning, nothing earlier rewritten. `instruct --close S<n>` ends a line
-when you say so, and a line written before ranks whose `until` is `lands:<NNN>` still reads closed
-once that change's `Close` commit is on the base branch: read, never written, so the file only
-grows. `instruct --list` prints the open lines, ranked first, writing nothing. `/sdlc:status`
-shows them under *Your instructions*, the board in a band of its own, `start` the lines naming its
-change or seed, and `land --close`'s `released` the lines naming each change it releases. The
-ledger records and reminds, and never acts: a line that should stop a run does it through `hold`
-or `depends_on:`. `instruct`, `--set` and `--close` refuse inside an agent's own session, as `tell`
-does, and never take your words on their command line.
+common dir, beside the train's state, so it never rides a change's branch and outlives the session's
+context. The supervisor writes your words, free form and of any length, to
+`.sdlc/reports/instruction.md` in the main checkout, and the how-to-check words it drafted from what
+the repo has and showed you to `.sdlc/reports/instruction-check.md`, and the short name it drafted
+and showed you (*Build the newer milestones*) to `.sdlc/reports/instruction-name.md`; then
+`factory.py instruct [--rank <n>] [--names <ids>]` appends a line `S<n>`: your words, its rank, its
+how-to-check words, stored as given and never run by the script, its name, and the change numbers
+and seed ids it names, if any. A line with no name shows its words where the name would go. A ranked
+line (1 at the top) is a focus item, which the supervisor's update leads with; an unranked one is a
+standing instruction, applied as written. `instruct --set S<n> --rank <n|none>` re-ranks a line, or,
+with the check file or the name file written, gives it new how-to-check words or a new name: a `set`
+row, the latest winning, nothing earlier rewritten. `instruct --close S<n>` ends a line when you say
+so, and a line written before ranks whose `until` is `lands:<NNN>` still reads closed once that
+change's `Close` commit is on the base branch: read, never written, so the file only grows.
+`instruct --list` prints the open lines, ranked first, writing nothing. `/sdlc:status` shows them
+under *Your instructions*, each led by its name, the board in a *Focus priorities* panel of its own
+above the Machine strip, a row a line that opens to the rest, `start` the lines naming its change or
+seed, and `land --close`'s `released` the lines naming each change it releases. The ledger records
+and reminds, and never acts: a line that should stop a run does it through `hold` or `depends_on:`.
+`instruct`, `--set` and `--close` refuse inside an agent's own session, as `tell` does, and never
+take your words on their command line.
 
 **The supervisor keeps you oriented.** `plugins/factory/prompts/orienting.md` is the first prompt a
 session reads, not one `factory.py` hands an agent: the build and land skills name it, and it says

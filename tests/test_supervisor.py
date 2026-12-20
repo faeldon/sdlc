@@ -256,6 +256,67 @@ def test_instruct_keeps_the_how_to_check_words_as_given(tmp_path, capsys) -> Non
     assert not path.exists()
 
 
+# ---------------------------------------------------------------- 494: a short name
+
+
+def _name(root: Path, text: str) -> Path:
+    path = factory.main_checkout(root) / factory.INSTRUCTION_NAME_FILE
+    _write(path, text)
+    return path
+
+
+def test_instruct_keeps_the_name_as_given(tmp_path, capsys) -> None:
+    """494: the short name is read from its own file, stripped, stored on the `line` row beside
+    the person's words, which stay as they were, and the file removed; with none, or an empty
+    one, `name` is null. The output and `--list` give it."""
+    root, tree = _scene(tmp_path)
+    _words(root)
+    path = _name(root, "  Land 288 alone \n")
+    code, out = _instruct(capsys, tree)
+    assert code == 0 and out["name"] == "Land 288 alone" and out["words"] == WORDS, out
+    assert _rows(root)[0]["name"] == "Land 288 alone" and not path.exists()
+    for text in (None, " \n"):
+        _words(root)
+        if text is not None:
+            _name(root, text)
+        code, out = _instruct(capsys, tree)
+        assert code == 0 and out["name"] is None and _rows(root)[-1]["name"] is None, out
+    assert not path.exists()
+    code, out = _run(capsys, factory.cmd_instruct_list, tree)
+    assert [i["name"] for i in out["instructions"]] == ["Land 288 alone", None, None], out
+
+
+def test_set_gives_a_line_a_new_name(tmp_path, capsys) -> None:
+    """494: `--set` with the name file alone appends a `set` row holding only `name`, the file
+    removed, the latest winning; a line written with none is named so; the words never change."""
+    root, tree = _scene(tmp_path)
+    _old_line(root, "S1", WORDS, ["288"], "said")
+    first = _bytes(root)
+    path = _name(root, "Build the newer milestones")
+    code, out = _set(capsys, tree, "S1")
+    assert code == 0 and out["name"] == "Build the newer milestones", out
+    row = _rows(root)[-1]
+    assert row["kind"] == "set" and row["name"] == "Build the newer milestones", row
+    assert "rank" not in row and "check" not in row and not path.exists(), row
+    _name(root, "Build the milestones")
+    assert _set(capsys, tree, "S1", "2")[0] == 0
+    assert _bytes(root).startswith(first), "the ledger only grows"
+    code, out = _run(capsys, factory.cmd_instruct_list, tree)
+    (line,) = out["instructions"]
+    assert (line["name"], line["rank"], line["words"]) == ("Build the milestones", 2, WORDS), line
+
+
+def test_a_line_with_no_name_reads_as_before() -> None:
+    """494: a row written before names reads `name: null`; a `name` that is neither text nor
+    null, on a `line` or `set` row, is a problem and no row."""
+    rows, problems = factory.read_instructions(json.dumps(GOOD_ROW) + "\n")
+    assert problems == [] and factory.instruction_state(rows, [])[0]["name"] is None
+    for bad in (GOOD_ROW | {"name": 3}, {"kind": "set", "id": "S1", "at": "b", "by": "person",
+                                         "name": ["x"]}):  # fmt: skip
+        rows, problems = factory.read_instructions(json.dumps(bad) + "\n")
+        assert rows == [] and problems == ["line 1: not a line, close or set row"], bad
+
+
 # ---------------------------------------------------------------- 485 R5: --set
 
 
@@ -398,7 +459,7 @@ def test_list_prints_open_lines_and_writes_nothing(tmp_path, capsys) -> None:
     assert code == 0, out
     (line,) = out["instructions"]
     assert set(line) == {"id", "at", "words", "names", "until", "points", "stale", "rank",
-                         "check"}, line  # fmt: skip
+                         "check", "name"}, line  # fmt: skip
     assert (
         line["id"] == "S2" and line["words"] == WORDS and line["points"] == ["after:2026-12-18-3"]
     )
