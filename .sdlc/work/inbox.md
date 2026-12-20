@@ -126,3 +126,18 @@ Paths: scripts/board.html, tests/test_board.py
 Cost: S
 Value: low
 Raised by: 488-deploy-reports-facts-only
+
+## [2026-12-20-33] [idea] The person's instructions get a short name and a panel of their own
+
+A few small improvements to the supervisor's orienting. The update's first part says "Focus
+priorities" in place of "Focus". The board shows the person's open instructions in a panel of
+its own, coloured apart from the queue strip, so it reads as the current focus at a glance,
+instead of one long run-on line of id, words, names and conditions.
+
+Each instruction also gets a short descriptive name that fits on one line (S1 "Build the newer
+milestones"), shown first in the panel and in the update. The person's exact words stay in the
+ledger and are shown when the line is opened. The supervisor drafts the name when it records an
+instruction and shows it beside the words, as it does the how-to-check words, and records it
+only as shown; the person may change it later through instruct --set.
+Theme: board
+Raised 2026-12-20.
