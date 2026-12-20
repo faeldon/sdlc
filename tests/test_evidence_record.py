@@ -1344,6 +1344,25 @@ def test_a_worktree_citation_borrows_no_other_checkouts_run(tmp_path) -> None:
     assert _parted(tmp_path, theirs, [_call(script.format(other), 0)]) == [], "as it ran"
 
 
+def test_a_bare_number_citation_of_its_own_folder_matches_its_run(tmp_path) -> None:
+    """498: a reply is read through `_own_folder()` then `_placeholders()`, as the record was
+    written, so a citation of the change's own folder by its bare number, `work/NNN`,
+    `work/NNN/…` or `work/NNN*`, matches the run the record holds by the full name; another
+    change's bare number, or a command that never ran, is still refused as never ran."""
+    _change(tmp_path)
+    number = NAME.split("-", 1)[0]
+    for ran, cited in ((f"ls .sdlc/work/{NAME}/build", f"ls .sdlc/work/{number}/build"),
+                       (f"ls .sdlc/work/{NAME}/build", f"ls .sdlc/work/{NAME}/build"),
+                       (f"ls .sdlc/work/{number}", f"ls .sdlc/work/{number}"),
+                       (f"ls -d .sdlc/work/{number}*", f"ls -d .sdlc/work/{number}*")):  # fmt: skip
+        assert _parted(tmp_path, cited, [_call(ran, 0)]) == [], cited
+    listed = _call(f"ls .sdlc/work/{NAME}/build", 0)
+    other = "999"
+    for cited in (f"ls .sdlc/work/{other}/build", f"ls .sdlc/work/{number}/spec"):
+        found = _parted(tmp_path, cited, [listed])
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], cited
+
+
 PYTEST = "uv run --group dev pytest -q tests/test_a.py"
 
 

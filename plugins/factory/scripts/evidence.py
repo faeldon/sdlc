@@ -38,11 +38,13 @@ is copied output, not a citation. For a role in `RUNS_THE_CHANGE` the behaviour 
 command is its finding, never a stop. A file read never run (one `cat`, `head`, `tail` or
 `sed -n`) is refused in words saying a file read with the Read tool is no command (278).
 
-Paths (300). A reply is read through `_placeholders()`, as the record was written, so a path
-cited raw or as `<path-to-clone>` names the same run. One way only (`_cloned()`): a bare
-`<path-to-clone>` in a citation may stand for the main checkout or this change's own worktree under
-`.claude/worktrees/`, while a citation that spells out a worktree names only that worktree's runs,
-so it never borrows a run in the main checkout or another change's worktree.
+Paths (300). A reply is read through `_own_folder()` then `_placeholders()`, as the record was
+written (498), so a path cited raw or as `<path-to-clone>` names the same run, and so does the
+change's own folder cited by its bare number, `work/NNN`, `work/NNN/…` or `work/NNN*`. One way
+only (`_cloned()`): a bare `<path-to-clone>` in a citation may stand for the main checkout or this
+change's own worktree under `.claude/worktrees/`, while a citation that spells out a worktree
+names only that worktree's runs, so it never borrows a run in the main checkout or another
+change's worktree.
 
 A `cd` home (305, 322). A citation no call ran as written, led by `cd <dir> && ` with `<dir>`
 the session's own checkout (`_own_checkout()`: its path as the record writes it, or a bare
@@ -1414,7 +1416,7 @@ def _judged(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
     recorded = redacted_calls(read_evidence_record(record_text), shapes)
     calls = [call for call in recorded if not _refused(call)]
     refusals = [call for call in recorded if _refused(call)]
-    cited = cited_commands(factory._placeholders(text, root))
+    cited = cited_commands(factory._placeholders(factory._own_folder(text, folder.name), root))
     if cited is None:
         return [_problem(f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
                          "`$ <command>`")]  # fmt: skip
