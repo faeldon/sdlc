@@ -1,4 +1,0 @@
-# Decisions
-
-- [x] R1 (person, patch): rename factory_records.py to run_records.py in plugins/factory/scripts/machine_pool.py, which 491 added after this change was built: the landing gate failed on test_the_machine_pool_docstring_holds_the_rules
-- [x] R2 (person, patch): Fold machine_pool.py's ten copies of what run_records.py defines (`_whole`, `gate_turns`, `queue_order`, `read_hold`, `read_ticket`, `read_urgent`, `slot_pick`, `slot_range`, `step_weight`, `take_plan`) into run_records.py alone, with machine_pool.py reading them as `factory.run_records.<name>`. Put machine_pool.py in `FACTORY_SIDE`, so `test_no_record_reader_is_defined_twice` scans it. Turn the tests that run both copies (`tests/test_gate_queue.py`, `tests/test_machine.py`) into the single-reader form. Fix the docstrings and docs that still call these pinned copies.

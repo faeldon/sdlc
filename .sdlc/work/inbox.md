@@ -29,11 +29,6 @@ Raised 2026-11-21.
 Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
 Theme: retro
 
-## [2026-12-20-14] [idea] Rethink `scripts/factory_records.py`: one reader of a run's records, not pinned copies
-
-`scripts/factory_records.py` was touched by 26 of the window's 117 changes, 12 of the last 30, and grew to 3,236 lines, because each record `factory.py` adds or changes needs its parsing copied there and pinned by `tests/test_modules.py`. Two copies of one rule drift (2026-12-20-6 was the same rule missing in both). Weigh a pure module of the record readers both scripts load by path, `factory.py` still never importing `sdlc.py`, against keeping the copies. Raised by the retrospective of 2026-12-20.
-Theme: factory
-
 ## [2026-12-20-15] [idea] REFERENCE.md and the factory README name the code's lists instead of restating them
 
 `docs/REFERENCE.md` (17 changes) and `plugins/factory/README.md` (16) changed together in 13 of the last 30 changes, and the docs review's important findings are mostly a count or list they restate that the code changed, such as "six fields" where the code now names eight (359 F14, F15). Where a doc restates a list the code holds (`READY_CAUSES`, `IDLE_CAUSES`, the record names), point to the constant, or pin the restatement by a test. Raised by the retrospective of 2026-12-20.
@@ -176,4 +171,21 @@ Raised by: 502-tests-that-can-fail
 
 Left undone by 502-tests-that-can-fail, carried forward when it landed: The ~38 board page-text tests the audit named as a softer pattern, left out by the intent.
 See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
+Raised 2026-12-20.
+
+## [2026-12-20-40] [nit] Reword test docstrings that call a moved name "core's copy"
+
+Left undone by 495-one-record-reader, filed as a nit when it landed: Some test docstrings still describe a moved name as "core's copy" of the factory's (for example in `tests/test_board.py` and `tests/test_gate_queue.py`'s module docstring). The tests are right; only their prose is stale. A sweep of those docstrings is its own small change.
+See .sdlc/work/495-one-record-reader/notes.md in its commit.
+
+Theme: docs
+Paths: tests/test_board.py, tests/test_gate_queue.py, tests/test_modules.py
+Cost: S
+Value: low
+Raised by: 495-one-record-reader
+
+## [2026-12-20-41] [idea] Merge the `KEPT_APART` record-reader pairs, one change per pair
+
+Left undone by 495-one-record-reader, carried forward when it landed: The nine `KEPT_APART` pairs are candidates to merge, each a change of its own, since merging one changes a reader's fields (spec Boundaries: asks first).
+See .sdlc/work/495-one-record-reader/notes.md in its commit.
 Raised 2026-12-20.
