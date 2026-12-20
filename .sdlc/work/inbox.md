@@ -112,24 +112,6 @@ Cost: S
 Value: low
 Raised by: 488-deploy-reports-facts-only
 
-## [2026-12-20-37] [idea] Approval questions are short and plain, with the full terms one answer away
-
-Every skill's approval question is worded by the script, and they have grown long and cryptic:
-the factory's seed question runs to about 250 words, naming the gate command, every reviewer at
-each depth, the round limits, the UI server's command, the agent cap and the permission mode,
-with the one decision that matters (an overlap, a risk, a spend) buried in the middle. A person
-reading it to approve can't tell what is different about this run from any other. The question
-should say in a line or two what the yes does, list only what needs the person's eye (a risk
-signal, an overlap in the same code, a paid run, a hold), and offer a "show the details" answer
-that prints the full terms and asks again, writing nothing. The script still words both the
-short question and the details, so the yes still approves exactly what is recorded. It covers the
-factory's build, seed and landing questions first, where the text is longest, and then every
-other skill's WAIT. The person's words were "make the prompt shorter and easier to read. Quicker,
-I mean quicker to read, but is already clear and understandable", with "an option to view more
-details or explain to me further or elaborate before they make an approval."
-Theme: ux
-Raised 2026-12-20.
-
 ## [2026-12-20-38] [idea] Evaluate whether each test is useful, starting with tautological tests
 
 The suite keeps growing (about 100 files and 107k lines, 2,248 tests on the last CI run), and

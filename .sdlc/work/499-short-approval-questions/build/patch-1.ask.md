@@ -1,3 +1,0 @@
-ANSWER: D1
-BASE-TREE: 23f21146e67be246f34326227b4647fc7c226b77
-UNTRACKED: tests/test_short_questions.py
