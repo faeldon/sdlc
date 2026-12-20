@@ -908,7 +908,8 @@ so, unless another record holds it now.
 prints `■ Your instructions` after `■ Next up`, the ranked lines first, by rank: each line's id,
 `#<rank>` when ranked, its name, or with none the person's words (each further line of the words,
 every line under a name, indented beneath), what it names, an older line's condition and pointers,
-each only when present, and its how-to-check words on a line of their own, a section of its own,
+each only when present, a clarified line's `clarified from:` words (the person's own, *A factory
+run's words mid-run*), and its how-to-check words on a line of their own, a section of its own,
 never under *Needs you* (`plugins/factory/README.md`, *Your instructions about the queue*).
 
 **What comes next.** `sdlc.py status` ends with a `■ Next up` section: what to start once the open
@@ -2490,16 +2491,26 @@ commit has it; no other change has the field.
 in the change's `decisions.md`.
 
 - **Directions.** The person's words for a change at `stage: build`, given to the supervisor, are a
-  direction, `- [x] R<n> (person, direction): <words>`. The supervisor writes them to the change's
+  direction, `- [x] R<n> (person, direction): <words>`, the line holding their words or, with
+  `--clarified` (below), a text they approved as shown. The supervisor writes them to the change's
   `runs/tell.md` and `factory.py tell NNN --to direction` appends the line, recording a
   person's-write row in the records ledger first, from the ledger's text it read to the text it
   wrote (`{"change", "record", "from", "sha256"}`, a row that vouches for no record). So a
   direction given while a builder's session runs never stops the change: the guard that stops a
   session which changed `decisions.md` reads a change chaining from the session's starting text,
   row by row, to the text now as the person's, and an agent's own edit before or after breaks the
-  chain and still stops it. `tell` refuses inside an agent's session (`SDLC_FACTORY_AGENT_SESSION`,
-  given to every session the factory starts and to no host command), outside `stage: build`, and
-  with no words or words over more than one line. The builder's next step carries the direction.
+  chain and still stops it. A direction the supervisor worded more clearly and the person approved
+  as shown is written by `tell NNN --to direction --clarified`, the approved text from
+  `runs/tell.md` and the person's own words from `runs/tell-from.md`: the direction line holds the
+  approved text, and `  - CLARIFIED FROM: <their words>` goes on the line under it, in one write
+  behind one person's-write row. `tell NNN --to D<n> --clarified` puts that line last in a
+  finding's indented lines, and the supervisor's `Edit` of a decision the person answered does the
+  same. No ledger reader matches the indented line, and only the person's writes hold it. `tell`
+  refuses inside an agent's session (`SDLC_FACTORY_AGENT_SESSION`, given to every session the
+  factory starts and to no host command), outside `stage: build`, with an empty words file or one
+  over a line, and with a `tell-from.md` that doesn't match `--clarified` (missing, empty, over a
+  line or the same text with it; holding words without it). The builder's next step carries the
+  direction.
 - **Instructions about the queue.** What the person says about the queue rather than one
   running change (*land 430 alone first*, *hold 431 until we've read 430*) is a line of the
   supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git common dir, beside the train's
@@ -2508,9 +2519,13 @@ in the change's `decisions.md`.
   `.sdlc/reports/instruction-check.md` beside it, and any short name to
   `.sdlc/reports/instruction-name.md`, and `factory.py instruct [--rank <n>] [--names <ids>]`
   appends `{"kind": "line", "id": "S<n>", "at", "by": "person", "words", "names", "until": null,
-  "points": [], "rank", "check", "name"}`, under its own lock: `rank` a whole number of at least 1
-  or null, `check` the how-to-check words, stored as given and never run, or null, `name` one line
-  shown in place of the words, or null (a line written before names has none, and reads so).
+  "points": [], "rank", "check", "name", "clarified_from"}`, under its own lock: `rank` a whole
+  number of at least 1 or null, `check` the how-to-check words, stored as given and never run, or
+  null, `name` one line shown in place of the words, or null (a line written before names has none,
+  and reads so), and `clarified_from` null. With `--clarified`, `words` is a text the person
+  approved as shown and `clarified_from` their own words, from `.sdlc/reports/instruction-from.md`;
+  a from-file missing, empty or holding the same words with it, or holding words without it, is
+  refused. A row from before has no `clarified_from`, and reads as null.
   `instruct --set S<n> --rank <n|none>`, with or without the check or name file, appends `{"kind":
   "set", "id", "at", "by": "person"}` with the `rank`, `check` or `name` it gives, the latest
   winning per field. `instruct
@@ -2518,8 +2533,9 @@ in the change's `decisions.md`.
   `lands:<NNN>` reads closed once that change's `Close` commit is on the base branch, never by a
   rewrite. `instruct --list` prints the open lines, ranked first. `/sdlc:status` lists them under
   *Your instructions* (and `status --json` as `instructions`, each with `rank`, `check` and
-  `name`), the board in a *Focus priorities* panel above the Machine strip, a `details` row a
-  line, each read through core's copies in `scripts/factory_records.py` and never
+  `name` and `clarified_from`, which the text prints as `clarified from:`), the board in a *Focus
+  priorities* panel above the Machine strip, a `details` row a line, each read through core's
+  copies in `scripts/factory_records.py` and never
   written; an old `lands:` line whose change was dropped is `stale`. The ledger records and never
   acts. `instruct`, `--set` and `--close` refuse inside an agent's session, as `tell` does. The
   one hook in the factory's `hooks/hooks.json`, `SessionStart` with the `compact` matcher, runs `instruct --hook` after a

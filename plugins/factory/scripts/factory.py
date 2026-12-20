@@ -7512,22 +7512,60 @@ def cli_amend(root: Path, args) -> int:
 
 # Where the build skill puts the person's words for `tell`, with `Write`: never on a command line.
 TELL_FILE = Path("runs") / "tell.md"
+# And, beside it, the person's own words a clarified text in `TELL_FILE` restates (497 R1).
+TELL_FROM_FILE = Path("runs") / "tell-from.md"
+# The line under a clarified one that keeps the person's own words: indented, so no reader of the
+# ledger's lines matches it (497 R5). Only `tell` writes it, and the supervisor's `Edit` of an
+# answer the person approved as shown.
+CLARIFIED_FROM = "  - CLARIFIED FROM: "
 # The person's direction line `tell` appends, and any `R<n>` line it counts past.
 R_LINE_RE = re.compile(r"^- \[[ x]\] R(\d+) \(")
 
 
+def _tell_from(folder: Path, words: str, clarified: bool) -> tuple[str | None, str | None]:
+    """The person's own words from `TELL_FROM_FILE` for `tell` (497 R3): (their words, None) with
+    `clarified`, (None, None) without it and no words there; else (None, why not): with
+    `clarified`, no file, an empty one, one over more than one line or one holding `words`; without
+    it, a file holding any words, which is never dropped or attached to the wrong line."""
+    shown = TELL_FROM_FILE.as_posix()
+    try:
+        said = (folder / TELL_FROM_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        said = None
+    if not clarified:
+        if said:
+            return None, (f"{shown} holds the person's words, but tell wasn't given --clarified: "
+                          "rerun with --clarified, or empty it")  # fmt: skip
+        return None, None
+    if said is None:
+        return None, f"--clarified needs the person's own words in {shown}: there is none to read"
+    if not said:
+        return None, f"{shown} is empty"
+    if "\n" in said:
+        return None, f"{shown} runs over more than one line: give the words as one line"
+    if said == words:
+        return None, (f"{shown} holds the same words as {TELL_FILE.as_posix()}: that is no "
+                      "clarification, so tell them without --clarified")  # fmt: skip
+    return said, None
+
+
 @memo_call
-def cmd_tell(root: Path, ident: str, to: str) -> int:
+def cmd_tell(root: Path, ident: str, to: str, clarified: bool = False) -> int:
     """Write the person's words from `runs/tell.md` into `decisions.md` (378 R1, R10): with `to`
     `direction`, `- [x] R<n> (person, direction): <words>` at the end, `<n>` one past the highest
     `R` there, under a `# Decisions` heading where there is no ledger; with `to` an open finding's
-    `D<n>`, that line ticked with ` → decided: <words>`. The person's-write row goes to the records
-    ledger first (`_write_row()`), so a session running meanwhile reads the change as the
-    person's (`person_chain()`), then the words file is removed; its output gives the `words` it
-    wrote, for the supervisor to show the person. Refused, writing nothing, inside
-    an agent's session (`AGENT_SESSION_ENV`, R4), at any stage but `build`, with no words, words
-    over more than one line, an `R` id that would clash, or a `D<n>` that isn't an open finding.
-    The person's own write: nothing else runs it, and it commits nothing."""
+    `D<n>`, that line ticked with ` → decided: <words>`. With `clarified` (497 R1, R2), `words` is
+    a text the supervisor drafted and the person approved as shown, and their own words, from
+    `runs/tell-from.md`, go on a `CLARIFIED_FROM` line straight under a direction, or last in a
+    finding's run of indented lines. The person's-write row goes to the records ledger first
+    (`_write_row()`), one for the whole write, so a session running meanwhile reads the change as
+    the person's (`person_chain()`), then both files are removed; its output gives the `words` it
+    wrote and `clarified_from`, their words or null, for the supervisor to show the person.
+    Refused, writing nothing, inside an agent's session (`AGENT_SESSION_ENV`, R4), at any stage
+    but `build`, with no words, words over more than one line, an `R` id that would clash, a
+    `D<n>` that isn't an open finding, or a `tell-from.md` that doesn't match `clarified`
+    (`_tell_from()`, 497 R3). The person's own write: nothing else runs it, and it commits
+    nothing."""
     if os.environ.get(AGENT_SESSION_ENV):
         why = f"tell is the person's write, never an agent's: {AGENT_SESSION_ENV} is set"
         return emit({"refusals": [why]}, 1)
@@ -7550,6 +7588,10 @@ def cmd_tell(root: Path, ident: str, to: str) -> int:
     if "\n" in words:
         why = f"{TELL_FILE.as_posix()} runs over more than one line: give the words as one line"
         return emit({**out, "refusals": [why]}, 1)
+    said, why = _tell_from(folder, words, clarified)
+    if why:
+        return emit({**out, "refusals": [why]}, 1)
+    under = [f"{CLARIFIED_FROM}{said}\n"] if said else []
     path = folder / "decisions.md"
     was = path.read_text(encoding="utf-8") if path.is_file() else None
     lines = (was or "").splitlines(keepends=True)
@@ -7561,7 +7603,7 @@ def cmd_tell(root: Path, ident: str, to: str) -> int:
             return emit({**out, "refusals": [why]}, 1)
         body = was if was is not None else "# Decisions\n\n"
         body += "" if not body or body.endswith("\n") else "\n"
-        text = f"{body}- [x] {ident_r} (person, direction): {words}\n"
+        text = f"{body}- [x] {ident_r} (person, direction): {words}\n" + "".join(under)
         out["id"] = ident_r
     else:
         entry = next((d for d in read_ledger(folder) if d["id"] == to), None)
@@ -7573,6 +7615,14 @@ def cmd_tell(root: Path, ident: str, to: str) -> int:
             if m and m.group(2) == to:
                 body = line.rstrip("\r\n").replace("- [ ] ", "- [x] ", 1)
                 lines[i] = f"{body}{DECIDED}{words}\n"
+                # Last in the line's indented run (497 R2): a blank line ends it, as a line that
+                # isn't indented does, so the sub-line never lands past a gap between entries.
+                end = i + 1
+                while end < len(lines) and lines[end][:1] in (" ", "\t"):
+                    end += 1
+                if under and end == len(lines) and not lines[-1].endswith("\n"):
+                    lines[-1] += "\n"
+                lines[end:end] = under
                 break
         text = "".join(lines)
         out["id"] = to
@@ -7581,9 +7631,10 @@ def cmd_tell(root: Path, ident: str, to: str) -> int:
     except OSError as e:
         return emit({**out, "refusals": [f"the records ledger couldn't take the write: {e}"]}, 1)
     path.write_text(text, encoding="utf-8", newline="\n")
-    with suppress(OSError):  # written: a file left behind is no reason to send it twice (438)
-        words_path.unlink()
-    return emit({**out, "words": words, "refusals": []})
+    for read in (words_path, folder / TELL_FROM_FILE):
+        with suppress(OSError):  # written: a file left behind is no reason to send it twice (438)
+            read.unlink()
+    return emit({**out, "words": words, "clarified_from": said, "refusals": []})
 
 
 @command(
@@ -7591,9 +7642,12 @@ def cmd_tell(root: Path, ident: str, to: str) -> int:
     "write the person's words from runs/tell.md into decisions.md, mid-run",
     arg("id"),
     arg("--to", required=True, help="`direction`, or an open finding's D<n>"),
-)
+    arg("--clarified", action="store_true",
+        help="runs/tell.md holds a text the person approved as shown, and runs/tell-from.md "
+             "their own words"),
+)  # fmt: skip
 def cli_tell(root: Path, args) -> int:
-    return cmd_tell(root, args.id, args.to)
+    return cmd_tell(root, args.id, args.to, args.clarified)
 
 
 # ---------------------------------------------------------------- the supervisor ledger (434)
@@ -7623,6 +7677,8 @@ INSTRUCTION_FILE = Path(".sdlc") / "reports" / "instruction.md"
 INSTRUCTION_CHECK_FILE = Path(".sdlc") / "reports" / "instruction-check.md"
 # And the short name the supervisor drafted and showed the person, one line, beside them (494).
 INSTRUCTION_NAME_FILE = Path(".sdlc") / "reports" / "instruction-name.md"
+# And the person's own words, when `INSTRUCTION_FILE` holds a text they approved as shown (497 R6).
+INSTRUCTION_FROM_FILE = Path(".sdlc") / "reports" / "instruction-from.md"
 INSTRUCTION_UNTIL_RE = re.compile(r"^(?:lands:(\d+)|said)$")
 INSTRUCTION_RANK_RE = re.compile(r"^[1-9][0-9]*$")
 INSTRUCTION_LINE_KEYS = ("id", "at", "by", "words", "names", "until", "points")
@@ -7634,7 +7690,8 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
     JSON, not an object, a `line`, `close` or `set` row missing a field, a `line` row whose
     `words` isn't text or whose `names` or `points` isn't a list of text (442 R13), a `set` row
     setting nothing, or a `line` or `set` row whose `rank` is neither a whole number of at least 1
-    nor null, or whose `check` or `name` is neither text nor null (485 R9, 494). Pure."""
+    nor null, or whose `check` or `name` is neither text nor null (485 R9, 494), or a `line` row
+    whose `clarified_from` is neither text, null nor absent (497 R7). Pure."""
     rows, problems = [], []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():
@@ -7653,6 +7710,7 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
             isinstance(row["words"], str)
             and all(isinstance(row[k], list) and all(isinstance(x, str) for x in row[k])
                     for k in ("names", "points"))
+            and (row.get("clarified_from") is None or isinstance(row["clarified_from"], str))
         ) or kind == "set" and not {"rank", "check", "name"} & set(row) or not (
             _rank_ok(row.get("rank"))
             and all(row.get(k) is None or isinstance(row[k], str) for k in ("check", "name"))
@@ -7679,9 +7737,11 @@ def instruction_state(
 ) -> list[dict]:
     """Each `line` row with its state: `rank`, `check` and `name` (494), as the line gave them and
     each `set` row since changed them, in file order, the latest winning per field (a `set` row
-    naming no line changes nothing); `open`, `why` (`said` for a `close` row, `landed` once its
-    `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an open
-    `lands:` line whose change is neither closed nor among `open_names` (with `open_names` given).
+    naming no line changes nothing); `clarified_from`, the person's own words a clarified line
+    restates, null when it has none (497 R7); `open`, `why` (`said` for a `close` row, `landed`
+    once its `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an
+    open `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
+    given).
     The ranked lines first, by rank then by the number of `S<n>`, then the unranked by `S<n>` (485
     R8). Pure: the caller reads the closed and open changes."""
     closes, sets = {}, {}
@@ -7698,6 +7758,7 @@ def instruction_state(
         line = {k: row[k] for k in INSTRUCTION_LINE_KEYS}
         given = {k: row.get(k) for k in ("rank", "check", "name")}
         line |= given | sets.get(row["id"], {})
+        line["clarified_from"] = row.get("clarified_from")
         m = INSTRUCTION_UNTIL_RE.match(str(row["until"]))
         lands = m.group(1) if m else None
         landed = lands is not None and _names_closed(lands, closed_names)
@@ -7739,7 +7800,8 @@ def open_instructions(root: Path, base: str | None = None) -> tuple[list[dict], 
     rows, problems = read_instructions(text)
     base = base or _base(root)
     closed = list(closes(root, base)[0]) if base else []
-    keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check", "name")
+    keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check", "name",
+            "clarified_from")  # fmt: skip
     lines = [
         {k: s[k] for k in keys}
         for s in instruction_state(rows, closed, _open_names(root))
@@ -7843,18 +7905,45 @@ def _remove_read(root: Path, *rels: Path) -> None:
             (main_checkout(root) / rel).unlink()
 
 
+def _instruction_from(root: Path, words: str, clarified: bool) -> tuple[str | None, str | None]:
+    """The person's own words from `INSTRUCTION_FROM_FILE` for `instruct` (497 R6): (their words,
+    None) with `clarified`, (None, None) without it and no words there; else (None, why not):
+    with `clarified`, no file, an empty one or one holding `words`; without it, one holding any
+    words; or a file that won't read."""
+    shown = INSTRUCTION_FROM_FILE.as_posix()
+    said, why = _instruction_text(root, INSTRUCTION_FROM_FILE)
+    if why:
+        return None, why
+    if not clarified:
+        if said:
+            return None, (f"{shown} holds the person's words, but instruct wasn't given "
+                          "--clarified: rerun with --clarified, or empty it")  # fmt: skip
+        return None, None
+    if said is None:
+        return None, f"--clarified needs the person's own words in {shown}: there is none to read"
+    if not said:
+        return None, f"{shown} is empty"
+    if said == words:
+        return None, (f"{shown} holds the same words as {INSTRUCTION_FILE.as_posix()}: that is "
+                      "no clarification, so record them without --clarified")  # fmt: skip
+    return said, None
+
+
 @memo_call
-def cmd_instruct(root: Path, names: str | None, rank: str | None) -> int:
+def cmd_instruct(root: Path, names: str | None, rank: str | None, clarified: bool = False) -> int:
     """Write the person's words from `INSTRUCTION_FILE`, in the main checkout, as a `line` row of
     the supervisor ledger (434 R1, 485 R1): words of any length, stripped at both ends and kept
     byte for byte otherwise; `names` (change numbers or seed ids, comma-separated, or none);
     `rank` (a whole number of at least 1, or none); and the how-to-check words from
     `INSTRUCTION_CHECK_FILE` when it holds any, stored as given and never read for what they name
-    (485 R4), and the short name from `INSTRUCTION_NAME_FILE` the same way (494). Then remove the
-    files; its output gives the `id`, `words`, `rank`, `check`, `name` and `names`. Refused,
-    writing nothing and leaving the files, inside an agent's session
-    (`AGENT_SESSION_ENV`), with no words, a name that is no id or a rank that is none (485 R3).
-    The person's own write: it holds, starts and commits nothing."""
+    (485 R4), and the short name from `INSTRUCTION_NAME_FILE` the same way (494). With `clarified`
+    (497 R6), the words are a text the person approved as shown, and their own words, from
+    `INSTRUCTION_FROM_FILE` and read the same way, go in `clarified_from` (null without it). Then
+    remove the files; its output gives the `id`, `words`, `rank`, `check`, `name`, `clarified_from`
+    and `names`. Refused, writing nothing and leaving every file, inside an agent's session
+    (`AGENT_SESSION_ENV`), with no words, a name that is no id, a rank that is none (485 R3) or a
+    from-file that doesn't match `clarified` (`_instruction_from()`). The person's own write: it
+    holds, starts and commits nothing."""
     if why := _agent_refusal("instruct"):
         return emit({"refusals": [why]}, 1)
     shown = INSTRUCTION_FILE.as_posix()
@@ -7863,6 +7952,9 @@ def cmd_instruct(root: Path, names: str | None, rank: str | None) -> int:
         return emit({"refusals": [why or f"there is no {shown} to read"]}, 1)
     if not words:
         return emit({"refusals": [f"{shown} is empty"]}, 1)
+    said, why = _instruction_from(root, words, clarified)
+    if why:
+        return emit({"refusals": [why]}, 1)
     named = [n.strip() for n in (names or "").split(",") if n.strip()]
     if bad := [n for n in named if not (n.isdigit() or ENTRY_ID_RE.match(n))]:
         why = f"--names takes change numbers or seed ids: {', '.join(bad)}"
@@ -7875,14 +7967,18 @@ def cmd_instruct(root: Path, names: str | None, rank: str | None) -> int:
     if why:
         return emit({"refusals": [why]}, 1)
     row = {"by": "person", "words": words, "names": named, "until": None, "points": [],
-           "rank": ranked, "check": check or None, "name": name or None}  # fmt: skip
+           "rank": ranked, "check": check or None, "name": name or None,
+           "clarified_from": said}  # fmt: skip
     try:
         row = append_instruction(root, {"kind": "line", **row})
     except OSError as e:
         return emit({"refusals": [f"the supervisor ledger couldn't take the line: {e}"]}, 1)
-    _remove_read(root, INSTRUCTION_FILE, INSTRUCTION_CHECK_FILE, INSTRUCTION_NAME_FILE)
+    _remove_read(
+        root, INSTRUCTION_FILE, INSTRUCTION_CHECK_FILE, INSTRUCTION_NAME_FILE, INSTRUCTION_FROM_FILE
+    )
     return emit({"id": row["id"], "words": words, "rank": ranked, "check": check or None,
-                 "name": name or None, "names": named, "refusals": []})  # fmt: skip
+                 "name": name or None, "clarified_from": said, "names": named,
+                 "refusals": []})  # fmt: skip
 
 
 @memo_call
@@ -7996,13 +8092,15 @@ def cmd_instruct_list(root: Path) -> int:
     ),
     arg("--names", help="the change numbers or seed ids it names, comma-separated (optional)"),
     arg("--rank", help="1 at the top; with --set, `none` unranks it"),
+    arg("--clarified", action="store_true", help="the words file holds a text the person "
+        "approved as shown, and .sdlc/reports/instruction-from.md their own words"),
 )  # fmt: skip
 def cli_instruct(root: Path, args) -> int:
     alone = args.list or args.close or args.hook
-    if alone and (args.names is not None or args.rank is not None) or (
-        args.set and args.names is not None
+    if alone and (args.names is not None or args.rank is not None or args.clarified) or (
+        args.set and (args.names is not None or args.clarified)
     ):  # fmt: skip
-        why = "--names and --rank go with a new line; --set takes --rank alone"
+        why = "--names, --rank and --clarified go with a new line; --set takes --rank alone"
         return emit({"refusals": [why]}, 1)
     if args.hook:
         return cmd_instruct_hook(root)
@@ -8012,7 +8110,7 @@ def cli_instruct(root: Path, args) -> int:
         return cmd_instruct_close(root, args.close)
     if args.set:
         return cmd_instruct_set(root, args.set, args.rank)
-    return cmd_instruct(root, args.names, args.rank)
+    return cmd_instruct(root, args.names, args.rank, args.clarified)
 
 
 @memo_call

@@ -2,4 +2,4 @@ Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. Arbitrate round 1
 - C1: code: src/a.py:1: rename a
 - C2: code: src/b.py:2: split b
 - C3: behaviour: the drafts list is empty after a reload
-Untouched: none. Repeats: none. Settled: none. The person directed this build, in their own words: R1: keep the screen in this change, in mock mode. Each is the person's word, not a finding: drop a change that asks to undo what one asked for.
+Untouched: none. Repeats: none. Settled: none. The person directed this build, in words they gave or approved as shown: R1: keep the screen in this change, in mock mode. Each is the person's word, not a finding: drop a change that asks to undo what one asked for.

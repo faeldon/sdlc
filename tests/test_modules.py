@@ -1920,6 +1920,79 @@ def test_ever_vouched_in_is_the_factorys(tmp_path, monkeypatch) -> None:
     assert not factory.ever_vouched(tmp_path, folder, "runs/unrun")
 
 
+def _clarified(lines: list[str], sub: bool) -> str:
+    """497 R5: the filed ledger `lines` with D1 (blocking), D2 (default) and D3 (finding) each
+    answered, and a direction appended, each with its `CLARIFIED FROM:` line last in its indented
+    run when `sub`, as `tell --clarified` and the supervisor's `Edit` write them."""
+    answers = {
+        "D1": "Keep them 30 days, as the spec's storage limit says.",
+        "D2": "Page at 50, one screen's worth.",
+        "D3": "Seen: the archive page waits.",
+    }
+    out: list[str] = []
+    current = None
+    for line in [*lines, "- [x] R1 (person, direction): List the drafts newest first, ten a page."]:
+        if current and not line[:1].isspace():
+            out += [f"  - CLARIFIED FROM: {current} as I said"] if sub else []
+            current = None
+        ident = next((d for d in answers if line.startswith(f"- [ ] {d} (")), None)
+        if ident:
+            line = line.replace("- [ ] ", "- [x] ", 1) + f" → decided: {answers[ident]}"
+            current = ident
+        out.append(line)
+    out += ["  - CLARIFIED FROM: flip it like the one I showed you"] if sub else []
+    return "\n".join(out) + "\n"
+
+
+@pytest.mark.usefixtures("as_the_person")
+def test_a_clarified_sub_line_is_read_by_no_ledger_reader(tmp_path, capsys) -> None:
+    """497 R5: a ledger holding a clarified direction, a clarified finding answer and a blocking
+    and a default line answered with a `CLARIFIED FROM:` line reads the same as that ledger
+    without them in every reader, `factory.py`'s and `factory_records.py`'s: the directions, the
+    ledger's records, ship's open lines and the reading's scan, with no garbled or open line;
+    and `factory.py decisions` rerun leaves the file byte for byte the same."""
+    from factory_helpers import _build_report, _change, _run, factory
+
+    records = _load("factory_records_clarified_pin", RECORDS_PY)
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / "008-reopen-drafts"
+    _build_report(
+        root, 1,
+        "- DECISION: [blocking] Keep reopened drafts forever, or 30 days? Recommend 30 days.\n"
+        "  - OPTION: 30 days — within the storage limit\n  - OPTION: forever — nothing lost\n"
+        "  - WHY: the spec's storage limit\n"
+        "- DECISION: [default: policy] Page the drafts list at 50? Going ahead with 50.\n"
+        "  - OPTION: 50 — one screen\n  - OPTION: 100 — fewer pages\n  - WHY: the list view\n",
+        "- FINDING: The list view also needs the archive page.\n",
+    )  # fmt: skip
+    assert _run(capsys, factory.cmd_decisions, root, "008")[1]["added"] == ["D1", "D2", "D3"]
+    ledger = folder / "decisions.md"
+    filed = ledger.read_text(encoding="utf-8").splitlines()
+    seen = []
+    for sub in (False, True):
+        text = _clarified(filed, sub)
+        assert ("CLARIFIED FROM" in text) is sub, text
+        ledger.write_text(text, encoding="utf-8", newline="\n")
+        problems: list[str] = []
+        seen.append((
+            factory.read_directions(folder), factory.read_ledger(folder),
+            records.open_ledger(folder), records.reading(folder),
+            records.card_reading(folder, problems), problems,
+        ))  # fmt: skip
+    assert seen[0] == seen[1]
+    directions, ledger_records, open_lines, reading, _, problems = seen[1]
+    assert directions == [{"id": "R1", "words": "List the drafts newest first, ten a page."}]
+    assert [(d["id"], d["decided_by"], len(d["options"])) for d in ledger_records] == [
+        ("D1", "person", 2), ("D2", "person", 2), ("D3", "person", 0)]  # fmt: skip
+    assert ledger_records[1]["answer"] == "Page at 50, one screen's worth."
+    assert open_lines == {"assumed": [], "blocking": [], "problems": []}
+    assert (reading["pending"], reading["assumed"], reading["findings"]) == ([], [], [])
+    assert reading["problems"] == [] and problems == []
+    before = ledger.read_bytes()
+    assert _run(capsys, factory.cmd_decisions, root, "008")[0] == 0
+    assert ledger.read_bytes() == before
+
+
 # 434 R13: ledger texts the two readers must agree on: a good line and close, a landed line, a
 # stale one, a garbled row, a row missing a field, and a close of a line it never names.
 INSTRUCTION_TEXTS = [
@@ -1991,6 +2064,21 @@ INSTRUCTION_TEXTS = [
         {"kind": "set", "id": "S1", "at": "b", "by": "person", "name": ["x"]},
         {"kind": "set", "id": "S1", "at": "c", "by": "person", "name": None},
     ]),
+    # 497 R7: `clarified_from` as text, null or absent reads; any other value is a problem.
+    "".join(json.dumps(r) + "\n" for r in [
+        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "land 8 first",
+         "names": ["8"], "until": None, "points": [], "rank": 1, "check": None,
+         "clarified_from": "that one first\n  like I said"},
+        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": [],
+         "until": None, "points": [], "rank": None, "check": None, "clarified_from": None},
+        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "y", "names": [],
+         "until": "said", "points": []},
+        {"kind": "line", "id": "S4", "at": "a", "by": "person", "words": "z", "names": [],
+         "until": None, "points": [], "clarified_from": 3},
+        {"kind": "line", "id": "S5", "at": "a", "by": "person", "words": "z", "names": [],
+         "until": None, "points": [], "clarified_from": ["said"]},
+        {"kind": "set", "id": "S1", "at": "b", "by": "person", "rank": 2},
+    ]),
     # 485 R8: a ledger with no ranks keeps its order; one of `set` rows alone lists nothing.
     "".join(json.dumps(r) + "\n" for r in [
         {"kind": "set", "id": "S1", "at": "b", "by": "person", "rank": 1},
@@ -2007,11 +2095,15 @@ def test_the_instruction_readers_are_the_factorys(text) -> None:
     records = _load("factory_records_instructions_pin", RECORDS_PY)
     factory = _load("factory_instructions_pin_theirs", FACTORY_PY)
     assert records.read_instructions(text) == factory.read_instructions(text)
-    rows, _ = records.read_instructions(text)
+    rows, problems = records.read_instructions(text)
     closed = ["290-open-two", "100-other"]
     for opened in (None, ["008-reopen-drafts"], []):
         theirs = factory.instruction_state(rows, closed, opened)
         assert records.instruction_state(rows, closed, opened) == theirs, opened
+    if "clarified_from" in text:
+        assert [r["id"] for r in rows] == ["S1", "S2", "S3", "S1"] and len(problems) == 2, problems
+        state = {s["id"]: s["clarified_from"] for s in factory.instruction_state(rows, closed)}
+        assert state == {"S1": "that one first\n  like I said", "S2": None, "S3": None}, state
     assert {"SUPERVISOR_LEDGER", "INSTRUCTION_UNTIL_RE"} <= set(vars(records)) & set(vars(factory))
 
 

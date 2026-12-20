@@ -191,17 +191,19 @@ by side as if both held:
 superseded: a ticked line with `→ decided:` is the person's word and can't be superseded; if you
 think it wrong, raise a `[blocking]` decision saying why.
 
-**The person's direction.** A prompt may carry the person's own words for this build, given while
-it runs: `- [x] R<n> (person, direction): ...` lines in `decisions.md`. Build to each from then on,
-the later word where two differ. A direction inside the spec (or a Tier 1's Approach) is built
-to. One that contradicts a numbered requirement is not yours to settle and never edits `spec.md`:
-stop where the tree still works and raise a `[blocking]` decision naming both ids, its first
-option `follow R<k> over R<n>`. At Tier 2, a direction that asks for what no numbered requirement
-covers is added scope the reviewers can't check: stop where the tree still works and raise a
-`[blocking]` decision whose first option is `add a requirement: <the requirement, worded to be
-checkable>`. On the person's answer the script adds it to `spec.md` as the next `R<n>`, and you
-are resumed with it. A prompt telling you a line you raised again is decided gives you
-its answer: build on it, and never raise it a third time.
+**The person's direction.** A prompt may carry the person's word for this build, given while it
+runs, in words they gave or a supervisor's wording they approved as shown: `- [x] R<n> (person,
+direction): ...` lines in `decisions.md`. A line with a `- CLARIFIED FROM:` line under it is the
+approved wording to build to, and the words under it are what the person said. Build to each from
+then on, the later word where two differ. A direction inside the spec (or a Tier 1's Approach)
+is built to. One that contradicts a numbered requirement is not yours to settle and
+never edits `spec.md`: stop where the tree still works and raise a `[blocking]` decision naming
+both ids, its first option `follow R<k> over R<n>`. At Tier 2, a direction that asks for what no numbered
+requirement covers is added scope the reviewers can't check: stop where the tree still works and
+raise a `[blocking]` decision whose first option is `add a requirement: <the requirement, worded
+to be checkable>`. On the person's answer the script adds it to `spec.md` as the next `R<n>`, and
+you are resumed with it. A prompt telling you a line you raised again is decided gives you its
+answer: build on it, and never raise it a third time.
 
 **A finding.** Something the person should know now, that stops nothing and asks them nothing (the
 spec's scope is wrong, a premise in it doesn't hold), is one line, `- FINDING: <what you found,

@@ -2908,6 +2908,127 @@ def test_tell_refuses_outside_build(tmp_path, capsys) -> None:
     assert (folder / "decisions.md").read_text(encoding="utf-8") == clash
 
 
+# ---------------------------------------------------------------- a clarified direction (497)
+
+CLARIFIED = "List the drafts newest first, ten a page. This replaces R1's oldest-first order."
+SAID = "Flip it like the one I showed you."
+
+
+def _tell_from(root: Path, words: str) -> Path:
+    """The person's own words, which the build skill writes beside `runs/tell.md` with `Write`
+    before `tell --clarified`."""
+    path = root / ".sdlc" / "work" / NAME / "runs" / "tell-from.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(words, encoding="utf-8", newline="\n")
+    return path
+
+
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.portable
+def test_tell_records_a_clarified_direction_with_the_persons_words(tmp_path, capsys) -> None:
+    """497 R1: `tell --to direction --clarified` appends the approved text as the direction line
+    and the person's words on a `  - CLARIFIED FROM:` line straight under it, behind one
+    person's-write row, removes both files and reports both texts; a plain `tell` reports
+    `clarified_from: null` and writes the one line as before."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    _tell(root, "Keep the screen in this change.")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 0 and out["clarified_from"] is None, out
+    before = (folder / "decisions.md").read_bytes()
+    words, said = _tell(root, f"{CLARIFIED}\n"), _tell_from(root, f"  {SAID}\n")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction", True)
+    assert code == 0 and out["id"] == "R2", out
+    assert (out["words"], out["clarified_from"]) == (CLARIFIED, SAID), out
+    assert not words.exists() and not said.exists()
+    after = (folder / "decisions.md").read_bytes()
+    assert after.decode("utf-8").splitlines()[-3:] == [
+        "- [x] R1 (person, direction): Keep the screen in this change.",
+        f"- [x] R2 (person, direction): {CLARIFIED}",
+        f"  - CLARIFIED FROM: {SAID}",
+    ]
+    assert factory.person_chain(root, folder, before, after), "one person's-write row"
+    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    rows = [factory.json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
+    assert [r.get("id") for r in rows if r.get("record") == "decisions.md"] == ["R1", "R2"]
+    assert factory.read_directions(folder)[-1] == {"id": "R2", "words": CLARIFIED}
+
+
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.portable
+@pytest.mark.parametrize("gap", ["", "\n"], ids=["next line", "blank line"])
+def test_tell_answers_a_finding_with_a_clarified_text(tmp_path, capsys, gap) -> None:
+    """497 R2: `tell --to D<n> --clarified` ticks the open finding with the approved text and puts
+    `  - CLARIFIED FROM:` last in its run of indented lines, which a blank line ends;
+    `read_ledger()` gives that finding every field the same as the ledger answered without the
+    sub-line, `answer` the approved text and `decided_by: person`."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    ledger = folder / "decisions.md"
+    ledger.write_text(
+        "# Decisions\n\n"
+        "- [ ] D1 (code round 1, finding): The list view also needs the archive page.\n"
+        "  - OPTION: add it — one more view\n  - OPTION: leave it — the old page stays\n"
+        "  - WHY: the spec names one view\n  - REASON: scope\n  - RISK: low: the archive page\n"
+        f"{gap}- [ ] D2 (builder round 1, default): Page at 50? Going ahead with 50.\n",
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    _tell(root, CLARIFIED)
+    _tell_from(root, SAID)
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "D1", True)
+    assert code == 0 and (out["words"], out["clarified_from"]) == (CLARIFIED, SAID), out
+    lines = ledger.read_text(encoding="utf-8").splitlines()
+    assert lines[2] == (
+        "- [x] D1 (code round 1, finding): The list view also needs the archive page."
+        f" → decided: {CLARIFIED}"
+    )  # fmt: skip
+    assert lines[7] == "  - RISK: low: the archive page", lines
+    assert lines[8] == f"  - CLARIFIED FROM: {SAID}", lines
+    assert lines[9 + bool(gap)].startswith("- [ ] D2 "), lines
+    clarified = factory.read_ledger(folder)
+    ledger.write_text("\n".join(lines[:8] + lines[9:]) + "\n", encoding="utf-8", newline="\n")
+    assert clarified == factory.read_ledger(folder)
+    d1 = clarified[0]
+    assert (d1["answer"], d1["decided_by"]) == (CLARIFIED, "person")
+    assert d1["why"] == "the spec names one view"
+    assert [o["option"] for o in d1["options"]] == ["add it", "leave it"]
+    assert d1["risk"] == {"severity": "low", "breaks": "the archive page"}
+
+
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.portable
+@pytest.mark.parametrize("case", [
+    "no from file", "empty from file", "two-line from file", "same words", "left from file",
+    "agent session", "outside build",
+])  # fmt: skip
+def test_tell_refuses_a_clarified_write_it_cannot_record(tmp_path, capsys, monkeypatch, case):
+    """497 R3: each case refuses, writing nothing: `decisions.md`, the records ledger and both
+    files as they were. A plain `tell` with an empty `tell-from.md` writes, and removes it too."""
+    root = _change(tmp_path, stage="test" if case == "outside build" else "build")
+    folder = root / ".sdlc" / "work" / NAME
+    ledger = folder / "decisions.md"
+    ledger.write_text("# Decisions\n\n- [x] R1 (person, direction): Keep it.\n", encoding="utf-8")
+    words = _tell(root, CLARIFIED)
+    said = {"no from file": None, "empty from file": " \n", "two-line from file": "One.\nTwo.\n",
+            "same words": f" {CLARIFIED}\n"}.get(case, SAID)  # fmt: skip
+    from_file = _tell_from(root, said) if said is not None else None
+    if case == "agent session":
+        monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    records = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    was = (ledger.read_bytes(), records.read_bytes() if records.exists() else None)
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction", case != "left from file")
+    assert code == 1 and out["refusals"], out
+    assert (ledger.read_bytes(), records.read_bytes() if records.exists() else None) == was
+    assert words.read_text(encoding="utf-8") == CLARIFIED
+    if from_file:
+        assert from_file.read_text(encoding="utf-8") == said
+    if case == "left from file":
+        assert "tell-from.md" in out["refusals"][0], out
+        _tell_from(root, "  \n")
+        code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+        assert code == 0 and not words.exists() and not from_file.exists(), out
+
+
 # ---------------------------------------------------------------- findings (378)
 
 # A finding in each shape an agent writes one: bare, continued, backticked, indented.

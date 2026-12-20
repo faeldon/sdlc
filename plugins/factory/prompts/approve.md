@@ -47,4 +47,4 @@ This run is autopilot's, while the person is away: no one reads it before it lan
 
 ## directed
 
-The person directed this build, in their own words: ${directions}. Each is the person's word, not a finding: weigh the build as one that follows it, never against it.
+The person directed this build, in words they gave or approved as shown: ${directions}. Each is the person's word, not a finding: weigh the build as one that follows it, never against it.

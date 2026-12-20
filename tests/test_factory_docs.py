@@ -404,6 +404,19 @@ def test_the_direction_part_offers_a_requirement_for_added_scope() -> None:
         assert "follow R<k> over R<n>" in text
 
 
+def test_the_direction_part_names_a_clarified_line() -> None:
+    """497 R9: the builder's direction part says a direction is the person's word, given or
+    approved as shown, and names the `CLARIFIED FROM` line under one; no directed part of the
+    reviewer's, arbiter's or approver's prompt still says "in their own words"."""
+    told = factory.direction_text({"directions": [{"id": "R1", "words": "add an archive page"}]})
+    assert "CLARIFIED FROM" in told and "approved by them as shown" in told, told
+    assert "in their own words" not in told, told
+    for name in ("review", "arbitrate", "approve"):
+        part = factory._prompt_file(name)["directed"]
+        assert "in words they gave or approved as shown" in part, (name, part)
+        assert "in their own words" not in part, (name, part)
+
+
 def test_every_raising_prompt_names_the_finding_line() -> None:
     """378 R13: the builder and every reviewer, the behaviour check among them, say when to write
     a `- FINDING:` line, and that it stops nothing."""

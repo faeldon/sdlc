@@ -4458,7 +4458,8 @@ def instructions(
     """The person's open instructions about the factory's queue (434 R8), as `status` and the
     board show them: each open line of the supervisor ledger in the git common dir, its `id`,
     `at`, `words`, `names`, `until`, `points`, `stale` (a `lands:` change neither among
-    `open_names` nor closed on `trunk`), `rank` and `check` (485) and `name` (494), ranked lines
+    `open_names` nor closed on `trunk`), `rank` and `check` (485), `name` (494) and
+    `clarified_from`, the person's own words a clarified line restates or null (497), ranked lines
     first, read through `factory_records.py`'s copies; and the problems of reading it. Read-only:
     no lock is opened and nothing is written. Empty outside git or with no ledger."""
     common = git_common_dir(home)
@@ -4472,7 +4473,8 @@ def instructions(
         return [], [f"couldn't read the supervisor ledger: {e}"]
     rows, problems = factory_records.read_instructions(text)
     closed = [r["name"] for r in closed_changes(home, None, trunk, read=False)]
-    keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check", "name")
+    keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check", "name",
+            "clarified_from")  # fmt: skip
     lines = [
         {k: s[k] for k in keys}
         for s in factory_records.instruction_state(rows, closed, open_names)
@@ -4485,8 +4487,8 @@ def instruction_line(line: dict) -> str:
     """One open instruction as `status` prints it (485 R10): its id, `#<rank>` when ranked and
     its name (494), or with none the first line of its words, then what it names, its condition
     and any pointer, each only when it has one; each further line of the words (every line, under
-    a name) indented beneath; then its how-to-check words on a line of their own when it has
-    them."""
+    a name) indented beneath; then, for a clarified line, the person's own words (497 R8), and its
+    how-to-check words, each on lines of their own when it has them."""
     words = line["words"].splitlines() or [""]
     first, *more = [line["name"], *words] if line.get("name") else words
     rank = f"  #{line['rank']}" if line.get("rank") is not None else ""
@@ -4496,9 +4498,10 @@ def instruction_line(line: dict) -> str:
     stale = "  (stale: its change is gone: instruct --close it)" if line["stale"] else ""
     out = [f"    {line['id']}{rank}  {first}{names}{until}{points}{stale}"]
     out += [f"        {m}" for m in more]
-    if line.get("check"):
-        head, *rest = line["check"].splitlines() or [""]
-        out += [f"        how to check: {head}", *(f"        {r}" for r in rest)]
+    for key, label in (("clarified_from", "clarified from"), ("check", "how to check")):
+        if line.get(key):
+            head, *rest = line[key].splitlines() or [""]
+            out += [f"        {label}: {head}", *(f"        {r}" for r in rest)]
     return "\n".join(out)
 
 

@@ -15,4 +15,4 @@ Untouched: ${untouched}. Repeats: ${repeats}. Settled: ${settled}.
 
 ## directed
 
-The person directed this build, in their own words: ${directions}. Each is the person's word, not a finding: drop a change that asks to undo what one asked for.
+The person directed this build, in words they gave or approved as shown: ${directions}. Each is the person's word, not a finding: drop a change that asks to undo what one asked for.

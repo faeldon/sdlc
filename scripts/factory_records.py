@@ -443,8 +443,9 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
     JSON, not an object, a `line`, `close` or `set` row missing a field, a `line` row whose
     `words` isn't text or whose `names` or `points` isn't a list of text (442 R13), a `set` row
     setting nothing, or a `line` or `set` row whose `rank` is neither a whole number of at least 1
-    nor null, or whose `check` or `name` is neither text nor null (485 R9, 494). A copy of
-    `factory.py`'s, pinned."""
+    nor null, or whose `check` or `name` is neither text nor null (485 R9, 494), or a `line` row
+    whose `clarified_from` is neither text, null nor absent (497 R7). A copy of `factory.py`'s,
+    pinned."""
     rows, problems = [], []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():
@@ -463,6 +464,7 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
             isinstance(row["words"], str)
             and all(isinstance(row[k], list) and all(isinstance(x, str) for x in row[k])
                     for k in ("names", "points"))
+            and (row.get("clarified_from") is None or isinstance(row["clarified_from"], str))
         ) or kind == "set" and not {"rank", "check", "name"} & set(row) or not (
             _rank_ok(row.get("rank"))
             and all(row.get(k) is None or isinstance(row[k], str) for k in ("check", "name"))
@@ -489,9 +491,11 @@ def instruction_state(
 ) -> list[dict]:
     """Each `line` row with its state: `rank`, `check` and `name` (494), as the line gave them and
     each `set` row since changed them, in file order, the latest winning per field (a `set` row
-    naming no line changes nothing); `open`, `why` (`said` for a `close` row, `landed` once its
-    `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an open
-    `lands:` line whose change is neither closed nor among `open_names` (with `open_names` given).
+    naming no line changes nothing); `clarified_from`, the person's own words a clarified line
+    restates, null when it has none (497 R7); `open`, `why` (`said` for a `close` row, `landed`
+    once its `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an
+    open `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
+    given).
     The ranked lines first, by rank then by the number of `S<n>`, then the unranked by `S<n>` (485
     R8). A copy of `factory.py`'s, pinned: the caller reads the closed and open changes."""
     closes, sets = {}, {}
@@ -508,6 +512,7 @@ def instruction_state(
         line = {k: row[k] for k in INSTRUCTION_LINE_KEYS}
         given = {k: row.get(k) for k in ("rank", "check", "name")}
         line |= given | sets.get(row["id"], {})
+        line["clarified_from"] = row.get("clarified_from")
         m = INSTRUCTION_UNTIL_RE.match(str(row["until"]))
         lands = m.group(1) if m else None
         landed = lands is not None and _names_closed(lands, closed_names)

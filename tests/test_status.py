@@ -108,6 +108,9 @@ def test_status_lists_the_open_instructions(tmp_path, capsys, monkeypatch) -> No
     assert "S4" in section and "stale" in section, section
     assert "S5" in section and "until lands:008" in section, section
     assert "S2" not in section and "S3" not in section, section
+    assert "clarified from" not in section, "a line from before 497 prints as it did"
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    assert [i["clarified_from"] for i in data["instructions"]] == [None, None, None], data
     assert _common(root) == before, "status writes nothing to the git common dir"
 
 
@@ -203,6 +206,37 @@ def test_status_leads_with_the_name(tmp_path, capsys, monkeypatch) -> None:
     s1 = lines.index("    S1  Land 008 first  · names 008  · until said  → after:2026-12-18-3")
     assert lines[s1 + 1] == "        land 008 alone first", lines
     assert any(ln.startswith("    S4  ") and "Land" not in ln for ln in lines), lines
+
+
+def test_status_shows_a_clarified_instructions_own_words(tmp_path, capsys, monkeypatch) -> None:
+    """497 R8: a clarified line prints the person's own words as `clarified from: <first line>`
+    under its words and above its how-to-check line, each further line of them indented
+    beneath; a line without them prints as before."""
+    root = _repo(tmp_path)
+    rows = [
+        {
+            **_line("S6", "land 008 first\nthen the rest", []),
+            "until": None,
+            "rank": 1,
+            "check": "count the open changes",
+            "clarified_from": "that one first\nlike I said",
+        }
+    ]
+    ledger = root / ".git" / "sdlc-factory-supervisor.jsonl"
+    with ledger.open("a", encoding="utf-8", newline="\n") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in rows))
+    out = _status(root, capsys, monkeypatch)
+    lines = out.split("■ Your instructions: 4", 1)[1].split("\n■ ", 1)[0].splitlines()
+    at = lines.index("    S6  #1  land 008 first")
+    assert lines[at + 1 : at + 5] == [
+        "        then the rest",
+        "        clarified from: that one first",
+        "        like I said",
+        "        how to check: count the open changes",
+    ], lines
+    s1 = next(ln for ln in lines if ln.startswith("    S1  "))
+    assert s1 == "    S1  land 008 alone first  · names 008  · until said  → after:2026-12-18-3"
+    assert sum("clarified from" in ln for ln in lines) == 1, lines
 
 
 AT = "2026-12-20T04:41:00+00:00"

@@ -5111,7 +5111,7 @@ def test_the_state_lists_the_persons_open_instructions(repo: Path) -> None:
                 "points": []}  # fmt: skip
 
     rows = [line("S1", "said"), line("S2", "said"), line("S3", "lands:290"),
-            line("S4", "lands:003"),
+            {**line("S4", "lands:003"), "clarified_from": "hold it for 003"},
             {"kind": "close", "id": "S2", "at": "2026-12-18T02:00:00Z", "by": "person",
              "why": "said"}]  # fmt: skip
     ledger = repo / ".git" / "sdlc-factory-supervisor.jsonl"
@@ -5120,6 +5120,7 @@ def test_the_state_lists_the_persons_open_instructions(repo: Path) -> None:
     st = board.state(repo)
     assert [(i["id"], i["stale"]) for i in st["instructions"]] == [("S1", False), ("S4", False)]
     assert st["instructions"][0]["words"] == "words S1"
+    assert [i["clarified_from"] for i in st["instructions"]] == [None, "hold it for 003"]
     assert ledger.read_bytes() == before
     assert not (repo / ".git" / "sdlc-factory-supervisor.lock").exists()
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")

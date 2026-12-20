@@ -39,4 +39,4 @@ The builder's reports don't name the version the person approved: ${mismatches}.
 
 ## directed
 
-The person directed this build, in their own words: ${directions}. Each is the person's word, not a finding: judge the build as one that follows it, and never ask to undo what it asked for.
+The person directed this build, in words they gave or approved as shown: ${directions}. Each is the person's word, not a finding: judge the build as one that follows it, and never ask to undo what it asked for.

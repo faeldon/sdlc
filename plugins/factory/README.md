@@ -857,9 +857,22 @@ records ledger, from the ledger's text it read to the text it wrote. So a direct
 a builder session is running never stops the change: the guard that stops a session which changed
 `decisions.md` reads a change that chains, row by row, from the text the session started with to
 the text now as yours. An agent's own edit before or after it breaks the chain and still stops
-the run. `tell` refuses inside an agent's own session (`SDLC_FACTORY_AGENT_SESSION`, which every
-session `agent` starts is given), at any stage but `build`, and with no words or words over more
-than one line. The builder's next step carries every direction its session hasn't been
+the run. When your words lean on what the builder can't see (a rendering shown only in chat, an
+earlier `R<n>` they change without naming it), the supervisor may offer a clarified text in
+their place, one that stands alone and names what it replaces, and asks you in a dialog showing
+the exact lines it would record. On your yes it writes that text to `runs/tell.md` and your own
+words to `runs/tell-from.md`, and `tell <NNN> --to direction --clarified` appends the approved
+text as the direction, with `  - CLARIFIED FROM: <your words>` on the line under it, in one
+person's write. No reader of the ledger's lines matches that indented line, so the builder builds
+to the approved text and can read what you said; and since only `tell`, refused in every agent's
+session, writes it (or the supervisor's `Edit` of a decision you answered, the same way), a
+`CLARIFIED FROM:` line always means the supervisor's wording, approved by you. A finding's answer
+can be clarified the same way, `tell <NNN> --to D<n> --clarified`. `tell` refuses inside an
+agent's own session (`SDLC_FACTORY_AGENT_SESSION`, which every session `agent` starts is given),
+at any stage but `build`, with an empty words file or one over a line, and with a `tell-from.md`
+that doesn't match `--clarified`: missing, empty, over a line or the same as the clarified text
+with it, or still holding words without it. The builder's next step carries every direction its
+session hasn't been
 sent (a rework, a fix, an answer, a mend), and when no builder step is ahead (a build waiting
 for its gate, or one ready for the approver) `verdicts` names `direct`, which resumes it with
 them; a review or an arbitration in flight finishes first. The round it went to records it in
@@ -878,7 +891,13 @@ the repo has and showed you to `.sdlc/reports/instruction-check.md`, and the sho
 and showed you (*Build the newer milestones*) to `.sdlc/reports/instruction-name.md`; then
 `factory.py instruct [--rank <n>] [--names <ids>]` appends a line `S<n>`: your words, its rank, its
 how-to-check words, stored as given and never run by the script, its name, and the change numbers
-and seed ids it names, if any. A line with no name shows its words where the name would go. A ranked
+and seed ids it names, if any. A line with no name shows its words where the name would go. When
+your words need clarifying, the supervisor shows a clarified text, your words and the how-to-check
+words in one dialog, and on your yes writes your own words to `.sdlc/reports/instruction-from.md`
+too and runs `instruct --clarified`: the line's `words` is the approved text and its
+`clarified_from` your words, which `/sdlc:status` prints under it as `clarified from:`. A from-file
+that is missing, empty or the same words with `--clarified`, or holding words without it, is
+refused. A ranked
 line (1 at the top) is a focus item, which the supervisor's update leads with; an unranked one is a
 standing instruction, applied as written. `instruct --set S<n> --rank <n|none>` re-ranks a line, or,
 with the check file or the name file written, gives it new how-to-check words or a new name: a `set`

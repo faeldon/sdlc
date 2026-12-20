@@ -273,6 +273,35 @@ def test_a_direction_told_mid_session_is_no_agent_edit(tmp_path, capsys, monkeyp
 
 @pytest.mark.usefixtures("as_the_person")
 @pytest.mark.portable
+def test_a_clarified_tell_mid_session_is_the_persons_write(tmp_path, capsys, monkeypatch):
+    """497 R4: a builder session during which `tell --clarified` writes the approved text and the
+    person's words under it changes `decisions.md` by a person's-write row alone: no stop, no
+    `runs/edited.md`."""
+    root = _change(tmp_path, stage="build")
+    folder = _folder(root)
+    (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")
+
+    def tell():
+        runs = folder / "runs"
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "tell.md").write_text("Keep the drafts screen in this change.", encoding="utf-8")
+        (runs / "tell-from.md").write_text("keep that screen", encoding="utf-8")
+        code, out = _run(capsys, factory.cmd_tell, root, "008", "direction", True)
+        assert code == 0 and out["clarified_from"] == "keep that screen", out
+
+    _session(monkeypatch, tell)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and "problem" not in out, out
+    assert not (folder / factory.EDITED).exists()
+    ledger = (folder / "decisions.md").read_text(encoding="utf-8")
+    assert ledger.endswith(
+        "- [x] R1 (person, direction): Keep the drafts screen in this change.\n"
+        "  - CLARIFIED FROM: keep that screen\n"
+    ), ledger
+
+
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.portable
 def test_an_agent_edit_before_a_told_direction_still_stops(tmp_path, capsys):
     """378 R3: the agent ticks D1 itself, then the person's direction is told: the told row's
     `from` is the agent's text, which the session's own `before` can't reach, so it stops."""

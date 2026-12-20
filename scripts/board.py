@@ -41,8 +41,8 @@ is drafting before any change exists, read from its folder under `.sdlc/reports/
 `factory_records.seed_drafts()`: a card the page puts in Designing, never a change, and never a
 file `/file` serves. `instructions` is the person's open instructions about the queue, as `status`
 lists them (`sdlc.instructions()`, 434), ranked first, each with its `rank` and `check` (485)
-and `name` (494), which the page shows in a panel above the Machine strip:
-the supervisor ledger read, never locked or written.
+and `name` (494) and `clarified_from` (497), the first of which the page shows in a panel above the
+Machine strip and the second it doesn't: the supervisor ledger read, never locked or written.
 `deploys` is each landed change's open deploy, as `status` lists them (`sdlc.deploys_of()`, 448,
 488): the deploy record read, never written, and each deploy's lock tried read-only, never made;
 each a card, never a change, the page puts in Landing while its close runs it and in the attention

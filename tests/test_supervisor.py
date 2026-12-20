@@ -51,8 +51,16 @@ def _check(root: Path, text: str) -> Path:
     return path
 
 
-def _instruct(capsys, tree: Path, names: str | None = "288", rank: str | None = None) -> tuple:
-    return _run(capsys, factory.cmd_instruct, tree, names, rank)
+def _from(root: Path, text: str) -> Path:
+    """The person's own words a clarified instruction restates (497 R6), beside the words file."""
+    path = factory.main_checkout(root) / factory.INSTRUCTION_FROM_FILE
+    _write(path, text)
+    return path
+
+
+def _instruct(capsys, tree: Path, names: str | None = "288", rank: str | None = None,
+              clarified: bool = False) -> tuple:  # fmt: skip
+    return _run(capsys, factory.cmd_instruct, tree, names, rank, clarified)
 
 
 def _set(capsys, tree: Path, ident: str, rank: str | None = None) -> tuple:
@@ -159,17 +167,20 @@ def test_no_flag_takes_the_persons_words() -> None:
     ap = factory._parser("x", True)
     sub = next(a for a in ap._actions if a.dest == "cmd").choices["instruct"]
     flags = sorted(o for a in sub._actions for o in a.option_strings if o not in ("-h", "--help"))
-    assert flags == ["--close", "--hook", "--list", "--names", "--rank", "--set"], flags
+    want = ["--clarified", "--close", "--hook", "--list", "--names", "--rank", "--set"]
+    assert flags == want, flags
     assert not hasattr(factory, "POINT_RE") and not hasattr(factory, "_point_refusal")
 
 
 @pytest.mark.parametrize("argv", [
     ["--list", "--names", "8"], ["--close", "S1", "--rank", "1"], ["--hook", "--rank", "1"],
-    ["--set", "S1", "--names", "8"],
+    ["--set", "S1", "--names", "8"], ["--set", "S1", "--clarified"], ["--list", "--clarified"],
+    ["--close", "S1", "--clarified"], ["--hook", "--clarified"],
 ])  # fmt: skip
 def test_the_forms_that_take_no_line_refuse_its_flags(tmp_path, capsys, monkeypatch, argv) -> None:
-    """485 R6: `--names` and `--rank` go with a new line: refused with `--list`, `--close` or
-    `--hook`, and `--names` with `--set`, writing nothing and leaving the words file."""
+    """485 R6, 497 R6: `--names`, `--rank` and `--clarified` go with a new line: refused with
+    `--list`, `--close` or `--hook`, and `--names` or `--clarified` with `--set`, writing nothing
+    and leaving the words file."""
     root, tree = _scene(tmp_path)
     path = _words(root)
     monkeypatch.chdir(root)
@@ -185,34 +196,43 @@ def test_the_forms_that_take_no_line_refuse_its_flags(tmp_path, capsys, monkeypa
 
 @pytest.mark.parametrize("case", [
     "no file", "empty", "bad name", "rank 0", "rank -1", "rank words", "rank 1.5", "rank none",
-    "agent session",
+    "agent session", "clarified no from file", "clarified empty from file",
+    "clarified same words", "from file not clarified", "clarified agent session",
 ])  # fmt: skip
 def test_instruct_refuses_and_writes_nothing(tmp_path, capsys, monkeypatch, case) -> None:
-    """R2, R3, 485 R3: each case refuses, exit 1 with `refusals`, the ledger, the words file and
-    the check file unchanged."""
+    """R2, R3, 485 R3, 497 R6: each case refuses, exit 1 with `refusals`, the ledger, the words
+    file, the check file and the person's own words file unchanged."""
     root, tree = _scene(tmp_path)
     _words(root, "first")
     assert _instruct(capsys, tree)[0] == 0
-    names, rank = "288", None
+    names, rank, clarified = "288", None, case.startswith("clarified")
     text = {"empty": "  \n"}.get(case, WORDS)
     path = _words(root, text)
     check = _check(root, "count the seeds")
+    said = {"clarified empty from file": " \n", "clarified same words": f"\n{WORDS}  \n",
+            "from file not clarified": "land it first",
+            "clarified agent session": "land it first"}.get(case)  # fmt: skip
+    said_path = _from(root, said) if said is not None else None
     if case == "no file":
         path.unlink()
     elif case == "bad name":
         names = "288,not an id"
     elif case.startswith("rank "):
         rank = case.split(" ", 1)[1]
-    elif case == "agent session":
+    elif case.endswith("agent session"):
         monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
     before = _bytes(root)
-    code, out = _instruct(capsys, tree, names, rank)
+    code, out = _instruct(capsys, tree, names, rank, clarified)
     assert code == 1 and out["refusals"], out
     assert _bytes(root) == before, "a refusal writes nothing"
     if case != "no file":
         assert path.read_text(encoding="utf-8") == text, "the words file is left"
     assert check.read_text(encoding="utf-8") == "count the seeds", "the check file is left"
-    if case == "agent session":
+    if said_path:
+        assert said_path.read_text(encoding="utf-8") == said, "the person's words file is left"
+    if case == "from file not clarified":
+        assert factory.INSTRUCTION_FROM_FILE.as_posix() in out["refusals"][0], out
+    if case.endswith("agent session"):
         assert factory.AGENT_SESSION_ENV in out["refusals"][0], out
         assert "the person's write, never an agent's" in out["refusals"][0], out
 
@@ -315,6 +335,36 @@ def test_a_line_with_no_name_reads_as_before() -> None:
                                          "name": ["x"]}):  # fmt: skip
         rows, problems = factory.read_instructions(json.dumps(bad) + "\n")
         assert rows == [] and problems == ["line 1: not a line, close or set row"], bad
+
+
+# ---------------------------------------------------------------- 497 R6: a clarified line
+
+
+def test_instruct_records_a_clarified_line_with_the_persons_words(tmp_path, capsys) -> None:
+    """497 R6: with `--clarified`, the line's `words` is the approved text and `clarified_from`
+    the person's own words, of any length, stripped at both ends and kept byte for byte
+    otherwise; all three files are removed and the output reports `clarified_from`. Without it
+    the row holds `clarified_from: null`, and an empty from-file is removed with the rest."""
+    root, tree = _scene(tmp_path)
+    said = "the deploy thing,\r\n  like we said"
+    words, check = _words(root), _check(root, "count the open seeds")
+    path = factory.main_checkout(root) / factory.INSTRUCTION_FROM_FILE
+    path.write_bytes(f"\n {said} \n".encode())
+    code, out = _instruct(capsys, tree, "288", "1", True)
+    assert code == 0 and (out["words"], out["clarified_from"]) == (WORDS, said), out
+    assert not words.exists() and not check.exists() and not path.exists()
+    (row,) = _rows(root)
+    assert (row["words"], row["clarified_from"], row["check"]) == (
+        WORDS, said, "count the open seeds"), row  # fmt: skip
+    rows, problems = factory.read_instructions(_ledger(root).read_text(encoding="utf-8"))
+    assert problems == [] and rows == [row]
+    _, listed = _run(capsys, factory.cmd_instruct_list, tree)
+    assert [i["clarified_from"] for i in listed["instructions"]] == [said], listed
+    _words(root, "and another")
+    _from(root, "  \n")
+    code, out = _instruct(capsys, tree)
+    assert code == 0 and out["clarified_from"] is None, out
+    assert _rows(root)[-1]["clarified_from"] is None and not path.exists()
 
 
 # ---------------------------------------------------------------- 485 R5: --set
@@ -459,7 +509,7 @@ def test_list_prints_open_lines_and_writes_nothing(tmp_path, capsys) -> None:
     assert code == 0, out
     (line,) = out["instructions"]
     assert set(line) == {"id", "at", "words", "names", "until", "points", "stale", "rank",
-                         "check", "name"}, line  # fmt: skip
+                         "check", "name", "clarified_from"}, line  # fmt: skip
     assert (
         line["id"] == "S2" and line["words"] == WORDS and line["points"] == ["after:2026-12-18-3"]
     )

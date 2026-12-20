@@ -199,14 +199,16 @@ still runs behind the session's permissions, and the person allows a write outsi
 
 ### Recording instructions
 
-An instruction is recorded only on the person's words, never on the supervisor's reading of what
-they might want, and every write stays behind its own question, as the build skill's *Words about
-the queue* says: the words, the how-to-check words and the name each through their file, then
-`factory.py instruct`. Only the person marks one done: the supervisor may propose it, when a
-count says it is met, and closes it (`instruct --close`) only on their yes. A rank is the
-person's to give or change, through `instruct --set`, never the supervisor's to move; so is a new
-name, which the supervisor may draft for a line that has none, and sets only once the person has
-seen it.
+An instruction is recorded on the person's words or on a text they approved as shown, never on a
+reading of the supervisor's they didn't approve, and every write stays behind its own question, as
+the build skill's *Words about the queue* says: the words, the how-to-check words and the name each
+through their file, then `factory.py instruct`. A clarified one shows the clarified text, their
+words and the how-to-check words in one dialog, also writes their words to
+`.sdlc/reports/instruction-from.md`, and runs `instruct --clarified`. Only the person marks one
+done: the supervisor may propose it, when a count says it is met, and closes it (`instruct
+--close`) only on their yes. A rank is the person's to give or change, through `instruct --set`,
+never the supervisor's to move; so is a new name, which the supervisor may draft for a line that
+has none, and sets only once the person has seen it.
 
 ### Claude Code's own features
 
